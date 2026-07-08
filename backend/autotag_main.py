@@ -7705,8 +7705,8 @@ async def execute_implementation(
                     raise HTTPException(
                         status_code=400,
                         detail=(
-                            "XDM schema is required for AEP Auto Heal. Open connect settings, "
-                            "select an XDM schema from your sandbox, save configuration, and retry."
+                            "XDM schema is required for AEP Auto Heal. Save configuration first "
+                            "(creates datatypes, field group, schema, and dataset), then retry."
                         ),
                     )
 

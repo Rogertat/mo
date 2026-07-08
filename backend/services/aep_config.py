@@ -106,3 +106,31 @@ def resolve_aep_schema_binding(
         "id": schema_id,
         "version": resolve_aep_schema_version(schema_details, completion_details),
     }
+
+
+def resolve_aep_dataset_id(
+    schema_details: Dict[str, Any],
+    completion_details: Any = None,
+) -> str:
+    """Web Event dataset id from saved config or a prior deploy manifest."""
+    direct = _first_non_blank(schema_details, "aep_dataset_id", "dataset_id")
+    if direct:
+        return direct
+    if isinstance(completion_details, dict):
+        return _first_non_blank(completion_details, "dataset_id", "aep_dataset_id")
+    return ""
+
+
+def resolve_aep_cloud_binding(
+    schema_details: Dict[str, Any],
+    completion_details: Any = None,
+) -> Dict[str, str]:
+    """Schema + dataset ids saved by connect Save Configuration (for idempotent reprovision)."""
+    binding = resolve_aep_schema_binding(schema_details, completion_details)
+    binding["dataset_id"] = resolve_aep_dataset_id(schema_details, completion_details)
+    binding["title"] = _first_non_blank(schema_details, "aep_schema_title", "schema_title")
+    binding["tenant"] = _first_non_blank(schema_details, "aep_tenant", "tenant_id")
+    binding["dataset_name"] = _first_non_blank(
+        schema_details, "aep_dataset_name", "dataset_name"
+    )
+    return binding

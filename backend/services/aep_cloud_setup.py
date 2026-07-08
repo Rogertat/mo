@@ -78,63 +78,94 @@ async def ensure_aep_web_event_schema_for_connect(
     selected_modules: Dict[str, bool],
     existing_binding: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
-    """Ensure an XDM schema exists for connect/heal — reuse saved/property schema or create one.
+    """Ensure the Web Events XDM stack exists for connect/heal — reuse or create idempotently.
 
-    Live Reactor data elements require ``schema {id, version}``. The connect form should not
-    ask the user to pick a schema; Save Configuration runs this helper and persists the result
-    on ``auto_tag_schema_details``.
+    Postman order: datatypes → field group → schema → dataset. Live Reactor data elements
+    require ``schema {id, version}``; the property's datastream should ingest events bound to
+    the dataset created here. Skips any step whose ids are already saved on config.
     """
     existing_binding = existing_binding or {}
-    if existing_binding.get("id"):
+    saved_schema_id = str(existing_binding.get("id") or "").strip()
+    saved_dataset_id = str(existing_binding.get("dataset_id") or "").strip()
+    schema_version = str(existing_binding.get("version") or "1.0").strip() or "1.0"
+    schema_title = str(existing_binding.get("title") or "").strip()
+    tenant_id = str(existing_binding.get("tenant") or "").strip()
+
+    if saved_schema_id and saved_dataset_id:
         return {
-            "schema_id": existing_binding["id"],
-            "schema_version": existing_binding.get("version") or "1.0",
-            "schema_title": existing_binding.get("title") or "",
-            "tenant_id": existing_binding.get("tenant") or "",
+            "schema_id": saved_schema_id,
+            "schema_version": schema_version,
+            "schema_title": schema_title,
+            "tenant_id": tenant_id,
+            "dataset_id": saved_dataset_id,
+            "dataset_name": str(existing_binding.get("dataset_name") or "").strip(),
+            "datatype_ids": {},
+            "fieldgroup_id": "",
             "created": False,
             "source": "saved_config",
         }
 
-    if property_id:
+    schema_id = saved_schema_id
+    created_schema = False
+    source = "saved_config" if schema_id else ""
+    datatype_ids: Dict[str, str] = {}
+    fieldgroup_id = ""
+
+    if not schema_id and property_id:
         property_binding = await autotag_service.find_xdm_schema_binding_on_property(
             access_token, launch_credentials, property_id
         )
         if property_binding.get("id"):
-            tenant_id = str(await aep_client.get_tenant_id() or "").strip()
-            return {
-                "schema_id": property_binding["id"],
-                "schema_version": property_binding.get("version") or "1.0",
-                "schema_title": "",
-                "tenant_id": tenant_id,
-                "created": False,
-                "source": "launch_property",
-            }
+            schema_id = str(property_binding["id"]).strip()
+            schema_version = str(property_binding.get("version") or schema_version).strip() or schema_version
+            source = "launch_property"
 
-    tenant_id = str(await aep_client.get_tenant_id() or "").strip()
-    datatype_ids: Dict[str, str] = {}
-    for module in _MODULE_ORDER:
-        if selected_modules.get(module):
-            title = f"{project_title} {DATATYPE_TITLES[module]}"
-            res = await aep_client.create_datatype(title, DATATYPE_PROPERTIES[module])
-            datatype_ids[module] = str(res.get("$id") or res.get("meta:altId") or "").strip()
-
-    fieldgroup = await aep_client.create_fieldgroup(
-        tenant_id, datatype_ids, f"{project_title} Implementation Details"
-    )
-    fieldgroup_id = str(fieldgroup.get("$id") or fieldgroup.get("meta:altId") or "").strip()
-    schema_title = f"{project_title} Web Events Schema"
-    schema = await aep_client.create_web_event_schema(schema_title, fieldgroup_id)
-    schema_id = str(schema.get("$id") or schema.get("meta:altId") or "").strip()
     if not schema_id:
-        raise ValueError("AEP schema creation did not return a schema id")
+        tenant_id = str(await aep_client.get_tenant_id() or "").strip()
+        for module in _MODULE_ORDER:
+            if selected_modules.get(module):
+                title = f"{project_title} {DATATYPE_TITLES[module]}"
+                res = await aep_client.create_datatype(title, DATATYPE_PROPERTIES[module])
+                datatype_ids[module] = str(res.get("$id") or res.get("meta:altId") or "").strip()
+
+        fieldgroup = await aep_client.create_fieldgroup(
+            tenant_id, datatype_ids, f"{project_title} Implementation Details"
+        )
+        fieldgroup_id = str(fieldgroup.get("$id") or fieldgroup.get("meta:altId") or "").strip()
+        schema_title = f"{project_title} Web Events Schema"
+        schema = await aep_client.create_web_event_schema(schema_title, fieldgroup_id)
+        schema_id = str(schema.get("$id") or schema.get("meta:altId") or "").strip()
+        if not schema_id:
+            raise ValueError("AEP schema creation did not return a schema id")
+        schema_version = str(schema.get("version") or schema_version).strip() or schema_version
+        created_schema = True
+        source = "created_on_save"
+
+    if not tenant_id:
+        tenant_id = str(await aep_client.get_tenant_id() or "").strip()
+
+    dataset_name = f"{project_title} Web Event Dataset"
+    dataset_id = saved_dataset_id
+    created_dataset = False
+    if not dataset_id:
+        dataset = await aep_client.create_web_event_dataset(dataset_name, schema_id)
+        dataset_id = extract_dataset_id(dataset)
+        created_dataset = bool(dataset_id)
+
+    if not schema_id:
+        raise ValueError("AEP schema id could not be resolved for connect/heal")
 
     return {
         "schema_id": schema_id,
-        "schema_version": str(schema.get("version") or "1.0"),
-        "schema_title": schema_title,
+        "schema_version": schema_version,
+        "schema_title": schema_title or f"{project_title} Web Events Schema",
         "tenant_id": tenant_id,
-        "created": True,
-        "source": "created_on_save",
+        "dataset_id": dataset_id,
+        "dataset_name": dataset_name,
+        "datatype_ids": datatype_ids,
+        "fieldgroup_id": fieldgroup_id,
+        "created": created_schema or created_dataset,
+        "source": source or "created_on_save",
     }
 
 

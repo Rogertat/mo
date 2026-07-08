@@ -7,6 +7,7 @@ import {
   parseAepDatastreamsResponse,
   parseAepSchemasResponse,
   parseAepSetupResponse,
+  resolvePropertyDatastreamForEnvironment,
 } from "@/lib/aep-connect-options"
 
 describe("parseAepSchemasResponse", () => {
@@ -66,11 +67,19 @@ describe("parseAepSetupResponse", () => {
       websdk: {
         installed: true,
         instance_name: "alloy",
+        datastreams: [
+          { scope: "development", id: "ds-dev-1" },
+          { scope: "production", id: "ds-prod-1" },
+        ],
       },
     })
     expect(parsed.environments).toHaveLength(2)
     expect(parsed.websdkInstalled).toBe(true)
     expect(parsed.instanceName).toBe("alloy")
+    expect(parsed.propertyDatastreams).toEqual([
+      { scope: "development", id: "ds-dev-1" },
+      { scope: "production", id: "ds-prod-1" },
+    ])
   })
 
   it("defaults on garbage", () => {
@@ -78,6 +87,7 @@ describe("parseAepSetupResponse", () => {
     expect(parsed.environments).toEqual([])
     expect(parsed.websdkInstalled).toBe(false)
     expect(parsed.instanceName).toBe("alloy")
+    expect(parsed.propertyDatastreams).toEqual([])
   })
 })
 
@@ -129,5 +139,22 @@ describe("auto-select", () => {
         { id: "ds-2", name: "DS Two" },
       ])
     ).toBe("")
+  })
+
+  it("resolves property datastream by publish environment stage", () => {
+    const dev = { id: "ENd", stage: "development", name: "", archive: "" }
+    const streams = [
+      { scope: "development", id: "ds-dev" },
+      { scope: "production", id: "ds-prod" },
+    ]
+    expect(resolvePropertyDatastreamForEnvironment(dev, streams)).toBe("ds-dev")
+    expect(
+      resolvePropertyDatastreamForEnvironment(
+        { id: "ENp", stage: "production", name: "", archive: "" },
+        streams
+      )
+    ).toBe("ds-prod")
+    expect(resolvePropertyDatastreamForEnvironment(undefined, streams)).toBe("ds-prod")
+    expect(resolvePropertyDatastreamForEnvironment(dev, [])).toBe("")
   })
 })

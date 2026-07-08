@@ -1539,10 +1539,10 @@ async def list_aep_datastreams(body: AepListSchemasBody):
 async def get_property_aep_setup(property_id: str, body: ReactorListPropertiesBody):
     """The selected property's publish environments + Web SDK (alloy) install status.
 
-    Backs the **publish environment** dropdown (a property can carry several same-stage
-    environments and the deploy refuses to guess between them). Datastreams are listed
-    separately via ``POST /aep/datastreams/list`` (Platform Edge Config API). Read-only
-    Reactor GETs.
+    Backs the **publish environment** dropdown and the read-only **datastream** display
+    (edgeConfigId values from the property's alloy extension settings). A property can
+    carry several same-stage environments and the deploy refuses to guess between them.
+    Read-only Reactor GETs.
     """
     from services.aep_connect_options import parse_property_environments, parse_websdk_setup
 

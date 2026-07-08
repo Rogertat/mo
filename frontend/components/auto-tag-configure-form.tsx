@@ -45,14 +45,12 @@ import {
   resolveConfiguredLaunchPropertyId,
 } from "@/lib/adobe-launch-setup";
 import {
-  autoSelectDatastreamId,
   autoSelectEnvironmentId,
-  datastreamOptionLabel,
   environmentOptionLabel,
-  parseAepDatastreamsResponse,
   parseAepSetupResponse,
-  type AepDatastreamOption,
+  resolvePropertyDatastreamForEnvironment,
   type AepEnvironmentOption,
+  type AepPropertyDatastream,
 } from "@/lib/aep-connect-options";
 
 function FormFieldLabel({
@@ -377,12 +375,11 @@ export function AutoTagConfigureForm({
   const [aepTenantId, setAepTenantId] = useState("");
   const [aepEnvironments, setAepEnvironments] = useState<AepEnvironmentOption[]>([]);
   const [selectedAepEnvironmentId, setSelectedAepEnvironmentId] = useState("");
-  const [aepDatastreams, setAepDatastreams] = useState<AepDatastreamOption[]>([]);
+  const [aepPropertyDatastreams, setAepPropertyDatastreams] = useState<AepPropertyDatastream[]>([]);
+  const [aepWebsdkInstalled, setAepWebsdkInstalled] = useState(false);
   const [selectedAepDatastreamId, setSelectedAepDatastreamId] = useState("");
   const [aepSetupLoading, setAepSetupLoading] = useState(false);
   const [aepSetupError, setAepSetupError] = useState<string | null>(null);
-  const [aepDatastreamsLoading, setAepDatastreamsLoading] = useState(false);
-  const [aepDatastreamsError, setAepDatastreamsError] = useState<string | null>(null);
 
   // Add new state for the toggle buttons
   const [isSavingConfig, setIsSavingConfig] = useState<boolean>(false);
@@ -910,6 +907,8 @@ export function AutoTagConfigureForm({
         }
         const parsed = parseAepSetupResponse(data);
         setAepEnvironments(parsed.environments);
+        setAepPropertyDatastreams(parsed.propertyDatastreams);
+        setAepWebsdkInstalled(parsed.websdkInstalled);
         setSelectedAepEnvironmentId((prev) =>
           prev && parsed.environments.some((e) => e.id === prev)
             ? prev
@@ -918,6 +917,9 @@ export function AutoTagConfigureForm({
       } catch (error) {
         console.error("Failed to fetch property AEP setup:", error);
         setAepEnvironments([]);
+        setAepPropertyDatastreams([]);
+        setAepWebsdkInstalled(false);
+        setSelectedAepDatastreamId("");
         setAepSetupError(
           error instanceof Error ? error.message : "Failed to load property setup"
         );
@@ -928,52 +930,6 @@ export function AutoTagConfigureForm({
     [clientId, organizationId, token]
   );
 
-  /** AEP: list datastreams from the Platform Edge Config API (sandbox-scoped). */
-  const fetchAepDatastreams = useCallback(async () => {
-    const apiKey = clientId.trim();
-    const org = organizationId.trim();
-    const accessToken = token?.trim() ?? "";
-    if (!apiKey || !org || !accessToken) return;
-    try {
-      setAepDatastreamsLoading(true);
-      setAepDatastreamsError(null);
-      const response = await fetch(
-        `${API_CONFIG.BASE_URL}/adobe/aep/datastreams/list`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            access_token: accessToken,
-            api_key: apiKey,
-            ims_org: org,
-            sandbox_name: aepSandboxName.trim(),
-          }),
-        }
-      );
-      const data = (await response.json().catch(() => ({}))) as { detail?: string };
-      if (!response.ok) {
-        throw new Error(
-          typeof data?.detail === "string" ? data.detail : `HTTP ${response.status}`
-        );
-      }
-      const parsed = parseAepDatastreamsResponse(data);
-      setAepDatastreams(parsed.datastreams);
-      setSelectedAepDatastreamId((prev) =>
-        prev && parsed.datastreams.some((d) => d.id === prev)
-          ? prev
-          : autoSelectDatastreamId(parsed.datastreams)
-      );
-    } catch (error) {
-      console.error("Failed to fetch AEP datastreams:", error);
-      setAepDatastreams([]);
-      setAepDatastreamsError(
-        error instanceof Error ? error.message : "Failed to load datastreams"
-      );
-    } finally {
-      setAepDatastreamsLoading(false);
-    }
-  }, [aepSandboxName, clientId, organizationId, token]);
-
   // AEP: load publish environments when an existing property is picked.
   useEffect(() => {
     if (step !== 2 || !isWebSdk(selectedAnalyticsTool)) return;
@@ -981,22 +937,21 @@ export function AutoTagConfigureForm({
     void fetchAepPropertySetup(selectedProperty);
   }, [step, selectedAnalyticsTool, propertyMode, selectedProperty, fetchAepPropertySetup]);
 
-  // AEP: load Platform datastreams when credentials + sandbox are ready.
+  // Keep datastream in sync with the selected publish environment (from property alloy config).
   useEffect(() => {
     if (step !== 2 || !isWebSdk(selectedAnalyticsTool)) return;
-    if (propertyMode !== "existing" || !selectedProperty.trim()) return;
-    if (!clientId.trim() || !organizationId.trim() || !token?.trim()) return;
-    void fetchAepDatastreams();
+    if (propertyMode !== "existing") return;
+    const env = aepEnvironments.find((e) => e.id === selectedAepEnvironmentId);
+    setSelectedAepDatastreamId(
+      resolvePropertyDatastreamForEnvironment(env, aepPropertyDatastreams)
+    );
   }, [
     step,
     selectedAnalyticsTool,
     propertyMode,
-    selectedProperty,
-    aepSandboxName,
-    clientId,
-    organizationId,
-    token,
-    fetchAepDatastreams,
+    selectedAepEnvironmentId,
+    aepEnvironments,
+    aepPropertyDatastreams,
   ]);
 
   useEffect(() => {
@@ -1687,8 +1642,26 @@ export function AutoTagConfigureForm({
       const result = await processApiResponse(response);
       console.log(' Configuration saved:', result);
       
+      // Merge AEP cloud ids returned by Save Configuration (schema + dataset provisioning).
+      const savedSchemaDetails = {
+        ...autoTagSchemaDetails,
+        ...(result?.aep_provisioning?.schema_id
+          ? {
+              aep_schema_id: String(result.aep_provisioning.schema_id),
+              aep_schema_version: String(result.aep_provisioning.schema_version || "1.0"),
+            }
+          : {}),
+        ...(result?.aep_provisioning?.dataset_id
+          ? { aep_dataset_id: String(result.aep_provisioning.dataset_id) }
+          : {}),
+      };
+      
       // Store session data and update state
-      storeSuccessSessionData(autoTagSchemaDetails, result.id);
+      storeSuccessSessionData(savedSchemaDetails, result.id);
+      if (result?.aep_provisioning?.schema_id) {
+        setStoredAepSchemaId(String(result.aep_provisioning.schema_id));
+        setStoredAepSchemaVersion(String(result.aep_provisioning.schema_version || "1.0"));
+      }
       
       const gtmConnectivityMessage = isGtm(selectedAnalyticsTool) && result?.connectivity
         ? ` ${result.connectivity.credentials_details || result.connectivity.details}`
@@ -2487,61 +2460,49 @@ export function AutoTagConfigureForm({
                         <FormFieldLabel htmlFor="aepDatastream" required>
                           Datastream
                         </FormFieldLabel>
-                        {aepDatastreams.length > 0 ? (
-                          <Select
-                            value={selectedAepDatastreamId || undefined}
-                            onValueChange={setSelectedAepDatastreamId}
-                            onOpenChange={(open) => {
-                              if (open) void fetchAepDatastreams();
-                            }}
-                          >
-                            <SelectTrigger id="aepDatastream" className="w-full">
-                              <SelectValue placeholder="Select a datastream" />
-                            </SelectTrigger>
-                            <SelectContent className="max-h-[min(400px,70vh)]">
-                              {selectedAepDatastreamId &&
-                                !aepDatastreams.some(
-                                  (d) => d.id === selectedAepDatastreamId
-                                ) && (
-                                  <SelectItem value={selectedAepDatastreamId}>
-                                    {selectedAepDatastreamId} (saved)
-                                  </SelectItem>
-                                )}
-                              {aepDatastreams.map((d) => (
-                                <SelectItem key={d.id} value={d.id}>
-                                  {datastreamOptionLabel(d)}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        ) : (
+                        {aepSetupLoading ? (
                           <p className="text-sm text-muted-foreground">
-                            {aepDatastreamsError
-                              ? aepDatastreamsError
-                              : aepDatastreamsLoading
-                                ? "Loading datastreams…"
-                                : "No datastreams found in this AEP sandbox."}
+                            Loading datastream from property configuration…
+                          </p>
+                        ) : aepSetupError ? (
+                          <p className="text-sm text-red-600">{aepSetupError}</p>
+                        ) : !aepWebsdkInstalled ? (
+                          <p className="text-sm text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800 rounded-md px-3 py-2 bg-amber-50/80 dark:bg-amber-950/30">
+                            No Web SDK extension is installed on this property. In Adobe
+                            Experience Platform, open Data Collection → select this property →
+                            Extensions → install{" "}
+                            <strong>Adobe Experience Platform Web SDK</strong> and configure a
+                            datastream, then return here.
+                          </p>
+                        ) : selectedAepDatastreamId ? (
+                          <div className="rounded-md border bg-muted/30 px-3 py-2">
+                            <p className="text-xs text-muted-foreground mb-1">
+                              Configured on this property
+                              {aepEnvironments.find((e) => e.id === selectedAepEnvironmentId)
+                                ?.stage
+                                ? ` (${aepEnvironments.find((e) => e.id === selectedAepEnvironmentId)?.stage})`
+                                : ""}
+                            </p>
+                            <code
+                              id="aepDatastream"
+                              className="text-sm font-mono break-all text-foreground"
+                            >
+                              {selectedAepDatastreamId}
+                            </code>
+                          </div>
+                        ) : (
+                          <p className="text-sm text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800 rounded-md px-3 py-2 bg-amber-50/80 dark:bg-amber-950/30">
+                            No datastream is associated with this property for the selected
+                            publish environment. Configure the Web SDK extension in Adobe
+                            Experience Platform (Data Collection → Extensions → Adobe Experience
+                            Platform Web SDK → Datastream ID), then refresh this page.
                           </p>
                         )}
                         <p className="text-sm text-muted-foreground">
-                          Datastreams from your AEP sandbox (Adobe Experience Platform → Data
-                          Collection → Datastreams). Select the one your Web SDK extension should
-                          send events to.
+                          Read from the Web SDK extension already configured on the selected
+                          Launch property — not chosen from the sandbox list. It must match the
+                          datastream your site&apos;s embed uses for the publish environment above.
                         </p>
-                        <p className="text-sm text-muted-foreground">
-                          Either choose an existing datastream from the list above, or create one in
-                          Adobe Experience Platform (Data Collection → Datastreams).
-                        </p>
-                        {!aepDatastreamsLoading &&
-                          aepDatastreams.length === 0 &&
-                          !aepDatastreamsError && (
-                            <p className="text-sm text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800 rounded-md px-3 py-2 bg-amber-50/80 dark:bg-amber-950/30">
-                              If no datastream is matching, create a datastream in Adobe Experience
-                              Platform (Data Collection → Datastreams) and select it here to map
-                              it — or run <strong>Deploy</strong> to create schema, dataset, and
-                              datastream automatically.
-                            </p>
-                          )}
                       </div>
                     </>
                   )}
@@ -2603,22 +2564,21 @@ export function AutoTagConfigureForm({
                   {(() => {
                     const usingExistingProperty =
                       propertyMode === "existing" && Boolean(selectedProperty.trim());
-                    const datastreamsReady =
-                      !aepDatastreamsLoading && usingExistingProperty;
+                    const propertySetupReady =
+                      !aepSetupLoading && usingExistingProperty && !aepSetupError;
                     const aepMissing: string[] = isWebSdk(selectedAnalyticsTool)
                       ? [
                           !aepSandboxName.trim() && "AEP Sandbox Name",
                           usingExistingProperty &&
                             !selectedAepEnvironmentId.trim() &&
                             "Publish environment",
-                          datastreamsReady &&
-                            aepDatastreams.length > 0 &&
+                          propertySetupReady &&
+                            !aepWebsdkInstalled &&
+                            "Web SDK extension on property",
+                          propertySetupReady &&
+                            aepWebsdkInstalled &&
                             !selectedAepDatastreamId.trim() &&
-                            "Datastream",
-                          datastreamsReady &&
-                            aepDatastreams.length === 0 &&
-                            !aepDatastreamsError &&
-                            "Datastream (none found in sandbox)",
+                            "Datastream on property",
                         ].filter((x): x is string => Boolean(x))
                       : []
                     return (

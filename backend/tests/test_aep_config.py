@@ -112,3 +112,27 @@ def test_resolve_aep_schema_binding_pairs_id_and_version():
             "aep_schema_version": "3.0",
         }
     ) == {"id": "https://ns.adobe.com/x/schemas/saved", "version": "3.0"}
+
+
+def test_resolve_aep_dataset_id_prefers_saved_connect_form():
+    from services.aep_config import resolve_aep_dataset_id
+
+    assert resolve_aep_dataset_id({"aep_dataset_id": "ds-saved"}) == "ds-saved"
+    assert resolve_aep_dataset_id({}, {"dataset_id": "ds-manifest"}) == "ds-manifest"
+
+
+def test_resolve_aep_cloud_binding_pairs_schema_and_dataset():
+    from services.aep_config import resolve_aep_cloud_binding
+
+    binding = resolve_aep_cloud_binding(
+        {
+            "aep_schema_id": "https://ns.adobe.com/x/schemas/saved",
+            "aep_schema_version": "1.2",
+            "aep_dataset_id": "ds-1",
+            "aep_tenant": "_acme",
+        }
+    )
+    assert binding["id"] == "https://ns.adobe.com/x/schemas/saved"
+    assert binding["version"] == "1.2"
+    assert binding["dataset_id"] == "ds-1"
+    assert binding["tenant"] == "_acme"

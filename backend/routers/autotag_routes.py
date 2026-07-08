@@ -31,7 +31,11 @@ from services.gtm_deploy_catalog import (
     build_gtm_event_definitions_from_project_data,
 )
 from services.adobe_launch_integrity import normalize_launch_publish_environment
-from services.aep_config import resolve_aep_schema_binding, resolve_sandbox_name
+from services.aep_config import (
+    resolve_aep_cloud_binding,
+    resolve_aep_schema_binding,
+    resolve_sandbox_name,
+)
 from services.launch_auto_heal.core.deploy_plan import (
     build_adobe_deploy_plan,
     resolve_scoped_project_data_for_heal,
@@ -2785,6 +2789,8 @@ async def save_autotag_configuration(
         if not project:
             raise HTTPException(status_code=404, detail=f"Project with ID {project_id} not found")
 
+        aep_provisioning: Optional[Dict[str, Any]] = None
+
         property_mode = str(auto_tag_schema_details.get("property_mode") or "").strip().lower()
         if property_mode == "existing":
             property_id = resolve_configured_launch_property_id(auto_tag_schema_details)
@@ -2838,7 +2844,7 @@ async def save_autotag_configuration(
                         property_id=property_id,
                         project_title=project_title,
                         selected_modules=selected_modules,
-                        existing_binding=resolve_aep_schema_binding(auto_tag_schema_details),
+                        existing_binding=resolve_aep_cloud_binding(auto_tag_schema_details),
                     )
                 except HTTPException:
                     raise
@@ -2854,9 +2860,20 @@ async def save_autotag_configuration(
                 auto_tag_schema_details["aep_schema_id"] = schema_result["schema_id"]
                 auto_tag_schema_details["aep_schema_version"] = schema_result.get("schema_version") or "1.0"
                 auto_tag_schema_details["aep_schema_title"] = schema_result.get("schema_title") or ""
+                if schema_result.get("dataset_id"):
+                    auto_tag_schema_details["aep_dataset_id"] = schema_result["dataset_id"]
+                if schema_result.get("dataset_name"):
+                    auto_tag_schema_details["aep_dataset_name"] = schema_result["dataset_name"]
                 if schema_result.get("tenant_id"):
                     auto_tag_schema_details["aep_tenant"] = schema_result["tenant_id"]
                 auto_tag_schema_details["x_sandbox_name"] = sandbox_name
+                aep_provisioning = {
+                    "schema_id": schema_result.get("schema_id"),
+                    "schema_version": schema_result.get("schema_version"),
+                    "dataset_id": schema_result.get("dataset_id"),
+                    "created": bool(schema_result.get("created")),
+                    "source": schema_result.get("source"),
+                }
         elif property_mode == "new":
             auto_tag_schema_details["property_id"] = ""
             auto_tag_schema_details["selected_existing_property"] = ""
@@ -2905,7 +2922,8 @@ async def save_autotag_configuration(
             "status": autotag_config.auto_tag_status,
             "message": "Configuration saved successfully",
             "created_at": autotag_config.created_at.isoformat(),
-            "updated_at": autotag_config.updated_at.isoformat()
+            "updated_at": autotag_config.updated_at.isoformat(),
+            "aep_provisioning": aep_provisioning,
         }
         
     except HTTPException:
@@ -6214,6 +6232,7 @@ async def trigger_aep_implementation(
         property_id = resolve_configured_launch_property_id(schema_details)
 
         schema_binding = resolve_aep_schema_binding(schema_details, config.completion_details)
+        from services.aep_config import resolve_aep_dataset_id
 
         heal_context = {
             "issue_types": list(request.issue_types or []),
@@ -6224,12 +6243,13 @@ async def trigger_aep_implementation(
             "publish_environment": normalize_launch_publish_environment(request.publish_environment),
             # AEP connect options saved by the configure form (auto-fetched dropdowns).
             # publish_environment_id pins the EXACT environment the site's snippet loads
-            # (properties can carry several same-stage envs); schema comes from the saved
-            # connect form OR the deploy manifest (cloud setup creates it); tenant/sandbox
+            # (properties can carry several same-stage envs); schema/dataset come from Save
+            # Configuration (datatypes → field group → schema → dataset); tenant/sandbox
             # feed the correlation stamping + Platform headers.
             "publish_environment_id": str(schema_details.get("publish_environment_id") or "").strip(),
             "aep_schema_id": schema_binding["id"],
             "aep_schema_version": schema_binding["version"],
+            "aep_dataset_id": resolve_aep_dataset_id(schema_details, config.completion_details),
             "aep_tenant": str(schema_details.get("aep_tenant") or "").strip(),
             "datastream_id": str(schema_details.get("datastream_id") or "").strip(),
             "aep_sandbox_name": str(

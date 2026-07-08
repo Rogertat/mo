@@ -48,13 +48,41 @@ def test_ensure_schema_reuses_saved_binding():
             property_id="PR1",
             project_title="Acme",
             selected_modules=ALL_MODULES,
-            existing_binding={"id": "https://ns.adobe.com/x/schemas/saved", "version": "2.0"},
+            existing_binding={
+                "id": "https://ns.adobe.com/x/schemas/saved",
+                "version": "2.0",
+                "dataset_id": "67890abc",
+            },
         )
     )
     assert result["schema_id"] == "https://ns.adobe.com/x/schemas/saved"
     assert result["schema_version"] == "2.0"
+    assert result["dataset_id"] == "67890abc"
     assert result["created"] is False
     service.find_xdm_schema_binding_on_property.assert_not_called()
+
+
+def test_ensure_schema_creates_dataset_when_schema_saved_but_dataset_missing():
+    client = MockAEPClient(tenant_id="_acme")
+    service = AsyncMock()
+    result = _run(
+        ensure_aep_web_event_schema_for_connect(
+            aep_client=client,
+            autotag_service=service,
+            access_token="tok",
+            launch_credentials=object(),
+            property_id="PR1",
+            project_title="Acme",
+            selected_modules=ALL_MODULES,
+            existing_binding={
+                "id": "https://ns.adobe.com/x/schemas/saved",
+                "version": "2.0",
+            },
+        )
+    )
+    assert result["schema_id"] == "https://ns.adobe.com/x/schemas/saved"
+    assert result["dataset_id"]
+    assert result["created"] is True
 
 
 def test_ensure_schema_creates_when_missing():
@@ -76,6 +104,8 @@ def test_ensure_schema_creates_when_missing():
     assert result["schema_id"]
     assert result["schema_title"] == "Acme Web Events Schema"
     assert result["tenant_id"] == "_acme"
+    assert result["dataset_id"]
+    assert result["dataset_name"] == "Acme Web Event Dataset"
 
 
 # --------------------------------------------------------------------------- #
