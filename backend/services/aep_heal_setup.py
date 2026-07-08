@@ -3,8 +3,7 @@
 Mirrors ``services.websdk_tags_setup.run_websdk_tags_setup`` but, instead of a from-scratch
 setup, it attaches ONE fix per detected scenario to the **existing** property + alloy extension
 and records every created resource on the deploy manifest — giving rollback parity with the
-Adobe/Launch heal. Runs end-to-end against ``MockTagsClient`` (``TAGS_MODE=mock``) today and
-flips to real Reactor writes under ``TAGS_MODE=live`` with no change here.
+Adobe/Launch heal. Always uses the live Reactor ``RealTagsClient`` via ``get_tags_client()``.
 
 NOTE (B1): ``create_websdk_rule`` builds the alloy send-event ACTION; the click/page-load
 TRIGGER component is a follow-up so the rule actually fires on the live site. The mock path
@@ -23,6 +22,60 @@ from services.adobe_deploy_manifest import (
 logger = logging.getLogger(__name__)
 
 OnStep = Callable[[str, str, Optional[Dict[str, Any]]], Awaitable[None]]
+
+
+async def _resolve_data_element_id_for_publish(
+    tags_client: Any,
+    property_id: str,
+    data_element_name: str,
+    data_element_id: str = "",
+) -> str:
+    """Resolve a Launch data element working-copy id for library attach/publish."""
+    resolved_id = str(data_element_id or "").strip()
+    if resolved_id:
+        return resolved_id
+    data_element_name = str(data_element_name or "").strip()
+    if not data_element_name:
+        return ""
+    finder = getattr(tags_client, "find_xdm_data_element", None)
+    if not callable(finder):
+        return ""
+    found = await finder(property_id, data_element_name)
+    return str((found or {}).get("data_element_id") or "").strip()
+
+
+async def _resolve_rollback_resource_ids(
+    tags_client: Any,
+    property_id: str,
+    rules_to_remove: List[Dict[str, Any]],
+    des_to_remove: List[Dict[str, Any]],
+) -> Dict[str, List[str]]:
+    """Resolve working-copy ids for rollback strip/disable/delete (incl. adopted DEs with empty manifest id)."""
+    resolved_rules: List[str] = []
+    for rule in rules_to_remove:
+        rule_id = str(rule.get("id") or "").strip()
+        if rule_id:
+            resolved_rules.append(rule_id)
+
+    resolved_des: List[str] = []
+    for de in des_to_remove:
+        de_id = str(de.get("id") or "").strip()
+        if not de_id:
+            de_id = await _resolve_data_element_id_for_publish(
+                tags_client,
+                property_id,
+                str(de.get("name") or ""),
+            )
+            if de_id:
+                de["id"] = de_id
+        if de_id:
+            resolved_des.append(de_id)
+
+    return {
+        "rules": resolved_rules,
+        "data_elements": resolved_des,
+        "extensions": [],
+    }
 
 
 def merge_aep_heal_manifest(
@@ -221,8 +274,14 @@ async def run_aep_heal_fix(
         if de_name_wanted in created_des:
             de_id = created_des[de_name_wanted]
             de_name = de_name_wanted
+            if not de_id:
+                de_id = await _resolve_data_element_id_for_publish(
+                    tags_client, property_id, de_name_wanted
+                )
+                created_des[de_name_wanted] = de_id
         else:
             await report("data_element", "running", {"scenario_id": sid, "name": de_name_wanted})
+            created_new_de = False
             try:
                 de = await tags_client.create_xdm_data_element(
                     property_id, de_name_wanted, fix["xdm_path"], fix.get("event_type", ""),
@@ -231,19 +290,34 @@ async def run_aep_heal_fix(
                     web_interaction_name=fix.get("web_interaction_name", ""),
                     schema_id=schema_id, schema_version=schema_version, sandbox_name=sandbox_name,
                 )
+                created_new_de = True
             except Exception as exc:
                 if not _is_name_taken(exc):
                     raise
                 # An earlier (un-rolled-back) heal owns this DE — adopt by name, own nothing.
                 de = {"data_element_id": "", "name": de_name_wanted}
             de_id = str((de or {}).get("data_element_id") or "")
-            if de_id:
+            if not de_id:
+                de_id = await _resolve_data_element_id_for_publish(
+                    tags_client, property_id, de_name_wanted
+                )
+                if de_id:
+                    logger.info(
+                        "Resolved existing Launch data element '%s' (%s) for library publish.",
+                        de_name_wanted,
+                        de_id,
+                    )
+            if created_new_de and de_id:
                 record_created(manifest, "data_elements", de_id, de_name_wanted, scenario_id=sid)
                 _reactivate_manifest_entry(manifest, "data_elements", de_id)
             created_des[de_name_wanted] = de_id
             await report(
                 "data_element", "completed",
-                {"data_element_id": de_id, "adopted_existing": not de_id, "mock": is_mock},
+                {
+                    "data_element_id": de_id,
+                    "adopted_existing": not created_new_de,
+                    "mock": is_mock,
+                },
             )
             # The rule's send-event action references the data element by NAME — Launch's %…%
             # token resolves names, not ids (live sample: %XDM Variable%). The id stays on the
@@ -295,7 +369,11 @@ async def run_aep_heal_fix(
         # attached (+ the published upstream baseline, which is empty on the test property).
         created_resource_ids = {
             "rules": [str(a.get("rule_id") or "") for a in applied if a.get("rule_id")],
-            "data_elements": [str(a.get("data_element_id") or "") for a in applied if a.get("data_element_id")],
+            "data_elements": list(dict.fromkeys(
+                str(a.get("data_element_id") or "").strip()
+                for a in applied
+                if str(a.get("data_element_id") or "").strip()
+            )),
         }
         publish = await tags_client.build_and_publish(
             property_id, environment,
@@ -367,7 +445,7 @@ async def run_aep_heal_rollback(
     """Undo an AEP Web SDK heal — delete the created rule(s) + data element(s), then republish.
 
     Mirrors ``services.adobe_rollback_service`` for the Web SDK path, but deletes through the
-    TagsClient (mock now, live under ``TAGS_MODE=live``). Deleting a rule cascade-removes its
+    live ``RealTagsClient``. Deleting a rule cascade-removes its
     trigger + send-event components. The republish reuses the deploy's library
     (``manifest["library_id"]``), removing only what this run rolls back.
 
@@ -412,11 +490,9 @@ async def run_aep_heal_rollback(
         remaining_rules = []
         partial = False
 
-    resource_ids: Dict[str, List[str]] = {
-        "rules": [str(r.get("id") or "") for r in rules_to_remove if r.get("id")],
-        "data_elements": [str(d.get("id") or "") for d in des_to_remove if d.get("id")],
-        "extensions": [],
-    }
+    resource_ids = await _resolve_rollback_resource_ids(
+        tags_client, property_id, rules_to_remove, des_to_remove
+    )
     created_total = len(resource_ids["rules"]) + len(resource_ids["data_elements"])
     updated_rule_ids = [
         str(item.get("id") or "").strip()
@@ -428,7 +504,26 @@ async def run_aep_heal_rollback(
         )
     ]
 
-    # 1) Republish FIRST: remove our revisions from the library (incl. the extension deps the
+    # 1) Disable FIRST so healed rules stop firing even if the library strip is delayed.
+    #    Mirrors Adobe Launch heal rollback (disable → publish → delete).
+    disable: Dict[str, Any] = {}
+    disable_error = ""
+    if created_total:
+        await report("disable", "running")
+        try:
+            disable = await tags_client.disable_resources_for_rollback(property_id, resource_ids)
+            disable_errors = list((disable or {}).get("errors") or [])
+            if disable_errors:
+                disable_error = "; ".join(disable_errors)
+                await report("disable", "failed", {"errors": disable_errors})
+            else:
+                await report("disable", "completed", dict(disable or {}))
+        except Exception as exc:  # noqa: BLE001 — best-effort; strip/delete still run
+            disable_error = str(exc)
+            logger.warning("AEP rollback disable failed (continuing to republish): %s", exc)
+            await report("disable", "failed", {"error": disable_error})
+
+    # 2) Republish: remove our revisions from the library (incl. the extension deps the
     #    deploy attached) and rebuild — restores the served bundle AND unblocks the deletes
     #    (live-verified 2026-07-04: Reactor refuses to delete a resource while its upstream
     #    revisions sit in a library — "invalid-deleted_at"). BEST-EFFORT: if it fails (e.g. a
@@ -445,14 +540,13 @@ async def run_aep_heal_rollback(
         revision_rows: Dict[str, List[str]] = {
             k: [str(x) for x in v]
             for k, v in (manifest.get("library_revision_rows") or {}).items()
-            if v
+            if v and k != "extensions"
         }
         remove_ids: Dict[str, List[str]] = {k: list(v) for k, v in resource_ids.items()}
-        library_extension_ids = [
-            str(x) for x in (manifest.get("library_extension_ids") or []) if str(x or "").strip()
-        ]
-        if library_extension_ids:
-            remove_ids["extensions"] = library_extension_ids
+        # Extension rows are shared Launch infrastructure — never strip them on rollback.
+        # Stripping our extension rows leaves the library without the upgraded alloy/core
+        # revision Reactor requires to build ("This Library must include the newly upgraded
+        # extension(s) …").
         await report("library_build", "running")
         try:
             if partial:
@@ -491,18 +585,21 @@ async def run_aep_heal_rollback(
             logger.warning("AEP rollback republish failed (continuing to delete): %s", exc)
             await report("library_build", "failed", {"error": publish_error})
 
-    # 2) Now the created resources can be deleted (delete_resources collects errors, never raises).
+    # 3) Now the created resources can be deleted (delete_resources collects errors, never raises).
     await report("delete", "running")
     delete_result = await tags_client.delete_resources(property_id, resource_ids)
     await report("delete", "completed", dict(delete_result))
 
-    # 3) Tier-2: restore any corrected (updated) rules to their prior firing config.
+    # 4) Tier-2: restore any corrected (updated) rules to their prior firing config.
     restored: List[str] = []
-    for rid in updated_rule_ids:
-        await tags_client.restore_firing_rule(property_id, rid)
-        restored.append(rid)
+    if updated_rule_ids:
+        await report("restore", "running")
+        for rid in updated_rule_ids:
+            await tags_client.restore_firing_rule(property_id, rid)
+            restored.append(rid)
+        await report("restore", "completed", {"restored": restored})
 
-    # 4) Book-keeping: flag exactly what this run removed; the manifest counts as fully
+    # 5) Book-keeping: flag exactly what this run removed; the manifest counts as fully
     #    rolled back only when nothing active remains (per-bulb rollback leaves it live).
     for item in rules_to_remove + des_to_remove:
         item["rolled_back"] = True
@@ -511,6 +608,8 @@ async def run_aep_heal_rollback(
     )
 
     errors = list(delete_result.get("errors") or [])
+    if disable_error:
+        errors.append(f"disable: {disable_error}")
     if publish_error:
         errors.append(f"republish: {publish_error}")
 
@@ -519,6 +618,7 @@ async def run_aep_heal_rollback(
         "mock": is_mock,
         "property_id": property_id,
         "deleted": delete_result.get("deleted"),
+        "disabled": (disable or {}).get("disabled"),
         "restored": restored,
         "errors": errors,
         "publish_status": publish.get("status"),

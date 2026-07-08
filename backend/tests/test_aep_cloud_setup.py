@@ -11,7 +11,11 @@ from unittest.mock import AsyncMock
 import pytest
 
 from services.aep_client import MockAEPClient, RealAEPClient
-from services.aep_cloud_setup import extract_dataset_id, run_aep_cloud_setup
+from services.aep_cloud_setup import (
+    ensure_aep_web_event_schema_for_connect,
+    extract_dataset_id,
+    run_aep_cloud_setup,
+)
 
 ALL_MODULES = {"form": True, "search": True, "webInteraction": True}
 
@@ -27,6 +31,51 @@ def _record():
         calls.append((step_id, status, result))
 
     return calls, on_step
+
+
+# --------------------------------------------------------------------------- #
+# ensure_aep_web_event_schema_for_connect
+# --------------------------------------------------------------------------- #
+def test_ensure_schema_reuses_saved_binding():
+    client = MockAEPClient(tenant_id="_acme")
+    service = AsyncMock()
+    result = _run(
+        ensure_aep_web_event_schema_for_connect(
+            aep_client=client,
+            autotag_service=service,
+            access_token="tok",
+            launch_credentials=object(),
+            property_id="PR1",
+            project_title="Acme",
+            selected_modules=ALL_MODULES,
+            existing_binding={"id": "https://ns.adobe.com/x/schemas/saved", "version": "2.0"},
+        )
+    )
+    assert result["schema_id"] == "https://ns.adobe.com/x/schemas/saved"
+    assert result["schema_version"] == "2.0"
+    assert result["created"] is False
+    service.find_xdm_schema_binding_on_property.assert_not_called()
+
+
+def test_ensure_schema_creates_when_missing():
+    client = MockAEPClient(tenant_id="_acme")
+    service = AsyncMock()
+    service.find_xdm_schema_binding_on_property = AsyncMock(return_value={})
+    result = _run(
+        ensure_aep_web_event_schema_for_connect(
+            aep_client=client,
+            autotag_service=service,
+            access_token="tok",
+            launch_credentials=object(),
+            property_id="PR1",
+            project_title="Acme",
+            selected_modules=ALL_MODULES,
+        )
+    )
+    assert result["created"] is True
+    assert result["schema_id"]
+    assert result["schema_title"] == "Acme Web Events Schema"
+    assert result["tenant_id"] == "_acme"
 
 
 # --------------------------------------------------------------------------- #

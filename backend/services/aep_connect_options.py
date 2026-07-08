@@ -26,6 +26,27 @@ from services.websdk_extension import ALLOY_DELEGATE_DESCRIPTOR, ALLOY_PACKAGE_N
 SCHEMA_LIST_ACCEPT = "application/vnd.adobe.xed-id+json"
 
 
+def parse_xdm_schema_binding_from_settings(settings_raw: Any) -> Dict[str, str]:
+    """Extract ``{id, version}`` from an alloy XDM-object data element settings JSON."""
+    try:
+        if isinstance(settings_raw, str):
+            settings = json.loads(settings_raw or "{}")
+        elif isinstance(settings_raw, dict):
+            settings = settings_raw
+        else:
+            return {}
+    except (TypeError, ValueError):
+        return {}
+    schema = settings.get("schema") if isinstance(settings, dict) else None
+    if not isinstance(schema, dict):
+        return {}
+    schema_id = str(schema.get("id") or "").strip()
+    if not schema_id:
+        return {}
+    version = str(schema.get("version") or "1.0").strip() or "1.0"
+    return {"id": schema_id, "version": version}
+
+
 def parse_tenant_schemas(body: Any) -> List[Dict[str, str]]:
     """``GET schemaregistry/tenant/schemas`` (xed-id) -> ``[{id, title, version}]``."""
     results = body.get("results") if isinstance(body, dict) else None

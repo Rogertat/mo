@@ -199,6 +199,10 @@ import {
   GtmRollbackProgressDialog,
   type GtmRollbackPhase,
 } from "@/components/gtm-rollback-progress-dialog"
+import {
+  AepRollbackProgressDialog,
+  type AepRollbackPhase,
+} from "@/components/aep-rollback-progress-dialog"
 import { AuditAdobeHealBlockersDialog } from "@/components/audit-adobe-heal-blockers-dialog"
 import {
   validateAdobeHealPrerequisites,
@@ -610,6 +614,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const [rollbackError, setRollbackError] = useState<string | null>(null)
   const [rollbackDialogOpen, setRollbackDialogOpen] = useState(false)
   const [rollbackPhase, setRollbackPhase] = useState<GtmRollbackPhase>("idle")
+  const [aepRollbackDialogOpen, setAepRollbackDialogOpen] = useState(false)
+  const [aepRollbackPhase, setAepRollbackPhase] = useState<AepRollbackPhase>("idle")
   const [rollbackProgressError, setRollbackProgressError] = useState<string | null>(null)
   const [rollbackProgressWarning, setRollbackProgressWarning] = useState<string | null>(null)
   const [healVerifyRunning, setHealVerifyRunning] = useState(false)
@@ -3365,6 +3371,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     }
 
     if (deployPlatform === "aep_websdk") {
+      setRollbackProgressError(null)
+      setRollbackProgressWarning(null)
+      setRollbackConfirmOpen(false)
+      setAepRollbackDialogOpen(true)
+      setAepRollbackPhase("running")
+
       let hadError = false
       try {
         for (const [implementationId, group] of implGroups) {
@@ -3405,7 +3417,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               continue
             }
             hadError = true
-            setRollbackError(result.message || "Failed to roll back AEP Web SDK Auto Heal.")
+            setRollbackProgressError(result.message || "Failed to roll back AEP Web SDK Auto Heal.")
             break
           } catch (err) {
             const message =
@@ -3415,15 +3427,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               continue
             }
             hadError = true
-            setRollbackError(message)
+            setRollbackProgressError(message)
             break
           }
         }
+
         if (!hadError) {
-          setRollbackConfirmOpen(false)
+          setAepRollbackPhase("success")
           setPendingBulkRollbackKeys(null)
           setPendingRollbackKey(null)
           setPendingRollback(null)
+        } else {
+          setAepRollbackPhase("error")
         }
       } finally {
         setRollingBackRowKey(null)
@@ -4306,6 +4321,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           }
         }}
         platformLabel={deployPlatformLabel(deployPlatform)}
+      />
+
+      <AepRollbackProgressDialog
+        open={aepRollbackDialogOpen}
+        phase={aepRollbackPhase}
+        error={rollbackProgressError}
+        warning={rollbackProgressWarning}
+        onOpenChange={(open) => {
+          setAepRollbackDialogOpen(open)
+          if (!open) {
+            setAepRollbackPhase("idle")
+            setRollbackProgressError(null)
+            setRollbackProgressWarning(null)
+          }
+        }}
       />
 
       <AlertDialog

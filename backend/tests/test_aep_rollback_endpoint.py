@@ -111,8 +111,20 @@ def _post(client):
     )
 
 
-def test_mock_mode_rollback_completes_and_marks_manifest(rollback_harness, monkeypatch):
-    monkeypatch.setenv("TAGS_MODE", "mock")
+def test_rollback_completes_and_marks_manifest(rollback_harness, monkeypatch):
+    import routers.autotag_routes as routes
+    import services.tags_client as tags_client_module
+    from services.tags_client import MockTagsClient
+
+    monkeypatch.setattr(
+        tags_client_module,
+        "get_tags_client",
+        lambda **kwargs: MockTagsClient(property_id="PRtest123"),
+    )
+    async def fake_authenticate(self, credentials):
+        return "tok-test"
+
+    monkeypatch.setattr(routes.AutotagService, "authenticate", fake_authenticate)
     client, config = rollback_harness
 
     resp = _post(client)
@@ -126,12 +138,11 @@ def test_mock_mode_rollback_completes_and_marks_manifest(rollback_harness, monke
     assert config.auto_tag_status == "rolled_back"
 
 
-def test_live_mode_builds_authenticated_tags_client(rollback_harness, monkeypatch):
+def test_rollback_always_builds_authenticated_tags_client(rollback_harness, monkeypatch):
     import routers.autotag_routes as routes
     import services.tags_client as tags_client_module
     from services.tags_client import MockTagsClient
 
-    monkeypatch.setenv("TAGS_MODE", "live")
     client, config = rollback_harness
 
     captured = {}
@@ -158,8 +169,7 @@ def test_live_mode_builds_authenticated_tags_client(rollback_harness, monkeypatc
     assert captured["auth_credentials"].client_secret == "sec-123"
 
 
-def test_already_rolled_back_400s_with_the_frontend_phrase(rollback_harness, monkeypatch):
-    monkeypatch.setenv("TAGS_MODE", "mock")
+def test_already_rolled_back_400s_with_the_frontend_phrase(rollback_harness):
     client, config = rollback_harness
     config.completion_details = _completion(rolled_back=True)
 
@@ -170,8 +180,7 @@ def test_already_rolled_back_400s_with_the_frontend_phrase(rollback_harness, mon
     assert "already rolled back" in resp.json()["detail"]
 
 
-def test_missing_manifest_400s(rollback_harness, monkeypatch):
-    monkeypatch.setenv("TAGS_MODE", "mock")
+def test_missing_manifest_400s(rollback_harness):
     client, config = rollback_harness
     config.completion_details = {"flow": "aep_websdk_heal"}
 

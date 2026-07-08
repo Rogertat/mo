@@ -101,8 +101,15 @@ class _FakeDb:
 async def test_execute_implementation_heal_branch_uses_short_steps_and_finalizes(monkeypatch, tmp_path):
     import autotag_main
     import services.aep_heal_run_logger as run_logger_module
+    import services.tags_client as tags_client_module
+    from services.tags_client import MockTagsClient
 
-    monkeypatch.setenv("TAGS_MODE", "mock")
+    # Factory is live-only; unit tests inject MockTagsClient directly.
+    monkeypatch.setattr(
+        tags_client_module,
+        "get_tags_client",
+        lambda **kwargs: MockTagsClient(property_id="PRtest123"),
+    )
     # Keep test log output out of the real backend/logs/ folders.
     monkeypatch.setattr(run_logger_module, "LOGS_ROOT", tmp_path)
 

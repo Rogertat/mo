@@ -74,6 +74,24 @@ def test_on_step_reports_every_step():
     assert all(r.get("mock") is True for _, status, r in calls if status == "completed")
 
 
+def test_reuses_existing_property_without_creating():
+    calls, on_step = _record()
+    manifest = _run(
+        run_websdk_tags_setup(
+            MockTagsClient(property_id="PRshouldNotUse"),
+            project_title="Acme",
+            domain="localhost:8001",
+            datastream_id="ds-abc",
+            property_id="PRexisting1234567890abcdef",
+            selected_modules={"form": True},
+            on_step=on_step,
+        )
+    )
+    assert manifest["property_id"] == "PRexisting1234567890abcdef"
+    prop_completed = next(r for s, st, r in calls if s == "property" and st == "completed")
+    assert prop_completed["reused_existing_property"] is True
+
+
 def test_datastream_id_flows_into_extension_step():
     calls, on_step = _record()
     _run(

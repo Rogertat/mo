@@ -12,15 +12,13 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ArrowRight, Database, Settings } from "lucide-react";
+import { ArrowRight, Database } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "@/components/ui/use-toast";
-import { API_CONFIG, getAuthRequestHeaders } from "@/lib/api-config";
+import { API_CONFIG } from "@/lib/api-config";
 import { TipCard } from '@/components/ui/tip-card'
 import { 
   getAutotagByProject, 
-  updateConfigDirect, 
-  triggerDynamicImplementation,
   prepareNewAutotagProject
 } from "@/lib/api/autotag-api";
 import {
@@ -46,7 +44,6 @@ import {
   isUsableLaunchPropertyId,
   resolveConfiguredLaunchPropertyId,
 } from "@/lib/adobe-launch-setup";
-import { buildDeployCredentials } from "@/lib/audit-deploy-credentials";
 import {
   autoSelectDatastreamId,
   autoSelectEnvironmentId,
@@ -374,9 +371,9 @@ export function AutoTagConfigureForm({
   const [launchEmbedEnvironment, setLaunchEmbedEnvironment] =
     useState<AdobeLaunchEmbedEnvironment>("staging");
 
-  // AEP connect options — publish environment + datastream come from the selected
-  // property; XDM schema is created during Deploy (cloud setup), not picked here.
-  const [selectedAepSchemaId, setSelectedAepSchemaId] = useState("");
+  // AEP connect options — publish environment + datastream; schema is created on Save.
+  const [storedAepSchemaId, setStoredAepSchemaId] = useState("");
+  const [storedAepSchemaVersion, setStoredAepSchemaVersion] = useState("");
   const [aepTenantId, setAepTenantId] = useState("");
   const [aepEnvironments, setAepEnvironments] = useState<AepEnvironmentOption[]>([]);
   const [selectedAepEnvironmentId, setSelectedAepEnvironmentId] = useState("");
@@ -389,7 +386,6 @@ export function AutoTagConfigureForm({
 
   // Add new state for the toggle buttons
   const [isSavingConfig, setIsSavingConfig] = useState<boolean>(false);
-  const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [configSaved, setConfigSaved] = useState<boolean>(false);
   const [isDeployLockedForUser, setIsDeployLockedForUser] = useState<boolean>(false);
 
@@ -478,7 +474,9 @@ export function AutoTagConfigureForm({
         setLaunchEmbedEnvironment(storedEmbed);
       }
       // AEP connect options (saved by the AEP Web SDK path)
-      if (schemaDetails.aep_schema_id) setSelectedAepSchemaId(String(schemaDetails.aep_schema_id));
+      if (schemaDetails.aep_schema_id) setStoredAepSchemaId(String(schemaDetails.aep_schema_id));
+      if (schemaDetails.aep_schema_version)
+        setStoredAepSchemaVersion(String(schemaDetails.aep_schema_version));
       if (schemaDetails.aep_tenant) setAepTenantId(String(schemaDetails.aep_tenant));
       if (schemaDetails.publish_environment_id)
         setSelectedAepEnvironmentId(String(schemaDetails.publish_environment_id));
@@ -1597,8 +1595,9 @@ export function AutoTagConfigureForm({
         // AEP Web SDK deploy uses x-sandbox-name for Platform APIs (tenant/schema/dataset).
         x_sandbox_name: isWebSdk(selectedAnalyticsTool) ? aepSandboxName.trim() : "",
 
-        // AEP connect options (property publish env + datastream; schema from Deploy).
-        aep_schema_id: isWebSdk(selectedAnalyticsTool) ? selectedAepSchemaId.trim() : "",
+        // AEP connect options — schema is provisioned on Save; pass through any stored ids.
+        aep_schema_id: isWebSdk(selectedAnalyticsTool) ? storedAepSchemaId.trim() : "",
+        aep_schema_version: isWebSdk(selectedAnalyticsTool) ? storedAepSchemaVersion.trim() : "",
         aep_schema_title: "",
         aep_tenant: isWebSdk(selectedAnalyticsTool) ? aepTenantId.trim() : "",
         publish_environment_id: isWebSdk(selectedAnalyticsTool)
@@ -1643,35 +1642,6 @@ export function AutoTagConfigureForm({
     onConfigurationSaved?.();
   };
 
-  // Helper function to build credentials object
-  const buildCredentials = (schemaDetails: any) => {
-    return buildDeployCredentials(schemaDetails);
-  };
-
-  // Helper function to build XDR config object
-  const buildXdrConfig = (projectDetails: any) => {
-    return {
-      project_id: projectDetails.project_id || projectId,
-      created_date: new Date().toISOString(),
-      updated_date: new Date().toISOString(),
-      project_title: projectDetails.project_title || project?.name || `Project ${projectId}`,
-      project_domain: projectDetails.project_domain || project?.domain || '',
-      project_platform: projectDetails.project_platform || project?.platform || 'Web',
-      details: projectDetails.details || null,
-      goals: projectDetails.goals || [],
-      project_details: projectDetails.project_details || null
-    };
-  };
-
-  // Helper function to validate configuration data
-  const validateConfiguration = (configurations: any[]) => {
-    if (!configurations || configurations.length === 0) {
-      throw new Error('No configuration found for this project. Please save configuration first.');
-    }
-    return configurations[0];
-  };
-
-  // Add new function to handle saving configuration
   const handleSaveConfiguration = async () => {
     if (isDeployLockedForUser) {
       toast({
@@ -1739,124 +1709,6 @@ export function AutoTagConfigureForm({
       });
     } finally {
       setIsSavingConfig(false);
-    }
-  };
-
-  // add new function to handle processing (placeholder for now)
-  const handleProcessConfiguration = async () => {
-    if (isDeployLockedForUser) {
-      toast({
-        title: "Payment Required",
-        description:
-          "Deploy implementation is locked. Please complete payment to unlock.",
-        variant: "default",
-      });
-      return;
-    }
-
-    setIsProcessing(true);
-    try {
-      // Step 1: Get and validate the latest configuration
-      const result = await getAutotagByProject(projectId);
-      const latestConfig = validateConfiguration(result.configurations || []);
-      console.log('📋 Using configuration:', latestConfig);
-
-      // GTM uses dedicated deploy trigger endpoint and the same process page/status polling.
-      if (isGtm(selectedAnalyticsTool)) {
-        const triggerResp = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/trigger-implementation`, {
-          method: 'POST',
-          headers: getAuthRequestHeaders(),
-          body: JSON.stringify({
-            config_id: latestConfig.id,
-            project_id: projectId,
-          }),
-        });
-
-        if (!triggerResp.ok) {
-          const errorData = await triggerResp.json().catch(() => ({}));
-          throw new Error(errorData.detail || `Failed to trigger GTM implementation: ${triggerResp.status}`);
-        }
-
-        const triggerData = await triggerResp.json();
-        console.log('🚀 GTM implementation triggered:', triggerData);
-        toast({
-          title: `${gtmDeployType === "server" ? "Server Side" : "Client Side"} GTM Implementation Started`,
-          description: `${gtmDeployType === "server" ? "Server Side" : "Client Side"} GTM deploy has started. You can monitor logs in the process page.`,
-          variant: "default",
-        });
-        navigate(`/deploy/process/${projectId}?implementationId=${triggerData.implementation_id}`);
-        return;
-      }
-
-      // Step 2: Extract schema and project details
-      const schemaDetails = latestConfig.auto_tag_schema_details || {};
-      const projectDetails = latestConfig.auto_tag_project_details || {};
-
-      console.log('🔧 Schema Details:', schemaDetails);
-      console.log('📊 Project Details:', projectDetails);
-
-      // Step 3: Build configuration objects using helper functions
-      const credentials = buildCredentials(schemaDetails);
-      const xdrConfig = buildXdrConfig(projectDetails);
-
-      // Step 4: Update config files with the extracted data
-      const configUpdateResult = await updateConfigDirect({
-        credentials,
-        xdr_config: {
-          ...xdrConfig,
-          project_details: null,
-          // Ensure backend AEP deploy uses correct sandbox header
-          x_sandbox_name:
-            (schemaDetails?.x_sandbox_name ||
-              schemaDetails?.sandbox_name ||
-              aepSandboxName ||
-              "").trim(),
-        },
-      });
-
-      console.log(' Config files updated:', configUpdateResult);
-
-      // Step 5: Trigger dynamic implementation
-      // For Tealium, report suites are not needed (only username and key)
-      const dynamicResult = await triggerDynamicImplementation({
-        xdr_config: xdrConfig,
-        credentials,
-        config_structure: 'auto',
-        credentials_structure: 'auto',
-        report_suite_dev:
-          isTealium(project?.analyticsTool) || isWebSdk(selectedAnalyticsTool)
-            ? ""
-            : reportSuiteName1,
-        report_suite_staging:
-          isTealium(project?.analyticsTool) || isWebSdk(selectedAnalyticsTool)
-            ? ""
-            : reportSuiteName2,
-        report_suite_prod:
-          isTealium(project?.analyticsTool) || isWebSdk(selectedAnalyticsTool)
-            ? ""
-            : reportSuiteName3,
-      });
-
-      console.log('🚀 Dynamic implementation triggered:', dynamicResult);
-
-      toast({
-        title: "Dynamic Implementation Started",
-        description: "Auto-tag implementation has been triggered successfully using dynamic integration. You can monitor progress in the process page.",
-        variant: "default",
-      });
-      
-      // Redirect to process page with implementation id
-      navigate(`/deploy/process/${projectId}?implementationId=${dynamicResult.implementation_id}`);
-      
-    } catch (error) {
-      console.error('❌ Error processing configuration:', error);
-      toast({
-        title: "Error",
-        description: error instanceof Error ? error.message : "Failed to process configuration",
-        variant: "destructive",
-      });
-    } finally {
-      setIsProcessing(false);
     }
   };
 
@@ -2577,7 +2429,7 @@ export function AutoTagConfigureForm({
                     />
                     <p className="text-sm text-muted-foreground">
                       Used as the <code className="text-xs">x-sandbox-name</code> header for AEP Schema Registry and Catalog APIs (matches your Postman collection). If blank, the backend will use <code className="text-xs">AEP_SANDBOX_NAME</code> from server env (or fall back to <code className="text-xs">prod</code>).
-                      {" "}The Web Events XDM schema is created automatically when you run Deploy — you do not pick it here.
+                      {" "}The Web Events XDM schema is created automatically when you save configuration.
                     </p>
                   </div>
                 )}
@@ -2698,28 +2550,6 @@ export function AutoTagConfigureForm({
             </Card>
           )}
 
-          {/* Configuration Saved Success Indicator */}
-          {configSaved && (
-            <Card className="border-green-200 bg-green-50">
-              <CardContent className="pt-6">
-                <div className="flex items-center space-x-2">
-                  <div className="w-2 h-2 bg-green-500 rounded-full"></div>
-                  <p className="text-sm text-green-700 font-medium">
-                    {connectOnly
-                      ? `${deployPlatformLabel(
-                          deployOption === "gtm"
-                            ? "gtm"
-                            : deployOption === "websdk"
-                              ? "aep_websdk"
-                              : "adobe_launch"
-                        )} configuration saved. Auto Heal is now enabled.`
-                      : "Configuration saved successfully! You can now implement Deploy."}
-                  </p>
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
           {/* Actions */}
           <div className="flex justify-between mt-6">
             {step > 1 && !isTealium(selectedAnalyticsTool) && (
@@ -2736,35 +2566,20 @@ export function AutoTagConfigureForm({
               {step === 1 ? (
                 // Step 1: Show different buttons based on analytics tool
                 isTealium(selectedAnalyticsTool) ? (
-                  // Tealium: Show Save Configuration directly (no Step 2)
-                  <>
-                    {!configSaved && (
-                      <Button 
-                        type="button" 
-                        variant="outline"
-                        onClick={handleSaveConfiguration}
-                        disabled={
-                          isDeployLockedForUser ||
-                          isSavingConfig ||
-                          !username.trim() ||
-                          !key.trim()
-                        }
-                      >
-                        {isSavingConfig ? "Saving..." : "Save Configuration"}
-                        <Database className="w-4 h-4 ml-2" />
-                      </Button>
-                    )}
-                    {configSaved && !connectOnly && (
-                      <Button 
-                        type="button"
-                        onClick={handleProcessConfiguration}
-                        disabled={isDeployLockedForUser || isProcessing}
-                      >
-                        {isProcessing ? "Processing..." : "Implement Deploy"}
-                        <Settings className="w-4 h-4 ml-2" />
-                      </Button>
-                    )}
-                  </>
+                  <Button 
+                    type="button" 
+                    variant="outline"
+                    onClick={handleSaveConfiguration}
+                    disabled={
+                      isDeployLockedForUser ||
+                      isSavingConfig ||
+                      !username.trim() ||
+                      !key.trim()
+                    }
+                  >
+                    {isSavingConfig ? "Saving..." : configSaved ? "Saved" : "Save Configuration"}
+                    <Database className="w-4 h-4 ml-2" />
+                  </Button>
                 ) : (
                   // Adobe/GTM: Show Next button to go to Step 2
                   <Button 
@@ -2785,7 +2600,7 @@ export function AutoTagConfigureForm({
               ) : (
                 // Step 2: Shown for Adobe/GTM (Tealium skips this)
                 <>
-                  {(!configSaved || connectOnly) && (() => {
+                  {(() => {
                     const usingExistingProperty =
                       propertyMode === "existing" && Boolean(selectedProperty.trim());
                     const datastreamsReady =
@@ -2838,22 +2653,16 @@ export function AutoTagConfigureForm({
                              !companyId.trim()))
                       }
                     >
-                      {isSavingConfig ? "Saving..." : "Save Configuration"}
+                      {isSavingConfig
+                        ? "Saving..."
+                        : configSaved && !connectOnly
+                          ? "Saved"
+                          : "Save Configuration"}
                       <Database className="w-4 h-4 ml-2" />
                     </Button>
                     </div>
                     )
                   })()}
-                  {configSaved && !connectOnly && (
-                    <Button 
-                      type="button"
-                      onClick={handleProcessConfiguration}
-                      disabled={isDeployLockedForUser || isProcessing}
-                    >
-                      {isProcessing ? "Processing..." : "Implement Deploy"}
-                      <Settings className="w-4 h-4 ml-2" />
-                    </Button>
-                  )}
                 </>
               )}
             </div>

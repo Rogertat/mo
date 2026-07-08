@@ -75,3 +75,34 @@ def resolve_aep_schema_id(
     if isinstance(completion_details, dict):
         return _first_non_blank(completion_details, "schema_id")
     return ""
+
+
+def resolve_aep_schema_version(
+    schema_details: Dict[str, Any],
+    completion_details: Any = None,
+    *,
+    default: str = "1.0",
+) -> str:
+    """XDM schema version paired with ``resolve_aep_schema_id`` (Reactor requires both)."""
+    version = _first_non_blank(schema_details, "aep_schema_version", "schema_version")
+    if version:
+        return version
+    if isinstance(completion_details, dict):
+        version = _first_non_blank(completion_details, "schema_version")
+        if version:
+            return version
+    return default
+
+
+def resolve_aep_schema_binding(
+    schema_details: Dict[str, Any],
+    completion_details: Any = None,
+) -> Dict[str, str]:
+    """Return ``{id, version}`` for alloy XDM data elements — empty id when unknown."""
+    schema_id = resolve_aep_schema_id(schema_details, completion_details)
+    if not schema_id:
+        return {"id": "", "version": "1.0"}
+    return {
+        "id": schema_id,
+        "version": resolve_aep_schema_version(schema_details, completion_details),
+    }

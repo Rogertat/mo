@@ -95,3 +95,20 @@ def test_resolve_aep_schema_id_falls_back_to_deploy_manifest():
         {},
         {"schema_id": "https://ns.adobe.com/x/schemas/deploy"},
     ) == "https://ns.adobe.com/x/schemas/deploy"
+
+
+def test_resolve_aep_schema_version_prefers_saved_connect_form():
+    from services.aep_config import resolve_aep_schema_version
+
+    assert resolve_aep_schema_version({"aep_schema_version": "2.1"}) == "2.1"
+
+
+def test_resolve_aep_schema_binding_pairs_id_and_version():
+    from services.aep_config import resolve_aep_schema_binding
+
+    assert resolve_aep_schema_binding(
+        {
+            "aep_schema_id": "https://ns.adobe.com/x/schemas/saved",
+            "aep_schema_version": "3.0",
+        }
+    ) == {"id": "https://ns.adobe.com/x/schemas/saved", "version": "3.0"}

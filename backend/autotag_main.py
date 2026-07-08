@@ -1672,6 +1672,72 @@ class AutotagService:
         existing_id = find_installed_extension_id(listing.json() if listing.text else {})
         return {"extension_id": existing_id, "property_id": property_id, "reused": bool(existing_id)}
 
+    async def find_xdm_schema_binding_on_property(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+    ) -> Dict[str, str]:
+        """Reuse schema {id, version} from an existing alloy XDM data element on the property."""
+        from services.aep_connect_options import parse_xdm_schema_binding_from_settings
+        from services.websdk_rules import XDM_DATA_ELEMENT_DELEGATE
+
+        headers = self._reactor_request_headers(access_token, credentials)
+        url = f"{self.base_url}/properties/{property_id}/data_elements"
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.get(url, headers=headers, params={"page[size]": 100})
+        if response.status_code != 200:
+            logger.warning(
+                "Could not list data elements on property %s for schema reuse: %s",
+                property_id,
+                response.text[:300],
+            )
+            return {}
+        body = response.json() if response.text else {}
+        rows = body.get("data") if isinstance(body, dict) else None
+        for row in rows or []:
+            if not isinstance(row, dict):
+                continue
+            attrs = row.get("attributes") or {}
+            if str(attrs.get("delegate_descriptor_id") or "") != XDM_DATA_ELEMENT_DELEGATE:
+                continue
+            binding = parse_xdm_schema_binding_from_settings(attrs.get("settings"))
+            if binding.get("id"):
+                return binding
+        return {}
+
+    async def find_xdm_data_element_by_name(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        name: str,
+    ) -> Dict[str, Any]:
+        """Return an existing alloy XDM-object data element on the property by exact name."""
+        from services.websdk_rules import XDM_DATA_ELEMENT_DELEGATE
+
+        target_name = str(name or "").strip()
+        if not target_name:
+            return {}
+        headers = self._reactor_request_headers(access_token, credentials)
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            item = await self.find_property_resource_by_name(
+                client,
+                headers,
+                property_id,
+                "data_elements",
+                target_name,
+            )
+        if not item:
+            return {}
+        attrs = item.get("attributes") or {}
+        if str(attrs.get("delegate_descriptor_id") or "") != XDM_DATA_ELEMENT_DELEGATE:
+            return {}
+        data_element_id = str(item.get("id") or "").strip()
+        if not data_element_id:
+            return {}
+        return {"data_element_id": data_element_id, "name": target_name}
+
     async def create_xdm_data_element(
         self,
         access_token: str,
@@ -1852,6 +1918,180 @@ class AutotagService:
             "name": name,
             "data_element_refs": refs,
         }
+
+    async def _websdk_extension_attach_plans(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        *,
+        dependency_head_ids: List[str],
+        extensions_rel_url: str,
+        read_headers: Dict[str, str],
+        co_publish: bool,
+        environment_id: str = "",
+        environment_upstream_extension_revision_ids: Optional[AbstractSet[str]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Plan extension attach/remove steps for a joined Web SDK library.
+
+        Re-attaching an extension HEAD with ``revise`` while the library already holds any
+        revision of that extension returns Reactor ``invalid-extension``. When the property
+        has a newer revision (package upgrade), remove the stale library row(s) first, then
+        attach the latest revision snapshot directly.
+        """
+        from collections import defaultdict
+
+        from services.websdk_publish import extract_relationship_row_ids, extract_revision_origin_id
+
+        dependency_head_ids = [
+            str(head_id).strip() for head_id in (dependency_head_ids or []) if str(head_id or "").strip()
+        ]
+        if not dependency_head_ids:
+            return []
+
+        origin_to_library_rows: Dict[str, List[str]] = defaultdict(list)
+        existing_library_revision_ids: Set[str] = set()
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            existing_ext = await client.get(extensions_rel_url, headers=read_headers)
+        if existing_ext.status_code == 200 and existing_ext.text:
+            for row_id in extract_relationship_row_ids(existing_ext.json()):
+                existing_library_revision_ids.add(row_id)
+                async with httpx.AsyncClient(timeout=60.0) as client:
+                    rev = await client.get(
+                        f"{self.base_url}/extensions/{row_id}", headers=read_headers
+                    )
+                if rev.status_code == 200 and rev.text:
+                    origin = extract_revision_origin_id(rev.json())
+                    if origin:
+                        origin_to_library_rows[origin].append(row_id)
+
+        plans: List[Dict[str, Any]] = []
+        for head_id in dependency_head_ids:
+            resolved_head_id, latest_revision_id, _, _ = await self._resolve_latest_launch_extension_revision(
+                access_token, credentials, head_id
+            )
+            resolved_head_id = resolved_head_id or head_id
+            library_rows = list(origin_to_library_rows.get(resolved_head_id) or [])
+
+            if not library_rows:
+                plans.append({
+                    "head_id": resolved_head_id,
+                    "attach_id": resolved_head_id,
+                    "revise": True,
+                    "remove_row_ids": [],
+                })
+                continue
+
+            if not co_publish:
+                continue
+
+            attach_revision_id = str(latest_revision_id or "").strip()
+            scheduled_revision = await self.schedule_launch_extension_revision_for_library(
+                access_token,
+                credentials,
+                resolved_head_id,
+                target_build_environment_id=environment_id,
+                environment_upstream_extension_revision_ids=(
+                    environment_upstream_extension_revision_ids or set()
+                ),
+                co_publish_with_dependent_revisions=True,
+            )
+            if scheduled_revision:
+                attach_revision_id = scheduled_revision
+            elif attach_revision_id and attach_revision_id in existing_library_revision_ids:
+                continue
+
+            if not attach_revision_id or attach_revision_id in existing_library_revision_ids:
+                continue
+
+            stale_rows = [row_id for row_id in library_rows if row_id != attach_revision_id]
+            logger.info(
+                "Web SDK library publish replacing stale extension %s rows %s with revision %s",
+                resolved_head_id,
+                stale_rows,
+                attach_revision_id,
+            )
+            plans.append({
+                "head_id": resolved_head_id,
+                "attach_id": attach_revision_id,
+                "revise": False,
+                "remove_row_ids": stale_rows,
+            })
+        return plans
+
+    async def _websdk_joined_library_resource_attach_plans(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        *,
+        resource_type: str,
+        attach_revision_ids: List[str],
+        typed_rel_url: str,
+        read_headers: Dict[str, str],
+    ) -> List[Dict[str, Any]]:
+        """Plan remove-then-attach steps for prepared revision snapshots on a joined library.
+
+        Re-attaching an upstream revision snapshot that is already in the library fails the
+        build with "revision N is already upstream". Replace stale rows for the same origin
+        with the fresh co-publish revision instead.
+        """
+        from collections import defaultdict
+
+        from services.websdk_publish import extract_relationship_row_ids, extract_revision_origin_id
+
+        attach_revision_ids = [
+            str(revision_id).strip()
+            for revision_id in (attach_revision_ids or [])
+            if str(revision_id or "").strip()
+        ]
+        if not attach_revision_ids:
+            return []
+
+        origin_to_library_rows: Dict[str, List[str]] = defaultdict(list)
+        existing_library_revision_ids: Set[str] = set()
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            existing = await client.get(typed_rel_url, headers=read_headers)
+        if existing.status_code == 200 and existing.text:
+            for row_id in extract_relationship_row_ids(existing.json()):
+                existing_library_revision_ids.add(row_id)
+                async with httpx.AsyncClient(timeout=60.0) as client:
+                    revision_response = await client.get(
+                        f"{self.base_url}/{resource_type}/{row_id}",
+                        headers=read_headers,
+                    )
+                if revision_response.status_code == 200 and revision_response.text:
+                    origin = extract_revision_origin_id(revision_response.json())
+                    if origin:
+                        origin_to_library_rows[origin].append(row_id)
+
+        plans: List[Dict[str, Any]] = []
+        for attach_revision_id in attach_revision_ids:
+            if attach_revision_id in existing_library_revision_ids:
+                continue
+
+            origin = attach_revision_id
+            try:
+                resource_payload = await self.get_launch_resource(
+                    access_token, credentials, resource_type, attach_revision_id
+                )
+                origin = launch_resource_origin_id(resource_payload.get("data") or {}) or attach_revision_id
+            except HTTPException:
+                pass
+            library_rows = list(origin_to_library_rows.get(origin) or [])
+            stale_rows = [row_id for row_id in library_rows if row_id != attach_revision_id]
+            if stale_rows or not library_rows:
+                logger.info(
+                    "Web SDK library publish replacing stale %s origin %s rows %s with revision %s",
+                    resource_type,
+                    origin,
+                    stale_rows,
+                    attach_revision_id,
+                )
+                plans.append({
+                    "attach_id": attach_revision_id,
+                    "revise": False,
+                    "remove_row_ids": stale_rows,
+                })
+        return plans
 
     async def build_and_publish_websdk(
         self,
@@ -2127,6 +2367,10 @@ class AutotagService:
                         ),
                     )
 
+        is_rollback_republish = bool(
+            remove_revision_rows or remove_rows_by_origin or remove_resource_ids
+        )
+
         # 4) Attach resources + their extension dependencies (alloy + core), per type.
         #    On a JOINED library, a dependency whose ORIGIN is already attached is skipped
         #    (the occupant's own alloy/core row must not be duplicated or claimed as ours).
@@ -2134,7 +2378,145 @@ class AutotagService:
         #    later strip exactly them — the per-bulb rollback contract.
         attach_ids: Dict[str, List[str]] = {k: list(v) for k, v in (resource_ids or {}).items() if v}
         attached_revision_rows: Dict[str, List[str]] = {}
-        if attach_ids:
+        resource_attach_plans: Dict[str, List[Dict[str, Any]]] = {}
+        attached_extension_head_ids: List[str] = []
+        co_publish_extension_revision_ids: Set[str] = set()
+        co_publish = bool(
+            (attach_ids.get("rules") or []) or (attach_ids.get("data_elements") or [])
+        )
+        env_upstream_ext_ids: Set[str] = set()
+        if env_id:
+            env_upstream_ext_ids = await self.capture_environment_upstream_extension_revision_ids(
+                access_token, credentials, env_id
+            )
+        if is_rollback_republish and not co_publish:
+            extension_candidate_ids: Set[str] = set()
+            ext_url = f"{self.base_url}/properties/{property_id}/extensions"
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                ext_response = await client.get(ext_url, headers=read_headers)
+            if ext_response.status_code == 200:
+                for row in (ext_response.json() or {}).get("data", []):
+                    attrs = (row or {}).get("attributes") or {}
+                    if str(attrs.get("name") or "").strip().lower() in (
+                        ALLOY_PACKAGE_NAME, CORE_EXTENSION_NAME,
+                    ) and row.get("id"):
+                        extension_candidate_ids.add(str(row["id"]))
+            if extension_candidate_ids:
+                rollback_copublish_session = LaunchCoPublishSession()
+                scheduled_rollback_extensions = await self._schedule_extension_refs_for_library_publish(
+                    access_token,
+                    credentials,
+                    extension_candidate_ids,
+                    copublish_session=rollback_copublish_session,
+                    target_build_environment_id=env_id,
+                    environment_upstream_extension_revision_ids=env_upstream_ext_ids,
+                    co_publish_with_dependent_revisions=False,
+                )
+                if scheduled_rollback_extensions:
+                    attach_ids["extensions"] = sorted(scheduled_rollback_extensions)
+                    co_publish_extension_revision_ids = set(scheduled_rollback_extensions)
+                    logger.info(
+                        "Web SDK rollback republish scheduling %d upgraded extension "
+                        "revision(s) before build",
+                        len(scheduled_rollback_extensions),
+                    )
+        if attach_ids and co_publish:
+            copublish_session = LaunchCoPublishSession()
+            input_rule_ids = [
+                str(resource_id).strip()
+                for resource_id in (attach_ids.get("rules") or [])
+                if str(resource_id or "").strip()
+            ]
+            input_data_element_ids = [
+                str(resource_id).strip()
+                for resource_id in (attach_ids.get("data_elements") or [])
+                if str(resource_id or "").strip()
+            ]
+            extension_candidate_ids: Set[str] = set()
+            ext_url = f"{self.base_url}/properties/{property_id}/extensions"
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                ext_response = await client.get(ext_url, headers=read_headers)
+            if ext_response.status_code == 200:
+                for row in (ext_response.json() or {}).get("data", []):
+                    attrs = (row or {}).get("attributes") or {}
+                    if str(attrs.get("name") or "").strip().lower() in (
+                        ALLOY_PACKAGE_NAME, CORE_EXTENSION_NAME,
+                    ) and row.get("id"):
+                        extension_candidate_ids.add(str(row["id"]))
+            extension_refs = await self._collect_extension_refs_for_library_publish(
+                access_token,
+                credentials,
+                rule_ids=input_rule_ids,
+                data_element_ids=input_data_element_ids,
+                extension_candidate_ids=extension_candidate_ids,
+                co_publish=True,
+            )
+            logger.info(
+                "Web SDK co-publish scheduling %d extension ref(s) before dependent revisions",
+                len(extension_refs),
+            )
+            scheduled_extension_revisions = await self._schedule_extension_refs_for_library_publish(
+                access_token,
+                credentials,
+                extension_refs,
+                copublish_session=copublish_session,
+                target_build_environment_id=env_id,
+                environment_upstream_extension_revision_ids=env_upstream_ext_ids,
+                co_publish_with_dependent_revisions=True,
+            )
+            co_publish_extension_revision_ids = set(scheduled_extension_revisions)
+            prepared: Dict[str, List[str]] = {
+                "rules": [],
+                "data_elements": [],
+                "extensions": sorted(scheduled_extension_revisions),
+            }
+            for resource_type in ("rules", "data_elements"):
+                revised_ids: List[str] = []
+                for resource_id in attach_ids.get(resource_type) or []:
+                    resource_id = str(resource_id or "").strip()
+                    if not resource_id:
+                        continue
+                    revised_id = await self.revise_launch_resource_for_co_publish(
+                        access_token, credentials, resource_type, resource_id
+                    )
+                    if revised_id:
+                        revised_ids.append(revised_id)
+                prepared[resource_type] = revised_ids
+            if copublish_session.bumped_extension_heads:
+                prepared = await self._reconcile_co_publish_dependent_resource_revisions(
+                    access_token,
+                    credentials,
+                    prepared,
+                    bumped_extension_heads=copublish_session.bumped_extension_heads,
+                    copublish_session=copublish_session,
+                )
+            attach_ids = dedupe_launch_prepared_resources(prepared)
+            for extension_revision_id in attach_ids.get("extensions") or []:
+                extension_payload = await self.get_launch_resource(
+                    access_token, credentials, "extensions", extension_revision_id
+                )
+                extension_head_id = launch_resource_origin_id(
+                    extension_payload.get("data") or {}
+                )
+                if extension_head_id:
+                    attached_extension_head_ids.append(extension_head_id)
+            attached_extension_head_ids = list(dict.fromkeys(attached_extension_head_ids))
+            if (
+                not attach_ids.get("extensions")
+                and library_ownership != LIBRARY_OWNERSHIP_EXISTING
+            ):
+                fallback_extension_ids = list(extension_candidate_ids)
+                fallback_extension_ids.extend(
+                    await self.collect_launch_resource_extension_dependency_ids(
+                        access_token,
+                        credentials,
+                        input_rule_ids,
+                        input_data_element_ids,
+                    )
+                )
+                attach_ids["extensions"] = list(dict.fromkeys(fallback_extension_ids))
+                attached_extension_head_ids = list(attach_ids["extensions"])
+        elif attach_ids:
             ext_url = f"{self.base_url}/properties/{property_id}/extensions"
             async with httpx.AsyncClient(timeout=60.0) as client:
                 ext_response = await client.get(ext_url, headers=read_headers)
@@ -2146,32 +2528,119 @@ class AutotagService:
                         ALLOY_PACKAGE_NAME, CORE_EXTENSION_NAME,
                     ) and row.get("id"):
                         dependency_ids.append(str(row["id"]))
-                if dependency_ids and library_ownership == LIBRARY_OWNERSHIP_EXISTING:
+                resource_extension_ids = await self.collect_launch_resource_extension_dependency_ids(
+                    access_token,
+                    credentials,
+                    list(attach_ids.get("rules") or []),
+                    list(attach_ids.get("data_elements") or []),
+                )
+                dependency_ids = list(dict.fromkeys(dependency_ids + resource_extension_ids))
+                attach_ids.setdefault("extensions", [])
+                attach_ids["extensions"] = list(dict.fromkeys(
+                    attach_ids["extensions"] + dependency_ids
+                ))
+                attached_extension_head_ids = list(attach_ids.get("extensions") or [])
+
+        if attach_ids and library_ownership == LIBRARY_OWNERSHIP_EXISTING:
+            for resource_type in ("rules", "data_elements", "extensions"):
+                revision_ids = attach_ids.get(resource_type) or []
+                if not revision_ids:
+                    continue
+                plans = await self._websdk_joined_library_resource_attach_plans(
+                    access_token,
+                    credentials,
+                    resource_type=resource_type,
+                    attach_revision_ids=revision_ids,
+                    typed_rel_url=_typed_rel_url(resource_type),
+                    read_headers=read_headers,
+                )
+                if plans:
+                    resource_attach_plans[resource_type] = plans
+
+        if attach_ids:
+            async def _execute_resource_attach_plans(
+                resource_type: str,
+                plans: List[Dict[str, Any]],
+            ) -> None:
+                pre_rows: Set[str] = set()
+                if library_ownership == LIBRARY_OWNERSHIP_EXISTING:
                     async with httpx.AsyncClient(timeout=60.0) as client:
-                        existing_ext = await client.get(
-                            _typed_rel_url("extensions"), headers=read_headers
+                        pre_response = await client.get(
+                            _typed_rel_url(resource_type), headers=read_headers
                         )
-                    existing_origins: Set[str] = set()
-                    if existing_ext.status_code == 200 and existing_ext.text:
-                        for row_id in extract_relationship_row_ids(existing_ext.json()):
-                            async with httpx.AsyncClient(timeout=60.0) as client:
-                                rev = await client.get(
-                                    f"{self.base_url}/extensions/{row_id}", headers=read_headers
-                                )
-                            if rev.status_code == 200 and rev.text:
-                                origin = extract_revision_origin_id(rev.json())
-                                if origin:
-                                    existing_origins.add(origin)
-                    dependency_ids = [d for d in dependency_ids if d not in existing_origins]
-                if dependency_ids:
-                    attach_ids.setdefault("extensions", [])
-                    attach_ids["extensions"] = list(dict.fromkeys(attach_ids["extensions"] + dependency_ids))
-            for resource_type in LIBRARY_RESOURCE_TYPES:
+                    if pre_response.status_code == 200 and pre_response.text:
+                        pre_rows = set(extract_relationship_row_ids(pre_response.json()))
+                for plan in plans:
+                    remove_row_ids = [
+                        str(row_id).strip()
+                        for row_id in (plan.get("remove_row_ids") or [])
+                        if str(row_id or "").strip()
+                    ]
+                    if remove_row_ids:
+                        remove_payload = build_library_typed_resources_payload(
+                            resource_type, remove_row_ids, revise=False
+                        )
+                        async with httpx.AsyncClient(timeout=60.0) as client:
+                            remove_response = await client.request(
+                                "DELETE",
+                                _typed_rel_url(resource_type),
+                                headers=headers,
+                                json=remove_payload,
+                            )
+                        if remove_response.status_code not in (200, 201, 204):
+                            raise HTTPException(
+                                status_code=remove_response.status_code,
+                                detail=(
+                                    f"Failed to remove stale {resource_type} from library "
+                                    f"{library_id}: {remove_response.text}"
+                                ),
+                            )
+                        pre_rows -= set(remove_row_ids)
+                    attach_id = str(plan.get("attach_id") or "").strip()
+                    if not attach_id:
+                        continue
+                    attach = build_library_typed_resources_payload(
+                        resource_type,
+                        [attach_id],
+                        revise=bool(plan.get("revise", False)),
+                    )
+                    async with httpx.AsyncClient(timeout=60.0) as client:
+                        attach_response = await client.post(
+                            _typed_rel_url(resource_type), headers=headers, json=attach
+                        )
+                    if attach_response.status_code not in (200, 201):
+                        raise HTTPException(
+                            status_code=attach_response.status_code,
+                            detail=(
+                                f"Failed to attach {resource_type} to library {library_id}: "
+                                f"{attach_response.text}"
+                            ),
+                        )
+                    post_rows = (
+                        extract_relationship_row_ids(attach_response.json())
+                        if attach_response.text else []
+                    )
+                    new_rows = [row_id for row_id in post_rows if row_id not in pre_rows]
+                    pre_rows.update(post_rows)
+                    if new_rows:
+                        attached_revision_rows.setdefault(resource_type, []).extend(new_rows)
+
+            for resource_type, plans in resource_attach_plans.items():
+                await _execute_resource_attach_plans(resource_type, plans)
+
+            async def _bulk_attach_typed_resources(
+                resource_type: str,
+                resource_ids: List[str],
+                *,
+                revise: bool,
+            ) -> None:
                 attach = build_library_typed_resources_payload(
-                    resource_type, attach_ids.get(resource_type) or [], revise=True
+                    resource_type,
+                    resource_ids,
+                    revise=revise,
                 )
                 if not attach["data"]:
-                    continue
+                    return
                 pre_rows: Set[str] = set()
                 if library_ownership == LIBRARY_OWNERSHIP_EXISTING:
                     async with httpx.AsyncClient(timeout=60.0) as client:
@@ -2196,9 +2665,61 @@ class AutotagService:
                     extract_relationship_row_ids(attach_response.json())
                     if attach_response.text else []
                 )
-                new_rows = [rid for rid in post_rows if rid not in pre_rows]
+                new_rows = [row_id for row_id in post_rows if row_id not in pre_rows]
                 if new_rows:
-                    attached_revision_rows[resource_type] = new_rows
+                    attached_revision_rows.setdefault(resource_type, []).extend(new_rows)
+
+            for resource_type in LIBRARY_RESOURCE_TYPES:
+                if resource_type in resource_attach_plans:
+                    continue
+                resource_ids = [
+                    str(resource_id).strip()
+                    for resource_id in (attach_ids.get(resource_type) or [])
+                    if str(resource_id or "").strip()
+                ]
+                if not resource_ids:
+                    continue
+                if resource_type == "extensions":
+                    revision_snapshot_ids = [
+                        resource_id
+                        for resource_id in resource_ids
+                        if resource_id in co_publish_extension_revision_ids
+                    ]
+                    extension_head_ids = [
+                        resource_id
+                        for resource_id in resource_ids
+                        if resource_id not in co_publish_extension_revision_ids
+                    ]
+                    await _bulk_attach_typed_resources(
+                        resource_type,
+                        revision_snapshot_ids,
+                        revise=False,
+                    )
+                    await _bulk_attach_typed_resources(
+                        resource_type,
+                        extension_head_ids,
+                        revise=True,
+                    )
+                    continue
+                await _bulk_attach_typed_resources(
+                    resource_type,
+                    resource_ids,
+                    revise=not co_publish,
+                )
+
+        # 4b) Joined occupant libraries (e.g. the customer's dev library) are often
+        #     submitted/approved; Reactor refuses to build until they are back in
+        #     development — same unwind path as Adobe Launch heal publish.
+        library_payload = await self.get_launch_library(access_token, credentials, library_id)
+        lib_state = launch_library_publishing_state(library_payload)
+        logger.info(
+            "Web SDK library %s publishing state before build: %r",
+            library_id,
+            lib_state or "development",
+        )
+        await self._unwind_launch_library_for_environment_release(
+            access_token, credentials, library_id
+        )
 
         # 5) Build and poll to a terminal state (dev builds are async server-side).
         build_url = f"{self.base_url}/libraries/{library_id}/builds"
@@ -2211,30 +2732,33 @@ class AutotagService:
             )
         build_body = build_response.json() if build_response.text else {}
         build_id = extract_build_id(build_body)
-        status = build_status_from_response(build_body)
-
-        deadline = asyncio.get_event_loop().time() + max(poll_timeout_s, 0.0)
-        while not is_build_terminal(status) and asyncio.get_event_loop().time() < deadline:
-            await asyncio.sleep(max(poll_interval_s, 0.05))
-            status_url = f"{self.base_url}/builds/{build_id}"
-            async with httpx.AsyncClient(timeout=60.0) as client:
-                status_response = await client.get(status_url, headers=read_headers)
-            if status_response.status_code == 200:
-                status = build_status_from_response(status_response.json() if status_response.text else {})
-
-        if status == "failed":
-            raise HTTPException(
-                status_code=502,
-                detail=f"Web SDK library build {build_id} FAILED (library {library_id}).",
+        try:
+            completed_build = await self.wait_for_launch_build(
+                access_token,
+                credentials,
+                build_id,
+                max_wait_sec=poll_timeout_s,
+                poll_interval_sec=poll_interval_s,
             )
-        if not is_build_terminal(status):
-            raise HTTPException(
-                status_code=504,
-                detail=(
-                    f"Web SDK library build {build_id} still '{status}' after "
-                    f"{poll_timeout_s:.0f}s (library {library_id})."
-                ),
-            )
+        except HTTPException as exc:
+            if exc.status_code == 400:
+                raise HTTPException(
+                    status_code=502,
+                    detail=(
+                        f"Web SDK library build {build_id} FAILED (library {library_id}). "
+                        f"{exc.detail}"
+                    ),
+                ) from exc
+            if exc.status_code == 408:
+                raise HTTPException(
+                    status_code=504,
+                    detail=(
+                        f"Web SDK library build {build_id} still in progress after "
+                        f"{poll_timeout_s:.0f}s (library {library_id})."
+                    ),
+                ) from exc
+            raise
+        status = build_status_from_response(completed_build)
         return {
             "library_id": library_id,
             "build_id": build_id,
@@ -2243,7 +2767,7 @@ class AutotagService:
             "environment_id": env_id,
             # The extension ORIGIN ids this publish attached as dependencies (already-present
             # deps on a joined library are skipped and never claimed as ours).
-            "attached_extension_ids": list(attach_ids.get("extensions") or []) if attach_ids else [],
+            "attached_extension_ids": attached_extension_head_ids if attach_ids else [],
             # Phase 2: exactly the relationship rows THIS publish created, per type — the
             # rollback strips these (and only these) via remove_revision_rows.
             "attached_revision_rows": attached_revision_rows,
@@ -7049,9 +7573,7 @@ async def execute_implementation(
             if is_heal_deploy:
                 # AEP Web SDK targeted auto-heal (parallel branch — leaves the from-scratch
                 # setup below untouched). Maps detected aep_* scenarios -> Web SDK fixes and
-                # applies them to the connected property via the TagsClient. Mock by default
-                # (TAGS_MODE=mock); flips to live Reactor writes under TAGS_MODE=live + a
-                # designated test property — the same switch the from-scratch flow uses.
+                # applies them to the connected property via the live RealTagsClient.
                 from services.adobe_deploy_manifest import new_adobe_deploy_manifest
                 from services.aep_heal_plan import build_aep_heal_plan
                 from services.aep_heal_setup import merge_aep_heal_manifest, run_aep_heal_fix
@@ -7167,6 +7689,27 @@ async def execute_implementation(
                         config_id, implementation_id, index, step_status, result
                     )
 
+                schema_id = str(heal_context.get("aep_schema_id") or "").strip()
+                schema_version = str(heal_context.get("aep_schema_version") or "1.0").strip() or "1.0"
+                sandbox_name = str(heal_context.get("aep_sandbox_name") or "").strip()
+                if not schema_id:
+                    binding = await autotag_service.find_xdm_schema_binding_on_property(
+                        access_token,
+                        request.credentials,
+                        str(request.existing_property_id or "").strip(),
+                    )
+                    schema_id = str(binding.get("id") or "").strip()
+                    if binding.get("version"):
+                        schema_version = str(binding.get("version") or schema_version).strip() or schema_version
+                if not schema_id:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            "XDM schema is required for AEP Auto Heal. Open connect settings, "
+                            "select an XDM schema from your sandbox, save configuration, and retry."
+                        ),
+                    )
+
                 try:
                     aep_heal_result = await run_aep_heal_fix(
                         heal_tags_client,
@@ -7179,8 +7722,9 @@ async def execute_implementation(
                         environment_id=str(heal_context.get("publish_environment_id") or "").strip(),
                         correlation_id=heal_correlation_id,
                         tenant=str(heal_context.get("aep_tenant") or "").strip() or env_aep_tenant(),
-                        schema_id=str(heal_context.get("aep_schema_id") or "").strip(),
-                        sandbox_name=str(heal_context.get("aep_sandbox_name") or "").strip(),
+                        schema_id=schema_id,
+                        schema_version=schema_version,
+                        sandbox_name=sandbox_name,
                         on_step=_report_aep_heal_step,
                     )
                 except Exception as heal_exc:
@@ -7302,8 +7846,7 @@ async def execute_implementation(
 
             # WBS 2.0: unified path — after the AEP cloud setup, run the Tags sub-flow
             # (Web SDK extension + XDM rules + build/publish) on the SAME deploy, through
-            # the TagsClient. Defaults to MockTagsClient (TAGS_MODE=mock); no live Reactor
-            # write fires until a designated throwaway test property is set + TAGS_MODE=live.
+            # the live RealTagsClient. Use a designated throwaway test property only.
             from services.tags_client import get_tags_client
             from services.websdk_tags_setup import run_websdk_tags_setup
 
@@ -7331,11 +7874,18 @@ async def execute_implementation(
                 )
 
             tags_domain = str(config_data.get("project_domain") or "").strip() or "example.com"
+            configured_property_id = normalize_launch_property_id(request.existing_property_id)
+            if not configured_property_id:
+                configured_property_id = resolve_configured_launch_property_id(config_data)
+            configured_datastream_id = str(
+                cloud.get("datastream_id") or config_data.get("datastream_id") or ""
+            ).strip()
             tags = await run_websdk_tags_setup(
                 tags_client,
                 project_title=project_title,
                 domain=tags_domain,
-                datastream_id=str(cloud.get("datastream_id") or ""),
+                datastream_id=configured_datastream_id,
+                property_id=configured_property_id,
                 selected_modules=selected_modules,
                 on_step=_report_tags_step,
             )

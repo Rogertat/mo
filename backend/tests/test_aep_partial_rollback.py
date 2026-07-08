@@ -203,8 +203,20 @@ def partial_harness(monkeypatch, tmp_path):
     import routers.autotag_routes as routes
     import services.aep_heal_run_logger as run_logger_module
 
+    import services.tags_client as tags_client_module
+    from services.tags_client import MockTagsClient
+
     monkeypatch.setattr(run_logger_module, "LOGS_ROOT", tmp_path)
-    monkeypatch.setenv("TAGS_MODE", "mock")
+    monkeypatch.setattr(
+        tags_client_module,
+        "get_tags_client",
+        lambda **kwargs: MockTagsClient(property_id="PRtest123"),
+    )
+
+    async def fake_authenticate(self, credentials):
+        return "tok-test"
+
+    monkeypatch.setattr(routes.AutotagService, "authenticate", fake_authenticate)
 
     fake_config = _FakeConfig()
     user = UserDB(id=1, email="p4@test.com", name="P4", role="admin")

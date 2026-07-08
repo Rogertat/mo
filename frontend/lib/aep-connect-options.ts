@@ -126,3 +126,19 @@ export function autoSelectEnvironmentId(
 export function autoSelectDatastreamId(datastreams: AepDatastreamOption[]): string {
   return datastreams.length === 1 ? datastreams[0].id : ""
 }
+
+export function schemaOptionLabel(schema: AepSchemaOption): string {
+  return `${schema.title} — ${schema.id}`
+}
+
+export function autoSelectSchemaId(schemas: AepSchemaOption[]): string {
+  return schemas.length === 1 ? schemas[0].id : ""
+}
+
+export function schemaVersionForId(
+  schemas: AepSchemaOption[],
+  schemaId: string
+): string {
+  const match = schemas.find((s) => s.id === schemaId)
+  return match?.version || "1.0"
+}
