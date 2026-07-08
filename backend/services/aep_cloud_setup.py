@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from typing import Any, Awaitable, Callable, Dict, Optional
 
+from services.aep_datastream import normalize_catalog_dataset_id
+
 OnStep = Callable[[str, str, Optional[Dict[str, Any]]], Awaitable[None]]
 
 # Datatype title suffix per module (e.g. "Acme Form Details").
@@ -56,19 +58,24 @@ _MODULE_ORDER = ("form", "search", "webInteraction")
 
 
 def extract_dataset_id(dataset: Any) -> str:
-    """Pull the dataset id from a catalog create/list response."""
+    """Pull the bare dataset id from a catalog create/list response.
+
+    Catalog create returns ``["@/dataSets/<id>"]`` — a reference path, not an id;
+    every return here is normalized so that shape never leaks into saved config
+    or datastream bindings.
+    """
     if isinstance(dataset, list):
         if not dataset:
             return ""
         first = dataset[0]
         if isinstance(first, str):
-            return first.strip()
+            return normalize_catalog_dataset_id(first)
         return extract_dataset_id(first)
 
     if not isinstance(dataset, dict):
         return ""
 
-    direct = str(dataset.get("id") or dataset.get("@id") or "").strip()
+    direct = normalize_catalog_dataset_id(dataset.get("id") or dataset.get("@id") or "")
     if direct:
         return direct
 
@@ -189,7 +196,9 @@ async def ensure_aep_web_event_schema_for_connect(
     """
     existing_binding = existing_binding or {}
     saved_schema_id = str(existing_binding.get("id") or "").strip()
-    saved_dataset_id = str(existing_binding.get("dataset_id") or "").strip()
+    # Normalizing here also heals configs saved before the "@/dataSets/<id>" fix:
+    # the route re-stamps the returned dataset_id back onto the stored config.
+    saved_dataset_id = normalize_catalog_dataset_id(existing_binding.get("dataset_id"))
     schema_version = str(existing_binding.get("version") or "1.0").strip() or "1.0"
     schema_title = str(existing_binding.get("title") or "").strip()
     tenant_id = str(existing_binding.get("tenant") or "").strip()
@@ -299,7 +308,7 @@ async def ensure_property_datastream_aep_binding(
     from services.aep_config import is_placeholder_datastream_id
 
     ds_id = str(datastream_id or "").strip()
-    dset_id = str(dataset_id or "").strip()
+    dset_id = normalize_catalog_dataset_id(dataset_id)
     schema = str(schema_id or "").strip()
     if is_placeholder_datastream_id(ds_id) or not dset_id:
         return {

@@ -30,6 +30,23 @@ EDGE_METADATA_API_KEY = "Activation-DTM"
 AEP_SERVICE_KEY = "com_adobe_experience_platform"
 
 
+def normalize_catalog_dataset_id(value: Any) -> str:
+    """Bare Catalog dataset id from any reference shape.
+
+    Catalog create returns ``["@/dataSets/<id>"]`` (a reference path), while the
+    datastream binding APIs need the bare ``<id>``; binding the raw reference "verifies"
+    (the record store echoes it back) but leaves the Event Dataset broken in Adobe.
+    """
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    parts = [p for p in text.strip("/").split("/") if p and p != "@"]
+    for i, part in enumerate(parts[:-1]):
+        if part.lower() == "datasets":
+            return parts[i + 1]
+    return text
+
+
 def build_edge_metadata_list_headers(
     access_token: str,
     ims_org: str,
@@ -96,7 +113,17 @@ def merge_aep_service_event_binding(
                 continue
             row = dict(item)
             if row.get("primary"):
-                row = dict(entry)
+                # The record carries fields we don't own (e.g. the UI-provisioned flowId);
+                # they must survive an update — except a flowId tied to a replaced dataset.
+                merged_row = dict(row)
+                merged_row.update(entry)
+                if str(row.get("datasetId") or "") != str(entry.get("datasetId") or ""):
+                    merged_row.pop("flowId", None)
+                if use_xdm_schema_field:
+                    merged_row.pop("schemaId", None)
+                else:
+                    merged_row.pop("xdmSchema", None)
+                row = merged_row
                 primary_set = True
             else:
                 row["primary"] = False

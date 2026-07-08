@@ -223,10 +223,15 @@ function buildAepDatastreamLinkPrompt(input: {
         ""
     ).trim() || `${input.projectName || "Project"} Web Event Dataset`;
 
+  const binding = input.result?.aep_provisioning?.datastream_binding;
+  // Save Configuration binds the Event Dataset in Adobe and verifies it with a
+  // read-back; only ask for the manual step when that did not verifiably happen.
+  const autoBound = Boolean(binding?.bound && !binding?.mock);
+
   return {
     datastreamId,
     datasetName,
-    autoBound: Boolean(input.result?.aep_provisioning?.datastream_binding?.bound),
+    autoBound,
   };
 }
 
@@ -1739,7 +1744,11 @@ export function AutoTagConfigureForm({
         selectedDatastreamId: selectedAepDatastreamId,
         projectName: String(project?.name || project?.title || "Project"),
       });
-      if (linkPrompt) {
+      if (linkPrompt?.autoBound) {
+        toast({
+          title: "Credentials saved successfully",
+        });
+      } else if (linkPrompt) {
         window.setTimeout(() => {
           setAepDatastreamLinkPrompt(linkPrompt);
         }, 150);
@@ -2785,12 +2794,10 @@ export function AutoTagConfigureForm({
                     dataset, then click <span className="font-medium text-foreground">Save</span> in
                     Adobe.
                   </p>
-                  {aepDatastreamLinkPrompt?.autoBound ? (
-                    <p className="text-xs">
-                      We attempted to link this automatically — please verify the selection in Adobe
-                      matches the dataset above.
-                    </p>
-                  ) : null}
+                  <p className="text-xs">
+                    Automatic linking did not complete for this datastream, so this one-time
+                    manual step is needed. Saving the configuration again will retry it.
+                  </p>
                 </div>
               </AlertDialogDescription>
             </AlertDialogHeader>
