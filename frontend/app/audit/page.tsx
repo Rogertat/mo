@@ -725,7 +725,7 @@ export default function AuditPage() {
     depth: string,
     auditTypes: AuditType[],
     interactionScope?: string[],
-    showInfrastructureIssues = true,
+    showInfrastructureIssues = false,
     discoveryMode = resolveDiscoveryModeForApi()
   ) => {
     if (!selectedProject || auditTypes.length === 0) return
@@ -763,7 +763,7 @@ export default function AuditPage() {
     auditTypes: AuditType[],
     auditDepth: "single" | "10" | "25" | "50" | "100" | "all" | "entire" = "single",
     interactionScope?: string[],
-    showInfrastructureIssues = true,
+    showInfrastructureIssues = false,
     discoveryMode = resolveDiscoveryModeForApi()
   ) => {
     if (!selectedProject || urls.length === 0 || auditTypes.length === 0) return

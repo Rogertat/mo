@@ -140,7 +140,7 @@ export function AuditDepthDialog({
   const [selectedDepth, setSelectedDepth] = useState("single")
   const [selectedToolIds, setSelectedToolIds] = useState<AuditWizardToolId[]>([])
   const [interactionScope, setInteractionScope] = useState<string[]>([])
-  const [showInfrastructureIssues, setShowInfrastructureIssues] = useState(true)
+  const [showInfrastructureIssues, setShowInfrastructureIssues] = useState(false)
   const [canChooseExtendedDepth, setCanChooseExtendedDepth] = useState<boolean>(false)
   const [manualUrls, setManualUrls] = useState<string[]>([""])
   const [manualUrlError, setManualUrlError] = useState("")

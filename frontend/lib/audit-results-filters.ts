@@ -535,7 +535,7 @@ export function applyAuditRowVisibility(
     interactionScope?: readonly string[]
   }
 ): AuditTableRow[] {
-  const { showInfrastructureIssues = true, interactionScope } = options
+  const { showInfrastructureIssues = false, interactionScope } = options
   return applyInteractionScopeVisibility(
     applyInfrastructureVisibility(rows, showInfrastructureIssues),
     interactionScope
@@ -550,7 +550,7 @@ export function healableRowsInFilterScope(
   healRecords: Record<string, AuditHealRecord>,
   goalMetrics: GoalMetricSpec[],
   auditType: string,
-  showInfrastructureIssues = true,
+  showInfrastructureIssues = false,
   interactionScope?: readonly string[]
 ): AuditTableRow[] {
   const url = String(ug?.url || "")
@@ -570,7 +570,7 @@ export function collectHealableIssueEntries(
   healRecords: Record<string, AuditHealRecord>,
   goalMetrics: GoalMetricSpec[],
   auditType: string,
-  showInfrastructureIssues = true,
+  showInfrastructureIssues = false,
   interactionScope?: readonly string[]
 ): ReadonlyArray<HealableIssueEntry> {
   const entries: HealableIssueEntry[] = []
@@ -653,7 +653,7 @@ export function computeJohariCountsFromUrlGroups(
   const {
     goalMetrics,
     auditType,
-    showInfrastructureIssues = true,
+    showInfrastructureIssues = false,
     interactionScope,
   } = options
 

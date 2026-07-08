@@ -920,7 +920,7 @@ class AnalyticsPresenceAuditDB(SQLModel, table=True):
     recommendations: Optional[List[str]] = Field(default=None, sa_column=Column(JSON))
     technical_details: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
     interaction_scope: Optional[List[str]] = Field(default=None, sa_column=Column(JSON))
-    show_infrastructure_issues: bool = Field(default=True)
+    show_infrastructure_issues: bool = Field(default=False)
     performance_metrics: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
     audit_group_id: Optional[str] = Field(default=None, max_length=64, index=True)
     created_date: datetime = Field(default_factory=utc_now)

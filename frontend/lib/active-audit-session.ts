@@ -119,8 +119,7 @@ export function readActiveAuditSession(): ActiveAuditSessionPayload | null {
         : undefined,
 
       showInfrastructureIssues:
-
-        data.showInfrastructureIssues === undefined ? true : Boolean(data.showInfrastructureIssues),
+        data.showInfrastructureIssues === undefined ? false : Boolean(data.showInfrastructureIssues),
 
     }
 

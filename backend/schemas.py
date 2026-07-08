@@ -1004,7 +1004,7 @@ class AnalyticsPresenceAuditBase(BaseModel):
     recommendations: Optional[List[str]] = Field(None, description="List of recommendations")
     technical_details: Optional[Dict] = Field(None, description="Technical details and metadata")
     interaction_scope: Optional[List[str]] = Field(None, description="Interaction types selected at audit start")
-    show_infrastructure_issues: bool = Field(True, description="Whether infrastructure rows are shown in results UI")
+    show_infrastructure_issues: bool = Field(False, description="Whether infrastructure rows are shown in results UI")
     performance_metrics: Optional[Dict] = Field(
         None,
         description="Workflow stage timing (audit, diagnosis, auto_heal, total)",
@@ -1081,7 +1081,7 @@ class AnalyticsPresenceAuditRequest(BaseModel):
         description="Subset of interaction_filter_key values; omit to run all interaction checks",
     )
     show_infrastructure_issues: bool = Field(
-        True,
+        False,
         description="When false, infrastructure/Page Load rows are hidden in results UI",
     )
     discovery_mode: str = Field(

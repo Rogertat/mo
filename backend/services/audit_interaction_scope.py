@@ -208,7 +208,25 @@ def scope_keys_include_gate(
     if not interaction_scope:
         return False
     gate_keys = _scope_keys_for_gate(engine_gate, session)
-    return bool(set(interaction_scope).intersection(gate_keys))
+    scope = {str(key or "").strip() for key in interaction_scope if str(key or "").strip()}
+    if engine_gate == GATE_INFRASTRUCTURE and scope.intersection({"page_load"}):
+        return True
+    return bool(scope.intersection(gate_keys))
+
+
+def scope_is_exclusively_infrastructure(
+    interaction_scope: Optional[Sequence[str]],
+    session=None,
+) -> bool:
+    """Return True when every scoped key is a page-load / infrastructure interaction."""
+    if not interaction_scope:
+        return False
+    scope = [str(key or "").strip() for key in interaction_scope if str(key or "").strip()]
+    if not scope:
+        return False
+    infra_keys = set(_scope_keys_for_gate(GATE_INFRASTRUCTURE, session))
+    infra_keys.add("page_load")
+    return all(key in infra_keys for key in scope)
 
 
 def scope_includes_gate(

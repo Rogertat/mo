@@ -137,7 +137,7 @@ export async function startAnalyticsPresenceAudit(input: {
       input.interactionScope && input.interactionScope.length > 0
         ? input.interactionScope
         : undefined,
-    show_infrastructure_issues: input.showInfrastructureIssues ?? true,
+    show_infrastructure_issues: input.showInfrastructureIssues ?? false,
     discovery_mode: resolveDiscoveryModeForApi(input.discoveryMode),
   }
 

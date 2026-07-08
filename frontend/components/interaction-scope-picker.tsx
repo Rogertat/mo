@@ -36,7 +36,7 @@ export function InteractionScopePicker({
   label = "Interaction types to diagnose",
   showActions = true,
   auditType,
-  showInfrastructureIssues = true,
+  showInfrastructureIssues = false,
   onShowInfrastructureIssuesChange,
 }: InteractionScopePickerProps) {
   const [filterOptions, setFilterOptions] = useState<AuditInteractionFilterKeySpec[]>([])
@@ -103,9 +103,7 @@ export function InteractionScopePicker({
     if (!onShowInfrastructureIssuesChange) return
     const hadInfra = scopeIncludesInfrastructureInteraction(prevScope, filterOptions)
     const hasInfra = scopeIncludesInfrastructureInteraction(nextScope, filterOptions)
-    if (hasInfra && !hadInfra) {
-      onShowInfrastructureIssuesChange(true)
-    } else if (!hasInfra && hadInfra) {
+    if (!hasInfra && hadInfra) {
       onShowInfrastructureIssuesChange(false)
     }
   }

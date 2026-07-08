@@ -212,7 +212,7 @@ export default function Dashboard() {
   const [showAuditDepthDialog, setShowAuditDepthDialog] = useState(false);
   const [showUrlListAuditDialog, setShowUrlListAuditDialog] = useState(false);
   const [urlListFromWizard, setUrlListFromWizard] = useState(false);
-  const [pendingWizardInfra, setPendingWizardInfra] = useState(true);
+  const [pendingWizardInfra, setPendingWizardInfra] = useState(false);
   const [diagnosisInteractionScope, setDiagnosisInteractionScope] = useState<string[]>([]);
   const [isAdminUser, setIsAdminUser] = useState(false);
   const [userRole, setUserRole] = useState("");
@@ -923,7 +923,7 @@ export default function Dashboard() {
       depth: string,
       auditTypes: AuditType[],
       interactionScope?: string[],
-      showInfrastructureIssues = true,
+      showInfrastructureIssues = false,
       urls?: string[],
       discoveryMode = resolveDiscoveryModeForApi()
     ): Promise<boolean> => {
@@ -1069,7 +1069,7 @@ export default function Dashboard() {
         auditDepth: resolvedAuditDepth,
         auditTypes: resolvedAuditTypes,
         interactionScope: scope,
-        showInfrastructureIssues: urlListFromWizard ? pendingWizardInfra : true,
+        showInfrastructureIssues: urlListFromWizard ? pendingWizardInfra : false,
       });
 
       toast({

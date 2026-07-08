@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import {
   AlertCircle,
+  CheckCircle,
   XCircle,
   ArrowLeft,
   ScrollText,
@@ -194,7 +195,10 @@ import {
   shouldResumeGtmConnectDialog,
   storeGtmOAuthAuditReturnUrl,
 } from "@/lib/audit-gtm-connection"
-import { GtmDeployProgressDialog } from "@/components/gtm-deploy-progress-dialog"
+import {
+  GtmDeployProgressDialog,
+  type DeployProgressSnapshot,
+} from "@/components/gtm-deploy-progress-dialog"
 import {
   GtmRollbackProgressDialog,
   type GtmRollbackPhase,
@@ -698,6 +702,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const [deployDialogOpen, setDeployDialogOpen] = useState(false)
   const [deployFailureMessage, setDeployFailureMessage] = useState<string | null>(null)
   const [activeImplementationId, setActiveImplementationId] = useState<string | null>(null)
+  const [deploySnapshot, setDeploySnapshot] = useState<DeployProgressSnapshot | null>(null)
   const [definedSignals, setDefinedSignals] = useState<{
     loaded: boolean
     goalsConfigured: boolean
@@ -756,7 +761,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     const filterOptions = interactionFiltersReady ? getActiveFilterKeysSync() : []
     return resolveShowInfrastructureIssues(
       scopeList,
-      auditData?.show_infrastructure_issues !== false,
+      auditData?.show_infrastructure_issues === true,
       filterOptions
     )
   }, [
@@ -3898,6 +3903,50 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         </div>
       )}
 
+      {activeImplementationId && !deployDialogOpen && deploySnapshot ? (
+        <button
+          type="button"
+          onClick={() => setDeployDialogOpen(true)}
+          className={`mb-4 w-full rounded-lg border px-4 py-3 text-left text-sm transition-colors ${
+            deploySnapshot.failed
+              ? "border-red-200 bg-red-50 text-red-950 hover:bg-red-100"
+              : deploySnapshot.done
+                ? "border-emerald-200 bg-emerald-50 text-emerald-950 hover:bg-emerald-100"
+                : "border-indigo-200 bg-indigo-50 text-indigo-950 hover:bg-indigo-100"
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {deploySnapshot.failed ? (
+              <AlertCircle className="h-4 w-4 shrink-0" />
+            ) : deploySnapshot.done ? (
+              <CheckCircle className="h-4 w-4 shrink-0" />
+            ) : (
+              <div className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-indigo-700 border-t-transparent" />
+            )}
+            <span className="font-medium">
+              {deploySnapshot.failed
+                ? `${deployPlatformLabel(deployPlatform)} Auto-Heal deploy failed`
+                : deploySnapshot.done
+                  ? `${deployPlatformLabel(deployPlatform)} Auto-Heal deploy complete`
+                  : `${deployPlatformLabel(deployPlatform)} Auto-Heal deploy in progress`}
+            </span>
+            <span className="ml-auto tabular-nums">{Math.round(deploySnapshot.progress)}%</span>
+          </div>
+          <Progress
+            value={deploySnapshot.progress}
+            className="mt-2 h-1.5"
+            indicatorClassName={
+              deploySnapshot.failed
+                ? "bg-red-500"
+                : deploySnapshot.done
+                  ? "bg-emerald-500"
+                  : "bg-indigo-600"
+            }
+          />
+          <p className="mt-2 text-xs opacity-80">Click to open deployment details</p>
+        </button>
+      ) : null}
+
       {/* CMS connect dialog — replaced by GTM deploy configuration */}
       {/* <AuditCmsConnectDialog ... /> */}
 
@@ -4299,8 +4348,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         key={activeImplementationId || "gtm-deploy-idle"}
         open={deployDialogOpen}
         implementationId={activeImplementationId}
-        onOpenChange={setDeployDialogOpen}
+        onOpenChange={(open) => {
+          setDeployDialogOpen(open)
+          if (!open && deploySnapshot && (deploySnapshot.done || deploySnapshot.failed)) {
+            setActiveImplementationId(null)
+            setDeploySnapshot(null)
+          }
+        }}
         platformLabel={deployPlatformLabel(deployPlatform)}
+        onSnapshotChange={setDeploySnapshot}
         onComplete={handleDeployComplete}
         onDeployFailed={(message) => {
           setDeployFailureMessage(message)
