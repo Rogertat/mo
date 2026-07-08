@@ -13,13 +13,19 @@ from fastapi import HTTPException
 from services.aep_datastream import (
     AEP_SERVICE_KEY,
     EDGE_METADATA_API_KEY,
+    aep_binding_already_matches,
     build_aep_service_settings,
+    build_datastream_aep_binding_patch_payload,
     build_datastream_payload,
     build_edge_metadata_list_headers,
+    datastream_bind_result,
     datastream_result,
+    datastream_uses_event_array_format,
     extract_datastream_id,
     find_datastream_id_by_name,
+    merge_datastream_settings_for_put,
     next_datastreams_page_start,
+    parse_datastream_aep_event_binding,
     parse_platform_datastreams,
 )
 
@@ -142,6 +148,89 @@ def test_build_edge_metadata_list_headers_uses_activation_dtm():
     assert headers["x-sandbox-name"] == "xerago3"
 
 
+def test_parse_datastream_aep_event_binding_reads_array_primary_event():
+    body = {
+        "data": {
+            "settings": {
+                AEP_SERVICE_KEY: {
+                    "enabled": True,
+                    "datasets": {
+                        "event": [
+                            {"datasetId": "override-ds"},
+                            {"datasetId": "primary-ds", "schemaId": "schema-1", "primary": True},
+                        ]
+                    },
+                }
+            }
+        }
+    }
+    assert parse_datastream_aep_event_binding(body) == {
+        "enabled": True,
+        "dataset_id": "primary-ds",
+        "schema_id": "schema-1",
+    }
+    assert datastream_uses_event_array_format(body) is True
+
+
+def test_build_aep_service_settings_supports_event_array():
+    settings = build_aep_service_settings("ds-1", schema_id="schema-1", use_event_array=True)
+    assert settings["datasets"]["event"] == [
+        {"datasetId": "ds-1", "schemaId": "schema-1", "primary": True}
+    ]
+
+
+def test_parse_datastream_aep_event_binding_reads_event_dataset():
+    body = {
+        "settings": {
+            AEP_SERVICE_KEY: {
+                "enabled": True,
+                "datasets": {
+                    "event": {
+                        "datasetId": "ds-abc",
+                        "schemaId": "https://ns.adobe.com/x/schemas/1",
+                    }
+                },
+            }
+        }
+    }
+    assert parse_datastream_aep_event_binding(body) == {
+        "enabled": True,
+        "dataset_id": "ds-abc",
+        "schema_id": "https://ns.adobe.com/x/schemas/1",
+    }
+
+
+def test_aep_binding_already_matches():
+    body = {
+        "settings": {
+            AEP_SERVICE_KEY: {
+                "enabled": True,
+                "datasets": {"event": {"datasetId": "ds-1", "schemaId": "schema-1"}},
+            }
+        }
+    }
+    assert aep_binding_already_matches(body, "ds-1", "schema-1") is True
+    assert aep_binding_already_matches(body, "ds-2", "schema-1") is False
+
+
+def test_build_datastream_aep_binding_patch_payload():
+    payload = build_datastream_aep_binding_patch_payload("ds-1", schema_id="schema-1")
+    service = payload["settings"][AEP_SERVICE_KEY]
+    assert service["datasets"]["event"]["datasetId"] == "ds-1"
+    assert service["datasets"]["event"]["schemaId"] == "schema-1"
+
+
+def test_merge_datastream_settings_for_put_preserves_name():
+    merged = merge_datastream_settings_for_put(
+        {"name": "Training DS", "settings": {"other": {"enabled": True}}},
+        "ds-new",
+        schema_id="schema-new",
+    )
+    assert merged["name"] == "Training DS"
+    assert merged["settings"]["other"]["enabled"] is True
+    assert merged["settings"][AEP_SERVICE_KEY]["datasets"]["event"]["datasetId"] == "ds-new"
+
+
 # --------------------------------------------------------------------------- #
 # Mock-integration: AutotagService.create_aep_datastream via mocked transport
 # --------------------------------------------------------------------------- #
@@ -183,3 +272,92 @@ def test_create_datastream_server_error_raises(adobe_http_mock, aep_credentials)
             _service().create_aep_datastream("tok", aep_credentials, "xerago3", "My DS", "dataset-1")
         )
     assert exc.value.status_code == 500
+
+
+def test_bind_datastream_success(adobe_http_mock, aep_credentials):
+    ds_id = "c015ad57-f769-4bbc-9583-073cc37a05a4"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "edge.adobe.io" in url and ds_id in url and request.method == "GET":
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "id": ds_id,
+                        "title": "Training DS",
+                        "settings": {
+                            AEP_SERVICE_KEY: {
+                                "enabled": True,
+                                "datasets": {
+                                    "event": [
+                                        {
+                                            "datasetId": "old-ds",
+                                            "primary": True,
+                                        }
+                                    ]
+                                },
+                            }
+                        },
+                    }
+                },
+            )
+        if "edge.adobe.io" in url and ds_id in url and request.method in ("PATCH", "PUT"):
+            return httpx.Response(200, json={"data": {"id": ds_id}})
+        return httpx.Response(404, json={"error": "not found"})
+
+    adobe_http_mock(handler)
+    res = asyncio.run(
+        _service().bind_aep_datastream_dataset(
+            "tok",
+            aep_credentials,
+            "xerago3",
+            ds_id,
+            "dataset-new",
+            "schema-new",
+        )
+    )
+    assert res["datastream_id"] == ds_id
+    assert res["datasetId"] == "dataset-new"
+    assert res["bound"] is True
+    assert res["via"] == "edge_metadata"
+
+
+def test_bind_datastream_idempotent_when_already_bound(adobe_http_mock, aep_credentials):
+    ds_id = "c015ad57-f769-4bbc-9583-073cc37a05a4"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "edge.adobe.io" in str(request.url) and ds_id in str(request.url) and request.method == "GET":
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "id": ds_id,
+                        "settings": {
+                            AEP_SERVICE_KEY: {
+                                "enabled": True,
+                                "datasets": {
+                                    "event": [
+                                        {
+                                            "datasetId": "dataset-1",
+                                            "schemaId": "schema-1",
+                                            "primary": True,
+                                        }
+                                    ]
+                                },
+                            }
+                        },
+                    }
+                },
+            )
+        return httpx.Response(500, json={"error": "should not write"})
+
+    adobe_http_mock(handler)
+    res = asyncio.run(
+        _service().bind_aep_datastream_dataset(
+            "tok", aep_credentials, "xerago3", ds_id, "dataset-1", "schema-1"
+        )
+    )
+    assert res["reused"] is True
+    assert res["bound"] is True
+    assert res["via"] == "edge_metadata"

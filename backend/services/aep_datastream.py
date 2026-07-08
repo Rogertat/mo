@@ -46,17 +46,28 @@ def build_edge_metadata_list_headers(
     }
 
 
-def build_aep_service_settings(dataset_id: str, *, schema_id: str = "") -> Dict[str, Any]:
+def build_aep_service_settings(
+    dataset_id: str,
+    *,
+    schema_id: str = "",
+    use_event_array: bool = False,
+) -> Dict[str, Any]:
     """Enable the AEP service on a datastream and bind the Web Event dataset.
 
-    This is the substance of the "data link": ``enabled`` + the event ``datasetId``.
+    The Data Collection UI stores the primary event dataset either as a single object
+    (legacy EdgeConfig) or as an array entry with ``primary: true`` (current UI).
     """
-    event: Dict[str, Any] = {"datasetId": str(dataset_id or "")}
+    event_entry: Dict[str, Any] = {"datasetId": str(dataset_id or "")}
     if schema_id:
-        event["schemaId"] = schema_id
+        event_entry["schemaId"] = schema_id
+    if use_event_array:
+        event_entry["primary"] = True
+        event_value: Any = [event_entry]
+    else:
+        event_value = event_entry
     return {
         "enabled": True,
-        "datasets": {"event": event},
+        "datasets": {"event": event_value},
     }
 
 
@@ -190,4 +201,184 @@ def datastream_result(datastream_id: str, name: str, dataset_id: str, *, reused:
     }
     if reused:
         result["reused"] = True
+    return result
+
+
+def extract_datastream_settings(body: Any) -> Dict[str, Any]:
+    """Pull ``settings`` from a datastream config/record body (tolerant of shapes)."""
+    if not isinstance(body, dict):
+        return {}
+    settings = body.get("settings")
+    if isinstance(settings, dict):
+        return settings
+    data = body.get("data")
+    if isinstance(data, dict) and isinstance(data.get("settings"), dict):
+        return data["settings"]
+    return {}
+
+
+def extract_edge_record_data(body: Any) -> Dict[str, Any]:
+    """Pull the inner ``data`` object from an edge metadata record response."""
+    if not isinstance(body, dict):
+        return {}
+    data = body.get("data")
+    return data if isinstance(data, dict) else body
+
+
+def edge_datastream_record_url(datastream_id: str) -> str:
+    """URL for a single datastream record — the same API the Data Collection UI uses."""
+    ds_id = str(datastream_id or "").strip().strip("/")
+    return f"{DATASTREAM_LIST_ENDPOINT}{ds_id}"
+
+
+def _event_binding_from_raw(event: Any) -> Dict[str, str]:
+    if isinstance(event, dict):
+        return {
+            "dataset_id": str(event.get("datasetId") or "").strip(),
+            "schema_id": str(event.get("schemaId") or "").strip(),
+        }
+    if isinstance(event, list):
+        chosen: Dict[str, Any] = {}
+        for item in event:
+            if isinstance(item, dict) and item.get("primary"):
+                chosen = item
+                break
+        if not chosen:
+            for item in event:
+                if isinstance(item, dict) and item.get("datasetId"):
+                    chosen = item
+                    break
+        if isinstance(chosen, dict):
+            return {
+                "dataset_id": str(chosen.get("datasetId") or "").strip(),
+                "schema_id": str(chosen.get("schemaId") or "").strip(),
+            }
+    return {"dataset_id": "", "schema_id": ""}
+
+
+def datastream_uses_event_array_format(body: Any) -> bool:
+    """True when the stored config uses the UI's array-shaped event dataset binding."""
+    settings = extract_datastream_settings(body)
+    aep = settings.get(AEP_SERVICE_KEY) if isinstance(settings, dict) else None
+    if not isinstance(aep, dict):
+        return False
+    datasets = aep.get("datasets") if isinstance(aep.get("datasets"), dict) else {}
+    return isinstance(datasets.get("event"), list)
+
+
+def parse_datastream_aep_event_binding(body: Any) -> Dict[str, Any]:
+    """Read the AEP service event dataset/schema binding from a datastream config body."""
+    settings = extract_datastream_settings(body)
+    aep = settings.get(AEP_SERVICE_KEY) if isinstance(settings, dict) else None
+    if not isinstance(aep, dict):
+        return {"enabled": False, "dataset_id": "", "schema_id": ""}
+    datasets = aep.get("datasets") if isinstance(aep.get("datasets"), dict) else {}
+    event_binding = _event_binding_from_raw(datasets.get("event"))
+    return {
+        "enabled": bool(aep.get("enabled")),
+        "dataset_id": event_binding["dataset_id"],
+        "schema_id": event_binding["schema_id"],
+    }
+
+
+def aep_binding_already_matches(body: Any, dataset_id: str, schema_id: str = "") -> bool:
+    """True when the datastream already enables AEP with the requested event binding."""
+    current = parse_datastream_aep_event_binding(body)
+    want_dataset = str(dataset_id or "").strip()
+    want_schema = str(schema_id or "").strip()
+    if not want_dataset or current.get("dataset_id") != want_dataset:
+        return False
+    if not current.get("enabled"):
+        return False
+    if want_schema and current.get("schema_id") != want_schema:
+        return False
+    return True
+
+
+def build_datastream_aep_binding_patch_payload(
+    dataset_id: str,
+    *,
+    schema_id: str = "",
+    use_event_array: bool = False,
+) -> Dict[str, Any]:
+    """PATCH body fragment: enable AEP on an existing datastream + bind event dataset/schema."""
+    return {
+        "settings": {
+            AEP_SERVICE_KEY: build_aep_service_settings(
+                dataset_id,
+                schema_id=schema_id,
+                use_event_array=use_event_array,
+            ),
+        }
+    }
+
+
+def merge_datastream_settings_for_put(
+    body: Any,
+    dataset_id: str,
+    *,
+    schema_id: str = "",
+    use_event_array: bool = False,
+) -> Dict[str, Any]:
+    """Full PUT body preserving existing datastream fields while updating the AEP binding."""
+    if not isinstance(body, dict):
+        body = {}
+    data = body.get("data") if isinstance(body.get("data"), dict) else body
+    merged: Dict[str, Any] = {}
+    for key in ("id", "name", "title", "description"):
+        if data.get(key):
+            merged[key] = data[key]
+    settings = dict(extract_datastream_settings(body))
+    settings[AEP_SERVICE_KEY] = build_aep_service_settings(
+        dataset_id,
+        schema_id=schema_id,
+        use_event_array=use_event_array,
+    )
+    merged["settings"] = settings
+    return merged
+
+
+def merge_edge_record_for_put(
+    body: Any,
+    dataset_id: str,
+    *,
+    schema_id: str = "",
+    use_event_array: bool = False,
+) -> Dict[str, Any]:
+    """Full edge metadata record body with the AEP event dataset binding updated."""
+    record_data = dict(extract_edge_record_data(body))
+    settings = dict(extract_datastream_settings(body))
+    settings[AEP_SERVICE_KEY] = build_aep_service_settings(
+        dataset_id,
+        schema_id=schema_id,
+        use_event_array=use_event_array,
+    )
+    record_data["settings"] = settings
+    return {"data": record_data}
+
+
+def datastream_bind_result(
+    datastream_id: str,
+    dataset_id: str,
+    *,
+    schema_id: str = "",
+    bound: bool = True,
+    reused: bool = False,
+    mock: bool = False,
+    via: str = "",
+) -> Dict[str, Any]:
+    """Normalised return shape for binding an existing property datastream."""
+    result: Dict[str, Any] = {
+        "datastream_id": datastream_id,
+        "datasetId": dataset_id,
+        "schemaId": schema_id,
+        "aep_service_enabled": True,
+        "bound": bound,
+    }
+    if reused:
+        result["reused"] = True
+    if mock:
+        result["mock"] = True
+    if via:
+        result["via"] = via
     return result

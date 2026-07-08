@@ -43,6 +43,36 @@ async def test_run_aep_heal_fix_button_click_end_to_end():
     assert result["library_id"].startswith("LB")
 
 
+async def test_run_aep_heal_fix_binds_property_datastream_before_rules():
+    from services.aep_client import MockAEPClient
+
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_button_click_tracking"]})
+    manifest = new_adobe_deploy_manifest(scenario_ids=["aep_button_click_tracking"])
+    client = MockTagsClient(property_id="PRtest123")
+    datastream_id = "c015ad57-f769-4bbc-9583-073cc37a05a4"
+    aep_client = MockAEPClient(datastream_id=datastream_id)
+    events = []
+
+    async def on_step(step_id, status, result=None):
+        events.append((step_id, status))
+
+    result = await run_aep_heal_fix(
+        client,
+        heal_plan=plan,
+        manifest=manifest,
+        property_id="PRtest123",
+        datastream_id=datastream_id,
+        dataset_id="dataset-abc",
+        schema_id="https://ns.adobe.com/x/schemas/1",
+        aep_client=aep_client,
+        on_step=on_step,
+    )
+
+    assert events[:2] == [("datastream_bind", "running"), ("datastream_bind", "completed")]
+    assert result["datastream_binding"]["bound"] is True
+    assert result["dataset_id"] == "dataset-abc"
+
+
 async def test_run_aep_heal_fix_references_data_element_by_name():
     # Launch's %…% token resolves data elements by NAME, not id (live sample: %XDM Variable% in
     # docs/aep-live-rule-samples/). The manifest keeps the DE id for rollback; the send-event

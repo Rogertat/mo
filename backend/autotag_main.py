@@ -1562,6 +1562,166 @@ class AutotagService:
             detail=f"Failed to create datastream '{name}': {body_text}",
         )
 
+    async def bind_aep_datastream_dataset(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        sandbox_name: str,
+        datastream_id: str,
+        dataset_id: str,
+        schema_id: str = "",
+    ) -> Dict[str, Any]:
+        """Bind the property's existing datastream to a Web Event dataset (+ schema).
+
+        Tries the edge metadata record API first (what the Data Collection UI reads/writes),
+        then falls back to legacy ``platform.adobe.io/data/core/edge/configs``. Idempotent.
+        """
+        from services.aep_datastream import (
+            DATASTREAM_ENDPOINT,
+            aep_binding_already_matches,
+            build_datastream_aep_binding_patch_payload,
+            build_edge_metadata_list_headers,
+            datastream_bind_result,
+            datastream_uses_event_array_format,
+            edge_datastream_record_url,
+            merge_datastream_settings_for_put,
+            merge_edge_record_for_put,
+        )
+
+        ds_id = str(datastream_id or "").strip()
+        dset_id = str(dataset_id or "").strip()
+        schema = str(schema_id or "").strip()
+        if not ds_id or not dset_id:
+            return {"skipped": True, "reason": "missing_ids"}
+
+        edge_headers = build_edge_metadata_list_headers(
+            access_token, (credentials.ims_org or "").strip(), sandbox_name
+        )
+        edge_url = edge_datastream_record_url(ds_id)
+
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            edge_get = await client.get(edge_url, headers=edge_headers)
+
+        if edge_get.status_code in (200, 201):
+            edge_body = edge_get.json() if edge_get.text else {}
+            if aep_binding_already_matches(edge_body, dset_id, schema):
+                logger.info(
+                    "Datastream %s already bound to dataset %s via edge metadata; reusing.",
+                    ds_id,
+                    dset_id,
+                )
+                return datastream_bind_result(
+                    ds_id, dset_id, schema_id=schema, reused=True, via="edge_metadata"
+                )
+
+            use_event_array = datastream_uses_event_array_format(edge_body)
+            edge_patch = merge_edge_record_for_put(
+                edge_body,
+                dset_id,
+                schema_id=schema,
+                use_event_array=use_event_array,
+            )
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                for method in ("PATCH", "PUT"):
+                    edge_write = await client.request(
+                        method, edge_url, headers=edge_headers, json=edge_patch
+                    )
+                    if edge_write.status_code in (200, 201, 204):
+                        logger.info(
+                            "Bound datastream %s to dataset %s via edge metadata %s.",
+                            ds_id,
+                            dset_id,
+                            method,
+                        )
+                        return datastream_bind_result(
+                            ds_id,
+                            dset_id,
+                            schema_id=schema,
+                            via="edge_metadata",
+                        )
+            edge_error = edge_write.text or edge_get.text or ""
+            logger.warning(
+                "Edge metadata bind failed for datastream %s; falling back to platform API. %s",
+                ds_id,
+                edge_error,
+            )
+
+        platform_headers = self._platform_headers(access_token, credentials, sandbox_name)
+        platform_url = f"{DATASTREAM_ENDPOINT}/{ds_id}"
+
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            get_response = await client.get(platform_url, headers=platform_headers)
+
+        current_body: Dict[str, Any] = {}
+        if get_response.status_code in (200, 201):
+            current_body = get_response.json() if get_response.text else {}
+            if aep_binding_already_matches(current_body, dset_id, schema):
+                logger.info(
+                    "Datastream %s already bound to dataset %s via platform API; reusing.",
+                    ds_id,
+                    dset_id,
+                )
+                return datastream_bind_result(
+                    ds_id, dset_id, schema_id=schema, reused=True, via="platform_edge_configs"
+                )
+        elif get_response.status_code == 404 and edge_get.status_code not in (200, 201):
+            raise HTTPException(
+                status_code=404,
+                detail=f"Datastream '{ds_id}' was not found in sandbox '{sandbox_name}'.",
+            )
+        elif get_response.status_code == 404:
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    f"Could not update datastream '{ds_id}' event dataset binding. "
+                    f"Edge metadata write failed and platform lookup returned 404."
+                ),
+            )
+        elif get_response.status_code not in (200, 201):
+            raise HTTPException(
+                status_code=get_response.status_code,
+                detail=(
+                    f"Failed to read datastream '{ds_id}' before binding: "
+                    f"{get_response.text or get_response.status_code}"
+                ),
+            )
+
+        use_event_array = datastream_uses_event_array_format(current_body)
+        patch_payload = build_datastream_aep_binding_patch_payload(
+            dset_id,
+            schema_id=schema,
+            use_event_array=use_event_array,
+        )
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            patch_response = await client.patch(platform_url, headers=platform_headers, json=patch_payload)
+
+        if patch_response.status_code in (200, 201, 204):
+            return datastream_bind_result(
+                ds_id, dset_id, schema_id=schema, via="platform_edge_configs"
+            )
+
+        put_payload = merge_datastream_settings_for_put(
+            current_body,
+            dset_id,
+            schema_id=schema,
+            use_event_array=use_event_array,
+        )
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            put_response = await client.put(platform_url, headers=platform_headers, json=put_payload)
+
+        if put_response.status_code in (200, 201, 204):
+            return datastream_bind_result(
+                ds_id, dset_id, schema_id=schema, via="platform_edge_configs"
+            )
+
+        detail_text = put_response.text or patch_response.text or edge_get.text or ""
+        raise HTTPException(
+            status_code=put_response.status_code or patch_response.status_code,
+            detail=(
+                f"Failed to bind datastream '{ds_id}' to dataset '{dset_id}': {detail_text}"
+            ),
+        )
+
     async def install_websdk_extension(
         self,
         access_token: str,
@@ -7483,6 +7643,7 @@ async def execute_implementation(
     # tenant_id/datatypes/…, so the bar could not advance. Step ids match run_aep_heal_fix.
     aep_heal_steps = [
         ImplementationStep(id="auth", name="Authentication", description="Authenticate with Adobe IMS to get access token."),
+        ImplementationStep(id="datastream_bind", name="Bind Property Datastream", description="Bind the property's Edge datastream to the saved Web Event dataset and schema."),
         ImplementationStep(id="extension", name="Find Web SDK Extension", description="Attach to the existing AEP Web SDK (alloy) extension on the connected property."),
         ImplementationStep(id="data_element", name="Create XDM Data Element", description="Create the XDM data element carrying the healed interaction (with the heal correlation id)."),
         ImplementationStep(id="rule", name="Create Send-Event Rule", description="Create the Web SDK send-event rule that fires the healed tracking."),
@@ -7665,10 +7826,11 @@ async def execute_implementation(
                 # Advance the short heal step list as the engine reports; auth (index 0)
                 # was already reported above. Ids match aep_heal_steps + run_aep_heal_fix.
                 _aep_heal_step_index = {
-                    "extension": 1,
-                    "data_element": 2,
-                    "rule": 3,
-                    "library_build": 4,
+                    "datastream_bind": 1,
+                    "extension": 2,
+                    "data_element": 3,
+                    "rule": 4,
+                    "library_build": 5,
                 }
 
                 async def _report_aep_heal_step(step_id, status, result=None):
@@ -7692,6 +7854,8 @@ async def execute_implementation(
                 schema_id = str(heal_context.get("aep_schema_id") or "").strip()
                 schema_version = str(heal_context.get("aep_schema_version") or "1.0").strip() or "1.0"
                 sandbox_name = str(heal_context.get("aep_sandbox_name") or "").strip()
+                datastream_id = str(heal_context.get("datastream_id") or "").strip()
+                dataset_id = str(heal_context.get("aep_dataset_id") or "").strip()
                 if not schema_id:
                     binding = await autotag_service.find_xdm_schema_binding_on_property(
                         access_token,
@@ -7710,12 +7874,25 @@ async def execute_implementation(
                         ),
                     )
 
+                from services.aep_client import resolve_aep_client
+
+                heal_aep_client = await resolve_aep_client(
+                    request.credentials,
+                    sandbox_name,
+                    service=autotag_service,
+                    access_token=access_token,
+                    mock_datastream_id=datastream_id or None,
+                )
+
                 try:
                     aep_heal_result = await run_aep_heal_fix(
                         heal_tags_client,
                         heal_plan=aep_heal_plan,
                         manifest=aep_manifest,
                         property_id=str(request.existing_property_id or "").strip(),
+                        datastream_id=datastream_id,
+                        dataset_id=dataset_id,
+                        aep_client=heal_aep_client,
                         environment=normalize_launch_publish_environment(
                             heal_context.get("publish_environment")
                         ),

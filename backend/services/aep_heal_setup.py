@@ -185,6 +185,8 @@ async def run_aep_heal_fix(
     manifest: Dict[str, Any],
     property_id: str,
     datastream_id: str = "",
+    dataset_id: str = "",
+    aep_client: Any = None,
     environment: str = "staging",
     environment_id: str = "",
     correlation_id: str = "",
@@ -201,6 +203,10 @@ async def run_aep_heal_fix(
     the publish attaches the created resources to the library and pins ``environment_id`` (the
     exact environment the site's snippet loads — pass it on live properties with several same-stage
     environments). The library id is recorded on the manifest for the rollback republish.
+
+    When ``aep_client`` is supplied with a real property ``datastream_id`` and saved ``dataset_id``,
+    the property datastream is bound to that dataset/schema before rules deploy so ``/interact``
+    events land in the Save Configuration stack.
     """
     is_mock = bool(getattr(tags_client, "is_mock", False))
     fixes: List[Dict[str, Any]] = list((heal_plan or {}).get("fixes") or [])
@@ -208,6 +214,43 @@ async def run_aep_heal_fix(
     async def report(step_id: str, status: str, result: Optional[Dict[str, Any]] = None) -> None:
         if on_step is not None:
             await on_step(step_id, status, result)
+
+    from services.aep_config import is_placeholder_datastream_id
+
+    datastream_binding: Dict[str, Any] = {}
+    needs_datastream_binding = (
+        not is_placeholder_datastream_id(datastream_id)
+        and bool(str(dataset_id or "").strip())
+        and aep_client is not None
+    )
+    if needs_datastream_binding:
+        await report(
+            "datastream_bind",
+            "running",
+            {
+                "datastream_id": datastream_id,
+                "dataset_id": dataset_id,
+                "schema_id": schema_id,
+            },
+        )
+        from services.aep_cloud_setup import ensure_property_datastream_aep_binding
+
+        try:
+            datastream_binding = await ensure_property_datastream_aep_binding(
+                aep_client=aep_client,
+                datastream_id=datastream_id,
+                dataset_id=dataset_id,
+                schema_id=schema_id,
+            )
+        except Exception as exc:
+            await report("datastream_bind", "failed", {"error": str(exc)})
+            raise
+        await report("datastream_bind", "completed", datastream_binding)
+    elif not is_placeholder_datastream_id(datastream_id) and not str(dataset_id or "").strip():
+        raise ValueError(
+            "AEP dataset id is required to bind the property datastream during auto-heal. "
+            "Save configuration first (creates schema + dataset), then retry."
+        )
 
     # Attach to the EXISTING alloy extension on the connected property (reuse; do not install).
     await report("extension", "running")
@@ -419,6 +462,8 @@ async def run_aep_heal_fix(
         "property_id": property_id,
         "extension_id": extension_id,
         "datastream_id": datastream_id,
+        "dataset_id": dataset_id,
+        "datastream_binding": datastream_binding,
         "applied": applied,
         "already_healed": already_healed,
         "grouped_scenarios": list((heal_plan or {}).get("grouped_scenarios") or []),

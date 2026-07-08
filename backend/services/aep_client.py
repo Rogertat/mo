@@ -88,6 +88,14 @@ class AEPClient(ABC):
         Returns a dict with ``id``/``datastream_id``.
         """
 
+    async def bind_datastream_dataset(
+        self, datastream_id: str, dataset_id: str, schema_id: str = ""
+    ) -> Dict[str, Any]:
+        """Bind an existing property datastream's AEP service to a dataset (+ optional schema)."""
+        raise NotImplementedError(
+            f"{type(self).__name__} does not implement bind_datastream_dataset"
+        )
+
 
 class MockAEPClient(AEPClient):
     """Returns canned, deterministic IDs without touching the network."""
@@ -148,6 +156,18 @@ class MockAEPClient(AEPClient):
             "mock": True,
         }
 
+    async def bind_datastream_dataset(
+        self, datastream_id: str, dataset_id: str, schema_id: str = ""
+    ) -> Dict[str, Any]:
+        from services.aep_datastream import datastream_bind_result
+
+        return datastream_bind_result(
+            str(datastream_id or self._datastream_id),
+            dataset_id,
+            schema_id=schema_id,
+            mock=True,
+        )
+
 
 class RealAEPClient(AEPClient):
     """Delegates to the existing ``AutotagService`` AEP funcs (real httpx calls)."""
@@ -190,6 +210,18 @@ class RealAEPClient(AEPClient):
     ) -> Dict[str, Any]:
         return await self._service.create_aep_datastream(
             self._token, self._credentials, self._sandbox, name, dataset_id, schema_id
+        )
+
+    async def bind_datastream_dataset(
+        self, datastream_id: str, dataset_id: str, schema_id: str = ""
+    ) -> Dict[str, Any]:
+        return await self._service.bind_aep_datastream_dataset(
+            self._token,
+            self._credentials,
+            self._sandbox,
+            datastream_id,
+            dataset_id,
+            schema_id=schema_id,
         )
 
 

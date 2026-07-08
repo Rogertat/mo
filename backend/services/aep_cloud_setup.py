@@ -169,6 +169,44 @@ async def ensure_aep_web_event_schema_for_connect(
     }
 
 
+async def ensure_property_datastream_aep_binding(
+    *,
+    aep_client: Any,
+    datastream_id: str,
+    dataset_id: str,
+    schema_id: str = "",
+) -> Dict[str, Any]:
+    """Ensure the property's Edge datastream ingests events into our saved dataset/schema.
+
+    Launch heal rules stamp schema on XDM data elements; the datastream must route those
+    events to the dataset created during Save Configuration. Skips placeholder/missing ids.
+    """
+    from services.aep_config import is_placeholder_datastream_id
+
+    ds_id = str(datastream_id or "").strip()
+    dset_id = str(dataset_id or "").strip()
+    schema = str(schema_id or "").strip()
+    if is_placeholder_datastream_id(ds_id) or not dset_id:
+        return {
+            "skipped": True,
+            "reason": "placeholder_datastream" if is_placeholder_datastream_id(ds_id) else "missing_dataset",
+        }
+    bind_fn = getattr(aep_client, "bind_datastream_dataset", None)
+    if bind_fn is None:
+        return {"skipped": True, "reason": "client_does_not_bind"}
+    result = await bind_fn(ds_id, dset_id, schema)
+    if bool(getattr(aep_client, "is_mock", False)):
+        result = dict(result or {})
+        result.setdefault("mock", True)
+        if not is_placeholder_datastream_id(ds_id):
+            raise ValueError(
+                "AEP datastream binding ran in mock mode and did not update Adobe. "
+                "Save Configuration created simulated schema/dataset ids only. "
+                "Enable live AEP Platform API access (check preflight / AEP_MODE) and save again."
+            )
+    return result
+
+
 async def run_aep_cloud_setup(
     aep_client: Any,
     *,

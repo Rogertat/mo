@@ -2867,10 +2867,42 @@ async def save_autotag_configuration(
                 if schema_result.get("tenant_id"):
                     auto_tag_schema_details["aep_tenant"] = schema_result["tenant_id"]
                 auto_tag_schema_details["x_sandbox_name"] = sandbox_name
+                datastream_id = str(auto_tag_schema_details.get("datastream_id") or "").strip()
+                if (
+                    datastream_id
+                    and schema_result.get("dataset_id")
+                    and schema_result.get("schema_id")
+                ):
+                    from services.aep_cloud_setup import ensure_property_datastream_aep_binding
+
+                    try:
+                        bind_result = await ensure_property_datastream_aep_binding(
+                            aep_client=aep_client,
+                            datastream_id=datastream_id,
+                            dataset_id=str(schema_result["dataset_id"]),
+                            schema_id=str(schema_result["schema_id"]),
+                        )
+                    except HTTPException:
+                        raise
+                    except Exception as exc:
+                        logger.error(
+                            "AEP datastream binding on save failed: %s", exc, exc_info=True
+                        )
+                        raise HTTPException(
+                            status_code=502,
+                            detail=(
+                                "Could not bind the property datastream to the Web Event dataset "
+                                f"during save. {exc}"
+                            ),
+                        ) from exc
+                else:
+                    bind_result = None
                 aep_provisioning = {
                     "schema_id": schema_result.get("schema_id"),
                     "schema_version": schema_result.get("schema_version"),
                     "dataset_id": schema_result.get("dataset_id"),
+                    "datastream_id": datastream_id or None,
+                    "datastream_binding": bind_result,
                     "created": bool(schema_result.get("created")),
                     "source": schema_result.get("source"),
                 }
