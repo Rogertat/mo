@@ -5522,7 +5522,7 @@ async def preview_adobe_send_beacon_heal(
         }
         send_beacon_readiness_error = validate_rules_send_beacon_readiness(
             rules,
-            skip_global_rule=True,
+            global_page_beacon_exists=True,
         )
         de_dependency_error = validate_data_element_dependencies(
             rules,
@@ -5536,7 +5536,7 @@ async def preview_adobe_send_beacon_heal(
         mapping_error = validate_analytics_mapping_completeness(
             rules,
             data_elements_map,
-            skip_global_rule=True,
+            global_page_beacon_exists=True,
         )
         validation_errors = [
             error
@@ -5563,7 +5563,7 @@ async def preview_adobe_send_beacon_heal(
                 "RL_PREVIEW",
                 preview_extension_ids,
                 data_elements_map,
-                skip_global_rule=True,
+                global_page_beacon_exists=True,
             )
             components = []
             send_beacon_settings: Dict[str, Any] = {}
@@ -5593,10 +5593,16 @@ async def preview_adobe_send_beacon_heal(
                     "trigger_type": rule.get("trigger_type"),
                     "beacon_type": rule.get("beacon_type"),
                     "datalayer_event_name": rule.get("event_datalayer_name"),
-                    "requires_send_beacon": rule_requires_send_beacon(rule, skip_global_rule=True),
+                    "requires_send_beacon": rule_requires_send_beacon(
+                        rule,
+                        global_page_beacon_exists=True,
+                    ),
                     "send_beacon_settings": send_beacon_settings or (
                         build_send_beacon_settings(rule)
-                        if rule_requires_send_beacon(rule, skip_global_rule=True)
+                        if rule_requires_send_beacon(
+                            rule,
+                            global_page_beacon_exists=True,
+                        )
                         else {}
                     ),
                     "components": components,
@@ -5609,7 +5615,10 @@ async def preview_adobe_send_beacon_heal(
             "send_beacon_readiness_error": send_beacon_readiness_error,
             "data_element_dependency_error": de_dependency_error,
             "analytics_mapping_error": mapping_error,
-            "send_beacon_plan": summarize_heal_send_beacon_plan(rules),
+            "send_beacon_plan": summarize_heal_send_beacon_plan(
+                rules,
+                global_page_beacon_exists=True,
+            ),
             "heal_plan": {
                 "scenario_ids": heal_plan.get("scenario_ids"),
                 "form_contexts": heal_plan.get("form_contexts"),
