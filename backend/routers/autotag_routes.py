@@ -2926,6 +2926,7 @@ async def save_autotag_configuration(
                     "schema_id": schema_result.get("schema_id"),
                     "schema_version": schema_result.get("schema_version"),
                     "dataset_id": schema_result.get("dataset_id"),
+                    "dataset_name": schema_result.get("dataset_name"),
                     "datastream_id": datastream_id or None,
                     "datastream_binding": bind_result,
                     "created": bool(schema_result.get("created")),

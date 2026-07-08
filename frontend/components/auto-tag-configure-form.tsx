@@ -33,6 +33,18 @@ import {
   isDeployConfigurationSaved,
 } from "@/lib/audit-deploy-connection";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogOverlay,
+  AlertDialogPortal,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
@@ -186,6 +198,37 @@ const isGtm = (analyticsTool: string | undefined): boolean => {
   const toolLower = analyticsTool.toLowerCase();
   return toolLower.includes('google tag manager') || toolLower.includes('gtm');
 };
+
+function buildAepDatastreamLinkPrompt(input: {
+  deployOption: "adobe" | "websdk" | "tealium" | "gtm";
+  result: any;
+  savedSchemaDetails: Record<string, unknown>;
+  selectedDatastreamId: string;
+  projectName: string;
+}): { datastreamId: string; datasetName: string; autoBound: boolean } | null {
+  if (input.deployOption !== "websdk") return null;
+
+  const datastreamId = String(
+    input.result?.aep_provisioning?.datastream_id ||
+      input.savedSchemaDetails.datastream_id ||
+      input.selectedDatastreamId ||
+      ""
+  ).trim();
+  if (!datastreamId) return null;
+
+  const datasetName =
+    String(
+      input.result?.aep_provisioning?.dataset_name ||
+        input.savedSchemaDetails.aep_dataset_name ||
+        ""
+    ).trim() || `${input.projectName || "Project"} Web Event Dataset`;
+
+  return {
+    datastreamId,
+    datasetName,
+    autoBound: Boolean(input.result?.aep_provisioning?.datastream_binding?.bound),
+  };
+}
 
 // Default scope for Adobe API
 const defaultScope = "AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles";
@@ -386,6 +429,11 @@ export function AutoTagConfigureForm({
   const [isSavingConfig, setIsSavingConfig] = useState<boolean>(false);
   const [configSaved, setConfigSaved] = useState<boolean>(false);
   const [isDeployLockedForUser, setIsDeployLockedForUser] = useState<boolean>(false);
+  const [aepDatastreamLinkPrompt, setAepDatastreamLinkPrompt] = useState<{
+    datastreamId: string;
+    datasetName: string;
+    autoBound: boolean;
+  } | null>(null);
 
   // Tips are now managed by the TipsProvider
 
@@ -1655,7 +1703,12 @@ export function AutoTagConfigureForm({
             }
           : {}),
         ...(result?.aep_provisioning?.dataset_id
-          ? { aep_dataset_id: String(result.aep_provisioning.dataset_id) }
+          ? {
+              aep_dataset_id: String(result.aep_provisioning.dataset_id),
+              ...(result?.aep_provisioning?.dataset_name
+                ? { aep_dataset_name: String(result.aep_provisioning.dataset_name) }
+                : {}),
+            }
           : {}),
       };
       
@@ -1678,6 +1731,24 @@ export function AutoTagConfigureForm({
         description: `Configuration has been saved to the database successfully.${gtmConnectivityMessage}`,
         variant: "default",
       });
+
+      const linkPrompt = buildAepDatastreamLinkPrompt({
+        deployOption,
+        result,
+        savedSchemaDetails,
+        selectedDatastreamId: selectedAepDatastreamId,
+        projectName: String(project?.name || project?.title || "Project"),
+      });
+      if (linkPrompt) {
+        window.setTimeout(() => {
+          setAepDatastreamLinkPrompt(linkPrompt);
+        }, 150);
+        toast({
+          title: "Link datastream in Adobe",
+          description: `Set Event Dataset to “${linkPrompt.datasetName}”.`,
+          duration: 15000,
+        });
+      }
       
     } catch (error) {
       console.error('❌ Error saving configuration:', error);
@@ -2679,6 +2750,58 @@ export function AutoTagConfigureForm({
           Connect your analytics platform and configure tag properties for this website. You'll only need to do this once, as this setup is a one-time task. The setup happens once, but you're free to make updates later from the Settings menu.
         </TipCard>
       )}
+
+      <AlertDialog
+        open={Boolean(aepDatastreamLinkPrompt)}
+        modal={false}
+        onOpenChange={(open) => {
+          if (!open) setAepDatastreamLinkPrompt(null);
+        }}
+      >
+        <AlertDialogPortal>
+          <AlertDialogOverlay className="z-[200]" />
+          <AlertDialogPrimitive.Content
+            className={cn(
+              "fixed left-[50%] top-[50%] z-[200] grid w-full max-w-md translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background p-6 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] sm:rounded-lg"
+            )}
+          >
+            <AlertDialogHeader>
+              <AlertDialogTitle>Link this datastream with your dataset</AlertDialogTitle>
+              <AlertDialogDescription asChild>
+                <div className="space-y-3 text-sm text-muted-foreground">
+                  <p>
+                    In Adobe Experience Platform, open your datastream and under{" "}
+                    <span className="font-medium text-foreground">Adobe Experience Platform</span>,
+                    set <span className="font-medium text-foreground">Event Dataset</span> to:
+                  </p>
+                  <div className="rounded-md border bg-muted/40 px-3 py-2 text-foreground">
+                    <p className="font-semibold">{aepDatastreamLinkPrompt?.datasetName}</p>
+                    <p className="mt-1 text-xs text-muted-foreground break-all">
+                      Datastream: {aepDatastreamLinkPrompt?.datastreamId}
+                    </p>
+                  </div>
+                  <p>
+                    Turn on <span className="font-medium text-foreground">Primary</span> for that
+                    dataset, then click <span className="font-medium text-foreground">Save</span> in
+                    Adobe.
+                  </p>
+                  {aepDatastreamLinkPrompt?.autoBound ? (
+                    <p className="text-xs">
+                      We attempted to link this automatically — please verify the selection in Adobe
+                      matches the dataset above.
+                    </p>
+                  ) : null}
+                </div>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogAction onClick={() => setAepDatastreamLinkPrompt(null)}>
+                Got it
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogPrimitive.Content>
+        </AlertDialogPortal>
+      </AlertDialog>
     </div>
   );
 }
