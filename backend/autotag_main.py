@@ -1168,7 +1168,8 @@ class AutotagService:
                                         "data_layer_path": evar.get('data_layer_path', [])
                                     })
 
-                            rules.append({
+                            metric_meta = metric.get('metadata') if isinstance(metric.get('metadata'), dict) else {}
+                            rule_payload = {
                                 "name": rule_name,
                                 "event_scope": event_scope,
                                 "trigger_type": canonical,
@@ -1182,8 +1183,15 @@ class AutotagService:
                                 "associated_evars": associated_evars,
                                 "event_details": event.get('event_details'),
                                 "metric_id": metric.get('metric_id'),
-                                "event_id": event.get('event_id')
-                            })
+                                "event_id": event.get('event_id'),
+                            }
+                            element_selector = str(metric_meta.get("element_selector") or "").strip()
+                            condition_source = str(metric_meta.get("heal_condition_source") or "").strip()
+                            if element_selector:
+                                rule_payload["element_selector"] = element_selector
+                            if condition_source:
+                                rule_payload["condition_source"] = condition_source
+                            rules.append(rule_payload)
                             counter += 1
                             logger.info(f"          Created rule: {rule_name}")
         
@@ -7596,9 +7604,21 @@ async def execute_implementation(
         
         # Step 6: Create Environments (or reuse existing for Auto-Heal)
         library_build_result: Dict[str, Any] = {}
-        heal_needs_publish = (
-            heal_deploy_ctx.heal_needs_publish if heal_deploy_ctx is not None else False
-        )
+        heal_needs_publish = True
+        if is_heal_deploy:
+            from services.launch_auto_heal.deploy.deploy_orchestrator import (
+                resolve_heal_needs_publish,
+            )
+
+            configure_only = bool(
+                heal_deploy_ctx.configure_only if heal_deploy_ctx is not None else False
+            )
+            heal_needs_publish = resolve_heal_needs_publish(
+                deploy_manifest,
+                configure_only=configure_only,
+            )
+            if heal_deploy_ctx is not None:
+                heal_deploy_ctx.heal_needs_publish = heal_needs_publish
 
         if is_heal_deploy and not heal_needs_publish:
             from services.launch_auto_heal.deploy.deploy_orchestrator import build_skipped_library_result

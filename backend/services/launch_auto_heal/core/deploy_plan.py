@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 from services.launch_auto_heal.core.metrics_matcher import (
     collect_allowed_metric_keys,
     collect_pageload_metric_selection_keys,
+    collapse_goals_for_heal_deploy,
     count_deployable_rules,
     count_heal_ready_rules,
     count_metrics_in_goals,
@@ -68,20 +69,23 @@ def resolve_scoped_project_data_for_heal(
 
     heal_context = heal_context or {}
     client_scoped = heal_context.get("scoped_project_data")
-    if isinstance(client_scoped, dict) and client_scoped.get("goals"):
-        scoped_from_client = scope_project_data_for_heal(client_scoped, heal_context)
-        if count_metrics_in_goals(scoped_from_client.get("goals") or []) > 0:
-            return scoped_from_client
 
     goals_source = project_data
-    if (
-        isinstance(client_scoped, dict)
-        and client_scoped.get("goals")
-        and not (isinstance(project_data, dict) and project_data.get("goals"))
-    ):
-        goals_source = client_scoped
+    if not (isinstance(goals_source, dict) and goals_source.get("goals")):
+        if isinstance(client_scoped, dict) and client_scoped.get("goals"):
+            goals_source = client_scoped
 
-    return scope_project_data_for_heal(goals_source, heal_context)
+    scoped = scope_project_data_for_heal(goals_source, heal_context)
+    if isinstance(client_scoped, dict):
+        for meta_key in (
+            "project_title",
+            "project_domain",
+            "project_details",
+            "project_platform",
+        ):
+            if client_scoped.get(meta_key) and not scoped.get(meta_key):
+                scoped[meta_key] = client_scoped[meta_key]
+    return scoped
 
 
 def scope_project_data_for_heal(
@@ -127,6 +131,11 @@ def scope_project_data_for_heal(
     if isinstance(goals, list):
         normalize_goals_missing_event_trigger_types(goals)
     scoped = enrich_scoped_project_data_with_contracts(scoped, heal_context)
+    if not heal_context.get("deploy_all_goals"):
+        scoped["goals"] = collapse_goals_for_heal_deploy(
+            scoped.get("goals") or [],
+            deploy_all_goals=False,
+        )
     return scoped
 
 
@@ -269,6 +278,9 @@ def apply_scoped_goals_to_xdr_config(
 ) -> Dict[str, Any]:
     """Merge scoped goals back into the xdr_config shape used by autotag_main."""
     result = copy.deepcopy(xdr_config)
+    scoped_goals = scoped_data.get("goals")
+    if isinstance(scoped_goals, list):
+        result["goals"] = copy.deepcopy(scoped_goals)
     if isinstance(result.get("details"), dict):
         result["details"] = {**result["details"], **scoped_data}
     else:

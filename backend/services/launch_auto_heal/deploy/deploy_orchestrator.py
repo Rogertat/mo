@@ -39,13 +39,25 @@ class HealDeployContext:
     heal_skip_global_rule: bool = False
 
 
+def resolve_heal_needs_publish(
+    deploy_manifest: Optional[Dict[str, Any]],
+    *,
+    configure_only: bool = False,
+) -> bool:
+    """True when the heal manifest recorded created/updated Launch resources to publish."""
+    return heal_manifest_has_publishable_changes(deploy_manifest) and not configure_only
+
+
 def should_skip_heal_library_publish(
     deploy_manifest: Optional[Dict[str, Any]],
     heal_context: Dict[str, Any],
 ) -> bool:
     """True when library build/publish should be skipped for this heal run."""
     configure_only = bool(heal_context.get("configure_only"))
-    return not heal_manifest_has_publishable_changes(deploy_manifest) or configure_only
+    return not resolve_heal_needs_publish(
+        deploy_manifest,
+        configure_only=configure_only,
+    )
 
 
 def build_skipped_library_result(
@@ -110,7 +122,10 @@ def prepare_heal_deploy_context(
         heal_context.get("issue_types"),
     )
     configure_only = bool(heal_context.get("configure_only"))
-    heal_needs_publish = heal_manifest_has_publishable_changes(deploy_manifest) and not configure_only
+    heal_needs_publish = resolve_heal_needs_publish(
+        deploy_manifest,
+        configure_only=configure_only,
+    )
     existing_property_id = str(request.existing_property_id or "").strip()
     return HealDeployContext(
         heal_context=heal_context,
