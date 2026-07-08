@@ -1,17 +1,11 @@
 """Tags/Launch (Reactor) client for the unified Web SDK deploy (WBS 2.0).
 
 The Web SDK deploy path runs a Tags sub-flow — Web SDK (alloy) extension + XDM
-rules/data elements + build/publish — through this interface, so it can be
-exercised end-to-end **without firing live Reactor writes**.
+rules/data elements + build/publish — through this interface.
 
-Selection defaults to :class:`MockTagsClient` via ``TAGS_MODE=mock``. Live requires
-an explicit opt-in (``TAGS_MODE=live``) **and** a designated throwaway test
-property — the 25 visible Launch properties are live client production; never
-deploy to them. There is intentionally **no ``auto``** for Tags: Reactor being
-entitled is not sufficient justification to write to a property.
-
-Concrete real operations are filled in by later WBS items:
-  ``install_websdk_extension`` -> 2.1 · ``create_xdm_data_element``/``create_websdk_rule`` -> 2.2 · ``build_and_publish`` -> 2.3
+Production always uses :class:`RealTagsClient` (live Reactor writes). :class:`MockTagsClient`
+is retained for unit tests only. Use a designated throwaway test property — the 25
+visible Launch properties are live client production; never deploy to them.
 """
 
 from __future__ import annotations
@@ -47,6 +41,10 @@ class TagsClient(ABC):
     @abstractmethod
     async def find_websdk_extension(self, property_id: str) -> Dict[str, Any]:
         """Find the existing alloy extension on a property (heal attaches to it, no reinstall)."""
+
+    @abstractmethod
+    async def find_xdm_data_element(self, property_id: str, name: str) -> Dict[str, Any]:
+        """Find an existing alloy XDM data element by exact name (for library publish attach)."""
 
     @abstractmethod
     async def create_xdm_data_element(
@@ -94,7 +92,7 @@ class TagsClient(ABC):
         remove_rows_by_origin: Optional[Dict[str, List[str]]] = None,
         library_name: str = "",
     ) -> Dict[str, Any]:
-        """Build + publish the library so the Web SDK rules go live (WBS 2.3).
+        """Build + publish the library so Web SDK rules and data elements go live (WBS 2.3).
 
         ``remove_rows_by_origin`` (Phase 4) strips only the library rows whose ORIGIN
         resource id matches — the per-row rollback: one rule leaves the library, every
@@ -111,6 +109,15 @@ class TagsClient(ABC):
         ``remove_revision_rows`` (surgical — occupant content untouched); legacy manifests
         without recorded rows fall back to ``remove_resource_ids`` (strip-everything, only
         safe on pipeline-created libraries).
+        """
+
+    @abstractmethod
+    async def disable_resources_for_rollback(
+        self, property_id: str, resource_ids: Dict[str, List[str]]
+    ) -> Dict[str, Any]:
+        """Disable heal rules/data elements before rollback publish (mirrors Launch heal rollback).
+
+        Returns ``{"disabled": {"rules": [...], "data_elements": [...]}, "errors": [...]}``.
         """
 
     @abstractmethod
@@ -159,6 +166,16 @@ class MockTagsClient(TagsClient):
             "property_id": property_id,
             "name": WEBSDK_EXTENSION_NAME,
             "reused": True,
+            "mock": True,
+        }
+
+    async def find_xdm_data_element(self, property_id: str, name: str) -> Dict[str, Any]:
+        name = str(name or "").strip()
+        if not name:
+            return {}
+        return {
+            "data_element_id": f"DE{_stable_hex(f'de:{property_id}:{name}')}",
+            "name": name,
             "mock": True,
         }
 
@@ -234,6 +251,18 @@ class MockTagsClient(TagsClient):
             "mock": True,
         }
 
+    async def disable_resources_for_rollback(
+        self, property_id: str, resource_ids: Dict[str, List[str]]
+    ) -> Dict[str, Any]:
+        return {
+            "disabled": {
+                "rules": [str(x) for x in (resource_ids or {}).get("rules") or []],
+                "data_elements": [str(x) for x in (resource_ids or {}).get("data_elements") or []],
+            },
+            "errors": [],
+            "mock": True,
+        }
+
     async def delete_resources(self, property_id: str, resource_ids: Dict[str, List[str]]) -> Dict[str, Any]:
         return {
             "deleted": {
@@ -286,6 +315,11 @@ class RealTagsClient(TagsClient):
         self._extension_id = str((result or {}).get("extension_id") or "")
         return result
 
+    async def find_xdm_data_element(self, property_id: str, name: str) -> Dict[str, Any]:
+        return await self._service.find_xdm_data_element_by_name(
+            self._token, self._credentials, property_id, name
+        )
+
     async def create_xdm_data_element(
         self, property_id: str, name: str, xdm_path: str, event_type: str = "",
         correlation_id: str = "", tenant: str = "",
@@ -332,6 +366,22 @@ class RealTagsClient(TagsClient):
             remove_rows_by_origin=remove_rows_by_origin,
         )
 
+    async def disable_resources_for_rollback(
+        self, property_id: str, resource_ids: Dict[str, List[str]]
+    ) -> Dict[str, Any]:
+        disabled: Dict[str, List[str]] = {"rules": [], "data_elements": []}
+        errors: List[str] = []
+        for resource_type in ("rules", "data_elements"):
+            for rid in (resource_ids or {}).get(resource_type) or []:
+                try:
+                    revised_id = await self._service.disable_launch_resource_for_rollback(
+                        self._token, self._credentials, resource_type, str(rid)
+                    )
+                    disabled[resource_type].append(str(revised_id or rid))
+                except Exception as exc:  # noqa: BLE001 — best-effort; strip/delete still run
+                    errors.append(f"{resource_type} {rid}: disable failed: {exc}")
+        return {"disabled": disabled, "errors": errors, "mock": False}
+
     async def delete_resources(self, property_id: str, resource_ids: Dict[str, List[str]]) -> Dict[str, Any]:
         deleted: Dict[str, List[str]] = {"rules": [], "data_elements": []}
         errors: List[str] = []
@@ -349,7 +399,7 @@ class RealTagsClient(TagsClient):
     async def correct_firing_rule(self, property_id: str, rule_name: str, correction: str) -> Dict[str, Any]:
         raise NotImplementedError(
             "Live AEP firing-correction (Tier-2) is not implemented yet — it needs the live rule "
-            "inventory to identify the misfiring rule. Use TAGS_MODE=mock for now."
+            "inventory to identify the misfiring rule."
         )
 
     async def restore_firing_rule(self, property_id: str, rule_id: str) -> Dict[str, Any]:
@@ -357,13 +407,8 @@ class RealTagsClient(TagsClient):
 
 
 # --------------------------------------------------------------------------- #
-# Mode switch + factory
+# Factory
 # --------------------------------------------------------------------------- #
-def _normalize_mode(mode: Optional[str]) -> str:
-    value = str(mode or "").strip().lower()
-    return value if value in ("mock", "live") else "mock"
-
-
 def get_tags_client(
     *,
     mode: Optional[str] = None,
@@ -372,14 +417,11 @@ def get_tags_client(
     credentials: Any = None,
     mock_property_id: Optional[str] = None,
 ) -> TagsClient:
-    """Return a Mock or Real Tags client. Defaults to mock; ``live`` is explicit only.
+    """Return the live Reactor Tags client.
 
-    ``mode=None`` reads ``env_tags_mode()`` (default ``mock``). Any unknown value
-    resolves to ``mock`` so a typo can never trigger a live Reactor write.
+    ``mode`` and ``mock_property_id`` are accepted for backward compatibility but ignored
+    in production — always ``RealTagsClient``. Instantiate ``MockTagsClient`` directly in
+    unit tests when simulation is needed.
     """
-    from env_defaults import env_tags_mode
-
-    resolved = _normalize_mode(mode if mode is not None else env_tags_mode())
-    if resolved == "live":
-        return RealTagsClient(service, access_token, credentials)
-    return MockTagsClient(property_id=mock_property_id)
+    del mode, mock_property_id
+    return RealTagsClient(service, access_token, credentials)

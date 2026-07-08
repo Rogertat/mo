@@ -24,15 +24,16 @@ def _run(coro):
 # --------------------------------------------------------------------------- #
 # env_tags_mode
 # --------------------------------------------------------------------------- #
-def test_tags_mode_defaults_to_mock(monkeypatch):
+def test_tags_mode_defaults_to_live(monkeypatch):
     monkeypatch.delenv("TAGS_MODE", raising=False)
-    assert env_tags_mode() == "mock"
+    assert env_tags_mode() == "live"
 
 
 @pytest.mark.parametrize("raw,expected", [
-    ("mock", "mock"), ("live", "live"), ("Live", "live"), ("  mock ", "mock"),
-    ("auto", "mock"),   # no 'auto' for Tags -> mock
-    ("banana", "mock"), ("", "mock"),
+    ("live", "live"), ("Live", "live"), ("  live ", "live"),
+    ("mock", "live"),   # mock removed — falls back to live default
+    ("auto", "live"),
+    ("banana", "live"), ("", "live"),
 ])
 def test_tags_mode_normalisation(monkeypatch, raw, expected):
     monkeypatch.setenv("TAGS_MODE", raw)
@@ -40,7 +41,7 @@ def test_tags_mode_normalisation(monkeypatch, raw, expected):
 
 
 # --------------------------------------------------------------------------- #
-# MockTagsClient
+# MockTagsClient (unit tests only — not used by get_tags_client)
 # --------------------------------------------------------------------------- #
 def test_mock_is_mock():
     assert MockTagsClient().is_mock is True
@@ -127,12 +128,23 @@ def test_real_xdm_data_element_delegates_with_extension_id():
     client._extension_id = "EXalloy"  # captured from install
     res = _run(client.create_xdm_data_element("PR1", "Form XDM", "xdm.form"))
     assert res == {"data_element_id": "DE1"}
-    # event_type + correlation_id/tenant + web.webInteraction type/name thread through as trailing
-    # args (all default ""); schema binding threads as kwargs (required live — Reactor 409s an
-    # empty schema block).
     service.create_xdm_data_element.assert_awaited_once_with(
         "tok", _CREDS, "PR1", "EXalloy", "Form XDM", "xdm.form", "", "", "", "", "",
         schema_id="", schema_version="1.0", sandbox_name="",
+    )
+
+
+def test_real_find_xdm_data_element_delegates():
+    service = AsyncMock()
+    service.find_xdm_data_element_by_name.return_value = {
+        "data_element_id": "DEexisting",
+        "name": "AEP Heal - Page View XDM",
+    }
+    client = _real(service)
+    res = _run(client.find_xdm_data_element("PR1", "AEP Heal - Page View XDM"))
+    assert res["data_element_id"] == "DEexisting"
+    service.find_xdm_data_element_by_name.assert_awaited_once_with(
+        "tok", _CREDS, "PR1", "AEP Heal - Page View XDM"
     )
 
 
@@ -143,14 +155,25 @@ def test_real_websdk_rule_delegates_with_extension_id():
     client._extension_id = "EXalloy"
     res = _run(client.create_websdk_rule("PR1", "Form Rule", ["DE1"]))
     assert res == {"rule_id": "RL1"}
-    # B1: the trigger ("click" by default) is passed through to the service; Phase 3 adds
-    # the per-element selector (empty = grouped rule, the default); item 4 adds the
-    # custom-code condition source (empty = no doorman, the default).
     service.create_websdk_rule.assert_awaited_once_with(
         "tok", _CREDS, "PR1", "EXalloy", "Form Rule", ["DE1"], "click",
         element_selector="",
         condition_source="",
     )
+
+
+def test_real_disable_resources_for_rollback_delegates():
+    service = AsyncMock()
+    service.disable_launch_resource_for_rollback.side_effect = ["RLrev1", "DErev1"]
+    client = _real(service)
+    res = _run(
+        client.disable_resources_for_rollback(
+            "PR1", {"rules": ["RL1"], "data_elements": ["DE1"]}
+        )
+    )
+    assert res["disabled"] == {"rules": ["RLrev1"], "data_elements": ["DErev1"]}
+    assert res["errors"] == []
+    assert service.disable_launch_resource_for_rollback.await_count == 2
 
 
 def test_real_delete_resources_delegates_per_id():
@@ -195,21 +218,30 @@ def test_both_implementations_are_complete():
     assert RealTagsClient.__abstractmethods__ == frozenset()
 
 
-def test_factory_defaults_to_mock(monkeypatch):
-    monkeypatch.delenv("TAGS_MODE", raising=False)
-    assert isinstance(get_tags_client(), MockTagsClient)
+def test_factory_always_returns_real_tags_client():
+    client = get_tags_client(service=object(), access_token="t", credentials=_CREDS)
+    assert isinstance(client, RealTagsClient)
 
 
-def test_factory_live_is_explicit():
-    assert isinstance(get_tags_client(mode="live", service=object(), access_token="t"), RealTagsClient)
+def test_factory_ignores_mock_mode():
+    client = get_tags_client(
+        mode="mock",
+        service=object(),
+        access_token="t",
+        credentials=_CREDS,
+        mock_property_id="PRmock",
+    )
+    assert isinstance(client, RealTagsClient)
 
 
-def test_factory_unknown_mode_is_mock():
-    assert isinstance(get_tags_client(mode="banana"), MockTagsClient)
-
-
-def test_factory_reads_env(monkeypatch):
+def test_factory_reads_env_as_live(monkeypatch):
     monkeypatch.setenv("TAGS_MODE", "live")
-    assert isinstance(get_tags_client(mode=None, service=object(), access_token="t"), RealTagsClient)
+    assert isinstance(
+        get_tags_client(mode=None, service=object(), access_token="t", credentials=_CREDS),
+        RealTagsClient,
+    )
     monkeypatch.setenv("TAGS_MODE", "mock")
-    assert isinstance(get_tags_client(mode=None), MockTagsClient)
+    assert isinstance(
+        get_tags_client(mode=None, service=object(), access_token="t", credentials=_CREDS),
+        RealTagsClient,
+    )

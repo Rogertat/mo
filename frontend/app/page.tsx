@@ -44,6 +44,7 @@ import { getStoredUserFirstName } from "@/lib/dashboard-ui";
 import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog";
 import { UrlListAuditDialog } from "@/components/url-list-audit-dialog";
 import { AuditApiService, resolveDiscoveryModeForApi, type AuditType } from "@/lib/audit-api";
+import { ensureScanUrl } from "@/lib/audit-url-normalize";
 import {
   buildMultiPlatformAuditPageUrl,
   startAnalyticsPresenceAudit,
@@ -577,11 +578,7 @@ export default function Dashboard() {
 
       const { AuditApiService } = await import("@/lib/audit-api");
       
-      // Ensure URL has protocol
-      let scanUrl = url.trim();
-      if (!scanUrl.startsWith('http://') && !scanUrl.startsWith('https://')) {
-        scanUrl = `https://${scanUrl}`;
-      }
+      const scanUrl = ensureScanUrl(url);
       
       // Start the quick scan
       const scanResponse = await AuditApiService.quickAnalyticsScan({
@@ -960,10 +957,7 @@ export default function Dashboard() {
       }
 
       try {
-        let auditUrl = createdProject.url;
-        if (!auditUrl.startsWith("http://") && !auditUrl.startsWith("https://")) {
-          auditUrl = `https://${auditUrl}`;
-        }
+        const auditUrl = ensureScanUrl(createdProject.url);
 
         const start = await startAnalyticsPresenceAudit({
           projectId: createdProject.id,
@@ -1066,10 +1060,7 @@ export default function Dashboard() {
     const resolvedAuditDepth = selectedAuditDepth === "entire" ? "all" : (selectedAuditDepth ?? "single");
 
     try {
-      let auditUrl = createdProject.url;
-      if (!auditUrl.startsWith("http://") && !auditUrl.startsWith("https://")) {
-        auditUrl = `https://${auditUrl}`;
-      }
+      const auditUrl = ensureScanUrl(createdProject.url);
 
       const start = await startAnalyticsPresenceAudit({
         projectId: createdProject.id,

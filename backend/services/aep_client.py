@@ -88,6 +88,14 @@ class AEPClient(ABC):
         Returns a dict with ``id``/``datastream_id``.
         """
 
+    async def bind_datastream_dataset(
+        self, datastream_id: str, dataset_id: str, schema_id: str = ""
+    ) -> Dict[str, Any]:
+        """Bind an existing property datastream's AEP service to a dataset (+ optional schema)."""
+        raise NotImplementedError(
+            f"{type(self).__name__} does not implement bind_datastream_dataset"
+        )
+
 
 class MockAEPClient(AEPClient):
     """Returns canned, deterministic IDs without touching the network."""
@@ -135,6 +143,11 @@ class MockAEPClient(AEPClient):
             "mock": True,
         }
 
+    async def find_web_event_dataset_id(
+        self, name: str, *, schema_id: str = ""
+    ) -> str:
+        return _stable_hex(f"dataset:{name}")
+
     async def create_datastream(
         self, name: str, dataset_id: str, schema_id: str
     ) -> Dict[str, Any]:
@@ -147,6 +160,18 @@ class MockAEPClient(AEPClient):
             "aep_service_enabled": True,
             "mock": True,
         }
+
+    async def bind_datastream_dataset(
+        self, datastream_id: str, dataset_id: str, schema_id: str = ""
+    ) -> Dict[str, Any]:
+        from services.aep_datastream import datastream_bind_result
+
+        return datastream_bind_result(
+            str(datastream_id or self._datastream_id),
+            dataset_id,
+            schema_id=schema_id,
+            mock=True,
+        )
 
 
 class RealAEPClient(AEPClient):
@@ -185,11 +210,34 @@ class RealAEPClient(AEPClient):
             self._token, self._credentials, self._sandbox, name, schema_id
         )
 
+    async def find_web_event_dataset_id(
+        self, name: str, *, schema_id: str = ""
+    ) -> str:
+        return await self._service.find_aep_web_event_dataset_id(
+            self._token,
+            self._credentials,
+            self._sandbox,
+            name,
+            schema_id=schema_id,
+        )
+
     async def create_datastream(
         self, name: str, dataset_id: str, schema_id: str
     ) -> Dict[str, Any]:
         return await self._service.create_aep_datastream(
             self._token, self._credentials, self._sandbox, name, dataset_id, schema_id
+        )
+
+    async def bind_datastream_dataset(
+        self, datastream_id: str, dataset_id: str, schema_id: str = ""
+    ) -> Dict[str, Any]:
+        return await self._service.bind_aep_datastream_dataset(
+            self._token,
+            self._credentials,
+            self._sandbox,
+            datastream_id,
+            dataset_id,
+            schema_id=schema_id,
         )
 
 

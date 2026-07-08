@@ -31,6 +31,11 @@ from services.gtm_deploy_catalog import (
     build_gtm_event_definitions_from_project_data,
 )
 from services.adobe_launch_integrity import normalize_launch_publish_environment
+from services.aep_config import (
+    resolve_aep_cloud_binding,
+    resolve_aep_schema_binding,
+    resolve_sandbox_name,
+)
 from services.launch_auto_heal.core.deploy_plan import (
     build_adobe_deploy_plan,
     resolve_scoped_project_data_for_heal,
@@ -2784,6 +2789,25 @@ async def save_autotag_configuration(
         if not project:
             raise HTTPException(status_code=404, detail=f"Project with ID {project_id} not found")
 
+        aep_provisioning: Optional[Dict[str, Any]] = None
+
+        existing_config = db.exec(
+            select(AutotagConfigureDB)
+            .where(AutotagConfigureDB.project_id == project_id)
+            .order_by(desc(AutotagConfigureDB.created_at))
+        ).first()
+        if existing_config:
+            try:
+                existing_schema_details = json.loads(existing_config.auto_tag_schema_details or "{}")
+            except json.JSONDecodeError:
+                existing_schema_details = {}
+            from services.aep_config import merge_aep_connect_persisted_fields
+
+            auto_tag_schema_details = merge_aep_connect_persisted_fields(
+                existing_schema_details,
+                auto_tag_schema_details,
+            )
+
         property_mode = str(auto_tag_schema_details.get("property_mode") or "").strip().lower()
         if property_mode == "existing":
             property_id = resolve_configured_launch_property_id(auto_tag_schema_details)
@@ -2800,15 +2824,117 @@ async def save_autotag_configuration(
                 launch_credentials,
                 property_id=property_id,
             )
+            is_aep_websdk_connect = bool(
+                str(auto_tag_schema_details.get("x_sandbox_name") or "").strip()
+                or str(auto_tag_schema_details.get("datastream_id") or "").strip()
+            )
+            if is_aep_websdk_connect:
+                from autotag_main import _detect_aep_modules_from_goals
+                from services.aep_client import resolve_aep_client
+                from services.aep_cloud_setup import ensure_aep_web_event_schema_for_connect
+
+                autotag_service = AutotagService()
+                try:
+                    access_token = await autotag_service.authenticate(launch_credentials)
+                    sandbox_name = resolve_sandbox_name(auto_tag_schema_details)
+                    project_title = str(
+                        (auto_tag_project_details or {}).get("project_title")
+                        or (auto_tag_project_details or {}).get("project_name")
+                        or getattr(project, "title", None)
+                        or getattr(project, "name", None)
+                        or f"Project {project_id}"
+                    ).strip()
+                    selected_modules = _detect_aep_modules_from_goals(
+                        auto_tag_project_details if isinstance(auto_tag_project_details, dict) else {}
+                    )
+                    aep_client = await resolve_aep_client(
+                        launch_credentials,
+                        sandbox_name,
+                        service=autotag_service,
+                        access_token=access_token,
+                    )
+                    schema_result = await ensure_aep_web_event_schema_for_connect(
+                        aep_client=aep_client,
+                        autotag_service=autotag_service,
+                        access_token=access_token,
+                        launch_credentials=launch_credentials,
+                        property_id=property_id,
+                        project_title=project_title,
+                        selected_modules=selected_modules,
+                        existing_binding=resolve_aep_cloud_binding(auto_tag_schema_details),
+                    )
+                except HTTPException:
+                    raise
+                except Exception as exc:
+                    logger.error("AEP schema provisioning on save failed: %s", exc, exc_info=True)
+                    raise HTTPException(
+                        status_code=502,
+                        detail=(
+                            "Could not create the Web Events XDM schema in AEP during save. "
+                            f"{exc}"
+                        ),
+                    ) from exc
+                auto_tag_schema_details["aep_schema_id"] = schema_result["schema_id"]
+                auto_tag_schema_details["aep_schema_version"] = schema_result.get("schema_version") or "1.0"
+                auto_tag_schema_details["aep_schema_title"] = schema_result.get("schema_title") or ""
+                if not schema_result.get("dataset_id"):
+                    raise HTTPException(
+                        status_code=502,
+                        detail=(
+                            "Save Configuration created or reused the schema but could not resolve "
+                            "the Web Event dataset id. Check AEP Catalog access and retry save."
+                        ),
+                    )
+                auto_tag_schema_details["aep_dataset_id"] = schema_result["dataset_id"]
+                if schema_result.get("dataset_name"):
+                    auto_tag_schema_details["aep_dataset_name"] = schema_result["dataset_name"]
+                if schema_result.get("tenant_id"):
+                    auto_tag_schema_details["aep_tenant"] = schema_result["tenant_id"]
+                auto_tag_schema_details["x_sandbox_name"] = sandbox_name
+                datastream_id = str(auto_tag_schema_details.get("datastream_id") or "").strip()
+                if (
+                    datastream_id
+                    and schema_result.get("dataset_id")
+                    and schema_result.get("schema_id")
+                ):
+                    from services.aep_cloud_setup import ensure_property_datastream_aep_binding
+
+                    try:
+                        bind_result = await ensure_property_datastream_aep_binding(
+                            aep_client=aep_client,
+                            datastream_id=datastream_id,
+                            dataset_id=str(schema_result["dataset_id"]),
+                            schema_id=str(schema_result["schema_id"]),
+                            strict_live=True,
+                        )
+                    except HTTPException:
+                        raise
+                    except Exception as exc:
+                        logger.error(
+                            "AEP datastream binding on save failed: %s", exc, exc_info=True
+                        )
+                        raise HTTPException(
+                            status_code=502,
+                            detail=(
+                                "Could not bind the property datastream to the Web Event dataset "
+                                f"during save. {exc}"
+                            ),
+                        ) from exc
+                else:
+                    bind_result = None
+                aep_provisioning = {
+                    "schema_id": schema_result.get("schema_id"),
+                    "schema_version": schema_result.get("schema_version"),
+                    "dataset_id": schema_result.get("dataset_id"),
+                    "dataset_name": schema_result.get("dataset_name"),
+                    "datastream_id": datastream_id or None,
+                    "datastream_binding": bind_result,
+                    "created": bool(schema_result.get("created")),
+                    "source": schema_result.get("source"),
+                }
         elif property_mode == "new":
             auto_tag_schema_details["property_id"] = ""
             auto_tag_schema_details["selected_existing_property"] = ""
-
-        existing_config = db.exec(
-            select(AutotagConfigureDB)
-            .where(AutotagConfigureDB.project_id == project_id)
-            .order_by(desc(AutotagConfigureDB.created_at))
-        ).first()
 
         if existing_config:
             try:
@@ -2848,7 +2974,8 @@ async def save_autotag_configuration(
             "status": autotag_config.auto_tag_status,
             "message": "Configuration saved successfully",
             "created_at": autotag_config.created_at.isoformat(),
-            "updated_at": autotag_config.updated_at.isoformat()
+            "updated_at": autotag_config.updated_at.isoformat(),
+            "aep_provisioning": aep_provisioning,
         }
         
     except HTTPException:
@@ -6139,8 +6266,7 @@ async def trigger_aep_implementation(
 
     Parallel to ``/adobe/trigger-implementation`` but for the Web SDK path: it sends the heal
     scenarios with **empty report suites** + an **AEP marker** so ``execute_implementation``
-    routes through the AEP heal branch. Mock by default; live Reactor writes need
-    ``TAGS_MODE=live`` + a designated test property.
+    routes through the AEP heal branch. Always uses live Reactor writes via ``RealTagsClient``.
     """
     actor_user_id, actor_email = actor_fields(current_user)
     try:
@@ -6157,6 +6283,9 @@ async def trigger_aep_implementation(
 
         property_id = resolve_configured_launch_property_id(schema_details)
 
+        schema_binding = resolve_aep_schema_binding(schema_details, config.completion_details)
+        from services.aep_config import resolve_aep_dataset_id
+
         heal_context = {
             "issue_types": list(request.issue_types or []),
             "categories": list(request.categories or []),
@@ -6166,12 +6295,15 @@ async def trigger_aep_implementation(
             "publish_environment": normalize_launch_publish_environment(request.publish_environment),
             # AEP connect options saved by the configure form (auto-fetched dropdowns).
             # publish_environment_id pins the EXACT environment the site's snippet loads
-            # (properties can carry several same-stage envs); the schema binding is REQUIRED
-            # live (Reactor 409s data elements with an empty schema block); tenant/sandbox
+            # (properties can carry several same-stage envs); schema/dataset come from Save
+            # Configuration (datatypes → field group → schema → dataset); tenant/sandbox
             # feed the correlation stamping + Platform headers.
             "publish_environment_id": str(schema_details.get("publish_environment_id") or "").strip(),
-            "aep_schema_id": str(schema_details.get("aep_schema_id") or "").strip(),
+            "aep_schema_id": schema_binding["id"],
+            "aep_schema_version": schema_binding["version"],
+            "aep_dataset_id": resolve_aep_dataset_id(schema_details, config.completion_details),
             "aep_tenant": str(schema_details.get("aep_tenant") or "").strip(),
+            "datastream_id": str(schema_details.get("datastream_id") or "").strip(),
             "aep_sandbox_name": str(
                 schema_details.get("x_sandbox_name") or schema_details.get("sandbox_name") or ""
             ).strip(),
@@ -6294,8 +6426,8 @@ async def rollback_aep_implementation(
     """Undo an AEP Web SDK Auto-Heal: delete the created rule + data element, then republish.
 
     Reads the heal manifest stored in the config's ``completion_details['aep_heal_manifest']``
-    and runs the Web SDK rollback engine through the TagsClient (mock by default; live via
-    ``TAGS_MODE=live``). Mirrors ``/adobe/rollback`` for the Web SDK path.
+    and runs the Web SDK rollback engine through the live ``RealTagsClient``. Mirrors
+    ``/adobe/rollback`` for the Web SDK path.
     """
     actor_user_id, actor_email = actor_fields(current_user)
     try:
@@ -6375,27 +6507,20 @@ async def rollback_aep_implementation(
         async def _log_rollback_step(step_id, status, result_payload=None):
             rollback_run_logger.log_step(str(step_id), str(status), result_payload)
 
-        # In live mode the client must carry the stored deploy credentials — a bare
-        # RealTagsClient has no service/token and crashes on the first Reactor call
-        # (found while fixing the dead Roll Back button, 2026-07-05). Mirrors the
-        # Adobe Launch rollback: credentials from auto_tag_schema_details + IMS auth.
-        from env_defaults import env_tags_mode
-
-        if str(env_tags_mode() or "").strip().lower() == "live":
-            try:
-                stored_schema = json.loads(config.auto_tag_schema_details or "{}")
-            except (json.JSONDecodeError, TypeError):
-                stored_schema = {}
-            rollback_credentials = resolve_adobe_credentials_from_storage(stored_schema)
-            rollback_service = AutotagService()
-            rollback_token = await rollback_service.authenticate(rollback_credentials)
-            raw_tags_client = get_tags_client(
-                service=rollback_service,
-                access_token=rollback_token,
-                credentials=rollback_credentials,
-            )
-        else:
-            raw_tags_client = get_tags_client()  # mock
+        # The client must carry the stored deploy credentials — a bare RealTagsClient
+        # has no service/token and crashes on the first Reactor call.
+        try:
+            stored_schema = json.loads(config.auto_tag_schema_details or "{}")
+        except (json.JSONDecodeError, TypeError):
+            stored_schema = {}
+        rollback_credentials = resolve_adobe_credentials_from_storage(stored_schema)
+        rollback_service = AutotagService()
+        rollback_token = await rollback_service.authenticate(rollback_credentials)
+        raw_tags_client = get_tags_client(
+            service=rollback_service,
+            access_token=rollback_token,
+            credentials=rollback_credentials,
+        )
 
         tags_client = LoggingTagsClient(raw_tags_client, rollback_run_logger)
 

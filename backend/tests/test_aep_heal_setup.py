@@ -43,6 +43,36 @@ async def test_run_aep_heal_fix_button_click_end_to_end():
     assert result["library_id"].startswith("LB")
 
 
+async def test_run_aep_heal_fix_binds_property_datastream_before_rules():
+    from services.aep_client import MockAEPClient
+
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_button_click_tracking"]})
+    manifest = new_adobe_deploy_manifest(scenario_ids=["aep_button_click_tracking"])
+    client = MockTagsClient(property_id="PRtest123")
+    datastream_id = "c015ad57-f769-4bbc-9583-073cc37a05a4"
+    aep_client = MockAEPClient(datastream_id=datastream_id)
+    events = []
+
+    async def on_step(step_id, status, result=None):
+        events.append((step_id, status))
+
+    result = await run_aep_heal_fix(
+        client,
+        heal_plan=plan,
+        manifest=manifest,
+        property_id="PRtest123",
+        datastream_id=datastream_id,
+        dataset_id="dataset-abc",
+        schema_id="https://ns.adobe.com/x/schemas/1",
+        aep_client=aep_client,
+        on_step=on_step,
+    )
+
+    assert events[:2] == [("datastream_bind", "running"), ("datastream_bind", "completed")]
+    assert result["datastream_binding"]["bound"] is True
+    assert result["dataset_id"] == "dataset-abc"
+
+
 async def test_run_aep_heal_fix_references_data_element_by_name():
     # Launch's %…% token resolves data elements by NAME, not id (live sample: %XDM Variable% in
     # docs/aep-live-rule-samples/). The manifest keeps the DE id for rollback; the send-event
@@ -98,6 +128,37 @@ async def test_publish_attaches_created_resources_and_records_library():
     }
     assert manifest["library_id"].startswith("LB")
     assert result["environment_id"] == "ENdev1"
+
+
+async def test_publish_attaches_resolved_data_element_when_name_already_taken():
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_page_view"]})
+    manifest = new_adobe_deploy_manifest()
+    client = MockTagsClient(property_id="PRtest123")
+    de_name = plan["fixes"][0]["data_element_name"]
+    existing_de_id = (await client.find_xdm_data_element("PRtest123", de_name))["data_element_id"]
+
+    async def de_name_taken(*_args, **_kwargs):
+        raise RuntimeError("has already been taken")
+
+    client.create_xdm_data_element = de_name_taken
+
+    captured = {}
+    orig = client.build_and_publish
+
+    async def spy(property_id, environment="staging", **kw):
+        captured.update(kw)
+        return await orig(property_id, environment, **kw)
+
+    client.build_and_publish = spy
+    result = await run_aep_heal_fix(
+        client, heal_plan=plan, manifest=manifest, property_id="PRtest123",
+        environment="development", environment_id="ENdev1",
+    )
+
+    assert result["applied"][0]["data_element_id"] == existing_de_id
+    assert captured["resource_ids"]["data_elements"] == [existing_de_id]
+    assert captured["resource_ids"]["rules"] == [result["applied"][0]["rule_id"]]
+    assert manifest["created"]["data_elements"] == []
 
 
 async def test_rollback_republish_reuses_deploy_library_and_removes_resources():
@@ -236,6 +297,64 @@ async def test_run_aep_heal_fix_tier2_records_updated_not_created():
     assert len(manifest["updated"]["rules"]) == 1   # recorded as UPDATED, not created
     assert manifest["created"]["rules"] == []        # no new rule created
     assert result["publish_status"] == "succeeded"
+
+
+async def test_rollback_disables_before_republish():
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_button_click_tracking"]})
+    manifest = new_adobe_deploy_manifest()
+    client = MockTagsClient(property_id="PRtest123")
+    await run_aep_heal_fix(client, heal_plan=plan, manifest=manifest, property_id="PRtest123")
+
+    call_order: list[str] = []
+    orig_disable = client.disable_resources_for_rollback
+    orig_publish = client.build_and_publish
+
+    async def spy_disable(property_id, resource_ids):
+        call_order.append("disable")
+        return await orig_disable(property_id, resource_ids)
+
+    async def spy_publish(property_id, environment="staging", **kw):
+        call_order.append("library_build")
+        return await orig_publish(property_id, environment, **kw)
+
+    client.disable_resources_for_rollback = spy_disable
+    client.build_and_publish = spy_publish
+    await run_aep_heal_rollback(client, manifest=manifest, property_id="PRtest123")
+
+    assert call_order.index("disable") < call_order.index("library_build")
+
+
+async def test_rollback_resolves_empty_data_element_id_for_strip():
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_page_view"]})
+    manifest = new_adobe_deploy_manifest()
+    client = MockTagsClient(property_id="PRtest123")
+    deploy = await run_aep_heal_fix(client, heal_plan=plan, manifest=manifest, property_id="PRtest123")
+    de_name = plan["fixes"][0]["data_element_name"]
+    existing_de_id = (await client.find_xdm_data_element("PRtest123", de_name))["data_element_id"]
+
+    # Simulate adopted DE: manifest entry without id (as when name was already taken).
+    manifest["created"]["data_elements"] = [{"name": de_name, "scenario_id": "aep_page_view"}]
+    manifest["created"]["rules"] = [
+        {
+            "id": deploy["applied"][0]["rule_id"],
+            "name": plan["fixes"][0]["rule_name"],
+            "scenario_id": "aep_page_view",
+        }
+    ]
+
+    captured_disable: dict = {}
+    orig_disable = client.disable_resources_for_rollback
+
+    async def spy_disable(property_id, resource_ids):
+        captured_disable.update(resource_ids or {})
+        return await orig_disable(property_id, resource_ids)
+
+    client.disable_resources_for_rollback = spy_disable
+    result = await run_aep_heal_rollback(client, manifest=manifest, property_id="PRtest123")
+
+    assert existing_de_id in (result["deleted"]["data_elements"] or [])
+    assert existing_de_id in (captured_disable.get("data_elements") or [])
+    assert manifest["created"]["data_elements"][0]["id"] == existing_de_id
 
 
 async def test_run_aep_heal_rollback_restores_tier2_corrections():

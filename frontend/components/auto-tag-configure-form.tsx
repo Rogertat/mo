@@ -12,15 +12,13 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ArrowRight, Database, Settings } from "lucide-react";
+import { ArrowRight, Database } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "@/components/ui/use-toast";
-import { API_CONFIG, getAuthRequestHeaders } from "@/lib/api-config";
+import { API_CONFIG } from "@/lib/api-config";
 import { TipCard } from '@/components/ui/tip-card'
 import { 
   getAutotagByProject, 
-  updateConfigDirect, 
-  triggerDynamicImplementation,
   prepareNewAutotagProject
 } from "@/lib/api/autotag-api";
 import {
@@ -35,6 +33,18 @@ import {
   isDeployConfigurationSaved,
 } from "@/lib/audit-deploy-connection";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogOverlay,
+  AlertDialogPortal,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
@@ -46,17 +56,13 @@ import {
   isUsableLaunchPropertyId,
   resolveConfiguredLaunchPropertyId,
 } from "@/lib/adobe-launch-setup";
-import { buildDeployCredentials } from "@/lib/audit-deploy-credentials";
 import {
-  autoSelectDatastreamId,
   autoSelectEnvironmentId,
-  datastreamOptionLabel,
   environmentOptionLabel,
-  parseAepSchemasResponse,
   parseAepSetupResponse,
-  type AepDatastreamOption,
+  resolvePropertyDatastreamForEnvironment,
   type AepEnvironmentOption,
-  type AepSchemaOption,
+  type AepPropertyDatastream,
 } from "@/lib/aep-connect-options";
 
 function FormFieldLabel({
@@ -192,6 +198,37 @@ const isGtm = (analyticsTool: string | undefined): boolean => {
   const toolLower = analyticsTool.toLowerCase();
   return toolLower.includes('google tag manager') || toolLower.includes('gtm');
 };
+
+function buildAepDatastreamLinkPrompt(input: {
+  deployOption: "adobe" | "websdk" | "tealium" | "gtm";
+  result: any;
+  savedSchemaDetails: Record<string, unknown>;
+  selectedDatastreamId: string;
+  projectName: string;
+}): { datastreamId: string; datasetName: string; autoBound: boolean } | null {
+  if (input.deployOption !== "websdk") return null;
+
+  const datastreamId = String(
+    input.result?.aep_provisioning?.datastream_id ||
+      input.savedSchemaDetails.datastream_id ||
+      input.selectedDatastreamId ||
+      ""
+  ).trim();
+  if (!datastreamId) return null;
+
+  const datasetName =
+    String(
+      input.result?.aep_provisioning?.dataset_name ||
+        input.savedSchemaDetails.aep_dataset_name ||
+        ""
+    ).trim() || `${input.projectName || "Project"} Web Event Dataset`;
+
+  return {
+    datastreamId,
+    datasetName,
+    autoBound: Boolean(input.result?.aep_provisioning?.datastream_binding?.bound),
+  };
+}
 
 // Default scope for Adobe API
 const defaultScope = "AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles";
@@ -375,28 +412,28 @@ export function AutoTagConfigureForm({
   const [launchEmbedEnvironment, setLaunchEmbedEnvironment] =
     useState<AdobeLaunchEmbedEnvironment>("staging");
 
-  // AEP connect options — auto-fetched so the user SELECTS instead of typing.
-  // The schema binding is required for live deploys (Adobe rejects data elements
-  // without one); environments/datastreams come from the selected property; the
-  // tenant is auto-detected from the Schema Registry.
-  const [aepSchemas, setAepSchemas] = useState<AepSchemaOption[]>([]);
-  const [selectedAepSchemaId, setSelectedAepSchemaId] = useState("");
+  // AEP connect options — publish environment + datastream; schema is created on Save.
+  const [storedAepSchemaId, setStoredAepSchemaId] = useState("");
+  const [storedAepDatasetId, setStoredAepDatasetId] = useState("");
+  const [storedAepSchemaVersion, setStoredAepSchemaVersion] = useState("");
   const [aepTenantId, setAepTenantId] = useState("");
-  const [aepSchemasLoading, setAepSchemasLoading] = useState(false);
-  const [aepSchemasError, setAepSchemasError] = useState<string | null>(null);
   const [aepEnvironments, setAepEnvironments] = useState<AepEnvironmentOption[]>([]);
   const [selectedAepEnvironmentId, setSelectedAepEnvironmentId] = useState("");
-  const [aepDatastreams, setAepDatastreams] = useState<AepDatastreamOption[]>([]);
+  const [aepPropertyDatastreams, setAepPropertyDatastreams] = useState<AepPropertyDatastream[]>([]);
+  const [aepWebsdkInstalled, setAepWebsdkInstalled] = useState(false);
   const [selectedAepDatastreamId, setSelectedAepDatastreamId] = useState("");
-  const [aepWebsdkInstalled, setAepWebsdkInstalled] = useState<boolean | null>(null);
   const [aepSetupLoading, setAepSetupLoading] = useState(false);
   const [aepSetupError, setAepSetupError] = useState<string | null>(null);
 
   // Add new state for the toggle buttons
   const [isSavingConfig, setIsSavingConfig] = useState<boolean>(false);
-  const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [configSaved, setConfigSaved] = useState<boolean>(false);
   const [isDeployLockedForUser, setIsDeployLockedForUser] = useState<boolean>(false);
+  const [aepDatastreamLinkPrompt, setAepDatastreamLinkPrompt] = useState<{
+    datastreamId: string;
+    datasetName: string;
+    autoBound: boolean;
+  } | null>(null);
 
   // Tips are now managed by the TipsProvider
 
@@ -483,7 +520,10 @@ export function AutoTagConfigureForm({
         setLaunchEmbedEnvironment(storedEmbed);
       }
       // AEP connect options (saved by the AEP Web SDK path)
-      if (schemaDetails.aep_schema_id) setSelectedAepSchemaId(String(schemaDetails.aep_schema_id));
+      if (schemaDetails.aep_schema_id) setStoredAepSchemaId(String(schemaDetails.aep_schema_id));
+      if (schemaDetails.aep_dataset_id) setStoredAepDatasetId(String(schemaDetails.aep_dataset_id));
+      if (schemaDetails.aep_schema_version)
+        setStoredAepSchemaVersion(String(schemaDetails.aep_schema_version));
       if (schemaDetails.aep_tenant) setAepTenantId(String(schemaDetails.aep_tenant));
       if (schemaDetails.publish_environment_id)
         setSelectedAepEnvironmentId(String(schemaDetails.publish_environment_id));
@@ -886,52 +926,7 @@ export function AutoTagConfigureForm({
     selectedAnalyticsTool,
   ]);
 
-  /** AEP: auto-fetch the sandbox's XDM schemas + tenant id for the schema dropdown. */
-  const fetchAepSchemas = useCallback(async () => {
-    const apiKey = clientId.trim();
-    const org = organizationId.trim();
-    const accessToken = token?.trim() ?? "";
-    if (!apiKey || !org || !accessToken) {
-      setAepSchemasError(
-        "Enter Organization ID and finish Step 1 before loading schemas."
-      );
-      return;
-    }
-    try {
-      setAepSchemasLoading(true);
-      setAepSchemasError(null);
-      const response = await fetch(`${API_CONFIG.BASE_URL}/adobe/aep/schemas/list`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          access_token: accessToken,
-          api_key: apiKey,
-          ims_org: org,
-          sandbox_name: aepSandboxName.trim(),
-        }),
-      });
-      const data = (await response.json().catch(() => ({}))) as { detail?: string };
-      if (!response.ok) {
-        throw new Error(
-          typeof data?.detail === "string" ? data.detail : `HTTP ${response.status}`
-        );
-      }
-      const parsed = parseAepSchemasResponse(data);
-      setAepSchemas(parsed.schemas);
-      if (parsed.tenantId) setAepTenantId(parsed.tenantId);
-      if (parsed.schemas.length === 1) setSelectedAepSchemaId(parsed.schemas[0].id);
-    } catch (error) {
-      console.error("Failed to fetch AEP schemas:", error);
-      setAepSchemas([]);
-      setAepSchemasError(
-        error instanceof Error ? error.message : "Failed to load AEP schemas"
-      );
-    } finally {
-      setAepSchemasLoading(false);
-    }
-  }, [clientId, organizationId, token, aepSandboxName]);
-
-  /** AEP: auto-fetch the selected property's environments + alloy datastream bindings. */
+  /** AEP: auto-fetch the selected property's publish environments + Web SDK status. */
   const fetchAepPropertySetup = useCallback(
     async (propertyId: string) => {
       const pid = propertyId.trim();
@@ -962,24 +957,19 @@ export function AutoTagConfigureForm({
         }
         const parsed = parseAepSetupResponse(data);
         setAepEnvironments(parsed.environments);
-        setAepDatastreams(parsed.datastreams);
+        setAepPropertyDatastreams(parsed.propertyDatastreams);
         setAepWebsdkInstalled(parsed.websdkInstalled);
-        // Keep a saved/valid choice; otherwise preselect only when unambiguous.
         setSelectedAepEnvironmentId((prev) =>
           prev && parsed.environments.some((e) => e.id === prev)
             ? prev
             : autoSelectEnvironmentId(parsed.environments)
         );
-        setSelectedAepDatastreamId((prev) =>
-          prev && parsed.datastreams.some((d) => d.id === prev)
-            ? prev
-            : autoSelectDatastreamId(parsed.datastreams)
-        );
       } catch (error) {
         console.error("Failed to fetch property AEP setup:", error);
         setAepEnvironments([]);
-        setAepDatastreams([]);
-        setAepWebsdkInstalled(null);
+        setAepPropertyDatastreams([]);
+        setAepWebsdkInstalled(false);
+        setSelectedAepDatastreamId("");
         setAepSetupError(
           error instanceof Error ? error.message : "Failed to load property setup"
         );
@@ -990,21 +980,29 @@ export function AutoTagConfigureForm({
     [clientId, organizationId, token]
   );
 
-  // AEP: load schemas when the Web SDK step 2 opens (the schema dropdown's
-  // onOpenChange re-fetches after sandbox edits, so this only needs to run on entry).
-  useEffect(() => {
-    if (step !== 2 || !isWebSdk(selectedAnalyticsTool)) return;
-    if (!token || !organizationId.trim() || !clientId.trim()) return;
-    void fetchAepSchemas();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, selectedAnalyticsTool, token]);
-
-  // AEP: load the environments + datastreams whenever an existing property is picked.
+  // AEP: load publish environments when an existing property is picked.
   useEffect(() => {
     if (step !== 2 || !isWebSdk(selectedAnalyticsTool)) return;
     if (propertyMode !== "existing" || !selectedProperty.trim()) return;
     void fetchAepPropertySetup(selectedProperty);
   }, [step, selectedAnalyticsTool, propertyMode, selectedProperty, fetchAepPropertySetup]);
+
+  // Keep datastream in sync with the selected publish environment (from property alloy config).
+  useEffect(() => {
+    if (step !== 2 || !isWebSdk(selectedAnalyticsTool)) return;
+    if (propertyMode !== "existing") return;
+    const env = aepEnvironments.find((e) => e.id === selectedAepEnvironmentId);
+    setSelectedAepDatastreamId(
+      resolvePropertyDatastreamForEnvironment(env, aepPropertyDatastreams)
+    );
+  }, [
+    step,
+    selectedAnalyticsTool,
+    propertyMode,
+    selectedAepEnvironmentId,
+    aepEnvironments,
+    aepPropertyDatastreams,
+  ]);
 
   useEffect(() => {
     if (propertyMode !== "existing" || loadingProperties) return;
@@ -1602,13 +1600,11 @@ export function AutoTagConfigureForm({
         // AEP Web SDK deploy uses x-sandbox-name for Platform APIs (tenant/schema/dataset).
         x_sandbox_name: isWebSdk(selectedAnalyticsTool) ? aepSandboxName.trim() : "",
 
-        // AEP connect options (auto-fetched dropdowns; consumed by the AEP heal deploy).
-        // The schema binding is REQUIRED live — Adobe rejects data elements without it;
-        // publish_environment_id pins the exact environment the site's snippet loads.
-        aep_schema_id: isWebSdk(selectedAnalyticsTool) ? selectedAepSchemaId.trim() : "",
-        aep_schema_title: isWebSdk(selectedAnalyticsTool)
-          ? aepSchemas.find((s) => s.id === selectedAepSchemaId)?.title ?? ""
-          : "",
+        // AEP connect options — schema is provisioned on Save; pass through any stored ids.
+        aep_schema_id: isWebSdk(selectedAnalyticsTool) ? storedAepSchemaId.trim() : "",
+        aep_schema_version: isWebSdk(selectedAnalyticsTool) ? storedAepSchemaVersion.trim() : "",
+        aep_schema_title: "",
+        aep_dataset_id: isWebSdk(selectedAnalyticsTool) ? storedAepDatasetId.trim() : "",
         aep_tenant: isWebSdk(selectedAnalyticsTool) ? aepTenantId.trim() : "",
         publish_environment_id: isWebSdk(selectedAnalyticsTool)
           ? selectedAepEnvironmentId.trim()
@@ -1652,35 +1648,6 @@ export function AutoTagConfigureForm({
     onConfigurationSaved?.();
   };
 
-  // Helper function to build credentials object
-  const buildCredentials = (schemaDetails: any) => {
-    return buildDeployCredentials(schemaDetails);
-  };
-
-  // Helper function to build XDR config object
-  const buildXdrConfig = (projectDetails: any) => {
-    return {
-      project_id: projectDetails.project_id || projectId,
-      created_date: new Date().toISOString(),
-      updated_date: new Date().toISOString(),
-      project_title: projectDetails.project_title || project?.name || `Project ${projectId}`,
-      project_domain: projectDetails.project_domain || project?.domain || '',
-      project_platform: projectDetails.project_platform || project?.platform || 'Web',
-      details: projectDetails.details || null,
-      goals: projectDetails.goals || [],
-      project_details: projectDetails.project_details || null
-    };
-  };
-
-  // Helper function to validate configuration data
-  const validateConfiguration = (configurations: any[]) => {
-    if (!configurations || configurations.length === 0) {
-      throw new Error('No configuration found for this project. Please save configuration first.');
-    }
-    return configurations[0];
-  };
-
-  // Add new function to handle saving configuration
   const handleSaveConfiguration = async () => {
     if (isDeployLockedForUser) {
       toast({
@@ -1726,8 +1693,34 @@ export function AutoTagConfigureForm({
       const result = await processApiResponse(response);
       console.log(' Configuration saved:', result);
       
+      // Merge AEP cloud ids returned by Save Configuration (schema + dataset provisioning).
+      const savedSchemaDetails = {
+        ...autoTagSchemaDetails,
+        ...(result?.aep_provisioning?.schema_id
+          ? {
+              aep_schema_id: String(result.aep_provisioning.schema_id),
+              aep_schema_version: String(result.aep_provisioning.schema_version || "1.0"),
+            }
+          : {}),
+        ...(result?.aep_provisioning?.dataset_id
+          ? {
+              aep_dataset_id: String(result.aep_provisioning.dataset_id),
+              ...(result?.aep_provisioning?.dataset_name
+                ? { aep_dataset_name: String(result.aep_provisioning.dataset_name) }
+                : {}),
+            }
+          : {}),
+      };
+      
       // Store session data and update state
-      storeSuccessSessionData(autoTagSchemaDetails, result.id);
+      storeSuccessSessionData(savedSchemaDetails, result.id);
+      if (result?.aep_provisioning?.schema_id) {
+        setStoredAepSchemaId(String(result.aep_provisioning.schema_id));
+        setStoredAepSchemaVersion(String(result.aep_provisioning.schema_version || "1.0"));
+      }
+      if (result?.aep_provisioning?.dataset_id) {
+        setStoredAepDatasetId(String(result.aep_provisioning.dataset_id));
+      }
       
       const gtmConnectivityMessage = isGtm(selectedAnalyticsTool) && result?.connectivity
         ? ` ${result.connectivity.credentials_details || result.connectivity.details}`
@@ -1738,6 +1731,24 @@ export function AutoTagConfigureForm({
         description: `Configuration has been saved to the database successfully.${gtmConnectivityMessage}`,
         variant: "default",
       });
+
+      const linkPrompt = buildAepDatastreamLinkPrompt({
+        deployOption,
+        result,
+        savedSchemaDetails,
+        selectedDatastreamId: selectedAepDatastreamId,
+        projectName: String(project?.name || project?.title || "Project"),
+      });
+      if (linkPrompt) {
+        window.setTimeout(() => {
+          setAepDatastreamLinkPrompt(linkPrompt);
+        }, 150);
+        toast({
+          title: "Link datastream in Adobe",
+          description: `Set Event Dataset to “${linkPrompt.datasetName}”.`,
+          duration: 15000,
+        });
+      }
       
     } catch (error) {
       console.error('❌ Error saving configuration:', error);
@@ -1748,124 +1759,6 @@ export function AutoTagConfigureForm({
       });
     } finally {
       setIsSavingConfig(false);
-    }
-  };
-
-  // add new function to handle processing (placeholder for now)
-  const handleProcessConfiguration = async () => {
-    if (isDeployLockedForUser) {
-      toast({
-        title: "Payment Required",
-        description:
-          "Deploy implementation is locked. Please complete payment to unlock.",
-        variant: "default",
-      });
-      return;
-    }
-
-    setIsProcessing(true);
-    try {
-      // Step 1: Get and validate the latest configuration
-      const result = await getAutotagByProject(projectId);
-      const latestConfig = validateConfiguration(result.configurations || []);
-      console.log('📋 Using configuration:', latestConfig);
-
-      // GTM uses dedicated deploy trigger endpoint and the same process page/status polling.
-      if (isGtm(selectedAnalyticsTool)) {
-        const triggerResp = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/trigger-implementation`, {
-          method: 'POST',
-          headers: getAuthRequestHeaders(),
-          body: JSON.stringify({
-            config_id: latestConfig.id,
-            project_id: projectId,
-          }),
-        });
-
-        if (!triggerResp.ok) {
-          const errorData = await triggerResp.json().catch(() => ({}));
-          throw new Error(errorData.detail || `Failed to trigger GTM implementation: ${triggerResp.status}`);
-        }
-
-        const triggerData = await triggerResp.json();
-        console.log('🚀 GTM implementation triggered:', triggerData);
-        toast({
-          title: `${gtmDeployType === "server" ? "Server Side" : "Client Side"} GTM Implementation Started`,
-          description: `${gtmDeployType === "server" ? "Server Side" : "Client Side"} GTM deploy has started. You can monitor logs in the process page.`,
-          variant: "default",
-        });
-        navigate(`/deploy/process/${projectId}?implementationId=${triggerData.implementation_id}`);
-        return;
-      }
-
-      // Step 2: Extract schema and project details
-      const schemaDetails = latestConfig.auto_tag_schema_details || {};
-      const projectDetails = latestConfig.auto_tag_project_details || {};
-
-      console.log('🔧 Schema Details:', schemaDetails);
-      console.log('📊 Project Details:', projectDetails);
-
-      // Step 3: Build configuration objects using helper functions
-      const credentials = buildCredentials(schemaDetails);
-      const xdrConfig = buildXdrConfig(projectDetails);
-
-      // Step 4: Update config files with the extracted data
-      const configUpdateResult = await updateConfigDirect({
-        credentials,
-        xdr_config: {
-          ...xdrConfig,
-          project_details: null,
-          // Ensure backend AEP deploy uses correct sandbox header
-          x_sandbox_name:
-            (schemaDetails?.x_sandbox_name ||
-              schemaDetails?.sandbox_name ||
-              aepSandboxName ||
-              "").trim(),
-        },
-      });
-
-      console.log(' Config files updated:', configUpdateResult);
-
-      // Step 5: Trigger dynamic implementation
-      // For Tealium, report suites are not needed (only username and key)
-      const dynamicResult = await triggerDynamicImplementation({
-        xdr_config: xdrConfig,
-        credentials,
-        config_structure: 'auto',
-        credentials_structure: 'auto',
-        report_suite_dev:
-          isTealium(project?.analyticsTool) || isWebSdk(selectedAnalyticsTool)
-            ? ""
-            : reportSuiteName1,
-        report_suite_staging:
-          isTealium(project?.analyticsTool) || isWebSdk(selectedAnalyticsTool)
-            ? ""
-            : reportSuiteName2,
-        report_suite_prod:
-          isTealium(project?.analyticsTool) || isWebSdk(selectedAnalyticsTool)
-            ? ""
-            : reportSuiteName3,
-      });
-
-      console.log('🚀 Dynamic implementation triggered:', dynamicResult);
-
-      toast({
-        title: "Dynamic Implementation Started",
-        description: "Auto-tag implementation has been triggered successfully using dynamic integration. You can monitor progress in the process page.",
-        variant: "default",
-      });
-      
-      // Redirect to process page with implementation id
-      navigate(`/deploy/process/${projectId}?implementationId=${dynamicResult.implementation_id}`);
-      
-    } catch (error) {
-      console.error('❌ Error processing configuration:', error);
-      toast({
-        title: "Error",
-        description: error instanceof Error ? error.message : "Failed to process configuration",
-        variant: "destructive",
-      });
-    } finally {
-      setIsProcessing(false);
     }
   };
 
@@ -2586,185 +2479,111 @@ export function AutoTagConfigureForm({
                     />
                     <p className="text-sm text-muted-foreground">
                       Used as the <code className="text-xs">x-sandbox-name</code> header for AEP Schema Registry and Catalog APIs (matches your Postman collection). If blank, the backend will use <code className="text-xs">AEP_SANDBOX_NAME</code> from server env (or fall back to <code className="text-xs">prod</code>).
+                      {" "}The Web Events XDM schema is created automatically when you save configuration.
                     </p>
                   </div>
                 )}
 
-                {/* AEP auto-fetched connect options: schema (+tenant), publish environment, datastream */}
-                {!isGtm(selectedAnalyticsTool) && isWebSdk(selectedAnalyticsTool) && (
-                  <>
-                    <div className="space-y-2 w-full min-w-0">
-                      <FormFieldLabel htmlFor="aepSchema" required>
-                        XDM Schema
-                      </FormFieldLabel>
-                      <Select
-                        value={selectedAepSchemaId || undefined}
-                        onValueChange={setSelectedAepSchemaId}
-                        onOpenChange={(open) => {
-                          if (open) void fetchAepSchemas();
-                        }}
-                      >
-                        <SelectTrigger id="aepSchema" className="w-full">
-                          <SelectValue
-                            placeholder={
-                              aepSchemasLoading
-                                ? "Loading schemas from your sandbox…"
-                                : "Select the XDM schema (auto-fetched)"
-                            }
-                          />
-                        </SelectTrigger>
-                        <SelectContent className="max-h-[min(400px,70vh)]">
-                          {selectedAepSchemaId &&
-                            !aepSchemas.some((s) => s.id === selectedAepSchemaId) && (
-                              <SelectItem value={selectedAepSchemaId}>
-                                {selectedAepSchemaId} (saved)
-                              </SelectItem>
-                            )}
-                          {aepSchemas.map((s) => (
-                            <SelectItem key={s.id} value={s.id}>
-                              {s.title}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      {aepSchemasError ? (
-                        <p className="text-sm text-destructive">{aepSchemasError}</p>
-                      ) : (
-                        <p className="text-sm text-muted-foreground">
-                          Required for live deploys — Adobe rejects tracking data elements
-                          without a schema binding.
-                          {aepTenantId ? (
-                            <>
-                              {" "}Tenant auto-detected:{" "}
-                              <code className="text-xs">
-                                _{aepTenantId.replace(/^_/, "")}
-                              </code>
-                            </>
-                          ) : null}
-                        </p>
-                      )}
-                    </div>
-
-                    {propertyMode === "existing" && selectedProperty.trim() && (
-                      <>
-                        <div className="space-y-2 w-full min-w-0">
-                          <FormFieldLabel htmlFor="aepEnvironment" required>
-                            Publish environment
-                          </FormFieldLabel>
-                          <Select
-                            value={selectedAepEnvironmentId || undefined}
-                            onValueChange={setSelectedAepEnvironmentId}
-                            onOpenChange={(open) => {
-                              if (open) void fetchAepPropertySetup(selectedProperty);
-                            }}
-                          >
-                            <SelectTrigger id="aepEnvironment" className="w-full">
-                              <SelectValue
-                                placeholder={
-                                  aepSetupLoading
-                                    ? "Loading environments…"
-                                    : "Select the environment your site loads"
-                                }
-                              />
-                            </SelectTrigger>
-                            <SelectContent className="max-h-[min(400px,70vh)]">
-                              {selectedAepEnvironmentId &&
-                                !aepEnvironments.some(
-                                  (e) => e.id === selectedAepEnvironmentId
-                                ) && (
-                                  <SelectItem value={selectedAepEnvironmentId}>
-                                    {selectedAepEnvironmentId} (saved)
-                                  </SelectItem>
-                                )}
-                              {aepEnvironments.map((env) => (
-                                <SelectItem key={env.id} value={env.id}>
-                                  {environmentOptionLabel(env)}
+                {!isGtm(selectedAnalyticsTool) &&
+                  isWebSdk(selectedAnalyticsTool) &&
+                  propertyMode === "existing" &&
+                  selectedProperty.trim() && (
+                    <>
+                      <div className="space-y-2 w-full min-w-0">
+                        <FormFieldLabel htmlFor="aepEnvironment" required>
+                          Publish environment
+                        </FormFieldLabel>
+                        <Select
+                          value={selectedAepEnvironmentId || undefined}
+                          onValueChange={setSelectedAepEnvironmentId}
+                          onOpenChange={(open) => {
+                            if (open) void fetchAepPropertySetup(selectedProperty);
+                          }}
+                        >
+                          <SelectTrigger id="aepEnvironment" className="w-full">
+                            <SelectValue
+                              placeholder={
+                                aepSetupLoading
+                                  ? "Loading environments…"
+                                  : "Select the environment your site loads"
+                              }
+                            />
+                          </SelectTrigger>
+                          <SelectContent className="max-h-[min(400px,70vh)]">
+                            {selectedAepEnvironmentId &&
+                              !aepEnvironments.some(
+                                (e) => e.id === selectedAepEnvironmentId
+                              ) && (
+                                <SelectItem value={selectedAepEnvironmentId}>
+                                  {selectedAepEnvironmentId} (saved)
                                 </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                          <p className="text-sm text-muted-foreground">
-                            Match the <code className="text-xs">launch-….min.js</code> file in
-                            your site&apos;s embed snippet. A property can have several
-                            same-stage environments — the deploy publishes only to the one
-                            selected here.
-                          </p>
-                        </div>
+                              )}
+                            {aepEnvironments.map((env) => (
+                              <SelectItem key={env.id} value={env.id}>
+                                {environmentOptionLabel(env)}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <p className="text-sm text-muted-foreground">
+                          Match the <code className="text-xs">launch-….min.js</code> file in
+                          your site&apos;s embed snippet. A property can have several
+                          same-stage environments — the deploy publishes only to the one
+                          selected here.
+                        </p>
+                      </div>
 
-                        <div className="space-y-2 w-full min-w-0">
-                          <FormFieldLabel htmlFor="aepDatastream" optional>
-                            Datastream
-                          </FormFieldLabel>
-                          {aepDatastreams.length > 0 ? (
-                            <Select
-                              value={selectedAepDatastreamId || undefined}
-                              onValueChange={setSelectedAepDatastreamId}
-                              onOpenChange={(open) => {
-                                if (open) void fetchAepPropertySetup(selectedProperty);
-                              }}
-                            >
-                              <SelectTrigger id="aepDatastream" className="w-full">
-                                <SelectValue placeholder="Select a datastream (auto-fetched)" />
-                              </SelectTrigger>
-                              <SelectContent className="max-h-[min(400px,70vh)]">
-                                {selectedAepDatastreamId &&
-                                  !aepDatastreams.some(
-                                    (d) => d.id === selectedAepDatastreamId
-                                  ) && (
-                                    <SelectItem value={selectedAepDatastreamId}>
-                                      {selectedAepDatastreamId} (saved)
-                                    </SelectItem>
-                                  )}
-                                {aepDatastreams.map((d) => (
-                                  <SelectItem key={d.id} value={d.id}>
-                                    {datastreamOptionLabel(d)}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          ) : (
-                            <p className="text-sm text-muted-foreground">
-                              {aepSetupError
-                                ? aepSetupError
-                                : aepWebsdkInstalled === false
-                                  ? "No Web SDK extension found on this property — the heal deploy attaches one and binds the datastream automatically."
-                                  : aepSetupLoading
-                                    ? "Loading datastreams…"
-                                    : "Select a property to load its datastreams."}
+                      <div className="space-y-2 w-full min-w-0">
+                        <FormFieldLabel htmlFor="aepDatastream" required>
+                          Datastream
+                        </FormFieldLabel>
+                        {aepSetupLoading ? (
+                          <p className="text-sm text-muted-foreground">
+                            Loading datastream from property configuration…
+                          </p>
+                        ) : aepSetupError ? (
+                          <p className="text-sm text-red-600">{aepSetupError}</p>
+                        ) : !aepWebsdkInstalled ? (
+                          <p className="text-sm text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800 rounded-md px-3 py-2 bg-amber-50/80 dark:bg-amber-950/30">
+                            No Web SDK extension is installed on this property. In Adobe
+                            Experience Platform, open Data Collection → select this property →
+                            Extensions → install{" "}
+                            <strong>Adobe Experience Platform Web SDK</strong> and configure a
+                            datastream, then return here.
+                          </p>
+                        ) : selectedAepDatastreamId ? (
+                          <div className="rounded-md border bg-muted/30 px-3 py-2">
+                            <p className="text-xs text-muted-foreground mb-1">
+                              Configured on this property
+                              {aepEnvironments.find((e) => e.id === selectedAepEnvironmentId)
+                                ?.stage
+                                ? ` (${aepEnvironments.find((e) => e.id === selectedAepEnvironmentId)?.stage})`
+                                : ""}
                             </p>
-                          )}
-                          <p className="text-sm text-muted-foreground">
-                            Read from the property&apos;s installed Web SDK extension — the
-                            pipe your tracking events flow into.
+                            <code
+                              id="aepDatastream"
+                              className="text-sm font-mono break-all text-foreground"
+                            >
+                              {selectedAepDatastreamId}
+                            </code>
+                          </div>
+                        ) : (
+                          <p className="text-sm text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800 rounded-md px-3 py-2 bg-amber-50/80 dark:bg-amber-950/30">
+                            No datastream is associated with this property for the selected
+                            publish environment. Configure the Web SDK extension in Adobe
+                            Experience Platform (Data Collection → Extensions → Adobe Experience
+                            Platform Web SDK → Datastream ID), then refresh this page.
                           </p>
-                        </div>
-                      </>
-                    )}
-                  </>
-                )}
+                        )}
+                        <p className="text-sm text-muted-foreground">
+                          Read from the Web SDK extension already configured on the selected
+                          Launch property — not chosen from the sandbox list. It must match the
+                          datastream your site&apos;s embed uses for the publish environment above.
+                        </p>
+                      </div>
+                    </>
+                  )}
 
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Configuration Saved Success Indicator */}
-          {configSaved && (
-            <Card className="border-green-200 bg-green-50">
-              <CardContent className="pt-6">
-                <div className="flex items-center space-x-2">
-                  <div className="w-2 h-2 bg-green-500 rounded-full"></div>
-                  <p className="text-sm text-green-700 font-medium">
-                    {connectOnly
-                      ? `${deployPlatformLabel(
-                          deployOption === "gtm"
-                            ? "gtm"
-                            : deployOption === "websdk"
-                              ? "aep_websdk"
-                              : "adobe_launch"
-                        )} configuration saved. Auto Heal is now enabled.`
-                      : "Configuration saved successfully! You can now implement Deploy."}
-                  </p>
-                </div>
               </CardContent>
             </Card>
           )}
@@ -2785,35 +2604,20 @@ export function AutoTagConfigureForm({
               {step === 1 ? (
                 // Step 1: Show different buttons based on analytics tool
                 isTealium(selectedAnalyticsTool) ? (
-                  // Tealium: Show Save Configuration directly (no Step 2)
-                  <>
-                    {!configSaved && (
-                      <Button 
-                        type="button" 
-                        variant="outline"
-                        onClick={handleSaveConfiguration}
-                        disabled={
-                          isDeployLockedForUser ||
-                          isSavingConfig ||
-                          !username.trim() ||
-                          !key.trim()
-                        }
-                      >
-                        {isSavingConfig ? "Saving..." : "Save Configuration"}
-                        <Database className="w-4 h-4 ml-2" />
-                      </Button>
-                    )}
-                    {configSaved && !connectOnly && (
-                      <Button 
-                        type="button"
-                        onClick={handleProcessConfiguration}
-                        disabled={isDeployLockedForUser || isProcessing}
-                      >
-                        {isProcessing ? "Processing..." : "Implement Deploy"}
-                        <Settings className="w-4 h-4 ml-2" />
-                      </Button>
-                    )}
-                  </>
+                  <Button 
+                    type="button" 
+                    variant="outline"
+                    onClick={handleSaveConfiguration}
+                    disabled={
+                      isDeployLockedForUser ||
+                      isSavingConfig ||
+                      !username.trim() ||
+                      !key.trim()
+                    }
+                  >
+                    {isSavingConfig ? "Saving..." : configSaved ? "Saved" : "Save Configuration"}
+                    <Database className="w-4 h-4 ml-2" />
+                  </Button>
                 ) : (
                   // Adobe/GTM: Show Next button to go to Step 2
                   <Button 
@@ -2834,15 +2638,24 @@ export function AutoTagConfigureForm({
               ) : (
                 // Step 2: Shown for Adobe/GTM (Tealium skips this)
                 <>
-                  {(!configSaved || connectOnly) && (() => {
-                    // AEP heal REQUIRES these (2026-07-05: an empty Schema reached Adobe and
-                    // failed the live deploy) — keep Save disabled + say what's missing.
+                  {(() => {
+                    const usingExistingProperty =
+                      propertyMode === "existing" && Boolean(selectedProperty.trim());
+                    const propertySetupReady =
+                      !aepSetupLoading && usingExistingProperty && !aepSetupError;
                     const aepMissing: string[] = isWebSdk(selectedAnalyticsTool)
                       ? [
                           !aepSandboxName.trim() && "AEP Sandbox Name",
-                          !selectedAepSchemaId.trim() && "Schema",
-                          !selectedAepEnvironmentId.trim() && "Publish environment",
-                          !selectedAepDatastreamId.trim() && "Datastream",
+                          usingExistingProperty &&
+                            !selectedAepEnvironmentId.trim() &&
+                            "Publish environment",
+                          propertySetupReady &&
+                            !aepWebsdkInstalled &&
+                            "Web SDK extension on property",
+                          propertySetupReady &&
+                            aepWebsdkInstalled &&
+                            !selectedAepDatastreamId.trim() &&
+                            "Datastream on property",
                         ].filter((x): x is string => Boolean(x))
                       : []
                     return (
@@ -2877,22 +2690,16 @@ export function AutoTagConfigureForm({
                              !companyId.trim()))
                       }
                     >
-                      {isSavingConfig ? "Saving..." : "Save Configuration"}
+                      {isSavingConfig
+                        ? "Saving..."
+                        : configSaved && !connectOnly
+                          ? "Saved"
+                          : "Save Configuration"}
                       <Database className="w-4 h-4 ml-2" />
                     </Button>
                     </div>
                     )
                   })()}
-                  {configSaved && !connectOnly && (
-                    <Button 
-                      type="button"
-                      onClick={handleProcessConfiguration}
-                      disabled={isDeployLockedForUser || isProcessing}
-                    >
-                      {isProcessing ? "Processing..." : "Implement Deploy"}
-                      <Settings className="w-4 h-4 ml-2" />
-                    </Button>
-                  )}
                 </>
               )}
             </div>
@@ -2943,6 +2750,58 @@ export function AutoTagConfigureForm({
           Connect your analytics platform and configure tag properties for this website. You'll only need to do this once, as this setup is a one-time task. The setup happens once, but you're free to make updates later from the Settings menu.
         </TipCard>
       )}
+
+      <AlertDialog
+        open={Boolean(aepDatastreamLinkPrompt)}
+        modal={false}
+        onOpenChange={(open) => {
+          if (!open) setAepDatastreamLinkPrompt(null);
+        }}
+      >
+        <AlertDialogPortal>
+          <AlertDialogOverlay className="z-[200]" />
+          <AlertDialogPrimitive.Content
+            className={cn(
+              "fixed left-[50%] top-[50%] z-[200] grid w-full max-w-md translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background p-6 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] sm:rounded-lg"
+            )}
+          >
+            <AlertDialogHeader>
+              <AlertDialogTitle>Link this datastream with your dataset</AlertDialogTitle>
+              <AlertDialogDescription asChild>
+                <div className="space-y-3 text-sm text-muted-foreground">
+                  <p>
+                    In Adobe Experience Platform, open your datastream and under{" "}
+                    <span className="font-medium text-foreground">Adobe Experience Platform</span>,
+                    set <span className="font-medium text-foreground">Event Dataset</span> to:
+                  </p>
+                  <div className="rounded-md border bg-muted/40 px-3 py-2 text-foreground">
+                    <p className="font-semibold">{aepDatastreamLinkPrompt?.datasetName}</p>
+                    <p className="mt-1 text-xs text-muted-foreground break-all">
+                      Datastream: {aepDatastreamLinkPrompt?.datastreamId}
+                    </p>
+                  </div>
+                  <p>
+                    Turn on <span className="font-medium text-foreground">Primary</span> for that
+                    dataset, then click <span className="font-medium text-foreground">Save</span> in
+                    Adobe.
+                  </p>
+                  {aepDatastreamLinkPrompt?.autoBound ? (
+                    <p className="text-xs">
+                      We attempted to link this automatically — please verify the selection in Adobe
+                      matches the dataset above.
+                    </p>
+                  ) : null}
+                </div>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogAction onClick={() => setAepDatastreamLinkPrompt(null)}>
+                Got it
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogPrimitive.Content>
+        </AlertDialogPortal>
+      </AlertDialog>
     </div>
   );
 }

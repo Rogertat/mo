@@ -101,8 +101,15 @@ class _FakeDb:
 async def test_execute_implementation_heal_branch_uses_short_steps_and_finalizes(monkeypatch, tmp_path):
     import autotag_main
     import services.aep_heal_run_logger as run_logger_module
+    import services.tags_client as tags_client_module
+    from services.tags_client import MockTagsClient
 
-    monkeypatch.setenv("TAGS_MODE", "mock")
+    # Factory is live-only; unit tests inject MockTagsClient directly.
+    monkeypatch.setattr(
+        tags_client_module,
+        "get_tags_client",
+        lambda **kwargs: MockTagsClient(property_id="PRtest123"),
+    )
     # Keep test log output out of the real backend/logs/ folders.
     monkeypatch.setattr(run_logger_module, "LOGS_ROOT", tmp_path)
 
@@ -135,29 +142,48 @@ async def test_execute_implementation_heal_branch_uses_short_steps_and_finalizes
     )
     monkeypatch.setattr(autotag_main, "DatabaseSessionManager", _FakeSessionManager)
 
+    from services.aep_client import MockAEPClient
+
+    async def fake_resolve_aep_client(*args, **kwargs):
+        return MockAEPClient(datastream_id="c015ad57-f769-4bbc-9583-073cc37a05a4")
+
+    monkeypatch.setattr("services.aep_client.resolve_aep_client", fake_resolve_aep_client)
+
     request = SimpleNamespace(
         xdr_config={"aep_websdk_heal": "aep web sdk heal"},
         heal_context={
             "scenario_ids": ["aep_button_click_tracking"],
             "publish_environment": "development",
             "publish_environment_id": "EN123",
+            "aep_schema_id": "https://ns.adobe.com/x/schemas/heal-test",
+            "aep_schema_version": "1.0",
+            "aep_dataset_id": "dataset-heal-test",
+            "datastream_id": "c015ad57-f769-4bbc-9583-073cc37a05a4",
+            "aep_sandbox_name": "xerago3",
         },
         report_suite_dev="",
         report_suite_staging="",
         report_suite_prod="",
-        credentials=SimpleNamespace(),
+        credentials=SimpleNamespace(api_key="k", client_secret="s", ims_org="org@AdobeOrg"),
         existing_property_id="PRtest123",
     )
 
     await autotag_main.execute_implementation("impl-test-1", request, config_id=7)
 
     # The heal shows its OWN short step list — not the 12-step from-scratch cloud list.
-    assert recorded["initial_steps"] == ["auth", "extension", "data_element", "rule", "library_build"]
+    assert recorded["initial_steps"] == [
+        "auth",
+        "datastream_bind",
+        "extension",
+        "data_element",
+        "rule",
+        "library_build",
+    ]
 
     # Every heal step advanced through running → completed (auth first, then the engine's).
     assert recorded["updates"][:2] == [(0, "running"), (0, "completed")]
     completed_indices = [i for i, s in recorded["updates"] if s == "completed"]
-    assert set(completed_indices) == {0, 1, 2, 3, 4}
+    assert set(completed_indices) == {0, 1, 2, 3, 4, 5}
 
     # Success finalizes the poll payload: status completed + finalized (the stuck-at-8% bug
     # was exactly this never happening).

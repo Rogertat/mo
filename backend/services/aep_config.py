@@ -62,3 +62,100 @@ def is_placeholder_datastream_id(value: Optional[str]) -> bool:
 def has_real_datastream_id(config: Dict[str, Any]) -> bool:
     """True only when config carries a real (non-placeholder) datastream ID."""
     return not is_placeholder_datastream_id(resolve_datastream_id(config))
+
+
+def resolve_aep_schema_id(
+    schema_details: Dict[str, Any],
+    completion_details: Any = None,
+) -> str:
+    """XDM schema id for heal data elements — saved connect form or prior deploy manifest."""
+    direct = _first_non_blank(schema_details, "aep_schema_id", "schema_id")
+    if direct:
+        return direct
+    if isinstance(completion_details, dict):
+        return _first_non_blank(completion_details, "schema_id")
+    return ""
+
+
+def resolve_aep_schema_version(
+    schema_details: Dict[str, Any],
+    completion_details: Any = None,
+    *,
+    default: str = "1.0",
+) -> str:
+    """XDM schema version paired with ``resolve_aep_schema_id`` (Reactor requires both)."""
+    version = _first_non_blank(schema_details, "aep_schema_version", "schema_version")
+    if version:
+        return version
+    if isinstance(completion_details, dict):
+        version = _first_non_blank(completion_details, "schema_version")
+        if version:
+            return version
+    return default
+
+
+def resolve_aep_schema_binding(
+    schema_details: Dict[str, Any],
+    completion_details: Any = None,
+) -> Dict[str, str]:
+    """Return ``{id, version}`` for alloy XDM data elements — empty id when unknown."""
+    schema_id = resolve_aep_schema_id(schema_details, completion_details)
+    if not schema_id:
+        return {"id": "", "version": "1.0"}
+    return {
+        "id": schema_id,
+        "version": resolve_aep_schema_version(schema_details, completion_details),
+    }
+
+
+def resolve_aep_dataset_id(
+    schema_details: Dict[str, Any],
+    completion_details: Any = None,
+) -> str:
+    """Web Event dataset id from saved config or a prior deploy manifest."""
+    direct = _first_non_blank(schema_details, "aep_dataset_id", "dataset_id")
+    if direct:
+        return direct
+    if isinstance(completion_details, dict):
+        return _first_non_blank(completion_details, "dataset_id", "aep_dataset_id")
+    return ""
+
+
+AEP_CONNECT_PERSISTED_KEYS = (
+    "aep_schema_id",
+    "aep_schema_version",
+    "aep_schema_title",
+    "aep_dataset_id",
+    "aep_dataset_name",
+    "aep_tenant",
+)
+
+
+def merge_aep_connect_persisted_fields(
+    existing_schema: Dict[str, Any],
+    incoming_schema: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Keep saved AEP cloud ids when the configure form omits them on re-save."""
+    merged = dict(incoming_schema or {})
+    for key in AEP_CONNECT_PERSISTED_KEYS:
+        if str(merged.get(key) or "").strip():
+            continue
+        preserved = str((existing_schema or {}).get(key) or "").strip()
+        if preserved:
+            merged[key] = preserved
+    return merged
+
+
+def resolve_aep_cloud_binding(
+    schema_details: Dict[str, Any],
+    completion_details: Any = None,
+) -> Dict[str, str]:
+    """Schema + dataset ids saved by connect Save Configuration (for idempotent reprovision)."""
+    binding = resolve_aep_schema_binding(schema_details, completion_details)
+    binding["dataset_id"] = resolve_aep_dataset_id(schema_details, completion_details)
+    binding["title"] = _first_non_blank(schema_details, "aep_schema_title", "schema_title")
+    binding["tenant"] = _first_non_blank(schema_details, "aep_tenant", "tenant_id")
+    binding["dataset_name"] = _first_non_blank(
+        schema_details, "aep_dataset_name", "dataset_name"
+    )
+    return binding
