@@ -63,6 +63,8 @@ interface AuditDepthDialogProps {
   readonly allowedAuditTypes?: AuditType[]
   readonly detectedToolsRaw?: string
   readonly projectAnalyticsTool?: string
+  /** When true, auto-select detected tools on open (legacy behavior). */
+  readonly preselectDetectedTools?: boolean
   readonly initialInteractionScope?: string[]
   readonly startStep?: 1 | 2 | 3 | 4 | 5
   readonly skipReviewStep?: boolean
@@ -122,6 +124,7 @@ export function AuditDepthDialog({
   allowedAuditTypes,
   detectedToolsRaw,
   projectAnalyticsTool,
+  preselectDetectedTools = false,
   initialInteractionScope,
   startStep = 1,
   skipReviewStep = false,
@@ -213,6 +216,11 @@ export function AuditDepthDialog({
         (seededUrls.length > 0 ? "manual_entry" : "single")
     )
     setManualUrlError("")
+    if (!preselectDetectedTools) {
+      setSelectedToolIds([])
+      return
+    }
+
     const fallbackType =
       defaultAuditType && resolvedAllowedAuditTypes.includes(defaultAuditType)
         ? defaultAuditType
@@ -238,6 +246,7 @@ export function AuditDepthDialog({
     initialManualUrls,
     initialDepth,
     maxManualUrls,
+    preselectDetectedTools,
   ])
 
   useEffect(() => {
