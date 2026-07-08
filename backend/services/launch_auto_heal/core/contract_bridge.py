@@ -380,6 +380,12 @@ def merge_observed_goals_into_scoped_data(
         return result
 
     result["goals"] = list(existing_goals) + list(observed_goals)
+    from services.launch_auto_heal.core.metrics_matcher import collapse_goals_for_heal_deploy
+
+    result["goals"] = collapse_goals_for_heal_deploy(
+        result.get("goals") or [],
+        deploy_all_goals=False,
+    )
     return result
 
 

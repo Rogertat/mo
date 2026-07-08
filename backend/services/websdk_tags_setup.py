@@ -26,6 +26,7 @@ async def run_websdk_tags_setup(
     project_title: str = "Project",
     domain: str = "example.com",
     datastream_id: str = "",
+    property_id: str = "",
     selected_modules: Optional[Dict[str, bool]] = None,
     environment: str = "staging",
     on_step: Optional[OnStep] = None,
@@ -48,12 +49,30 @@ async def run_websdk_tags_setup(
         if on_step is not None:
             await on_step(step_id, status, result)
 
-    # Step: property
+    # Step: property — reuse a connected Launch property when provided (connect + heal flows).
     await report("property", "running")
     property_name = f"{project_title} Web SDK"
-    prop = await tags_client.ensure_property(property_name, domain)
-    property_id = str(prop.get("property_id") or "")
-    await report("property", "completed", tagged({"property_id": property_id, "property_name": property_name}))
+    existing_property_id = str(property_id or "").strip()
+    if existing_property_id:
+        resolved_property_id = existing_property_id
+        await report(
+            "property",
+            "completed",
+            tagged({
+                "property_id": resolved_property_id,
+                "property_name": property_name,
+                "reused_existing_property": True,
+            }),
+        )
+    else:
+        prop = await tags_client.ensure_property(property_name, domain)
+        resolved_property_id = str(prop.get("property_id") or "")
+        await report(
+            "property",
+            "completed",
+            tagged({"property_id": resolved_property_id, "property_name": property_name}),
+        )
+    property_id = resolved_property_id
 
     # Step: Web SDK (alloy) extension — bound to the datastream from cloud setup (1.5)
     await report("websdk_extension", "running")

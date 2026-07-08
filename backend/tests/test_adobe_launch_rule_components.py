@@ -50,11 +50,11 @@ def test_interaction_rule_requires_send_beacon():
     assert interaction_rule_requires_send_beacon({"trigger_type": "pageload"}) is False
 
 
-def test_rule_requires_send_beacon_for_heal_pageload():
+def test_rule_requires_send_beacon_for_pageload():
     pageload = {"trigger_type": "pageload", "beacon_type": "page"}
-    assert rule_requires_send_beacon(pageload, skip_global_rule=False) is False
-    assert rule_requires_send_beacon(pageload, skip_global_rule=True) is True
-    assert rule_requires_send_beacon(_interaction_rule(), skip_global_rule=False) is True
+    assert rule_requires_send_beacon(pageload, global_page_beacon_exists=True) is False
+    assert rule_requires_send_beacon(pageload, global_page_beacon_exists=False) is True
+    assert rule_requires_send_beacon(_interaction_rule(), global_page_beacon_exists=True) is True
 
 
 def test_build_set_variables_omits_missing_data_elements_without_fallback():
@@ -178,7 +178,8 @@ def test_build_rule_component_payloads_pageload_uses_append_to_list_on_full_depl
     assert len(payloads) == 3
 
 
-def test_build_rule_component_payloads_pageload_uses_send_beacon_on_heal_deploy():
+def test_build_rule_component_payloads_pageload_uses_append_when_global_page_beacon_exists():
+    """Heal on property with global page rule: metric must not Send Beacon."""
     extension_ids = {
         "client-data-layer": "EX_CDL",
         "adobe-analytics": "EX_AA",
@@ -195,7 +196,33 @@ def test_build_rule_component_payloads_pageload_uses_send_beacon_on_heal_deploy(
         "RL123",
         extension_ids,
         {},
-        skip_global_rule=True,
+        global_page_beacon_exists=True,
+    )
+    delegate_ids = [
+        item["data"]["attributes"]["delegate_descriptor_id"] for item in payloads
+    ]
+    assert DELEGATE_SEND_BEACON not in delegate_ids
+    assert len(payloads) == 3
+
+
+def test_build_rule_component_payloads_pageload_uses_send_beacon_without_global_page_hit():
+    extension_ids = {
+        "client-data-layer": "EX_CDL",
+        "adobe-analytics": "EX_AA",
+        "common-analytics-plugins": "EX_CAP",
+    }
+    rule = {
+        **_interaction_rule(),
+        "trigger_type": "pageload",
+        "beacon_type": "page",
+        "link_settings": {},
+    }
+    payloads = build_rule_component_payloads(
+        rule,
+        "RL123",
+        extension_ids,
+        {},
+        global_page_beacon_exists=False,
     )
     delegate_ids = [
         item["data"]["attributes"]["delegate_descriptor_id"] for item in payloads
@@ -296,7 +323,7 @@ def test_summarize_heal_send_beacon_plan():
         "total_rules": 2,
         "interaction_rules": 1,
         "pageload_rules": 1,
-        "send_beacon_actions_planned": 2,
+        "send_beacon_actions_planned": 1,
     }
 
 

@@ -26,6 +26,7 @@ from services.activity_log_service import log_activity, log_activity_for_actor
 from services.quick_scan.cache import result_cache
 from services.quick_scan.concurrency import scan_concurrency
 from services.quick_scan.runner import run_quick_scan_in_thread
+from services.url_protocol import ensure_url_with_protocol
 from services.quick_scan.stats import get_duration_stats
 from services.quick_scan.status_manager import scan_status_manager
 
@@ -116,9 +117,7 @@ async def quick_analytics_scan(
             request.project_id, request.url
         )
 
-        scan_url = request.url.strip()
-        if not scan_url.startswith(("http://", "https://")):
-            scan_url = f"https://{scan_url}"
+        scan_url = ensure_url_with_protocol(request.url.strip())
 
         cached = result_cache.get(scan_url)
         if cached:

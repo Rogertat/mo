@@ -31,7 +31,6 @@ from schemas import (
 )
 from auth import create_user, authenticate_user, get_users, get_password_hash, verify_password
 from jwt_auth import create_access_token, get_current_user
-from services.project_uniqueness import find_conflicting_project, duplicate_project_detail
 from services.activity_log_service import log_activity, log_activity_for_actor, safe_json_string
 from services.comprehensive_audit_service import ComprehensiveAuditService
 import json
@@ -1266,20 +1265,6 @@ def create_project(
                 ),
             )
 
-    # Uniqueness: same owner + URL + analytics tool (tool may be set after smart scan).
-    if domain_url and project.project_analytics_tool:
-        existing = find_conflicting_project(
-            db,
-            owner=owner_value,
-            domain_url=domain_url,
-            analytics_tool=project.project_analytics_tool,
-        )
-        if existing is not None:
-            raise HTTPException(
-                status_code=409,
-                detail=duplicate_project_detail(existing, owner_value),
-            )
-    
     # Debug logging after normalization
     logger.info("📝 After normalization:")
     logger.info(f"  domain_url: {domain_url}")
@@ -1437,50 +1422,6 @@ def update_project(
                     detail=f"Only domain '{allowed_domain}' is allowed for your account",
                 )
 
-    try:
-        update_payload = project_update.model_dump(exclude_unset=True)
-    except Exception:
-        update_payload = project_update.dict(exclude_unset=True)
-
-    resolved_domain = db_project.project_domain_url
-    if "project_domain_url" in update_payload and update_payload.get("project_domain_url") is not None:
-        url = str(update_payload["project_domain_url"]).strip()
-        if url.startswith("http://"):
-            url = url[7:]
-        elif url.startswith("https://"):
-            url = url[8:]
-        if url.startswith("www."):
-            url = url[4:]
-        resolved_domain = url or None
-
-    resolved_tool = (
-        update_payload["project_analytics_tool"]
-        if "project_analytics_tool" in update_payload
-        else db_project.project_analytics_tool
-    )
-
-    domain_changing = (
-        "project_domain_url" in update_payload
-        and update_payload.get("project_domain_url") is not None
-    )
-    tool_changing = (
-        "project_analytics_tool" in update_payload
-        and update_payload.get("project_analytics_tool") is not None
-    )
-    if (domain_changing or tool_changing) and resolved_domain and resolved_tool:
-        owner_value = str(db_project.owner or "").strip()
-        existing = find_conflicting_project(
-            db,
-            owner=owner_value,
-            domain_url=resolved_domain,
-            analytics_tool=resolved_tool,
-            exclude_project_id=db_project.id,
-        )
-        if existing is not None:
-            raise HTTPException(
-                status_code=409,
-                detail=duplicate_project_detail(existing, owner_value),
-            )
 
     # Update fields using helper function
     update_project_fields(db_project, project_update)

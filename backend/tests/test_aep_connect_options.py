@@ -11,6 +11,7 @@ from services.aep_connect_options import (
     parse_property_environments,
     parse_tenant_schemas,
     parse_websdk_setup,
+    parse_xdm_schema_binding_from_settings,
 )
 
 
@@ -108,3 +109,20 @@ def test_parse_websdk_setup_absent_or_broken():
     assert broken["installed"] is True  # extension found even if settings unreadable
     assert broken["datastreams"] == []
     assert broken["instance_name"] == "alloy"
+
+
+def test_parse_xdm_schema_binding_from_settings():
+    settings = json.dumps({
+        "schema": {"id": "https://ns.adobe.com/x/schemas/abc", "version": "2.0"},
+        "data": {"eventType": "web.webpagedetails.pageViews"},
+    })
+    assert parse_xdm_schema_binding_from_settings(settings) == {
+        "id": "https://ns.adobe.com/x/schemas/abc",
+        "version": "2.0",
+    }
+    assert parse_xdm_schema_binding_from_settings({"schema": {"id": "x"}}) == {
+        "id": "x",
+        "version": "1.0",
+    }
+    assert parse_xdm_schema_binding_from_settings({"schema": {}}) == {}
+    assert parse_xdm_schema_binding_from_settings("not-json") == {}

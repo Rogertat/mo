@@ -7,9 +7,10 @@ The "Connect with AEP Web SDK" dialog auto-fetches, so the user selects instead 
   * **Environments** of the chosen Launch property — a property can have several same-stage
     environments (the test property has three dev envs) and the publish must pin the exact
     one the site's embed snippet loads.
-  * **Datastreams** already bound in the property's installed Web SDK (alloy) extension —
-    the Edge Config list API is not entitled for our credentials, but the extension settings
-    carry the per-environment ``edgeConfigId`` values (live-verified).
+  * **Datastreams** from the Edge metadata list API
+    (``GET edge.adobe.io/.../datastreams/records/``) — friendly name + id, matching the
+    Data Collection UI. The property's alloy extension still exposes per-environment
+    ``edgeConfigId`` values via ``parse_websdk_setup`` (legacy / deploy).
 
 Pure parsers only (unit-tested); the HTTP calls live in ``routers/adobe_aep_routes.py``.
 """
@@ -23,6 +24,27 @@ from services.websdk_extension import ALLOY_DELEGATE_DESCRIPTOR, ALLOY_PACKAGE_N
 
 # The Schema Registry list form (id + title only) — full ``xed`` bodies are huge.
 SCHEMA_LIST_ACCEPT = "application/vnd.adobe.xed-id+json"
+
+
+def parse_xdm_schema_binding_from_settings(settings_raw: Any) -> Dict[str, str]:
+    """Extract ``{id, version}`` from an alloy XDM-object data element settings JSON."""
+    try:
+        if isinstance(settings_raw, str):
+            settings = json.loads(settings_raw or "{}")
+        elif isinstance(settings_raw, dict):
+            settings = settings_raw
+        else:
+            return {}
+    except (TypeError, ValueError):
+        return {}
+    schema = settings.get("schema") if isinstance(settings, dict) else None
+    if not isinstance(schema, dict):
+        return {}
+    schema_id = str(schema.get("id") or "").strip()
+    if not schema_id:
+        return {}
+    version = str(schema.get("version") or "1.0").strip() or "1.0"
+    return {"id": schema_id, "version": version}
 
 
 def parse_tenant_schemas(body: Any) -> List[Dict[str, str]]:

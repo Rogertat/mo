@@ -18,16 +18,16 @@ def normalize_audit_url(raw: Optional[str]) -> str:
     """
     from urllib.parse import urlsplit, urlunsplit
 
+    from services.url_protocol import canonical_audit_scheme, ensure_url_with_protocol, is_localhost_host
+
     if raw is None:
         return "/"
-    url = raw.strip()
-    if not url.startswith(("http://", "https://")):
-        url = f"https://{url}"
-    elif url.startswith("http://"):
+    url = ensure_url_with_protocol(raw.strip())
+    if url.startswith("http://") and not is_localhost_host(url):
         url = url.replace("http://", "https://", 1)
 
     parts = urlsplit(url)
-    scheme = "https"
+    scheme = canonical_audit_scheme(url)
     netloc = parts.netloc.lower()
     if netloc.endswith(":80"):
         netloc = netloc[:-3]

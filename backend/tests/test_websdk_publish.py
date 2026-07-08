@@ -13,6 +13,7 @@ import json
 import pytest
 from fastapi import HTTPException
 
+from tests.reactor_mock_helpers import mock_reactor_library_get_response
 from services.websdk_publish import (
     build_library_environment_relationship_payload,
     build_library_payload,
@@ -132,6 +133,45 @@ def _service():
     return AutotagService()
 
 
+def _patch_websdk_co_publish(service):
+    async def fake_revise(_token, _creds, resource_type, resource_id):
+        return f"REVco_{resource_id}"
+
+    async def fake_schedule(_token, _creds, head_id, **kwargs):
+        return ""
+
+    async def fake_collect_ext_refs(
+        _token,
+        _creds,
+        *,
+        rule_ids,
+        data_element_ids,
+        extension_candidate_ids,
+        co_publish,
+    ):
+        refs = {str(ext_id).strip() for ext_id in (extension_candidate_ids or []) if str(ext_id or "").strip()}
+        refs.update(
+            await service.collect_launch_resource_extension_dependency_ids(
+                _token, _creds, list(rule_ids or []), list(data_element_ids or [])
+            )
+        )
+        return refs
+
+    async def fake_schedule_ext_refs(_token, _creds, extension_refs, **kwargs):
+        scheduled: set[str] = set()
+        for extension_ref in extension_refs or []:
+            revision_id = await fake_schedule(_token, _creds, extension_ref, **kwargs)
+            if revision_id:
+                scheduled.add(revision_id)
+        return scheduled
+
+    service.revise_launch_resource_for_co_publish = fake_revise  # type: ignore[method-assign]
+    service.schedule_launch_extension_revision_for_library = fake_schedule  # type: ignore[method-assign]
+    service._collect_extension_refs_for_library_publish = fake_collect_ext_refs  # type: ignore[method-assign]
+    service._schedule_extension_refs_for_library_publish = fake_schedule_ext_refs  # type: ignore[method-assign]
+    return service
+
+
 # Route note: matching is by substring, first hit wins — most specific needles first.
 _ENVIRONMENTS = {"data": [{"id": "ENdev1", "attributes": {"stage": "staging"}}]}
 _EXTENSIONS = {"data": [
@@ -148,6 +188,9 @@ def test_build_and_publish_full_flow_attaches_env_and_resources(adobe_http_mock,
 
     def handler(request):
         url, method = str(request.url), request.method
+        lib_resp = mock_reactor_library_get_response(request)
+        if lib_resp is not None:
+            return lib_resp
         if "relationships/environment" in url:
             captured["env_rel"] = json.loads(request.content.decode() or "{}")
             return httpx.Response(200, json={})
@@ -159,15 +202,36 @@ def test_build_and_publish_full_flow_attaches_env_and_resources(adobe_http_mock,
             return httpx.Response(200, json=_ENVIRONMENTS)
         if "/extensions" in url:
             return httpx.Response(200, json=_EXTENSIONS)
-        if "/builds" in url:
-            return httpx.Response(201, json={"data": {"id": "BLD9", "attributes": {"status": "succeeded"}}})
+        if "/rules/RL1" in url and method == "GET":
+            return httpx.Response(200, json={
+                "data": {
+                    "id": "RL1",
+                    "type": "rules",
+                    "relationships": {"extension": {"data": {"id": "EXalloy1", "type": "extensions"}}},
+                }
+            })
+        if "/data_elements/DE1" in url and method == "GET":
+            return httpx.Response(200, json={
+                "data": {
+                    "id": "DE1",
+                    "type": "data_elements",
+                    "relationships": {"extension": {"data": {"id": "EXalloy1", "type": "extensions"}}},
+                }
+            })
+        if "/rule_components" in url:
+            return httpx.Response(200, json={"data": []})
+        if "/builds/BLD9" in url and method == "GET":
+            return httpx.Response(200, json={"data": {"id": "BLD9", "attributes": {"status": "succeeded"}}})
+        if url.endswith("/builds") and method == "POST":
+            return httpx.Response(201, json={"data": {"id": "BLD9", "attributes": {"status": "pending"}}})
         if "/libraries" in url and method == "POST":
             captured["library"] = json.loads(request.content.decode() or "{}")
             return httpx.Response(201, json={"data": {"id": "LB9"}})
         return httpx.Response(404, json={"unmatched": url})
 
     adobe_http_mock(handler)
-    res = asyncio.run(_service().build_and_publish_websdk(
+    service = _patch_websdk_co_publish(_service())
+    res = asyncio.run(service.build_and_publish_websdk(
         "tok", aep_credentials, "PR1", "staging",
         resource_ids={"rules": ["RL1"], "data_elements": ["DE1"]},
     ))
@@ -176,24 +240,48 @@ def test_build_and_publish_full_flow_attaches_env_and_resources(adobe_http_mock,
     assert res["status"] == "succeeded"
     assert res["environment_id"] == "ENdev1"  # resolved from the single staging env
     assert captured["env_rel"]["data"] == {"id": "ENdev1", "type": "environments"}
-    # Created resources AND the alloy+core dependencies (NOT unrelated extensions) attach,
-    # each via its own typed relationship endpoint, each HEAD-revised.
-    assert [r["id"] for r in captured["rules"]] == ["RL1"]
-    assert [r["id"] for r in captured["data_elements"]] == ["DE1"]
+    # Co-publish allocates fresh revision snapshots — attach them directly (no revise meta).
+    assert [r["id"] for r in captured["rules"]] == ["REVco_RL1"]
+    assert [r["id"] for r in captured["data_elements"]] == ["REVco_DE1"]
     assert {r["id"] for r in captured["extensions"]} == {"EXalloy1", "EXcore1"}
-    all_rows = captured["rules"] + captured["data_elements"] + captured["extensions"]
-    assert all(r["meta"] == {"action": "revise"} for r in all_rows)
+    assert all("meta" not in r for r in captured["rules"] + captured["data_elements"])
+    assert all(r["meta"] == {"action": "revise"} for r in captured["extensions"])
 
 
 def test_build_and_publish_explicit_environment_id_skips_lookup(adobe_http_mock, aep_credentials):
+    import httpx
+
     # No "/environments" route: an env-listing call would return 404 and fail the run.
-    adobe_http_mock(routes={
-        "relationships/": (200, {}),   # environment PATCH + typed resource POSTs
-        "/extensions": (200, _EXTENSIONS),
-        "/builds": (201, {"data": {"id": "BLD9", "attributes": {"status": "succeeded"}}}),
-        "/libraries": (201, {"data": {"id": "LB9"}}),
-    })
-    res = asyncio.run(_service().build_and_publish_websdk(
+    def handler(request):
+        lib_resp = mock_reactor_library_get_response(request)
+        if lib_resp is not None:
+            return lib_resp
+        url = str(request.url)
+        if "relationships/" in url:
+            return httpx.Response(200, json={})
+        if "/extensions" in url:
+            return httpx.Response(200, json=_EXTENSIONS)
+        if "/rules/RL1" in url and request.method == "GET":
+            return httpx.Response(200, json={
+                "data": {
+                    "id": "RL1",
+                    "type": "rules",
+                    "relationships": {"extension": {"data": {"id": "EXalloy1", "type": "extensions"}}},
+                }
+            })
+        if "/rule_components" in url:
+            return httpx.Response(200, json={"data": []})
+        if "/builds/BLD9" in url and request.method == "GET":
+            return httpx.Response(200, json={"data": {"id": "BLD9", "attributes": {"status": "succeeded"}}})
+        if url.endswith("/builds") and request.method == "POST":
+            return httpx.Response(201, json={"data": {"id": "BLD9", "attributes": {"status": "pending"}}})
+        if "/libraries" in url and request.method == "POST":
+            return httpx.Response(201, json={"data": {"id": "LB9"}})
+        return httpx.Response(404, json={"unmatched": url})
+
+    adobe_http_mock(handler)
+    service = _patch_websdk_co_publish(_service())
+    res = asyncio.run(service.build_and_publish_websdk(
         "tok", aep_credentials, "PR1", "development",
         environment_id="ENpinned",
         resource_ids={"rules": ["RL1"]},
@@ -222,6 +310,9 @@ def test_build_and_publish_polls_pending_build_to_success(adobe_http_mock, aep_c
 
     def handler(request):
         url, method = str(request.url), request.method
+        lib_resp = mock_reactor_library_get_response(request)
+        if lib_resp is not None:
+            return lib_resp
         if "relationships/" in url:
             return httpx.Response(200, json={})
         if "/environments" in url:
@@ -239,7 +330,8 @@ def test_build_and_publish_polls_pending_build_to_success(adobe_http_mock, aep_c
         return httpx.Response(404, json={"unmatched": url})
 
     adobe_http_mock(handler)
-    res = asyncio.run(_service().build_and_publish_websdk(
+    service = _patch_websdk_co_publish(_service())
+    res = asyncio.run(service.build_and_publish_websdk(
         "tok", aep_credentials, "PR1", "staging", poll_interval_s=0.01,
     ))
     assert res["status"] == "succeeded"
@@ -247,15 +339,42 @@ def test_build_and_publish_polls_pending_build_to_success(adobe_http_mock, aep_c
 
 
 def test_build_and_publish_failed_build_raises_502(adobe_http_mock, aep_credentials):
-    adobe_http_mock(routes={
-        "relationships/environment": (200, {}),
-        "/environments": (200, _ENVIRONMENTS),
-        "/builds": (201, {"data": {"id": "BLD9", "attributes": {"status": "failed"}}}),
-        "/libraries": (201, {"data": {"id": "LB9"}}),
-    })
+    import httpx
+
+    def handler(request):
+        lib_resp = mock_reactor_library_get_response(request)
+        if lib_resp is not None:
+            return lib_resp
+        url, method = str(request.url), request.method
+        if "relationships/environment" in url:
+            return httpx.Response(200, json={})
+        if "/environments" in url:
+            return httpx.Response(200, json=_ENVIRONMENTS)
+        if "/extensions" in url:
+            return httpx.Response(200, json=_EXTENSIONS)
+        if "/builds/BLD9" in url and method == "GET":
+            return httpx.Response(200, json={
+                "data": {
+                    "id": "BLD9",
+                    "attributes": {"status": "failed"},
+                    "meta": {
+                        "status_details": {
+                            "errors": [{"detail": "Rule component references missing data element."}],
+                        },
+                    },
+                },
+            })
+        if url.endswith("/builds") and method == "POST":
+            return httpx.Response(201, json={"data": {"id": "BLD9", "attributes": {"status": "pending"}}})
+        if "/libraries" in url and method == "POST":
+            return httpx.Response(201, json={"data": {"id": "LB9"}})
+        return httpx.Response(404, json={"unmatched": url})
+
+    adobe_http_mock(handler)
     with pytest.raises(HTTPException) as exc:
         asyncio.run(_service().build_and_publish_websdk("tok", aep_credentials, "PR1"))
     assert exc.value.status_code == 502
+    assert "Rule component references missing data element." in exc.value.detail
 
 
 def test_build_and_publish_rollback_reuses_library_and_removes_resources(adobe_http_mock, aep_credentials):
@@ -269,6 +388,9 @@ def test_build_and_publish_rollback_reuses_library_and_removes_resources(adobe_h
 
     def handler(request):
         url, method = str(request.url), request.method
+        lib_resp = mock_reactor_library_get_response(request, name="Rollback Library")
+        if lib_resp is not None:
+            return lib_resp
         for rtype, rev_id in _REVISIONS.items():
             if f"relationships/{rtype}" in url:
                 if method == "GET":
@@ -276,8 +398,10 @@ def test_build_and_publish_rollback_reuses_library_and_removes_resources(adobe_h
                 if method == "DELETE":
                     captured.setdefault("removed", []).extend(json.loads(request.content.decode() or "{}")["data"])
                     return httpx.Response(200, json={})
-        if "/builds" in url and method == "POST":
-            return httpx.Response(201, json={"data": {"id": "BLD2", "attributes": {"status": "succeeded"}}})
+        if "/builds/BLD2" in url and method == "GET":
+            return httpx.Response(200, json={"data": {"id": "BLD2", "attributes": {"status": "succeeded"}}})
+        if url.endswith("/builds") and method == "POST":
+            return httpx.Response(201, json={"data": {"id": "BLD2", "attributes": {"status": "pending"}}})
         if "/libraries" in url and method == "POST":
             captured["library_created"] = True
             return httpx.Response(201, json={"data": {"id": "LBnew"}})
@@ -308,12 +432,26 @@ def test_build_and_publish_library_error_raises(adobe_http_mock, aep_credentials
 
 
 def test_build_and_publish_build_error_raises(adobe_http_mock, aep_credentials):
-    adobe_http_mock(routes={
-        "relationships/environment": (200, {}),
-        "/environments": (200, _ENVIRONMENTS),
-        "/builds": (500, {"error": "boom"}),
-        "/libraries": (201, {"data": {"id": "LB9"}}),
-    })
+    import httpx
+
+    def handler(request):
+        lib_resp = mock_reactor_library_get_response(request)
+        if lib_resp is not None:
+            return lib_resp
+        url = str(request.url)
+        if "relationships/environment" in url:
+            return httpx.Response(200, json={})
+        if "/environments" in url:
+            return httpx.Response(200, json=_ENVIRONMENTS)
+        if "/extensions" in url:
+            return httpx.Response(200, json=_EXTENSIONS)
+        if "/builds" in url:
+            return httpx.Response(500, json={"error": "boom"})
+        if "/libraries" in url and request.method == "POST":
+            return httpx.Response(201, json={"data": {"id": "LB9"}})
+        return httpx.Response(404, json={"unmatched": url})
+
+    adobe_http_mock(handler)
     with pytest.raises(HTTPException) as exc:
         asyncio.run(_service().build_and_publish_websdk("tok", aep_credentials, "PR1"))
     assert exc.value.status_code == 500

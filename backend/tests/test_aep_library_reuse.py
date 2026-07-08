@@ -34,6 +34,47 @@ def _service():
     return AutotagService()
 
 
+def _patch_websdk_co_publish(service, *, extension_schedule=None):
+    async def fake_revise(_token, _creds, resource_type, resource_id):
+        return f"REVco_{resource_id}"
+
+    async def fake_schedule(_token, _creds, head_id, **kwargs):
+        if extension_schedule is not None:
+            return extension_schedule(head_id, kwargs)
+        return ""
+
+    async def fake_collect_ext_refs(
+        _token,
+        _creds,
+        *,
+        rule_ids,
+        data_element_ids,
+        extension_candidate_ids,
+        co_publish,
+    ):
+        refs = {str(ext_id).strip() for ext_id in (extension_candidate_ids or []) if str(ext_id or "").strip()}
+        refs.update(
+            await service.collect_launch_resource_extension_dependency_ids(
+                _token, _creds, list(rule_ids or []), list(data_element_ids or [])
+            )
+        )
+        return refs
+
+    async def fake_schedule_ext_refs(_token, _creds, extension_refs, **kwargs):
+        scheduled: set[str] = set()
+        for extension_ref in extension_refs or []:
+            revision_id = await fake_schedule(_token, _creds, extension_ref, **kwargs)
+            if revision_id:
+                scheduled.add(revision_id)
+        return scheduled
+
+    service.revise_launch_resource_for_co_publish = fake_revise  # type: ignore[method-assign]
+    service.schedule_launch_extension_revision_for_library = fake_schedule  # type: ignore[method-assign]
+    service._collect_extension_refs_for_library_publish = fake_collect_ext_refs  # type: ignore[method-assign]
+    service._schedule_extension_refs_for_library_publish = fake_schedule_ext_refs  # type: ignore[method-assign]
+    return service
+
+
 _EXTENSIONS = {"data": [
     {"id": "EXalloy1", "attributes": {"name": "adobe-alloy"}},
     {"id": "EXcore1", "attributes": {"name": "core"}},
@@ -45,14 +86,78 @@ _OCCUPANT_EXT_ROWS = {"data": [
     {"id": "REVextA", "type": "extensions"},
     {"id": "REVextC", "type": "extensions"},
 ]}
-_REV_ORIGINS = {
-    "REVextA": {"data": {"relationships": {"origin": {"data": {"id": "EXalloy1"}}}}},
-    "REVextC": {"data": {"relationships": {"origin": {"data": {"id": "EXcore1"}}}}},
+_EXTENSION_HEADS = {
+    "EXalloy1": {
+        "data": {
+            "id": "EXalloy1",
+            "type": "extensions",
+            "attributes": {"name": "adobe-alloy", "dirty": False, "revision_number": 1},
+            "relationships": {"origin": {"data": {"id": "EXalloy1", "type": "extensions"}}},
+        }
+    },
+    "EXcore1": {
+        "data": {
+            "id": "EXcore1",
+            "type": "extensions",
+            "attributes": {"name": "core", "dirty": False, "revision_number": 1},
+            "relationships": {"origin": {"data": {"id": "EXcore1", "type": "extensions"}}},
+        }
+    },
+}
+_EXTENSION_REVISIONS = {
+    "REVextA": {
+        "data": {
+            "id": "REVextA",
+            "type": "extensions",
+            "attributes": {"name": "adobe-alloy", "dirty": False, "revision_number": 1},
+            "relationships": {"origin": {"data": {"id": "EXalloy1", "type": "extensions"}}},
+        }
+    },
+    "REVextA_upgraded": {
+        "data": {
+            "id": "REVextA_upgraded",
+            "type": "extensions",
+            "attributes": {"name": "adobe-alloy", "dirty": False, "revision_number": 2},
+            "relationships": {"origin": {"data": {"id": "EXalloy1", "type": "extensions"}}},
+        }
+    },
+    "REVextC": {
+        "data": {
+            "id": "REVextC",
+            "type": "extensions",
+            "attributes": {"name": "core", "dirty": False, "revision_number": 1},
+            "relationships": {"origin": {"data": {"id": "EXcore1", "type": "extensions"}}},
+        }
+    },
+}
+_HEAL_RESOURCES = {
+    "RL1": {
+        "data": {
+            "id": "RL1",
+            "type": "rules",
+            "relationships": {"extension": {"data": {"id": "EXalloy1", "type": "extensions"}}},
+        }
+    },
+    "DE1": {
+        "data": {
+            "id": "DE1",
+            "type": "data_elements",
+            "relationships": {"extension": {"data": {"id": "EXalloy1", "type": "extensions"}}},
+        }
+    },
 }
 
 
-def _join_handler_factory(captured):
+def _join_handler_factory(captured, lib_state=None, *, alloy_latest_revision="REVextA"):
     import httpx
+
+    if lib_state is None:
+        lib_state = {"state": "development"}
+
+    revision_lists = {
+        "EXalloy1": {"data": [_EXTENSION_REVISIONS[alloy_latest_revision]["data"]]},
+        "EXcore1": {"data": [_EXTENSION_REVISIONS["REVextC"]["data"]]},
+    }
 
     # Occupant library state mutated by attaches so pre/post diffs are realistic.
     lib_rows = {
@@ -65,6 +170,28 @@ def _join_handler_factory(captured):
         url, method = str(request.url), request.method
         if url.endswith("/library") and "/environments/" in url:
             return httpx.Response(200, json=_OCCUPANT)
+        if "/libraries/" in url and method == "GET" and "/relationships/" not in url and "/builds" not in url:
+            lib_id = url.split("/libraries/", 1)[1].split("/")[0]
+            return httpx.Response(200, json={
+                "data": {
+                    "id": lib_id,
+                    "attributes": {
+                        "state": lib_state["state"],
+                        "name": "Customer Site Library",
+                    },
+                },
+            })
+        if "/libraries/" in url and method == "PATCH" and "/relationships/" not in url:
+            body = json.loads(request.content.decode() or "{}")
+            action = ((body.get("data") or {}).get("meta") or {}).get("action")
+            if action == "reject":
+                lib_state["state"] = "rejected"
+            elif action == "develop":
+                lib_state["state"] = "development"
+            captured.setdefault("transitions", []).append(action)
+            return httpx.Response(200, json={
+                "data": {"id": "LBcustomer", "attributes": {"state": lib_state["state"]}},
+            })
         for rtype in ("rules", "data_elements", "extensions"):
             if f"relationships/{rtype}" in url:
                 if method == "GET":
@@ -81,13 +208,23 @@ def _join_handler_factory(captured):
                     removed = {r["id"] for r in body["data"]}
                     lib_rows[rtype] = [r for r in lib_rows[rtype] if r["id"] not in removed]
                     return httpx.Response(200, json={})
-        if "/extensions/REVext" in url:
-            rev_id = url.rsplit("/", 1)[-1]
-            return httpx.Response(200, json=_REV_ORIGINS[rev_id])
-        if "/extensions" in url:
+        if "/rule_components" in url:
+            return httpx.Response(200, json={"data": []})
+        for resource_id, payload in _HEAL_RESOURCES.items():
+            if f"/{payload['data']['type']}/{resource_id}" in url and method == "GET":
+                return httpx.Response(200, json=payload)
+        if "/extensions/" in url and "/revisions" in url and method == "GET":
+            head_id = url.split("/extensions/", 1)[1].split("/")[0]
+            return httpx.Response(200, json=revision_lists.get(head_id, {"data": []}))
+        for ext_id, payload in {**_EXTENSION_HEADS, **_EXTENSION_REVISIONS}.items():
+            if url.endswith(f"/extensions/{ext_id}") and method == "GET":
+                return httpx.Response(200, json=payload)
+        if "/properties/" in url and "/extensions" in url:
             return httpx.Response(200, json=_EXTENSIONS)
-        if "/builds" in url:
-            return httpx.Response(201, json={"data": {"id": "BLDj", "attributes": {"status": "succeeded"}}})
+        if "/builds/BLDj" in url and method == "GET":
+            return httpx.Response(200, json={"data": {"id": "BLDj", "attributes": {"status": "succeeded"}}})
+        if url.endswith("/builds") and method == "POST":
+            return httpx.Response(201, json={"data": {"id": "BLDj", "attributes": {"status": "pending"}}})
         if "/libraries" in url and method == "POST":
             captured["library_created"] = True
             return httpx.Response(201, json={"data": {"id": "LBnew"}})
@@ -103,8 +240,9 @@ def test_deploy_joins_occupied_environment(adobe_http_mock, aep_credentials):
     captured = {}
     handler, lib_rows = _join_handler_factory(captured)
     adobe_http_mock(handler)
+    service = _patch_websdk_co_publish(_service())
 
-    res = asyncio.run(_service().build_and_publish_websdk(
+    res = asyncio.run(service.build_and_publish_websdk(
         "tok", aep_credentials, "PR1", "development",
         environment_id="ENpinned",
         resource_ids={"rules": ["RL1"], "data_elements": ["DE1"]},
@@ -123,18 +261,69 @@ def test_deploy_joins_occupied_environment(adobe_http_mock, aep_credentials):
     assert res["attached_extension_ids"] == []
 
     # Exactly OUR new rows were recorded (pre/post diff) — not the customer's REVruleCUST.
-    assert res["attached_revision_rows"]["rules"] == ["REVnew_RL1"]
-    assert res["attached_revision_rows"]["data_elements"] == ["REVnew_DE1"]
+    assert res["attached_revision_rows"]["rules"] == ["REVnew_REVco_RL1"]
+    assert res["attached_revision_rows"]["data_elements"] == ["REVnew_REVco_DE1"]
     assert "extensions" not in res["attached_revision_rows"]
+
+
+def test_deploy_attaches_upgraded_extension_on_joined_library(adobe_http_mock, aep_credentials):
+    captured = {}
+    handler, _lib_rows = _join_handler_factory(
+        captured, alloy_latest_revision="REVextA_upgraded"
+    )
+    adobe_http_mock(handler)
+    service = _patch_websdk_co_publish(
+        _service(),
+        extension_schedule=lambda head_id, _kwargs: (
+            "REVextA_upgraded" if head_id == "EXalloy1" else ""
+        ),
+    )
+
+    res = asyncio.run(service.build_and_publish_websdk(
+        "tok", aep_credentials, "PR1", "development",
+        environment_id="ENpinned",
+        resource_ids={"rules": ["RL1"], "data_elements": ["DE1"]},
+        library_name="AEP Auto-Heal heal-x",
+    ))
+
+    assert res["status"] == "succeeded"
+    assert "EXalloy1" in res["attached_extension_ids"]
+    assert "EXcore1" not in res["attached_extension_ids"]
+    assert captured.get("remove_extensions") == [{"id": "REVextA", "type": "extensions"}]
+    assert "REVnew_REVextA_upgraded" in res["attached_revision_rows"]["extensions"]
+
+
+def test_deploy_unwinds_submitted_occupant_before_build(adobe_http_mock, aep_credentials):
+    captured = {}
+    lib_state = {"state": "submitted"}
+    handler, _lib_rows = _join_handler_factory(captured, lib_state=lib_state)
+    adobe_http_mock(handler)
+    service = _patch_websdk_co_publish(_service())
+
+    res = asyncio.run(service.build_and_publish_websdk(
+        "tok", aep_credentials, "PR1", "development",
+        environment_id="ENpinned",
+        resource_ids={"rules": ["RL1"]},
+        library_name="AEP Auto-Heal heal-x",
+    ))
+
+    assert res["status"] == "succeeded"
+    assert captured["transitions"] == ["reject", "develop"]
+    assert lib_state["state"] == "development"
 
 
 def test_free_environment_still_creates_a_library(adobe_http_mock, aep_credentials):
     import httpx
 
+    from tests.reactor_mock_helpers import mock_reactor_library_get_response
+
     captured = {}
 
     def handler(request):
         url, method = str(request.url), request.method
+        lib_resp = mock_reactor_library_get_response(request)
+        if lib_resp is not None:
+            return lib_resp
         if url.endswith("/library") and "/environments/" in url:
             return httpx.Response(404, json={})  # env slot free
         if "relationships/environment" in url:
@@ -147,15 +336,28 @@ def test_free_environment_still_creates_a_library(adobe_http_mock, aep_credentia
                 return httpx.Response(200, json={"data": rows})
         if "/extensions" in url:
             return httpx.Response(200, json=_EXTENSIONS)
-        if "/builds" in url:
-            return httpx.Response(201, json={"data": {"id": "BLDc", "attributes": {"status": "succeeded"}}})
+        if "/rules/RL1" in url and method == "GET":
+            return httpx.Response(200, json={
+                "data": {
+                    "id": "RL1",
+                    "type": "rules",
+                    "relationships": {"extension": {"data": {"id": "EXalloy1", "type": "extensions"}}},
+                }
+            })
+        if "/rule_components" in url:
+            return httpx.Response(200, json={"data": []})
+        if "/builds/BLDc" in url and method == "GET":
+            return httpx.Response(200, json={"data": {"id": "BLDc", "attributes": {"status": "succeeded"}}})
+        if url.endswith("/builds") and method == "POST":
+            return httpx.Response(201, json={"data": {"id": "BLDc", "attributes": {"status": "pending"}}})
         if "/libraries" in url and method == "POST":
             captured["library_created"] = True
             return httpx.Response(201, json={"data": {"id": "LBnew"}})
         return httpx.Response(404, json={"unmatched": url})
 
     adobe_http_mock(handler)
-    res = asyncio.run(_service().build_and_publish_websdk(
+    service = _patch_websdk_co_publish(_service())
+    res = asyncio.run(service.build_and_publish_websdk(
         "tok", aep_credentials, "PR1", "development",
         environment_id="ENpinned",
         resource_ids={"rules": ["RL1"]},
@@ -167,7 +369,7 @@ def test_free_environment_still_creates_a_library(adobe_http_mock, aep_credentia
     assert res["library_ownership"] == "created"
     # Deps attach on a fresh library, and their new rows are recorded as ours.
     assert set(res["attached_extension_ids"]) == {"EXalloy1", "EXcore1"}
-    assert res["attached_revision_rows"]["rules"] == ["REVnew_RL1"]
+    assert res["attached_revision_rows"]["rules"] == ["REVnew_REVco_RL1"]
 
 
 def test_surgical_rollback_removes_only_our_rows(adobe_http_mock, aep_credentials):
@@ -185,23 +387,62 @@ def test_surgical_rollback_removes_only_our_rows(adobe_http_mock, aep_credential
     assert res["status"] == "succeeded"
     assert captured["remove_rules"] == [{"id": "REVnew_RL1", "type": "rules"}]
     assert captured["remove_data_elements"] == [{"id": "REVnew_DE1", "type": "data_elements"}]
-    # The customer's rule row and extension rows were never touched.
+    # The customer's rule row survives; rollback republish re-attaches upgraded extensions.
     assert {r["id"] for r in lib_rows["rules"]} == {"REVruleCUST"}
-    assert {r["id"] for r in lib_rows["extensions"]} == {"REVextA", "REVextC"}
+    assert "attach_extensions" in captured
+
+
+def test_surgical_rollback_reattaches_upgraded_extensions_before_build(adobe_http_mock, aep_credentials):
+    captured = {}
+    handler, lib_rows = _join_handler_factory(
+        captured, alloy_latest_revision="REVextA_upgraded"
+    )
+    adobe_http_mock(handler)
+    lib_rows["rules"].append({"id": "REVnew_RL1", "type": "rules"})
+    lib_rows["data_elements"].append({"id": "REVnew_DE1", "type": "data_elements"})
+
+    service = _patch_websdk_co_publish(
+        _service(),
+        extension_schedule=lambda head_id, _kwargs: (
+            "REVextA_upgraded" if head_id == "EXalloy1" else ""
+        ),
+    )
+    res = asyncio.run(service.build_and_publish_websdk(
+        "tok", aep_credentials, "PR1", "development",
+        environment_id="ENpinned",
+        library_id="LBcustomer",
+        remove_revision_rows={"rules": ["REVnew_RL1"], "data_elements": ["REVnew_DE1"]},
+    ))
+    assert res["status"] == "succeeded"
+    assert "attach_extensions" in captured
+    assert any(
+        "REVextA_upgraded" in str(row.get("id"))
+        for row in captured.get("attach_extensions") or []
+    )
 
 
 def test_legacy_manifest_still_strips_everything(adobe_http_mock, aep_credentials):
     captured = {}
     handler, lib_rows = _join_handler_factory(captured)
     adobe_http_mock(handler)
+    service = _patch_websdk_co_publish(
+        _service(),
+        extension_schedule=lambda head_id, _kwargs: (
+            "REVextA_upgraded" if head_id == "EXalloy1" else ""
+        ),
+    )
 
-    asyncio.run(_service().build_and_publish_websdk(
+    res = asyncio.run(service.build_and_publish_websdk(
         "tok", aep_credentials, "PR1", "development",
+        environment_id="ENpinned",
         library_id="LBcustomer",
         remove_resource_ids={"rules": ["RL1"]},
     ))
-    # Legacy path: EVERY row of EVERY type stripped (pre-Phase-2 own-library semantics).
-    assert lib_rows["rules"] == [] and lib_rows["extensions"] == []
+    # Legacy path: EVERY row of EVERY type stripped (pre-Phase-2 own-library semantics),
+    # then upgraded alloy/core extensions are re-attached so the build can succeed.
+    assert res["status"] == "succeeded"
+    assert lib_rows["rules"] == []
+    assert "attach_extensions" in captured
 
 
 # --------------------------------------------------------------------------- #
@@ -264,9 +505,8 @@ async def test_rollback_legacy_manifest_falls_back_to_resource_ids():
     await run_aep_heal_rollback(client, manifest=manifest, property_id="PRtest123")
 
     assert captured.get("remove_revision_rows") is None
-    assert captured["remove_resource_ids"] == {
-        "rules": ["RL1"], "data_elements": ["DE1"], "extensions": ["EXalloy1"],
-    }
+    assert captured["remove_resource_ids"]["rules"] == ["RL1"]
+    assert captured["remove_resource_ids"]["data_elements"] == ["DE1"]
 
 
 # --------------------------------------------------------------------------- #
@@ -286,6 +526,6 @@ def test_extract_relationship_row_ids():
 
 
 def test_extract_revision_origin_id():
-    assert extract_revision_origin_id(_REV_ORIGINS["REVextA"]) == "EXalloy1"
+    assert extract_revision_origin_id(_EXTENSION_REVISIONS["REVextA"]) == "EXalloy1"
     assert extract_revision_origin_id({"data": {"relationships": {}}}) == ""
     assert extract_revision_origin_id({}) == ""

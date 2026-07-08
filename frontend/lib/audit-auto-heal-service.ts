@@ -418,7 +418,7 @@ export async function runAuditAutoHealDeploy(
   if (deployPlatform === "aep_websdk") {
     // AEP Web SDK Auto-Heal: send the heal scenarios to the dedicated heal endpoint (with
     // heal_context) so the backend routes through the AEP Web SDK heal branch. Mirrors the
-    // Adobe/GTM triggers; mock by default, live via TAGS_MODE.
+    // Adobe/GTM triggers; always live Reactor writes via RealTagsClient.
     const configId = Number(latestConfig.id)
     const healRows = options?.rows || []
     const mergedIssueTypes = collectIssueTypesFromHealContext(

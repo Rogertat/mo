@@ -40,7 +40,7 @@ async def refresh_rule_components(
     domain: str,
     client_data_layer_key: str = "client-data-layer",
     *,
-    skip_global_rule: bool = False,
+    global_page_beacon_exists: bool = True,
 ) -> None:
     """Replace rule components safely: create new chain, then delete old."""
     old_component_ids: List[str] = []
@@ -62,12 +62,12 @@ async def refresh_rule_components(
         extension_ids,
         data_elements_map,
         client_data_layer_key=client_data_layer_key,
-        skip_global_rule=skip_global_rule,
+        global_page_beacon_exists=global_page_beacon_exists,
     )
     validation_error = validate_rule_components_from_payloads(
         component_payloads,
         rule,
-        skip_global_rule=skip_global_rule,
+        global_page_beacon_exists=global_page_beacon_exists,
     )
     if validation_error:
         raise ValueError(validation_error)
@@ -113,7 +113,7 @@ async def heal_update_existing_rule(
     domain: str,
     *,
     client_data_layer_key: str = "client-data-layer",
-    skip_global_rule: bool = False,
+    global_page_beacon_exists: bool = True,
     deploy_manifest: Optional[Dict[str, Any]] = None,
     record_rule: Optional[Any] = None,
     record_manifest_components: Optional[Any] = None,
@@ -127,7 +127,7 @@ async def heal_update_existing_rule(
         extension_ids,
         data_elements_map,
         client_data_layer_key=client_data_layer_key,
-        skip_global_rule=skip_global_rule,
+        global_page_beacon_exists=global_page_beacon_exists,
     )
     list_response = await client.get(
         f"{service.base_url}/rules/{rule_id}/rule_components",
@@ -168,7 +168,7 @@ async def heal_update_existing_rule(
         data_elements_map,
         domain,
         client_data_layer_key,
-        skip_global_rule=skip_global_rule,
+        global_page_beacon_exists=global_page_beacon_exists,
     )
     if record_rule is not None:
         record_rule(existing_rule, updated=True)
@@ -186,8 +186,9 @@ async def create_rules(
     rules: List[Dict[str, Any]],
     domain: str,
     data_elements_map: Dict[str, str],
-    skip_global_rule: bool = False,
+    skip_global_rule_creation: bool = False,
     *,
+    global_page_beacon_exists: bool = True,
     reuse_existing: bool = False,
     deploy_manifest: Optional[Dict[str, Any]] = None,
     fail_on_rule_error: bool = False,
@@ -294,7 +295,7 @@ async def create_rules(
                     data_elements_map,
                     domain,
                     client_data_layer_key=client_data_layer_key,
-                    skip_global_rule=skip_global_rule,
+                    global_page_beacon_exists=global_page_beacon_exists,
                     deploy_manifest=deploy_manifest,
                     record_rule=_record_rule,
                     record_manifest_components=_record_manifest_components,
@@ -330,7 +331,7 @@ async def create_rules(
                             data_elements_map,
                             domain,
                             client_data_layer_key=client_data_layer_key,
-                            skip_global_rule=skip_global_rule,
+                            global_page_beacon_exists=global_page_beacon_exists,
                             deploy_manifest=deploy_manifest,
                             record_rule=_record_rule,
                             record_manifest_components=_record_manifest_components,
@@ -354,7 +355,7 @@ async def create_rules(
                 data_elements_map,
                 domain,
                 client_data_layer_key,
-                skip_global_rule=skip_global_rule,
+                global_page_beacon_exists=global_page_beacon_exists,
             )
             created_rules.append(rule_data)
             if _record_rule is not None:
@@ -362,22 +363,52 @@ async def create_rules(
             if _record_manifest_components is not None:
                 await _record_manifest_components(rule_data, updated=False)
 
-        if not skip_global_rule:
-            global_event_name = resolve_global_page_event_name(rules)
-            global_rule = await service.create_global_page_view_rule(
-                client,
-                rule_url,
-                component_url,
-                headers,
-                extension_ids,
+        global_event_name = resolve_global_page_event_name(rules)
+        if skip_global_rule_creation:
+            synced = await service.sync_global_page_view_rule_event(
+                access_token,
+                credentials,
                 property_id,
-                client_data_layer_key,
                 global_event_name,
             )
-            if global_rule:
-                created_rules.append(global_rule)
-                if _record_rule is not None:
-                    _record_rule(global_rule, updated=False)
+            if synced:
+                logger.info(
+                    "Synced existing global page-view rule to eventKey '%s'.",
+                    global_event_name,
+                )
+        else:
+            has_global = await service.property_has_global_pageload_rule(
+                access_token,
+                credentials,
+                property_id,
+            )
+            if has_global:
+                synced = await service.sync_global_page_view_rule_event(
+                    access_token,
+                    credentials,
+                    property_id,
+                    global_event_name,
+                )
+                if synced:
+                    logger.info(
+                        "Synced existing global page-view rule to eventKey '%s'.",
+                        global_event_name,
+                    )
+            else:
+                global_rule = await service.create_global_page_view_rule(
+                    client,
+                    rule_url,
+                    component_url,
+                    headers,
+                    extension_ids,
+                    property_id,
+                    client_data_layer_key,
+                    global_event_name,
+                )
+                if global_rule:
+                    created_rules.append(global_rule)
+                    if _record_rule is not None:
+                        _record_rule(global_rule, updated=False)
 
     return created_rules
 
@@ -389,7 +420,7 @@ async def verify_heal_rules_send_beacon_components(
     rule_intents: List[Dict[str, Any]],
     rule_results: List[Dict[str, Any]],
     *,
-    skip_global_rule: bool = True,
+    global_page_beacon_exists: bool = True,
 ) -> Dict[str, Any]:
     """Confirm heal rules include Send Beacon in Reactor when required."""
     inspection_rows: List[Dict[str, Any]] = []
@@ -397,7 +428,10 @@ async def verify_heal_rules_send_beacon_components(
         rule_id = str(result.get("id") or "").strip()
         if not rule_id:
             continue
-        if not rule_requires_send_beacon(intent, skip_global_rule=skip_global_rule):
+        if not rule_requires_send_beacon(
+            intent,
+            global_page_beacon_exists=global_page_beacon_exists,
+        ):
             continue
         components = await service.list_launch_rule_components(
             access_token,
@@ -407,7 +441,7 @@ async def verify_heal_rules_send_beacon_components(
         validation_error = validate_rule_components_have_send_beacon(
             components,
             intent,
-            skip_global_rule=skip_global_rule,
+            global_page_beacon_exists=global_page_beacon_exists,
         )
         if validation_error:
             raise HTTPException(status_code=500, detail=validation_error)

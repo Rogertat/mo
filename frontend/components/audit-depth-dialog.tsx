@@ -63,6 +63,8 @@ interface AuditDepthDialogProps {
   readonly allowedAuditTypes?: AuditType[]
   readonly detectedToolsRaw?: string
   readonly projectAnalyticsTool?: string
+  /** When true, auto-select detected tools on open (legacy behavior). */
+  readonly preselectDetectedTools?: boolean
   readonly initialInteractionScope?: string[]
   readonly startStep?: 1 | 2 | 3 | 4 | 5
   readonly skipReviewStep?: boolean
@@ -122,6 +124,7 @@ export function AuditDepthDialog({
   allowedAuditTypes,
   detectedToolsRaw,
   projectAnalyticsTool,
+  preselectDetectedTools = false,
   initialInteractionScope,
   startStep = 1,
   skipReviewStep = false,
@@ -213,6 +216,11 @@ export function AuditDepthDialog({
         (seededUrls.length > 0 ? "manual_entry" : "single")
     )
     setManualUrlError("")
+    if (!preselectDetectedTools) {
+      setSelectedToolIds([])
+      return
+    }
+
     const fallbackType =
       defaultAuditType && resolvedAllowedAuditTypes.includes(defaultAuditType)
         ? defaultAuditType
@@ -238,6 +246,7 @@ export function AuditDepthDialog({
     initialManualUrls,
     initialDepth,
     maxManualUrls,
+    preselectDetectedTools,
   ])
 
   useEffect(() => {
@@ -461,32 +470,59 @@ export function AuditDepthDialog({
             {isReviewStep ? (
               <div className="space-y-3 rounded-xl border border-gray-200 bg-gray-50 p-4 text-sm">
                 <p className="text-xs font-medium uppercase tracking-wide text-gray-700">
-                  Validation plan
+                  Review your selections
                 </p>
-                <div>
-                  <span className="font-medium text-gray-900">Platform:</span>{" "}
-                  {validationSummary.platformLabel}
-                  <p className="mt-0.5 text-xs text-gray-600">
-                    Validates tracking for the selected platform on every page.
-                  </p>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <span className="font-medium text-gray-900">Platform:</span>{" "}
+                    {validationSummary.platformLabel}
+                    <p className="mt-0.5 text-xs text-gray-600">
+                      Validates tracking for the selected platform on every page.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setStep(1)}
+                    className="shrink-0 text-xs font-medium text-[#249E5E] hover:underline"
+                  >
+                    Edit
+                  </button>
                 </div>
-                <div>
-                  <span className="font-medium text-gray-900">Interactions:</span> {scopeSummary}
-                  <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-gray-600">
-                    {validationSummary.interactionLabels.map((label) => (
-                      <li key={label}>
-                        <span className="font-medium text-gray-800">{label}</span> — interaction
-                        checks on each page at the selected depth
-                      </li>
-                    ))}
-                  </ul>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <span className="font-medium text-gray-900">Depth:</span>{" "}
+                    {validationSummary.depthLabel}
+                    <p className="mt-0.5 text-xs text-gray-600">
+                      The same platform and interaction validations repeat for each crawled URL.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setStep(2)}
+                    className="shrink-0 text-xs font-medium text-[#249E5E] hover:underline"
+                  >
+                    Edit
+                  </button>
                 </div>
-                <div>
-                  <span className="font-medium text-gray-900">Depth:</span>{" "}
-                  {validationSummary.depthLabel}
-                  <p className="mt-0.5 text-xs text-gray-600">
-                    The same platform and interaction validations repeat for each crawled URL.
-                  </p>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex-1">
+                    <span className="font-medium text-gray-900">Interactions:</span> {scopeSummary}
+                    <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-gray-600">
+                      {validationSummary.interactionLabels.map((label) => (
+                        <li key={label}>
+                          <span className="font-medium text-gray-800">{label}</span> — interaction
+                          checks on each page at the selected depth
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setStep(3)}
+                    className="shrink-0 text-xs font-medium text-[#249E5E] hover:underline"
+                  >
+                    Edit
+                  </button>
                 </div>
                 {validationSummary.includesPageLoad ? (
                   <div className="rounded-md border border-blue-200 bg-blue-50 p-2 text-xs text-blue-900">

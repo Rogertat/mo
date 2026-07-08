@@ -25,8 +25,8 @@ def _first_non_blank(*values: Optional[str]) -> str:
 _DEFAULT_AEP_SANDBOX_NAME = "xerago3"
 _DEFAULT_AEP_MODE = "auto"
 _VALID_AEP_MODES = ("auto", "mock", "live")
-_DEFAULT_TAGS_MODE = "mock"
-_VALID_TAGS_MODES = ("mock", "live")
+_DEFAULT_TAGS_MODE = "live"
+_VALID_TAGS_MODES = ("live",)
 _DEFAULT_SMTP_HOST = "xmail.xerago.com"
 _DEFAULT_SMTP_PORT = 465
 _DEFAULT_SMTP_USERNAME = "xeragotruemeasure@xerago.com"
@@ -51,11 +51,11 @@ def env_aep_mode() -> str:
 
 
 def env_tags_mode() -> str:
-    """Tags (Reactor) sub-flow mode: 'mock' | 'live' (default 'mock').
+    """Tags (Reactor) sub-flow mode — always ``live`` (real Reactor writes).
 
-    Defaults to 'mock' and has NO 'auto': live Reactor writes require a designated
-    throwaway test property, so going live is always an explicit opt-in (the 25
-    visible Launch properties are live client production — never deploy to them).
+    ``MockTagsClient`` remains available for unit tests only; production deploy/heal
+    paths always use ``RealTagsClient``. Use a designated test property — never deploy
+    to production client Launch properties.
     """
     value = _first_non_blank(os.getenv("TAGS_MODE"), _DEFAULT_TAGS_MODE).lower()
     return value if value in _VALID_TAGS_MODES else _DEFAULT_TAGS_MODE
@@ -103,9 +103,9 @@ def env_aep_heal_enabled() -> bool:
     Default-off so AEP heal ships dark: with the flag unset the generic resolver
     still raises AEPNotSupported (existing behavior) and the orchestrator reports the
     AEP platform as unsupported. Set ``AEP_HEAL_ENABLED=true`` to let AEP rows flow
-    through ``resolve_heal_actions`` and emit real ``aep_rule`` actions. Going live on
-    Adobe still ADDITIONALLY requires ``TAGS_MODE=live`` + a throwaway test property —
-    this flag only enables resolution/planning, never a live write on its own.
+    through ``resolve_heal_actions`` and emit real ``aep_rule`` actions. Live Reactor
+    writes also require a throwaway test property — this flag only enables
+    resolution/planning, never a live write on its own.
     """
     value = _first_non_blank(os.getenv("AEP_HEAL_ENABLED"), "false").lower()
     return value in ("1", "true", "yes", "on")
