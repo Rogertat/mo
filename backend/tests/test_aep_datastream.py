@@ -27,9 +27,26 @@ from services.aep_datastream import (
     merge_datastream_settings_for_put,
     merge_edge_record_for_put,
     next_datastreams_page_start,
+    normalize_catalog_dataset_id,
     parse_datastream_aep_event_binding,
     parse_platform_datastreams,
 )
+
+
+# --------------------------------------------------------------------------- #
+# Catalog dataset id normalization ("@/dataSets/<id>" reference vs bare id)
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("raw,expected", [
+    ("@/dataSets/6a4e3b5207e6a8220d1b86d3", "6a4e3b5207e6a8220d1b86d3"),
+    ("@/datasets/abc", "abc"),
+    ("/dataSets/abc/views/v1", "abc"),
+    ("6a4e3b5207e6a8220d1b86d3", "6a4e3b5207e6a8220d1b86d3"),
+    ("  6a4e3b5207e6a8220d1b86d3  ", "6a4e3b5207e6a8220d1b86d3"),
+    ("", ""),
+    (None, ""),
+])
+def test_normalize_catalog_dataset_id(raw, expected):
+    assert normalize_catalog_dataset_id(raw) == expected
 
 
 # --------------------------------------------------------------------------- #
@@ -397,6 +414,44 @@ def test_merge_edge_record_for_put_uses_xdm_schema():
     assert "schemaId" not in event
 
 
+def test_merge_event_binding_preserves_flow_id_for_same_dataset():
+    # The Data Collection UI provisions a flowId on the primary event row; updating
+    # the same dataset (e.g. stamping the schema) must not clobber it.
+    aep = merge_aep_service_event_binding(
+        {
+            "enabled": True,
+            "datasets": {
+                "event": [{"datasetId": "ds-1", "primary": True, "flowId": "flow-9"}]
+            },
+        },
+        "ds-1",
+        schema_id="https://ns.adobe.com/x/schemas/2",
+        use_xdm_schema_field=True,
+    )
+    row = aep["datasets"]["event"][0]
+    assert row["flowId"] == "flow-9"
+    assert row["datasetId"] == "ds-1"
+    assert row["xdmSchema"] == "https://ns.adobe.com/x/schemas/2"
+    assert row["primary"] is True
+
+
+def test_merge_event_binding_drops_flow_id_when_dataset_changes():
+    aep = merge_aep_service_event_binding(
+        {
+            "enabled": True,
+            "datasets": {
+                "event": [{"datasetId": "ds-old", "primary": True, "flowId": "flow-9"}]
+            },
+        },
+        "ds-new",
+        schema_id="https://ns.adobe.com/x/schemas/2",
+        use_xdm_schema_field=True,
+    )
+    row = aep["datasets"]["event"][0]
+    assert "flowId" not in row
+    assert row["datasetId"] == "ds-new"
+
+
 def test_bind_datastream_success(adobe_http_mock, aep_credentials):
     ds_id = "c015ad57-f769-4bbc-9583-073cc37a05a4"
     captured: dict = {}
@@ -454,6 +509,70 @@ def test_bind_datastream_success(adobe_http_mock, aep_credentials):
     assert "xdmSchema" in (captured.get("body") or "")
     assert "schemaId" not in (captured.get("body") or "")
     assert '"primary":true' in (captured.get("body") or "").lower().replace(" ", "")
+
+
+def test_bind_datastream_normalizes_catalog_reference_id(adobe_http_mock, aep_credentials):
+    # A "@/dataSets/<id>" reference passed in must be written (and verified) as the bare id.
+    ds_id = "c015ad57-f769-4bbc-9583-073cc37a05a4"
+    captured: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "edge.adobe.io" in url and ds_id in url and request.method == "GET":
+            event = (
+                [{"datasetId": "dataset-new", "xdmSchema": "schema-new", "primary": True}]
+                if captured.get("bound")
+                else [{"datasetId": "old-ds", "primary": True}]
+            )
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "id": ds_id,
+                        "settings": {
+                            AEP_SERVICE_KEY: {"enabled": True, "datasets": {"event": event}}
+                        },
+                    }
+                },
+            )
+        if "edge.adobe.io" in url and ds_id in url and request.method in ("PATCH", "PUT"):
+            captured["body"] = request.content.decode("utf-8")
+            captured["bound"] = True
+            return httpx.Response(200, json={"data": {"id": ds_id}})
+        return httpx.Response(404, json={"error": "not found"})
+
+    adobe_http_mock(handler)
+    res = asyncio.run(
+        _service().bind_aep_datastream_dataset(
+            "tok",
+            aep_credentials,
+            "xerago3",
+            ds_id,
+            "@/dataSets/dataset-new",
+            "schema-new",
+        )
+    )
+    assert res["datasetId"] == "dataset-new"
+    assert res["bound"] is True
+    assert '"datasetId": "dataset-new"' in (captured.get("body") or "").replace('":"', '": "')
+    assert "@/dataSets" not in (captured.get("body") or "")
+
+
+def test_bind_datastream_rejects_unnormalizable_reference(adobe_http_mock, aep_credentials):
+    adobe_http_mock(routes={})
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(
+            _service().bind_aep_datastream_dataset(
+                "tok",
+                aep_credentials,
+                "xerago3",
+                "c015ad57-f769-4bbc-9583-073cc37a05a4",
+                "@/weird/reference",
+                "",
+            )
+        )
+    assert exc.value.status_code == 400
+    assert "reference" in str(exc.value.detail)
 
 
 def test_bind_datastream_idempotent_when_already_bound(adobe_http_mock, aep_credentials):

@@ -1512,7 +1512,8 @@ class AutotagService:
         data = response.json()
         if isinstance(data, list):
             if len(data) == 1 and isinstance(data[0], str):
-                dataset_id = data[0].strip()
+                # Catalog returns ["@/dataSets/<id>"] — a reference path; store the bare id.
+                dataset_id = extract_dataset_id(data)
                 logger.info("Dataset created; catalog returned id array: %s", dataset_id)
                 return {"id": dataset_id, "name": name}
             data = {"data": data}
@@ -1666,13 +1667,24 @@ class AutotagService:
             edge_datastream_record_url,
             merge_datastream_settings_for_put,
             merge_edge_record_for_put,
+            normalize_catalog_dataset_id,
         )
 
         ds_id = str(datastream_id or "").strip()
-        dset_id = str(dataset_id or "").strip()
+        dset_id = normalize_catalog_dataset_id(dataset_id)
         schema = str(schema_id or "").strip()
         if not ds_id or not dset_id:
             return {"skipped": True, "reason": "missing_ids"}
+        if "/" in dset_id or "@" in dset_id:
+            # The verify-read echoes back whatever we write, so a reference-shaped id
+            # would "bind" cleanly while leaving the Event Dataset broken in Adobe.
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Dataset id '{dset_id}' looks like a catalog reference, not a bare "
+                    "dataset id; refusing to write it to the datastream."
+                ),
+            )
 
         edge_headers = build_edge_metadata_list_headers(
             access_token, (credentials.ims_org or "").strip(), sandbox_name

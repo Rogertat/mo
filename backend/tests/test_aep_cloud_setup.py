@@ -62,6 +62,63 @@ def test_ensure_schema_reuses_saved_binding():
     service.find_xdm_schema_binding_on_property.assert_not_called()
 
 
+def test_ensure_schema_reuse_normalizes_saved_dataset_reference():
+    # Configs saved before the "@/dataSets/<id>" fix carry the reference path; the
+    # reuse path must return the bare id so the route re-stamps a healed value.
+    client = MockAEPClient(tenant_id="_acme")
+    service = AsyncMock()
+    result = _run(
+        ensure_aep_web_event_schema_for_connect(
+            aep_client=client,
+            autotag_service=service,
+            access_token="tok",
+            launch_credentials=object(),
+            property_id="PR1",
+            project_title="Acme",
+            selected_modules=ALL_MODULES,
+            existing_binding={
+                "id": "https://ns.adobe.com/x/schemas/saved",
+                "version": "2.0",
+                "dataset_id": "@/dataSets/6a4e3b5207e6a8220d1b86d3",
+            },
+        )
+    )
+    assert result["dataset_id"] == "6a4e3b5207e6a8220d1b86d3"
+    assert result["source"] == "saved_config"
+
+
+def test_ensure_binding_normalizes_dataset_reference_before_bind():
+    from services.aep_cloud_setup import ensure_property_datastream_aep_binding
+
+    class _BindClient:
+        is_mock = False
+
+        def __init__(self):
+            self.calls = []
+
+        async def bind_datastream_dataset(self, ds_id, dataset_id, schema_id):
+            self.calls.append((ds_id, dataset_id, schema_id))
+            return {"bound": True, "datasetId": dataset_id}
+
+    client = _BindClient()
+    result = _run(
+        ensure_property_datastream_aep_binding(
+            aep_client=client,
+            datastream_id="c015ad57-f769-4bbc-9583-073cc37a05a4",
+            dataset_id="@/dataSets/6a4e3b5207e6a8220d1b86d3",
+            schema_id="https://ns.adobe.com/x/schemas/1",
+        )
+    )
+    assert client.calls == [
+        (
+            "c015ad57-f769-4bbc-9583-073cc37a05a4",
+            "6a4e3b5207e6a8220d1b86d3",
+            "https://ns.adobe.com/x/schemas/1",
+        )
+    ]
+    assert result["bound"] is True
+
+
 def test_ensure_schema_creates_dataset_when_schema_saved_but_dataset_missing():
     client = MockAEPClient(tenant_id="_acme")
     service = AsyncMock()
@@ -188,6 +245,10 @@ def test_no_modules_still_builds_schema_and_dataset():
     ({"data": [{"@id": "ds4"}]}, "ds4"),
     ({"data": ["639abc123456789012345678"]}, "639abc123456789012345678"),
     (["639abc123456789012345678"], "639abc123456789012345678"),
+    # Catalog create returns the dataset as a reference path — the bare id must come out.
+    (["@/dataSets/6a4e3b5207e6a8220d1b86d3"], "6a4e3b5207e6a8220d1b86d3"),
+    ({"data": ["@/dataSets/6a4e3b5207e6a8220d1b86d3"]}, "6a4e3b5207e6a8220d1b86d3"),
+    ({"id": "@/dataSets/6a4e3b5207e6a8220d1b86d3"}, "6a4e3b5207e6a8220d1b86d3"),
     ({"ds7": {"name": "Localhost Web Event Dataset"}}, "ds7"),
     ({"data": []}, ""),
     ({}, ""),
