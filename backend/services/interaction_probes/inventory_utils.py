@@ -38,6 +38,16 @@ _CTA_SKIP_KEYS = frozenset(
     }
 )
 
+# Handled by dedicated interaction probes — exclude from GTM/Launch CTA click inventory.
+_PROBE_OWNED_CTA_KEYS = frozenset(
+    {
+        "click_phone",
+        "click_whatsapp",
+        "image_click",
+        "click_to_top",
+    }
+)
+
 _CTA_TAGS = frozenset({"button", "input", "a"})
 
 _SEARCH_FILTER_KEYS = frozenset({"search", "internal_search"})
@@ -126,6 +136,11 @@ def discovery_label(item: Dict[str, Any], *, fallback: str) -> str:
     return href or fallback
 
 
+def inventory_control_label(item: Dict[str, Any]) -> str:
+    """Label for a discovered control when live DOM text is empty or unavailable."""
+    return discovery_label(item, fallback="")
+
+
 def discovery_href(item: Dict[str, Any]) -> str:
     element = item.get("element") or {}
     return str(element.get("href") or "").strip()
@@ -134,6 +149,117 @@ def discovery_href(item: Dict[str, Any]) -> str:
 def discovery_selector(item: Dict[str, Any]) -> str:
     element = item.get("element") or {}
     return str(element.get("selector") or "").strip()
+
+
+def cta_inventory_dedupe_key(item: Dict[str, Any]) -> str:
+    """
+    Unique key for CTA inventory rows.
+
+    Shared class selectors (e.g. div.team-card on leadership grids) must not collapse
+    every sibling card into one audited CTA.
+    """
+    discovery_id = str(item.get("discovery_id") or "").strip()
+    if discovery_id:
+        return discovery_id
+
+    element = item.get("element") or {}
+    meta = item.get("element_metadata") or {}
+    tag = str(element.get("tag") or "").strip().lower()
+    selector = discovery_selector(item)
+    href = discovery_href(item)
+    label = discovery_label(item, fallback="")
+    section = str(
+        meta.get("section_heading")
+        or meta.get("card_context")
+        or element.get("nearest_heading")
+        or ""
+    ).strip()
+    element_id = str(element.get("id") or meta.get("element_id") or "").strip()
+    leader_id = str(
+        element.get("data-leader-id")
+        or element.get("data_leader_id")
+        or meta.get("data_leader_id")
+        or ""
+    ).strip()
+
+    if leader_id:
+        return f"leader:{leader_id}"
+    if element_id:
+        return f"id:{element_id}"
+    if section:
+        return f"{selector or tag}|{href}|{section.lower()}"
+    if label:
+        return f"{selector or tag}|{href}|{label.lower()}"
+    return selector or f"{tag}|{href}"
+
+
+def inventory_card_context(item: Dict[str, Any]) -> str:
+    """Best-effort section/card label from a discovery inventory row."""
+    element = item.get("element") or {}
+    meta = item.get("element_metadata") or {}
+    section = str(
+        meta.get("section_heading")
+        or meta.get("card_context")
+        or element.get("nearest_heading")
+        or ""
+    ).strip()
+    if section:
+        return section[:120]
+    text = str(element.get("text") or discovery_label(item, fallback="")).strip()
+    if not text:
+        return ""
+    for sep in (" VIEW PROFILE", " View Profile", " Managing", " Chief"):
+        if sep in text:
+            return text.split(sep)[0].strip()[:120]
+    return text[:120]
+
+
+def inventory_disambiguation_snippets(item: Dict[str, Any]) -> List[str]:
+    """Text snippets used to pick the correct sibling when a selector matches many nodes."""
+    element = item.get("element") or {}
+    meta = item.get("element_metadata") or {}
+    text = str(element.get("text") or discovery_label(item, fallback="")).strip()
+    section = inventory_card_context(item)
+    snippets: List[str] = []
+    if section:
+        snippets.append(section)
+    if text:
+        snippets.append(text[:80])
+        for sep in (" VIEW PROFILE", " View Profile", " Managing", " Chief"):
+            if sep in text:
+                lead = text.split(sep)[0].strip()
+                if lead and lead not in snippets:
+                    snippets.append(lead)
+                break
+        first_two = " ".join(text.split()[:2]).strip()
+        if first_two and first_two not in snippets:
+            snippets.append(first_two)
+    out: List[str] = []
+    seen: set = set()
+    for snippet in snippets:
+        key = snippet.strip().lower()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        out.append(snippet.strip())
+    return out
+
+
+async def _card_heading_text(locator) -> str:
+    try:
+        return str(
+            await locator.evaluate(
+                """(el) => {
+                  try {
+                    const h = el.querySelector('h1,h2,h3,h4,h5,h6');
+                    return h ? String(h.innerText || h.textContent || '').replace(/\\s+/g, ' ').trim() : '';
+                  } catch (e) { return ''; }
+                }"""
+            )
+            or ""
+        ).strip()
+    except Exception:
+        return ""
 
 
 def filter_inventory_for_filter_key(
@@ -191,7 +317,7 @@ def filter_inventory_for_cta(
         if not is_cta:
             continue
 
-        dedupe_key = discovery_selector(item) or f"{tag}|{discovery_href(item)}|{discovery_label(item, fallback='')}"
+        dedupe_key = cta_inventory_dedupe_key(item)
         if dedupe_key in seen:
             continue
         seen.add(dedupe_key)
@@ -244,6 +370,8 @@ async def collect_cta_locators_from_inventory(
         scoped: List[Dict[str, Any]] = []
         allowed = {str(k).strip().lower() for k in filter_keys if str(k).strip()}
         for key in allowed:
+            if key in _PROBE_OWNED_CTA_KEYS:
+                continue
             scoped.extend(filter_inventory_for_filter_key(inventory, key, limit=limit))
         # The classifier deliberately leaves generic clicks unclassified (no default key), so a
         # scope containing the GENERIC click keys must also pick up unclassified CTA-shaped items
@@ -280,6 +408,11 @@ async def collect_cta_locators_from_inventory(
         if locator is None:
             continue
         try:
+            try:
+                await locator.scroll_into_view_if_needed(timeout=2500)
+                await page.wait_for_timeout(150)
+            except Exception:
+                pass
             if not await locator.is_visible():
                 continue
         except Exception:
@@ -299,8 +432,30 @@ async def resolve_locator_from_discovery(page, item: Dict[str, Any]):
         return None
 
     element = item.get("element") or {}
+    meta = item.get("element_metadata") or {}
     selector = str(element.get("selector") or "").strip()
     href = str(element.get("href") or "").strip()
+    text = str(element.get("text") or discovery_label(item, fallback="")).strip()
+    section = str(
+        meta.get("section_heading")
+        or meta.get("card_context")
+        or element.get("nearest_heading")
+        or ""
+    ).strip()
+    leader_id = str(
+        element.get("data-leader-id")
+        or element.get("data_leader_id")
+        or meta.get("data_leader_id")
+        or ""
+    ).strip()
+
+    if leader_id:
+        try:
+            scoped = page.locator(f'[data-leader-id="{leader_id}"]')
+            if await scoped.count() > 0:
+                return scoped.first
+        except Exception:
+            pass
 
     if selector:
         try:
@@ -312,6 +467,37 @@ async def resolve_locator_from_discovery(page, item: Dict[str, Any]):
                 if href:
                     try:
                         scoped = page.locator(f'{selector}[href="{href}"]')
+                        if await scoped.count() > 0:
+                            return scoped.first
+                    except Exception:
+                        pass
+                if section:
+                    target = section.strip().lower()
+                    for idx in range(count):
+                        cand = locator.nth(idx)
+                        try:
+                            heading = (await _card_heading_text(cand)).strip().lower()
+                            if heading and heading == target:
+                                return cand
+                        except Exception:
+                            continue
+                    try:
+                        scoped = page.locator(selector).filter(has_text=section)
+                        if await scoped.count() > 0:
+                            return scoped.first
+                    except Exception:
+                        pass
+                for snippet in inventory_disambiguation_snippets(item):
+                    try:
+                        scoped = page.locator(selector).filter(has_text=snippet)
+                        if await scoped.count() > 0:
+                            return scoped.first
+                    except Exception:
+                        continue
+                if text:
+                    snippet = text[:80].replace('"', '\\"')
+                    try:
+                        scoped = page.locator(selector).filter(has_text=snippet)
                         if await scoped.count() > 0:
                             return scoped.first
                     except Exception:

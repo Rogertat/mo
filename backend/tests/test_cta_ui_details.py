@@ -14,7 +14,7 @@ def test_missing_tracking_ui_details_with_section():
         label="Shop Women's",
         section="WHAT'S NEW",
     )
-    assert text == 'No tracking fired when "Shop Women\'s" in "WHAT\'S NEW" was clicked.'
+    assert text == 'While clicking "Shop Women\'s" in "WHAT\'S NEW", no GA4 calls were observed.'
 
 
 def test_missing_tracking_ui_details_label_only():
@@ -23,7 +23,7 @@ def test_missing_tracking_ui_details_label_only():
         gap_code=GAP_MISSING_TRACKING,
         label="Sign In",
     )
-    assert text == 'No tracking fired when "Sign In" was clicked.'
+    assert text == 'While clicking "Sign In", no GA4 calls were observed.'
 
 
 def test_click_failed_ui_details():
@@ -42,4 +42,4 @@ def test_duplicate_tracking_ui_details():
         gap_code=GAP_DUPLICATE_TRACKING,
         label="Talk to Us",
     )
-    assert text == 'More than one tracking call fired when "Talk to Us" was clicked.'
+    assert text == 'While clicking "Talk to Us", more than one GA4 call was observed.'

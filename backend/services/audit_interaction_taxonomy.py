@@ -9,13 +9,29 @@ from sqlmodel import Session
 from services.audit_interaction_filter_service import get_audit_interaction_filters
 
 
+_GENERIC_INTERACTION_FILTER_KEYS = frozenset({"button_click", "cta"})
+
+
 def _merge_interaction_filter_key(
     scenario: Dict[str, Any],
     resolved: Optional[str],
 ) -> None:
-    """Prefer resolver result; preserve probe/enrich key when resolver returns None."""
+    """Prefer explicit subtype keys; only let generic scenario defaults fill empty rows."""
     existing = str(scenario.get("interaction_filter_key") or "").strip()
-    scenario["interaction_filter_key"] = resolved or existing or None
+    resolved_key = str(resolved or "").strip()
+    if not existing:
+        scenario["interaction_filter_key"] = resolved_key or None
+        return
+    if not resolved_key:
+        scenario["interaction_filter_key"] = existing
+        return
+    if existing in _GENERIC_INTERACTION_FILTER_KEYS and resolved_key not in _GENERIC_INTERACTION_FILTER_KEYS:
+        scenario["interaction_filter_key"] = resolved_key
+        return
+    if resolved_key in _GENERIC_INTERACTION_FILTER_KEYS and existing not in _GENERIC_INTERACTION_FILTER_KEYS:
+        scenario["interaction_filter_key"] = existing
+        return
+    scenario["interaction_filter_key"] = existing
 
 
 def apply_interaction_filter_key(

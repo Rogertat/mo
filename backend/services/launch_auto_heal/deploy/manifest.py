@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List, Optional
+import logging
+from typing import Any, Dict, List, Optional, Tuple
 
 from services.launch_auto_heal.deploy.constants import LAUNCH_LIBRARY_RESOURCE_TYPES
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "collect_deploy_run_resource_ids",
     "collect_heal_publish_resource_ids",
+    "ensure_launch_resource_enabled_for_heal",
     "heal_manifest_has_publishable_changes",
     "launch_data_element_config_matches",
     "launch_working_copy_is_dirty",
@@ -130,6 +134,58 @@ def launch_working_copy_is_dirty(resource_data: Dict[str, Any]) -> bool:
     """True when a Launch working copy has unpublished local edits."""
     attrs = resource_data.get("attributes") or {}
     return attrs.get("dirty") is True
+
+
+async def ensure_launch_resource_enabled_for_heal(
+    service: Any,
+    client: Any,
+    headers: Dict[str, str],
+    resource_type: str,
+    resource_data: Dict[str, Any],
+) -> Tuple[Dict[str, Any], bool]:
+    """Enable a disabled Launch rule or data element when heal reuses it by name."""
+    resource_id = str(resource_data.get("id") or "").strip()
+    if not resource_id or resource_type not in {"rules", "data_elements"}:
+        return resource_data, False
+
+    attrs = resource_data.get("attributes") or {}
+    if attrs.get("enabled") is not False:
+        return resource_data, False
+
+    resource_name = str(attrs.get("name") or "").strip()
+    patch_payload = {
+        "data": {
+            "id": resource_id,
+            "type": resource_type,
+            "attributes": {"enabled": True},
+        }
+    }
+    response = await service._reactor_request(
+        client,
+        "PATCH",
+        f"{service.base_url}/{resource_type}/{resource_id}",
+        json=patch_payload,
+        headers=headers,
+    )
+    if response.status_code not in (200, 201):
+        logger.warning(
+            "Failed to enable disabled Launch %s '%s' (%s): %s",
+            resource_type,
+            resource_name,
+            resource_id,
+            response.text,
+        )
+        return resource_data, False
+
+    logger.info(
+        "Enabled disabled Launch %s '%s' (%s) for heal reuse.",
+        resource_type,
+        resource_name,
+        resource_id,
+    )
+    body = response.json()
+    updated = (body or {}).get("data") or resource_data
+    return updated, True
 
 
 def merge_launch_library_resource_ids(

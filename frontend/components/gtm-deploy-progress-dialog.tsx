@@ -17,14 +17,40 @@ import {
 } from "@/lib/api/autotag-api"
 import { isImplementationDeployComplete } from "@/lib/implementation-deploy-status"
 
+export type DeployProgressSnapshot = {
+  progress: number
+  done: boolean
+  failed: boolean
+  error: string | null
+}
+
 type GtmDeployProgressDialogProps = {
   open: boolean
   implementationId: string | null
   onOpenChange: (open: boolean) => void
   onComplete?: () => void
   onDeployFailed?: (message: string) => void
+  /** Fired on each poll so parents can show a background progress bar while the dialog is closed. */
+  onSnapshotChange?: (snapshot: DeployProgressSnapshot | null) => void
   /** Platform label for dialog title (default GTM). */
   platformLabel?: string
+}
+
+function computeDeployProgress(
+  status: ImplementationStatus | null,
+  done: boolean,
+  failed: boolean
+): number {
+  if (done && status?.status === "completed") {
+    return 100
+  }
+  if (failed) {
+    return Math.min(status?.progress ?? 0, 99)
+  }
+  if (status?.status === "completed" && !done) {
+    return Math.min(status?.progress ?? 0, 99)
+  }
+  return status?.progress ?? 0
 }
 
 function isValidCompletedStatus(
@@ -150,6 +176,7 @@ export function GtmDeployProgressDialog({
   onOpenChange,
   onComplete,
   onDeployFailed,
+  onSnapshotChange,
   platformLabel = "GTM",
 }: GtmDeployProgressDialogProps) {
   const [status, setStatus] = useState<ImplementationStatus | null>(null)
@@ -159,6 +186,29 @@ export function GtmDeployProgressDialog({
   const completedImplRef = useRef<string | null>(null)
   const failedImplRef = useRef<string | null>(null)
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const onSnapshotChangeRef = useRef(onSnapshotChange)
+
+  useEffect(() => {
+    onSnapshotChangeRef.current = onSnapshotChange
+  }, [onSnapshotChange])
+
+  const publishSnapshot = (
+    nextStatus: ImplementationStatus | null,
+    nextDone: boolean,
+    nextFailed: boolean,
+    nextError: string | null
+  ) => {
+    if (!implementationId) {
+      onSnapshotChangeRef.current?.(null)
+      return
+    }
+    onSnapshotChangeRef.current?.({
+      progress: computeDeployProgress(nextStatus, nextDone, nextFailed),
+      done: nextDone,
+      failed: nextFailed,
+      error: nextError,
+    })
+  }
 
   useEffect(() => {
     setStatus(null)
@@ -171,10 +221,13 @@ export function GtmDeployProgressDialog({
       clearInterval(intervalRef.current)
       intervalRef.current = null
     }
+    if (!implementationId) {
+      onSnapshotChangeRef.current?.(null)
+    }
   }, [implementationId])
 
   useEffect(() => {
-    if (!open || !implementationId) {
+    if (!implementationId) {
       if (intervalRef.current) {
         clearInterval(intervalRef.current)
         intervalRef.current = null
@@ -205,7 +258,10 @@ export function GtmDeployProgressDialog({
             setDone(true)
             setFailed(false)
             setError(null)
+            publishSnapshot(response, true, false, null)
             onComplete?.()
+          } else {
+            publishSnapshot(response, true, false, null)
           }
           return
         }
@@ -216,6 +272,7 @@ export function GtmDeployProgressDialog({
           setError(failureMessage)
           setFailed(true)
           setDone(false)
+          publishSnapshot(response, false, true, failureMessage)
           if (failedImplRef.current !== implementationId) {
             failedImplRef.current = implementationId
             onDeployFailed?.(failureMessage)
@@ -226,6 +283,7 @@ export function GtmDeployProgressDialog({
         setDone(false)
         setFailed(false)
         setError(null)
+        publishSnapshot(response, false, false, null)
       } catch (err) {
         if (!cancelled) {
           stopPolling()
@@ -234,6 +292,7 @@ export function GtmDeployProgressDialog({
           setError(failureMessage)
           setFailed(true)
           setDone(false)
+          publishSnapshot(null, false, true, failureMessage)
           if (failedImplRef.current !== implementationId) {
             failedImplRef.current = implementationId
             onDeployFailed?.(failureMessage)
@@ -248,16 +307,9 @@ export function GtmDeployProgressDialog({
       cancelled = true
       stopPolling()
     }
-  }, [open, implementationId, onComplete, onDeployFailed, platformLabel])
+  }, [implementationId, onComplete, onDeployFailed, platformLabel])
 
-  const progress =
-    done && status?.status === "completed"
-      ? 100
-      : failed
-        ? Math.min(status?.progress ?? 0, 99)
-        : status?.status === "completed" && !done
-          ? Math.min(status?.progress ?? 0, 99)
-          : (status?.progress ?? 0)
+  const progress = computeDeployProgress(status, done, failed)
   const steps = status?.steps ?? []
   const showSuccess = done && status?.status === "completed"
   const noChangesMessage = showSuccess && status ? extractLibraryBuildSkipMessage(status) : null
@@ -366,9 +418,8 @@ export function GtmDeployProgressDialog({
               type="button"
               variant={failed ? "default" : "outline"}
               onClick={() => onOpenChange(false)}
-              disabled={!showSuccess && !failed}
             >
-              {showSuccess || failed ? "Close" : "Deploying…"}
+              {showSuccess || failed ? "Close" : "Run in background"}
             </Button>
           </div>
         </div>

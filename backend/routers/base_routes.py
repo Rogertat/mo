@@ -4121,7 +4121,7 @@ async def run_analytics_presence_audit(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     show_infrastructure_issues = bool(
-        getattr(request, "show_infrastructure_issues", True)
+        getattr(request, "show_infrastructure_issues", False)
     )
     if interaction_scope is not None:
         from services.audit_interaction_scope import (
@@ -4439,7 +4439,7 @@ def _run_audit_in_thread(
     actor_user_id: Optional[int] = None,
     actor_email: Optional[str] = None,
     interaction_scope: Optional[List[str]] = None,
-    show_infrastructure_issues: bool = True,
+    show_infrastructure_issues: bool = False,
 ):
     """
     Run the full audit in a dedicated thread with its own event loop.
@@ -4475,7 +4475,7 @@ async def run_audit_background(
     actor_user_id: Optional[int] = None,
     actor_email: Optional[str] = None,
     interaction_scope: Optional[List[str]] = None,
-    show_infrastructure_issues: bool = True,
+    show_infrastructure_issues: bool = False,
 ):
     """Run the actual audit in the background"""
     try:
@@ -4763,7 +4763,7 @@ def _analytics_presence_audit_response(
         technical_details=snapshot["technical_details"],
         created_date=audit.created_date.isoformat(),
         interaction_scope=getattr(audit, "interaction_scope", None) or audit_interaction_scope(audit),
-        show_infrastructure_issues=bool(getattr(audit, "show_infrastructure_issues", True)),
+        show_infrastructure_issues=bool(getattr(audit, "show_infrastructure_issues", False)),
         audit_group_id=getattr(audit, "audit_group_id", None),
         performance_metrics=getattr(audit, "performance_metrics", None),
     )

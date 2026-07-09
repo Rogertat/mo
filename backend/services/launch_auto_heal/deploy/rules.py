@@ -20,7 +20,10 @@ from services.adobe_launch_rule_components import (
     validate_rule_components_from_payloads,
     validate_rule_components_have_send_beacon,
 )
-from services.launch_auto_heal.deploy.manifest import launch_working_copy_is_dirty
+from services.launch_auto_heal.deploy.manifest import (
+    ensure_launch_resource_enabled_for_heal,
+    launch_working_copy_is_dirty,
+)
 
 if TYPE_CHECKING:
     from autotag_main import AutotagService
@@ -119,6 +122,13 @@ async def heal_update_existing_rule(
     record_manifest_components: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """Refresh an existing rule only when its component chain differs from heal intent."""
+    existing_rule, enabled_changed = await ensure_launch_resource_enabled_for_heal(
+        service,
+        client,
+        headers,
+        "rules",
+        existing_rule,
+    )
     rule_id = str(existing_rule.get("id") or "").strip()
     rule_name = str(rule.get("name") or "").strip()
     desired_manifest = build_desired_rule_component_manifest(
@@ -142,16 +152,26 @@ async def heal_update_existing_rule(
         ]
     existing_manifest = components_for_deploy_manifest(existing_components)
     if rule_component_manifests_match(existing_manifest, desired_manifest):
-        if launch_working_copy_is_dirty(existing_rule):
-            logger.info(
-                "Rule '%s' (%s) matches heal config but has unpublished changes; "
-                "scheduling publish without component refresh.",
-                rule_name,
-                rule_id,
-            )
+        if launch_working_copy_is_dirty(existing_rule) or enabled_changed:
+            if enabled_changed and not launch_working_copy_is_dirty(existing_rule):
+                logger.info(
+                    "Rule '%s' (%s) matches heal config; enabled for reuse and "
+                    "scheduling publish.",
+                    rule_name,
+                    rule_id,
+                )
+            else:
+                logger.info(
+                    "Rule '%s' (%s) matches heal config but has unpublished changes; "
+                    "scheduling publish without component refresh.",
+                    rule_name,
+                    rule_id,
+                )
             if record_rule is not None:
                 record_rule(existing_rule, updated=True)
-            if record_manifest_components is not None:
+            if record_manifest_components is not None and launch_working_copy_is_dirty(
+                existing_rule
+            ):
                 await record_manifest_components(existing_rule, updated=True)
         else:
             logger.info("Skipping unchanged rule '%s' (%s).", rule_name, rule_id)

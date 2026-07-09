@@ -71,6 +71,50 @@ def test_compare_gtm_wrong_event():
     assert result.gap_code == GAP_WRONG_EVENT
 
 
+def test_compare_gtm_pass_with_internalcampaignclick_collect():
+    contract = _blueprint_contract(PLATFORM_GTM, "card_click")
+    ga4_url = (
+        "https://www.google-analytics.com/g/collect?"
+        "v=2&en=internalcampaignClick&dl=https%3A%2F%2Fxerabankaep.xerago.com%2Fabout.html"
+    )
+    observed = build_observed_tracking(beacons=[{"url": ga4_url, "post_data": ""}])
+    result = compare(contract, observed)
+    assert result.status == "PASS"
+    assert result.gap_code is None
+
+
+def test_compare_gtm_multiple_click_events_still_pass():
+    contract = _blueprint_contract(PLATFORM_GTM, "card_click")
+    observed = build_observed_tracking(
+        beacons=[
+            {
+                "url": "https://www.google-analytics.com/g/collect?en=internalcampaignClick",
+                "post_data": "",
+            },
+            {
+                "url": "https://www.google-analytics.com/g/collect?en=banner_click",
+                "post_data": "",
+            },
+        ],
+    )
+    result = compare(contract, observed)
+    assert result.status == "PASS"
+    assert result.gap_code is None
+
+
+def test_compare_gtm_duplicate_exact_click_events_pass_even_with_missing_fields():
+    contract = _blueprint_contract(PLATFORM_GTM, "cta")
+    observed = build_observed_tracking(
+        datalayer_pushes=[
+            {"event": "cta_click", "link_url": "https://example.com/a"},
+            {"event": "cta_click", "link_url": "https://example.com/b"},
+        ],
+    )
+    result = compare(contract, observed)
+    assert result.status == "PASS"
+    assert result.gap_code is None
+
+
 def test_compare_gtm_missing_field():
     contract = _blueprint_contract(PLATFORM_GTM, "cta")
     observed = build_observed_tracking(

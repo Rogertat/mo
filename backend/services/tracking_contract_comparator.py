@@ -13,7 +13,12 @@ from services.adobe_analytics_beacon import (
 from services.launch_auto_heal.core.runtime_proof import resolve_data_layer_path
 from services.datalayer_event_matcher import filter_pushes_matching_event_key
 from services.aep_xdm_utils import aep_events_from_beacon, has_web_interaction_link_click
-from services.ga4_collect_utils import ga4_events_from_beacon
+from services.ga4_collect_utils import (
+    ga4_events_from_beacon,
+    gtm_click_proof_event_names,
+    is_gtm_click_interaction_filter_key,
+    normalize_ga4_event_name,
+)
 from services.tracking_blueprint_defaults import PLATFORM_AEP_WEBSDK, PLATFORM_GTM
 from services.tracking_contract_generator import TrackingContract
 
@@ -81,23 +86,23 @@ def build_cta_prescriptive_ui_details(
     if st == "PASS":
         return f"{target.capitalize()} click is tracked."
     if gap == GAP_MISSING_TRACKING:
-        return f"No tracking fired when {target} was clicked."
+        return f"While clicking {target}, no GA4 calls were observed."
     if gap == GAP_MISSING_DATALAYER:
-        return f"No data layer event fired when {target} was clicked."
+        return f"While clicking {target}, no data layer event was observed."
     if gap == GAP_WRONG_EVENT:
-        return f"Wrong tracking event fired when {target} was clicked."
+        return f"While clicking {target}, the wrong GA4 event fired."
     if gap == GAP_WRONG_BEACON_TYPE:
-        return f"Wrong beacon type fired when {target} was clicked."
+        return f"While clicking {target}, the wrong beacon type fired."
     if gap == GAP_MISSING_FIELD:
-        return f"Tracking for {target} is missing required fields."
+        return f"While clicking {target}, the GA4 call is missing required fields."
     if gap == GAP_DUPLICATE_TRACKING:
-        return f"More than one tracking call fired when {target} was clicked."
+        return f"While clicking {target}, more than one GA4 call was observed."
     if gap == GAP_NO_BLUEPRINT:
         return f"No tracking blueprint is configured for {target}."
     if st == "FAIL":
-        return f"Tracking failed when {target} was clicked."
+        return f"While clicking {target}, no GA4 calls were observed."
     if st == "WARN":
-        return f"Tracking for {target} needs a fix."
+        return f"While clicking {target}, tracking needs a fix."
     return f"Tracking check for {target}."
 
 
@@ -585,6 +590,23 @@ def _compare_gtm(
 
     if event_name and not matching_pushes:
         observed_events = _observed_event_names(merged_pushes)
+        filter_key = str(expected.interaction_filter_key or "").strip().lower()
+        if is_gtm_click_interaction_filter_key(filter_key):
+            click_proofs = gtm_click_proof_event_names(merged_pushes)
+            if click_proofs:
+                expected_norm = normalize_ga4_event_name(event_name)
+                observed_norm = normalize_ga4_event_name(click_proofs[0])
+                if expected_norm and observed_norm != expected_norm:
+                    gap_details.append(
+                        f"GA4 click event observed via g/collect: {click_proofs[0]}"
+                    )
+                return ComparisonResult(
+                    status="PASS",
+                    gap_code=None,
+                    gap_details=gap_details,
+                    observed_contract=observed_contract,
+                    matched=True,
+                )
         gap_details.append(
             f"Expected GA4/data layer event '{event_name}'"
             + (f"; observed: {', '.join(observed_events[:5])}" if observed_events else "")
@@ -596,6 +618,23 @@ def _compare_gtm(
             observed_contract=observed_contract,
             matched=False,
         )
+
+    filter_key = str(expected.interaction_filter_key or "").strip().lower()
+    if is_gtm_click_interaction_filter_key(filter_key):
+        click_proofs = gtm_click_proof_event_names(merged_pushes)
+        if len(matching_pushes) > 1 or len(click_proofs) > 1:
+            if len(click_proofs) > 1:
+                gap_details.append(
+                    "Multiple GA4 click events observed for single interaction: "
+                    + ", ".join(click_proofs[:5])
+                )
+            return ComparisonResult(
+                status="PASS",
+                gap_code=None,
+                gap_details=gap_details,
+                observed_contract=observed_contract,
+                matched=True,
+            )
 
     missing_fields = _missing_required_fields(
         matching_pushes,
@@ -731,10 +770,10 @@ def apply_comparison_to_scenario(
     )
     prior_details = str(scenario.get("details") or "").strip()
     generic_prescriptive = prior_details.startswith("Prescriptive audit:")
+    joined = "\n".join(result.gap_details) if result.gap_details else ""
     if result.gap_details:
-        joined = "\n".join(result.gap_details)
-        scenario["ui_details"] = joined
-        scenario["details"] = prior_details if prior_details and not generic_prescriptive else joined
+        if not prior_details or generic_prescriptive:
+            scenario["details"] = joined
     elif not prior_details or generic_prescriptive:
         scenario["details"] = (
             f"Prescriptive audit: {result.status}"
@@ -748,4 +787,6 @@ def apply_comparison_to_scenario(
             label=ctx.get("control_label", ""),
             section=ctx.get("section_heading", ""),
         )
+    elif joined:
+        scenario["ui_details"] = joined
     return scenario

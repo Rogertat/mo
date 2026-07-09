@@ -3,6 +3,9 @@ import type { AuditInteractionFilterKeySpec } from "@/lib/audit-interaction-filt
 /** Engine gate id for page-load / infrastructure checks (not an interaction key). */
 export const INFRASTRUCTURE_ENGINE_GATE = "infrastructure_audit"
 
+/** Stable infrastructure scope keys (used before interaction filter config loads). */
+export const KNOWN_INFRASTRUCTURE_SCOPE_KEYS = new Set(["page_load"])
+
 export function resolveInfrastructureInteractionKeys(
   filterOptions: readonly AuditInteractionFilterKeySpec[]
 ): string[] {
@@ -18,8 +21,26 @@ export function scopeIncludesInfrastructureInteraction(
   filterOptions: readonly AuditInteractionFilterKeySpec[]
 ): boolean {
   const scope = interactionScope ?? []
+  if (scope.some((key) => KNOWN_INFRASTRUCTURE_SCOPE_KEYS.has(key))) {
+    return true
+  }
   const infraKeys = new Set(resolveInfrastructureInteractionKeys(filterOptions))
   return scope.some((key) => infraKeys.has(key))
+}
+
+export function scopeIsExclusivelyInfrastructure(
+  interactionScope: readonly string[] | undefined,
+  filterOptions: readonly AuditInteractionFilterKeySpec[] = []
+): boolean {
+  const scope = (interactionScope ?? [])
+    .map((key) => String(key || "").trim())
+    .filter(Boolean)
+  if (!scope.length) return false
+  const infraKeys = new Set([
+    ...KNOWN_INFRASTRUCTURE_SCOPE_KEYS,
+    ...resolveInfrastructureInteractionKeys(filterOptions),
+  ])
+  return scope.every((key) => infraKeys.has(key))
 }
 
 export function groupIncludesInfrastructureInteraction(
@@ -30,7 +51,7 @@ export function groupIncludesInfrastructureInteraction(
   )
 }
 
-/** Infrastructure rows in results only when an infrastructure interaction is scoped and toggle is on. */
+/** Infrastructure rows in results when scoped; always shown for page-load-only audits. */
 export function resolveShowInfrastructureIssues(
   interactionScope: readonly string[] | undefined,
   showPageLoadInfrastructure: boolean,
@@ -38,6 +59,9 @@ export function resolveShowInfrastructureIssues(
 ): boolean {
   if (!scopeIncludesInfrastructureInteraction(interactionScope, filterOptions)) {
     return false
+  }
+  if (scopeIsExclusivelyInfrastructure(interactionScope, filterOptions)) {
+    return true
   }
   return showPageLoadInfrastructure
 }

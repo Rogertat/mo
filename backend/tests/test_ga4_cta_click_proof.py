@@ -42,6 +42,14 @@ def test_classic_click_names_still_count_as_accurate():
     assert ga4_cta_proof_tracking_status("nav_click") == "PASS"
 
 
+def test_internalcampaignclick_counts_as_cta_click_proof():
+    assert is_ga4_cta_click_proof_event_name("internalcampaignclick") is True
+    assert is_ga4_cta_click_proof_event_name(
+        _normalize_ga4_cta_event_name("internalcampaignClick")
+    ) is True
+    assert ga4_cta_proof_tracking_status("internalcampaignclick") == "PASS"
+
+
 def test_baseline_events_are_not_cta_proof():
     assert is_ga4_cta_click_proof_event_name("page_view") is False
     assert is_ga4_cta_click_proof_event_name("scroll") is False

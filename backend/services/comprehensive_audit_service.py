@@ -477,7 +477,7 @@ class ComprehensiveAuditService:
         audit_id: int = None,
         audit_type: str = "launch",
         interaction_scope: Optional[List[str]] = None,
-        show_infrastructure_issues: bool = True,
+        show_infrastructure_issues: bool = False,
         discovery_mode: str = DEFAULT_DISCOVERY_MODE,
     ) -> Dict[str, Any]:
         """

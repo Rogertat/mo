@@ -1018,14 +1018,24 @@ async def get_comprehensive_button_info(button):
 
 
 async def read_cta_context_fields(button) -> Dict[str, str]:
-    """Nearest section heading and placement zone for CTA metadata in audit UI."""
+    """Nearest section heading, action label, and placement zone for CTA metadata in audit UI."""
+    action_label = ""
     section_heading = ""
     try:
-        from services.advanced_analytics_audit_engine import read_cta_card_context
+        from services.advanced_analytics_audit_engine import read_cta_label_fields
 
-        section_heading = (await read_cta_card_context(button) or "").strip()
+        label_fields = await read_cta_label_fields(button)
+        action_label = str(label_fields.get("action_label") or "").strip()
+        section_heading = str(label_fields.get("section_heading") or "").strip()
     except Exception:
         pass
+    if not section_heading:
+        try:
+            from services.advanced_analytics_audit_engine import read_cta_card_context
+
+            section_heading = (await read_cta_card_context(button) or "").strip()
+        except Exception:
+            pass
     if not section_heading:
         try:
             section_heading = (
@@ -1080,6 +1090,7 @@ async def read_cta_context_fields(button) -> Dict[str, str]:
         placement_label = ""
 
     return {
+        "action_label": action_label[:120],
         "section_heading": section_heading[:120],
         "placement_id": placement_id,
         "placement_label": placement_label,
@@ -1101,6 +1112,8 @@ def merge_cta_element_metadata(
         meta["nearest_heading"] = section_heading
     if placement_id:
         meta["placement_id"] = placement_id
+    if label:
+        meta["action_label"] = label
     return meta
 
 
@@ -2628,8 +2641,13 @@ async def run_cta_tracking_analysis_with_page(
             - strip '(opens in a new tab)' (tolerate newlines/extra spaces)
             - collapse whitespace
             - fall back to aria-label/title/img alt/href-derived label
+            - for card-style buttons, prefer short action text (e.g. View Profile)
             """
             try:
+                cta_ctx = await read_cta_context_fields(el)
+                action_label = str(cta_ctx.get("action_label") or "").strip()
+                if action_label:
+                    return action_label[:120]
                 info = await el.evaluate(
                     """
                     (node) => {
@@ -2746,6 +2764,8 @@ async def run_cta_tracking_analysis_with_page(
                     section_heading=cta_ctx.get("section_heading", ""),
                     placement_id=cta_ctx.get("placement_id", ""),
                 )
+                if btn_label:
+                    element_metadata["action_label"] = btn_label
                 clicked, click_errors, popup_page, click_navigated = await _click_cta_same_page(btn, page_context)
                 if popup_page:
                     click_navigated = True
@@ -3052,6 +3072,8 @@ async def run_cta_tracking_analysis_with_page(
                         section_heading=cta_ctx.get("section_heading", ""),
                         placement_id=cta_ctx.get("placement_id", ""),
                     )
+                    if label:
+                        element_metadata["action_label"] = label
                 except Exception:
                     pass
                 if label_key and label_key == last_failed_label:

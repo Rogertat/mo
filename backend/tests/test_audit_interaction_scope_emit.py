@@ -11,6 +11,7 @@ from services.audit_interaction_scope import (
     filter_out_of_scope_interaction_scenarios,
     is_click_tracking_scenario_id,
     is_scroll_tracking_scenario_id,
+    scope_is_exclusively_infrastructure,
     scope_keys_include_gate,
     should_emit_click_tracking_scenario,
     should_emit_scroll_tracking_scenario,
@@ -227,6 +228,12 @@ def test_scope_keys_include_gate_uses_db_mapped_keys():
     assert scope_keys_include_gate(["cta"], GATE_INFRASTRUCTURE) is False
     assert scope_keys_include_gate([], GATE_INFRASTRUCTURE) is False
     assert scope_keys_include_gate(None, GATE_INFRASTRUCTURE) is False
+
+
+def test_scope_is_exclusively_infrastructure():
+    assert scope_is_exclusively_infrastructure(["page_load"]) is True
+    assert scope_is_exclusively_infrastructure(["page_load", "cta"]) is False
+    assert scope_is_exclusively_infrastructure([]) is False
 
 
 def test_validate_interaction_scope_for_audit_type_accepts_supported_keys():

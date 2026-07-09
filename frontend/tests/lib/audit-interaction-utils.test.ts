@@ -7,6 +7,9 @@ import {
   getMistrackedDetailDisplay,
   parseInteractionLabel,
   buildClickMetadataSummary,
+  buildAepMetadataSummary,
+  buildScopedInteractionMetadataSummary,
+  resolveExpectedEventNameForRow,
   buildStructuredElementMetadata,
   buildInfrastructureMetadata,
   buildTechnicalFixSnippet,
@@ -115,7 +118,7 @@ describe("audit-interaction-utils", () => {
     expect(enriched.technicalFixAvailable).toBe(false)
   })
 
-  it("enriches scroll scenario row with scenario title as interaction column", () => {
+  it("enriches scroll scenario row with expected event in Error column for GTM", () => {
     const scrollMetric: GoalMetricSpec = {
       goalName: "Goal",
       kpiCategoryName: "Engagement",
@@ -143,9 +146,8 @@ describe("audit-interaction-utils", () => {
       "Mistracked"
     )
     expect(enriched.interactionType).toBe("Unclassified")
-    expect(enriched.interaction).toBe("Scroll Depth Tracking")
-    expect(enriched.metadata).toContain("Scroll Depth Tracking")
-    expect(enriched.metadata).toContain("Page: /page")
+    expect(enriched.interaction).toBe("scroll")
+    expect(enriched.metadata).toBe("Not Applicable")
     expect(enriched.technicalFixAvailable).toBe(false)
     expect(enriched.technicalFix).toBe("")
   })
@@ -230,7 +232,7 @@ describe("audit-interaction-utils", () => {
         "Some GA4 events are firing more than once per page load.",
         [{ event_name: "page_view", count: 2 }]
       )
-    ).toBe("Duplicate GA4 events detected: page_view (×2)")
+    ).toBe("A duplicate page_view call occurred while loading this page.")
     expect(getAuditDetailDisplay("ga4_duplicate_events", "Custom UI copy", "legacy")).toBe(
       "Custom UI copy"
     )
@@ -244,7 +246,67 @@ describe("audit-interaction-utils", () => {
         "Some GA4 events fire without custom event parameters (ep.*)"
       )
     ).toBe(
-      "On this page load, the GA4 collect call does not include the required custom event parameters (ep.*)."
+      "While loading this page, the GA4 call is missing required custom parameters."
+    )
+  })
+
+  it("shows plain-language GTM click detail with button name", () => {
+    expect(
+      getAuditDetailDisplay(
+        "gtm_cta_tracking_missing",
+        undefined,
+        "Expected GA4/data layer event 'cta_click'; observed: internalcampaignClick",
+        {
+          control_label: "VIEW PROFILE",
+          section_heading: "Arun Mehta",
+        },
+        "GTM Button Click - VIEW PROFILE",
+        undefined,
+        "FAIL"
+      )
+    ).toBe(
+      'While clicking "VIEW PROFILE", no matching GA4 call was observed for this interaction.'
+    )
+  })
+
+  it("prefers ui_details over technical gap_details for prescriptive CTA rows", () => {
+    expect(
+      getAuditDetailDisplay(
+        "gtm_cta_tracking",
+        'While clicking "Talk to Us", no GA4 calls were observed.',
+        "Expected GA4/data layer event 'cta_click'; observed: formLoad",
+        ["Expected GA4/data layer event 'cta_click'; observed: formLoad"]
+      )
+    ).toBe('While clicking "Talk to Us", no GA4 calls were observed.')
+  })
+
+  it("shows simple page_view failure detail", () => {
+    expect(
+      getAuditDetailDisplay(
+        "ga4_page_view_coverage",
+        undefined,
+        "GA4 page_view event is not detected on this page",
+        undefined,
+        undefined,
+        undefined,
+        "FAIL"
+      )
+    ).toBe("While loading this page, the page_view call did not occur.")
+  })
+
+  it("shows simple scroll mistracked detail", () => {
+    expect(
+      getAuditDetailDisplay(
+        "scroll_depth_tracking",
+        undefined,
+        "Scroll depth analysis completed; not all 25/50/75/100% milestones were observed in GA4 payloads.",
+        undefined,
+        undefined,
+        undefined,
+        "WARN"
+      )
+    ).toBe(
+      "Scroll calls were observed, but scroll depth milestones (25%, 50%, 75%, and 100%) were not all captured."
     )
   })
 
@@ -406,7 +468,7 @@ describe("audit-interaction-utils", () => {
       { control_label: "Sign In", section_heading: "Header" },
       "AEP Button Click - Sign In"
     )
-    expect(out).toBe('No tracking fired when "Sign In" in "Header" was clicked.')
+    expect(out).toBe('While clicking "Sign In" in "Header", no GA4 calls were observed.')
   })
 
   it("builds AEP CTA metadata from element_metadata and scenario title", () => {
@@ -422,6 +484,211 @@ describe("audit-interaction-utils", () => {
     expect(md).toContain(`Section: "WHAT'S NEW"`)
     expect(md).toContain(`CTA: "Shop Women's"`)
     expect(md).toContain("Placement: Hero")
+  })
+
+  it("buildScopedInteractionMetadataSummary shows CTA and section for Button click only", () => {
+    expect(
+      buildScopedInteractionMetadataSummary(
+        {
+          scenario_id: "aep_cta_1",
+          element_metadata: {
+            control_label: "Sign In",
+            section_heading: "Header",
+          },
+        },
+        "Button click"
+      )
+    ).toBe("cta is Sign In section is Header")
+
+    expect(
+      buildScopedInteractionMetadataSummary(
+        {
+          scenario_id: "aep_cta_1",
+          element_metadata: {
+            action_label: "View Profile",
+            control_label: "View Profile",
+            section_heading: "Arun Mehta",
+          },
+        },
+        "Button click"
+      )
+    ).toBe("cta is View Profile section is Arun Mehta")
+
+    expect(
+      buildScopedInteractionMetadataSummary(
+        {
+          scenario_id: "aep_form_start_1",
+          element_metadata: { control_label: "Form 1", section_heading: "Contact Us" },
+        },
+        "Form input"
+      )
+    ).toBe("form is Form 1 section is Contact Us")
+
+    expect(
+      buildScopedInteractionMetadataSummary(
+        {
+          scenario_id: "click_to_phone_tracking",
+          interaction_filter_key: "click_phone",
+          element_metadata: {
+            control_label: "+91 1800 123 4567",
+            section_heading: "Contact",
+          },
+        },
+        "Click to phone"
+      )
+    ).toBe("cta is +91 1800 123 4567 section is Contact")
+
+    expect(
+      buildScopedInteractionMetadataSummary(
+        {
+          scenario_id: "click_to_whatsapp_tracking",
+          interaction_filter_key: "click_whatsapp",
+          element_metadata: {
+            control_label: "Chat on WhatsApp",
+            section_heading: "Support",
+          },
+        },
+        "Click to WhatsApp"
+      )
+    ).toBe("cta is Chat on WhatsApp section is Support")
+
+    expect(
+      buildScopedInteractionMetadataSummary(
+        {
+          scenario_id: "dropdown_menu_tracking",
+          interaction_filter_key: "dropdown",
+          element_metadata: {
+            control_label: "Products",
+            section_heading: "Navigation",
+          },
+        },
+        "Dropdown menus"
+      )
+    ).toBe("cta is Products section is Navigation")
+
+    expect(
+      buildScopedInteractionMetadataSummary(
+        {
+          scenario_id: "scroll_depth_tracking",
+          element_metadata: { control_label: "Scroll depth" },
+        },
+        "Vertical scroll"
+      )
+    ).toBe("Not Applicable")
+  })
+
+  it("enrichAuditRow uses scoped metadata rules for aep_websdk audits", () => {
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "aep_cta_2",
+        category: "Interaction Tracking Audit",
+        status: "FAIL",
+        interaction_filter_key: "button_click",
+        element_metadata: {
+          control_label: "Shop Women's",
+          section_heading: "WHAT'S NEW",
+        },
+        expected_contract: {
+          interaction_filter_key: "button_click",
+          datalayer_event_name: "web.webinteraction.linkClicks",
+        },
+      },
+      "https://example.com/about.html",
+      [],
+      "aep_websdk",
+      "Dark Data"
+    )
+    expect(enriched.metadata).toBe(`cta is Shop Women's section is WHAT'S NEW`)
+    expect(enriched.interaction).toBe("web.webinteraction.linkClicks")
+    expect(["Button click", "button_click"]).toContain(enriched.interactionType)
+  })
+
+  it("resolveExpectedEventNameForRow maps GTM form and AEP click rows", () => {
+    expect(
+      resolveExpectedEventNameForRow(
+        {
+          scenario_id: "gtm_form_start",
+          interaction_filter_key: "form",
+        },
+        "gtm"
+      )
+    ).toBe("form_start")
+
+    expect(
+      resolveExpectedEventNameForRow(
+        {
+          scenario_id: "aep_cta_1",
+          interaction_filter_key: "button_click",
+        },
+        "aep_websdk"
+      )
+    ).toBe("web.webinteraction.linkClicks")
+
+    expect(
+      resolveExpectedEventNameForRow(
+        {
+          scenario_id: "scroll_depth_tracking",
+          details:
+            "Expected GA4/data layer event 'scroll'; observed: Scroll Depth, internalcampaignClick",
+        },
+        "gtm"
+      )
+    ).toBe("scroll")
+  })
+
+  it("enrichAuditRow uses scoped metadata rules for GTM audits", () => {
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "gtm_cta_2",
+        category: "Interaction Tracking Audit",
+        status: "FAIL",
+        interaction_filter_key: "button_click",
+        element_metadata: {
+          control_label: "Apply Now",
+          section_heading: "Personal Loans",
+        },
+      },
+      "https://example.com/loans.html",
+      [],
+      "gtm",
+      "Dark Data"
+    )
+    expect(enriched.metadata).toBe('cta is Apply Now section is Personal Loans')
+    expect(enriched.interaction).toBe("cta_click")
+  })
+
+  it("enrichAuditRow shows not applicable for non-scoped GTM interactions", () => {
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "scroll_depth_tracking",
+        category: "Scroll Depth Audit",
+        status: "FAIL",
+        interaction_filter_key: "scroll",
+        element_metadata: { control_label: "Scroll depth" },
+      },
+      "https://example.com/",
+      [],
+      "gtm",
+      "Dark Data"
+    )
+    expect(enriched.metadata).toBe("Not Applicable")
+  })
+
+  it("enrichAuditRow shows not applicable for non-button/form AEP interactions", () => {
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "scroll_depth_tracking",
+        category: "Scroll Depth Audit",
+        status: "FAIL",
+        interaction_filter_key: "scroll",
+        element_metadata: { control_label: "Scroll depth" },
+      },
+      "https://example.com/",
+      [],
+      "aep_websdk",
+      "Dark Data"
+    )
+    expect(enriched.metadata).toBe("Not Applicable")
   })
 
   it("builds aggregate button_click_tracking metadata from per-CTA evidence", () => {
@@ -564,10 +831,9 @@ describe("audit-interaction-utils", () => {
       "Dark Data"
     )
     expect(enriched.interactionType).toBe("CTA Click")
-    expect(enriched.interaction).toBe("Get Started")
+    expect(enriched.interaction).toBe("cta_click")
     expect(enriched.issueType).toBe("Dark Data")
-    expect(enriched.metadata).toContain("Get Started")
-    expect(enriched.metadata).toContain('Section: "Grow with Confidence"')
+    expect(enriched.metadata).toBe('cta is Get Started section is Grow with Confidence')
     expect(enriched.technicalFixAvailable).toBe(true)
     expect(enriched.technicalFix).toContain("Step 1:")
     expect(enriched.technicalFix).toContain("dataLayer.push")

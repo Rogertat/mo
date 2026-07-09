@@ -9,6 +9,7 @@ import httpx
 
 from services.adobe_launch_copublish_session import gather_with_concurrency_limit
 from services.launch_auto_heal.deploy.manifest import (
+    ensure_launch_resource_enabled_for_heal,
     launch_data_element_config_matches,
     launch_working_copy_is_dirty,
 )
@@ -43,6 +44,13 @@ async def process_single_data_element(
             client, headers, property_id, "data_elements", element_name
         )
         if existing:
+            existing, enabled_changed = await ensure_launch_resource_enabled_for_heal(
+                service,
+                client,
+                headers,
+                "data_elements",
+                existing,
+            )
             element_id = str(existing.get("id") or "").strip()
             existing_attrs = existing.get("attributes") or {}
             config_matches = launch_data_element_config_matches(
@@ -51,13 +59,21 @@ async def process_single_data_element(
                 delegate_descriptor_id=DATA_ELEMENT_DELEGATE,
             )
             if config_matches:
-                if launch_working_copy_is_dirty(existing):
-                    logger.info(
-                        "Data element '%s' (%s) matches heal config but has unpublished "
-                        "changes; scheduling publish without PATCH.",
-                        element_name,
-                        element_id,
-                    )
+                if launch_working_copy_is_dirty(existing) or enabled_changed:
+                    if enabled_changed and not launch_working_copy_is_dirty(existing):
+                        logger.info(
+                            "Data element '%s' (%s) matches heal config; enabled for reuse "
+                            "and scheduling publish.",
+                            element_name,
+                            element_id,
+                        )
+                    else:
+                        logger.info(
+                            "Data element '%s' (%s) matches heal config but has unpublished "
+                            "changes; scheduling publish without PATCH.",
+                            element_name,
+                            element_id,
+                        )
                     if record_adobe_updated is not None:
                         record_adobe_updated(
                             deploy_manifest,

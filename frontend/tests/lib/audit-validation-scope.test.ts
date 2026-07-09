@@ -2,6 +2,8 @@ import {
   INFRASTRUCTURE_ENGINE_GATE,
   resolveShowInfrastructureIssues,
   buildAuditValidationSummary,
+  scopeIncludesInfrastructureInteraction,
+  scopeIsExclusivelyInfrastructure,
 } from "@/lib/audit-validation-scope"
 
 const filterOptions = [
@@ -22,6 +24,21 @@ describe("audit-validation-scope", () => {
   })
 
   it("shows infrastructure only when an infrastructure interaction is scoped and toggle is on", () => {
+    expect(resolveShowInfrastructureIssues(["page_load", "cta"], true, [...filterOptions])).toBe(
+      true
+    )
+    expect(resolveShowInfrastructureIssues(["page_load", "cta"], false, [...filterOptions])).toBe(
+      false
+    )
+  })
+
+  it("always shows infrastructure when scope is exclusively page load", () => {
+    expect(scopeIsExclusivelyInfrastructure(["page_load"], [])).toBe(true)
+    expect(resolveShowInfrastructureIssues(["page_load"], false, [])).toBe(true)
+    expect(resolveShowInfrastructureIssues(["page_load"], false, [...filterOptions])).toBe(true)
+  })
+
+  it("shows infrastructure in mixed-scope audits only when user opts in", () => {
     expect(resolveShowInfrastructureIssues(["page_load", "cta"], true, [...filterOptions])).toBe(
       true
     )
