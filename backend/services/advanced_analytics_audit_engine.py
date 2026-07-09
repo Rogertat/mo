@@ -58,15 +58,14 @@ GA4_HOST_SUFFIXES = ("google-analytics.com", "g.doubleclick.net", "google.com")
 GA4_PATHS = {"/collect", "/g/collect", "/mp/collect"}
 BUSINESS_EVENTS = {"purchase", "add_to_cart", "form_submit"}
 
-# GA4 event names used for link/button CTA tracking on some GTM sites (e.g. UOB uses custom_link).
-GA4_CTA_LINK_PROOF_EVENT_NAMES = frozenset({
-    "custom_link",
-    "internal_link",
-    "internal_campaign_click",
-    "outbound_link",
-    "nav_click",
-    "navigation_click",
-})
+from services.ga4_collect_utils import (
+    GA4_CTA_LINK_PROOF_EVENT_NAMES as _GA4_CTA_LINK_PROOF_IMPORTED,
+    is_ga4_baseline_event_name as _is_non_cta_baseline_ga4_event_name,
+    is_ga4_click_proof_event_name as is_ga4_cta_click_proof_event_name,
+    normalize_ga4_event_name as _normalize_ga4_cta_event_name,
+)
+
+GA4_CTA_LINK_PROOF_EVENT_NAMES = _GA4_CTA_LINK_PROOF_IMPORTED
 
 GA4_CTA_BASELINE_EVENT_NAMES = frozenset({
     "scroll",
@@ -99,47 +98,6 @@ def _extract_pagenames_from_ss_beacon_url(url: str) -> List[str]:
             if value:
                 names.append(value)
     return names
-
-
-def _normalize_ga4_cta_event_name(raw: str) -> str:
-    try:
-        return re.sub(r"[\s\-_]+", "_", (raw or "").strip().lower())
-    except Exception:
-        return (raw or "").strip().lower()
-
-
-def _is_non_cta_baseline_ga4_event_name(norm_name: str) -> bool:
-    """True if this normalized GA4 event is ambient page noise, not a CTA click."""
-    if not norm_name:
-        return False
-    baseline = {_normalize_ga4_cta_event_name(n) for n in GA4_CTA_BASELINE_EVENT_NAMES}
-    if norm_name in baseline:
-        return True
-    if norm_name.startswith("page_view") or norm_name.startswith("page_scroll"):
-        return True
-    if "scroll" in norm_name:
-        return True
-    if norm_name.startswith("user_engagement"):
-        return True
-    return False
-
-
-def is_ga4_cta_click_proof_event_name(norm_name: str) -> bool:
-    """
-    True when a normalized GA4 event name counts as button/link click proof.
-    Accepts click-style names (cta_click) and link-style aliases (custom_link).
-    """
-    if not norm_name or _is_non_cta_baseline_ga4_event_name(norm_name):
-        return False
-    if norm_name in ("file_download", "form_submit", "generate_lead"):
-        return True
-    if norm_name in GA4_CTA_LINK_PROOF_EVENT_NAMES:
-        return True
-    if norm_name.endswith("_link"):
-        return True
-    if "click" in norm_name or norm_name.endswith("_click"):
-        return True
-    return False
 
 
 def is_ga4_cta_preferred_click_style_event_name(norm_name: str) -> bool:
