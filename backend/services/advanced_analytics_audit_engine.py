@@ -5437,6 +5437,11 @@ class AdvancedAnalyticsAuditEngine:
             "status": "PASS" if has_page_view else "FAIL",
             "evidence": [] if has_page_view else [f"Missing GA4 page_view on {current_url}"],
             "details": "GA4 page_view detected on this page" if has_page_view else "GA4 page_view event is not detected on this page",
+            "ui_details": (
+                "The page_view call fired when this page loaded."
+                if has_page_view
+                else "While loading this page, the page_view call did not occur."
+            ),
             "element_metadata": dict(page_meta),
             "recommendation": (
                 "Ensure GA4 page_view fires for this template via GTM triggers."
@@ -5466,7 +5471,7 @@ class AdvancedAnalyticsAuditEngine:
                 "evidence": dup_evidence,
                 "gap_details": dup_gap_details,
                 "details": "Some GA4 events are firing more than once per page load.",
-                "ui_details": "On this page load, more than one call is occurring for the same event.",
+                "ui_details": "A duplicate page_view call occurred while loading this page.",
                 "element_metadata": dict(page_meta),
                 "recommendation": "Review GTM triggers for the reported events and ensure each event fires only once per page load unless intentional.",
             })
@@ -5999,6 +6004,16 @@ class AdvancedAnalyticsAuditEngine:
                     f" GA4 scroll calls={ga4_scroll}."
                 )
 
+        if status == "PASS":
+            ui_details = "Scroll depth milestones were captured while scrolling this page."
+        elif status == "WARN":
+            ui_details = (
+                "Scroll calls were observed, but scroll depth milestones (25%, 50%, 75%, and 100%) "
+                "were not all captured."
+            )
+        else:
+            ui_details = "No scroll tracking call occurred while scrolling this page."
+
         evidence = [
             f"Scroll events: {scroll_events}",
             f"Adobe Analytics: {aa_scroll}",
@@ -6043,6 +6058,7 @@ class AdvancedAnalyticsAuditEngine:
             "status": status,
             "evidence": evidence,
             "details": details,
+            "ui_details": ui_details,
             "recommendation": recommendation,
         }
 

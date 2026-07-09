@@ -232,7 +232,7 @@ describe("audit-interaction-utils", () => {
         "Some GA4 events are firing more than once per page load.",
         [{ event_name: "page_view", count: 2 }]
       )
-    ).toBe("Duplicate GA4 events detected: page_view (×2)")
+    ).toBe("A duplicate page_view call occurred while loading this page.")
     expect(getAuditDetailDisplay("ga4_duplicate_events", "Custom UI copy", "legacy")).toBe(
       "Custom UI copy"
     )
@@ -246,7 +246,67 @@ describe("audit-interaction-utils", () => {
         "Some GA4 events fire without custom event parameters (ep.*)"
       )
     ).toBe(
-      "On this page load, the GA4 collect call does not include the required custom event parameters (ep.*)."
+      "While loading this page, the GA4 call is missing required custom parameters."
+    )
+  })
+
+  it("shows plain-language GTM click detail with button name", () => {
+    expect(
+      getAuditDetailDisplay(
+        "gtm_cta_tracking_missing",
+        undefined,
+        "Expected GA4/data layer event 'cta_click'; observed: internalcampaignClick",
+        {
+          control_label: "VIEW PROFILE",
+          section_heading: "Arun Mehta",
+        },
+        "GTM Button Click - VIEW PROFILE",
+        undefined,
+        "FAIL"
+      )
+    ).toBe(
+      'While clicking "VIEW PROFILE", no matching GA4 call was observed for this interaction.'
+    )
+  })
+
+  it("prefers ui_details over technical gap_details for prescriptive CTA rows", () => {
+    expect(
+      getAuditDetailDisplay(
+        "gtm_cta_tracking",
+        'While clicking "Talk to Us", no GA4 calls were observed.',
+        "Expected GA4/data layer event 'cta_click'; observed: formLoad",
+        ["Expected GA4/data layer event 'cta_click'; observed: formLoad"]
+      )
+    ).toBe('While clicking "Talk to Us", no GA4 calls were observed.')
+  })
+
+  it("shows simple page_view failure detail", () => {
+    expect(
+      getAuditDetailDisplay(
+        "ga4_page_view_coverage",
+        undefined,
+        "GA4 page_view event is not detected on this page",
+        undefined,
+        undefined,
+        undefined,
+        "FAIL"
+      )
+    ).toBe("While loading this page, the page_view call did not occur.")
+  })
+
+  it("shows simple scroll mistracked detail", () => {
+    expect(
+      getAuditDetailDisplay(
+        "scroll_depth_tracking",
+        undefined,
+        "Scroll depth analysis completed; not all 25/50/75/100% milestones were observed in GA4 payloads.",
+        undefined,
+        undefined,
+        undefined,
+        "WARN"
+      )
+    ).toBe(
+      "Scroll calls were observed, but scroll depth milestones (25%, 50%, 75%, and 100%) were not all captured."
     )
   })
 
@@ -408,7 +468,7 @@ describe("audit-interaction-utils", () => {
       { control_label: "Sign In", section_heading: "Header" },
       "AEP Button Click - Sign In"
     )
-    expect(out).toBe('No tracking fired when "Sign In" in "Header" was clicked.')
+    expect(out).toBe('While clicking "Sign In" in "Header", no GA4 calls were observed.')
   })
 
   it("builds AEP CTA metadata from element_metadata and scenario title", () => {

@@ -81,23 +81,23 @@ def build_cta_prescriptive_ui_details(
     if st == "PASS":
         return f"{target.capitalize()} click is tracked."
     if gap == GAP_MISSING_TRACKING:
-        return f"No tracking fired when {target} was clicked."
+        return f"While clicking {target}, no GA4 calls were observed."
     if gap == GAP_MISSING_DATALAYER:
-        return f"No data layer event fired when {target} was clicked."
+        return f"While clicking {target}, no data layer event was observed."
     if gap == GAP_WRONG_EVENT:
-        return f"Wrong tracking event fired when {target} was clicked."
+        return f"While clicking {target}, the wrong GA4 event fired."
     if gap == GAP_WRONG_BEACON_TYPE:
-        return f"Wrong beacon type fired when {target} was clicked."
+        return f"While clicking {target}, the wrong beacon type fired."
     if gap == GAP_MISSING_FIELD:
-        return f"Tracking for {target} is missing required fields."
+        return f"While clicking {target}, the GA4 call is missing required fields."
     if gap == GAP_DUPLICATE_TRACKING:
-        return f"More than one tracking call fired when {target} was clicked."
+        return f"While clicking {target}, more than one GA4 call was observed."
     if gap == GAP_NO_BLUEPRINT:
         return f"No tracking blueprint is configured for {target}."
     if st == "FAIL":
-        return f"Tracking failed when {target} was clicked."
+        return f"While clicking {target}, no GA4 calls were observed."
     if st == "WARN":
-        return f"Tracking for {target} needs a fix."
+        return f"While clicking {target}, tracking needs a fix."
     return f"Tracking check for {target}."
 
 
@@ -731,10 +731,10 @@ def apply_comparison_to_scenario(
     )
     prior_details = str(scenario.get("details") or "").strip()
     generic_prescriptive = prior_details.startswith("Prescriptive audit:")
+    joined = "\n".join(result.gap_details) if result.gap_details else ""
     if result.gap_details:
-        joined = "\n".join(result.gap_details)
-        scenario["ui_details"] = joined
-        scenario["details"] = prior_details if prior_details and not generic_prescriptive else joined
+        if not prior_details or generic_prescriptive:
+            scenario["details"] = joined
     elif not prior_details or generic_prescriptive:
         scenario["details"] = (
             f"Prescriptive audit: {result.status}"
@@ -748,4 +748,6 @@ def apply_comparison_to_scenario(
             label=ctx.get("control_label", ""),
             section=ctx.get("section_heading", ""),
         )
+    elif joined:
+        scenario["ui_details"] = joined
     return scenario
