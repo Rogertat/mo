@@ -64,14 +64,20 @@ def test_on_step_reports_every_step():
         )
     )
     sequence = [(s, st) for s, st, _ in calls]
+    # The publish row is split into sub-steps (prepare -> revisions -> attach -> build);
+    # MockTagsClient emits the same phase sequence the live publish reports.
     assert sequence == [
         ("property", "running"), ("property", "completed"),
         ("websdk_extension", "running"), ("websdk_extension", "completed"),
         ("xdm_data_elements", "running"), ("xdm_data_elements", "completed"),
         ("websdk_rules", "running"), ("websdk_rules", "completed"),
+        ("library_prepare", "running"), ("library_prepare", "completed"),
+        ("library_revisions", "running"), ("library_revisions", "completed"),
+        ("library_attach", "running"), ("library_attach", "completed"),
         ("library_build", "running"), ("library_build", "completed"),
     ]
-    assert all(r.get("mock") is True for _, status, r in calls if status == "completed")
+    # Sub-step transitions carry no payload; every step result that exists is mock-tagged.
+    assert all(r.get("mock") is True for _, status, r in calls if status == "completed" and r)
 
 
 def test_reuses_existing_property_without_creating():

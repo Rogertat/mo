@@ -24,7 +24,7 @@ transport. ``RealTagsClient.build_and_publish`` delegates to it.
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 # Resource types a Web SDK library can carry, in dependency-safe attach order.
 LIBRARY_RESOURCE_TYPES = ("extensions", "data_elements", "rules")
@@ -207,3 +207,58 @@ def build_status_from_response(body: Any) -> str:
             if status:
                 return status
     return "pending"
+
+
+# --------------------------------------------------------------------------- #
+# Library publish progress sub-steps
+# --------------------------------------------------------------------------- #
+# ``build_and_publish`` spends ~3 minutes on many sequential Reactor calls; these
+# sub-steps let the deploy/heal progress dialogs show which part is running instead
+# of one long silent row. The LAST id stays ``library_build`` — rollback, history,
+# and completion-details consumers look the publish result up under that id.
+LIBRARY_PUBLISH_SUBSTEPS = (
+    "library_prepare",
+    "library_revisions",
+    "library_attach",
+    "library_build",
+)
+LIBRARY_PUBLISH_PHASE_SUBSTEP = {
+    "prepare_library": "library_prepare",
+    "revisions": "library_revisions",
+    "attach": "library_attach",
+    "build": "library_build",
+}
+
+OnStepReport = Callable[..., Awaitable[None]]
+
+
+def make_library_publish_progress(
+    report: OnStepReport,
+) -> Tuple[Callable[[str], Awaitable[None]], Callable[[str], Awaitable[None]]]:
+    """Ordered sub-step walker for a library publish: returns ``(advance_to, on_phase)``.
+
+    ``report`` is the flow's ``async report(step_id, status, result=None)``.
+    ``advance_to(substep)`` completes every earlier sub-step and marks ``substep``
+    running; it never moves backwards, so repeated or out-of-order phases are safe.
+    A tags client that never emits phases still ends consistent: calling
+    ``advance_to("library_build")`` after the publish walks any skipped sub-steps
+    through running -> completed (the deploy-complete check requires every step
+    to reach completed).
+    """
+    state = {"index": -1}
+
+    async def advance_to(substep: str) -> None:
+        try:
+            target = LIBRARY_PUBLISH_SUBSTEPS.index(str(substep or ""))
+        except ValueError:
+            return
+        while state["index"] < target:
+            if state["index"] >= 0:
+                await report(LIBRARY_PUBLISH_SUBSTEPS[state["index"]], "completed")
+            state["index"] += 1
+            await report(LIBRARY_PUBLISH_SUBSTEPS[state["index"]], "running")
+
+    async def on_phase(phase: str) -> None:
+        await advance_to(LIBRARY_PUBLISH_PHASE_SUBSTEP.get(str(phase or ""), ""))
+
+    return advance_to, on_phase

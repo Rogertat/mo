@@ -15,6 +15,7 @@ from fastapi import HTTPException
 
 from tests.reactor_mock_helpers import mock_reactor_library_get_response
 from services.websdk_publish import (
+    LIBRARY_PUBLISH_SUBSTEPS,
     build_library_environment_relationship_payload,
     build_library_payload,
     build_library_typed_resources_payload,
@@ -22,8 +23,76 @@ from services.websdk_publish import (
     extract_build_id,
     extract_library_id,
     is_build_terminal,
+    make_library_publish_progress,
     resolve_environment_id,
 )
+
+
+# --------------------------------------------------------------------------- #
+# Library publish progress sub-steps (walker)
+# --------------------------------------------------------------------------- #
+def _make_recording_walker():
+    events = []
+
+    async def report(step_id, status, result=None):
+        events.append((step_id, status))
+
+    advance_to, on_phase = make_library_publish_progress(report)
+    return events, advance_to, on_phase
+
+
+def test_publish_progress_walker_full_phase_sequence():
+    events, _advance, on_phase = _make_recording_walker()
+
+    async def run():
+        for phase in ("prepare_library", "revisions", "attach", "build"):
+            await on_phase(phase)
+
+    asyncio.run(run())
+    assert events == [
+        ("library_prepare", "running"),
+        ("library_prepare", "completed"),
+        ("library_revisions", "running"),
+        ("library_revisions", "completed"),
+        ("library_attach", "running"),
+        ("library_attach", "completed"),
+        ("library_build", "running"),
+    ]
+
+
+def test_publish_progress_walker_walks_skipped_substeps_to_the_end():
+    # A tags client that never emits phases: advance_to("library_build") after the
+    # publish must still take every sub-step through running -> completed (the UI's
+    # deploy-complete check requires no pending steps).
+    events, advance_to, _on_phase = _make_recording_walker()
+
+    async def run():
+        await advance_to("library_prepare")
+        await advance_to("library_build")
+
+    asyncio.run(run())
+    running = [sid for sid, status in events if status == "running"]
+    assert running == list(LIBRARY_PUBLISH_SUBSTEPS)
+    completed = [sid for sid, status in events if status == "completed"]
+    assert completed == list(LIBRARY_PUBLISH_SUBSTEPS[:-1])
+
+
+def test_publish_progress_walker_ignores_unknown_and_repeated_phases():
+    events, _advance, on_phase = _make_recording_walker()
+
+    async def run():
+        await on_phase("prepare_library")
+        await on_phase("prepare_library")  # repeat: no duplicate events
+        await on_phase("not-a-phase")      # unknown: ignored
+        await on_phase("revisions")
+        await on_phase("prepare_library")  # backwards: ignored
+
+    asyncio.run(run())
+    assert events == [
+        ("library_prepare", "running"),
+        ("library_prepare", "completed"),
+        ("library_revisions", "running"),
+    ]
 
 
 # --------------------------------------------------------------------------- #

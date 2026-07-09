@@ -7,7 +7,7 @@ Complete FastAPI service for automated Adobe Launch property setup
 from fastapi import FastAPI, HTTPException, BackgroundTasks, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, field_validator
-from typing import AbstractSet, Awaitable, Dict, List, Optional, Any, Set, Tuple
+from typing import AbstractSet, Awaitable, Callable, Dict, List, Optional, Any, Set, Tuple
 import asyncio
 import httpx
 import json
@@ -2374,6 +2374,7 @@ class AutotagService:
         remove_rows_by_origin: Optional[Dict[str, List[str]]] = None,
         poll_interval_s: float = 3.0,
         poll_timeout_s: float = 180.0,
+        on_phase: Optional[Callable[[str], Awaitable[None]]] = None,
     ) -> Dict[str, Any]:
         """Join/create a Web SDK library, attach env + resources, build, and WAIT (WBS 2.3).
 
@@ -2420,6 +2421,12 @@ class AutotagService:
         headers = self._reactor_request_headers(access_token, credentials, include_content_type=True)
         read_headers = self._reactor_request_headers(access_token, credentials)
         name = library_name or f"Web SDK Library ({environment})"
+
+        async def _phase(phase_name: str) -> None:
+            if on_phase is not None:
+                await on_phase(phase_name)
+
+        await _phase("prepare_library")
 
         # 1) Pin the target environment (explicit id wins; stage lookup refuses ambiguity).
         env_id = str(environment_id or "").strip()
@@ -2642,6 +2649,7 @@ class AutotagService:
         #    (the occupant's own alloy/core row must not be duplicated or claimed as ours).
         #    The rows each attach CREATES are recorded (pre/post diff) so the manifest can
         #    later strip exactly them — the per-bulb rollback contract.
+        await _phase("revisions")
         attach_ids: Dict[str, List[str]] = {k: list(v) for k, v in (resource_ids or {}).items() if v}
         attached_revision_rows: Dict[str, List[str]] = {}
         resource_attach_plans: Dict[str, List[Dict[str, Any]]] = {}
@@ -2807,6 +2815,7 @@ class AutotagService:
                 ))
                 attached_extension_head_ids = list(attach_ids.get("extensions") or [])
 
+        await _phase("attach")
         if attach_ids and library_ownership == LIBRARY_OWNERSHIP_EXISTING:
             for resource_type in ("rules", "data_elements", "extensions"):
                 revision_ids = attach_ids.get(resource_type) or []
@@ -2976,6 +2985,7 @@ class AutotagService:
         # 4b) Joined occupant libraries (e.g. the customer's dev library) are often
         #     submitted/approved; Reactor refuses to build until they are back in
         #     development — same unwind path as Adobe Launch heal publish.
+        await _phase("build")
         library_payload = await self.get_launch_library(access_token, credentials, library_id)
         lib_state = launch_library_publishing_state(library_payload)
         logger.info(
@@ -7755,7 +7765,14 @@ async def execute_implementation(
         ImplementationStep(id="extension", name="Find Web SDK Extension", description="Attach to the existing AEP Web SDK (alloy) extension on the connected property."),
         ImplementationStep(id="data_element", name="Create XDM Data Element", description="Create the XDM data element carrying the healed interaction (with the heal correlation id)."),
         ImplementationStep(id="rule", name="Create Send-Event Rule", description="Create the Web SDK send-event rule that fires the healed tracking."),
-        ImplementationStep(id="library_build", name="Build & Publish Library", description="Attach the new resources to a library, build, and publish so the heal goes live."),
+        # The old single "Build & Publish Library" row hid ~3 minutes of work behind one
+        # frozen spinner; it is split into visible sub-steps. The LAST id must stay
+        # "library_build" — rollback/history/completion consumers read the publish
+        # result under that step id.
+        ImplementationStep(id="library_prepare", name="Prepare Publish Library", description="Pick the target Launch environment and create or join the library that will carry the heal."),
+        ImplementationStep(id="library_revisions", name="Prepare Resource Revisions", description="Snapshot point-in-time revisions of the new rule, data element, and the Web SDK / Core extension dependencies."),
+        ImplementationStep(id="library_attach", name="Attach Resources to Library", description="Attach the revisions to the library and record exactly which rows are ours so Rollback removes only the heal."),
+        ImplementationStep(id="library_build", name="Build & Publish in Adobe", description="Ask Adobe to compile the library and wait until Adobe reports Succeeded."),
     ]
 
     implementation_steps = (
@@ -7774,7 +7791,10 @@ async def execute_implementation(
                 ImplementationStep(id="websdk_extension", name="Install Web SDK Extension", description="Install the Adobe Experience Platform Web SDK (alloy) extension and bind the datastream."),
                 ImplementationStep(id="xdm_data_elements", name="Create XDM Data Elements", description="Create XDM data elements for the Web SDK rules."),
                 ImplementationStep(id="websdk_rules", name="Create Web SDK Rules", description="Create Web SDK send-event rules from the saved goals."),
-                ImplementationStep(id="library_build", name="Build & Publish Library", description="Build and publish the Launch library so the Web SDK rules go live."),
+                ImplementationStep(id="library_prepare", name="Prepare Publish Library", description="Pick the target Launch environment and create or join the library that will carry the changes."),
+                ImplementationStep(id="library_revisions", name="Prepare Resource Revisions", description="Snapshot point-in-time revisions of the new rules, data elements, and the Web SDK / Core extension dependencies."),
+                ImplementationStep(id="library_attach", name="Attach Resources to Library", description="Attach the revisions to the library and record exactly which rows were added for precise rollback."),
+                ImplementationStep(id="library_build", name="Build & Publish in Adobe", description="Ask Adobe to compile the library and wait until Adobe reports Succeeded."),
             ]
         )
         if use_aep_websdk_flow
@@ -7938,7 +7958,10 @@ async def execute_implementation(
                     "extension": 2,
                     "data_element": 3,
                     "rule": 4,
-                    "library_build": 5,
+                    "library_prepare": 5,
+                    "library_revisions": 6,
+                    "library_attach": 7,
+                    "library_build": 8,
                 }
 
                 async def _report_aep_heal_step(step_id, status, result=None):
@@ -8222,7 +8245,10 @@ async def execute_implementation(
                 "websdk_extension": 8,
                 "xdm_data_elements": 9,
                 "websdk_rules": 10,
-                "library_build": 11,
+                "library_prepare": 11,
+                "library_revisions": 12,
+                "library_attach": 13,
+                "library_build": 14,
             }
 
             async def _report_tags_step(step_id, status, result=None):

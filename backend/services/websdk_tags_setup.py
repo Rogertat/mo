@@ -109,14 +109,22 @@ async def run_websdk_tags_setup(
     await report("websdk_rules", "completed", tagged({"rule_ids": rule_ids}))
 
     # Step: build + publish — attach the created resources so the build actually ships them.
-    await report("library_build", "running")
+    # The publish is minutes of sequential Reactor work; its internal phases surface as
+    # separate progress steps (prepare -> revisions -> attach -> build) instead of one row.
+    from services.websdk_publish import make_library_publish_progress
+
+    advance_publish_substep, on_publish_phase = make_library_publish_progress(report)
+    await advance_publish_substep("library_prepare")
     publish = await tags_client.build_and_publish(
         property_id, environment,
         resource_ids={
             "rules": [rid for rid in rule_ids.values() if rid],
             "data_elements": [did for did in data_element_ids.values() if did],
         },
+        on_phase=on_publish_phase,
     )
+    # A client that emitted no phases still ends with every sub-step completed.
+    await advance_publish_substep("library_build")
     await report(
         "library_build",
         "completed",

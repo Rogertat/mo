@@ -38,6 +38,8 @@ async def test_run_aep_heal_fix_reports_every_heal_step():
 
     events, _ = await _run_with_recorder(plan, manifest)
 
+    # The publish row is split into sub-steps; MockTagsClient emits the same phase
+    # sequence the live publish reports, so every sub-step advances running -> completed.
     assert [(sid, status) for sid, status, _ in events] == [
         ("extension", "running"),
         ("extension", "completed"),
@@ -45,6 +47,12 @@ async def test_run_aep_heal_fix_reports_every_heal_step():
         ("data_element", "completed"),
         ("rule", "running"),
         ("rule", "completed"),
+        ("library_prepare", "running"),
+        ("library_prepare", "completed"),
+        ("library_revisions", "running"),
+        ("library_revisions", "completed"),
+        ("library_attach", "running"),
+        ("library_attach", "completed"),
         ("library_build", "running"),
         ("library_build", "completed"),
     ]
@@ -171,19 +179,23 @@ async def test_execute_implementation_heal_branch_uses_short_steps_and_finalizes
     await autotag_main.execute_implementation("impl-test-1", request, config_id=7)
 
     # The heal shows its OWN short step list — not the 12-step from-scratch cloud list.
+    # The publish row is split into prepare/revisions/attach/build sub-steps.
     assert recorded["initial_steps"] == [
         "auth",
         "datastream_bind",
         "extension",
         "data_element",
         "rule",
+        "library_prepare",
+        "library_revisions",
+        "library_attach",
         "library_build",
     ]
 
     # Every heal step advanced through running → completed (auth first, then the engine's).
     assert recorded["updates"][:2] == [(0, "running"), (0, "completed")]
     completed_indices = [i for i, s in recorded["updates"] if s == "completed"]
-    assert set(completed_indices) == {0, 1, 2, 3, 4, 5}
+    assert set(completed_indices) == {0, 1, 2, 3, 4, 5, 6, 7, 8}
 
     # Success finalizes the poll payload: status completed + finalized (the stuck-at-8% bug
     # was exactly this never happening).
