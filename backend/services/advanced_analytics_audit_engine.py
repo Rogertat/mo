@@ -231,10 +231,15 @@ _CTA_CARD_CONTEXT_JS = """(el) => {
 
   const findCardTitle = (node) => {
     try {
+      // Prefer the heading inside the clicked card/button container (e.g. team-card h3).
+      if (node && node.querySelector) {
+        const innerH = node.querySelector('h1,h2,h3,h4,h5,h6');
+        const innerT = innerH ? clean(innerH.innerText || innerH.textContent) : '';
+        if (innerT && !isButtonLikeLabel(innerT)) return innerT.substring(0, 120);
+      }
       let cur = node;
       for (let depth = 0; depth < 10 && cur; depth++) {
         const selectors = [
-          'h1','h2','h3','h4','h5','h6',
           '[class*="doctor" i]','[class*="physician" i]',
           '[class*="name" i]:not([class*="button" i]):not([class*="btn" i])',
           '[class*="title" i]:not([class*="button" i])',
@@ -244,7 +249,9 @@ _CTA_CARD_CONTEXT_JS = """(el) => {
           try {
             const nodes = cur.querySelectorAll ? cur.querySelectorAll(sel) : [];
             for (const found of nodes) {
-              if (!found || found === el || el.contains(found)) continue;
+              if (!found || found === el) continue;
+              // Never pick headings from sibling cards in a shared grid.
+              if (!el.contains(found)) continue;
               const t = clean(found.innerText || found.textContent);
               if (!t || isButtonLikeLabel(t)) continue;
               if (looksLikeName(t) || (t.length >= 6 && t.length <= 80 && lower(t) !== buttonText)) {
@@ -281,6 +288,93 @@ _CTA_CARD_CONTEXT_JS = """(el) => {
     context: context.substring(0, 120),
   };
 }"""
+
+
+# Extract short CTA action text + in-card section heading (team cards, aria-label CTAs, etc.).
+_CTA_LABEL_FIELDS_JS = """(el) => {
+  const clean = (t) => String(t || '').replace(/\\s+/g, ' ').trim();
+  const lower = (t) => clean(t).toLowerCase();
+
+  const isButtonLikeLabel = (t) => {
+    const s = lower(t);
+    if (!s || s.length < 3) return true;
+    const ctaPhrases = [
+      'book appointment', 'book now', 'view profile', 'read more', 'learn more',
+      'contact us', 'get started', 'apply now', 'submit', 'ok', 'cancel'
+    ];
+    return ctaPhrases.some((p) => s === p || s.startsWith(p + ' '));
+  };
+
+  const headingInside = () => {
+    if (!el || !el.querySelector) return '';
+    const h = el.querySelector('h1,h2,h3,h4,h5,h6');
+    return h ? clean(h.innerText || h.textContent).substring(0, 120) : '';
+  };
+
+  const actionFromDom = () => {
+    const selectors = [
+      '.team-view-profile',
+      '.team-view-profile span',
+      '[class*="view-profile" i]',
+      '[class*="view_profile" i]',
+      '[class*="cta" i] span',
+      '[class*="btn" i] span',
+    ];
+    for (const sel of selectors) {
+      try {
+        const n = el.querySelector(sel);
+        const t = n ? clean(n.innerText || n.textContent) : '';
+        if (t.length >= 2 && t.length <= 80 && !/^\\d+$/.test(t)) return t.substring(0, 120);
+      } catch (e) {}
+    }
+    return '';
+  };
+
+  const parseAria = () => {
+    const aria = clean(el.getAttribute && el.getAttribute('aria-label') || '');
+    if (!aria) return { action: '', section: '' };
+    const m = aria.match(/^(.+?)\\s+(?:of|for)\\s+([^,]+)/i);
+    if (m) return { action: clean(m[1]), section: clean(m[2]) };
+    return { action: '', section: '' };
+  };
+
+  const ariaParts = parseAria();
+  const inside = headingInside();
+  let action_label = actionFromDom() || ariaParts.action || '';
+  let section_heading = inside || ariaParts.section || '';
+
+  const fullText = clean(el.innerText || el.textContent || '');
+  if (!action_label) {
+    if (fullText.length > 0 && fullText.length <= 40 && !section_heading) {
+      action_label = fullText;
+    } else if (fullText.length > 0 && fullText.length <= 40) {
+      action_label = fullText;
+    }
+  }
+
+  if (section_heading && action_label && lower(section_heading) === lower(action_label)) {
+    section_heading = inside || ariaParts.section || '';
+  }
+
+  return {
+    action_label: action_label.substring(0, 120),
+    section_heading: section_heading.substring(0, 120),
+  };
+}"""
+
+
+async def read_cta_label_fields(element) -> Dict[str, str]:
+    """Short CTA action label and in-card section heading for audit metadata."""
+    try:
+        data = await element.evaluate(_CTA_LABEL_FIELDS_JS)
+        if isinstance(data, dict):
+            return {
+                "action_label": str(data.get("action_label") or "").strip()[:120],
+                "section_heading": str(data.get("section_heading") or "").strip()[:120],
+            }
+    except Exception:
+        pass
+    return {"action_label": "", "section_heading": ""}
 
 
 def cta_display_label(button_text: str, card_context: str) -> str:
@@ -2358,6 +2452,7 @@ class AdvancedAnalyticsAuditEngine:
                 scenario = enrich_gtm_cta_scenario_prescriptive(
                     scenario,
                     label=str(cta_prescriptive_ctx.get("label") or ""),
+                    section_heading=str(cta_prescriptive_ctx.get("section_heading") or ""),
                     ga4_events=list(cta_prescriptive_ctx.get("ga4_events") or []),
                     datalayer_pushes=list(cta_prescriptive_ctx.get("datalayer_pushes") or []),
                     href=str(cta_prescriptive_ctx.get("href") or ""),
@@ -2941,6 +3036,20 @@ class AdvancedAnalyticsAuditEngine:
 
             # Dedupe by label + href + card context (doctor name, section, etc.).
             card_context = await read_cta_card_context(button)
+            try:
+                from services.advanced_analytics_audit_engine import read_cta_label_fields
+
+                label_fields = await read_cta_label_fields(button)
+                action_label = str(label_fields.get("action_label") or "").strip()
+                section_heading = str(label_fields.get("section_heading") or "").strip()
+                if section_heading:
+                    card_context = section_heading
+                elif not card_context and action_label:
+                    card_context = ""
+            except Exception:
+                action_label = ""
+            if not action_label:
+                action_label = button_text
             placement = await read_cta_placement(button)
             resolved_href = ""
             if href:
@@ -2977,9 +3086,11 @@ class AdvancedAnalyticsAuditEngine:
             inv_selector = discovery_selector(inv_item) if inv_item else ""
             candidates.append({
                 "text": button_text,
+                "raw_text": button_text,
+                "action_label": action_label,
                 "card_context": card_context,
                 "placement": placement,
-                "display_label": cta_display_label(button_text, card_context),
+                "display_label": action_label,
                 "href": href,
                 "resolved_href": resolved_href,
                 "class": facts.get("cls") or "",
@@ -3048,11 +3159,13 @@ class AdvancedAnalyticsAuditEngine:
         original_url = page.url
         cta_timing = get_cta_audit_timing()
         for cta in candidates:
-            text = (cta.get("text") or "").strip() or "<no text>"
+            text = (cta.get("raw_text") or cta.get("text") or "").strip() or "<no text>"
             card_context = (cta.get("card_context") or "").strip()
-            label = (cta.get("display_label") or cta_display_label(text, card_context)).strip() or "<no text>"
+            action_label = (cta.get("action_label") or "").strip() or text
+            label = action_label
             cta_prescriptive_ctx = {
                 "label": label,
+                "section_heading": card_context,
                 "href": (cta.get("resolved_href") or cta.get("href") or "").strip(),
                 "ga4_events": [],
                 "datalayer_pushes": [],
@@ -4208,6 +4321,18 @@ class AdvancedAnalyticsAuditEngine:
                 from services.interaction_probes.prescriptive_probe import enrich_form_scenario_prescriptive
 
                 form_ga4_hits = list(self.ga4_hits[ga4_hits_before_forms:])
+                first_form_label = "Form 1"
+                first_form_heading = ""
+                if forms_identity:
+                    first = forms_identity[0] or {}
+                    first_form_heading = str(first.get("form_heading") or "").strip()
+                    ga4_label = str(first.get("ga4_label") or "").strip()
+                    form_id = str(first.get("form_id") or first.get("form_name") or "").strip()
+                    form_aria = str(first.get("form_aria") or "").strip()
+                    display_index = int(first.get("display_index") or 1)
+                    first_form_label = (
+                        ga4_label or form_id or form_aria or f"Form {display_index}"
+                    )
                 scenarios[-1] = enrich_form_scenario_prescriptive(
                     scenarios[-1],
                     form_index=1,
@@ -4215,6 +4340,8 @@ class AdvancedAnalyticsAuditEngine:
                     hits=[],
                     ga4_events=form_ga4_hits,
                     platform=platform,
+                    form_label=first_form_label,
+                    section_heading=first_form_heading,
                 )
 
         return scenarios

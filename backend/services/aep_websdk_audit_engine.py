@@ -2003,17 +2003,44 @@ class AepWebSdkAuditEngine:
             index += 1
             info = await build_element_selector(handle)
             try:
-                label = await handle.evaluate(
-                    "el => el.getAttribute('aria-label') || el.id || el.getAttribute('name') || ''"
+                form_meta = await handle.evaluate(
+                    """(el) => {
+                      const s = (x) => (typeof x === 'string' ? x : '');
+                      const aria = s(el.getAttribute && el.getAttribute('aria-label'));
+                      const id = s(el.getAttribute && el.getAttribute('id'));
+                      const name = s(el.getAttribute && el.getAttribute('name'));
+                      const findHeading = () => {
+                        let cur = el;
+                        for (let i = 0; i < 6 && cur; i++) {
+                          const prev = cur.previousElementSibling;
+                          if (prev) {
+                            const h = prev.querySelector && prev.querySelector('h1,h2,h3,h4,h5,h6');
+                            const txt = (h && (h.innerText || h.textContent)) || '';
+                            if (txt && String(txt).trim().length >= 3) {
+                              return String(txt).trim().slice(0, 120);
+                            }
+                          }
+                          cur = cur.parentElement;
+                        }
+                        return '';
+                      };
+                      return {
+                        label: aria || id || name || '',
+                        section_heading: findHeading(),
+                      };
+                    }"""
                 )
             except Exception:
-                label = ""
+                form_meta = {"label": "", "section_heading": ""}
+            label = str((form_meta or {}).get("label") or "").strip() or f"Form {index}"
+            section_heading = str((form_meta or {}).get("section_heading") or "").strip()
             addresses.append({
                 "form_index": index,
                 "selector": str(info.get("selector") or ""),
                 "selector_source": str(info.get("source") or ""),
                 "selector_unique": bool(info.get("unique")),
-                "label": str(label or "").strip() or f"Form {index}",
+                "label": label,
+                "section_heading": section_heading,
             })
         return addresses
 
@@ -2879,6 +2906,7 @@ class AepWebSdkAuditEngine:
                 idx = int(address.get("form_index", 0) or 0)
                 form_label = str(address.get("label") or "").strip() or f"Form {idx}"
                 form_selector = str(address.get("selector") or "")
+                form_section = str(address.get("section_heading") or "").strip()
                 form_metadata = {
                     "selector": form_selector,
                     "selector_source": str(address.get("selector_source") or ""),
@@ -2886,6 +2914,9 @@ class AepWebSdkAuditEngine:
                     "control_label": form_label,
                     "interaction_kind": "form",
                 }
+                if form_section:
+                    form_metadata["section_heading"] = form_section
+                    form_metadata["nearest_heading"] = form_section
 
                 # Per-form START row — unlike submit, the evidence here IS per-form: the form
                 # engine simulated a formStart on each form and recorded which produced AEP hits.
