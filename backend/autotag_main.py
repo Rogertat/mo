@@ -8915,7 +8915,7 @@ async def startup_event():
 # EXCEPTION HANDLERS
 # ===========================
 
-from core.exception_handlers import register_exception_handlers
+from monitoring.exception_handlers import register_exception_handlers
 
 register_exception_handlers(app)
 
@@ -8927,7 +8927,7 @@ if __name__ == "__main__":
     import uvicorn
     import os
 
-    from logging_config import setup_application_logging
+    from monitoring.logging_config import setup_application_logging
 
     setup_application_logging()
 
