@@ -13,7 +13,8 @@ MAX_DROPDOWN_PROBES = 4
 
 DROPDOWN_SELECTOR = (
     "[aria-expanded], [aria-haspopup='true'], [aria-haspopup='menu'], "
-    "select, [role='combobox'], [role='menu'], [role='listbox']"
+    "select, [role='combobox'], [role='menu'], [role='listbox'], "
+    ".nav-dropdown-toggle, [class*='nav-dropdown'], [class*='dropdown-toggle']"
 )
 
 

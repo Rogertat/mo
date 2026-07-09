@@ -42,6 +42,18 @@ def test_cta_scenario_identity_key_distinguishes_doctors():
     assert cta_scenario_identity_key(ev1) != cta_scenario_identity_key(ev2)
 
 
+def test_cta_scenario_identity_key_distinguishes_repeated_action_labels():
+    ev1 = 'CTA "View Profile" click produced no GA4 event\nSection: "Arun Mehta"'
+    ev2 = 'CTA "View Profile" click produced no GA4 event\nSection: "Priya Nair"'
+    assert cta_scenario_identity_key(ev1) != cta_scenario_identity_key(ev2)
+    assert cta_scenario_identity_key(ev1) == "view profile::arun mehta"
+
+
+def test_cta_scenario_identity_key_display_label_includes_context():
+    ev = 'CTA "View Profile | Arun Mehta" click produced no GA4 event'
+    assert cta_scenario_identity_key(ev) == "view profile | arun mehta"
+
+
 def test_normalize_book_appointment_label():
     assert normalize_book_appointment_label("Book Appointment") == "book appointment"
     assert normalize_book_appointment_label("Contact Us") is None

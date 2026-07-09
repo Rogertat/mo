@@ -49,13 +49,19 @@ async def _element_snapshot(button) -> dict:
                 const headingSelector = 'h1,h2,h3,h4,h5,h6';
                 let nearestHeading = '';
                 try {
-                    let cur = el.parentElement;
-                    let depth = 0;
-                    while (cur && depth < 8 && !nearestHeading) {
-                        const h = cur.querySelector && cur.querySelector(headingSelector);
-                        if (h) nearestHeading = clean(h.innerText || h.textContent).slice(0, 120);
-                        cur = cur.parentElement;
-                        depth++;
+                    const innerH = el.querySelector && el.querySelector(headingSelector);
+                    if (innerH) {
+                        nearestHeading = clean(innerH.innerText || innerH.textContent).slice(0, 120);
+                    }
+                    if (!nearestHeading) {
+                        let cur = el.parentElement;
+                        let depth = 0;
+                        while (cur && depth < 8 && !nearestHeading) {
+                            const h = cur.querySelector && cur.querySelector(headingSelector);
+                            if (h) nearestHeading = clean(h.innerText || h.textContent).slice(0, 120);
+                            cur = cur.parentElement;
+                            depth++;
+                        }
                     }
                 } catch (e) {}
                 const className = typeof el.className === 'string' ? el.className.trim() : '';
@@ -91,6 +97,7 @@ async def collect_button_candidates(page, *, page_url: str) -> List[RawInteracti
             metadata = {
                 "control_label": element.get("text") or "",
                 "placement_id": placement_id,
+                "section_heading": element.get("nearest_heading") or "",
             }
             selector = str(element.get("selector") or "").lower()
             class_name = str(element.get("class") or "").lower()

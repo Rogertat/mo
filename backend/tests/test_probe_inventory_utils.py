@@ -1,6 +1,7 @@
 """Tests for probe interaction inventory helpers."""
 
 from services.interaction_probes.inventory_utils import (
+    cta_inventory_dedupe_key,
     discovery_href,
     discovery_label,
     filter_inventory_for_cta,
@@ -80,3 +81,43 @@ def test_filter_inventory_for_search():
 def test_discovery_label_prefers_element_text():
     item = _item(text="  Call us  ", href="tel:1")
     assert discovery_label(item, fallback="x") == "Call us"
+
+
+def test_filter_inventory_for_cta_keeps_sibling_team_cards():
+    inventory = [
+        {
+            "discovery_id": "card-arun",
+            "interaction_filter_key": "button_click",
+            "element": {
+                "tag": "div",
+                "selector": "div.team-card",
+                "text": "Arun Mehta Managing Director View Profile",
+                "nearest_heading": "Arun Mehta",
+            },
+            "element_metadata": {"section_heading": "Arun Mehta"},
+        },
+        {
+            "discovery_id": "card-priya",
+            "interaction_filter_key": "button_click",
+            "element": {
+                "tag": "div",
+                "selector": "div.team-card",
+                "text": "Priya Nair Chief Financial Officer View Profile",
+                "nearest_heading": "Priya Nair",
+            },
+            "element_metadata": {"section_heading": "Priya Nair"},
+        },
+    ]
+    matched = filter_inventory_for_cta(inventory)
+    assert len(matched) == 2
+    headings = {
+        item["element_metadata"]["section_heading"]
+        for item in matched
+    }
+    assert headings == {"Arun Mehta", "Priya Nair"}
+
+
+def test_cta_inventory_dedupe_key_prefers_discovery_id():
+    item = _item(selector="div.team-card", text="View Profile")
+    item["discovery_id"] = "abc123"
+    assert cta_inventory_dedupe_key(item) == "abc123"

@@ -186,6 +186,12 @@ def build_gtm_interaction_specs(engine) -> List[AuditStageSpec]:
             after_run=_merge_data_layer,
         ),
         AuditStageSpec(
+            name="interaction_probes",
+            enabled=lambda _ctx: interaction_probes_enabled(scope, audit_logger),
+            run=lambda ctx: engine._run_interaction_probes(ctx.url),
+            interaction_count_fn=_scenario_count,
+        ),
+        AuditStageSpec(
             name="cta_tracking",
             enabled=lambda _ctx: full_cta_tracking_enabled(scope, audit_logger),
             run=lambda ctx: engine._run_gtm_cta_checks(ctx.url),
@@ -197,12 +203,6 @@ def build_gtm_interaction_specs(engine) -> List[AuditStageSpec]:
             enabled=lambda _ctx: scroll_depth_enabled(scope, audit_logger),
             run=lambda ctx: engine._run_scroll_depth_analysis(ctx.url),
             after_run=_merge_data_layer,
-        ),
-        AuditStageSpec(
-            name="interaction_probes",
-            enabled=lambda _ctx: interaction_probes_enabled(scope, audit_logger),
-            run=lambda ctx: engine._run_interaction_probes(ctx.url),
-            interaction_count_fn=_scenario_count,
         ),
         AuditStageSpec(
             name="internal_search",
