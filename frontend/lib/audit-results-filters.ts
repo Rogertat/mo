@@ -301,7 +301,10 @@ export function buildUrlGroupTableRows(
             it.recommendation as string | undefined,
             status,
             gapDetails,
-            observedContract
+            observedContract,
+            elementMetadata,
+            scenarioTitle,
+            Array.isArray(it.evidence) ? (it.evidence as string[]) : undefined
           ),
           raw_details: String(it.details || ""),
           evidence: Array.isArray(it.evidence) ? it.evidence : [],

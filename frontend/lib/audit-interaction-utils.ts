@@ -74,11 +74,13 @@ const GA4_MISSING_PARAMS_EXPECTED =
 /** Fallback copy used only when no structured gap evidence is available. */
 const AUDIT_DETAIL_FALLBACK_BY_SCENARIO: Record<string, string> = {
   ga4_events_without_parameters:
-    "On this page load, the GA4 collect call does not include the required custom event parameters (ep.*).",
+    "While loading this page, the GA4 call is missing required custom parameters.",
   ga4_multiple_properties:
-    "On this page load, more than one measurement ID is in use.",
+    "While loading this page, more than one GA4 measurement ID was detected.",
   ga4_duplicate_events:
-    "On this page load, more than one call is occurring for the same event.",
+    "A duplicate GA4 call occurred while loading this page.",
+  ga4_page_view_coverage:
+    "While loading this page, the page_view call did not occur.",
 }
 
 /** Shape of structured gap_details rows persisted by the audit engine. */
@@ -230,7 +232,11 @@ function renderGa4DuplicateEventsDetail(
   }
 
   if (events.length > 0) {
-    return `Duplicate GA4 events detected: ${events.slice(0, 8).join(", ")}`
+    const names = events.slice(0, 8).join(", ")
+    if (/page_view/i.test(names) && events.length === 1) {
+      return "A duplicate page_view call occurred while loading this page."
+    }
+    return `Duplicate GA4 calls occurred while loading this page: ${names}.`
   }
 
   return ""
@@ -620,26 +626,147 @@ function simplifyPrescriptiveCtaDetail(
   const target = section ? `"${label}" in "${section}"` : `"${label}"`
 
   if (/missing_tracking/i.test(det)) {
-    return `No tracking fired when ${target} was clicked.`
+    return `While clicking ${target}, no GA4 calls were observed.`
   }
   if (/wrong_event/i.test(det)) {
-    return `Wrong tracking event fired when ${target} was clicked.`
+    return `While clicking ${target}, the wrong GA4 event fired.`
   }
   if (/missing_field/i.test(det)) {
-    return `Tracking for ${target} is missing required fields.`
+    return `While clicking ${target}, the GA4 call is missing required fields.`
   }
   if (/duplicate_tracking/i.test(det)) {
-    return `More than one tracking call fired when ${target} was clicked.`
+    return `While clicking ${target}, more than one GA4 call was observed.`
   }
   if (/no_blueprint/i.test(det)) {
     return `No tracking blueprint is configured for ${target}.`
   }
   if (/\bFAIL\b/i.test(det)) {
-    return `Tracking failed when ${target} was clicked.`
+    return `While clicking ${target}, no GA4 calls were observed.`
   }
   if (/\bWARN\b/i.test(det)) {
-    return `Tracking for ${target} needs a fix.`
+    return `While clicking ${target}, tracking needs a fix.`
   }
+  return undefined
+}
+
+function resolveDetailControlLabel(
+  details?: string,
+  elementMetadata?: Record<string, unknown> | null,
+  scenarioTitle?: string,
+  evidence?: string[]
+): string {
+  const label = parseInteractionLabel(details, evidence, scenarioTitle, elementMetadata)
+  if (
+    label &&
+    label !== "Issue" &&
+    !/tracking calls after interaction/i.test(label) &&
+    label.length > 2
+  ) {
+    return label
+  }
+  return "this button"
+}
+
+/** Plain-language Detail copy for GTM/Launch audit rows (when ui_details is absent). */
+function renderSimpleAuditDetail(
+  scenarioId: string,
+  details: string,
+  gapDetails: unknown[] | undefined,
+  elementMetadata: Record<string, unknown> | null | undefined,
+  scenarioTitle: string | undefined,
+  status: string | undefined,
+  evidence?: string[]
+): string | undefined {
+  const id = scenarioId.trim().toLowerCase()
+  const st = String(status || "").toUpperCase()
+  const gapText = (gapDetails || [])
+    .map((g) => (typeof g === "string" ? g : JSON.stringify(g)))
+    .join(" ")
+  const blob = `${details} ${gapText}`.trim()
+
+  if (id === "ga4_page_view_coverage") {
+    if (st === "FAIL" || /not detected|missing ga4 page_view/i.test(blob)) {
+      return "While loading this page, the page_view call did not occur."
+    }
+    if (st === "PASS") {
+      return "The page_view call fired when this page loaded."
+    }
+  }
+
+  if (id === "ga4_duplicate_events") {
+    if (/page_view/i.test(blob)) {
+      return "A duplicate page_view call occurred while loading this page."
+    }
+    return "Duplicate GA4 calls occurred while loading this page."
+  }
+
+  if (SCROLL_SCENARIO_RE.test(id)) {
+    if (st === "FAIL" && /no scroll-depth tracking beacons were detected/i.test(blob)) {
+      return "No scroll tracking call occurred while scrolling this page."
+    }
+    if (
+      st === "WARN" ||
+      /not all 25\/50\/75\/100|scroll-classified ga4 hits were seen but no 25/i.test(blob)
+    ) {
+      return "Scroll calls were observed, but scroll depth milestones (25%, 50%, 75%, and 100%) were not all captured."
+    }
+    if (st === "PASS") {
+      return "Scroll depth milestones were captured while scrolling this page."
+    }
+  }
+
+  if (FORM_SCENARIO_RE.test(id) || id === "form_tracking_analysis") {
+    if (/returned no results|could not be performed/i.test(blob)) {
+      return "Form tracking could not be tested in this automated session."
+    }
+    if (/no ga4 form_start|no form_start was detected/i.test(blob)) {
+      return "While interacting with the form on this page, no form_start GA4 call was observed."
+    }
+    if (/forms detected:\s*0|no form was detected|no forms detected/i.test(blob)) {
+      return "No form was detected on this page."
+    }
+  }
+
+  const isClick =
+    CTA_SCENARIO_RE.test(id) ||
+    INTERNAL_CAMPAIGN_RE.test(id) ||
+    /click_to_phone|click_to_whatsapp|image_click|logo_home|card_click|button_click|text_link|cta_tracking|scoped_interaction_/.test(
+      id
+    )
+
+  if (isClick) {
+    const label = resolveDetailControlLabel(details, elementMetadata, scenarioTitle, evidence)
+    const target = label === "this button" ? "the button" : `"${label}"`
+
+    if (/Expected GA4\/data layer event/i.test(blob)) {
+      if (/observed:/i.test(blob) && !/No data layer pushes or GA4 collect hits captured after interaction/i.test(blob)) {
+        return `While clicking ${target}, no matching GA4 call was observed for this interaction.`
+      }
+      return `While clicking ${target}, no GA4 calls were observed.`
+    }
+
+    if (
+      /no GA4 collect hit was detected|no tracking fired|Tracking calls after interaction:\s*0|missing_tracking/i.test(
+        blob
+      )
+    ) {
+      return `While clicking ${target}, no GA4 calls were observed.`
+    }
+
+    if (/wrong tracking event|wrong_event|unexpected ga4 event/i.test(blob)) {
+      return `While clicking ${target}, the wrong GA4 event fired.`
+    }
+
+    if (/more than one tracking|duplicate_tracking|multiple matching ga4/i.test(blob)) {
+      return `While clicking ${target}, more than one GA4 call was observed.`
+    }
+
+    const ctaMatch = details.match(/\bCTA\s+"([^"]+)"/i)
+    if (ctaMatch?.[1]?.trim()) {
+      return `While clicking "${ctaMatch[1].trim()}", no GA4 calls were observed.`
+    }
+  }
+
   return undefined
 }
 
@@ -650,7 +777,9 @@ export function getAuditDetailDisplay(
   details?: string,
   gapDetailsOrMetadata?: unknown[] | Record<string, unknown> | null,
   observedOrTitle?: Record<string, unknown> | string | null,
-  observedContract?: Record<string, unknown> | null
+  observedContract?: Record<string, unknown> | null,
+  status?: string,
+  evidence?: string[]
 ): string {
   const gapDetails = Array.isArray(gapDetailsOrMetadata) ? gapDetailsOrMetadata : undefined
   const elementMetadata = Array.isArray(gapDetailsOrMetadata)
@@ -673,16 +802,6 @@ export function getAuditDetailDisplay(
   const live = renderLiveDetailForScenario(id, ui, det, gapDetails, observed)
   if (live) return live
 
-  const gapJoined = (gapDetails || [])
-    .map((g) => {
-      if (typeof g === "string") return g.trim()
-      if (g && typeof g === "object") return JSON.stringify(g)
-      return String(g).trim()
-    })
-    .filter(Boolean)
-    .join("\n")
-  if (gapJoined) return gapJoined
-
   if (ui) return ui
 
   const simplified = simplifyPrescriptiveCtaDetail(
@@ -694,8 +813,29 @@ export function getAuditDetailDisplay(
   )
   if (simplified) return simplified
 
+  const plain = renderSimpleAuditDetail(
+    id,
+    det,
+    gapDetails,
+    elementMetadata,
+    scenarioTitle,
+    status,
+    evidence
+  )
+  if (plain) return plain
+
   const fallback = AUDIT_DETAIL_FALLBACK_BY_SCENARIO[id]
   if (fallback) return fallback
+
+  const gapJoined = (gapDetails || [])
+    .map((g) => {
+      if (typeof g === "string") return g.trim()
+      if (g && typeof g === "object") return JSON.stringify(g)
+      return String(g).trim()
+    })
+    .filter(Boolean)
+    .join("\n")
+  if (gapJoined) return gapJoined
 
   if (det) return det
   return "—"
@@ -735,7 +875,8 @@ export function getMistrackedDetailDisplay(
   gapDetails?: unknown[],
   observedContract?: Record<string, unknown> | null,
   elementMetadata?: Record<string, unknown> | null,
-  scenarioTitle?: string
+  scenarioTitle?: string,
+  evidence?: string[]
 ): string {
   const current = getAuditDetailDisplay(
     scenarioId,
@@ -743,7 +884,9 @@ export function getMistrackedDetailDisplay(
     details,
     gapDetails ?? elementMetadata ?? undefined,
     gapDetails ? observedContract : scenarioTitle ?? observedContract,
-    gapDetails ? undefined : observedContract
+    gapDetails ? undefined : observedContract,
+    status,
+    evidence
   )
   if (String(status || "").toUpperCase() !== "WARN") {
     return current
