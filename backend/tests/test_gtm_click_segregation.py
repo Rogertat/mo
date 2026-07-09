@@ -51,6 +51,19 @@ def test_classify_logo_home():
     assert key == "logo_home"
 
 
+def test_classify_card_click_from_team_card_class():
+    key, _, _ = classify_gtm_click_interaction(
+        {
+            "tag": "a",
+            "href": "https://example.com/profile",
+            "class": "team-card profile-card",
+            "control_label": "VIEW PROFILE",
+            "placement_id": "body",
+        }
+    )
+    assert key == "card_click"
+
+
 def test_classify_card_click_from_placement():
     key, _, _ = classify_gtm_click_interaction(
         {

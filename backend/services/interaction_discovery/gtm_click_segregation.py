@@ -63,6 +63,7 @@ SCROLL_TOP_CLASS_TOKENS = (
 
 CARD_CLASS_TOKENS = (
     "card",
+    "team-card",
     "product-card",
     "blog-card",
     "category-card",

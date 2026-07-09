@@ -276,12 +276,104 @@ def filter_inventory_for_filter_key(
         if not isinstance(item, dict):
             continue
         key = str(item.get("interaction_filter_key") or "").strip().lower()
-        meta_kind = str((item.get("element_metadata") or {}).get("interaction_kind") or "").strip().lower()
+        meta = item.get("element_metadata") or {}
+        meta_kind = str(meta.get("interaction_kind") or meta.get("link_kind") or "").strip().lower()
         if key == target or meta_kind == target:
             matched.append(item)
         if len(matched) >= limit:
             break
     return matched
+
+
+def discovered_filter_keys_in_inventory(
+    inventory: Optional[List[Dict[str, Any]]],
+    keys: Optional[set[str]] = None,
+) -> set[str]:
+    found: set[str] = set()
+    for item in inventory or []:
+        if not isinstance(item, dict):
+            continue
+        key = str(item.get("interaction_filter_key") or "").strip().lower()
+        if not key:
+            continue
+        if keys is None or key in keys:
+            found.add(key)
+    return found
+
+
+def filter_keys_in_inventory_pairs(
+    inventory_pairs: Optional[Sequence[tuple]],
+) -> set[str]:
+    keys: set[str] = set()
+    for pair in inventory_pairs or []:
+        if not isinstance(pair, (list, tuple)) or len(pair) < 2:
+            continue
+        item = pair[1]
+        if not isinstance(item, dict):
+            continue
+        key = str(item.get("interaction_filter_key") or "").strip().lower()
+        if key:
+            keys.add(key)
+    return keys
+
+
+async def supplement_resolved_inventory_pairs(
+    page,
+    inventory: Optional[List[Dict[str, Any]]],
+    inventory_pairs: List[tuple],
+    filter_keys: Optional[Sequence[str]],
+) -> List[tuple]:
+    """
+    Second-chance resolve for scoped keys discovery found but the first collect pass missed.
+
+    This closes coverage gaps where discovery inventory lists text_link/card_click controls
+    but locator resolution or visibility checks failed on the initial pass.
+    """
+    if page is None or not inventory or not filter_keys:
+        return inventory_pairs
+
+    allowed = {
+        str(key or "").strip().lower()
+        for key in filter_keys
+        if str(key or "").strip()
+    } - _PROBE_OWNED_CTA_KEYS
+    if not allowed:
+        return inventory_pairs
+
+    discovered = discovered_filter_keys_in_inventory(inventory, allowed)
+    resolved = filter_keys_in_inventory_pairs(inventory_pairs)
+    missing_keys = discovered - resolved
+    if not missing_keys:
+        return inventory_pairs
+
+    supplemented = list(inventory_pairs)
+    paired_ids = {
+        str((pair[1] or {}).get("discovery_id") or "").strip()
+        for pair in supplemented
+        if isinstance(pair, (list, tuple))
+        and len(pair) >= 2
+        and isinstance(pair[1], dict)
+        and str((pair[1] or {}).get("discovery_id") or "").strip()
+    }
+
+    for key in sorted(missing_keys):
+        for item in filter_inventory_for_filter_key(inventory, key, limit=8):
+            discovery_id = str(item.get("discovery_id") or "").strip()
+            if discovery_id and discovery_id in paired_ids:
+                continue
+            locator = await resolve_locator_from_discovery(page, item)
+            if locator is None:
+                continue
+            try:
+                await locator.scroll_into_view_if_needed(timeout=3500)
+                await page.wait_for_timeout(200)
+            except Exception:
+                pass
+            supplemented.append((locator, item))
+            if discovery_id:
+                paired_ids.add(discovery_id)
+
+    return supplemented
 
 
 def filter_inventory_for_cta(

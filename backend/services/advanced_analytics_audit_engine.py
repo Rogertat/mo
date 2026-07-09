@@ -2462,6 +2462,7 @@ class AdvancedAnalyticsAuditEngine:
             discovery_selector,
             inventory_card_context,
             inventory_control_label,
+            supplement_resolved_inventory_pairs,
         )
         from services.audit_interaction_scope import scoped_cta_filter_keys
         from services.cta_tracking_engine import _aep_cta_subtype_key
@@ -2487,6 +2488,12 @@ class AdvancedAnalyticsAuditEngine:
                 page,
                 inventory,
                 filter_keys=cta_filter_keys,
+            )
+            inventory_pairs = await supplement_resolved_inventory_pairs(
+                page,
+                inventory,
+                inventory_pairs,
+                cta_filter_keys,
             )
         else:
             inventory_pairs = await collect_cta_locators_from_inventory(page, inventory)
@@ -3096,10 +3103,16 @@ class AdvancedAnalyticsAuditEngine:
             if not action_label:
                 action_label = button_text
             inv_for_key = inv_item
-            if "team-card" in class_lower:
+            if inv_item and isinstance(inv_item, dict):
+                inv_meta = inv_item.get("element_metadata") or {}
+                inv_element = inv_item.get("element") or {}
+                inv_class = str(inv_element.get("class") or inv_meta.get("class") or class_lower).lower()
+            else:
+                inv_class = class_lower
+            if "team-card" in inv_class or "team-card" in class_lower:
                 inv_for_key = {
                     "interaction_filter_key": "card_click",
-                    "element": {"tag": tag, "class": facts.get("cls") or ""},
+                    "element": {"tag": tag, "class": facts.get("cls") or inv_class},
                     "element_metadata": {"section_heading": card_context},
                 }
             interaction_filter_key = _aep_cta_subtype_key(
