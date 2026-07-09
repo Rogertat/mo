@@ -579,6 +579,101 @@ def should_emit_scroll_tracking_scenario(
     return scope_includes_gate(runner, GATE_SCROLL_DEPTH, session)
 
 
+def emit_scoped_interaction_coverage_gaps(
+    scenarios: Sequence[Dict[str, Any]],
+    runner: Optional[InteractionScopeRunner],
+    inventory: Optional[Sequence[Dict[str, Any]]],
+    url: str,
+    session=None,
+) -> List[Dict[str, Any]]:
+    """
+    Add rows for scoped interaction types that produced no audit scenario on this page.
+
+    - WARN when the type was selected but nothing was discovered in the DOM.
+    - FAIL when items were discovered but no scenario was emitted (audit gap).
+    """
+    if not runner or not runner.is_scoped:
+        return []
+
+    scope = [
+        str(key or "").strip().lower()
+        for key in (runner.interaction_scope or [])
+        if str(key or "").strip()
+    ]
+    if not scope:
+        return []
+
+    covered: set[str] = set()
+    for scenario in scenarios or []:
+        fk = str(scenario.get("interaction_filter_key") or "").strip().lower()
+        if fk:
+            covered.add(fk)
+
+    discovered: set[str] = set()
+    for item in inventory or []:
+        if not isinstance(item, dict):
+            continue
+        fk = str(item.get("interaction_filter_key") or "").strip().lower()
+        if fk:
+            discovered.add(fk)
+
+    from services.audit_interaction_filter_service import get_audit_interaction_filters
+
+    filters = get_audit_interaction_filters(session)
+    labels = {
+        str(item.key or "").strip().lower(): str(item.label or item.key or "").strip()
+        for item in filters.filter_keys
+        if str(item.key or "").strip()
+    }
+
+    gaps: List[Dict[str, Any]] = []
+    for key in scope:
+        if key in covered:
+            continue
+        label = labels.get(key) or key.replace("_", " ").title()
+        if key in discovered:
+            gaps.append(
+                {
+                    "scenario_id": f"scoped_interaction_not_audited_{key}",
+                    "scenario_title": f"{label} — discovered but not audited",
+                    "status": "FAIL",
+                    "interaction_filter_key": key,
+                    "source_url": url,
+                    "details": (
+                        f"{label} interactions were discovered on this page but did not produce "
+                        "an audit row (likely filtered by visibility, locator resolution, or scoring)."
+                    ),
+                    "recommendation": (
+                        "Re-run the audit after ensuring the controls are visible without scrolling "
+                        "obstructions; verify discovery inventory locators resolve to unique elements."
+                    ),
+                    "evidence": [
+                        f"Interaction scope included '{key}' and discovery found matching controls, "
+                        "but no scenario was emitted."
+                    ],
+                }
+            )
+            continue
+        gaps.append(
+            {
+                "scenario_id": f"scoped_interaction_not_found_{key}",
+                "scenario_title": f"{label} — not found on page",
+                "status": "WARN",
+                "interaction_filter_key": key,
+                "source_url": url,
+                "details": f"No {label} interactions were discovered on this page.",
+                "recommendation": (
+                    "This interaction type was included in your audit scope but no matching control "
+                    "was found in the DOM for this URL."
+                ),
+                "evidence": [
+                    f"Interaction scope included '{key}' but discovery found no matching controls."
+                ],
+            }
+        )
+    return gaps
+
+
 def filter_out_of_scope_interaction_scenarios(
     scenarios: Sequence[Dict[str, Any]],
     runner: Optional[InteractionScopeRunner],

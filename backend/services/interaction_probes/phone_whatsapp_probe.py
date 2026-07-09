@@ -175,7 +175,9 @@ async def _probe_phone_from_dom(
 ) -> List[Dict[str, Any]]:
     scenarios: List[Dict[str, Any]] = []
     tel_links = await _visible_link_candidates(
-        page, 'a[href^="tel:"], a[href*="tel:"]', MAX_LINK_PROBES_PER_KIND
+        page,
+        'a[href^="tel:"], a[href*="tel:"], [href^="tel:"], [data-href^="tel:"]',
+        MAX_LINK_PROBES_PER_KIND,
     )
     if audit_logger:
         from services.interaction_crawl_logging import log_probe_crawl
@@ -190,7 +192,14 @@ async def _probe_phone_from_dom(
         )
     for link in tel_links:
         try:
-            href = str(await link.get_attribute("href") or "").strip()
+            href = str(await link.get_attribute("href") or await link.get_attribute("data-href") or "").strip()
+            if not href:
+                href = str(
+                    await link.evaluate(
+                        """(el) => String(el.href || el.getAttribute('href') || el.getAttribute('data-href') || '')"""
+                    )
+                    or ""
+                ).strip()
             label = (await link.inner_text() or "").strip() or href
             if resolve_link_kind(href, whatsapp_hosts=whatsapp_hosts, whatsapp_schemes=whatsapp_schemes) != "tel":
                 continue
@@ -225,7 +234,8 @@ async def _probe_whatsapp_from_dom(
     scenarios: List[Dict[str, Any]] = []
     whatsapp_selector = (
         'a[href^="whatsapp:"], a[href*="wa.me"], a[href*="whatsapp.com"], '
-        'a[href*="api.whatsapp.com"]'
+        'a[href*="api.whatsapp.com"], '
+        '[class*="whatsapp" i], [aria-label*="whatsapp" i], [title*="whatsapp" i]'
     )
     wa_links = await _visible_link_candidates(page, whatsapp_selector, MAX_LINK_PROBES_PER_KIND)
     if audit_logger:
@@ -243,16 +253,41 @@ async def _probe_whatsapp_from_dom(
     for link in wa_links:
         try:
             href = str(await link.get_attribute("href") or "").strip()
+            if not href:
+                href = str(
+                    await link.evaluate(
+                        """(el) => {
+                          const direct = String(el.href || el.getAttribute('href') || '');
+                          if (direct) return direct;
+                          const onclick = String(el.getAttribute('onclick') || '');
+                          const m = onclick.match(/https?:\\/\\/[^'\"\\s]+/i);
+                          return m ? m[0] : '';
+                        }"""
+                    )
+                    or ""
+                ).strip()
             if href in seen_whatsapp_hrefs:
                 continue
-            seen_whatsapp_hrefs.add(href)
-            label = (await link.inner_text() or "").strip() or href
-            if resolve_link_kind(href, whatsapp_hosts=whatsapp_hosts, whatsapp_schemes=whatsapp_schemes) != "whatsapp":
+            seen_whatsapp_hrefs.add(href or str(id(link)))
+            label = (await link.inner_text() or "").strip() or (
+                str(await link.get_attribute("aria-label") or "").strip()
+            ) or href or "WhatsApp"
+            link_kind_resolved = (
+                resolve_link_kind(href, whatsapp_hosts=whatsapp_hosts, whatsapp_schemes=whatsapp_schemes)
+                if href
+                else "whatsapp"
+            )
+            if href and link_kind_resolved != "whatsapp":
                 continue
+            if not href and link_kind_resolved != "whatsapp":
+                cls = str(await link.get_attribute("class") or "").lower()
+                aria = str(await link.get_attribute("aria-label") or "").lower()
+                if "whatsapp" not in f"{cls} {aria} {label}".lower():
+                    continue
             scenario = await _probe_link(
                 page,
                 link=link,
-                href=href,
+                href=href or "whatsapp://widget",
                 label=label,
                 link_kind="whatsapp",
                 prescriptive_mode=prescriptive_mode,
