@@ -37,6 +37,7 @@ from services.tracking_contract_comparator import (
     GAP_WRONG_BEACON_TYPE,
     GAP_WRONG_EVENT,
 )
+from services.payload_path_resolver import resolve_datalayer_field_path
 from services.tracking_contract_generator import TrackingContract
 
 
@@ -269,7 +270,10 @@ def _action_launch_rule(ctx: ResolveContext) -> HealFixAction:
         f"event equals '{contract.datalayer_event_name}'",
     ]
     payload["set_variables"] = [
-        {"path": f"{contract.datalayer_root}.{path}", "value": "<see field_bindings>"}
+        {
+            "path": resolve_datalayer_field_path(contract.datalayer_root, path),
+            "value": "<see field_bindings>",
+        }
         for path in contract.required_field_paths
     ]
     if ctx.correlation_id:
@@ -309,8 +313,8 @@ def _action_launch_data_element(ctx: ResolveContext) -> HealFixAction:
     payload = build_fix_payload(contract, ctx.element_context)
     payload["data_elements"] = [
         {
-            "name": f"{contract.datalayer_root}.{path}",
-            "path": f"{contract.datalayer_root}.{path}",
+            "name": resolve_datalayer_field_path(contract.datalayer_root, path),
+            "path": resolve_datalayer_field_path(contract.datalayer_root, path),
             "default_value": "",
         }
         for path in contract.required_field_paths
@@ -329,7 +333,12 @@ def _action_gtm_tag(ctx: ResolveContext) -> HealFixAction:
     payload["tag_type"] = "ga4_event"
     payload["event_name"] = contract.datalayer_event_name
     payload["event_parameters"] = [
-        {"name": path, "value": f"{{DLV - {contract.datalayer_root}.{path}}}"}
+        {
+            "name": path,
+            "value": (
+                f"{{DLV - {resolve_datalayer_field_path(contract.datalayer_root, path)}}}"
+            ),
+        }
         for path in contract.required_field_paths
     ]
     return HealFixAction(

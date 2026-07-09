@@ -111,6 +111,16 @@ def env_aep_heal_enabled() -> bool:
     return value in ("1", "true", "yes", "on")
 
 
+def env_adobe_heal_post_reaudit_enabled() -> bool:
+    """Whether Adobe Launch heal runs post-deploy verification (runtime proof / re-audit hooks).
+
+    Default OFF so heal completes after Launch publish without an automatic follow-up audit.
+    Set ``ADOBE_HEAL_POST_REAUDIT_ENABLED=true`` to re-enable backend auto_verify after deploy.
+    """
+    value = _first_non_blank(os.getenv("ADOBE_HEAL_POST_REAUDIT_ENABLED"), "false").lower()
+    return value in ("1", "true", "yes", "on")
+
+
 def env_aep_heal_recheck_enabled() -> bool:
     """Whether the scheduled re-check runs the AEP Web SDK heal runtime-proof (default OFF).
 

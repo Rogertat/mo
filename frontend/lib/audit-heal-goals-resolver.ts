@@ -42,6 +42,7 @@ import {
   generateObservedGoalsFromHealRows,
   healRowsHaveObservedDataLayerPushes,
   healRowsHavePrescriptiveContracts,
+  healRowsNeedingObservedGoals,
   healSelectionIncludesErrorPage,
 } from "@/lib/tracking-contract"
 import { getLaunchInfrastructureScenarioIds } from "@/lib/heal-interaction-config"
@@ -318,10 +319,11 @@ function mergeGoalMetricSpecs(
 async function loadObservedGeneratedGoalMetricSpecs(
   healRows: HealScenarioRow[]
 ): Promise<GoalMetricSpec[]> {
-  if (!healRowsHaveObservedDataLayerPushes(healRows)) {
+  const rowsNeedingObserved = healRowsNeedingObservedGoals(healRows)
+  if (!healRowsHaveObservedDataLayerPushes(rowsNeedingObserved)) {
     return []
   }
-  const generated = await generateObservedGoalsFromHealRows(healRows)
+  const generated = await generateObservedGoalsFromHealRows(rowsNeedingObserved)
   return generated.metrics
 }
 
@@ -473,7 +475,7 @@ export async function resolveGoalMetricsForHealValidation(input: {
 
   if (
     !healRowsCoveredByMetrics(listHealReadyGoalMetrics(mergedMetrics), healRows, input.scenarioIds) &&
-    healRowsHaveObservedDataLayerPushes(healRows)
+    healRowsHaveObservedDataLayerPushes(healRowsNeedingObservedGoals(healRows))
   ) {
     try {
       const observedSpecs = await loadObservedGeneratedGoalMetricSpecs(healRows)
@@ -744,9 +746,13 @@ export async function ensureProjectGoalsForAdobeHeal(input: {
     }
   }
 
-  if (!isFullyCovered() && healRowsHaveObservedDataLayerPushes(healRows)) {
+  const rowsNeedingObserved = healRowsNeedingObservedGoals(healRows)
+  if (
+    !isFullyCovered() &&
+    healRowsHaveObservedDataLayerPushes(rowsNeedingObserved)
+  ) {
     try {
-      const generated = await generateObservedGoalsFromHealRows(healRows)
+      const generated = await generateObservedGoalsFromHealRows(rowsNeedingObserved)
       appendGoals(generated.goals)
     } catch {
       // best-effort

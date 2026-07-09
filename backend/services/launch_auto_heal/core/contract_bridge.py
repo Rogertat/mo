@@ -310,15 +310,21 @@ def merge_contract_goals_into_scoped_data(
 
     missing_keys = set(patched_by_key.keys()) - replaced_keys
     if missing_keys:
+        from services.launch_auto_heal.core.metrics_matcher import upsert_metrics_into_goals
+
         for goal in contract_goals:
             if not isinstance(goal, dict):
                 continue
             for category in goal.get("kpi_categories") or []:
                 if not isinstance(category, dict):
                     continue
+                category_name = str(
+                    category.get("kpi_category_name") or category.get("name") or "Button / CTA"
+                )
                 for kpi in category.get("kpis") or []:
                     if not isinstance(kpi, dict):
                         continue
+                    kpi_name = str(kpi.get("kpi_name") or kpi.get("name") or "")
                     metrics = [
                         copy.deepcopy(patched_by_key[_metric_contract_key(metric)])
                         for metric in (kpi.get("metrics") or [])
@@ -327,21 +333,18 @@ def merge_contract_goals_into_scoped_data(
                     ]
                     if not metrics:
                         continue
-                    existing_goals.append(
-                        {
-                            **copy.deepcopy(goal),
-                            "kpi_categories": [
-                                {
-                                    **copy.deepcopy(category),
-                                    "kpis": [
-                                        {
-                                            **copy.deepcopy(kpi),
-                                            "metrics": metrics,
-                                        }
-                                    ],
-                                }
-                            ],
-                        }
+                    dimensions = [
+                        dimension
+                        for dimension in (kpi.get("dimensions") or [])
+                        if isinstance(dimension, dict)
+                    ]
+                    upsert_metrics_into_goals(
+                        existing_goals,
+                        goal_name=str(goal.get("goal_name") or "Audit Prescription"),
+                        category_name=category_name,
+                        kpi_name=kpi_name,
+                        metrics=metrics,
+                        dimensions=dimensions,
                     )
                     for metric in metrics:
                         missing_keys.discard(_metric_contract_key(metric))
@@ -379,11 +382,46 @@ def merge_observed_goals_into_scoped_data(
         result["goals"] = observed_goals
         return result
 
-    result["goals"] = list(existing_goals) + list(observed_goals)
-    from services.launch_auto_heal.core.metrics_matcher import collapse_goals_for_heal_deploy
+    from services.launch_auto_heal.core.metrics_matcher import (
+        collapse_goals_for_heal_deploy,
+        upsert_metrics_into_goals,
+    )
+
+    for goal in observed_goals:
+        if not isinstance(goal, dict):
+            continue
+        goal_name = str(goal.get("goal_name") or "Audit Prescription")
+        for category in goal.get("kpi_categories") or []:
+            if not isinstance(category, dict):
+                continue
+            category_name = str(
+                category.get("kpi_category_name") or category.get("name") or "Button / CTA"
+            )
+            for kpi in category.get("kpis") or []:
+                if not isinstance(kpi, dict):
+                    continue
+                kpi_name = str(kpi.get("kpi_name") or kpi.get("name") or "")
+                metrics = [
+                    metric for metric in (kpi.get("metrics") or []) if isinstance(metric, dict)
+                ]
+                if not metrics:
+                    continue
+                dimensions = [
+                    dimension
+                    for dimension in (kpi.get("dimensions") or [])
+                    if isinstance(dimension, dict)
+                ]
+                upsert_metrics_into_goals(
+                    existing_goals,
+                    goal_name=goal_name,
+                    category_name=category_name,
+                    kpi_name=kpi_name,
+                    metrics=metrics,
+                    dimensions=dimensions,
+                )
 
     result["goals"] = collapse_goals_for_heal_deploy(
-        result.get("goals") or [],
+        existing_goals,
         deploy_all_goals=False,
     )
     return result
@@ -409,7 +447,15 @@ def enrich_scoped_project_data_with_contracts(
     result = scoped_data
     if extract_contracts_from_heal_rows(normalized_rows):
         result = merge_contract_goals_into_scoped_data(result, normalized_rows)
-    return merge_observed_goals_into_scoped_data(result, normalized_rows)
+
+    # Prescriptive rows already carry expected contracts — do not also deploy
+    # goals inferred from wrong/missing observed data layer events.
+    rows_for_observed = [
+        row for row in normalized_rows if read_expected_contract(row) is None
+    ]
+    if not rows_for_observed:
+        return result
+    return merge_observed_goals_into_scoped_data(result, rows_for_observed)
 
 
 def resolve_contract_heal_actions(

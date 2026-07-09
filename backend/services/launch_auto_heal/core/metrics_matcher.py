@@ -519,6 +519,57 @@ def _metric_interaction_filter_key(metric: Dict[str, Any]) -> str:
     return str(meta.get("interaction_filter_key") or "").strip().lower()
 
 
+def prune_metrics_conflicting_with_prescriptive_contracts(
+    goals: List[Any],
+    heal_rows: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Drop metrics whose event disagrees with a heal row's expected contract."""
+    from services.launch_auto_heal.core.contract_bridge import read_expected_contract
+
+    expected_by_filter: Dict[str, str] = {}
+    for row in heal_rows:
+        if not isinstance(row, dict):
+            continue
+        contract = read_expected_contract(row)
+        if contract is None:
+            continue
+        filter_key = str(contract.interaction_filter_key or "").strip().lower()
+        event_name = str(contract.datalayer_event_name or "").strip().lower()
+        if filter_key and event_name:
+            expected_by_filter[filter_key] = event_name
+
+    if not expected_by_filter or not isinstance(goals, list):
+        return goals if isinstance(goals, list) else []
+
+    pruned = copy.deepcopy(goals)
+    for goal in pruned:
+        if not isinstance(goal, dict):
+            continue
+        for category in goal.get("kpi_categories") or []:
+            if not isinstance(category, dict):
+                continue
+            for kpi in category.get("kpis") or []:
+                if not isinstance(kpi, dict):
+                    continue
+                kept: List[Dict[str, Any]] = []
+                for metric in kpi.get("metrics") or []:
+                    if not isinstance(metric, dict):
+                        continue
+                    filter_key = _metric_interaction_filter_key(metric)
+                    expected_event = expected_by_filter.get(filter_key)
+                    if not expected_event:
+                        kept.append(metric)
+                        continue
+                    actual_event = _read_datalayer_event_name(
+                        metric,
+                        *_metric_events(metric),
+                    ).strip().lower()
+                    if actual_event == expected_event:
+                        kept.append(metric)
+                kpi["metrics"] = kept
+    return pruned
+
+
 def _metric_contract_dedupe_key(metric: Dict[str, Any]) -> tuple[str, str]:
     event_name = _read_datalayer_event_name(metric, *_metric_events(metric)).lower()
     return _metric_interaction_filter_key(metric), event_name
@@ -560,45 +611,258 @@ def dedupe_metrics_by_contract_key(metrics: List[Dict[str, Any]]) -> List[Dict[s
     return deduped
 
 
+def _metric_heal_priority_score(metric: Dict[str, Any]) -> int:
+    """Higher score wins when duplicate heal metrics are collapsed."""
+    meta = metric.get("metadata") if isinstance(metric.get("metadata"), dict) else {}
+    source = str(meta.get("source") or "").strip().lower()
+    source_scores = {
+        "blueprint_generated": 300,
+        "observed_datalayer": 100,
+    }
+    score = source_scores.get(source, 200)
+    if meta.get("heal_condition_source"):
+        score += 50
+    if meta.get("element_selector"):
+        score += 25
+    if int(metric.get("metric_id") or 0) > 0:
+        score += 20
+    if _read_datalayer_event_name(metric, *_metric_events(metric)):
+        score += 10
+    return score
+
+
+def _pick_preferred_heal_metric(
+    existing: Dict[str, Any],
+    candidate: Dict[str, Any],
+) -> Dict[str, Any]:
+    if _metric_heal_priority_score(candidate) > _metric_heal_priority_score(existing):
+        return copy.deepcopy(candidate)
+    return existing
+
+
+def _metrics_share_heal_collapse_bucket(
+    left: Dict[str, Any],
+    right: Dict[str, Any],
+) -> bool:
+    """True when two metrics should deploy as a single Launch rule."""
+    left_fk, left_ev = _metric_contract_dedupe_key(left)
+    right_fk, right_ev = _metric_contract_dedupe_key(right)
+
+    if left_fk and left_fk == right_fk:
+        if not left_ev or not right_ev:
+            return True
+        return left_ev == right_ev
+
+    left_name = str(left.get("metric_name") or "").strip().lower()
+    right_name = str(right.get("metric_name") or "").strip().lower()
+    return bool(left_name and left_name == right_name)
+
+
+def _collapse_metrics_across_goals(
+    metrics: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Keep one metric per heal collapse bucket, preferring blueprint/saved over observed."""
+    collapsed: List[Dict[str, Any]] = []
+    for metric in metrics:
+        if not isinstance(metric, dict):
+            continue
+        normalized = collapse_metric_to_primary_event(metric)
+        merged = False
+        for index, existing in enumerate(collapsed):
+            if not _metrics_share_heal_collapse_bucket(existing, normalized):
+                continue
+            collapsed[index] = _pick_preferred_heal_metric(existing, normalized)
+            merged = True
+            break
+        if not merged:
+            collapsed.append(copy.deepcopy(normalized))
+    return collapsed
+
+
+def _find_or_create_goal_slot(
+    goals: List[Dict[str, Any]],
+    *,
+    goal_name: str,
+    category_name: str,
+    kpi_name: str,
+) -> Dict[str, Any]:
+    """Return the KPI dict to receive metrics (creates goal/category/kpi as needed)."""
+    if not goals:
+        goals.append({"goal_name": goal_name, "kpi_categories": []})
+
+    goal = goals[0]
+    if goal_name and not str(goal.get("goal_name") or "").strip():
+        goal["goal_name"] = goal_name
+
+    categories = goal.setdefault("kpi_categories", [])
+    category = next(
+        (
+            item
+            for item in categories
+            if isinstance(item, dict)
+            and str(item.get("kpi_category_name") or item.get("name") or "").strip()
+            == category_name
+        ),
+        None,
+    )
+    if category is None:
+        category = {"kpi_category_name": category_name, "kpis": []}
+        categories.append(category)
+
+    kpis = category.setdefault("kpis", [])
+    kpi = next(
+        (
+            item
+            for item in kpis
+            if isinstance(item, dict)
+            and str(item.get("kpi_name") or item.get("name") or "").strip() == kpi_name
+        ),
+        None,
+    )
+    if kpi is None:
+        kpi = {"kpi_name": kpi_name, "metrics": [], "dimensions": []}
+        kpis.append(kpi)
+    return kpi
+
+
+def upsert_metrics_into_goals(
+    goals: List[Dict[str, Any]],
+    *,
+    category_name: str,
+    kpi_name: str,
+    metrics: List[Dict[str, Any]],
+    dimensions: Optional[List[Dict[str, Any]]] = None,
+    goal_name: str = "Audit Prescription",
+) -> List[Dict[str, Any]]:
+    """
+    Merge metrics into the first goal's category/KPI instead of appending duplicate goals.
+
+    When a metric matches an existing collapse bucket, keep the higher-priority copy.
+    """
+    if not metrics:
+        return goals
+
+    kpi = _find_or_create_goal_slot(
+        goals,
+        goal_name=goal_name,
+        category_name=category_name,
+        kpi_name=kpi_name,
+    )
+    existing_metrics = [
+        metric for metric in (kpi.get("metrics") or []) if isinstance(metric, dict)
+    ]
+    for metric in metrics:
+        if not isinstance(metric, dict):
+            continue
+        normalized = collapse_metric_to_primary_event(copy.deepcopy(metric))
+        replaced = False
+        for index, existing in enumerate(existing_metrics):
+            if not _metrics_share_heal_collapse_bucket(existing, normalized):
+                continue
+            existing_metrics[index] = _pick_preferred_heal_metric(existing, normalized)
+            replaced = True
+            break
+        if not replaced:
+            existing_metrics.append(normalized)
+
+    kpi["metrics"] = _collapse_metrics_across_goals(existing_metrics)
+    if dimensions:
+        merged_dimensions = [
+            dimension
+            for dimension in (kpi.get("dimensions") or [])
+            if isinstance(dimension, dict)
+        ]
+        seen_names = {
+            str(dimension.get("dimension_name") or dimension.get("name") or "").strip().lower()
+            for dimension in merged_dimensions
+        }
+        for dimension in dimensions:
+            if not isinstance(dimension, dict):
+                continue
+            name = str(dimension.get("dimension_name") or dimension.get("name") or "").strip().lower()
+            if name and name in seen_names:
+                continue
+            if name:
+                seen_names.add(name)
+            merged_dimensions.append(copy.deepcopy(dimension))
+        kpi["dimensions"] = merged_dimensions
+    kpi["dimensions"] = prune_dimensions_for_metrics(kpi, kpi.get("metrics") or [])
+    return goals
+
+
 def collapse_goals_for_heal_deploy(
     goals: List[Any],
     *,
     deploy_all_goals: bool = False,
 ) -> List[Dict[str, Any]]:
     """
-    One Launch rule per heal metric: collapse multi-event metrics and dedupe
-    metrics that share the same contract key (e.g. duplicate Click to Phone rows).
+    One Launch rule per heal metric: collapse multi-event metrics, dedupe within KPIs,
+    then merge duplicate metrics across separate goals (e.g. five Click to Phone goals).
     """
     if deploy_all_goals or not isinstance(goals, list):
         return goals if isinstance(goals, list) else []
 
-    collapsed_goals: List[Dict[str, Any]] = []
+    entries: List[Dict[str, Any]] = []
     for goal in goals:
         if not isinstance(goal, dict):
             continue
-        kpi_categories: List[Dict[str, Any]] = []
+        goal_name = str(goal.get("goal_name") or goal.get("name") or "Audit Prescription")
         for category in goal.get("kpi_categories") or []:
             if not isinstance(category, dict):
                 continue
-            kpis: List[Dict[str, Any]] = []
+            category_name = str(
+                category.get("kpi_category_name") or category.get("name") or "Button / CTA"
+            )
             for kpi in category.get("kpis") or []:
                 if not isinstance(kpi, dict):
                     continue
-                raw_metrics = [
-                    metric
-                    for metric in (kpi.get("metrics") or [])
-                    if isinstance(metric, dict)
+                kpi_name = str(kpi.get("kpi_name") or kpi.get("name") or "")
+                dimensions = [
+                    dimension
+                    for dimension in (kpi.get("dimensions") or [])
+                    if isinstance(dimension, dict)
                 ]
-                metrics = dedupe_metrics_by_contract_key(
-                    [collapse_metric_to_primary_event(metric) for metric in raw_metrics]
-                )
-                if not metrics:
-                    continue
-                kpis.append({**kpi, "metrics": metrics})
-            if not kpis:
-                continue
-            kpi_categories.append({**category, "kpis": kpis})
-        if not kpi_categories:
+                for metric in kpi.get("metrics") or []:
+                    if not isinstance(metric, dict):
+                        continue
+                    entries.append(
+                        {
+                            "goal_name": goal_name,
+                            "category_name": category_name,
+                            "kpi_name": kpi_name,
+                            "metric": metric,
+                            "dimensions": dimensions,
+                        }
+                    )
+
+    if not entries:
+        return []
+
+    collapsed_metrics = _collapse_metrics_across_goals(
+        [entry["metric"] for entry in entries]
+    )
+
+    rebuilt: List[Dict[str, Any]] = []
+    for metric in collapsed_metrics:
+        matching_entries = [
+            entry
+            for entry in entries
+            if _metrics_share_heal_collapse_bucket(entry["metric"], metric)
+        ]
+        if not matching_entries:
             continue
-        collapsed_goals.append({**goal, "kpi_categories": kpi_categories})
-    return collapsed_goals
+        best_entry = max(
+            matching_entries,
+            key=lambda entry: _metric_heal_priority_score(entry["metric"]),
+        )
+        upsert_metrics_into_goals(
+            rebuilt,
+            goal_name=str(best_entry.get("goal_name") or "Audit Prescription"),
+            category_name=str(best_entry.get("category_name") or "Button / CTA"),
+            kpi_name=str(
+                best_entry.get("kpi_name") or str(metric.get("metric_name") or "Interaction")
+            ),
+            metrics=[metric],
+            dimensions=list(best_entry.get("dimensions") or []),
+        )
+    return rebuilt
