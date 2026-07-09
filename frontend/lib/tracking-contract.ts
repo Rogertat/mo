@@ -195,12 +195,14 @@ export function contractToTechnicalFix(
 
 /** Click subtype keys aligned with tracking blueprint seeds. */
 const CLICK_FILTER_KEYS = new Set([
-  "cta",
+  "button_click",
   "text_link",
   "logo_home",
   "click_phone",
   "click_whatsapp",
   "click_to_top",
+  "card_click",
+  "image_click",
   "hero_banner",
   "popup",
   "dropdown",
@@ -208,12 +210,14 @@ const CLICK_FILTER_KEYS = new Set([
 ])
 
 const LAUNCH_CLICK_CATEGORY: Record<string, string> = {
-  cta: "Internal Campaign",
+  button_click: "Internal Campaign",
   text_link: "Text Link",
   logo_home: "Logo / Home",
   click_phone: "Phone Click",
   click_whatsapp: "WhatsApp Click",
   click_to_top: "Back to Top",
+  card_click: "Card Click",
+  image_click: "Image Click",
   hero_banner: "Hero Banner",
   popup: "Pop-up",
   dropdown: "Dropdown",

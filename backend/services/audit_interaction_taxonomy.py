@@ -9,7 +9,7 @@ from sqlmodel import Session
 from services.audit_interaction_filter_service import get_audit_interaction_filters
 
 
-_GENERIC_INTERACTION_FILTER_KEYS = frozenset({"button_click", "cta"})
+_GENERIC_INTERACTION_FILTER_KEYS = frozenset({"button_click"})
 
 
 def _merge_interaction_filter_key(

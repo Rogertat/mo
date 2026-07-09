@@ -286,8 +286,8 @@ def _gtm_flat_click_row(
 def _gtm_tracking_blueprint_rows() -> List[Dict[str, Any]]:
     return [
         _gtm_flat_click_row(
-            interaction_filter_key="cta",
-            label="CTA Click",
+            interaction_filter_key="button_click",
+            label="Button click",
             scenario_id="gtm_cta_tracking",
             sort_order=0,
         ),
@@ -322,15 +322,15 @@ def _gtm_tracking_blueprint_rows() -> List[Dict[str, Any]]:
             sort_order=5,
         ),
         _gtm_flat_click_row(
-            interaction_filter_key="hero_banner",
-            label="Hero Banner Click",
+            interaction_filter_key="card_click",
+            label="Card click",
             scenario_id="gtm_cta_tracking",
             sort_order=6,
         ),
         _gtm_flat_click_row(
-            interaction_filter_key="popup",
-            label="Pop-up Open",
-            scenario_id="gtm_cta_tracking",
+            interaction_filter_key="image_click",
+            label="Image click",
+            scenario_id="image_click_tracking",
             sort_order=7,
         ),
         _gtm_flat_click_row(

@@ -16,6 +16,9 @@ from services.audit_interaction_filter_defaults import (
 )
 from services.audit_interaction_filter_mappings import AuditInteractionFilters
 
+# Legacy keys removed from audit_interaction_registry.json — deactivated on registry sync.
+_RETIRED_FILTER_KEYS = frozenset({"cta"})
+
 _TAXONOMY_BY_KEY = seed_filter_key_defaults_by_key()
 
 
@@ -205,8 +208,10 @@ def sync_audit_interaction_filters_from_registry(session: Session) -> Dict[str, 
     stats = {
         "filter_keys_inserted": 0,
         "filter_keys_updated": 0,
+        "filter_keys_deactivated": 0,
         "mappings_inserted": 0,
         "mappings_updated": 0,
+        "mappings_deactivated": 0,
     }
     now = datetime.now(timezone.utc)
 
@@ -280,6 +285,23 @@ def sync_audit_interaction_filters_from_registry(session: Session) -> Dict[str, 
         existing.updated_at = now
         session.add(existing)
         stats["mappings_updated"] += 1
+
+    for key, row in existing_keys.items():
+        if key not in _RETIRED_FILTER_KEYS or not getattr(row, "is_active", True):
+            continue
+        row.is_active = False
+        row.updated_at = now
+        session.add(row)
+        stats["filter_keys_deactivated"] += 1
+
+    for row in session.exec(select(AuditInteractionFilterMappingDB)).all():
+        source = str(getattr(row, "source_key", "") or "").strip().lower()
+        if source not in _RETIRED_FILTER_KEYS or not getattr(row, "is_active", True):
+            continue
+        row.is_active = False
+        row.updated_at = now
+        session.add(row)
+        stats["mappings_deactivated"] += 1
 
     if any(stats.values()):
         session.commit()

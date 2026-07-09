@@ -65,8 +65,29 @@ def candidates_to_discoveries(
             continue
         seen_ids.add(discovery_id)
 
+        enriched_meta = dict(candidate.element_metadata)
+        element = candidate.element if isinstance(candidate.element, dict) else {}
+        for key in (
+            "tag",
+            "href",
+            "class",
+            "text",
+            "aria_label",
+            "selector",
+            "nearest_heading",
+            "has_image",
+            "role",
+            "input_type",
+            "parent_container",
+        ):
+            value = element.get(key)
+            if value is not None and str(value).strip() and not enriched_meta.get(key):
+                enriched_meta[key] = value
+        if element.get("placement_id") and not enriched_meta.get("placement_id"):
+            enriched_meta["placement_id"] = element.get("placement_id")
+
         filter_key, confidence, classifier_signals = classify_interaction(
-            candidate.element_metadata,
+            enriched_meta,
             session=session,
             classification_cache=classification_cache,
         )

@@ -33,7 +33,6 @@ GTM_CLICK_INTERACTION_FILTER_KEYS = frozenset(
         "logo_home",
         "click_phone",
         "click_whatsapp",
-        "cta",
         "click_to_top",
         "card_click",
         "image_click",

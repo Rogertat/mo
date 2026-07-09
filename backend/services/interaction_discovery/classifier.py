@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import Any, Dict, Optional, Tuple
 
 from services.audit_interaction_filter_service import get_audit_interaction_filters
+from services.interaction_discovery.gtm_click_segregation import classify_gtm_click_interaction
+from services.legacy_click_filter_keys import normalize_legacy_click_filter_key
 
 
 def classify_interaction(
@@ -16,8 +18,8 @@ def classify_interaction(
     """
     Return (interaction_filter_key, confidence, signals).
 
-    Uses registry mappings only (same resolver as audit scenario classification).
-    Does not apply default_click_filter_key — unresolved stays null.
+    Uses registry mappings first, then GTM click segregation heuristics for
+    unclassified click-shaped elements (tag, URL, CSS class, placement).
     """
     meta = dict(element_metadata or {})
     signals: Dict[str, Any] = {"inputs": dict(meta)}
@@ -28,6 +30,7 @@ def classify_interaction(
     else:
         resolved = filters.resolve_filter_key("", meta)
     if resolved:
+        resolved = normalize_legacy_click_filter_key(resolved)
         if meta.get("link_kind"):
             signals["rule"] = "link_kind_filter_key"
             return resolved, 0.98, signals
@@ -44,6 +47,11 @@ def classify_interaction(
             return resolved, 0.85, signals
         signals["rule"] = "resolver"
         return resolved, 0.8, signals
+
+    segregated, confidence, seg_signals = classify_gtm_click_interaction(meta)
+    if segregated:
+        signals.update(seg_signals)
+        return segregated, confidence, signals
 
     signals["reason"] = "no_matching_rule"
     return None, 0.0, signals

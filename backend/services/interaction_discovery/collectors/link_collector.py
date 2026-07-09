@@ -48,18 +48,34 @@ async def _element_snapshot(link, *, page_url: str) -> dict:
                 const href = el.href || el.getAttribute('href') || '';
                 const text = clean(el.innerText || el.textContent || '');
                 const aria = clean(el.getAttribute('aria-label') || '');
+                const className = typeof el.className === 'string' ? el.className.trim() : '';
+                const role = clean(el.getAttribute('role') || '');
+                let parentContainer = '';
+                try {
+                    if (el.closest('header, nav, [role="navigation"]')) parentContainer = 'header';
+                    else if (el.closest('footer')) parentContainer = 'footer';
+                    else if (el.closest('form')) parentContainer = 'form';
+                    else if (el.closest('[class*="modal" i], [role="dialog"]')) parentContainer = 'modal';
+                    else if (el.closest('[class*="card" i], article, [class*="product" i]')) parentContainer = 'card';
+                    else if (el.closest('[class*="floating" i], [class*="fixed" i]')) parentContainer = 'floating_widget';
+                } catch (e) {}
                 let selector = el.tagName.toLowerCase();
                 if (el.id) selector += '#' + el.id;
-                else if (el.className && typeof el.className === 'string') {
-                    const cls = el.className.trim().split(/\\s+/).slice(0, 2).join('.');
+                else if (className) {
+                    const cls = className.trim().split(/\\s+/).slice(0, 2).join('.');
                     if (cls) selector += '.' + cls;
                 }
+                const img = el.querySelector && el.querySelector('img[src]');
                 return {
                     tag: (el.tagName || '').toLowerCase(),
                     text: text || aria,
                     href: href,
                     aria_label: aria,
                     selector: selector,
+                    class: className,
+                    role: role,
+                    parent_container: parentContainer,
+                    has_image: Boolean(img),
                 };
             }"""
         )
@@ -145,9 +161,32 @@ async def collect_link_candidates(
                 element["placement_id"] = placement_id
                 metadata["placement_id"] = placement_id
                 text = str(element.get("text") or "")
-                if _is_probable_logo_home(href, text, placement_id):
+                class_blob = " ".join(
+                    [
+                        str(element.get("class") or ""),
+                        str(element.get("selector") or ""),
+                        str(element.get("parent_container") or ""),
+                    ]
+                ).lower()
+                href_low = href.lower()
+                if (
+                    href_low in {"#top", "#scroll-top", "#back-to-top"}
+                    or (
+                        href_low.startswith("#")
+                        and any(
+                            token in class_blob
+                            for token in ("back-to-top", "scroll-top", "to-top", "totop")
+                        )
+                    )
+                ):
+                    metadata["interaction_kind"] = "click_to_top"
+                elif _is_probable_logo_home(href, text, placement_id):
                     metadata["nav_role"] = "logo_home"
                     signals["logo_home_heuristic"] = True
+                elif element.get("has_image"):
+                    metadata["link_kind"] = "image_click"
+                else:
+                    metadata["link_kind"] = "text_link"
                 if placement_id == "hero_banner":
                     signals["placement"] = "hero_banner"
 

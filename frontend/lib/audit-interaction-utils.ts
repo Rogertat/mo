@@ -323,8 +323,21 @@ type ScopedMetadataRule = {
 
 const SCOPED_METADATA_RULES: ScopedMetadataRule[] = [
   {
-    keys: ["button_click", "cta"],
-    labels: ["Button click", "button_click", "CTA click", "cta"],
+    keys: ["button_click", "card_click", "text_link", "logo_home", "image_click", "click_to_top"],
+    labels: [
+      "Button click",
+      "button_click",
+      "Card click",
+      "card_click",
+      "Text link click",
+      "text_link",
+      "Logo/Home click",
+      "logo_home",
+      "Image click",
+      "image_click",
+      "Click to top",
+      "click_to_top",
+    ],
     scenarioPatterns: [/^(aep|gtm)_cta_/, /^cta_interaction_/, /^button_click/, /^gtm_cta_/],
     labelKind: "control",
   },
@@ -475,17 +488,17 @@ function usesScopedInteractionMetadata(auditType: string): boolean {
 
 const AEP_CLICK_FILTER_KEYS = new Set([
   "button_click",
-  "cta",
   "text_link",
   "logo_home",
   "click_phone",
   "click_whatsapp",
   "click_to_top",
+  "card_click",
+  "image_click",
   "hero_banner",
   "popup",
   "dropdown",
   "location",
-  "card_click",
 ])
 
 function parseExpectedEventFromDetailText(...sources: string[]): string {
@@ -1470,7 +1483,7 @@ function buildPropertiesFromMetric(
 function interactionTypeToFallbackFilterKey(interactionType: string): string | null {
   switch (interactionType) {
     case "Click":
-      return "cta"
+      return "button_click"
     case "Form":
       return "form"
     case "Scroll":

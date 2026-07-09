@@ -65,6 +65,17 @@ async def _element_snapshot(button) -> dict:
                     }
                 } catch (e) {}
                 const className = typeof el.className === 'string' ? el.className.trim() : '';
+                const role = clean(el.getAttribute('role') || '');
+                const inputType = clean(el.getAttribute('type') || '');
+                let parentContainer = '';
+                try {
+                    if (el.closest('header, nav, [role="navigation"]')) parentContainer = 'header';
+                    else if (el.closest('footer')) parentContainer = 'footer';
+                    else if (el.closest('form')) parentContainer = 'form';
+                    else if (el.closest('[class*="modal" i], [role="dialog"]')) parentContainer = 'modal';
+                    else if (el.closest('[class*="card" i], article, [class*="product" i]')) parentContainer = 'card';
+                    else if (el.closest('[class*="floating" i], [class*="fixed" i]')) parentContainer = 'floating_widget';
+                } catch (e) {}
                 return {
                     tag: (el.tagName || '').toLowerCase(),
                     text: text || aria,
@@ -72,7 +83,10 @@ async def _element_snapshot(button) -> dict:
                     aria_label: aria,
                     selector: selector,
                     class: className,
+                    role: role,
+                    input_type: inputType,
                     nearest_heading: nearestHeading,
+                    parent_container: parentContainer,
                 };
             }"""
         )
@@ -101,8 +115,11 @@ async def collect_button_candidates(page, *, page_url: str) -> List[RawInteracti
             }
             selector = str(element.get("selector") or "").lower()
             class_name = str(element.get("class") or "").lower()
-            haystack = f"{selector} {class_name}"
-            if "nav-dropdown-toggle" in haystack:
+            href = str(element.get("href") or "").lower()
+            haystack = f"{selector} {class_name} {href}"
+            if any(token in haystack for token in ("back-to-top", "scroll-top", "to-top", "totop")):
+                metadata["interaction_kind"] = "click_to_top"
+            elif "nav-dropdown-toggle" in haystack:
                 metadata["interaction_kind"] = "hover_dropdown"
             elif "search-toggle" in haystack:
                 metadata["interaction_kind"] = "search"

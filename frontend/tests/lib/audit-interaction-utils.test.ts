@@ -792,8 +792,8 @@ describe("audit-interaction-utils", () => {
     setAuditInteractionFilters({
       filterKeys: [
         {
-          key: "cta",
-          label: "CTA Click",
+          key: "button_click",
+          label: "Button click",
           is_active: true,
           sort_order: 0,
         },
@@ -813,11 +813,11 @@ describe("audit-interaction-utils", () => {
         scenario_id: "gtm_cta_tracking_missing",
         category: "Interaction Tracking Audit",
         status: "FAIL",
-        interaction_filter_key: "cta",
+        interaction_filter_key: "button_click",
         details: 'CTA "Get Started" was clicked but no GA4 collect hit was detected',
         evidence: ['Button: <a> "Talk to Us" pos=(0,0) [section="Grow with Confidence"]'],
         expected_contract: {
-          interaction_filter_key: "cta",
+          interaction_filter_key: "button_click",
           datalayer_event_name: "cta_click",
           expected_datalayer_push: {
             event: "cta_click",

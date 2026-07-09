@@ -24,7 +24,7 @@ _FILTER_KEY_BY_LINK_KIND = {
 }
 
 _CTA_FILTER_KEYS = frozenset(
-    {"cta", "logo_home", "hero_banner", "card_click", "button_click", "text_link"}
+    {"logo_home", "hero_banner", "card_click", "button_click", "text_link"}
 )
 _CTA_SKIP_KEYS = frozenset(
     {
@@ -78,7 +78,7 @@ def filter_inventory_for_hover(
         link_kind = str(meta.get("link_kind") or "").strip().lower()
         if link_kind in {"tel", "whatsapp"}:
             continue
-        if tag in _HOVER_TAGS or filter_key in {"cta", "logo_home", "hero_banner"}:
+        if tag in _HOVER_TAGS or filter_key in {"logo_home", "hero_banner", "button_click"}:
             matched.append(item)
         if len(matched) >= limit:
             break
@@ -377,7 +377,7 @@ async def collect_cta_locators_from_inventory(
         # scope containing the GENERIC click keys must also pick up unclassified CTA-shaped items
         # by tag — otherwise a button_click/text_link/cta-scoped audit probes nothing on pages
         # whose buttons/links carry no placement/link-kind signal (vasopotweb, 2026-07-02).
-        generic = allowed & {"cta", "button_click", "text_link"}
+        generic = allowed & {"button_click", "text_link"}
         if generic:
             for item in filter_inventory_for_cta(inventory, limit=limit):
                 key = str(item.get("interaction_filter_key") or "").strip().lower()
@@ -389,7 +389,7 @@ async def collect_cta_locators_from_inventory(
                     if tag in ("button", "input")
                     else ("text_link" if tag == "a" else "")
                 )
-                if "cta" in generic or (tag_key and tag_key in generic):
+                if tag_key and tag_key in generic:
                     scoped.append(item)
         seen_markers: set = set()
         source_items = []

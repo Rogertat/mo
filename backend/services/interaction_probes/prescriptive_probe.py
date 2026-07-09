@@ -540,7 +540,7 @@ def enrich_aep_cta_scenario_prescriptive(
     # found" right after two card controls were clicked — vasopotweb, 2026-07-02). Only resolve
     # from the label when the row carries no specific key.
     existing_key = str(scenario.get("interaction_filter_key") or "").strip().lower()
-    if existing_key and existing_key != "cta":
+    if existing_key and existing_key not in {"", "cta"}:
         filter_key = existing_key
     else:
         filter_key = _resolve_cta_filter_key(label, section, placement)
@@ -552,10 +552,9 @@ def enrich_aep_cta_scenario_prescriptive(
         "nearest_heading": section,
     }
     expected = generate_contract(filter_key, platform, element, session=session)
-    if expected is None and filter_key != "cta":
-        # Subtype has no blueprint row — try the generic click contract before giving up, so a
-        # card_click/button_click row is still judged against the linkClicks contract.
-        expected = generate_contract("cta", platform, element, session=session)
+    if expected is None and filter_key not in {"", "cta", "button_click"}:
+        # Subtype has no blueprint row — try the generic click contract before giving up.
+        expected = generate_contract("button_click", platform, element, session=session)
     if expected is None:
         # No contract at all: keep the row's LEGACY verdict only when link-click evidence exists.
         scenario["prescriptive_mode"] = True
@@ -724,4 +723,4 @@ def _resolve_cta_filter_key(
         return "logo_home"
     if "popup" in haystack or "modal" in haystack:
         return "popup"
-    return "cta"
+    return "button_click"
