@@ -2460,6 +2460,7 @@ class AdvancedAnalyticsAuditEngine:
         from services.interaction_probes.inventory_utils import (
             collect_cta_locators_from_inventory,
             discovery_selector,
+            filter_keys_in_inventory_pairs,
             inventory_card_context,
             inventory_control_label,
             supplement_resolved_inventory_pairs,
@@ -2497,6 +2498,7 @@ class AdvancedAnalyticsAuditEngine:
             )
         else:
             inventory_pairs = await collect_cta_locators_from_inventory(page, inventory)
+        self._auditable_interaction_filter_keys = filter_keys_in_inventory_pairs(inventory_pairs)
         use_inventory_cta = bool(inventory_pairs)
 
         # Broad selector set: include anchors that act like buttons (many sites do not use role="button")
@@ -3128,6 +3130,20 @@ class AdvancedAnalyticsAuditEngine:
                 not allowed_cta_keys or inv_classified_key in allowed_cta_keys
             ):
                 interaction_filter_key = inv_classified_key
+            inv_meta = (inv_item or {}).get("element_metadata") or {} if isinstance(inv_item, dict) else {}
+            link_kind = str(inv_meta.get("link_kind") or "").strip().lower()
+            interaction_kind = str(inv_meta.get("interaction_kind") or "").strip().lower()
+            # Segregation overrides beat stale discovery keys (e.g. team-card stored as button_click).
+            if "team-card" in inv_class or "team-card" in class_lower:
+                interaction_filter_key = "card_click"
+            elif link_kind == "text_link" or interaction_kind == "text_link":
+                interaction_filter_key = "text_link"
+            elif (
+                tag == "a"
+                and in_nav
+                and interaction_filter_key in {"button_click", "cta", ""}
+            ):
+                interaction_filter_key = "text_link"
             scoped_allow = (
                 in_nav
                 and (not is_first_page)
