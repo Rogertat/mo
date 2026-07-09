@@ -3,11 +3,127 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Dict, List
 from urllib.parse import parse_qs, unquote
 
 GA4_HOST_SUFFIXES = ("google-analytics.com", "g.doubleclick.net", "google.com")
 GA4_PATHS = ("/collect", "/g/collect", "/mp/collect")
+
+# Auto-fired GA4 events that are not user click interactions.
+GA4_BASELINE_EVENT_NAMES = frozenset(
+    {
+        "scroll",
+        "page_view",
+        "page_scroll",
+        "user_engagement",
+        "scroll_depth",
+        "scrolldepth",
+        "scroll depth",
+        "percent_scrolled",
+        "percentage_scrolled",
+    }
+)
+
+# GTM audit: the nine click interaction categories selected in the UI.
+GTM_CLICK_INTERACTION_FILTER_KEYS = frozenset(
+    {
+        "button_click",
+        "text_link",
+        "logo_home",
+        "click_phone",
+        "click_whatsapp",
+        "cta",
+        "click_to_top",
+        "card_click",
+        "image_click",
+    }
+)
+
+GA4_CTA_LINK_PROOF_EVENT_NAMES = frozenset(
+    {
+        "custom_link",
+        "internal_link",
+        "internal_campaign_click",
+        "outbound_link",
+        "nav_click",
+        "navigation_click",
+    }
+)
+
+
+def normalize_ga4_event_name(raw: str) -> str:
+    try:
+        return re.sub(r"[\s\-_]+", "_", (raw or "").strip().lower())
+    except Exception:
+        return (raw or "").strip().lower()
+
+
+def is_ga4_baseline_event_name(norm_name: str) -> bool:
+    """True when a normalized GA4 event is ambient page noise, not a click."""
+    if not norm_name:
+        return False
+    baseline = {normalize_ga4_event_name(n) for n in GA4_BASELINE_EVENT_NAMES}
+    if norm_name in baseline:
+        return True
+    if norm_name.startswith("page_view") or norm_name.startswith("page_scroll"):
+        return True
+    if "scroll" in norm_name:
+        return True
+    if norm_name.startswith("user_engagement"):
+        return True
+    return False
+
+
+def is_ga4_click_proof_event_name(norm_name: str) -> bool:
+    """
+    True when a GA4 ``en`` value proves a click interaction fired on g/collect.
+
+    GTM click audits treat any non-baseline event name containing ``click`` as valid
+    proof (e.g. internalcampaignClick, cta_click, banner_click).
+    """
+    if not norm_name or is_ga4_baseline_event_name(norm_name):
+        return False
+    if norm_name in ("file_download", "form_submit", "generate_lead"):
+        return True
+    if norm_name in GA4_CTA_LINK_PROOF_EVENT_NAMES:
+        return True
+    if norm_name.endswith("_link"):
+        return True
+    if "click" in norm_name or norm_name.endswith("_click"):
+        return True
+    return False
+
+
+def ga4_event_name_from_push(push: Dict[str, Any]) -> str:
+    if not isinstance(push, dict):
+        return ""
+    for key in ("event", "eventName", "en"):
+        value = str(push.get(key) or "").strip()
+        if value:
+            return value
+    return ""
+
+
+def gtm_click_proof_event_names(pushes: List[Dict[str, Any]]) -> List[str]:
+    """Distinct GA4 event names from pushes/beacons that qualify as click proof."""
+    names: List[str] = []
+    seen: set[str] = set()
+    for push in pushes or []:
+        raw = ga4_event_name_from_push(push)
+        norm = normalize_ga4_event_name(raw)
+        if not raw or not is_ga4_click_proof_event_name(norm):
+            continue
+        key = norm
+        if key in seen:
+            continue
+        seen.add(key)
+        names.append(raw)
+    return names
+
+
+def is_gtm_click_interaction_filter_key(filter_key: str) -> bool:
+    return str(filter_key or "").strip().lower() in GTM_CLICK_INTERACTION_FILTER_KEYS
 
 
 def is_ga4_collect_url(url: str) -> bool:
