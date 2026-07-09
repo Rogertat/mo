@@ -28,7 +28,9 @@ const AREA_DEFS: { key: string; label: string; stepIds: string[] }[] = [
   { key: "datastream", label: "Data link", stepIds: ["datastream"] },
   { key: "tags_extension", label: "Web SDK extension", stepIds: ["websdk_extension"] },
   { key: "tags_rules", label: "Web SDK rules", stepIds: ["xdm_data_elements", "websdk_rules"] },
-  { key: "publish", label: "Build & publish", stepIds: ["library_build"] },
+  // library_prepare/revisions/attach only exist on runs after the publish row was
+  // split into sub-steps; older runs carry just library_build (absent ids are skipped).
+  { key: "publish", label: "Build & publish", stepIds: ["library_prepare", "library_revisions", "library_attach", "library_build"] },
 ]
 
 export function deployReadiness(steps?: ImplementationStep[] | null): DeployReadiness {

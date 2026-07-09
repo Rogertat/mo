@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import hashlib
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 WEBSDK_EXTENSION_NAME = "Adobe Experience Platform Web SDK"
 
@@ -91,8 +91,13 @@ class TagsClient(ABC):
         remove_revision_rows: Optional[Dict[str, List[str]]] = None,
         remove_rows_by_origin: Optional[Dict[str, List[str]]] = None,
         library_name: str = "",
+        on_phase: Optional[Callable[[str], Awaitable[None]]] = None,
     ) -> Dict[str, Any]:
         """Build + publish the library so Web SDK rules and data elements go live (WBS 2.3).
+
+        ``on_phase`` (optional) is awaited as the publish enters each internal phase —
+        ``prepare_library`` -> ``revisions`` -> ``attach`` -> ``build`` — so callers can
+        surface sub-step progress for this multi-minute operation.
 
         ``remove_rows_by_origin`` (Phase 4) strips only the library rows whose ORIGIN
         resource id matches — the per-row rollback: one rule leaves the library, every
@@ -227,7 +232,13 @@ class MockTagsClient(TagsClient):
         remove_revision_rows: Optional[Dict[str, List[str]]] = None,
         remove_rows_by_origin: Optional[Dict[str, List[str]]] = None,
         library_name: str = "",
+        on_phase: Optional[Callable[[str], Awaitable[None]]] = None,
     ) -> Dict[str, Any]:
+        # Emit the same phase sequence the live publish reports, so progress sub-steps
+        # can be exercised end-to-end in mock mode.
+        if on_phase is not None:
+            for phase in ("prepare_library", "revisions", "attach", "build"):
+                await on_phase(phase)
         # Deterministic fake revision rows per attached resource — lets the manifest /
         # surgical-rollback pipeline (Phase 2) run end-to-end in mock mode.
         attached_revision_rows = {
@@ -354,6 +365,7 @@ class RealTagsClient(TagsClient):
         remove_revision_rows: Optional[Dict[str, List[str]]] = None,
         remove_rows_by_origin: Optional[Dict[str, List[str]]] = None,
         library_name: str = "",
+        on_phase: Optional[Callable[[str], Awaitable[None]]] = None,
     ) -> Dict[str, Any]:
         return await self._service.build_and_publish_websdk(
             self._token, self._credentials, property_id, environment,
@@ -364,6 +376,7 @@ class RealTagsClient(TagsClient):
             remove_resource_ids=remove_resource_ids,
             remove_revision_rows=remove_revision_rows,
             remove_rows_by_origin=remove_rows_by_origin,
+            on_phase=on_phase,
         )
 
     async def disable_resources_for_rollback(

@@ -407,7 +407,12 @@ async def run_aep_heal_fix(
 
     publish: Dict[str, Any] = {}
     if applied:
-        await report("library_build", "running")
+        from services.websdk_publish import make_library_publish_progress
+
+        # The publish is minutes of sequential Reactor work; surface its internal
+        # phases as separate progress steps instead of one silent library_build row.
+        advance_publish_substep, on_publish_phase = make_library_publish_progress(report)
+        await advance_publish_substep("library_prepare")
         # The library must CARRY the created resources — a Reactor build ships only what is
         # attached (+ the published upstream baseline, which is empty on the test property).
         created_resource_ids = {
@@ -423,7 +428,10 @@ async def run_aep_heal_fix(
             environment_id=environment_id,
             resource_ids=created_resource_ids,
             library_name=f"AEP Auto-Heal {correlation_id}".strip(),
+            on_phase=on_publish_phase,
         ) or {}
+        # A client that emitted no phases still ends with every sub-step completed.
+        await advance_publish_substep("library_build")
         # Rollback strips OUR rows from this library and republishes; on a JOINED library
         # (Phase 2: ownership "existing") everything else in it belongs to the customer and
         # survives. attached_revision_rows are the exact rows this publish created — UNION

@@ -14,7 +14,8 @@ function step(id: string, status: ImplementationStep["status"], mock = false): I
 }
 
 const CLOUD = ["tenant_id", "datatypes", "fieldgroup", "schema", "dataset"]
-const ALL_STEP_IDS = [...CLOUD, "datastream", "websdk_extension", "xdm_data_elements", "websdk_rules", "library_build"]
+const PUBLISH = ["library_prepare", "library_revisions", "library_attach", "library_build"]
+const ALL_STEP_IDS = [...CLOUD, "datastream", "websdk_extension", "xdm_data_elements", "websdk_rules", ...PUBLISH]
 
 function allSteps(status: ImplementationStep["status"], mock = false) {
   return ALL_STEP_IDS.map((id) => step(id, status, mock))
@@ -56,5 +57,21 @@ describe("deployReadiness", () => {
   it("groups areas correctly", () => {
     const keys = deployReadiness([]).areas.map((a) => a.key)
     expect(keys).toEqual(["cloud", "datastream", "tags_extension", "tags_rules", "publish"])
+  })
+
+  it("publish area: an old run with only library_build still reads ready", () => {
+    const oldIds = [...CLOUD, "datastream", "websdk_extension", "xdm_data_elements", "websdk_rules", "library_build"]
+    const r = deployReadiness(oldIds.map((id) => step(id, "completed")))
+    expect(r.areas.find((a) => a.key === "publish")!.ready).toBe(true)
+    expect(r.overallReady).toBe(true)
+  })
+
+  it("publish area: a running publish sub-step keeps publish not ready", () => {
+    const steps = allSteps("completed").map((s) =>
+      s.id === "library_attach" ? step("library_attach", "running") : s
+    )
+    const r = deployReadiness(steps)
+    expect(r.areas.find((a) => a.key === "publish")!.ready).toBe(false)
+    expect(r.overallReady).toBe(false)
   })
 })
