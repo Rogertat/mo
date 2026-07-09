@@ -226,10 +226,17 @@ const LAUNCH_CLICK_CATEGORY: Record<string, string> = {
 
 function detectFormEventName(scenarioId: string | undefined, isGtm: boolean): string {
   const id = String(scenarioId || "").toLowerCase()
-  if (id.includes("submit")) {
-    return isGtm ? "form_submit" : "formSubmit"
+  if (isGtm) {
+    if (id.includes("validation")) return "formValidationError"
+    if (id.includes("complete")) return "formComplete"
+    if (id.includes("load")) return "formLoad"
+    if (id.includes("submit")) return "formSubmitted"
+    return "formStart"
   }
-  return isGtm ? "form_start" : "formStart"
+  if (id.includes("submit")) {
+    return "formSubmit"
+  }
+  return "formStart"
 }
 
 /**

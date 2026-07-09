@@ -4109,12 +4109,29 @@ class AdvancedAnalyticsAuditEngine:
         return self._apply_interaction_filter_keys(list(best_by_identity.values()))
 
     async def _run_gtm_form_checks(self, url: str) -> List[Dict[str, Any]]:
-        """Detect GA4 form_start coverage on visible forms (no submission)."""
+        """Detect GA4 form lifecycle events (load, start, validation, complete) on visible forms."""
         scenarios: List[Dict[str, Any]] = []
         page = self.page
         if not page:
             return scenarios
 
+        from services.gtm_form_audit import (
+            build_gtm_form_phase_scenario,
+            gtm_fill_form_for_complete,
+            gtm_submit_form,
+            gtm_wait_for_ga4,
+            simulate_form_start_on_field,
+        )
+        from services.gtm_form_events import (
+            GTM_FORM_PHASE_COMPLETE,
+            GTM_FORM_PHASE_LOAD,
+            GTM_FORM_PHASE_START,
+            GTM_FORM_PHASE_VALIDATION,
+            detect_form_phase_in_hits,
+            extract_ga4_form_label,
+            find_form_phase_events,
+            first_form_phase_event_name,
+        )
         from services.interaction_discovery.platform_utils import prescriptive_probe_context
 
         prescriptive_mode, platform = prescriptive_probe_context(
@@ -4122,9 +4139,7 @@ class AdvancedAnalyticsAuditEngine:
             self.audit_type or "gtm",
         )
         ga4_hits_before_forms = len(self.ga4_hits)
-
-        # After simulating first-field interaction, wait for debounced/batched GA4 form_start hits.
-        FORM_START_GA4_WAIT_MS = 10000
+        page_label = self._page_label(url)
 
         # Do not click CTAs to open modals before form detection: single-page audits should only
         # evaluate forms already visible in the DOM (avoids false form_start rows for modal-only flows).
@@ -4247,198 +4262,59 @@ class AdvancedAnalyticsAuditEngine:
                 ),
             }
 
-        def _extract_ga4_form_label(ev: Dict[str, Any]) -> str:
-            """Prefer GA4 ep.event_label for naming the form, fall back to other common keys."""
-            try:
-                params = ev.get("parameters") or {}
-                for k in ("ep.event_label", "ep.form_name", "ep.event_name", "ep.form_id"):
-                    v = params.get(k)
-                    if isinstance(v, str) and v.strip():
-                        return v.strip()
-            except Exception:
-                pass
-            return ""
+        # --- formLoad: page-load GA4 hits captured before any form interaction ---
+        load_hits = list(self.ga4_hits[:ga4_hits_before_forms])
+        load_detected = detect_form_phase_in_hits(load_hits, GTM_FORM_PHASE_LOAD)
+        load_evidence = [
+            f"Forms detected: {len(visible_form_indices)}",
+            f"GA4 formLoad events on page load: {len(find_form_phase_events(load_hits, GTM_FORM_PHASE_LOAD))}",
+        ]
+        if load_detected:
+            load_name = first_form_phase_event_name(load_hits, GTM_FORM_PHASE_LOAD)
+            if load_name:
+                load_evidence.append(f"Observed event: {load_name}")
+        scenarios.append(
+            build_gtm_form_phase_scenario(
+                phase=GTM_FORM_PHASE_LOAD,
+                page_label=page_label,
+                detected=load_detected,
+                evidence=load_evidence,
+                forms_detected=len(visible_form_indices),
+            )
+        )
 
         # Iterate over visible forms only (renumbered 1..N for reporting)
         for display_index, fi in enumerate(visible_form_indices, start=1):
             form = forms.nth(fi)
-
-            # ========== FORM START DETECTION ==========
-            # Check for form start events before submission
             before_start_len = len(self.ga4_hits)
-            
+
             try:
-                # Find first interactive field to simulate form start
                 first_field = form.locator(
                     "input:not([type='hidden']):not([type='submit']):not([type='button']), "
                     "textarea, select"
                 ).first
-                # Record identity for Excel/debugging
                 try:
                     desc = await _describe_form(form, first_field)
                 except Exception:
                     desc = await _describe_form(form, None)
-                
+
+                detected_label = ""
                 if await first_field.is_visible() and not await first_field.is_disabled():
-                    # Simulate form start interaction
-                    # Use click + type (vs fill) to better mimic real user interaction and
-                    # trigger GTM setups that rely on key events / input listeners.
-                    try:
-                        await first_field.click(timeout=2000)
-                    except Exception:
-                        # Click can fail for covered/animated elements; focus is best-effort fallback.
-                        await first_field.focus()
-                    # For non-text controls, try an interaction that triggers change/input events.
-                    try:
-                        tag = ((await first_field.evaluate("el => el.tagName")) or "").lower()
-                    except Exception:
-                        tag = ""
-                    ftype = ""
-                    try:
-                        ftype = ((await first_field.get_attribute("type")) or "").lower()
-                    except Exception:
-                        ftype = ""
-
-                    try:
-                        if tag == "select":
-                            # Trigger change on selects
-                            try:
-                                await first_field.select_option(index=1)
-                            except Exception:
-                                await first_field.select_option(index=0)
-                        elif ftype in {"checkbox", "radio"}:
-                            # Trigger input/change for checkbox/radio
-                            try:
-                                if not await first_field.is_checked():
-                                    await first_field.check()
-                                else:
-                                    await first_field.uncheck()
-                                    await first_field.check()
-                            except Exception:
-                                # Fall back to click toggle
-                                await first_field.click()
-                        else:
-                            # Default: type text to trigger key/input listeners
-                            await first_field.type("test", delay=80)
-                    except Exception:
-                        # Best-effort only — if interaction fails, proceed with wait and detection.
-                        pass
-
-                    # Some multi-field forms (e.g. contact pages) only emit GA4 formStart after a second
-                    # field receives focus/input, not solely from the first control.
-                    try:
-                        fields = form.locator(
-                            "input:not([type='hidden']):not([type='submit']):not([type='button']), "
-                            "textarea, select"
-                        )
-                        if await fields.count() >= 2:
-                            fld2 = fields.nth(1)
-                            if await fld2.is_visible(timeout=800) and not await fld2.is_disabled():
-                                await fld2.click(timeout=2000)
-                                t2 = ((await fld2.get_attribute("type")) or "").lower()
-                                tag2 = ((await fld2.evaluate("el => el.tagName")) or "").lower()
-                                if tag2 == "select":
-                                    try:
-                                        await fld2.select_option(index=1)
-                                    except Exception:
-                                        await fld2.select_option(index=0)
-                                elif t2 in {"checkbox", "radio"}:
-                                    try:
-                                        if not await fld2.is_checked():
-                                            await fld2.check()
-                                    except Exception:
-                                        await fld2.click()
-                                else:
-                                    await fld2.type("audit@example.com", delay=60)
-                    except Exception:
-                        pass
-
-                    # Wait for debounced/batched GA4 beacons
-                    await page.wait_for_timeout(FORM_START_GA4_WAIT_MS)
-                    try:
-                        await page.wait_for_load_state("networkidle", timeout=3000)
-                    except Exception:
-                        pass
-                    
-                    # Check if any GA4 events were triggered
+                    await simulate_form_start_on_field(form, first_field, page)
                     start_events = self.ga4_hits[before_start_len:]
-                    form_start_detected = False
-                    detected_label = ""
-                    detected_event_name = ""
-                    
-                    # Check for form start related events
-                    for event in start_events:
-                        event_name_raw = (event.get("eventName") or "").strip()
-                        event_name = event_name_raw.lower()
-                        # GA4 often uses camelCase (formStart); strip separators for robust matching.
-                        en_compact = re.sub(r"[\s_-]+", "", event_name)
-                        if any(
-                            keyword in event_name
-                            for keyword in [
-                                "form_start",
-                                "form start",
-                                "formstart",
-                                "form_begin",
-                                "form begin",
-                                "formbegin",
-                                "form_interact",
-                                "form interact",
-                            ]
-                        ) or ("formstart" in en_compact and len(en_compact) <= 48):
-                            form_start_detected = True
-                            detected_label = _extract_ga4_form_label(event)
-                            detected_event_name = event_name_raw
-                            break
-
-                        # Fallback: some implementations send a generic GA4 event name but store "Form Start"
-                        # in custom parameters (e.g., ep.event_action / ep.event_name).
-                        params = event.get("parameters") or {}
-                        try:
-                            ev_action = (params.get("ep.event_action") or "").lower()
-                            ev_name = (params.get("ep.event_name") or "").lower()
-                            ev_cat = (params.get("ep.event_category") or "").lower()
-                            fc_l = str(
-                                params.get("ep.formCategory")
-                                or params.get("ep.form_category")
-                                or ""
-                            ).strip().lower()
-                            fn = str(
-                                params.get("ep.formName")
-                                or params.get("ep.form_name")
-                                or ""
-                            ).strip()
-                            if (
-                                "form start" in ev_action
-                                or "form start" in ev_name
-                                or ("lead form" in ev_cat and "start" in ev_action)
-                                or (fc_l in ("start", "started", "begin") and bool(fn))
-                            ):
-                                form_start_detected = True
-                                detected_label = _extract_ga4_form_label(event)
-                                detected_event_name = event_name_raw or (
-                                    (event.get("eventName") or "").strip()
-                                )
-                                break
-                        except Exception:
-                            pass
-                    
-                    if not form_start_detected:
-                        if len(start_events) == 0:
-                            # Track missing start for this form; we will summarize after checking all forms.
-                            start_missing_forms.append(display_index)
-                        else:
-                            # GA4 events fired, but none match expected form start naming patterns
-                            observed = []
-                            try:
-                                for e in start_events:
-                                    observed.append(e.get("eventName") or "unknown_event")
-                            except Exception:
-                                observed = ["unknown_event"]
-                            start_mismatch_forms.append({"form_index": display_index, "observed_events": observed})
-                    else:
+                    matched = find_form_phase_events(start_events, GTM_FORM_PHASE_START)
+                    if matched:
                         forms_with_start += 1
                         start_detected_forms.add(display_index)
-                # Save identity + status (even if first field wasn't interactable)
+                        detected_label = extract_ga4_form_label(matched[0])
+                    elif not start_events:
+                        start_missing_forms.append(display_index)
+                    else:
+                        observed = [e.get("eventName") or "unknown_event" for e in start_events]
+                        start_mismatch_forms.append(
+                            {"form_index": display_index, "observed_events": observed}
+                        )
+
                 try:
                     forms_identity.append(
                         {
@@ -4451,44 +4327,98 @@ class AdvancedAnalyticsAuditEngine:
                 except Exception:
                     pass
             except Exception:
-                # If form start simulation fails, keep scanning other forms.
                 pass
 
-        # Emit a single summary row (Form Start only) per page.
-        # This keeps UI/Excel concise: one scenario instead of per-form rows.
+        # --- formStart summary ---
         if visible_forms > 0:
-            status = "PASS" if forms_with_start > 0 else "FAIL"
-            evidence: List[str] = [
+            start_detected = forms_with_start > 0
+            start_evidence: List[str] = [
                 f"Forms detected: {visible_forms}",
-                f"Forms with GA4 form_start: {forms_with_start}",
+                f"Forms with GA4 formStart: {forms_with_start}",
             ]
             if start_missing_forms:
-                evidence.append(f"Forms with no GA4 events on start: {start_missing_forms}")
+                start_evidence.append(f"Forms with no GA4 events on start: {start_missing_forms}")
             if start_mismatch_forms:
-                evidence.append(f"Forms with non-matching start events: {start_mismatch_forms}")
-
+                start_evidence.append(f"Forms with non-matching start events: {start_mismatch_forms}")
             scenarios.append(
-                {
-                    "scenario_id": "gtm_form_start",
-                    "scenario_title": "GA4 form_start detected",
-                    "status": status,
-                    "evidence": evidence,
-                    "details": (
-                        f"[{self._page_label(url)}] GA4 form_start was detected on at least one visible form."
-                        if status == "PASS"
-                        else f"[{self._page_label(url)}] No GA4 form_start was detected after interacting with visible forms."
-                    ),
-                    "recommendation": (
-                        "Form start is tracked; ensure it fires consistently across lead/important forms."
-                        if status == "PASS"
-                        else "Configure GTM/GA4 to fire a form_start event on first interaction (focus/input/change) and ensure consent does not block it."
-                    ),
-                }
+                build_gtm_form_phase_scenario(
+                    phase=GTM_FORM_PHASE_START,
+                    page_label=page_label,
+                    detected=start_detected,
+                    evidence=start_evidence,
+                    forms_detected=visible_forms,
+                )
             )
+
+            # --- formValidationError + formComplete on primary visible form ---
+            primary_form = forms.nth(visible_form_indices[0])
+            before_validation = len(self.ga4_hits)
+            try:
+                await gtm_submit_form(primary_form)
+                await gtm_wait_for_ga4(page)
+            except Exception:
+                pass
+            validation_hits = self.ga4_hits[before_validation:]
+            validation_detected = detect_form_phase_in_hits(
+                validation_hits, GTM_FORM_PHASE_VALIDATION
+            )
+            validation_evidence = [
+                f"Forms detected: {visible_forms}",
+                f"GA4 formValidationError after incomplete submit: "
+                f"{len(find_form_phase_events(validation_hits, GTM_FORM_PHASE_VALIDATION))}",
+            ]
+            if validation_detected:
+                val_name = first_form_phase_event_name(
+                    validation_hits, GTM_FORM_PHASE_VALIDATION
+                )
+                if val_name:
+                    validation_evidence.append(f"Observed event: {val_name}")
+            scenarios.append(
+                build_gtm_form_phase_scenario(
+                    phase=GTM_FORM_PHASE_VALIDATION,
+                    page_label=page_label,
+                    detected=validation_detected,
+                    evidence=validation_evidence,
+                    forms_detected=visible_forms,
+                )
+            )
+
+            before_complete = len(self.ga4_hits)
+            try:
+                await gtm_fill_form_for_complete(primary_form)
+                await gtm_submit_form(primary_form)
+                await gtm_wait_for_ga4(page)
+            except Exception:
+                pass
+            complete_hits = self.ga4_hits[before_complete:]
+            complete_detected = detect_form_phase_in_hits(
+                complete_hits, GTM_FORM_PHASE_COMPLETE
+            )
+            complete_evidence = [
+                f"Forms detected: {visible_forms}",
+                f"GA4 formComplete/formSubmitted after filled submit: "
+                f"{len(find_form_phase_events(complete_hits, GTM_FORM_PHASE_COMPLETE))}",
+            ]
+            if complete_detected:
+                complete_name = first_form_phase_event_name(
+                    complete_hits, GTM_FORM_PHASE_COMPLETE
+                )
+                if complete_name:
+                    complete_evidence.append(f"Observed event: {complete_name}")
+            scenarios.append(
+                build_gtm_form_phase_scenario(
+                    phase=GTM_FORM_PHASE_COMPLETE,
+                    page_label=page_label,
+                    detected=complete_detected,
+                    evidence=complete_evidence,
+                    forms_detected=visible_forms,
+                )
+            )
+
             if prescriptive_mode:
                 from services.interaction_probes.prescriptive_probe import enrich_form_scenario_prescriptive
+                from services.gtm_form_events import GTM_FORM_PHASE_CANONICAL_EVENT
 
-                form_ga4_hits = list(self.ga4_hits[ga4_hits_before_forms:])
                 first_form_label = "Form 1"
                 first_form_heading = ""
                 if forms_identity:
@@ -4501,16 +4431,40 @@ class AdvancedAnalyticsAuditEngine:
                     first_form_label = (
                         ga4_label or form_id or form_aria or f"Form {display_index}"
                     )
-                scenarios[-1] = enrich_form_scenario_prescriptive(
-                    scenarios[-1],
-                    form_index=1,
-                    phase="formStart",
-                    hits=[],
-                    ga4_events=form_ga4_hits,
-                    platform=platform,
-                    form_label=first_form_label,
-                    section_heading=first_form_heading,
-                )
+
+                phase_slices = {
+                    GTM_FORM_PHASE_LOAD: load_hits,
+                    GTM_FORM_PHASE_START: list(self.ga4_hits[ga4_hits_before_forms:]),
+                    GTM_FORM_PHASE_VALIDATION: validation_hits,
+                    GTM_FORM_PHASE_COMPLETE: complete_hits,
+                }
+                for index, scenario in enumerate(scenarios):
+                    phase_key = None
+                    for pk, sid in {
+                        GTM_FORM_PHASE_LOAD: "gtm_form_load",
+                        GTM_FORM_PHASE_START: "gtm_form_start",
+                        GTM_FORM_PHASE_VALIDATION: "gtm_form_validation_error",
+                        GTM_FORM_PHASE_COMPLETE: "gtm_form_complete",
+                    }.items():
+                        if scenario.get("scenario_id") == sid:
+                            phase_key = pk
+                            break
+                    if not phase_key:
+                        continue
+                    phase_events = find_form_phase_events(
+                        phase_slices.get(phase_key, []),
+                        phase_key,
+                    )
+                    scenarios[index] = enrich_form_scenario_prescriptive(
+                        scenario,
+                        form_index=1,
+                        phase=GTM_FORM_PHASE_CANONICAL_EVENT.get(phase_key, "formStart"),
+                        hits=[],
+                        ga4_events=phase_events or phase_slices.get(phase_key, []),
+                        platform=platform,
+                        form_label=first_form_label,
+                        section_heading=first_form_heading,
+                    )
 
         return scenarios
     

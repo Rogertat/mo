@@ -19,6 +19,10 @@ from services.ga4_collect_utils import (
     is_gtm_click_interaction_filter_key,
     normalize_ga4_event_name,
 )
+from services.gtm_form_events import (
+    gtm_form_proof_event_names,
+    normalize_prescriptive_form_phase,
+)
 from services.tracking_blueprint_defaults import PLATFORM_AEP_WEBSDK, PLATFORM_GTM
 from services.tracking_contract_generator import TrackingContract
 
@@ -29,6 +33,15 @@ GAP_WRONG_BEACON_TYPE = "wrong_beacon_type"
 GAP_MISSING_FIELD = "missing_field"
 GAP_DUPLICATE_TRACKING = "duplicate_tracking"
 GAP_UNCLASSIFIED_ELEMENT = "unclassified_element"
+
+
+def _gtm_should_flag_duplicate_tracking(expected: TrackingContract) -> bool:
+    """Duplicate GA4 hits are flagged for page views only, not form or other interactions."""
+    filter_key = str(expected.interaction_filter_key or "").strip().lower()
+    if filter_key == "page_load":
+        return True
+    event_norm = normalize_ga4_event_name(str(expected.datalayer_event_name or ""))
+    return event_norm in {"page_view", "pageview"}
 GAP_NO_BLUEPRINT = "no_blueprint"
 
 _CTA_INTERACTION_FILTER_KEYS = frozenset(
@@ -607,6 +620,23 @@ def _compare_gtm(
                     observed_contract=observed_contract,
                     matched=True,
                 )
+        if filter_key == "form":
+            phase_key = normalize_prescriptive_form_phase(event_name)
+            form_proofs = gtm_form_proof_event_names(merged_pushes, phase_key)
+            if form_proofs:
+                expected_norm = normalize_ga4_event_name(event_name)
+                observed_norm = normalize_ga4_event_name(form_proofs[0])
+                if expected_norm and observed_norm != expected_norm:
+                    gap_details.append(
+                        f"GA4 form event observed via g/collect: {form_proofs[0]}"
+                    )
+                return ComparisonResult(
+                    status="PASS",
+                    gap_code=None,
+                    gap_details=gap_details,
+                    observed_contract=observed_contract,
+                    matched=True,
+                )
         gap_details.append(
             f"Expected GA4/data layer event '{event_name}'"
             + (f"; observed: {', '.join(observed_events[:5])}" if observed_events else "")
@@ -651,7 +681,7 @@ def _compare_gtm(
             matched=False,
         )
 
-    if len(matching_pushes) > 1:
+    if len(matching_pushes) > 1 and _gtm_should_flag_duplicate_tracking(expected):
         gap_details.append("Multiple matching GA4/data layer hits observed for single interaction")
         return ComparisonResult(
             status="WARN",

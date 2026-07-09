@@ -520,7 +520,7 @@ describe("audit-interaction-utils", () => {
           scenario_id: "aep_form_start_1",
           element_metadata: { control_label: "Form 1", section_heading: "Contact Us" },
         },
-        "Form input"
+        "Form"
       )
     ).toBe("form is Form 1 section is Contact Us")
 
@@ -612,7 +612,7 @@ describe("audit-interaction-utils", () => {
         },
         "gtm"
       )
-    ).toBe("form_start")
+    ).toBe("formStart")
 
     expect(
       resolveExpectedEventNameForRow(

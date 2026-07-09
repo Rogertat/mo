@@ -5,6 +5,7 @@ import json
 from services.tracking_blueprint_defaults import PLATFORM_AEP_WEBSDK, PLATFORM_GTM
 from services.tracking_blueprint_models import TrackingBlueprint
 from services.tracking_contract_comparator import (
+    GAP_DUPLICATE_TRACKING,
     GAP_MISSING_FIELD,
     GAP_MISSING_TRACKING,
     GAP_WRONG_EVENT,
@@ -123,6 +124,53 @@ def test_compare_gtm_missing_field():
     result = compare(contract, observed)
     assert result.status == "FAIL"
     assert result.gap_code == GAP_MISSING_FIELD
+
+
+def test_compare_gtm_multiple_form_events_pass_not_duplicate():
+    """Multiple formLoad/formStart hits (e.g. two forms on page) must stay Accurate."""
+    from services.tracking_contract_generator import TrackingContract
+
+    contract = TrackingContract(
+        interaction_filter_key="form",
+        platform=PLATFORM_GTM,
+        expected_datalayer_push={"event": "formLoad"},
+        datalayer_event_name="formLoad",
+        datalayer_root="",
+        event_trigger_type="load",
+        required_field_paths=[],
+    )
+    observed = build_observed_tracking(
+        datalayer_pushes=[
+            {"event": "formLoad", "ep.formName": "Newsletter Form"},
+            {"event": "formLoad", "ep.formName": "Contact Form"},
+        ],
+    )
+    result = compare(contract, observed)
+    assert result.status == "PASS"
+    assert result.gap_code is None
+
+
+def test_compare_gtm_multiple_page_view_events_warn_duplicate():
+    from services.tracking_contract_generator import TrackingContract
+
+    contract = TrackingContract(
+        interaction_filter_key="page_load",
+        platform=PLATFORM_GTM,
+        expected_datalayer_push={"event": "page_view"},
+        datalayer_event_name="page_view",
+        datalayer_root="",
+        event_trigger_type="load",
+        required_field_paths=[],
+    )
+    observed = build_observed_tracking(
+        datalayer_pushes=[
+            {"event": "page_view", "page_location": "https://example.com/a"},
+            {"event": "page_view", "page_location": "https://example.com/b"},
+        ],
+    )
+    result = compare(contract, observed)
+    assert result.status == "WARN"
+    assert result.gap_code == GAP_DUPLICATE_TRACKING
 
 
 def test_compare_aep_link_click_pass():

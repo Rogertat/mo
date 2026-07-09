@@ -212,7 +212,7 @@
     },
     {
       "key": "form",
-      "label": "Form input",
+      "label": "Form",
       "engine_gate": "form_tracking",
       "taxonomy_category_key": "input",
       "taxonomy_category_label": "Input Interactions",

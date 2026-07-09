@@ -15,7 +15,7 @@ from services.tracking_contract_comparator import (
     compare,
 )
 from services.aep_xdm_utils import aep_hits_have_link_click_evidence, describe_aep_cta_miss_reason, dedupe_aep_hits_by_payload
-from services.tracking_contract_generator import generate_contract
+from services.tracking_contract_generator import TrackingContract, generate_contract
 
 ProbeAction = Callable[[], Awaitable[None]]
 
@@ -355,6 +355,12 @@ def enrich_form_scenario_prescriptive(
     section_heading: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Apply blueprint comparator results to a form tracking scenario row."""
+    from services.gtm_form_events import (
+        GTM_FORM_PHASE_CANONICAL_EVENT,
+        find_form_phase_events,
+        normalize_prescriptive_form_phase,
+    )
+
     filter_key = "form"
     form_label = str(form_label or "").strip() or f"Form {form_index}"
     section = str(section_heading or "").strip()
@@ -375,6 +381,28 @@ def enrich_form_scenario_prescriptive(
         scenario["status"] = "FAIL"
         return scenario
 
+    platform_norm = str(platform or "").strip().lower()
+    phase_key = normalize_prescriptive_form_phase(phase)
+    phase_ga4_events = list(ga4_events or [])
+    if platform_norm == "gtm":
+        canonical_event = GTM_FORM_PHASE_CANONICAL_EVENT.get(phase_key, str(phase or "formStart"))
+        expected = TrackingContract(
+            interaction_filter_key=expected.interaction_filter_key,
+            platform=expected.platform,
+            expected_datalayer_push={"event": canonical_event},
+            datalayer_event_name=canonical_event,
+            datalayer_root=expected.datalayer_root,
+            event_trigger_type=expected.event_trigger_type,
+            beacon_type=expected.beacon_type,
+            dimension_mappings=list(expected.dimension_mappings or []),
+            required_field_paths=[],
+            scenario_id=expected.scenario_id,
+            coarse_interaction=expected.coarse_interaction,
+            issue_types=list(expected.issue_types or []),
+            discovery_id=expected.discovery_id,
+        )
+        phase_ga4_events = find_form_phase_events(phase_ga4_events, phase_key) or phase_ga4_events
+
     beacons: List[Dict[str, str]] = []
     pushes: List[Dict[str, Any]] = []
     for hit in hits or []:
@@ -383,9 +411,8 @@ def enrich_form_scenario_prescriptive(
             continue
         beacons.append({"url": url, "post_data": str(hit.get("post_data") or "")})
 
-    platform_norm = str(platform or "").strip().lower()
     if platform_norm == "gtm":
-        for hit in ga4_events or []:
+        for hit in phase_ga4_events:
             if not isinstance(hit, dict):
                 continue
             event_name = str(hit.get("eventName") or hit.get("en") or "").strip()

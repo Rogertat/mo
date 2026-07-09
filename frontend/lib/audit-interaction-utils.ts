@@ -343,7 +343,7 @@ const SCOPED_METADATA_RULES: ScopedMetadataRule[] = [
   },
   {
     keys: ["form"],
-    labels: ["Form input", "form"],
+    labels: ["Form", "form"],
     scenarioPatterns: [/^aep_form_(start|submit|view|abandon|field_error)_/, /^gtm_form_/],
     labelKind: "form",
   },
@@ -606,7 +606,10 @@ export function resolveExpectedEventNameForRow(
         ? "web.webinteraction.formSubmit"
         : "web.webinteraction.formStart"
     }
-    return scenarioId.includes("submit") ? "form_submit" : "form_start"
+    if (scenarioId.includes("load")) return "formLoad"
+    if (scenarioId.includes("validation")) return "formValidationError"
+    if (scenarioId.includes("complete")) return "formComplete"
+    return scenarioId.includes("submit") ? "formSubmitted" : "formStart"
   }
   if (/(cta|button_click|click_to_phone|click_to_whatsapp|dropdown)/.test(scenarioId)) {
     if (isAep) return "web.webinteraction.linkClicks"
