@@ -5222,6 +5222,10 @@ class AdvancedAnalyticsAuditEngine:
             return 'Library Validation'
         
         # Interaction Tracking Audit (1.2×)
+        if id_lower.startswith("scoped_interaction_not_found_") or id_lower.startswith(
+            "aep_scoped_no_target_"
+        ):
+            return "Interaction Tracking Audit"
         if id_lower in {'button_click_tracking', 'button_tracking_summary'}:
             return 'Interaction Tracking Audit'
         if id_lower in {

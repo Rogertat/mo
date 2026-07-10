@@ -133,5 +133,12 @@ describe("audit-heal-possibility", () => {
         siteSignals: { tagPresent: false, siteDlPresent: false },
       }).label
     ).toBeNull()
+    expect(
+      resolveHealPossibilityLabel({
+        status: "WARN",
+        gap_code: "interaction_not_on_page",
+        siteSignals: { tagPresent: true, siteDlPresent: true },
+      }).label
+    ).toBeNull()
   })
 })
