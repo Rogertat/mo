@@ -79,6 +79,24 @@ def humanize_path_segment(segment: str) -> str:
     return label[:1].upper() + label[1:] if label else "Field"
 
 
+def resolve_datalayer_field_path(datalayer_root: str, field_path: str) -> str:
+    """Return a canonical dot-path for a contract field (avoid double root prefix)."""
+    root = str(datalayer_root or "").strip()
+    path = str(field_path or "").strip()
+    if not path:
+        return root
+    if not root:
+        return path
+    root_lower = root.lower()
+    path_lower = path.lower()
+    if path_lower == root_lower:
+        return path
+    prefix = f"{root_lower}."
+    if path_lower.startswith(prefix):
+        return path
+    return f"{root}.{path}"
+
+
 def paths_to_dimension_mappings(paths: List[str]) -> List[Dict[str, str]]:
     """Build dimension_mappings from observed dot-paths."""
     mappings: List[Dict[str, str]] = []

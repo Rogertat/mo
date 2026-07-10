@@ -5596,10 +5596,12 @@ async def trigger_adobe_implementation(
                 str(schema_details.get("report_suite_prod", "")),
             )
 
+        from env_defaults import env_adobe_heal_post_reaudit_enabled
+
         heal_context = {
             **heal_context_preview,
             "scoped_project_data": request.scoped_project_data,
-            "auto_verify": bool(request.auto_verify),
+            "auto_verify": bool(request.auto_verify) and env_adobe_heal_post_reaudit_enabled(),
             "publish_environment": normalize_launch_publish_environment(
                 request.publish_environment
             ),

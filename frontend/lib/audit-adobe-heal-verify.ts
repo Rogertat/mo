@@ -33,6 +33,7 @@ import {
   type HealVerificationResult,
   type HealVerificationStatus,
 } from "@/lib/audit-heal-records"
+import { ADOBE_HEAL_ENABLE_POST_DEPLOY_REAUDIT } from "@/lib/audit-adobe-heal-config"
 
 export type HealBeforeSnapshot = {
   scenarioId: string
@@ -294,6 +295,10 @@ export async function runAdobePostHealVerification(input: {
   libraryBuildSkipped?: boolean
   signal?: AbortSignal
 }): Promise<AdobeHealVerificationSummary> {
+  if (!ADOBE_HEAL_ENABLE_POST_DEPLOY_REAUDIT) {
+    return { rowResults: {} }
+  }
+
   const urls = urlsFromHealRowKeys(input.rowKeys)
   if (!urls.length || !input.projectId) {
     return { rowResults: {} }

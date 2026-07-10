@@ -223,7 +223,7 @@ export async function runAuditAutoHealDeploy(
             status: row.status,
           })),
           scoped_project_data: scopedProjectData,
-          auto_verify: true,
+          auto_verify: false,
           publish_environment: options?.publishEnvironment || "development",
           original_audit_id: options?.originalAuditId,
           heal_url: options?.healUrl || healRows.find((row) => row.source_url)?.source_url,

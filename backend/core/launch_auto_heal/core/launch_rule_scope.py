@@ -25,6 +25,11 @@ def resolve_element_selector_for_heal(
         return 'a[href^="tel:"]'
     if key == "click_whatsapp":
         return 'a[href*="wa.me"], a[href*="whatsapp"]'
+    if key == "click_to_top":
+        return (
+            'a[href="#"], a[href="#top"], .scroll-to-top, .back-to-top, '
+            'button.scroll-top, [aria-label*="top" i], [title*="top" i]'
+        )
     return ""
 
 
@@ -96,6 +101,40 @@ def build_datalayer_push_condition_source(
     return ""
 
 
+def build_heal_click_push_source(
+    contract: TrackingContract,
+    element: Optional[Dict[str, Any]] = None,
+) -> str:
+    """
+    JavaScript for a Core Custom Code action that pushes the prescriptive
+    adobeDataLayer payload when the audited element is clicked.
+
+    ctatext is resolved from the clicked element at runtime; category uses the
+    blueprint literal so phone / WhatsApp / back-to-top rules stay distinct.
+    """
+    raw_event = str(contract.datalayer_event_name or "").strip()
+    root = str(contract.datalayer_root or "").strip()
+    category = _expected_category_literal(contract)
+    if not raw_event or not root or not category:
+        return ""
+
+    event_name = json.dumps(raw_event)
+    root_json = json.dumps(root)
+    category_json = json.dumps(category)
+    return (
+        "var el = event && event.element;\n"
+        "var text = '';\n"
+        "if (el) {\n"
+        "  text = String(el.textContent || el.innerText || '')\n"
+        "    .replace(/\\s+/g, ' ').trim();\n"
+        "}\n"
+        f"var payload = {{ event: {event_name}, {root_json}: "
+        f"{{ ctatext: text, category: {category_json} }} }};\n"
+        "window.adobeDataLayer = window.adobeDataLayer || [];\n"
+        "window.adobeDataLayer.push(payload);"
+    )
+
+
 def stamp_heal_rule_scope_on_metric(
     metric: Dict[str, Any],
     contract: TrackingContract,
@@ -110,6 +149,9 @@ def stamp_heal_rule_scope_on_metric(
         meta["element_selector"] = selector
     if condition:
         meta["heal_condition_source"] = condition
+    push_source = build_heal_click_push_source(contract, element)
+    if selector and push_source:
+        meta["heal_datalayer_push_source"] = push_source
     if meta:
         result["metadata"] = meta
     return result
@@ -117,6 +159,7 @@ def stamp_heal_rule_scope_on_metric(
 
 __all__ = [
     "build_datalayer_push_condition_source",
+    "build_heal_click_push_source",
     "resolve_element_selector_for_heal",
     "stamp_heal_rule_scope_on_metric",
 ]
