@@ -60,4 +60,15 @@ describe("computeJohariCountsFromUrlGroups", () => {
       orphan: 0,
     })
   })
+
+  it("includes page load rows when page load is part of the diagnosis scope", () => {
+    const counts = computeJohariCountsFromUrlGroups(urlGroups, {
+      goalMetrics: [],
+      auditType: "aep_websdk",
+      interactionScope: ["button_click", "page_load"],
+      showInfrastructureIssues: true,
+    })
+    expect(counts.total).toBe(3)
+    expect(counts.open).toBe(2)
+  })
 })

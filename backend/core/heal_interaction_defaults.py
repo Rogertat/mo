@@ -190,6 +190,11 @@ def default_heal_interaction_mapping_rows() -> List[Dict[str, Any]]:
         "gtm_tag_presence",
         "gtm_library_validation",
         "gtm_error_detection",
+        "ga4_page_view_coverage",
+        "ga4_duplicate_events",
+        "ga4_business_events_presence",
+        "ga4_events_without_parameters",
+        "ga4_multiple_properties",
     ):
         add(MAPPING_KIND_INFRASTRUCTURE_SCENARIO, scenario_id)
 

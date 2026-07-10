@@ -326,10 +326,11 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
 
     const remainingGap = targetProgress - current
     const maxStep =
-      current < 20 ? 3 :
-      current < 50 ? 4 :
-      current < 80 ? 5 :
-      3
+      current >= 85 ? 12 :
+      current >= 60 ? 8 :
+      current < 20 ? 4 :
+      current < 50 ? 6 :
+      5
 
     return Math.min(targetProgress, current + Math.min(maxStep, Math.max(2, remainingGap)))
   }
@@ -608,6 +609,12 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
         analysisCompleteRef.current = serverLogs.some((log: { message?: string }) =>
           String(log?.message || "").toLowerCase().includes("all analysis complete")
         )
+
+        if (analysisCompleteRef.current && !completionHandledRef.current) {
+          completionHandledRef.current = true
+          handleCompletionStatus()
+          return
+        }
 
         // Prefer structured counters if present, else fall back to parsing "x/y" log messages.
         const fromData = extractLatestUrlStatsFromRawLogs(serverLogs)
@@ -962,11 +969,27 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
     statusData: any,
     options?: { usePageCounterDirect?: boolean }
   ) => {
-    if (computedProgress <= currentProgressRef.current) {
+    const statusTotalUrls = Number(statusData?.total_urls)
+    const statusCompletedUrls = Number(statusData?.completed_urls)
+    const stepsPerUrl = Number(statusData?.steps_per_url)
+    const completedStepsCurrentUrl = Number(statusData?.completed_steps_current_url)
+    const hasStepTracking =
+      Number.isFinite(stepsPerUrl) &&
+      stepsPerUrl > 0 &&
+      Number.isFinite(completedStepsCurrentUrl) &&
+      completedStepsCurrentUrl >= 0
+    const isSinglePageAudit =
+      Number.isFinite(statusTotalUrls) && statusTotalUrls === 1
+    const useDirect =
+      options?.usePageCounterDirect ||
+      (isSinglePageAudit && hasStepTracking) ||
+      computedProgress >= 90
+
+    if (computedProgress <= currentProgressRef.current && computedProgress < 100) {
       return
     }
 
-    const smoothedProgress = options?.usePageCounterDirect
+    const smoothedProgress = useDirect
       ? computedProgress
       : getSmoothedProgress(computedProgress)
     currentProgressRef.current = smoothedProgress

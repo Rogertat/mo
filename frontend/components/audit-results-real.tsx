@@ -1301,6 +1301,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
   // Fetch audit data on mount
   useEffect(() => {
+    setAuditData(null)
+    setScenarios([])
+    setError(null)
+    setSessionWaitHint(null)
+    runFinishedNotifiedRef.current = false
+
     if (auditId) {
       fetchAuditData(auditId)
     } else if (auditSessionId) {
@@ -1481,10 +1487,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       // Disconnect WebSocket immediately when audit completes to prevent further updates
       auditWebSocket.disconnect()
       
-      // Only refetch if we don't already have the audit data
-      // This prevents unnecessary refetches that cause page refreshes
-      if (!auditData || !auditData.id) {
-        const webSocketAuditId = finalResults?.audit_id
+      const webSocketAuditId = finalResults?.audit_id
+      const loadedSessionId = String(auditData?.audit_session_id || "")
+      const sameSession =
+        !auditSessionId || !loadedSessionId || loadedSessionId === auditSessionId
+
+      if (!auditData?.id || !sameSession) {
         if (webSocketAuditId) {
           fetchAuditData(webSocketAuditId)
         } else if (auditId) {
@@ -1492,8 +1500,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         } else if (auditSessionId) {
           fetchAuditBySessionId(auditSessionId)
         }
-      } else {
-        console.log('Audit data already loaded, skipping refetch to prevent refresh')
+      } else if (auditData.id) {
+        void loadScenariosForAuditId(auditData.id)
       }
     })
 
@@ -1631,9 +1639,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       return completedStatuses.includes(status.toUpperCase())
     }
     
-    // If we already have completed audit data, don't refetch
-    if (auditData && auditData.id && isAuditCompleted(auditData.overall_status)) {
-      console.log('Audit already completed and loaded, skipping refetch')
+    // If we already have completed audit data for this session, don't refetch
+    if (
+      auditData &&
+      auditData.id &&
+      isAuditCompleted(auditData.overall_status) &&
+      String(auditData.audit_session_id || "") === sessionId
+    ) {
+      console.log('Audit already completed and loaded for this session, skipping refetch')
       return
     }
     
@@ -1986,10 +1999,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       ? technicalDetails.requested_urls
       : [];
     const auditRootUrl = String(auditData?.url || "").trim();
-    const urlsToSeed = [
-      ...requestedUrls,
-      ...(auditRootUrl ? [auditRootUrl] : []),
-    ];
+    const urlsToSeed =
+      requestedUrls.length > 0
+        ? [...requestedUrls]
+        : auditRootUrl
+          ? [auditRootUrl]
+          : [];
     const normalizedRequestedUrls = urlsToSeed
       .map((rawUrl: string) => normalizeUrl(rawUrl))
       .filter(Boolean);
@@ -2202,7 +2217,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
     if (!hasRequestedUrlScope) return groups;
 
-    return groups.filter((group) => requestedUrlSet.has(normalizeUrl(group.url)));
+    const explicitlyRequested = new Set(
+      requestedUrls.map((rawUrl: string) => normalizeUrl(rawUrl)).filter(Boolean)
+    );
+
+    return groups.filter((group) => {
+      const normalizedGroupUrl = normalizeUrl(group.url);
+      if (explicitlyRequested.has(normalizedGroupUrl)) return true;
+      const iterationCount = (group.allCategories || []).reduce(
+        (count, cat) => count + (cat.iterations?.length ?? 0),
+        0
+      );
+      return iterationCount > 0;
+    });
   }, [scenariosForDisplay, auditData, mapScenarioToCategory]);
 
   /** Stable fingerprint so we expand all rows when audit/issue URLs change, not on unrelated re-renders */
@@ -3759,35 +3786,22 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     };
   }, [auditData, trackingIds, urlGroups]);
 
-  const johariCounts = React.useMemo(() => {
-    const allRows = urlGroups.flatMap((ug: any) =>
-      (ug.allCategories || []).flatMap((cat: any) =>
-        (cat.iterations || []).map((it: any) => ({
-          scenario_id: it.scenario_id,
-          scenario_title: it.scenario_title,
-          status: it.status,
-          details: getMistrackedDetailDisplay(
-            it.scenario_id,
-            it.ui_details,
-            it.details,
-            it.recommendation,
-            it.status
-          ),
-        }))
-      )
-    )
-
-    const counts = { total: 0, open: 0, blind: 0, hiddenUnknown: 0, orphan: 0 }
-    allRows.forEach((r: any) => {
-      const status = String(r.status || "").toUpperCase()
-      if (status === "PASS") counts.open += 1
-      else if (status === "WARN") counts.blind += 1
-      else if (status === "FAIL") counts.hiddenUnknown += 1
-      else if (status === "ORPHAN") counts.orphan += 1
-    })
-    counts.total = counts.open + counts.blind + counts.hiddenUnknown + counts.orphan
-    return counts
-  }, [urlGroups])
+  const johariCounts = React.useMemo(
+    () =>
+      computeJohariCountsFromUrlGroups(urlGroups, {
+        goalMetrics,
+        auditType: resolvedAuditType,
+        showInfrastructureIssues,
+        interactionScope: activeInteractionScope,
+      }),
+    [
+      urlGroups,
+      goalMetrics,
+      resolvedAuditType,
+      showInfrastructureIssues,
+      activeInteractionScope,
+    ]
+  )
 
   const handleDownloadReport = async (format: "csv" | "xlsx" | "pdf" = "csv") => {
     if (!auditData || !canDownloadReport) return

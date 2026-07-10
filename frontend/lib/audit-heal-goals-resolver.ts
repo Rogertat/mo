@@ -688,14 +688,39 @@ export async function canAutoSelectGoalsForHeal(input: {
   }
 }
 
+export type HealGoalsPlatform = "adobe_launch" | "gtm"
+
 export async function ensureProjectGoalsForAdobeHeal(input: {
   projectId: number
   auditCategories: string[]
   scenarioIds: string[]
   rows: HealScenarioRow[]
   deployAllGoals?: boolean
+  platform?: HealGoalsPlatform
+}): Promise<Record<string, unknown>> {
+  return ensureProjectGoalsForHeal({ ...input, platform: input.platform ?? "adobe_launch" })
+}
+
+export async function ensureProjectGoalsForGtmHeal(input: {
+  projectId: number
+  auditCategories: string[]
+  scenarioIds: string[]
+  rows: HealScenarioRow[]
+  deployAllGoals?: boolean
+}): Promise<Record<string, unknown>> {
+  return ensureProjectGoalsForHeal({ ...input, platform: "gtm" })
+}
+
+async function ensureProjectGoalsForHeal(input: {
+  projectId: number
+  auditCategories: string[]
+  scenarioIds: string[]
+  rows: HealScenarioRow[]
+  deployAllGoals?: boolean
+  platform: HealGoalsPlatform
 }): Promise<Record<string, unknown>> {
   await ensureHealInteractionMappingsLoaded()
+  const healPlatform = input.platform
   const healRows =
     input.rows.length > 0 ? input.rows : healRowsFromScenarioIds(input.scenarioIds)
   const deployAllGoals = input.deployAllGoals === true
@@ -777,7 +802,8 @@ export async function ensureProjectGoalsForAdobeHeal(input: {
   ) {
     try {
       const generated = await generateInfrastructureBlueprintGoalsForHeal(
-        input.scenarioIds
+        input.scenarioIds,
+        healPlatform
       )
       appendGoals(generated.goals)
     } catch {
@@ -787,7 +813,10 @@ export async function ensureProjectGoalsForAdobeHeal(input: {
 
   if (!isFullyCovered() && healSelectionIncludesErrorPage(input.scenarioIds)) {
     try {
-      const generated = await generateErrorPageBlueprintGoalsForHeal(input.scenarioIds)
+      const generated = await generateErrorPageBlueprintGoalsForHeal(
+        input.scenarioIds,
+        healPlatform
+      )
       appendGoals(generated.goals)
     } catch {
       // best-effort
@@ -798,7 +827,8 @@ export async function ensureProjectGoalsForAdobeHeal(input: {
     try {
       const generated = await generateBlueprintGoalsForUncoveredHealRows(
         healRows,
-        extractGoalMetricsFromProject(scopeCurrent())
+        extractGoalMetricsFromProject(scopeCurrent()),
+        healPlatform
       )
       appendGoals(generated.goals)
     } catch {

@@ -51,7 +51,7 @@ export function groupIncludesInfrastructureInteraction(
   )
 }
 
-/** Infrastructure rows in results when scoped; always shown for page-load-only audits. */
+/** Infrastructure rows in results when scoped; shown whenever page load is in diagnosis scope. */
 export function resolveShowInfrastructureIssues(
   interactionScope: readonly string[] | undefined,
   showPageLoadInfrastructure: boolean,
@@ -61,6 +61,13 @@ export function resolveShowInfrastructureIssues(
     return false
   }
   if (scopeIsExclusivelyInfrastructure(interactionScope, filterOptions)) {
+    return true
+  }
+  if (
+    (interactionScope ?? []).some((key) =>
+      KNOWN_INFRASTRUCTURE_SCOPE_KEYS.has(String(key || "").trim())
+    )
+  ) {
     return true
   }
   return showPageLoadInfrastructure

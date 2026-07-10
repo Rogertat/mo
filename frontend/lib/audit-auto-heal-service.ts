@@ -8,7 +8,10 @@ import {
   ensureHealInteractionMappingsLoaded,
   type HealScenarioRow,
 } from "@/lib/audit-heal-scenario-registry"
-import { ensureProjectGoalsForAdobeHeal } from "@/lib/audit-heal-goals-resolver"
+import {
+  ensureProjectGoalsForAdobeHeal,
+  ensureProjectGoalsForGtmHeal,
+} from "@/lib/audit-heal-goals-resolver"
 import { getKpiRelationships } from "@/app/actions"
 import { KpiApi, type Kpi, type KpiCategory } from "@/lib/api/kpi-api"
 import { ProjectsApi } from "@/lib/api/projects-api"
@@ -252,11 +255,13 @@ export async function runAuditAutoHealDeploy(
   }
 
   const project = await ProjectsApi.getProjectById(projectId)
-  // Goal auto-selection is ADOBE ANALYTICS-only. The AEP Web SDK heal builds purely from the
-  // selected scenario_ids / heal_rows and the backend explicitly SKIPS goal-based deploy for it
-  // (autotag_main.execute_implementation gates the goals path on `not use_aep_websdk_flow`), so
-  // requiring matching industry goals here wrongly blocks the AEP heal. Skip it for aep_websdk.
-  if (deployPlatform !== "aep_websdk") {
+  // Legacy Adobe Analytics dynamic deploy still maps audit categories to industry KPI goals.
+  // Launch, GTM, and AEP Web SDK use their own goal/contract paths (ensureProjectGoals* or heal_rows).
+  const usesLegacyIndustryGoalAutoSelect =
+    deployPlatform !== "aep_websdk" &&
+    deployPlatform !== "gtm" &&
+    deployPlatform !== "adobe_launch"
+  if (usesLegacyIndustryGoalAutoSelect) {
   const industryId = project.project_industry_id
   if (!industryId) {
     throw new Error("Project industry is required to auto-select goals for Auto Heal.")
@@ -355,7 +360,7 @@ export async function runAuditAutoHealDeploy(
   if (!saveResult.success) {
     throw new Error(saveResult.message || "Failed to save goals for Auto Heal.")
   }
-  } // end goal auto-selection (Adobe Analytics only; skipped for aep_websdk)
+  } // end legacy industry goal auto-selection
 
   const autotagRes = await getAutotagByProject(projectId)
   const gtmConfig =
@@ -377,6 +382,22 @@ export async function runAuditAutoHealDeploy(
   }
 
   if (deployPlatform === "gtm") {
+    const healRows = enrichHealRowsWithSourceUrls(
+      options?.rows || [],
+      options?.rowKeys || [],
+      options?.healUrl
+    )
+    const scopedProjectData = await ensureProjectGoalsForGtmHeal({
+      projectId,
+      auditCategories,
+      scenarioIds: options?.scenarioIds || [],
+      rows: healRows,
+      deployAllGoals: options?.deployAllGoals === true,
+    })
+    const mergedIssueTypes = collectIssueTypesFromHealContext(
+      issueTypes,
+      options?.scenarioIds || []
+    )
     const configId = gtmConfig?.id ?? Number(latestConfig.id)
     const triggerResp = await fetch(
       `${API_CONFIG.AUTOTAG_API_BASE}/gtm/trigger-implementation`,
@@ -386,11 +407,30 @@ export async function runAuditAutoHealDeploy(
         body: JSON.stringify({
           config_id: configId,
           project_id: projectId,
-          issue_types: issueTypes,
+          issue_types: mergedIssueTypes,
           categories: auditCategories,
+          scenario_ids: options?.scenarioIds || [],
           deploy_all_goals: options?.deployAllGoals === true,
           row_keys: options?.rowKeys || [],
+          heal_rows: healRows.map((row) => ({
+            scenario_id: row.scenario_id,
+            category: row.category,
+            scenario_title: row.scenario_title,
+            row_key: row.row_key,
+            storage_key: row.storage_key,
+            source_url: row.source_url,
+            interaction_filter_key: row.interaction_filter_key,
+            gap_code: row.gap_code,
+            expected_contract: row.expected_contract,
+            observed_contract: row.observed_contract,
+            element_context: row.element_context,
+            element_metadata: row.element_metadata,
+            prescriptive_mode: row.prescriptive_mode,
+            status: row.status,
+          })),
+          scoped_project_data: scopedProjectData,
           original_audit_id: options?.originalAuditId,
+          heal_url: options?.healUrl || healRows.find((row) => row.source_url)?.source_url,
         }),
       }
     )
