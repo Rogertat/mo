@@ -1,6 +1,4 @@
-"""Data access layer for autotag configuration records."""
-
-from repositories.autotag_config_repository import (
+from db.query.autotag_config_queries import (
     close_read_session,
     find_config_by_implementation_id,
     is_transient_db_error,

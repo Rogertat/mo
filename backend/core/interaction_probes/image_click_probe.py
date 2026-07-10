@@ -1,0 +1,125 @@
+"""Image link / image button click probe."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any, Dict, List, Optional
+
+from core.interaction_probes.inventory_utils import (
+    discovery_label,
+    filter_inventory_for_link_kind,
+    resolve_locator_from_discovery,
+)
+from core.interaction_probes.prescriptive_probe import evaluate_probe_interaction
+from core.interaction_discovery.collectors.image_link_collector import (
+    IMAGE_LINK_SELECTOR,
+)
+
+logger = logging.getLogger(__name__)
+
+MAX_IMAGE_CLICK_PROBES = 3
+
+
+async def run_image_click_probe(
+    page,
+    *,
+    audit_logger=None,
+    prescriptive_mode: bool = False,
+    platform: str = "adobe_launch",
+    session=None,
+    interaction_inventory: Optional[List[Dict[str, Any]]] = None,
+) -> List[Dict[str, Any]]:
+    if page is None:
+        return []
+
+    scenarios: List[Dict[str, Any]] = []
+    tested = 0
+    matched_count = 0
+    samples: List[Dict[str, Any]] = []
+
+    inventory = list(interaction_inventory or [])
+    candidates = filter_inventory_for_link_kind(inventory, "image_click", limit=MAX_IMAGE_CLICK_PROBES)
+    method = "interaction_inventory"
+
+    targets: List[Any] = []
+    if candidates:
+        for item in candidates:
+            locator = await resolve_locator_from_discovery(page, item)
+            if locator is not None:
+                try:
+                    if await locator.is_visible():
+                        targets.append((locator, item))
+                except Exception:
+                    continue
+    else:
+        method = "dom_locator"
+        locator = page.locator(IMAGE_LINK_SELECTOR)
+        count = await locator.count()
+        for index in range(min(count, MAX_IMAGE_CLICK_PROBES * 2)):
+            control = locator.nth(index)
+            try:
+                if await control.is_visible():
+                    targets.append((control, None))
+            except Exception:
+                continue
+
+    for control, item in targets:
+        if tested >= MAX_IMAGE_CLICK_PROBES:
+            break
+        matched_count += 1
+        label = discovery_label(item, fallback="Image link") if item else "Image link"
+        if len(samples) < 3:
+            samples.append(
+                {
+                    "tag": "a",
+                    "text": label,
+                    "interaction_filter_key": "image_click",
+                }
+            )
+
+        async def _click(target=control) -> None:
+            await target.click(timeout=4000)
+
+        try:
+            scenarios.append(
+                await evaluate_probe_interaction(
+                    page,
+                    _click,
+                    scenario_id="image_click_tracking",
+                    scenario_title="Image Click Tracking",
+                    interaction_filter_key="image_click",
+                    element={"text": label, "control_label": label},
+                    prescriptive_mode=prescriptive_mode,
+                    platform=platform,
+                    session=session,
+                    interaction_kind="image_click",
+                    control_label=label,
+                    evidence_lines=[f"Control: {label}", f"Method: {method}"],
+                    audit_logger=audit_logger,
+                    log_label=label,
+                )
+            )
+            tested += 1
+        except Exception as exc:
+            logger.debug("image_click probe failed: %s", exc)
+
+    if audit_logger:
+        from core.interaction_crawl_logging import log_probe_crawl
+
+        page_url = None
+        try:
+            page_url = page.url
+        except Exception:
+            pass
+        log_probe_crawl(
+            audit_logger,
+            url=page_url,
+            stage="interaction_probes",
+            subtype_key="image_click",
+            method=method,
+            matched_count=matched_count,
+            probed_count=tested,
+            samples=samples,
+        )
+
+    return scenarios

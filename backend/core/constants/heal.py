@@ -1,0 +1,8 @@
+MAPPING_KIND_INTERACTION_TRIGGER = "interaction_trigger"
+MAPPING_KIND_ISSUE_TYPE_TO_INTERACTION = "issue_type_to_interaction"
+MAPPING_KIND_FORM_PHASE_TRIGGER = "form_phase_trigger"
+MAPPING_KIND_PATH_ROOT_TO_INTERACTION = "path_root_to_interaction"
+MAPPING_KIND_SCENARIO_ISSUE_TYPE = "scenario_issue_type"
+MAPPING_KIND_INFRASTRUCTURE_SCENARIO = "infrastructure_scenario"
+MAPPING_KIND_INTERACTION_REQUIRES_RULES = "interaction_requires_rules"
+MAPPING_KIND_INTERACTION_REQUIRES_DATA_LAYER = "interaction_requires_data_layer"

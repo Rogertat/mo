@@ -1,1 +1,1 @@
-"""Interaction probes for P3 filter types (phone, WhatsApp, dropdown, location, click-to-top)."""
+from core.interaction_probes.__init__ import *  # noqa: F401,F403
