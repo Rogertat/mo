@@ -20,6 +20,8 @@ DELEGATE_SET_VARIABLES = "adobe-analytics::actions::set-variables"
 DELEGATE_SEND_BEACON = "adobe-analytics::actions::send-beacon"
 DELEGATE_CLEAR_VARIABLES = "adobe-analytics::actions::clear-variables"
 DELEGATE_APPEND_TO_LIST = "common-analytics-plugins::actions::initialize-apl"
+DELEGATE_CORE_CLICK = "core::events::click"
+DELEGATE_CUSTOM_CODE_ACTION = "core::actions::custom-code"
 
 EXTENSION_CLIENT_DATA_LAYER = "client-data-layer"
 EXTENSION_ADOBE_ANALYTICS = "adobe-analytics"
@@ -29,6 +31,42 @@ EXTENSION_CORE = "core"
 DATA_ELEMENT_TOKEN_RE = re.compile(r"%([^%]+)%")
 
 DEFAULT_GLOBAL_PAGE_EVENT_NAME = "pageLoad"
+
+
+def data_element_map_key(kpi_name: str, evar_name: str) -> str:
+    """Composite lookup key when multiple KPIs reuse eVar1/eVar2."""
+    kpi = str(kpi_name or "").strip()
+    evar = str(evar_name or "").strip()
+    if kpi and evar:
+        return f"{kpi}|{evar}"
+    return evar
+
+
+def lookup_data_element_name(
+    evar_info: Dict[str, Any],
+    rule: Dict[str, Any],
+    data_elements_map: Dict[str, str],
+) -> str:
+    evar_name_key = str(evar_info.get("name") or "").strip()
+    if not evar_name_key:
+        return ""
+    kpi_name = str(evar_info.get("kpi_name") or rule.get("kpi_name") or "").strip()
+    composite_key = data_element_map_key(kpi_name, evar_name_key)
+    return (
+        data_elements_map.get(composite_key)
+        or data_elements_map.get(evar_name_key)
+        or ""
+    )
+
+
+def heal_uses_click_trigger(rule: Dict[str, Any]) -> bool:
+    """Heal rules that push adobeDataLayer on click instead of waiting for a site push."""
+    return (
+        not is_pageload_trigger(rule.get("trigger_type"))
+        and str(rule.get("element_selector") or "").strip()
+        and str(rule.get("heal_datalayer_push_source") or "").strip()
+    )
+
 
 __all__ = [
     "DELEGATE_DATALAYER_PUSH",
@@ -133,7 +171,7 @@ def _pageload_page_name_data_element_token(
     for bucket in (preferred, fallback):
         for evar_info in bucket:
             evar_key = str(evar_info.get("name") or "").strip()
-            data_element_name = data_elements_map.get(evar_key)
+            data_element_name = lookup_data_element_name(evar_info, rule, data_elements_map)
             if data_element_name:
                 return f"%{data_element_name}%"
     return None
@@ -172,7 +210,11 @@ def build_set_variables_tracker_properties(
             evar_name_key = str(evar_info.get("name") or "").strip()
             if not evar_name_key:
                 continue
-            data_element_full_name = data_elements_map.get(evar_name_key)
+            data_element_full_name = lookup_data_element_name(
+                evar_info,
+                rule,
+                data_elements_map,
+            )
             if not data_element_full_name:
                 continue
             evars_list.append(
@@ -264,23 +306,64 @@ def build_rule_component_payloads(
     if event_key is None:
         event_key = ""
 
-    payloads: List[Dict[str, Any]] = [
-        {
-            "delegate_descriptor_id": DELEGATE_DATALAYER_PUSH,
-            "name": metric_name,
-            "order": None,
-            "settings": {
-                "scope": "all",
-                "method": "specificEvent",
-                "eventKey": event_key,
+    core_id = extension_ids.get(EXTENSION_CORE)
+    use_click_trigger = heal_uses_click_trigger(rule)
+    payloads: List[Dict[str, Any]] = []
+
+    if use_click_trigger:
+        if not core_id:
+            raise ValueError(
+                f"Cannot build click-trigger heal rule for '{rule.get('name')}': "
+                f"missing '{EXTENSION_CORE}' extension."
+            )
+        payloads.append(
+            {
+                "delegate_descriptor_id": DELEGATE_CORE_CLICK,
+                "name": f"Click — {metric_name}",
+                "order": None,
+                "settings": {
+                    "elementSelector": str(rule.get("element_selector") or "").strip(),
+                    "bubbleFireIfParent": True,
+                    "bubbleFireIfChildFired": True,
+                },
+                "extension_id": core_id,
+            }
+        )
+        payloads.append(
+            {
+                "delegate_descriptor_id": DELEGATE_CUSTOM_CODE_ACTION,
+                "name": "Push data layer",
+                "order": 0,
+                "settings": {
+                    "language": "javascript",
+                    "source": str(rule.get("heal_datalayer_push_source") or "").strip(),
+                },
+                "extension_id": core_id,
+            }
+        )
+        set_variables_order = 1
+        send_beacon_order = 2
+        clear_variables_order = 3
+    else:
+        payloads.append(
+            {
+                "delegate_descriptor_id": DELEGATE_DATALAYER_PUSH,
+                "name": metric_name,
+                "order": None,
+                "settings": {
+                    "scope": "all",
+                    "method": "specificEvent",
+                    "eventKey": event_key,
+                },
+                "extension_id": client_data_id,
             },
-            "extension_id": client_data_id,
-        },
-    ]
+        )
+        set_variables_order = 0
+        send_beacon_order = 1
+        clear_variables_order = 2
 
     condition_source = str(rule.get("condition_source") or "").strip()
-    core_id = extension_ids.get(EXTENSION_CORE)
-    if condition_source and core_id:
+    if condition_source and core_id and not use_click_trigger:
         payloads.append(
             {
                 "delegate_descriptor_id": "core::conditions::custom-code",
@@ -295,7 +378,7 @@ def build_rule_component_payloads(
         {
             "delegate_descriptor_id": DELEGATE_SET_VARIABLES,
             "name": "Set Variables",
-            "order": 0,
+            "order": set_variables_order,
             "settings": {
                 "trackerProperties": build_set_variables_tracker_properties(
                     rule,
@@ -314,7 +397,7 @@ def build_rule_component_payloads(
             {
                 "delegate_descriptor_id": DELEGATE_SEND_BEACON,
                 "name": "send-beacon",
-                "order": 1,
+                "order": send_beacon_order,
                 "settings": build_send_beacon_settings(rule),
                 "extension_id": analytics_id,
             }
@@ -323,7 +406,7 @@ def build_rule_component_payloads(
             {
                 "delegate_descriptor_id": DELEGATE_CLEAR_VARIABLES,
                 "name": "clear-variables",
-                "order": 2,
+                "order": clear_variables_order,
                 "settings": {},
                 "extension_id": analytics_id,
             }
@@ -420,7 +503,7 @@ def validate_data_element_dependencies(
             evar_name_key = str(evar_info.get("name") or "").strip()
             if not evar_name_key or not _evar_has_data_layer_path(evar_info):
                 continue
-            if not data_elements_map.get(evar_name_key):
+            if not lookup_data_element_name(evar_info, rule, data_elements_map):
                 return (
                     f"Rule '{rule_name}' requires data element for {evar_name_key}. "
                     "Create the data element or fix data_layer_path in Define Goals."

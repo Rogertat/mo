@@ -143,6 +143,8 @@ def test_merge_contract_goals_stamps_phone_rule_scope():
     meta = metric["metadata"]
     assert meta["element_selector"] == "a.header-phone"
     assert "phone click" in meta["heal_condition_source"].lower()
+    assert "adobeDataLayer.push" in meta["heal_datalayer_push_source"]
+    assert "internalcampaignClick" in meta["heal_datalayer_push_source"]
 
 
 def test_scope_project_data_enriches_from_heal_rows():

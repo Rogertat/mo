@@ -992,6 +992,7 @@ class AutotagService:
                 
                 for kpi_idx, kpi in enumerate(kpis):
                     logger.info(f"    Processing KPI {kpi_idx + 1}: {kpi.get('kpi_name', 'Unnamed')}")
+                    kpi_name = str(kpi.get("kpi_name") or kpi.get("name") or "").strip()
                     dimensions = kpi.get('dimensions', [])
                     logger.info(f"      Found {len(dimensions)} dimensions in KPI {kpi_idx + 1}")
                     
@@ -1044,6 +1045,7 @@ class AutotagService:
                                     "original_dimension_name": dimension_name,
                                     "path": path,
                                     "evar_name": evar.get('evar_name'),
+                                    "kpi_name": kpi_name,
                                     "evar_scope": evar_scope,
                                     "settings": json.dumps({"path": path})
                                 })
@@ -1083,6 +1085,7 @@ class AutotagService:
                 
                 for kpi_idx, kpi in enumerate(kpis):
                     logger.info(f"    Processing KPI {kpi_idx + 1} for rules: {kpi.get('kpi_name', 'Unnamed')}")
+                    kpi_name = str(kpi.get("kpi_name") or kpi.get("name") or "").strip()
                     metrics = kpi.get('metrics', [])
                     logger.info(f"      Found {len(metrics)} metrics in KPI {kpi_idx + 1}")
                     
@@ -1168,6 +1171,7 @@ class AutotagService:
                                 for evar in evars:
                                     associated_evars.append({
                                         "name": evar.get('evar_name', 'eVar1'),
+                                        "kpi_name": kpi_name,
                                         "dimension_name": dimension.get('dimension_name', ''),
                                         "data_layer_path": evar.get('data_layer_path', [])
                                     })
@@ -1178,6 +1182,7 @@ class AutotagService:
                                 "event_scope": event_scope,
                                 "trigger_type": canonical,
                                 "metric_name": metric_name,
+                                "kpi_name": kpi_name,
                                 "event_name": event_rule_name,
                                 "event_key": event_key,
                                 "event_datalayer_name": event_datalayer_name,
@@ -1191,10 +1196,13 @@ class AutotagService:
                             }
                             element_selector = str(metric_meta.get("element_selector") or "").strip()
                             condition_source = str(metric_meta.get("heal_condition_source") or "").strip()
+                            push_source = str(metric_meta.get("heal_datalayer_push_source") or "").strip()
                             if element_selector:
                                 rule_payload["element_selector"] = element_selector
                             if condition_source:
                                 rule_payload["condition_source"] = condition_source
+                            if push_source:
+                                rule_payload["heal_datalayer_push_source"] = push_source
                             rules.append(rule_payload)
                             counter += 1
                             logger.info(f"          Created rule: {rule_name}")
@@ -8398,7 +8406,19 @@ async def execute_implementation(
         # Create a map for quick lookup: evar_name -> full_data_element_name
         # The 'name' field in data_elements_to_create contains the full name like "01|Global|FormName"
         # The 'evar_name' is the friendly name like "eVar41"
-        data_elements_map = {de["evar_name"]: de["name"] for de in data_elements_to_create if "evar_name" in de and "name" in de}
+        from services.adobe_launch_rule_components import data_element_map_key
+
+        data_elements_map: Dict[str, str] = {}
+        for de in data_elements_to_create:
+            evar_name = de.get("evar_name")
+            de_name = de.get("name")
+            if not evar_name or not de_name:
+                continue
+            kpi_name = str(de.get("kpi_name") or "").strip()
+            composite_key = data_element_map_key(kpi_name, str(evar_name))
+            data_elements_map[composite_key] = de_name
+            if composite_key != str(evar_name):
+                data_elements_map.setdefault(str(evar_name), de_name)
         logger.info(f"Generated data elements map: {data_elements_map}")
 
         if not data_elements_to_create:
