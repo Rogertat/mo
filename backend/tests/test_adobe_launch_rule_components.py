@@ -75,6 +75,30 @@ def test_build_set_variables_maps_resolved_data_elements():
     ]
 
 
+def test_build_set_variables_maps_kpi_scoped_data_elements():
+    rule = {
+        **_interaction_rule(),
+        "kpi_name": "Click to Phone",
+        "associated_evars": [
+            {
+                "name": "eVar1",
+                "kpi_name": "Click to Phone",
+                "dimension_name": "CTA Text",
+            }
+        ],
+    }
+    tracker = build_set_variables_tracker_properties(
+        rule,
+        {
+            "Click to Phone|eVar1": "01|Global|CTAText",
+            "Click to Top|eVar1": "05|Global|CTAText",
+        },
+    )
+    assert tracker["eVars"] == [
+        {"name": "eVar1", "type": "value", "value": "%01|Global|CTAText%"}
+    ]
+
+
 def test_resolve_global_page_event_name_uses_pageload_metric_contract():
     rules = [
         {

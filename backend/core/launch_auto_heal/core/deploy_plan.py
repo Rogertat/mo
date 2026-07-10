@@ -15,6 +15,7 @@ from core.launch_auto_heal.core.metrics_matcher import (
     find_matching_metric_for_row,
     list_metric_specs_from_goals,
     prune_goals_to_selection_keys,
+    prune_metrics_conflicting_with_prescriptive_contracts,
 )
 from core.launch_auto_heal.core.scenario_registry import (
     collect_heal_issue_types,
@@ -131,6 +132,12 @@ def scope_project_data_for_heal(
     if isinstance(goals, list):
         normalize_goals_missing_event_trigger_types(goals)
     scoped = enrich_scoped_project_data_with_contracts(scoped, heal_context)
+    heal_rows = heal_rows_from_context(heal_context)
+    if heal_rows:
+        scoped["goals"] = prune_metrics_conflicting_with_prescriptive_contracts(
+            scoped.get("goals") or [],
+            heal_rows,
+        )
     if not heal_context.get("deploy_all_goals"):
         scoped["goals"] = collapse_goals_for_heal_deploy(
             scoped.get("goals") or [],

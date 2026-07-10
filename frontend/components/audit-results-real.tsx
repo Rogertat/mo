@@ -161,6 +161,7 @@ import {
   isHealVerificationSuccessful,
   runAdobePostHealVerification,
 } from "@/lib/audit-adobe-heal-verify"
+import { ADOBE_HEAL_ENABLE_POST_DEPLOY_REAUDIT } from "@/lib/audit-adobe-heal-config"
 import { isHealVerificationAborted } from "@/lib/heal-verification-abort"
 import { formatHealthScoreDeltaLine } from "@/lib/audit-heal-score-delta"
 import {
@@ -3036,6 +3037,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         .catch(() => setHealRecords(readHealRecords(pid)))
       setSelectedIssuesByUrl({})
       lastHealDeployRef.current = null
+      if (!ADOBE_HEAL_ENABLE_POST_DEPLOY_REAUDIT) {
+        return
+      }
       setHealVerifyError(null)
       setHealScoreDeltaBanner(null)
       if (!auditData?.id) {

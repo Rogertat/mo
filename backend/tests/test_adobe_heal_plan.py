@@ -368,3 +368,139 @@ def test_scope_click_to_phone_collapses_multi_event_metric_to_one_rule():
     )
     assert count_deployable_rules(scoped.get("goals") or []) == 1
 
+
+def test_scope_click_to_phone_collapses_duplicate_goals_to_one_rule():
+    from services.goal_generator import SOURCE_BLUEPRINT_GENERATED
+    from services.goal_generator_from_observed import SOURCE_OBSERVED_DATALAYER
+    from services.launch_auto_heal.core.metrics_matcher import count_deployable_rules
+
+    def _phone_goal(
+        *,
+        source: str,
+        event_name: str,
+        dimension_names: list[str],
+        goal_index: int,
+    ) -> dict:
+        dimensions = [
+            {
+                "dimension_name": name,
+                "evars": [
+                    {
+                        "evar_name": f"eVar{index + 1}",
+                        "data_layer_path": [name.lower().replace(" ", "")],
+                    }
+                ],
+            }
+            for index, name in enumerate(dimension_names)
+        ]
+        return {
+            "goal_name": "Audit Prescription",
+            "kpi_categories": [
+                {
+                    "kpi_category_name": "Button / CTA",
+                    "kpis": [
+                        {
+                            "kpi_name": "Click to Phone",
+                            "dimensions": dimensions,
+                            "metrics": [
+                                {
+                                    "metric_id": -(100 + goal_index),
+                                    "metric_name": "Click to Phone",
+                                    "metadata": {
+                                        "interaction_filter_key": "click_phone",
+                                        "source": source,
+                                    },
+                                    "events": [
+                                        {
+                                            "event_name": "Click to Phone",
+                                            "datalayer_event_name": event_name,
+                                            "event_trigger_type": "Click",
+                                        }
+                                    ],
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+
+    project_data = {
+        "goals": [
+            _phone_goal(
+                source=SOURCE_OBSERVED_DATALAYER,
+                event_name="",
+                dimension_names=[
+                    "Href",
+                    "Interaction Type",
+                    "Label",
+                    "Page",
+                    "Timestamp",
+                ],
+                goal_index=1,
+            ),
+            _phone_goal(
+                source=SOURCE_BLUEPRINT_GENERATED,
+                event_name="internalcampaignClick",
+                dimension_names=["CTA Text", "Category"],
+                goal_index=2,
+            ),
+            _phone_goal(
+                source=SOURCE_BLUEPRINT_GENERATED,
+                event_name="internalcampaignClick",
+                dimension_names=["CTA Text", "Category"],
+                goal_index=3,
+            ),
+            _phone_goal(
+                source=SOURCE_OBSERVED_DATALAYER,
+                event_name="internalcampaignClick",
+                dimension_names=[
+                    "Href",
+                    "Interaction Type",
+                    "Label",
+                    "Page",
+                    "Timestamp",
+                ],
+                goal_index=4,
+            ),
+            _phone_goal(
+                source=SOURCE_OBSERVED_DATALAYER,
+                event_name="internalcampaignClick",
+                dimension_names=[
+                    "Href",
+                    "Interaction Type",
+                    "Label",
+                    "Page",
+                    "Timestamp",
+                ],
+                goal_index=5,
+            ),
+        ]
+    }
+    heal_rows = [
+        {
+            "scenario_id": "click_to_phone_tracking",
+            "interaction_filter_key": "click_phone",
+            "expected_contract": {
+                "interaction_filter_key": "click_phone",
+                "datalayer_event_name": "internalcampaignClick",
+                "datalayer_root": "internalCampaign",
+                "event_trigger_type": "click",
+                "expected_datalayer_push": {
+                    "internalCampaign": {"category": "Phone Click"},
+                },
+            },
+        }
+    ]
+
+    scoped = scope_project_data_for_heal(
+        project_data,
+        {"scenario_ids": ["click_to_phone_tracking"], "heal_rows": heal_rows},
+    )
+    goals = scoped.get("goals") or []
+
+    assert len(goals) == 1
+    assert count_deployable_rules(goals) == 1
+    metric = goals[0]["kpi_categories"][0]["kpis"][0]["metrics"][0]
+    assert metric["metadata"]["source"] == SOURCE_BLUEPRINT_GENERATED
+    assert metric["events"][0]["datalayer_event_name"] == "internalcampaignClick"

@@ -638,6 +638,11 @@ function readObservedContract(
   return raw as Record<string, unknown>
 }
 
+/** Rows that should use observed DL inference (no prescriptive expected contract). */
+export function healRowsNeedingObservedGoals(rows: HealRowWithContract[]): HealRowWithContract[] {
+  return rows.filter((row) => readExpectedContract(row) === null)
+}
+
 /** True when heal rows carry non-empty observed adobeDataLayer pushes. */
 export function healRowsHaveObservedDataLayerPushes(rows: HealRowWithContract[]): boolean {
   for (const row of rows) {
