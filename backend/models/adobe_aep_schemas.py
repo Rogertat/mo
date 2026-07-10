@@ -25,10 +25,13 @@ from core.constants.adobe_aep import (
     STORAGE_DURATION_DESC,
 )
 
-class TokenResponse(BaseModel):
+class AdobeOAuthTokenResponse(BaseModel):
     access_token: str
     token_type: str
     expires_in: int
+
+# Backward-compatible alias for Adobe IMS OAuth token payloads.
+TokenResponse = AdobeOAuthTokenResponse
 
 class RuleAttributes(BaseModel):
     name: str

@@ -177,7 +177,7 @@ from models.deploy_api_schemas import DeployRequestSubmit, DeployDecision
 from models.tracking_blueprint_api_schemas import BlueprintItemPayload, TrackingBlueprintsPayload, ContractPreviewPayload, GoalsGeneratePayload, ObservedGoalsGeneratePayload
 from models.audit_interaction_filter_api_schemas import FilterKeyPayload, FilterKeyPatchPayload, FilterMappingPayload, FilterMappingPatchPayload, AuditInteractionFiltersPayload
 from models.autotag_api_schemas import DynamicImplementationRequest, OAuthRequest, GtmSchemaDetails, GtmConfigureRequest, GtmTriggerImplementationRequest, AdobeTriggerImplementationRequest, AdobeHealImpactRequest, AdobeHealVerificationRequest, AdobeHealValidationLogRequest, AdobeHealRuntimeProofRequest, AdobeSendBeaconPreviewRequest, GtmRollbackRequest, AdobeRollbackRequest, AepTriggerImplementationRequest, AepHealRuntimeProofRequest, AepRollbackRequest, GtmOAuthStartRequest, GtmOAuthExchangeRequest, GtmApiCredentialsBody, GtmListContainersRequest, GtmListClientsRequest, PropertyCreateRequest, ExtensionCreateRequest, ReportSuites, AutotagProcess, ComprehensiveExtensionRequest, ExtensionResult, ComprehensiveExtensionResponse, BackgroundExtensionRequest, BackgroundExtensionResponse, ExtensionProgressUpdate
-from models.adobe_aep_schemas import TokenResponse, RuleAttributes, RuleRequest, RuleData, PropertyAttributes, PropertyRequest, PropertyData, PropertyResponseAttributes, PropertyResponse, CreatePropertyRequest, AdobeFormatPropertyRequest, DynamicPropertyParams, DynamicPropertyRequest, DynamicAdobeFormatPropertyRequest, PropertyWithExtensionsRequest, AdobeFormatWithExtensionsRequest, PropertyWithExtensionsResponse, ExtensionTemplate, ExtensionCreationResult, ExtensionBatchRequest, ExtensionBatchResponse, TokenRequestParams, ReactorListPropertiesBody, AepListSchemasBody, DataElementAttributes, DataElementRelationshipExtension, DataElementRelationships, DataElementRequest, DataElementData, SimpleDataElementRequest, DynamicDataElementRequest, BulkDataElementItem, BulkDataElementRequest, BulkDataElementDynamicRequest, DataElementCreationResult, BulkDataElementResponse, DataElementTemplate, RuleWithCredentialsRequest, LaunchSetupSummaryBody
+from models.adobe_aep_schemas import TokenResponse as AdobeOAuthTokenResponse, RuleAttributes, RuleRequest, RuleData, PropertyAttributes, PropertyRequest, PropertyData, PropertyResponseAttributes, PropertyResponse, CreatePropertyRequest, AdobeFormatPropertyRequest, DynamicPropertyParams, DynamicPropertyRequest, DynamicAdobeFormatPropertyRequest, PropertyWithExtensionsRequest, AdobeFormatWithExtensionsRequest, PropertyWithExtensionsResponse, ExtensionTemplate, ExtensionCreationResult, ExtensionBatchRequest, ExtensionBatchResponse, TokenRequestParams, ReactorListPropertiesBody, AepListSchemasBody, DataElementAttributes, DataElementRelationshipExtension, DataElementRelationships, DataElementRequest, DataElementData, SimpleDataElementRequest, DynamicDataElementRequest, BulkDataElementItem, BulkDataElementRequest, BulkDataElementDynamicRequest, DataElementCreationResult, BulkDataElementResponse, DataElementTemplate, RuleWithCredentialsRequest, LaunchSetupSummaryBody
 
 __all__ = [
     "utc_now",
@@ -322,7 +322,7 @@ __all__ = [
     "AuditCreate",
     "AuditUpdate",
     "Audit",
-    "TokenResponse",
+    "AdobeOAuthTokenResponse",
     "RuleAttributes",
     "RuleRequest",
     "RuleData",
