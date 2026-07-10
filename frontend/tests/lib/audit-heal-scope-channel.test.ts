@@ -1,6 +1,7 @@
 import { computeHealScopeCoverage } from "../../lib/audit-heal-scope"
 import {
   classifyRowHealChannel,
+  ENV_CLASSIFY_LABEL,
   healChannelLabel,
 } from "../../lib/audit-heal-channel"
 import { validateAdobeHealPrerequisites } from "../../lib/audit-adobe-heal-validation"
@@ -60,6 +61,13 @@ describe("classifyRowHealChannel", () => {
       { tagPresent: true, siteDlPresent: true }
     )
     expect(healChannelLabel(channel)).toBe("Launch heal")
+  })
+})
+
+describe("ENV_CLASSIFY_LABEL", () => {
+  it("is hardcoded true so classify labels are visible in the UI", () => {
+    // Flip to false in audit-heal-channel.ts to hide CMS/Embed/Launch labels.
+    expect(ENV_CLASSIFY_LABEL).toBe(true)
   })
 })
 

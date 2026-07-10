@@ -10,6 +10,13 @@ import {
   type SiteTrackingSignals,
 } from "@/lib/audit-heal-possibility"
 
+/**
+ * Hardcoded UI flag for classify labels (CMS fix / Embed fix / Launch heal).
+ * true  → labels visible in audit results UI + filters
+ * false → labels hidden
+ */
+export const ENV_CLASSIFY_LABEL = true
+
 export type HealFixChannel = "launch" | "cms" | "embed" | "both"
 
 export const HEAL_CHANNEL_LABELS: Record<HealFixChannel, string> = {
@@ -88,4 +95,12 @@ export function classifyRowHealChannel(
 
 export function healChannelLabel(channel: HealFixChannel): string {
   return HEAL_CHANNEL_LABELS[channel]
+}
+
+/** UI-facing label; null when ENV_CLASSIFY_LABEL is false. */
+export function resolveVisibleHealChannelLabel(
+  channel: HealFixChannel | null | undefined
+): string | null {
+  if (!ENV_CLASSIFY_LABEL || !channel) return null
+  return healChannelLabel(channel)
 }
