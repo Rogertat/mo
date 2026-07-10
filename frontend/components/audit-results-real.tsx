@@ -54,6 +54,7 @@ import {
   AnalyticsPresenceScenario,
   formatAuditDate
 } from "@/lib/audit-api"
+import { isAuditLivePartial, isAuditRunFinished } from "@/lib/audit-in-progress-polling"
 import { auditWebSocket } from "@/services/audit-websocket"
 import { API_CONFIG, ApiError } from "@/lib/api-config"
 import { ProjectsApi } from "@/lib/api/projects-api"
@@ -296,16 +297,6 @@ interface AuditResultsProps {
   readonly isLive?: boolean
   /** Called once when a live audit transitions to a finished state (so the parent can finalize). */
   readonly onRunFinished?: (finalAuditId?: number | null) => void
-}
-
-// Statuses that mean the audit run has finished (used to gate live polling / banner).
-const COMPLETED_AUDIT_STATUSES = [
-  "COMPLETED", "PASS", "WARN", "FAIL", "ORPHAN", "POOR",
-  "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "CANCELLED", "FAILED", "ERROR",
-]
-const isAuditRunFinished = (status: string | null | undefined): boolean => {
-  if (!status) return false
-  return COMPLETED_AUDIT_STATUSES.includes(status.toUpperCase())
 }
 
 // Issue categories mapping (7 categories)
@@ -1315,7 +1306,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   // Live mode: while the audit is still RUNNING, poll for fresh partial results so the page
   // fills in page-by-page as each URL finishes. Auto-stops once the run is finished.
   useEffect(() => {
-    if (!auditData || isAuditRunFinished(auditData.overall_status)) return
+    if (!auditData || isAuditRunFinished(auditData.overall_status, auditData)) return
     if (!auditData.id && !auditSessionId) return
 
     const pollAuditId = auditData.id
@@ -1358,7 +1349,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   useEffect(() => {
     if (!isLive || !auditData) return
     if (runFinishedNotifiedRef.current) return
-    if (isAuditRunFinished(auditData.overall_status)) {
+    if (isAuditRunFinished(auditData.overall_status, auditData)) {
       runFinishedNotifiedRef.current = true
       onRunFinished?.(auditData.id ?? null)
     }
@@ -1370,7 +1361,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   // client state is still empty (URL drift or race on first load).
   useEffect(() => {
     const id = auditData?.id
-    if (!id || !isAuditRunFinished(auditData?.overall_status)) return
+    if (!id || !isAuditRunFinished(auditData?.overall_status, auditData)) return
     const expectedCount = Number(auditData?.total_scenarios ?? 0)
     let cancelled = false
 
@@ -1736,6 +1727,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         bgColor: "bg-orange-100",
         textColor: "text-orange-800",
         description: "Audit was cancelled by user before completion"
+      }
+    }
+
+    if (isAuditLivePartial(auditData)) {
+      return {
+        label: "In Progress",
+        color: "text-blue-600",
+        bgColor: "bg-blue-100",
+        textColor: "text-blue-800",
+        description: "Audit is still running; scores update as each page completes"
       }
     }
     
@@ -3880,7 +3881,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   }
 
   const auditRunning =
-    isLive && !!auditData && !isAuditRunFinished(auditData.overall_status)
+    isLive && !!auditData && !isAuditRunFinished(auditData.overall_status, auditData)
   const liveEvidence = (auditData?.evidence_summary ?? {}) as Record<string, unknown>
   const liveCompletedPages = Number(liveEvidence.completed_urls)
   const liveTotalPages = Number(liveEvidence.total_urls)
@@ -4467,7 +4468,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             <div className="flex flex-wrap items-center gap-2">
             {canDownloadReport &&
             auditData &&
-            isAuditRunFinished(auditData.overall_status) ? (
+            isAuditRunFinished(auditData.overall_status, auditData) ? (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
