@@ -1,1 +1,3 @@
-"""Interaction probes for P3 filter types (phone, WhatsApp, dropdown, location, click-to-top)."""
+from util.module_mirror import mirror_module
+
+mirror_module(globals(), "core.interaction_probes.__init__")

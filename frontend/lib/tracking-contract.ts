@@ -195,12 +195,14 @@ export function contractToTechnicalFix(
 
 /** Click subtype keys aligned with tracking blueprint seeds. */
 const CLICK_FILTER_KEYS = new Set([
-  "cta",
+  "button_click",
   "text_link",
   "logo_home",
   "click_phone",
   "click_whatsapp",
   "click_to_top",
+  "card_click",
+  "image_click",
   "hero_banner",
   "popup",
   "dropdown",
@@ -208,12 +210,14 @@ const CLICK_FILTER_KEYS = new Set([
 ])
 
 const LAUNCH_CLICK_CATEGORY: Record<string, string> = {
-  cta: "Internal Campaign",
+  button_click: "Internal Campaign",
   text_link: "Text Link",
   logo_home: "Logo / Home",
   click_phone: "Phone Click",
   click_whatsapp: "WhatsApp Click",
   click_to_top: "Back to Top",
+  card_click: "Card Click",
+  image_click: "Image Click",
   hero_banner: "Hero Banner",
   popup: "Pop-up",
   dropdown: "Dropdown",
@@ -222,10 +226,17 @@ const LAUNCH_CLICK_CATEGORY: Record<string, string> = {
 
 function detectFormEventName(scenarioId: string | undefined, isGtm: boolean): string {
   const id = String(scenarioId || "").toLowerCase()
-  if (id.includes("submit")) {
-    return isGtm ? "form_submit" : "formSubmit"
+  if (isGtm) {
+    if (id.includes("validation")) return "formValidationError"
+    if (id.includes("complete")) return "formComplete"
+    if (id.includes("load")) return "formLoad"
+    if (id.includes("submit")) return "formSubmitted"
+    return "formStart"
   }
-  return isGtm ? "form_start" : "formStart"
+  if (id.includes("submit")) {
+    return "formSubmit"
+  }
+  return "formStart"
 }
 
 /**
@@ -625,6 +636,11 @@ function readObservedContract(
     return null
   }
   return raw as Record<string, unknown>
+}
+
+/** Rows that should use observed DL inference (no prescriptive expected contract). */
+export function healRowsNeedingObservedGoals(rows: HealRowWithContract[]): HealRowWithContract[] {
+  return rows.filter((row) => readExpectedContract(row) === null)
 }
 
 /** True when heal rows carry non-empty observed adobeDataLayer pushes. */

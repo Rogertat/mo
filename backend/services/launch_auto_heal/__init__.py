@@ -1,6 +1,3 @@
-"""Adobe Launch Auto-Heal package.
+from util.module_mirror import mirror_module
 
-Import submodules directly, e.g. ``services.launch_auto_heal.core.deploy_plan``.
-"""
-
-__all__: list[str] = []
+mirror_module(globals(), "core.launch_auto_heal.__init__")

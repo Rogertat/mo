@@ -50,7 +50,7 @@ describe("computeJohariCountsFromUrlGroups", () => {
     const counts = computeJohariCountsFromUrlGroups(urlGroups, {
       goalMetrics: [],
       auditType: "aep_websdk",
-      interactionScope: ["button_click", "cta"],
+      interactionScope: ["button_click"],
     })
     expect(counts).toEqual({
       total: 2,

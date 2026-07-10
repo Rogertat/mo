@@ -1,0 +1,341 @@
+import logging
+import logging.handlers
+import os
+from pathlib import Path
+from datetime import datetime
+import json
+
+# Set ENABLE_LOGS=true to emit logs to console and a per-run text file (default: false).
+_ENABLE_LOGS_VALUES = frozenset({"true", "1", "yes"})
+
+_current_run_log_path: Path | None = None
+
+
+def is_logs_enabled() -> bool:
+    """Return True when ENABLE_LOGS is set to a truthy value."""
+    return os.getenv("ENABLE_LOGS", "false").strip().lower() in _ENABLE_LOGS_VALUES
+
+
+def get_current_run_log_path() -> Path | None:
+    """Return the text log file path for the current process, if logging is enabled."""
+    return _current_run_log_path
+
+
+def get_main_logs_dir(base_logs_dir: Path | None = None) -> Path:
+    """Return the directory used for primary application run logs (logs/main/)."""
+    logs_dir = base_logs_dir or Path("logs")
+    logs_dir.mkdir(exist_ok=True)
+    main_dir = logs_dir / "main"
+    main_dir.mkdir(exist_ok=True)
+    return main_dir
+
+
+def _generate_run_log_path(logs_dir: Path, prefix: str = "application") -> Path:
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    return logs_dir / f"{prefix}_{timestamp}.log"
+
+
+def _clear_root_handlers(root_logger: logging.Logger) -> None:
+    for handler in root_logger.handlers[:]:
+        root_logger.removeHandler(handler)
+        handler.close()
+
+
+def _suppress_noisy_loggers() -> None:
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
+    # Keep uvicorn access at INFO when application logging is enabled.
+    if is_logs_enabled():
+        logging.getLogger("uvicorn.access").setLevel(logging.INFO)
+    else:
+        logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
+
+
+def _configure_heal_validation_logging() -> None:
+    """Emit heal validation lines to console and application log file."""
+    heal_logger = logging.getLogger("heal.validation")
+    heal_logger.setLevel(logging.INFO)
+    if is_logs_enabled():
+        heal_logger.propagate = True
+        return
+    heal_logger.propagate = False
+    if heal_logger.handlers:
+        return
+    handler = SafeUnicodeStreamHandler()
+    handler.setLevel(logging.INFO)
+    handler.setFormatter(
+        logging.Formatter(
+            "%(asctime)s - HEAL - %(levelname)s - %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S",
+        )
+    )
+    heal_logger.addHandler(handler)
+
+
+def _configure_api_access_logging() -> None:
+    """
+    Always emit one-line API access logs to the console for /api/* routes,
+    even when ENABLE_LOGS is false (full application logging stays gated).
+    """
+    api_logger = logging.getLogger("api.access")
+    api_logger.setLevel(logging.INFO)
+    api_logger.propagate = False
+    if api_logger.handlers:
+        return
+    handler = SafeUnicodeStreamHandler()
+    handler.setLevel(logging.INFO)
+    handler.setFormatter(
+        logging.Formatter(
+            "%(asctime)s - API - %(levelname)s - %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S",
+        )
+    )
+    api_logger.addHandler(handler)
+
+class SafeUnicodeStreamHandler(logging.StreamHandler):
+    """Stream handler that avoids UnicodeEncodeError on narrow Windows consoles (cp1252)."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            msg = self.format(record)
+            stream = self.stream
+            if stream is None:
+                return
+            try:
+                stream.write(msg + self.terminator)
+            except UnicodeEncodeError:
+                encoding = getattr(stream, "encoding", None) or "utf-8"
+                safe = msg.encode(encoding, errors="replace").decode(encoding, errors="replace")
+                stream.write(safe + self.terminator)
+            self.flush()
+        except Exception:
+            self.handleError(record)
+
+
+class ColoredFormatter(logging.Formatter):
+    """Colored formatter for console output"""
+    
+    # ANSI color codes
+    COLORS = {
+        'DEBUG': '\033[36m',      # Cyan
+        'INFO': '\033[32m',       # Green
+        'WARNING': '\033[33m',    # Yellow
+        'ERROR': '\033[31m',      # Red
+        'CRITICAL': '\033[35m',   # Magenta
+        'RESET': '\033[0m'        # Reset
+    }
+    
+    def format(self, record):
+        # Add color to levelname
+        levelname = record.levelname
+        if levelname in self.COLORS:
+            record.levelname = f"{self.COLORS[levelname]}{levelname}{self.COLORS['RESET']}"
+        
+        # Format the message
+        formatted = super().format(record)
+        
+        # Reset levelname for other formatters
+        record.levelname = levelname
+        
+        return formatted
+
+class JSONFormatter(logging.Formatter):
+    """JSON formatter for structured logging"""
+    
+    def format(self, record):
+        log_entry = {
+            "timestamp": datetime.fromtimestamp(record.created).isoformat(),
+            "level": record.levelname,
+            "logger": record.name,
+            "message": record.getMessage(),
+            "module": record.module,
+            "function": record.funcName,
+            "line": record.lineno
+        }
+        
+        # Add exception info if present
+        if record.exc_info:
+            log_entry["exception"] = self.formatException(record.exc_info)
+        
+        # Add extra fields
+        for key, value in record.__dict__.items():
+            if key not in ['name', 'msg', 'args', 'levelname', 'levelno', 'pathname', 
+                          'filename', 'module', 'lineno', 'funcName', 'created', 
+                          'msecs', 'relativeCreated', 'thread', 'threadName', 
+                          'processName', 'process', 'getMessage', 'exc_info', 'exc_text', 'stack_info']:
+                log_entry[key] = value
+        
+        return json.dumps(log_entry, default=str)
+
+class ResponseLogFilter(logging.Filter):
+    """Filter for response-specific logs"""
+    
+    def filter(self, record):
+        # Only allow response-related logs
+        return hasattr(record, 'response_data') or 'response' in record.getMessage().lower()
+
+def _configure_root_logging(
+    *,
+    logs_dir: Path,
+    log_prefix: str = "application",
+) -> None:
+    """Configure console and per-run text file handlers when ENABLE_LOGS is true."""
+    global _current_run_log_path
+
+    root_logger = logging.getLogger()
+    _clear_root_handlers(root_logger)
+
+    if not is_logs_enabled():
+        # Do not call logging.disable() — it silences all loggers globally, including
+        # api.access and uvicorn. Raise the root threshold instead.
+        root_logger.setLevel(logging.ERROR)
+        _current_run_log_path = None
+        _configure_api_access_logging()
+        _configure_heal_validation_logging()
+        _suppress_noisy_loggers()
+        return
+
+    logging.disable(logging.NOTSET)
+    root_logger.setLevel(logging.INFO)
+
+    text_formatter = logging.Formatter(
+        "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
+
+    console_handler = SafeUnicodeStreamHandler()
+    console_handler.setLevel(logging.INFO)
+    console_handler.setFormatter(
+        ColoredFormatter(
+            "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S",
+        )
+    )
+    root_logger.addHandler(console_handler)
+
+    run_log_path = _generate_run_log_path(logs_dir, prefix=log_prefix)
+    _current_run_log_path = run_log_path
+    file_handler = logging.FileHandler(run_log_path, mode="w", encoding="utf-8")
+    file_handler.setLevel(logging.INFO)
+    file_handler.setFormatter(text_formatter)
+    root_logger.addHandler(file_handler)
+
+    _suppress_noisy_loggers()
+    _configure_api_access_logging()
+    _configure_heal_validation_logging()
+
+
+def setup_application_logging() -> None:
+    """Setup application logging for the primary API service."""
+    main_logs_dir = get_main_logs_dir()
+    _configure_root_logging(logs_dir=main_logs_dir, log_prefix="application")
+
+
+def setup_response_logging():
+    """Setup enhanced logging configuration with response logging."""
+    logs_dir = Path("logs")
+    logs_dir.mkdir(exist_ok=True)
+    main_logs_dir = get_main_logs_dir(logs_dir)
+
+    responses_dir = logs_dir / "responses"
+    responses_dir.mkdir(exist_ok=True)
+
+    today = datetime.now().strftime("%Y-%m-%d")
+    today_dir = responses_dir / today
+    today_dir.mkdir(exist_ok=True)
+
+    _configure_root_logging(logs_dir=main_logs_dir, log_prefix="adobe_aep_integration")
+
+    if not is_logs_enabled():
+        return
+
+    run_log_path = get_current_run_log_path()
+    logger = logging.getLogger(__name__)
+    logger.info("=" * 80)
+    logger.info("ADOBE AEP INTEGRATION SERVICE - LOGGING INITIALIZED")
+    logger.info("=" * 80)
+    logger.info("Log directory: %s", main_logs_dir.absolute())
+    if run_log_path:
+        logger.info("Run log file: %s", run_log_path.absolute())
+    logger.info("Response logs: %s", responses_dir.absolute())
+    logger.info("Today's response logs: %s", today_dir.absolute())
+    logger.info("=" * 80)
+
+def get_performance_logger():
+    """Get the performance logger instance"""
+    return logging.getLogger('performance')
+
+def get_adobe_api_logger():
+    """Get the Adobe API logger instance"""
+    return logging.getLogger('adobe_api')
+
+def log_api_request(url: str, method: str, headers: dict, data: dict = None):
+    """Log Adobe API request details"""
+    adobe_logger = get_adobe_api_logger()
+    adobe_logger.info(f"🌐 API REQUEST - {method} {url}")
+    adobe_logger.debug(f"📤 Headers: {json.dumps(dict(headers), indent=2)}")
+    if data:
+        adobe_logger.debug(f"📤 Request Data: {json.dumps(data, indent=2, default=str)}")
+
+def log_api_response(url: str, status_code: int, response_data: dict = None, execution_time: float = None):
+    """Log Adobe API response details"""
+    adobe_logger = get_adobe_api_logger()
+    perf_logger = get_performance_logger()
+    
+    status_emoji = "" if 200 <= status_code < 300 else "❌"
+    adobe_logger.info(f"📥 API RESPONSE - {status_emoji} {status_code} - {url}")
+    
+    if execution_time:
+        perf_logger.info(f"⏱️ API_CALL - {url} - {execution_time:.2f}ms - {status_code}")
+    
+    if response_data:
+        adobe_logger.debug(f"📥 Response Data: {json.dumps(response_data, indent=2, default=str)}")
+
+def log_workflow_start(workflow_name: str, parameters: dict):
+    """Log workflow start"""
+    logger = logging.getLogger(__name__)
+    perf_logger = get_performance_logger()
+    
+    logger.info(f"🚀 WORKFLOW START: {workflow_name}")
+    logger.info(f"📋 Parameters: {json.dumps(parameters, indent=2, default=str)}")
+    perf_logger.info(f"WORKFLOW_START - {workflow_name} - {json.dumps(parameters, default=str)}")
+
+def log_workflow_end(workflow_name: str, success: bool, execution_time: float, results: dict = None):
+    """Log workflow completion"""
+    logger = logging.getLogger(__name__)
+    perf_logger = get_performance_logger()
+    
+    status_emoji = "✅" if success else "❌"
+    status_text = "SUCCESS" if success else "FAILED"
+    
+    logger.info(f"{status_emoji} WORKFLOW {status_text}: {workflow_name} - {execution_time:.2f}ms")
+    perf_logger.info(f"WORKFLOW_END - {workflow_name} - {status_text} - {execution_time:.2f}ms")
+    
+    if results:
+        logger.info(f"📊 Results: {json.dumps(results, indent=2, default=str)}")
+
+class ContextFilter(logging.Filter):
+    """Add contextual information to log records"""
+    
+    def __init__(self):
+        super().__init__()
+        self.request_id = None
+        self.user_id = None
+    
+    def filter(self, record):
+        record.request_id = getattr(self, 'request_id', 'N/A')
+        record.user_id = getattr(self, 'user_id', 'N/A')
+        return True
+    
+    def set_context(self, request_id: str = None, user_id: str = None):
+        if request_id:
+            self.request_id = request_id
+        if user_id:
+            self.user_id = user_id
+
+# Global context filter instance
+context_filter = ContextFilter()
+
+def set_log_context(request_id: str = None, user_id: str = None):
+    """Set logging context for current request"""
+    context_filter.set_context(request_id, user_id)

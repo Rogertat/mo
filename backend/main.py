@@ -86,8 +86,8 @@ from starlette.middleware.sessions import SessionMiddleware
 from pydantic import BaseModel
 
 from jwt_auth import _jwt_secret
-from core.exception_handlers import register_exception_handlers
-from logging_config import setup_application_logging
+from monitoring.exception_handlers import register_exception_handlers
+from monitoring.logging_config import setup_application_logging
 
 setup_application_logging()
 
@@ -112,31 +112,61 @@ else:
         {"database_available": True, "sys_executable": sys.executable, "pid": os.getpid()},
     )
 
-try:
-    from routers import base_routes, mapping_routes, autotag_routes, heal_interaction_routes, audit_interaction_filter_routes, quick_scan_routes, diagnosis_routes, deploy_request_routes, tracking_blueprint_routes
-    routers_available = True
-except ImportError as e:
-    print("Routers import failed: %s" % e)
-    routers_available = False
-    _agent_dbg(
-        "H1",
-        "backend/main.py:routers_import",
-        "Routers import failed",
-        {"error": str(e), "sys_executable": sys.executable, "pid": os.getpid()},
-    )
-else:
+import importlib
+
+def _import_controller(module_name: str):
+    try:
+        return importlib.import_module(f"controllers.{module_name}")
+    except Exception as e:
+        print("Routers import failed (%s): %s" % (module_name, e))
+        logger.error(
+            "Failed to import controllers.%s: %s",
+            module_name,
+            e,
+            exc_info=True,
+        )
+        _agent_dbg(
+            "H1",
+            "backend/main.py:routers_import",
+            "Controller import failed",
+            {"module": module_name, "error": str(e), "sys_executable": sys.executable, "pid": os.getpid()},
+        )
+        return None
+
+
+adobe_aep_routes = _import_controller("adobe_aep_controller")
+audit_interaction_filter_routes = _import_controller("audit_interaction_filter_controller")
+autotag_routes = _import_controller("autotag_controller")
+base_routes = _import_controller("base_controller")
+deploy_request_routes = _import_controller("deploy_request_controller")
+diagnosis_routes = _import_controller("diagnosis_controller")
+heal_interaction_routes = _import_controller("heal_interaction_controller")
+mapping_routes = _import_controller("mapping_controller")
+quick_scan_routes = _import_controller("quick_scan_controller")
+tracking_blueprint_routes = _import_controller("tracking_blueprint_controller")
+
+routers_available = base_routes is not None
+if routers_available:
     _agent_dbg(
         "H1",
         "backend/main.py:routers_import",
         "Routers import ok",
         {"routers_available": True, "sys_executable": sys.executable, "pid": os.getpid()},
     )
+else:
+    _agent_dbg(
+        "H1",
+        "backend/main.py:routers_import",
+        "Routers import failed",
+        {"error": "base_controller unavailable", "sys_executable": sys.executable, "pid": os.getpid()},
+    )
 
 # Try to import adobe_aep_routes
 try:
-    from routers import adobe_aep_routes
-    adobe_router_available = True
-except ImportError:
+    if adobe_aep_routes is None:
+        adobe_aep_routes = _import_controller("adobe_aep_controller")
+    adobe_router_available = adobe_aep_routes is not None
+except Exception:
     adobe_router_available = False
 
 try:
@@ -827,7 +857,7 @@ app.add_middleware(
     expose_headers=["Content-Type", "Authorization", "X-Request-ID"],
 )
 
-from middleware.request_logging import ApiRequestLoggingMiddleware
+from monitoring.request_logging import ApiRequestLoggingMiddleware
 
 app.add_middleware(ApiRequestLoggingMiddleware)
 
@@ -894,15 +924,19 @@ else:
 
 # Include routers if available
 if routers_available:
-    app.include_router(base_routes.router)
-    app.include_router(quick_scan_routes.router)
-    app.include_router(mapping_routes.router)
-    app.include_router(autotag_routes.router)
-    app.include_router(heal_interaction_routes.router)
-    app.include_router(audit_interaction_filter_routes.router)
-    app.include_router(tracking_blueprint_routes.router)
-    app.include_router(diagnosis_routes.router)
-    app.include_router(deploy_request_routes.router)
+    for _routes in (
+        base_routes,
+        quick_scan_routes,
+        mapping_routes,
+        autotag_routes,
+        heal_interaction_routes,
+        audit_interaction_filter_routes,
+        tracking_blueprint_routes,
+        diagnosis_routes,
+        deploy_request_routes,
+    ):
+        if _routes is not None:
+            app.include_router(_routes.router)
     logger.info(" Base routers included successfully")
     _agent_dbg(
         "H3",
@@ -954,7 +988,7 @@ logger.info("Celery integration removed - using direct async processing")
 
 # Include WebSocket routes for realtime audit tracking
 try:
-    from routers.websocket_routes import router as websocket_router
+    from controllers.websocket_controller import router as websocket_router
     app.include_router(websocket_router)
     logger.info("WebSocket Router included successfully")
 except ImportError as e:

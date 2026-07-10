@@ -1,3 +1,3 @@
-"""Shared Adobe Launch Auto-Heal logic (interaction-agnostic)."""
+from util.module_mirror import mirror_module
 
-__all__: list[str] = []
+mirror_module(globals(), "core.launch_auto_heal.core.__init__")

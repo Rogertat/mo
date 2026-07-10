@@ -1,0 +1,431 @@
+"""Build scoped Adobe Launch deploy plans from Auto-Heal context."""
+
+from __future__ import annotations
+
+import copy
+from typing import Any, Dict, List, Optional
+
+from core.launch_auto_heal.core.metrics_matcher import (
+    collect_allowed_metric_keys,
+    collect_pageload_metric_selection_keys,
+    collapse_goals_for_heal_deploy,
+    count_deployable_rules,
+    count_heal_ready_rules,
+    count_metrics_in_goals,
+    find_matching_metric_for_row,
+    list_metric_specs_from_goals,
+    prune_goals_to_selection_keys,
+    prune_metrics_conflicting_with_prescriptive_contracts,
+)
+from core.launch_auto_heal.core.scenario_registry import (
+    collect_heal_issue_types,
+    heal_rows_from_context,
+    heal_selection_requires_tracking_rules,
+    launch_infrastructure_scenario_ids,
+    parse_form_tracking_scenario,
+    scenario_to_issue_types,
+)
+from core.launch_auto_heal.core.contract_bridge import (
+    enrich_scoped_project_data_with_contracts,
+    resolve_contract_heal_actions,
+)
+from core.adobe_launch_integrity import normalize_launch_publish_environment
+from core.adobe_trigger_types import (
+    normalize_goals_missing_event_trigger_types,
+    validate_goals_event_trigger_types,
+)
+
+# Re-export registry helpers used by tests and routes.
+__all__ = [
+    "apply_scoped_goals_to_xdr_config",
+    "build_adobe_deploy_plan",
+    "collect_heal_issue_types",
+    "count_deployable_rules",
+    "count_heal_ready_rules",
+    "count_metrics_in_goals",
+    "heal_selection_requires_tracking_rules",
+    "infrastructure_heal_requires_pageload_metric",
+    "parse_form_tracking_scenario",
+    "resolve_scoped_project_data_for_heal",
+    "scenario_to_issue_types",
+    "scope_project_data_for_heal",
+    "validate_heal_deploy_project_data",
+]
+
+
+def resolve_scoped_project_data_for_heal(
+    project_data: Dict[str, Any],
+    heal_context: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Return scoped goals for heal deploy.
+
+    When the client passes scoped_project_data (from Define Goals + audit row matching),
+    that payload is trusted when it contains deployable metrics for the heal selection.
+    Otherwise goals are scoped using heal rows and metric selection keys — not free-text
+    metric name patterns.
+    """
+    if not isinstance(project_data, dict):
+        return {}
+
+    heal_context = heal_context or {}
+    client_scoped = heal_context.get("scoped_project_data")
+
+    goals_source = project_data
+    if not (isinstance(goals_source, dict) and goals_source.get("goals")):
+        if isinstance(client_scoped, dict) and client_scoped.get("goals"):
+            goals_source = client_scoped
+
+    scoped = scope_project_data_for_heal(goals_source, heal_context)
+    if isinstance(client_scoped, dict):
+        for meta_key in (
+            "project_title",
+            "project_domain",
+            "project_details",
+            "project_platform",
+        ):
+            if client_scoped.get(meta_key) and not scoped.get(meta_key):
+                scoped[meta_key] = client_scoped[meta_key]
+    return scoped
+
+
+def scope_project_data_for_heal(
+    project_data: Dict[str, Any],
+    heal_context: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Return a copy of project_data containing only metrics relevant to the heal selection."""
+    if not isinstance(project_data, dict):
+        return {}
+
+    heal_context = heal_context or {}
+    if heal_context.get("deploy_all_goals"):
+        scoped = copy.deepcopy(project_data)
+    else:
+        goals = project_data.get("goals") or []
+        if not isinstance(goals, list) or not goals:
+            scoped = copy.deepcopy(project_data)
+        else:
+            heal_rows = heal_rows_from_context(heal_context)
+            if not heal_rows and not (heal_context.get("scenario_ids") or heal_context.get("issue_types")):
+                scoped = copy.deepcopy(project_data)
+            else:
+                allowed_keys = collect_allowed_metric_keys(
+                    goals,
+                    heal_rows,
+                    deploy_all_goals=bool(heal_context.get("deploy_all_goals")),
+                )
+                if not allowed_keys:
+                    scoped = copy.deepcopy(project_data)
+                    if infrastructure_heal_requires_pageload_metric(heal_context):
+                        pageload_keys = collect_pageload_metric_selection_keys(goals)
+                        if pageload_keys:
+                            scoped["goals"] = prune_goals_to_selection_keys(goals, pageload_keys)
+                        else:
+                            scoped["goals"] = []
+                    else:
+                        scoped["goals"] = []
+                else:
+                    scoped = copy.deepcopy(project_data)
+                    scoped["goals"] = prune_goals_to_selection_keys(goals, allowed_keys)
+
+    goals = scoped.get("goals")
+    if isinstance(goals, list):
+        normalize_goals_missing_event_trigger_types(goals)
+    scoped = enrich_scoped_project_data_with_contracts(scoped, heal_context)
+    heal_rows = heal_rows_from_context(heal_context)
+    if heal_rows:
+        scoped["goals"] = prune_metrics_conflicting_with_prescriptive_contracts(
+            scoped.get("goals") or [],
+            heal_rows,
+        )
+    if not heal_context.get("deploy_all_goals"):
+        scoped["goals"] = collapse_goals_for_heal_deploy(
+            scoped.get("goals") or [],
+            deploy_all_goals=False,
+        )
+    return scoped
+
+
+def infrastructure_heal_requires_pageload_metric(
+    heal_context: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """True when any selected scenario is an infrastructure / page_load audit row."""
+    heal_context = heal_context or {}
+    infrastructure = launch_infrastructure_scenario_ids()
+    rows = heal_rows_from_context(heal_context)
+    if rows:
+        for row in rows:
+            scenario_id = str(row.get("scenario_id") or "").strip().lower()
+            if scenario_id in infrastructure:
+                return True
+        return False
+    scenario_ids = [
+        str(s).strip().lower()
+        for s in (heal_context.get("scenario_ids") or [])
+        if str(s).strip()
+    ]
+    return any(scenario_id in infrastructure for scenario_id in scenario_ids)
+
+
+def _goals_have_pageload_metric(goals: List[Any]) -> bool:
+    """Return True when scoped goals include at least one pageload metric with an event."""
+    for goal in goals:
+        if not isinstance(goal, dict):
+            continue
+        for category in goal.get("kpi_categories") or []:
+            if not isinstance(category, dict):
+                continue
+            for kpi in category.get("kpis") or []:
+                if not isinstance(kpi, dict):
+                    continue
+                for metric in kpi.get("metrics") or []:
+                    if not isinstance(metric, dict):
+                        continue
+                    for event in metric.get("events") or []:
+                        if not isinstance(event, dict):
+                            continue
+                        trigger = str(event.get("event_trigger_type") or "").strip().lower()
+                        if trigger in {"pageload", "page load", "page_load"}:
+                            if str(event.get("datalayer_event_name") or "").strip():
+                                return True
+    return False
+
+
+def _goals_have_dimensions_without_metrics(goals: List[Any]) -> bool:
+    for goal in goals:
+        if not isinstance(goal, dict):
+            continue
+        for category in goal.get("kpi_categories") or []:
+            if not isinstance(category, dict):
+                continue
+            for kpi in category.get("kpis") or []:
+                if not isinstance(kpi, dict):
+                    continue
+                dimensions = [d for d in (kpi.get("dimensions") or []) if isinstance(d, dict)]
+                metrics = [m for m in (kpi.get("metrics") or []) if isinstance(m, dict)]
+                if dimensions and not metrics:
+                    return True
+    return False
+
+
+def validate_heal_deploy_project_data(
+    project_data: Dict[str, Any],
+    heal_context: Optional[Dict[str, Any]] = None,
+) -> Optional[str]:
+    """Return an error message when heal deploy cannot create tracking rules."""
+    heal_context = heal_context or {}
+    goals = project_data.get("goals") or []
+    if not isinstance(goals, list) or not goals:
+        return (
+            "No deployable Adobe Launch metrics found for the selected heal issues. "
+            "Complete Define Goals with metrics, events, and datalayer_event_name for the selected scenarios."
+        )
+
+    if count_metrics_in_goals(goals) == 0:
+        if _goals_have_dimensions_without_metrics(goals):
+            return (
+                "Define Goals has dimensions but no metric events for the selected issues. "
+                "Data elements alone do not create tracking rules — add metrics with events."
+            )
+        return (
+            "No deployable Adobe Launch metrics match the selected heal issues. "
+            "Map KPI metrics in Define Goals to these audit scenarios, including datalayer_event_name."
+        )
+
+    if not heal_selection_requires_tracking_rules(heal_context):
+        if infrastructure_heal_requires_pageload_metric(heal_context):
+            if not _goals_have_pageload_metric(goals):
+                return (
+                    "No pageload metric found for infrastructure heal. "
+                    "Add a Page View (or similar) metric with Pageload trigger and "
+                    "datalayer_event_name in Define Goals before healing page_load issues."
+                )
+            if count_deployable_rules(goals) == 0:
+                return (
+                    "Define Goals has dimensions but no pageload metric events for the selected "
+                    "infrastructure issues. Add a pageload metric with datalayer_event_name."
+                )
+            if count_heal_ready_rules(goals) == 0:
+                return (
+                    "Selected pageload metrics are missing datalayer_event_name on their events. "
+                    "Open Define Goals and save explicit event names before Auto Heal."
+                )
+            if isinstance(goals, list):
+                normalize_goals_missing_event_trigger_types(goals)
+            trigger_error = validate_goals_event_trigger_types(goals)
+            if trigger_error:
+                return trigger_error
+        return None
+
+    if count_deployable_rules(goals) == 0:
+        return (
+            "Define Goals has dimensions but no metric events for the selected issues. "
+            "Data elements alone do not create tracking rules — add metrics with events."
+        )
+
+    if count_heal_ready_rules(goals) == 0:
+        return (
+            "Selected metrics are missing datalayer_event_name on their events. "
+            "Open Define Goals and save explicit event names before Auto Heal."
+        )
+
+    if isinstance(goals, list):
+        normalize_goals_missing_event_trigger_types(goals)
+
+    trigger_error = validate_goals_event_trigger_types(goals)
+    if trigger_error:
+        return trigger_error
+
+    return None
+
+
+def apply_scoped_goals_to_xdr_config(
+    xdr_config: Dict[str, Any],
+    scoped_data: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Merge scoped goals back into the xdr_config shape used by autotag_main."""
+    result = copy.deepcopy(xdr_config)
+    scoped_goals = scoped_data.get("goals")
+    if isinstance(scoped_goals, list):
+        result["goals"] = copy.deepcopy(scoped_goals)
+    if isinstance(result.get("details"), dict):
+        result["details"] = {**result["details"], **scoped_data}
+    else:
+        for key, value in scoped_data.items():
+            result[key] = value
+    return result
+
+
+def _collect_dimension_paths_from_scoped(scoped_data: Dict[str, Any]) -> List[str]:
+    paths: List[str] = []
+    for goal in scoped_data.get("goals") or []:
+        if not isinstance(goal, dict):
+            continue
+        for category in goal.get("kpi_categories") or []:
+            if not isinstance(category, dict):
+                continue
+            for kpi in category.get("kpis") or []:
+                if not isinstance(kpi, dict):
+                    continue
+                for dimension in kpi.get("dimensions") or []:
+                    if not isinstance(dimension, dict):
+                        continue
+                    for evar in dimension.get("evars") or []:
+                        if not isinstance(evar, dict):
+                            continue
+                        for key in ("data_layer_path", "datalayer_path"):
+                            raw = evar.get(key)
+                            if isinstance(raw, list):
+                                paths.extend(str(p).strip() for p in raw if str(p).strip())
+    return list(dict.fromkeys(paths))
+
+
+def build_adobe_deploy_plan(
+    project_data: Dict[str, Any],
+    heal_context: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Build a dynamic heal plan from audit selection + Define Goals data."""
+    heal_context = heal_context or {}
+    scenario_ids = [str(s).strip() for s in (heal_context.get("scenario_ids") or []) if str(s).strip()]
+    row_keys = [str(k).strip() for k in (heal_context.get("row_keys") or []) if str(k).strip()]
+    issue_types = collect_heal_issue_types(heal_context)
+    urls = [str(u).strip() for u in (heal_context.get("urls") or []) if str(u).strip()]
+
+    scoped_data = resolve_scoped_project_data_for_heal(project_data, heal_context)
+    heal_rows = heal_rows_from_context(heal_context)
+    contract_actions = resolve_contract_heal_actions(heal_rows)
+    metric_specs = list_metric_specs_from_goals(scoped_data.get("goals") or [])
+
+    form_contexts: List[Dict[str, Any]] = []
+    actions: List[Dict[str, Any]] = []
+
+    for scenario_id in scenario_ids:
+        parsed = parse_form_tracking_scenario(scenario_id)
+        if not parsed:
+            continue
+
+        row = next(
+            (item for item in heal_rows if str(item.get("scenario_id") or "") == scenario_id),
+            {"scenario_id": scenario_id, "category": "", "scenario_title": ""},
+        )
+        matched_spec = find_matching_metric_for_row(metric_specs, row)
+        matched_metric = (matched_spec or {}).get("metric") if matched_spec else None
+
+        event_name = str((matched_spec or {}).get("event_name") or "")
+        event_paths = list((matched_spec or {}).get("event_paths") or [])
+        dimension_paths = _collect_dimension_paths_from_scoped(scoped_data)
+        data_layer_paths = list(dict.fromkeys(event_paths + dimension_paths))
+
+        form_contexts.append(
+            {
+                "scenario_id": scenario_id,
+                "form_index": parsed["form_index"],
+                "phase": parsed["phase"],
+                "matched_metric": str((matched_metric or {}).get("metric_name") or ""),
+                "datalayer_event_name": event_name,
+                "data_layer_paths": data_layer_paths,
+            }
+        )
+        for path in data_layer_paths:
+            actions.append({"type": "data_element", "path": path})
+        if event_name:
+            phase_key = str(parsed["phase_key"])
+            trigger = "focus" if phase_key == "formstart" else "click"
+            if phase_key == "formsubmit":
+                trigger = "submit"
+            actions.append(
+                {
+                    "type": "rule",
+                    "trigger": trigger,
+                    "event": event_name,
+                    "scope": f"form_index_{parsed['form_index']}",
+                }
+            )
+
+    for goal in scoped_data.get("goals") or []:
+        if not isinstance(goal, dict):
+            continue
+        for category in goal.get("kpi_categories") or []:
+            if not isinstance(category, dict):
+                continue
+            for kpi in category.get("kpis") or []:
+                if not isinstance(kpi, dict):
+                    continue
+                for metric in kpi.get("metrics") or []:
+                    if not isinstance(metric, dict):
+                        continue
+                    for event in metric.get("events") or []:
+                        if not isinstance(event, dict):
+                            continue
+                        event_name = str(event.get("datalayer_event_name") or "").strip()
+                        if event_name:
+                            actions.append(
+                                {
+                                    "type": "rule",
+                                    "trigger": str(event.get("event_trigger_type") or "Pageload"),
+                                    "event": event_name,
+                                    "metric": str(metric.get("metric_name") or ""),
+                                }
+                            )
+
+    actions.append(
+        {
+            "type": "library_build",
+            "environment": normalize_launch_publish_environment(
+                (heal_context or {}).get("publish_environment")
+            ),
+        }
+    )
+
+    return {
+        "urls": urls,
+        "scenario_ids": scenario_ids,
+        "row_keys": row_keys,
+        "issue_types": issue_types,
+        "form_contexts": form_contexts,
+        "actions": actions,
+        "contract_actions": contract_actions,
+        "scoped_project_data": scoped_data,
+        "deployable_rule_count": count_deployable_rules(scoped_data.get("goals") or []),
+        "heal_ready_rule_count": count_heal_ready_rules(scoped_data.get("goals") or []),
+    }
