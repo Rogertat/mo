@@ -298,6 +298,7 @@ async def run_interaction_probes(
                     page,
                     audit_logger=audit_logger,
                     project_config=project_config,
+                    interaction_inventory=inventory,
                     **probe_kwargs,
                 )
             )

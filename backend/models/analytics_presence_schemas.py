@@ -2,7 +2,7 @@ from typing import List, Optional, Dict, Any, Union
 from pydantic import BaseModel, Field, ValidationError, EmailStr, field_validator
 from datetime import datetime
 
-from services.interaction_discovery.discovery_engine import DEFAULT_DISCOVERY_MODE
+from core.constants.discovery import DEFAULT_DISCOVERY_MODE
 
 class AnalyticsPresenceScenarioBase(BaseModel):
     scenario_id: str = Field(..., max_length=100, description="Scenario identifier (e.g., scenario_1)")

@@ -14,6 +14,12 @@ const GTM_SCENARIO_IMPACT: Record<string, string> = {
     'Errors in the browser can break tracking without you noticing, so your reports may be incomplete or wrong.',
   gtm_form_start:
     'Without form-start tracking, you cannot see how many people began a form versus how many gave up.',
+  gtm_form_load:
+    'Without form-load tracking, you cannot see how many forms were available when users landed on the page.',
+  gtm_form_validation_error:
+    'Without validation-error tracking, you cannot measure where users struggle with required fields.',
+  gtm_form_complete:
+    'Without form-completion tracking, you cannot reliably count successful submissions or conversions.',
   gtm_cta_tracking:
     'Important button clicks may not be counted, so you cannot measure real conversions or return on investment.',
   gtm_cta_tracking_missing:
@@ -61,6 +67,15 @@ const GTM_SCENARIO_RECOMMENDATION: Record<string, Partial<Record<'PASS' | 'WARN'
   gtm_form_start: {
     FAIL: 'Track when a user starts a form (for example on first click or focus) and send that as an event to Google Analytics.',
     WARN: 'Make sure form-start fires once per attempt and includes useful details such as which form or which page it was on.',
+  },
+  gtm_form_load: {
+    FAIL: 'Track when a form is present on page load (formLoad) and include the form name or category in the GA4 event.',
+  },
+  gtm_form_validation_error: {
+    FAIL: 'Track validation failures on submit (formValidationError) so you can see which fields block completion.',
+  },
+  gtm_form_complete: {
+    FAIL: 'Track successful form submissions (formComplete or formSubmitted) after all required fields pass validation.',
   },
   gtm_cta_tracking: {
     FAIL: 'Set up click tracking for your main buttons and send clear event names to Google Analytics, then test in Preview mode.',

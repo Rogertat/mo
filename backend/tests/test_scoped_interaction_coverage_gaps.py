@@ -2,6 +2,7 @@
 
 from services.audit_interaction_scope import (
     InteractionScopeRunner,
+    _covered_interaction_filter_keys_from_scenarios,
     emit_scoped_interaction_coverage_gaps,
 )
 from services.interaction_probes.inventory_utils import (
@@ -51,7 +52,8 @@ def test_emit_coverage_gap_warn_when_type_not_discovered():
     assert gaps[0]["status"] == "WARN"
 
 
-def test_emit_coverage_gap_fail_when_discovered_not_audited():
+def test_emit_coverage_gap_warn_when_discovered_but_not_audited():
+    """Discovery inventory alone no longer emits a FAIL 'discovered but not audited' row."""
     runner = InteractionScopeRunner(["card_click", "click_phone"])
     scenarios = [
         {
@@ -75,4 +77,19 @@ def test_emit_coverage_gap_fail_when_discovered_not_audited():
     )
     assert len(gaps) == 1
     assert gaps[0]["interaction_filter_key"] == "card_click"
-    assert gaps[0]["status"] == "FAIL"
+    assert gaps[0]["status"] == "WARN"
+    assert "not found on page" in gaps[0]["scenario_title"].lower()
+    assert "discovered but not audited" not in gaps[0]["scenario_title"].lower()
+
+
+def test_covered_keys_include_card_click_from_team_card_metadata():
+    scenarios = [
+        {
+            "scenario_id": "gtm_cta_tracking",
+            "interaction_filter_key": "button_click",
+            "element_metadata": {"class": "team-card profile-card", "tag": "div"},
+        }
+    ]
+    covered = _covered_interaction_filter_keys_from_scenarios(scenarios)
+    assert "card_click" in covered
+    assert "button_click" in covered

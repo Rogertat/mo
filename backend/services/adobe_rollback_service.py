@@ -1,1 +1,3 @@
-from core.adobe_rollback_service import *  # noqa: F401,F403
+from util.module_mirror import mirror_module
+
+mirror_module(globals(), "core.adobe_rollback_service")

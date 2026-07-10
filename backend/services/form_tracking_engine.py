@@ -1,1 +1,3 @@
-from core.form_tracking_engine import *  # noqa: F401,F403
+from util.module_mirror import mirror_module
+
+mirror_module(globals(), "core.form_tracking_engine")

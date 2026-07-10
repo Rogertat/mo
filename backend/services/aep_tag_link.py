@@ -1,1 +1,3 @@
-from core.aep_tag_link import *  # noqa: F401,F403
+from util.module_mirror import mirror_module
+
+mirror_module(globals(), "core.aep_tag_link")

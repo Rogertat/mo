@@ -323,14 +323,27 @@ type ScopedMetadataRule = {
 
 const SCOPED_METADATA_RULES: ScopedMetadataRule[] = [
   {
-    keys: ["button_click", "cta"],
-    labels: ["Button click", "button_click", "CTA click", "cta"],
+    keys: ["button_click", "card_click", "text_link", "logo_home", "image_click", "click_to_top"],
+    labels: [
+      "Button click",
+      "button_click",
+      "Card click",
+      "card_click",
+      "Text link click",
+      "text_link",
+      "Logo/Home click",
+      "logo_home",
+      "Image click",
+      "image_click",
+      "Click to top",
+      "click_to_top",
+    ],
     scenarioPatterns: [/^(aep|gtm)_cta_/, /^cta_interaction_/, /^button_click/, /^gtm_cta_/],
     labelKind: "control",
   },
   {
     keys: ["form"],
-    labels: ["Form input", "form"],
+    labels: ["Form", "form"],
     scenarioPatterns: [/^aep_form_(start|submit|view|abandon|field_error)_/, /^gtm_form_/],
     labelKind: "form",
   },
@@ -475,17 +488,17 @@ function usesScopedInteractionMetadata(auditType: string): boolean {
 
 const AEP_CLICK_FILTER_KEYS = new Set([
   "button_click",
-  "cta",
   "text_link",
   "logo_home",
   "click_phone",
   "click_whatsapp",
   "click_to_top",
+  "card_click",
+  "image_click",
   "hero_banner",
   "popup",
   "dropdown",
   "location",
-  "card_click",
 ])
 
 function parseExpectedEventFromDetailText(...sources: string[]): string {
@@ -593,7 +606,10 @@ export function resolveExpectedEventNameForRow(
         ? "web.webinteraction.formSubmit"
         : "web.webinteraction.formStart"
     }
-    return scenarioId.includes("submit") ? "form_submit" : "form_start"
+    if (scenarioId.includes("load")) return "formLoad"
+    if (scenarioId.includes("validation")) return "formValidationError"
+    if (scenarioId.includes("complete")) return "formComplete"
+    return scenarioId.includes("submit") ? "formSubmitted" : "formStart"
   }
   if (/(cta|button_click|click_to_phone|click_to_whatsapp|dropdown)/.test(scenarioId)) {
     if (isAep) return "web.webinteraction.linkClicks"
@@ -1470,7 +1486,7 @@ function buildPropertiesFromMetric(
 function interactionTypeToFallbackFilterKey(interactionType: string): string | null {
   switch (interactionType) {
     case "Click":
-      return "cta"
+      return "button_click"
     case "Form":
       return "form"
     case "Scroll":

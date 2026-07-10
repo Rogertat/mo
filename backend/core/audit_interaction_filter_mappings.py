@@ -15,6 +15,7 @@ from core.audit_interaction_filter_defaults import (
     MAPPING_KIND_SCENARIO_FILTER_KEY,
     MAPPING_KIND_SCENARIO_FILTER_KEY_PREFIX,
 )
+from services.legacy_click_filter_keys import normalize_legacy_click_filter_key
 
 
 @dataclass
@@ -299,11 +300,13 @@ class AuditInteractionFilters:
 
         link_kind = str(meta.get("link_kind") or "").strip().lower()
         if link_kind and link_kind in self.link_kind_filter_key:
-            return self.link_kind_filter_key[link_kind]
+            return normalize_legacy_click_filter_key(self.link_kind_filter_key[link_kind])
 
         interaction_kind = str(meta.get("interaction_kind") or "").strip().lower()
         if interaction_kind and interaction_kind in self.interaction_kind_filter_key:
-            return self.interaction_kind_filter_key[interaction_kind]
+            return normalize_legacy_click_filter_key(
+                self.interaction_kind_filter_key[interaction_kind]
+            )
 
         placement_id = str(meta.get("placement_id") or "").strip().lower()
         nav_role = str(meta.get("nav_role") or "").strip().lower()
@@ -313,10 +316,10 @@ class AuditInteractionFilters:
             return "logo_home"
 
         if placement_id and placement_id in self.placement_filter_key:
-            return self.placement_filter_key[placement_id]
+            return normalize_legacy_click_filter_key(self.placement_filter_key[placement_id])
 
         if sid in self.scenario_filter_key:
-            return self.scenario_filter_key[sid]
+            return normalize_legacy_click_filter_key(self.scenario_filter_key[sid])
 
         for prefix, key in sorted(
             self.scenario_filter_key_prefix.items(),
@@ -324,13 +327,13 @@ class AuditInteractionFilters:
             reverse=True,
         ):
             if sid.startswith(prefix):
-                return key
+                return normalize_legacy_click_filter_key(key)
 
         if self.default_click_filter_key:
             from core.audit_interaction_scope import is_click_tracking_scenario_id
 
             if is_click_tracking_scenario_id(sid):
-                return self.default_click_filter_key
+                return normalize_legacy_click_filter_key(self.default_click_filter_key)
 
         return None
 

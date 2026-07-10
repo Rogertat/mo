@@ -33,11 +33,24 @@ def test_classify_click_phone_from_link_kind():
     assert signals["rule"] == "link_kind_filter_key"
 
 
-def test_classify_generic_button_unclassified():
+def test_classify_generic_body_element_unclassified():
     key, confidence, signals = classify_interaction({"placement_id": "body"})
     assert key is None
     assert confidence == 0.0
     assert signals["reason"] == "no_matching_rule"
+
+
+def test_classify_button_element_via_segregation():
+    key, confidence, signals = classify_interaction(
+        {
+            "tag": "button",
+            "class": "btn btn-primary",
+            "control_label": "Submit",
+            "placement_id": "body",
+        }
+    )
+    assert key == "button_click"
+    assert confidence > 0.7
 
 
 def test_classify_nav_dropdown_toggle_from_interaction_kind():

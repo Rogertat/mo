@@ -1,1 +1,3 @@
-from core.adobe_analytics_beacon import *  # noqa: F401,F403
+from util.module_mirror import mirror_module
+
+mirror_module(globals(), "core.adobe_analytics_beacon")

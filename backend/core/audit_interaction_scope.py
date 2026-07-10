@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Sequence, Set
 
 from core.audit_interaction_filter_service import get_audit_interaction_filters
+from services.legacy_click_filter_keys import normalize_legacy_click_filter_key
 
 # Known engine gate ids (see Module 4 in filter_implementation.md)
 GATE_INFRASTRUCTURE = "infrastructure_audit"
@@ -249,7 +250,7 @@ def validate_interaction_scope_keys(
     normalized: List[str] = []
     unknown: List[str] = []
     for raw in interaction_scope:
-        key = str(raw or "").strip()
+        key = normalize_legacy_click_filter_key(str(raw or "").strip())
         if not key:
             continue
         if key not in active:
@@ -579,6 +580,46 @@ def should_emit_scroll_tracking_scenario(
     return scope_includes_gate(runner, GATE_SCROLL_DEPTH, session)
 
 
+def _covered_interaction_filter_keys_from_scenarios(
+    scenarios: Sequence[Dict[str, Any]],
+) -> set[str]:
+    """Collect filter keys from scenario rows and element metadata signals."""
+    covered: set[str] = set()
+    for scenario in scenarios or []:
+        if not isinstance(scenario, dict):
+            continue
+        fk = str(scenario.get("interaction_filter_key") or "").strip().lower()
+        if fk:
+            covered.add(fk)
+
+        meta = scenario.get("element_metadata")
+        if not isinstance(meta, dict):
+            continue
+
+        meta_key = str(meta.get("interaction_filter_key") or "").strip().lower()
+        if meta_key:
+            covered.add(meta_key)
+
+        cls = str(meta.get("class") or "").lower()
+        tag = str(meta.get("tag") or "").lower()
+        link_kind = str(meta.get("link_kind") or "").strip().lower()
+        interaction_kind = str(meta.get("interaction_kind") or "").strip().lower()
+        placement = str(meta.get("placement_id") or "").strip().lower()
+
+        if "team-card" in cls or placement == "card_listing" or str(meta.get("parent_container") or "").lower() == "card":
+            covered.add("card_click")
+        if link_kind == "text_link" or interaction_kind == "text_link":
+            covered.add("text_link")
+        if tag == "a" and placement in {"header_nav", "footer", "sidebar"}:
+            covered.add("text_link")
+        if link_kind == "image_click" or interaction_kind == "image_click":
+            covered.add("image_click")
+        if interaction_kind == "click_to_top" or link_kind == "click_to_top":
+            covered.add("click_to_top")
+
+    return covered
+
+
 def emit_scoped_interaction_coverage_gaps(
     scenarios: Sequence[Dict[str, Any]],
     runner: Optional[InteractionScopeRunner],
@@ -589,8 +630,9 @@ def emit_scoped_interaction_coverage_gaps(
     """
     Add rows for scoped interaction types that produced no audit scenario on this page.
 
-    - WARN when the type was selected but nothing was discovered in the DOM.
-    - FAIL when items were discovered but no scenario was emitted (audit gap).
+    Only emits "not found on page" (WARN). Discovery inventory alone does not surface
+    "discovered but not audited" — if a control cannot be resolved and clicked, it is
+    treated as absent for this URL.
     """
     if not runner or not runner.is_scoped:
         return []
@@ -603,19 +645,7 @@ def emit_scoped_interaction_coverage_gaps(
     if not scope:
         return []
 
-    covered: set[str] = set()
-    for scenario in scenarios or []:
-        fk = str(scenario.get("interaction_filter_key") or "").strip().lower()
-        if fk:
-            covered.add(fk)
-
-    discovered: set[str] = set()
-    for item in inventory or []:
-        if not isinstance(item, dict):
-            continue
-        fk = str(item.get("interaction_filter_key") or "").strip().lower()
-        if fk:
-            discovered.add(fk)
+    covered = _covered_interaction_filter_keys_from_scenarios(scenarios)
 
     from core.audit_interaction_filter_service import get_audit_interaction_filters
 
@@ -631,29 +661,6 @@ def emit_scoped_interaction_coverage_gaps(
         if key in covered:
             continue
         label = labels.get(key) or key.replace("_", " ").title()
-        if key in discovered:
-            gaps.append(
-                {
-                    "scenario_id": f"scoped_interaction_not_audited_{key}",
-                    "scenario_title": f"{label} — discovered but not audited",
-                    "status": "FAIL",
-                    "interaction_filter_key": key,
-                    "source_url": url,
-                    "details": (
-                        f"{label} interactions were discovered on this page but did not produce "
-                        "an audit row (likely filtered by visibility, locator resolution, or scoring)."
-                    ),
-                    "recommendation": (
-                        "Re-run the audit after ensuring the controls are visible without scrolling "
-                        "obstructions; verify discovery inventory locators resolve to unique elements."
-                    ),
-                    "evidence": [
-                        f"Interaction scope included '{key}' and discovery found matching controls, "
-                        "but no scenario was emitted."
-                    ],
-                }
-            )
-            continue
         gaps.append(
             {
                 "scenario_id": f"scoped_interaction_not_found_{key}",
@@ -661,13 +668,13 @@ def emit_scoped_interaction_coverage_gaps(
                 "status": "WARN",
                 "interaction_filter_key": key,
                 "source_url": url,
-                "details": f"No {label} interactions were discovered on this page.",
+                "details": f"No {label} interactions were audited on this page.",
                 "recommendation": (
-                    "This interaction type was included in your audit scope but no matching control "
-                    "was found in the DOM for this URL."
+                    "This interaction type was included in your audit scope but no matching "
+                    "control was found or clicked on this URL."
                 ),
                 "evidence": [
-                    f"Interaction scope included '{key}' but discovery found no matching controls."
+                    f"Interaction scope included '{key}' but no audit scenario was emitted for this page."
                 ],
             }
         )

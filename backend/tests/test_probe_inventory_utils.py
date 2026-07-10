@@ -2,12 +2,15 @@
 
 from services.interaction_probes.inventory_utils import (
     cta_inventory_dedupe_key,
+    discovered_filter_keys_in_inventory,
     discovery_href,
     discovery_label,
     filter_inventory_for_cta,
+    filter_inventory_for_filter_key,
     filter_inventory_for_hover,
     filter_inventory_for_link_kind,
     filter_inventory_for_search,
+    filter_keys_in_inventory_pairs,
 )
 
 
@@ -121,3 +124,29 @@ def test_cta_inventory_dedupe_key_prefers_discovery_id():
     item = _item(selector="div.team-card", text="View Profile")
     item["discovery_id"] = "abc123"
     assert cta_inventory_dedupe_key(item) == "abc123"
+
+
+def test_filter_inventory_for_filter_key_matches_interaction_kind():
+    inventory = [
+        {
+            "interaction_filter_key": "",
+            "element": {"tag": "a", "href": "#top", "text": "Back to top"},
+            "element_metadata": {"interaction_kind": "click_to_top"},
+        },
+        _item(filter_key="text_link", text="About"),
+    ]
+    assert len(filter_inventory_for_filter_key(inventory, "click_to_top")) == 1
+    assert len(filter_inventory_for_filter_key(inventory, "text_link")) == 1
+
+
+def test_discovered_filter_keys_and_pair_keys():
+    inventory = [
+        _item(filter_key="text_link", text="About"),
+        _item(filter_key="card_click", text="View Profile"),
+    ]
+    assert discovered_filter_keys_in_inventory(inventory, {"text_link", "card_click"}) == {
+        "text_link",
+        "card_click",
+    }
+    pairs = [(object(), inventory[0])]
+    assert filter_keys_in_inventory_pairs(pairs) == {"text_link"}

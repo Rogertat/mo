@@ -1,1 +1,3 @@
-from core.audit_interaction_classification_cache import *  # noqa: F401,F403
+from util.module_mirror import mirror_module
+
+mirror_module(globals(), "core.audit_interaction_classification_cache")
