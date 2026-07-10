@@ -11,6 +11,7 @@ import {
 } from "@/lib/audit-heal-possibility"
 import {
   classifyRowHealChannel,
+  ENV_CLASSIFY_LABEL,
   healChannelLabel,
 } from "@/lib/audit-heal-channel"
 import { resolveInteractionFilterKeySync } from "@/lib/audit-interaction-filter-taxonomy"
@@ -248,7 +249,8 @@ export function buildUrlGroupTableRows(
           siteSignals,
         })
         const healChannel =
-          status === "FAIL" || status === "WARN" || status === "ORPHAN"
+          ENV_CLASSIFY_LABEL &&
+          (status === "FAIL" || status === "WARN" || status === "ORPHAN")
             ? healChannelLabel(
                 classifyRowHealChannel(
                   {
@@ -398,7 +400,7 @@ export function rowMatchesAuditResultsFilters(
     return false
   }
 
-  if (filters.healChannels.length > 0) {
+  if (ENV_CLASSIFY_LABEL && filters.healChannels.length > 0) {
     const channelLabel = row.healChannelLabel
     if (!channelLabel || !filters.healChannels.includes(channelLabel)) {
       return false
@@ -476,16 +478,18 @@ export function collectIssueTypes(rows: AuditTableRow[]): string[] {
 const HEAL_CHANNEL_LABEL_ORDER = [
   "Launch heal",
   "CMS fix",
-  "Script fix",
+  "Embed fix",
   "CMS + Launch",
 ]
 
 export function orderHealChannelLabels(labels: Iterable<string>): string[] {
+  if (!ENV_CLASSIFY_LABEL) return []
   const present = new Set(labels)
   return HEAL_CHANNEL_LABEL_ORDER.filter((label) => present.has(label))
 }
 
 export function collectHealChannels(rows: AuditTableRow[]): string[] {
+  if (!ENV_CLASSIFY_LABEL) return []
   return orderHealChannelLabels(
     rows.map((row) => row.healChannelLabel).filter(Boolean) as string[]
   )

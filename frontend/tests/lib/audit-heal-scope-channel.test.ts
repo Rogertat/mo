@@ -1,6 +1,7 @@
 import { computeHealScopeCoverage } from "../../lib/audit-heal-scope"
 import {
   classifyRowHealChannel,
+  ENV_CLASSIFY_LABEL,
   healChannelLabel,
 } from "../../lib/audit-heal-channel"
 import { validateAdobeHealPrerequisites } from "../../lib/audit-adobe-heal-validation"
@@ -34,7 +35,7 @@ describe("classifyRowHealChannel", () => {
     expect(healChannelLabel(channel)).toBe("CMS fix")
   })
 
-  it("marks tag-missing interaction rows as Script fix", () => {
+  it("marks tag-missing interaction rows as Embed fix", () => {
     const channel = classifyRowHealChannel(
       {
         scenario_id: "form_tracking_1_formStart",
@@ -43,7 +44,7 @@ describe("classifyRowHealChannel", () => {
       },
       { tagPresent: false, siteDlPresent: false }
     )
-    expect(healChannelLabel(channel)).toBe("Script fix")
+    expect(healChannelLabel(channel)).toBe("Embed fix")
   })
 
   it("marks mistracked rows with data layer as Launch heal", () => {
@@ -60,6 +61,13 @@ describe("classifyRowHealChannel", () => {
       { tagPresent: true, siteDlPresent: true }
     )
     expect(healChannelLabel(channel)).toBe("Launch heal")
+  })
+})
+
+describe("ENV_CLASSIFY_LABEL", () => {
+  it("is hardcoded true so classify labels are visible in the UI", () => {
+    // Flip to false in audit-heal-channel.ts to hide CMS/Embed/Launch labels.
+    expect(ENV_CLASSIFY_LABEL).toBe(true)
   })
 })
 

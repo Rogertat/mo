@@ -139,6 +139,7 @@ import {
   summarizeHealStates,
   type AuditResultsRowFilters,
 } from "@/lib/audit-results-filters"
+import { ENV_CLASSIFY_LABEL } from "@/lib/audit-heal-channel"
 import { summarizeInteractionScopeLabels } from "@/lib/audit-cost-estimate"
 import { getActiveFilterKeysSync, getFilterKeyLabelSync, areAuditInteractionFiltersReady } from "@/lib/audit-interaction-filter-taxonomy"
 import {
@@ -498,7 +499,7 @@ function issueTypeTextClass(rawStatus: string): string {
 function healChannelTextClass(label: string): string {
   const normalized = String(label || "").trim().toLowerCase()
   if (normalized.includes("cms")) return "text-orange-700"
-  if (normalized.includes("script")) return "text-rose-700"
+  if (normalized.includes("embed")) return "text-rose-700"
   if (normalized.includes("launch")) return "text-indigo-700"
   return "text-amber-800"
 }
@@ -5208,12 +5209,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                           {row.healPossibilityLabel}
                                         </span>
                                       ) : null} */}
-                                      {row.healChannelLabel ? (
+                                      {ENV_CLASSIFY_LABEL && row.healChannelLabel ? (
                                         <span
                                           className={`text-[0.65rem] font-medium whitespace-nowrap ${healChannelTextClass(
                                             row.healChannelLabel
                                           )}`}
-                                          title="Whether this row is fixed via Adobe Launch deploy or website/CMS changes"
+                                          title="Whether this row is fixed via Adobe Launch deploy, CMS, or embed script"
                                         >
                                           {row.healChannelLabel}
                                         </span>

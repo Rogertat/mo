@@ -1,6 +1,6 @@
 /**
  * Classify whether a failed audit row is fixed via Adobe Launch deploy,
- * CMS / site code, embed script, or a combination.
+ * CMS / site data-layer work, or missing embed container script.
  */
 
 import { healSelectionRequiresSiteDataLayerPush } from "@/lib/audit-heal-scenario-registry"
@@ -10,12 +10,19 @@ import {
   type SiteTrackingSignals,
 } from "@/lib/audit-heal-possibility"
 
-export type HealFixChannel = "launch" | "cms" | "script" | "both"
+/**
+ * Hardcoded UI flag for classify labels (CMS fix / Embed fix / Launch heal).
+ * true  → labels visible in audit results UI + filters
+ * false → labels hidden
+ */
+export const ENV_CLASSIFY_LABEL = true
+
+export type HealFixChannel = "launch" | "cms" | "embed" | "both"
 
 export const HEAL_CHANNEL_LABELS: Record<HealFixChannel, string> = {
   launch: "Launch heal",
   cms: "CMS fix",
-  script: "Script fix",
+  embed: "Embed fix",
   both: "CMS + Launch",
 }
 
@@ -62,9 +69,9 @@ export function classifyRowHealChannel(
     .trim()
     .toLowerCase()
 
-  // Embed container not loading on the page — not a CMS data-layer gap.
+  // Launch/GTM container script not on the page → Embed fix.
   if (!tagPresent) {
-    return requiresSiteDl ? "script" : "both"
+    return "embed"
   }
 
   if (gapCode === "missing_datalayer" || (requiresSiteDl && !siteDl)) {
@@ -88,4 +95,12 @@ export function classifyRowHealChannel(
 
 export function healChannelLabel(channel: HealFixChannel): string {
   return HEAL_CHANNEL_LABELS[channel]
+}
+
+/** UI-facing label; null when ENV_CLASSIFY_LABEL is false. */
+export function resolveVisibleHealChannelLabel(
+  channel: HealFixChannel | null | undefined
+): string | null {
+  if (!ENV_CLASSIFY_LABEL || !channel) return null
+  return healChannelLabel(channel)
 }
