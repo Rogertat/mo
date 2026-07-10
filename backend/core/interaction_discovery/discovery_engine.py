@@ -146,6 +146,7 @@ async def discover_interactions_on_page(
         page,
         page_url=page_url,
         project_config=project_config,
+        interaction_scope=interaction_scope,
         audit_logger=audit_logger,
     )
     discoveries = candidates_to_discoveries(

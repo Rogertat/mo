@@ -15,7 +15,40 @@ const FINISHED_AUDIT_STATUSES = new Set([
   "UNKNOWN",
 ])
 
-export function isAuditRunFinished(status: string | undefined | null): boolean {
+export type AuditRunState = {
+  overall_status?: string | null
+  evidence_summary?: Record<string, unknown> | null
+  technical_details?: Record<string, unknown> | null
+}
+
+function hasLivePartialFlag(value: unknown): boolean {
+  return value === true
+}
+
+/** True while the backend is still auditing and streaming partial page results. */
+export function isAuditLivePartial(audit: AuditRunState | null | undefined): boolean {
+  if (!audit) {
+    return false
+  }
+  if (isRunningDbStatus(audit.overall_status)) {
+    return true
+  }
+  if (hasLivePartialFlag(audit.evidence_summary?.live_partial)) {
+    return true
+  }
+  if (hasLivePartialFlag(audit.technical_details?.live_partial)) {
+    return true
+  }
+  return false
+}
+
+export function isAuditRunFinished(
+  status: string | undefined | null,
+  audit?: AuditRunState | null
+): boolean {
+  if (isAuditLivePartial(audit ?? { overall_status: status })) {
+    return false
+  }
   if (!status) {
     return false
   }

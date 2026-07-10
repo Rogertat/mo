@@ -32,6 +32,7 @@ import {
 import { buildAuditDashboardRows } from "@/lib/audit-dashboard-rows"
 import {
   collectInProgressAuditSessionIds,
+  isAuditLivePartial,
   isAuditRunFinished,
 } from "@/lib/audit-in-progress-polling"
 import {
@@ -289,7 +290,7 @@ export default function AuditPage() {
           return
         }
 
-        if (audit && completedStatuses.includes(status)) {
+        if (audit && !isAuditLivePartial(audit) && completedStatuses.includes(status)) {
           clearActiveAuditSession()
           if (audit.id) setCurrentAuditId(audit.id)
           setCurrentAuditSessionId(stored.auditSessionId)
@@ -396,7 +397,7 @@ export default function AuditPage() {
             try {
               audit = await AuditApiService.getAuditById(parseInt(initialAuditId))
               if (audit) {
-                isCompleted = audit.overall_status && completedStatuses.includes(audit.overall_status.toUpperCase())
+                isCompleted = !isAuditLivePartial(audit) && audit.overall_status && completedStatuses.includes(audit.overall_status.toUpperCase())
               }
             } catch (err) {
               // Fallback to session ID if ID lookup fails
@@ -408,7 +409,7 @@ export default function AuditPage() {
           if (!audit) {
             audit = await AuditApiService.getAuditBySessionId(initialAuditSessionId)
             if (audit) {
-              isCompleted = audit.overall_status && completedStatuses.includes(audit.overall_status.toUpperCase())
+              isCompleted = !isAuditLivePartial(audit) && audit.overall_status && completedStatuses.includes(audit.overall_status.toUpperCase())
             }
           }
           
@@ -525,7 +526,7 @@ export default function AuditPage() {
         try {
           const audit = await AuditApiService.getAuditBySessionId(sessionId)
           const status = audit.overall_status || audit.status
-          if (isAuditRunFinished(status)) {
+          if (isAuditRunFinished(status, audit)) {
             await loadProjects()
             return
           }
@@ -1124,6 +1125,7 @@ function useAuditStatusPolling(
   // Helper: Check if audit is completed
   const checkAuditCompletion = (audit: any, completedStatuses: string[]): boolean => {
     if (!audit) return false
+    if (isAuditLivePartial(audit)) return false
     
     if (audit.overall_status && completedStatuses.includes(audit.overall_status)) {
       console.log('Audit completed - detected via audit record:', audit.overall_status)

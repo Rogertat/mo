@@ -53,28 +53,14 @@ export type AdobeHealVerificationSummary = {
   rowResults: Record<string, HealVerificationResult>
 }
 
-const FINISHED_AUDIT_STATUSES = new Set([
-  "COMPLETED",
-  "PASS",
-  "WARN",
-  "FAIL",
-  "ORPHAN",
-  "POOR",
-  "EXCELLENT",
-  "GOOD",
-  "FAIR",
-  "CRITICAL",
-  "CANCELLED",
-])
-
 import {
   HealVerificationAbortedError,
   sleep,
 } from "@/lib/heal-verification-abort"
+import { isAuditRunFinished as isAuditRunFinishedShared } from "@/lib/audit-in-progress-polling"
 
 export function isAuditRunFinished(status?: string | null): boolean {
-  if (!status) return false
-  return FINISHED_AUDIT_STATUSES.has(String(status).toUpperCase())
+  return isAuditRunFinishedShared(status)
 }
 
 export function urlsFromHealRowKeys(rowKeys: string[]): string[] {

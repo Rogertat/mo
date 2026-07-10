@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Awaitable, Callable, Dict, List, Optional, Sequence
+from typing import Awaitable, Callable, Dict, List, Optional, Sequence, Set
 
 from core.interaction_discovery.collectors.button_collector import (
     collect_button_candidates,
@@ -82,6 +82,58 @@ DEFAULT_COLLECTOR_ORDER: Sequence[str] = (
     "search",
 )
 
+# Filter keys each collector can produce. Used to skip irrelevant DOM scans when
+# the audit is scoped to a subset of interactions.
+COLLECTOR_OUTPUT_KEYS: Dict[str, frozenset[str]] = {
+    "link": frozenset(
+        {
+            "text_link",
+            "logo_home",
+            "click_phone",
+            "click_whatsapp",
+            "card_click",
+            "hero_banner",
+            "cta",
+            "image_click",
+            "click_to_top",
+            "navigation",
+            "nav_click",
+        }
+    ),
+    "button": frozenset(
+        {
+            "button_click",
+            "cta",
+            "popup",
+            "card_click",
+            "hero_banner",
+            "click_to_top",
+        }
+    ),
+    "image_link": frozenset({"image_click", "card_click"}),
+    "hover_subtype": frozenset(
+        {
+            "hover",
+            "hover_animation",
+            "hover_tooltip",
+            "hover_dropdown",
+            "hover_zoom",
+        }
+    ),
+    "scroll_signal": frozenset(
+        {
+            "horizontal_scroll",
+            "infinite_scroll",
+            "sticky_scroll",
+            "scroll_reveal_animation",
+            "parallax_scroll",
+            "scroll_depth",
+        }
+    ),
+    "form": frozenset({"form", "form_submit", "form_start"}),
+    "search": frozenset({"search", "internal_search"}),
+}
+
 
 def collectors_for_names(
     names: Optional[Sequence[str]] = None,
@@ -95,12 +147,48 @@ def collectors_for_names(
     return collectors
 
 
+def collector_names_for_scope(
+    interaction_scope: Optional[Sequence[str]],
+) -> Optional[List[str]]:
+    """Return collector names needed for ``interaction_scope``, or None for all.
+
+    Unscoped / empty scope keeps the full default order. Scoped audits only run
+    collectors that can emit at least one selected filter key (e.g. skip form /
+    search / hover when those keys are not selected).
+    """
+    if not interaction_scope:
+        return None
+
+    allowed: Set[str] = {
+        str(key).strip().lower()
+        for key in interaction_scope
+        if str(key or "").strip()
+    }
+    if not allowed:
+        return None
+
+    selected: List[str] = []
+    for name in DEFAULT_COLLECTOR_ORDER:
+        outputs = COLLECTOR_OUTPUT_KEYS.get(name) or frozenset()
+        if outputs.intersection(allowed):
+            selected.append(name)
+    return selected
+
+
+def collectors_for_scope(
+    interaction_scope: Optional[Sequence[str]],
+) -> List[InteractionCollector]:
+    """Resolve collectors for a scoped (or unscoped) audit."""
+    return collectors_for_names(collector_names_for_scope(interaction_scope))
+
+
 async def collect_all_candidates(
     page,
     *,
     page_url: str,
     project_config: Optional[dict] = None,
     collector_names: Optional[Sequence[str]] = None,
+    interaction_scope: Optional[Sequence[str]] = None,
     audit_logger=None,
 ) -> List[RawInteractionCandidate]:
     """Run registered collectors and merge candidate lists."""
@@ -109,8 +197,12 @@ async def collect_all_candidates(
         log_collector_crawl,
     )
 
+    names = collector_names
+    if names is None and interaction_scope is not None:
+        names = collector_names_for_scope(interaction_scope)
+
     candidates: List[RawInteractionCandidate] = []
-    for collector in collectors_for_names(collector_names):
+    for collector in collectors_for_names(names):
         kwargs = {"page_url": page_url}
         if collector.uses_project_config:
             kwargs["project_config"] = project_config

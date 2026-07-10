@@ -580,6 +580,18 @@ def should_emit_scroll_tracking_scenario(
     return scope_includes_gate(runner, GATE_SCROLL_DEPTH, session)
 
 
+GAP_CODE_INTERACTION_NOT_ON_PAGE = "interaction_not_on_page"
+SCOPED_MISSING_SCENARIO_ID_PREFIX = "scoped_interaction_not_found_"
+LEGACY_AEP_MISSING_SCENARIO_ID_PREFIX = "aep_scoped_no_target_"
+
+
+def _is_scoped_missing_interaction_scenario(scenario: Dict[str, Any]) -> bool:
+    sid = str(scenario.get("scenario_id") or "").strip().lower()
+    return sid.startswith(SCOPED_MISSING_SCENARIO_ID_PREFIX) or sid.startswith(
+        LEGACY_AEP_MISSING_SCENARIO_ID_PREFIX
+    )
+
+
 def _covered_interaction_filter_keys_from_scenarios(
     scenarios: Sequence[Dict[str, Any]],
 ) -> set[str]:
@@ -620,19 +632,44 @@ def _covered_interaction_filter_keys_from_scenarios(
     return covered
 
 
-def emit_scoped_interaction_coverage_gaps(
+def _audited_interaction_filter_keys_from_scenarios(
+    scenarios: Sequence[Dict[str, Any]],
+) -> set[str]:
+    """Keys with an explicit audit scenario row (used for scoped missing-interaction gaps).
+
+    Metadata heuristics are intentionally excluded so a button_click row cannot suppress a
+    separate card_click gap when card_click was in scope but never audited.
+
+    Also includes ``probed_interaction_keys`` stamped by CTA summary rows when clicks ran
+    but no per-subtype scenario was emitted (e.g. zero Adobe beacons → summary only).
+    """
+    covered: set[str] = set()
+    for scenario in scenarios or []:
+        if not isinstance(scenario, dict) or _is_scoped_missing_interaction_scenario(scenario):
+            continue
+        fk = str(scenario.get("interaction_filter_key") or "").strip().lower()
+        if fk:
+            covered.add(fk)
+        probed = scenario.get("probed_interaction_keys")
+        if isinstance(probed, (list, tuple, set)):
+            for raw in probed:
+                key = str(raw or "").strip().lower()
+                if key and key != "cta":
+                    covered.add(key)
+    return covered
+
+
+def emit_scoped_missing_interaction_rows(
     scenarios: Sequence[Dict[str, Any]],
     runner: Optional[InteractionScopeRunner],
-    inventory: Optional[Sequence[Dict[str, Any]]],
     url: str,
     session=None,
 ) -> List[Dict[str, Any]]:
     """
-    Add rows for scoped interaction types that produced no audit scenario on this page.
+    Add INFO rows for scoped interaction types that produced no audit scenario on this page.
 
-    Only emits "not found on page" (WARN). Discovery inventory alone does not surface
-    "discovered but not audited" — if a control cannot be resolved and clicked, it is
-    treated as absent for this URL.
+    Score-neutral (INFO). Discovery inventory alone does not surface "discovered but not
+    audited" — if a control cannot be resolved and clicked, it is treated as absent for this URL.
     """
     if not runner or not runner.is_scoped:
         return []
@@ -645,7 +682,7 @@ def emit_scoped_interaction_coverage_gaps(
     if not scope:
         return []
 
-    covered = _covered_interaction_filter_keys_from_scenarios(scenarios)
+    covered = _audited_interaction_filter_keys_from_scenarios(scenarios)
 
     from core.audit_interaction_filter_service import get_audit_interaction_filters
 
@@ -663,22 +700,46 @@ def emit_scoped_interaction_coverage_gaps(
         label = labels.get(key) or key.replace("_", " ").title()
         gaps.append(
             {
-                "scenario_id": f"scoped_interaction_not_found_{key}",
+                "scenario_id": f"{SCOPED_MISSING_SCENARIO_ID_PREFIX}{key}",
                 "scenario_title": f"{label} — not found on page",
-                "status": "WARN",
+                "status": "INFO",
                 "interaction_filter_key": key,
+                "gap_code": GAP_CODE_INTERACTION_NOT_ON_PAGE,
+                "category": "Interaction Tracking Audit",
                 "source_url": url,
-                "details": f"No {label} interactions were audited on this page.",
+                "details": (
+                    f"The audit looked for a '{label}' interaction on this page but found no "
+                    "matching element to test, so tracking for it could not be verified here."
+                ),
                 "recommendation": (
-                    "This interaction type was included in your audit scope but no matching "
-                    "control was found or clicked on this URL."
+                    "Verify this page actually contains the interaction, or audit a page that "
+                    "does. This row is informational and does not affect the score."
                 ),
                 "evidence": [
-                    f"Interaction scope included '{key}' but no audit scenario was emitted for this page."
+                    f"Interaction scope included '{key}' but no audit scenario was emitted for this page.",
+                    "The page exposed no control/behaviour the probe could exercise "
+                    "(or discovery did not classify one).",
                 ],
             }
         )
     return gaps
+
+
+def emit_scoped_interaction_coverage_gaps(
+    scenarios: Sequence[Dict[str, Any]],
+    runner: Optional[InteractionScopeRunner],
+    inventory: Optional[Sequence[Dict[str, Any]]],
+    url: str,
+    session=None,
+) -> List[Dict[str, Any]]:
+    """Backward-compatible alias for emit_scoped_missing_interaction_rows."""
+    _ = inventory  # inventory alone must not affect gap emission
+    return emit_scoped_missing_interaction_rows(
+        scenarios,
+        runner,
+        url,
+        session=session,
+    )
 
 
 def filter_out_of_scope_interaction_scenarios(

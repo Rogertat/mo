@@ -82,6 +82,37 @@ def test_compute_heal_impact_increases_when_critical_scenario_healed():
     assert impact["scenario_count"] == 3
 
 
+def test_build_weighted_audit_snapshot_preserves_running_during_live_partial():
+    from services.audit_weighted_scoring import build_weighted_audit_snapshot
+
+    class _Audit:
+        health_score = 29
+        overall_status = "RUNNING"
+        evidence_summary = {"live_partial": True, "completed_urls": 3, "total_urls": 7}
+        technical_details = {"live_partial": True}
+        total_scenarios = 120
+        passed_scenarios = 12
+        failed_scenarios = 100
+        warning_scenarios = 8
+
+    class _Row:
+        def __init__(self, scenario_id, scenario_title, status, source_url):
+            self.scenario_id = scenario_id
+            self.scenario_title = scenario_title
+            self.status = status
+            self.source_url = source_url
+
+    snapshot = build_weighted_audit_snapshot(
+        _Audit(),
+        [
+            _Row("gtm_tag_presence", "GTM Tag Presence", "FAIL", "https://example.com/"),
+            _Row("gtm_cta_tracking", "CTA Tracking", "FAIL", "https://example.com/about"),
+        ],
+    )
+    assert snapshot["overall_status"] == "RUNNING"
+    assert snapshot["health_score"] < 40
+
+
 def test_build_weighted_audit_snapshot_from_scenarios():
     from services.audit_weighted_scoring import build_weighted_audit_snapshot
 
