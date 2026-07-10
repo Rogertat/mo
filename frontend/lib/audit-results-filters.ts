@@ -476,7 +476,7 @@ export function collectIssueTypes(rows: AuditTableRow[]): string[] {
 const HEAL_CHANNEL_LABEL_ORDER = [
   "Launch heal",
   "CMS fix",
-  "Script fix",
+  "Embed fix",
   "CMS + Launch",
 ]
 

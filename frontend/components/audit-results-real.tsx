@@ -498,7 +498,7 @@ function issueTypeTextClass(rawStatus: string): string {
 function healChannelTextClass(label: string): string {
   const normalized = String(label || "").trim().toLowerCase()
   if (normalized.includes("cms")) return "text-orange-700"
-  if (normalized.includes("script")) return "text-rose-700"
+  if (normalized.includes("embed")) return "text-rose-700"
   if (normalized.includes("launch")) return "text-indigo-700"
   return "text-amber-800"
 }

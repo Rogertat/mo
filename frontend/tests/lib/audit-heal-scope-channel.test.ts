@@ -34,7 +34,7 @@ describe("classifyRowHealChannel", () => {
     expect(healChannelLabel(channel)).toBe("CMS fix")
   })
 
-  it("marks tag-missing interaction rows as Script fix", () => {
+  it("marks tag-missing interaction rows as Embed fix", () => {
     const channel = classifyRowHealChannel(
       {
         scenario_id: "form_tracking_1_formStart",
@@ -43,7 +43,7 @@ describe("classifyRowHealChannel", () => {
       },
       { tagPresent: false, siteDlPresent: false }
     )
-    expect(healChannelLabel(channel)).toBe("Script fix")
+    expect(healChannelLabel(channel)).toBe("Embed fix")
   })
 
   it("marks mistracked rows with data layer as Launch heal", () => {
