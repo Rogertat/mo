@@ -65,6 +65,152 @@ _AEP_CTA_SUBTYPE_KEYS = frozenset(
     {"cta", "button_click", "text_link", "logo_home", "card_click", "hero_banner", "popup"}
 )
 
+# Deterministic click priority (lower index = higher priority). Used for round-robin planning
+# and for ordering scoped "click all matched" runs.
+CTA_SUBTYPE_PRIORITY: Tuple[str, ...] = (
+    "logo_home",
+    "button_click",
+    "card_click",
+    "hero_banner",
+    "popup",
+    "text_link",
+    "cta",
+)
+
+# Safety cap when a scoped audit clicks every matched CTA candidate (accuracy mode).
+DEFAULT_MAX_SCOPED_CTA_CLICKS = 50
+
+
+def _env_max_scoped_cta_clicks() -> int:
+    try:
+        return int(
+            os.getenv("AUDIT_MAX_SCOPED_CTA_CLICKS", str(DEFAULT_MAX_SCOPED_CTA_CLICKS))
+        )
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_SCOPED_CTA_CLICKS
+
+
+def _entry_interaction_filter_key(entry: Any) -> str:
+    _, inv_item = _unpack_cta_button_entry(entry)
+    if isinstance(inv_item, dict):
+        key = str(inv_item.get("interaction_filter_key") or "").strip().lower()
+        if key:
+            return key
+    return "cta"
+
+
+def _entry_stable_sort_key(entry: Any, index: int) -> Tuple[Any, ...]:
+    """Stable, DOM-independent ordering so the same control is picked every run."""
+    _, inv_item = _unpack_cta_button_entry(entry)
+    label = ""
+    href = ""
+    selector = ""
+    discovery_id = ""
+    if isinstance(inv_item, dict):
+        element = inv_item.get("element") if isinstance(inv_item.get("element"), dict) else {}
+        meta = (
+            inv_item.get("element_metadata")
+            if isinstance(inv_item.get("element_metadata"), dict)
+            else {}
+        )
+        label = str(
+            element.get("text")
+            or meta.get("control_label")
+            or meta.get("action_label")
+            or ""
+        ).strip().lower()
+        href = str(element.get("href") or "").strip().lower()
+        selector = str(element.get("selector") or "").strip().lower()
+        discovery_id = str(inv_item.get("discovery_id") or "").strip().lower()
+    return (label, href, selector, discovery_id, index)
+
+
+def _subtype_priority_rank(key: str) -> int:
+    key_l = str(key or "").strip().lower() or "cta"
+    try:
+        return CTA_SUBTYPE_PRIORITY.index(key_l)
+    except ValueError:
+        return len(CTA_SUBTYPE_PRIORITY) + 1
+
+
+def plan_cta_clicks(
+    entries: List[Any],
+    *,
+    cta_filter_keys: Optional[List[str]] = None,
+    max_iterations: int = MAX_ITERATIONS,
+    max_scoped_clicks: Optional[int] = None,
+) -> List[Any]:
+    """
+    Build a deterministic CTA click plan.
+
+    - Scoped (``cta_filter_keys`` set): click **all** matched in-scope candidates
+      (accuracy mode), capped by ``AUDIT_MAX_SCOPED_CTA_CLICKS``.
+    - Unscoped: round-robin across subtypes in ``CTA_SUBTYPE_PRIORITY`` until
+      ``max_iterations`` (default 4), stable-sorted within each subtype.
+    """
+    if not entries:
+        return []
+
+    scoped: Optional[set[str]] = None
+    if cta_filter_keys is not None:
+        scoped = {
+            str(k).strip().lower()
+            for k in cta_filter_keys
+            if str(k).strip()
+        }
+        # Empty list still means "scoped but nothing allowed" — plan nothing.
+        if cta_filter_keys is not None and not scoped:
+            return []
+
+    groups: Dict[str, List[Tuple[int, Any]]] = {}
+    for index, entry in enumerate(entries):
+        key = _entry_interaction_filter_key(entry)
+        if scoped is not None and key not in scoped:
+            continue
+        groups.setdefault(key, []).append((index, entry))
+
+    if not groups:
+        return []
+
+    for key, pairs in groups.items():
+        pairs.sort(key=lambda pair: _entry_stable_sort_key(pair[1], pair[0]))
+
+    ordered_keys = sorted(groups.keys(), key=_subtype_priority_rank)
+
+    if scoped is not None:
+        cap = (
+            max_scoped_clicks
+            if max_scoped_clicks is not None
+            else _env_max_scoped_cta_clicks()
+        )
+        planned: List[Any] = []
+        for key in ordered_keys:
+            for _, entry in groups[key]:
+                planned.append(entry)
+                if cap > 0 and len(planned) >= cap:
+                    return planned
+        return planned
+
+    # Unscoped: fair round-robin until max_iterations.
+    queues: Dict[str, List[Any]] = {
+        key: [entry for _, entry in groups[key]] for key in ordered_keys
+    }
+    planned = []
+    limit = max(0, int(max_iterations or 0))
+    while len(planned) < limit:
+        progressed = False
+        for key in ordered_keys:
+            if len(planned) >= limit:
+                break
+            queue = queues.get(key) or []
+            if not queue:
+                continue
+            planned.append(queue.pop(0))
+            progressed = True
+        if not progressed:
+            break
+    return planned
+
 
 def _tag_based_click_key(tag: str, role: str) -> str:
     """Generic click key from the element's tag/role (the registry's default click family)."""
@@ -448,13 +594,24 @@ async def collect_merged_cta_button_entries(
             merged = scoped
 
     if len(merged) > max_entries:
-        if audit_logger:
-            audit_logger.info(
-                "CTA merge: limiting probes from %s to %s (main-content CTAs prioritized)",
-                len(merged),
-                max_entries,
-            )
-        merged = merged[:max_entries]
+        # Scoped accuracy mode: keep every in-scope candidate (safety-capped later by
+        # plan_cta_clicks / AUDIT_MAX_SCOPED_CTA_CLICKS). Unscoped keeps the probe budget.
+        if cta_filter_keys:
+            if audit_logger:
+                audit_logger.info(
+                    "CTA merge: scoped accuracy mode keeping all %s in-scope candidates "
+                    "(unscoped limit would have been %s)",
+                    len(merged),
+                    max_entries,
+                )
+        else:
+            if audit_logger:
+                audit_logger.info(
+                    "CTA merge: limiting probes from %s to %s (main-content CTAs prioritized)",
+                    len(merged),
+                    max_entries,
+                )
+            merged = merged[:max_entries]
 
     if audit_logger:
         audit_logger.info(
@@ -478,6 +635,50 @@ class AggregatedResults:
     popup_events: int
     timeout_events: int
     worker_results: List[WorkerResult]
+    # Subtype keys found/clicked during CTA collection (excludes umbrella "cta").
+    # Used so scoped "not found on page" rows are not emitted for types that were present
+    # even when CTA returns only a summary scenario (no per-click rows / no beacons).
+    matched_interaction_keys: List[str] = field(default_factory=list)
+
+
+def _cta_matched_interaction_keys(
+    matched_by_subtype: Optional[Dict[str, int]] = None,
+    worker_results: Optional[List[WorkerResult]] = None,
+) -> List[str]:
+    """Collect concrete interaction_filter_keys present during a CTA run."""
+    keys: set[str] = set()
+    for raw_key, count in (matched_by_subtype or {}).items():
+        key = str(raw_key or "").strip().lower()
+        if not key or key == "cta":
+            continue
+        if int(count or 0) > 0:
+            keys.add(key)
+    for result in worker_results or []:
+        item = getattr(result, "inventory_item", None)
+        if not isinstance(item, dict):
+            continue
+        key = str(item.get("interaction_filter_key") or "").strip().lower()
+        if key and key != "cta":
+            keys.add(key)
+    return sorted(keys)
+
+
+def _stamp_cta_probed_interaction_keys(
+    scenarios: List[Dict[str, Any]],
+    keys: List[str],
+) -> List[Dict[str, Any]]:
+    """Attach probed_interaction_keys so scoped gap detection treats them as covered."""
+    if not keys:
+        return scenarios
+    stamped: List[Dict[str, Any]] = []
+    for scenario in scenarios:
+        if not isinstance(scenario, dict):
+            stamped.append(scenario)
+            continue
+        row = dict(scenario)
+        row["probed_interaction_keys"] = list(keys)
+        stamped.append(row)
+    return stamped
 
 # ============================================================================
 # UTILITY FUNCTIONS (proxy loading, helpers)
@@ -1282,7 +1483,7 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
             try:
                 print(f"[Worker {worker_id}] Processing iteration {iteration + 1}")
 
-                # Select random untested button
+                # Deterministic pick from remaining candidates (round-robin by subtype).
                 available_buttons = [
                     entry
                     for entry in buttons
@@ -1292,7 +1493,10 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                     print(f"[Worker {worker_id}] No more untested buttons")
                     continue
 
-                entry = random.choice(available_buttons)
+                planned = plan_cta_clicks(available_buttons, max_iterations=1)
+                if not planned:
+                    continue
+                entry = planned[0]
                 button, inventory_item = _unpack_cta_button_entry(entry)
                 tested_buttons.append(button)
 
@@ -1601,6 +1805,7 @@ async def run_parallel_analysis(
 
 def _aggregate_launch_cta_worker_results(
     worker_results: List[WorkerResult],
+    matched_by_subtype: Optional[Dict[str, int]] = None,
 ) -> AggregatedResults:
     total_iterations = len(worker_results)
     successful = sum(1 for r in worker_results if r.success)
@@ -1617,6 +1822,10 @@ def _aggregate_launch_cta_worker_results(
         popup_events=sum(1 for r in worker_results if r.popup_detected),
         timeout_events=sum(1 for r in worker_results if r.timeout_occurred),
         worker_results=worker_results,
+        matched_interaction_keys=_cta_matched_interaction_keys(
+            matched_by_subtype,
+            worker_results,
+        ),
     )
 
 
@@ -1747,18 +1956,32 @@ async def run_launch_cta_tracking_with_page(
         if audit_logger:
             audit_logger.info("Launch CTA ready with %s button candidates", len(buttons))
 
-        tested_buttons = []
-        for iteration in range(max_iterations):
-            available_buttons = [
-                entry
-                for entry in buttons
-                if _unpack_cta_button_entry(entry)[0] not in tested_buttons
-            ]
-            if not available_buttons:
-                break
+        planned_entries = plan_cta_clicks(
+            buttons,
+            cta_filter_keys=cta_filter_keys,
+            max_iterations=max_iterations,
+        )
+        if audit_logger:
+            if cta_filter_keys is not None:
+                audit_logger.info(
+                    "Launch CTA planned %s clicks (scoped accuracy: click all matched, "
+                    "candidates=%s, scope=%s)",
+                    len(planned_entries),
+                    len(buttons),
+                    list(cta_filter_keys),
+                )
+            else:
+                audit_logger.info(
+                    "Launch CTA planned %s clicks (deterministic round-robin, candidates=%s)",
+                    len(planned_entries),
+                    len(buttons),
+                )
 
-            entry = random.choice(available_buttons)
+        tested_buttons = []
+        for iteration, entry in enumerate(planned_entries):
             button, inventory_item = _unpack_cta_button_entry(entry)
+            if button in tested_buttons:
+                continue
             tested_buttons.append(button)
             button_info = await get_comprehensive_button_info(button)
             interaction_calls.clear()
@@ -1904,7 +2127,10 @@ async def run_launch_cta_tracking_with_page(
                 probed_count=len(tested_buttons),
             )
 
-        return _aggregate_launch_cta_worker_results(worker_results)
+        return _aggregate_launch_cta_worker_results(
+            worker_results,
+            matched_by_subtype=matched_by_subtype,
+        )
     finally:
         try:
             context.remove_listener("request", handle_request)
@@ -1921,6 +2147,12 @@ def _build_launch_cta_analysis_response(
     session=None,
     emit_interaction_scenarios_on_zero_success: bool = False,
 ) -> Dict[str, Any]:
+    probed_keys = list(getattr(results, "matched_interaction_keys", None) or [])
+    if not probed_keys:
+        probed_keys = _cta_matched_interaction_keys(
+            worker_results=getattr(results, "worker_results", None) or [],
+        )
+
     if results.total_iterations == 0:
         details = (
             "Button tracking analysis failed: no button click interactions could be "
@@ -1928,14 +2160,17 @@ def _build_launch_cta_analysis_response(
             "detectable clickable CTAs or interactions were available, or they were "
             "blocked by overlays or consent banners."
         )
-        fail_scenario = [{
-            "scenario_id": "button_tracking_summary",
-            "scenario_title": "Button Click - Summary",
-            "status": "FAIL",
-            "category": "Button Click Tracking",
-            "details": details,
-            "recommendation": "Implement button click tracking properly",
-        }]
+        fail_scenario = _stamp_cta_probed_interaction_keys(
+            [{
+                "scenario_id": "button_tracking_summary",
+                "scenario_title": "Button Click - Summary",
+                "status": "FAIL",
+                "category": "Button Click Tracking",
+                "details": details,
+                "recommendation": "Implement button click tracking properly",
+            }],
+            probed_keys,
+        )
         if audit_logger:
             audit_logger.info(
                 "CTA tracking analysis produced zero iterations; returning FAIL summary"
@@ -1943,6 +2178,7 @@ def _build_launch_cta_analysis_response(
         return {
             "cta_tracking_results": results,
             "cta_scenarios": fail_scenario,
+            "probed_interaction_keys": probed_keys,
             "total_interactions": results.total_iterations,
             "successful_interactions": results.successful_interactions,
             "failed_interactions": results.failed_interactions,
@@ -1961,25 +2197,30 @@ def _build_launch_cta_analysis_response(
             "did not capture any Adobe tracking requests after clicks (potentially due to consent banners, "
             "overlays, bot protections, or non-trackable UI elements)."
         )
-        fail_scenario = [{
-            "scenario_id": "button_tracking_summary",
-            "scenario_title": "Button Click - Summary",
-            "status": "FAIL",
-            "category": "Button Click Tracking",
-            "details": details,
-            "recommendation": "Implement button click tracking properly",
-        }]
+        cta_scenarios = _stamp_cta_probed_interaction_keys(
+            [{
+                "scenario_id": "button_tracking_summary",
+                "scenario_title": "Button Click - Summary",
+                "status": "FAIL",
+                "category": "Button Click Tracking",
+                "details": details,
+                "recommendation": "Implement button click tracking properly",
+            }],
+            probed_keys,
+        )
         if audit_logger:
             audit_logger.info(
                 "CTA tracking analysis captured no tracking calls; returning summary only"
             )
-        cta_scenarios = fail_scenario
     else:
-        cta_scenarios = _generate_cta_scenarios(
-            results,
-            prescriptive_mode=prescriptive_mode,
-            platform=platform,
-            session=session,
+        cta_scenarios = _stamp_cta_probed_interaction_keys(
+            _generate_cta_scenarios(
+                results,
+                prescriptive_mode=prescriptive_mode,
+                platform=platform,
+                session=session,
+            ),
+            probed_keys,
         )
 
     if audit_logger:
@@ -1991,6 +2232,7 @@ def _build_launch_cta_analysis_response(
     return {
         "cta_tracking_results": results,
         "cta_scenarios": cta_scenarios,
+        "probed_interaction_keys": probed_keys,
         "total_interactions": results.total_iterations,
         "successful_interactions": results.successful_interactions,
         "failed_interactions": results.failed_interactions,

@@ -639,6 +639,9 @@ def _audited_interaction_filter_keys_from_scenarios(
 
     Metadata heuristics are intentionally excluded so a button_click row cannot suppress a
     separate card_click gap when card_click was in scope but never audited.
+
+    Also includes ``probed_interaction_keys`` stamped by CTA summary rows when clicks ran
+    but no per-subtype scenario was emitted (e.g. zero Adobe beacons → summary only).
     """
     covered: set[str] = set()
     for scenario in scenarios or []:
@@ -647,6 +650,12 @@ def _audited_interaction_filter_keys_from_scenarios(
         fk = str(scenario.get("interaction_filter_key") or "").strip().lower()
         if fk:
             covered.add(fk)
+        probed = scenario.get("probed_interaction_keys")
+        if isinstance(probed, (list, tuple, set)):
+            for raw in probed:
+                key = str(raw or "").strip().lower()
+                if key and key != "cta":
+                    covered.add(key)
     return covered
 
 

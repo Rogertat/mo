@@ -118,3 +118,30 @@ def test_audited_keys_ignore_metadata_heuristics_for_gap_detection():
     )
     assert len(gaps) == 1
     assert gaps[0]["interaction_filter_key"] == "card_click"
+
+
+def test_cta_summary_probed_keys_suppress_false_not_present_gaps():
+    """CTA summary-only path (no beacons) still covers matched subtypes."""
+    runner = InteractionScopeRunner(
+        ["button_click", "text_link", "logo_home", "card_click"]
+    )
+    scenarios = [
+        {
+            "scenario_id": "button_tracking_summary",
+            "status": "FAIL",
+            "interaction_filter_key": "button_click",
+            "probed_interaction_keys": [
+                "button_click",
+                "text_link",
+                "logo_home",
+                "click_phone",
+            ],
+        }
+    ]
+    gaps = emit_scoped_missing_interaction_rows(
+        scenarios,
+        runner,
+        url="http://localhost:9000/index.html",
+    )
+    assert [g["interaction_filter_key"] for g in gaps] == ["card_click"]
+    assert gaps[0]["status"] == "INFO"
