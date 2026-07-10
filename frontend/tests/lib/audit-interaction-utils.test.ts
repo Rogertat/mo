@@ -468,7 +468,39 @@ describe("audit-interaction-utils", () => {
       { control_label: "Sign In", section_heading: "Header" },
       "AEP Button Click - Sign In"
     )
-    expect(out).toBe('While clicking "Sign In" in "Header", no GA4 calls were observed.')
+    expect(out).toBe('While clicking "Sign In" in "Header", no AEP Edge calls were observed.')
+  })
+
+  it("rewrites legacy GA4 ui_details for Adobe Launch audits", () => {
+    expect(
+      getAuditDetailDisplay(
+        "cta_interaction_1",
+        'While clicking "About Us", no GA4 calls were observed.',
+        "No analytics beacons or data layer pushes captured after interaction",
+        undefined,
+        undefined,
+        undefined,
+        "FAIL",
+        undefined,
+        "adobe_launch"
+      )
+    ).toBe('While clicking "About Us", no Adobe Analytics beacons were observed.')
+  })
+
+  it("keeps GA4 ui_details for GTM audits", () => {
+    expect(
+      getAuditDetailDisplay(
+        "gtm_cta_tracking",
+        'While clicking "Talk to Us", no GA4 calls were observed.',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        "FAIL",
+        undefined,
+        "gtm"
+      )
+    ).toBe('While clicking "Talk to Us", no GA4 calls were observed.')
   })
 
   it("builds AEP CTA metadata from element_metadata and scenario title", () => {

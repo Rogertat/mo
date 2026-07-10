@@ -23,7 +23,11 @@ from services.gtm_form_events import (
     gtm_form_proof_event_names,
     normalize_prescriptive_form_phase,
 )
-from core.tracking_blueprint_defaults import PLATFORM_AEP_WEBSDK, PLATFORM_GTM
+from core.tracking_blueprint_defaults import (
+    PLATFORM_ADOBE_LAUNCH,
+    PLATFORM_AEP_WEBSDK,
+    PLATFORM_GTM,
+)
 from core.tracking_contract_generator import TrackingContract
 
 GAP_MISSING_TRACKING = "missing_tracking"
@@ -33,6 +37,40 @@ GAP_WRONG_BEACON_TYPE = "wrong_beacon_type"
 GAP_MISSING_FIELD = "missing_field"
 GAP_DUPLICATE_TRACKING = "duplicate_tracking"
 GAP_UNCLASSIFIED_ELEMENT = "unclassified_element"
+GAP_NO_BLUEPRINT = "no_blueprint"
+
+
+def _normalize_ui_platform(platform: Optional[str]) -> str:
+    raw = str(platform or "").strip().lower()
+    if raw in {PLATFORM_GTM, "ga4", "google_tag_manager"}:
+        return PLATFORM_GTM
+    if raw in {PLATFORM_AEP_WEBSDK, "aep", "websdk"}:
+        return PLATFORM_AEP_WEBSDK
+    if raw in {PLATFORM_ADOBE_LAUNCH, "launch", "adobe", "adobe_analytics"}:
+        return PLATFORM_ADOBE_LAUNCH
+    return PLATFORM_GTM
+
+
+def _cta_tracking_nouns(platform: Optional[str]) -> Dict[str, str]:
+    """Plain-language nouns for CTA detail copy, keyed by platform."""
+    norm = _normalize_ui_platform(platform)
+    if norm == PLATFORM_ADOBE_LAUNCH:
+        return {
+            "calls": "Adobe Analytics beacons",
+            "event": "Adobe Analytics event",
+            "call": "Adobe Analytics call",
+        }
+    if norm == PLATFORM_AEP_WEBSDK:
+        return {
+            "calls": "AEP Edge calls",
+            "event": "AEP event",
+            "call": "AEP call",
+        }
+    return {
+        "calls": "GA4 calls",
+        "event": "GA4 event",
+        "call": "GA4 call",
+    }
 
 
 def _gtm_should_flag_duplicate_tracking(expected: TrackingContract) -> bool:
@@ -42,7 +80,6 @@ def _gtm_should_flag_duplicate_tracking(expected: TrackingContract) -> bool:
         return True
     event_norm = normalize_ga4_event_name(str(expected.datalayer_event_name or ""))
     return event_norm in {"page_view", "pageview"}
-GAP_NO_BLUEPRINT = "no_blueprint"
 
 _CTA_INTERACTION_FILTER_KEYS = frozenset(
     {
@@ -87,9 +124,11 @@ def build_cta_prescriptive_ui_details(
     label: str = "",
     section: str = "",
     click_failed: bool = False,
+    platform: str = PLATFORM_GTM,
 ) -> str:
     """Plain-language detail text for CTA rows in the audit results table."""
     target = _cta_target_phrase(label, section)
+    nouns = _cta_tracking_nouns(platform)
     if click_failed:
         return f"Could not click {target} to test tracking."
 
@@ -99,21 +138,21 @@ def build_cta_prescriptive_ui_details(
     if st == "PASS":
         return f"{target.capitalize()} click is tracked."
     if gap == GAP_MISSING_TRACKING:
-        return f"While clicking {target}, no GA4 calls were observed."
+        return f"While clicking {target}, no {nouns['calls']} were observed."
     if gap == GAP_MISSING_DATALAYER:
         return f"While clicking {target}, no data layer event was observed."
     if gap == GAP_WRONG_EVENT:
-        return f"While clicking {target}, the wrong GA4 event fired."
+        return f"While clicking {target}, the wrong {nouns['event']} fired."
     if gap == GAP_WRONG_BEACON_TYPE:
         return f"While clicking {target}, the wrong beacon type fired."
     if gap == GAP_MISSING_FIELD:
-        return f"While clicking {target}, the GA4 call is missing required fields."
+        return f"While clicking {target}, the {nouns['call']} is missing required fields."
     if gap == GAP_DUPLICATE_TRACKING:
-        return f"While clicking {target}, more than one GA4 call was observed."
+        return f"While clicking {target}, more than one {nouns['call']} was observed."
     if gap == GAP_NO_BLUEPRINT:
         return f"No tracking blueprint is configured for {target}."
     if st == "FAIL":
-        return f"While clicking {target}, no GA4 calls were observed."
+        return f"While clicking {target}, no {nouns['calls']} were observed."
     if st == "WARN":
         return f"While clicking {target}, tracking needs a fix."
     return f"Tracking check for {target}."
@@ -816,6 +855,7 @@ def apply_comparison_to_scenario(
             gap_code=result.gap_code,
             label=ctx.get("control_label", ""),
             section=ctx.get("section_heading", ""),
+            platform=str(getattr(expected, "platform", "") or PLATFORM_GTM),
         )
     elif joined:
         scenario["ui_details"] = joined

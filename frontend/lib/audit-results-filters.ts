@@ -304,7 +304,8 @@ export function buildUrlGroupTableRows(
             observedContract,
             elementMetadata,
             scenarioTitle,
-            Array.isArray(it.evidence) ? (it.evidence as string[]) : undefined
+            Array.isArray(it.evidence) ? (it.evidence as string[]) : undefined,
+            auditType
           ),
           raw_details: String(it.details || ""),
           evidence: Array.isArray(it.evidence) ? it.evidence : [],
@@ -472,7 +473,12 @@ export function collectIssueTypes(rows: AuditTableRow[]): string[] {
   return [...new Set(rows.map((row) => row.issueTypeLabel).filter(Boolean))].sort()
 }
 
-const HEAL_CHANNEL_LABEL_ORDER = ["Launch heal", "CMS fix", "CMS + Launch"]
+const HEAL_CHANNEL_LABEL_ORDER = [
+  "Launch heal",
+  "CMS fix",
+  "Script fix",
+  "CMS + Launch",
+]
 
 export function orderHealChannelLabels(labels: Iterable<string>): string[] {
   const present = new Set(labels)

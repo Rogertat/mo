@@ -3039,6 +3039,7 @@ async def run_cta_tracking_analysis_with_page(
                                 label=btn_label,
                                 section=cta_ctx.get("section_heading", ""),
                                 click_failed=True,
+                                platform=platform,
                             ),
                             "details": (
                                 "Could not simulate CTA click: "
@@ -3204,6 +3205,7 @@ async def run_cta_tracking_analysis_with_page(
                     ),
                     label=btn_label,
                     section=cta_ctx.get("section_heading", ""),
+                    platform=platform,
                 )
                 # Per-subtype attribution: use the discovery item's classified key (button_click /
                 # text_link / logo_home / card_click / hero_banner / popup) so each click family gets
@@ -3339,6 +3341,7 @@ async def run_cta_tracking_analysis_with_page(
                             label=label,
                             section=cta_ctx.get("section_heading", ""),
                             click_failed=False,
+                            platform=platform,
                         ),
                         "details": f"CTA probe error: {e}",
                         "recommendation": "Check AEP sendEvent for button clicks.",

@@ -498,6 +498,7 @@ function issueTypeTextClass(rawStatus: string): string {
 function healChannelTextClass(label: string): string {
   const normalized = String(label || "").trim().toLowerCase()
   if (normalized.includes("cms")) return "text-orange-700"
+  if (normalized.includes("script")) return "text-rose-700"
   if (normalized.includes("launch")) return "text-indigo-700"
   return "text-amber-800"
 }
@@ -2259,7 +2260,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                     it.ui_details,
                     it.details,
                     it.recommendation,
-                    it.status
+                    it.status,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    resolvedAuditType || deployPlatform
                   ),
                   raw_details: String(it.details || ""),
                   status: it.status,
@@ -3772,7 +3779,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             it.ui_details,
             it.details,
             it.recommendation,
-            it.status
+            it.status,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            resolvedAuditType || deployPlatform
           ),
         }))
       )

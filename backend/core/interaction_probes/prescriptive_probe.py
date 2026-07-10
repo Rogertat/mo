@@ -298,6 +298,7 @@ def enrich_gtm_cta_scenario_prescriptive(
             gap_code=GAP_NO_BLUEPRINT,
             label=label,
             section=section,
+            platform=platform,
         )
         return scenario
 
@@ -540,6 +541,7 @@ def _downgrade_aep_cta_without_link_click_evidence(
         gap_code=GAP_MISSING_TRACKING,
         label=label,
         section=section,
+        platform="aep_websdk",
     )
     return scenario
 
@@ -597,6 +599,7 @@ def enrich_aep_cta_scenario_prescriptive(
                 gap_code=GAP_NO_BLUEPRINT,
                 label=label,
                 section=section,
+                platform=platform,
             )
         return scenario
 
@@ -701,6 +704,7 @@ def enrich_cta_scenario_prescriptive(
             gap_code=GAP_NO_BLUEPRINT,
             label=button_name,
             section=section,
+            platform=platform,
         )
         return scenario
 
