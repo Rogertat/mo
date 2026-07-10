@@ -619,13 +619,81 @@ export function resolveExpectedEventNameForRow(
   return "—"
 }
 
+/** Plain-language tracking nouns for CTA detail copy by audit platform. */
+function resolveCtaTrackingNouns(platformOrScenarioId?: string): {
+  calls: string
+  event: string
+  call: string
+} {
+  const raw = String(platformOrScenarioId || "")
+    .trim()
+    .toLowerCase()
+  if (
+    raw === "adobe_launch" ||
+    raw === "launch" ||
+    raw === "adobe" ||
+    raw.startsWith("cta_interaction_")
+  ) {
+    return {
+      calls: "Adobe Analytics beacons",
+      event: "Adobe Analytics event",
+      call: "Adobe Analytics call",
+    }
+  }
+  if (
+    raw === "aep_websdk" ||
+    raw === "aep" ||
+    raw === "websdk" ||
+    raw.startsWith("aep_cta_")
+  ) {
+    return {
+      calls: "AEP Edge calls",
+      event: "AEP event",
+      call: "AEP call",
+    }
+  }
+  return {
+    calls: "GA4 calls",
+    event: "GA4 event",
+    call: "GA4 call",
+  }
+}
+
+/** Rewrite legacy GA4-flavored ui_details when the audit platform is Adobe/AEP. */
+function rewriteGa4DetailForPlatform(
+  text: string,
+  platform?: string
+): string {
+  const trimmed = String(text || "").trim()
+  if (!trimmed || !/GA4/i.test(trimmed)) return trimmed
+  const nouns = resolveCtaTrackingNouns(platform)
+  if (nouns.calls === "GA4 calls") return trimmed
+  return trimmed
+    .replace(/no GA4 calls were observed/gi, `no ${nouns.calls} were observed`)
+    .replace(/the wrong GA4 event fired/gi, `the wrong ${nouns.event} fired`)
+    .replace(
+      /the GA4 call is missing required fields/gi,
+      `the ${nouns.call} is missing required fields`
+    )
+    .replace(
+      /more than one GA4 call was observed/gi,
+      `more than one ${nouns.call} was observed`
+    )
+    .replace(
+      /no matching GA4 call was observed/gi,
+      `no matching ${nouns.call} was observed`
+    )
+    .replace(/Duplicate GA4 calls/gi, `Duplicate ${nouns.calls}`)
+}
+
 /** Plain-language detail for prescriptive CTA rows saved before ui_details existed. */
 function simplifyPrescriptiveCtaDetail(
   scenarioId?: string,
   details?: string,
   uiDetails?: string,
   elementMetadata?: Record<string, unknown> | null,
-  scenarioTitle?: string
+  scenarioTitle?: string,
+  auditType?: string
 ): string | undefined {
   if (String(uiDetails || "").trim()) return undefined
   const id = String(scenarioId || "").toLowerCase()
@@ -640,24 +708,25 @@ function simplifyPrescriptiveCtaDetail(
     "this button"
   const section = String(meta.section_heading || meta.nearest_heading || "").trim()
   const target = section ? `"${label}" in "${section}"` : `"${label}"`
+  const nouns = resolveCtaTrackingNouns(auditType || id)
 
   if (/missing_tracking/i.test(det)) {
-    return `While clicking ${target}, no GA4 calls were observed.`
+    return `While clicking ${target}, no ${nouns.calls} were observed.`
   }
   if (/wrong_event/i.test(det)) {
-    return `While clicking ${target}, the wrong GA4 event fired.`
+    return `While clicking ${target}, the wrong ${nouns.event} fired.`
   }
   if (/missing_field/i.test(det)) {
-    return `While clicking ${target}, the GA4 call is missing required fields.`
+    return `While clicking ${target}, the ${nouns.call} is missing required fields.`
   }
   if (/duplicate_tracking/i.test(det)) {
-    return `While clicking ${target}, more than one GA4 call was observed.`
+    return `While clicking ${target}, more than one ${nouns.call} was observed.`
   }
   if (/no_blueprint/i.test(det)) {
     return `No tracking blueprint is configured for ${target}.`
   }
   if (/\bFAIL\b/i.test(det)) {
-    return `While clicking ${target}, no GA4 calls were observed.`
+    return `While clicking ${target}, no ${nouns.calls} were observed.`
   }
   if (/\bWARN\b/i.test(det)) {
     return `While clicking ${target}, tracking needs a fix.`
@@ -691,7 +760,8 @@ function renderSimpleAuditDetail(
   elementMetadata: Record<string, unknown> | null | undefined,
   scenarioTitle: string | undefined,
   status: string | undefined,
-  evidence?: string[]
+  evidence?: string[],
+  auditType?: string
 ): string | undefined {
   const id = scenarioId.trim().toLowerCase()
   const st = String(status || "").toUpperCase()
@@ -699,6 +769,7 @@ function renderSimpleAuditDetail(
     .map((g) => (typeof g === "string" ? g : JSON.stringify(g)))
     .join(" ")
   const blob = `${details} ${gapText}`.trim()
+  const nouns = resolveCtaTrackingNouns(auditType || id)
 
   if (id === "ga4_page_view_coverage") {
     if (st === "FAIL" || /not detected|missing ga4 page_view/i.test(blob)) {
@@ -756,30 +827,30 @@ function renderSimpleAuditDetail(
 
     if (/Expected GA4\/data layer event/i.test(blob)) {
       if (/observed:/i.test(blob) && !/No data layer pushes or GA4 collect hits captured after interaction/i.test(blob)) {
-        return `While clicking ${target}, no matching GA4 call was observed for this interaction.`
+        return `While clicking ${target}, no matching ${nouns.call} was observed for this interaction.`
       }
-      return `While clicking ${target}, no GA4 calls were observed.`
+      return `While clicking ${target}, no ${nouns.calls} were observed.`
     }
 
     if (
-      /no GA4 collect hit was detected|no tracking fired|Tracking calls after interaction:\s*0|missing_tracking/i.test(
+      /no GA4 collect hit was detected|no tracking fired|Tracking calls after interaction:\s*0|missing_tracking|No analytics beacons or data layer pushes captured after interaction|No s\.tl\(\) link tracking/i.test(
         blob
       )
     ) {
-      return `While clicking ${target}, no GA4 calls were observed.`
+      return `While clicking ${target}, no ${nouns.calls} were observed.`
     }
 
     if (/wrong tracking event|wrong_event|unexpected ga4 event/i.test(blob)) {
-      return `While clicking ${target}, the wrong GA4 event fired.`
+      return `While clicking ${target}, the wrong ${nouns.event} fired.`
     }
 
     if (/more than one tracking|duplicate_tracking|multiple matching ga4/i.test(blob)) {
-      return `While clicking ${target}, more than one GA4 call was observed.`
+      return `While clicking ${target}, more than one ${nouns.call} was observed.`
     }
 
     const ctaMatch = details.match(/\bCTA\s+"([^"]+)"/i)
     if (ctaMatch?.[1]?.trim()) {
-      return `While clicking "${ctaMatch[1].trim()}", no GA4 calls were observed.`
+      return `While clicking "${ctaMatch[1].trim()}", no ${nouns.calls} were observed.`
     }
   }
 
@@ -795,7 +866,8 @@ export function getAuditDetailDisplay(
   observedOrTitle?: Record<string, unknown> | string | null,
   observedContract?: Record<string, unknown> | null,
   status?: string,
-  evidence?: string[]
+  evidence?: string[],
+  auditType?: string
 ): string {
   const gapDetails = Array.isArray(gapDetailsOrMetadata) ? gapDetailsOrMetadata : undefined
   const elementMetadata = Array.isArray(gapDetailsOrMetadata)
@@ -812,7 +884,8 @@ export function getAuditDetailDisplay(
       : null)
 
   const id = String(scenarioId || "").trim().toLowerCase()
-  const ui = String(uiDetails || "").trim()
+  const platformHint = auditType || id
+  const ui = rewriteGa4DetailForPlatform(String(uiDetails || "").trim(), platformHint)
   const det = String(details || "").trim()
 
   const live = renderLiveDetailForScenario(id, ui, det, gapDetails, observed)
@@ -825,7 +898,8 @@ export function getAuditDetailDisplay(
     details,
     uiDetails,
     elementMetadata,
-    scenarioTitle
+    scenarioTitle,
+    auditType
   )
   if (simplified) return simplified
 
@@ -836,7 +910,8 @@ export function getAuditDetailDisplay(
     elementMetadata,
     scenarioTitle,
     status,
-    evidence
+    evidence,
+    auditType
   )
   if (plain) return plain
 
@@ -892,7 +967,8 @@ export function getMistrackedDetailDisplay(
   observedContract?: Record<string, unknown> | null,
   elementMetadata?: Record<string, unknown> | null,
   scenarioTitle?: string,
-  evidence?: string[]
+  evidence?: string[],
+  auditType?: string
 ): string {
   const current = getAuditDetailDisplay(
     scenarioId,
@@ -902,7 +978,8 @@ export function getMistrackedDetailDisplay(
     gapDetails ? observedContract : scenarioTitle ?? observedContract,
     gapDetails ? undefined : observedContract,
     status,
-    evidence
+    evidence,
+    auditType
   )
   if (String(status || "").toUpperCase() !== "WARN") {
     return current

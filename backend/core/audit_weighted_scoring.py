@@ -118,6 +118,21 @@ def count_scenario_statuses(
     }
 
 
+def is_audit_run_in_progress(audit: Any) -> bool:
+    """True while a multi-URL audit is still running and only partial rows are persisted."""
+    overall = str(getattr(audit, "overall_status", "") or "").upper().replace("-", "_")
+    if overall in {"RUNNING", "IN_PROGRESS"}:
+        return True
+
+    evidence_summary = getattr(audit, "evidence_summary", None) or {}
+    technical_details = getattr(audit, "technical_details", None) or {}
+    if isinstance(evidence_summary, dict) and evidence_summary.get("live_partial"):
+        return True
+    if isinstance(technical_details, dict) and technical_details.get("live_partial"):
+        return True
+    return False
+
+
 def build_weighted_audit_snapshot(
     audit: Any,
     scenario_rows: List[Any],
@@ -162,8 +177,11 @@ def build_weighted_audit_snapshot(
     )
     technical_details["category_breakdown"] = category_breakdown
 
-    if str(overall_status).upper() != "CANCELLED":
+    run_in_progress = is_audit_run_in_progress(audit)
+    if str(overall_status).upper() != "CANCELLED" and not run_in_progress:
         overall_status = overall_status_from_weighted_score(health_score)
+    elif run_in_progress:
+        overall_status = "RUNNING"
 
     return {
         "health_score": health_score,

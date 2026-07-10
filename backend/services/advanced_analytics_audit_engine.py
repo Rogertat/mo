@@ -5222,6 +5222,10 @@ class AdvancedAnalyticsAuditEngine:
             return 'Library Validation'
         
         # Interaction Tracking Audit (1.2×)
+        if id_lower.startswith("scoped_interaction_not_found_") or id_lower.startswith(
+            "aep_scoped_no_target_"
+        ):
+            return "Interaction Tracking Audit"
         if id_lower in {'button_click_tracking', 'button_tracking_summary'}:
             return 'Interaction Tracking Audit'
         if id_lower in {
@@ -5819,7 +5823,16 @@ class AdvancedAnalyticsAuditEngine:
                 "status": "PASS" if success_rate >= 70 else "WARN" if success_rate >= 40 else "FAIL",
                 "evidence": summary_evidence[:12],
                 "details": f"Button click tracking analysis completed with {success_rate:.1f}% success rate",
-                "recommendation": "Button click tracking is working properly" if success_rate >= 70 else "Implement button click tracking properly"
+                "recommendation": "Button click tracking is working properly" if success_rate >= 70 else "Implement button click tracking properly",
+                **(
+                    {
+                        "probed_interaction_keys": list(
+                            cta_results.get("probed_interaction_keys") or []
+                        )
+                    }
+                    if cta_results.get("probed_interaction_keys")
+                    else {}
+                ),
             })
         else:
             scope_runner = getattr(self, "interaction_scope_runner", None)

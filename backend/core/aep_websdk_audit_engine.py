@@ -606,63 +606,31 @@ class AepWebSdkAuditEngine:
         ]
 
     def _add_scoped_no_target_rows(self, scenarios, scope_runner):
-        """Append an INFO row for every in-scope interaction key that produced no scenario.
-
-        A scoped AEP audit previously came back EMPTY for a selected interaction when the page had
-        no matching control (or discovery missed it) — the probes return [] on zero matches and the
-        out-of-scope filter dropped everything else, so the user saw nothing at all and read it as
-        "detection didn't run". INFO is score-neutral, so this changes reporting, not scoring."""
+        """Append INFO rows for in-scope interaction keys with no audit scenario on this page."""
         if not scope_runner or not getattr(scope_runner, "is_scoped", False):
             return scenarios
-        scoped_keys = [str(k).strip() for k in (scope_runner.interaction_scope or []) if str(k).strip()]
-        if not scoped_keys:
-            return scenarios
-        covered = {
-            str(s.get("interaction_filter_key") or "").strip()
-            for s in scenarios
-            if isinstance(s, dict)
-        }
-        missing = [k for k in scoped_keys if k not in covered]
-        if not missing:
-            return scenarios
-        labels = {}
-        try:
-            from core.audit_interaction_filter_service import get_audit_interaction_filters
+        url = ""
+        for scenario in scenarios or []:
+            if isinstance(scenario, dict) and scenario.get("source_url"):
+                url = str(scenario.get("source_url") or "")
+                break
+        from core.audit_interaction_scope import emit_scoped_missing_interaction_rows
 
-            filters = get_audit_interaction_filters(getattr(self, "session", None))
-            labels = {item.key: item.label for item in filters.filter_keys}
-        except Exception:
-            labels = {}
-        out = list(scenarios)
-        for key in missing:
-            label = labels.get(key) or key.replace("_", " ").title()
-            out.append(
-                {
-                    "scenario_id": f"aep_scoped_no_target_{key}",
-                    "scenario_title": f"{label} — no matching control found",
-                    "interaction_filter_key": key,
-                    "status": "INFO",
-                    "category": "Interaction Probe",
-                    "evidence": [
-                        f"Interaction '{key}' was selected for this audit.",
-                        "The page exposed no control/behaviour the probe could exercise "
-                        "(or discovery did not classify one).",
-                    ],
-                    "details": (
-                        f"The audit looked for a '{label}' interaction on this page but found no "
-                        "matching element to test, so tracking for it could not be verified here."
-                    ),
-                    "recommendation": (
-                        "Verify this page actually contains the interaction, or audit a page that "
-                        "does. This row is informational and does not affect the score."
-                    ),
-                }
-            )
-            if self.audit_logger:
+        gaps = emit_scoped_missing_interaction_rows(
+            scenarios,
+            scope_runner,
+            url,
+            session=getattr(self, "session", None),
+        )
+        if gaps and self.audit_logger:
+            for row in gaps:
+                key = str(row.get("interaction_filter_key") or "")
                 self.audit_logger.info(
                     f"AEP scoped audit: no matching control found for '{key}' — emitted INFO row"
                 )
-        return out
+        if not gaps:
+            return scenarios
+        return list(scenarios) + gaps
 
     async def _run_timed_stage(self, stage: str, coro):
         if self._stage_timer is None:

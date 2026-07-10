@@ -188,7 +188,11 @@ export function resolveHealPossibilityLabel(input: {
     return { label: null, confidence: "none" }
   }
 
-  if (gapCode === "no_blueprint" || gapCode === "unclassified_element") {
+  if (
+    gapCode === "no_blueprint" ||
+    gapCode === "unclassified_element" ||
+    gapCode === "interaction_not_on_page"
+  ) {
     return { label: null, confidence: "none" }
   }
 

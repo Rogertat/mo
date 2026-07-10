@@ -1,6 +1,6 @@
 /**
  * Classify whether a failed audit row is fixed via Adobe Launch deploy,
- * CMS / site code, or both.
+ * CMS / site code, embed script, or a combination.
  */
 
 import { healSelectionRequiresSiteDataLayerPush } from "@/lib/audit-heal-scenario-registry"
@@ -10,11 +10,12 @@ import {
   type SiteTrackingSignals,
 } from "@/lib/audit-heal-possibility"
 
-export type HealFixChannel = "launch" | "cms" | "both"
+export type HealFixChannel = "launch" | "cms" | "script" | "both"
 
 export const HEAL_CHANNEL_LABELS: Record<HealFixChannel, string> = {
   launch: "Launch heal",
   cms: "CMS fix",
+  script: "Script fix",
   both: "CMS + Launch",
 }
 
@@ -61,8 +62,9 @@ export function classifyRowHealChannel(
     .trim()
     .toLowerCase()
 
+  // Embed container not loading on the page — not a CMS data-layer gap.
   if (!tagPresent) {
-    return requiresSiteDl ? "cms" : "both"
+    return requiresSiteDl ? "script" : "both"
   }
 
   if (gapCode === "missing_datalayer" || (requiresSiteDl && !siteDl)) {
