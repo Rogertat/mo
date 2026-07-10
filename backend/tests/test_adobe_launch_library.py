@@ -1,6 +1,8 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
+from services.launch_auto_heal.deploy.manifest import ensure_launch_resource_enabled_for_heal
+
 import pytest
 from fastapi import HTTPException
 
@@ -1675,6 +1677,58 @@ def test_launch_data_element_config_matches():
 def test_launch_working_copy_is_dirty():
     assert launch_working_copy_is_dirty({"attributes": {"dirty": True}})
     assert not launch_working_copy_is_dirty({"attributes": {"dirty": False}})
+
+
+@pytest.mark.asyncio
+async def test_ensure_launch_resource_enabled_for_heal_patches_disabled_rule():
+    service = AutotagService()
+    service.base_url = "https://reactor.adobe.io"
+    disabled_rule = {
+        "id": "RL1",
+        "type": "rules",
+        "attributes": {"name": "Form Rule", "enabled": False},
+    }
+    enabled_rule = {
+        "id": "RL1",
+        "type": "rules",
+        "attributes": {"name": "Form Rule", "enabled": True},
+    }
+    service._reactor_request = AsyncMock(  # type: ignore[method-assign]
+        return_value=type("Resp", (), {"status_code": 200, "text": "", "json": lambda self: {"data": enabled_rule}})()
+    )
+
+    updated, changed = await ensure_launch_resource_enabled_for_heal(
+        service,
+        object(),
+        {},
+        "rules",
+        disabled_rule,
+    )
+    assert changed is True
+    assert updated["attributes"]["enabled"] is True
+    service._reactor_request.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_ensure_launch_resource_enabled_for_heal_noop_when_already_enabled():
+    service = AutotagService()
+    enabled_rule = {
+        "id": "RL1",
+        "type": "rules",
+        "attributes": {"name": "Form Rule", "enabled": True},
+    }
+    service._reactor_request = AsyncMock()  # type: ignore[method-assign]
+
+    updated, changed = await ensure_launch_resource_enabled_for_heal(
+        service,
+        object(),
+        {},
+        "rules",
+        enabled_rule,
+    )
+    assert changed is False
+    assert updated is enabled_rule
+    service._reactor_request.assert_not_awaited()
 
 
 def test_collect_heal_publish_resource_ids_uses_manifest_buckets_only():

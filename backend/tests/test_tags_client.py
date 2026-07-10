@@ -205,6 +205,7 @@ def test_real_build_and_publish_delegates():
         remove_resource_ids=None,
         remove_revision_rows=None,
         remove_rows_by_origin=None,
+        on_phase=None,
     )
 
 

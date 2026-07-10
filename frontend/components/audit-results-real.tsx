@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import {
   AlertCircle,
+  CheckCircle,
   XCircle,
   ArrowLeft,
   ScrollText,
@@ -53,6 +54,7 @@ import {
   AnalyticsPresenceScenario,
   formatAuditDate
 } from "@/lib/audit-api"
+import { isAuditLivePartial, isAuditRunFinished } from "@/lib/audit-in-progress-polling"
 import { auditWebSocket } from "@/services/audit-websocket"
 import { API_CONFIG, ApiError } from "@/lib/api-config"
 import { ProjectsApi } from "@/lib/api/projects-api"
@@ -137,6 +139,7 @@ import {
   summarizeHealStates,
   type AuditResultsRowFilters,
 } from "@/lib/audit-results-filters"
+import { ENV_CLASSIFY_LABEL } from "@/lib/audit-heal-channel"
 import { summarizeInteractionScopeLabels } from "@/lib/audit-cost-estimate"
 import { getActiveFilterKeysSync, getFilterKeyLabelSync, areAuditInteractionFiltersReady } from "@/lib/audit-interaction-filter-taxonomy"
 import {
@@ -160,6 +163,7 @@ import {
   isHealVerificationSuccessful,
   runAdobePostHealVerification,
 } from "@/lib/audit-adobe-heal-verify"
+import { ADOBE_HEAL_ENABLE_POST_DEPLOY_REAUDIT } from "@/lib/audit-adobe-heal-config"
 import { isHealVerificationAborted } from "@/lib/heal-verification-abort"
 import { formatHealthScoreDeltaLine } from "@/lib/audit-heal-score-delta"
 import {
@@ -194,7 +198,10 @@ import {
   shouldResumeGtmConnectDialog,
   storeGtmOAuthAuditReturnUrl,
 } from "@/lib/audit-gtm-connection"
-import { GtmDeployProgressDialog } from "@/components/gtm-deploy-progress-dialog"
+import {
+  GtmDeployProgressDialog,
+  type DeployProgressSnapshot,
+} from "@/components/gtm-deploy-progress-dialog"
 import {
   GtmRollbackProgressDialog,
   type GtmRollbackPhase,
@@ -291,16 +298,6 @@ interface AuditResultsProps {
   readonly isLive?: boolean
   /** Called once when a live audit transitions to a finished state (so the parent can finalize). */
   readonly onRunFinished?: (finalAuditId?: number | null) => void
-}
-
-// Statuses that mean the audit run has finished (used to gate live polling / banner).
-const COMPLETED_AUDIT_STATUSES = [
-  "COMPLETED", "PASS", "WARN", "FAIL", "ORPHAN", "POOR",
-  "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "CANCELLED", "FAILED", "ERROR",
-]
-const isAuditRunFinished = (status: string | null | undefined): boolean => {
-  if (!status) return false
-  return COMPLETED_AUDIT_STATUSES.includes(status.toUpperCase())
 }
 
 // Issue categories mapping (7 categories)
@@ -502,6 +499,7 @@ function issueTypeTextClass(rawStatus: string): string {
 function healChannelTextClass(label: string): string {
   const normalized = String(label || "").trim().toLowerCase()
   if (normalized.includes("cms")) return "text-orange-700"
+  if (normalized.includes("embed")) return "text-rose-700"
   if (normalized.includes("launch")) return "text-indigo-700"
   return "text-amber-800"
 }
@@ -698,6 +696,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const [deployDialogOpen, setDeployDialogOpen] = useState(false)
   const [deployFailureMessage, setDeployFailureMessage] = useState<string | null>(null)
   const [activeImplementationId, setActiveImplementationId] = useState<string | null>(null)
+  const [deploySnapshot, setDeploySnapshot] = useState<DeployProgressSnapshot | null>(null)
   const [definedSignals, setDefinedSignals] = useState<{
     loaded: boolean
     goalsConfigured: boolean
@@ -756,7 +755,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     const filterOptions = interactionFiltersReady ? getActiveFilterKeysSync() : []
     return resolveShowInfrastructureIssues(
       scopeList,
-      auditData?.show_infrastructure_issues !== false,
+      auditData?.show_infrastructure_issues === true,
       filterOptions
     )
   }, [
@@ -1309,7 +1308,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   // Live mode: while the audit is still RUNNING, poll for fresh partial results so the page
   // fills in page-by-page as each URL finishes. Auto-stops once the run is finished.
   useEffect(() => {
-    if (!auditData || isAuditRunFinished(auditData.overall_status)) return
+    if (!auditData || isAuditRunFinished(auditData.overall_status, auditData)) return
     if (!auditData.id && !auditSessionId) return
 
     const pollAuditId = auditData.id
@@ -1352,7 +1351,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   useEffect(() => {
     if (!isLive || !auditData) return
     if (runFinishedNotifiedRef.current) return
-    if (isAuditRunFinished(auditData.overall_status)) {
+    if (isAuditRunFinished(auditData.overall_status, auditData)) {
       runFinishedNotifiedRef.current = true
       onRunFinished?.(auditData.id ?? null)
     }
@@ -1364,7 +1363,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   // client state is still empty (URL drift or race on first load).
   useEffect(() => {
     const id = auditData?.id
-    if (!id || !isAuditRunFinished(auditData?.overall_status)) return
+    if (!id || !isAuditRunFinished(auditData?.overall_status, auditData)) return
     const expectedCount = Number(auditData?.total_scenarios ?? 0)
     let cancelled = false
 
@@ -1730,6 +1729,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         bgColor: "bg-orange-100",
         textColor: "text-orange-800",
         description: "Audit was cancelled by user before completion"
+      }
+    }
+
+    if (isAuditLivePartial(auditData)) {
+      return {
+        label: "In Progress",
+        color: "text-blue-600",
+        bgColor: "bg-blue-100",
+        textColor: "text-blue-800",
+        description: "Audit is still running; scores update as each page completes"
       }
     }
     
@@ -2252,7 +2261,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                     it.ui_details,
                     it.details,
                     it.recommendation,
-                    it.status
+                    it.status,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    resolvedAuditType || deployPlatform
                   ),
                   raw_details: String(it.details || ""),
                   status: it.status,
@@ -3031,6 +3046,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         .catch(() => setHealRecords(readHealRecords(pid)))
       setSelectedIssuesByUrl({})
       lastHealDeployRef.current = null
+      if (!ADOBE_HEAL_ENABLE_POST_DEPLOY_REAUDIT) {
+        return
+      }
       setHealVerifyError(null)
       setHealScoreDeltaBanner(null)
       if (!auditData?.id) {
@@ -3762,7 +3780,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             it.ui_details,
             it.details,
             it.recommendation,
-            it.status
+            it.status,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            resolvedAuditType || deployPlatform
           ),
         }))
       )
@@ -3871,7 +3895,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   }
 
   const auditRunning =
-    isLive && !!auditData && !isAuditRunFinished(auditData.overall_status)
+    isLive && !!auditData && !isAuditRunFinished(auditData.overall_status, auditData)
   const liveEvidence = (auditData?.evidence_summary ?? {}) as Record<string, unknown>
   const liveCompletedPages = Number(liveEvidence.completed_urls)
   const liveTotalPages = Number(liveEvidence.total_urls)
@@ -3897,6 +3921,50 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           </div>
         </div>
       )}
+
+      {activeImplementationId && !deployDialogOpen && deploySnapshot ? (
+        <button
+          type="button"
+          onClick={() => setDeployDialogOpen(true)}
+          className={`mb-4 w-full rounded-lg border px-4 py-3 text-left text-sm transition-colors ${
+            deploySnapshot.failed
+              ? "border-red-200 bg-red-50 text-red-950 hover:bg-red-100"
+              : deploySnapshot.done
+                ? "border-emerald-200 bg-emerald-50 text-emerald-950 hover:bg-emerald-100"
+                : "border-indigo-200 bg-indigo-50 text-indigo-950 hover:bg-indigo-100"
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {deploySnapshot.failed ? (
+              <AlertCircle className="h-4 w-4 shrink-0" />
+            ) : deploySnapshot.done ? (
+              <CheckCircle className="h-4 w-4 shrink-0" />
+            ) : (
+              <div className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-indigo-700 border-t-transparent" />
+            )}
+            <span className="font-medium">
+              {deploySnapshot.failed
+                ? `${deployPlatformLabel(deployPlatform)} Auto-Heal deploy failed`
+                : deploySnapshot.done
+                  ? `${deployPlatformLabel(deployPlatform)} Auto-Heal deploy complete`
+                  : `${deployPlatformLabel(deployPlatform)} Auto-Heal deploy in progress`}
+            </span>
+            <span className="ml-auto tabular-nums">{Math.round(deploySnapshot.progress)}%</span>
+          </div>
+          <Progress
+            value={deploySnapshot.progress}
+            className="mt-2 h-1.5"
+            indicatorClassName={
+              deploySnapshot.failed
+                ? "bg-red-500"
+                : deploySnapshot.done
+                  ? "bg-emerald-500"
+                  : "bg-indigo-600"
+            }
+          />
+          <p className="mt-2 text-xs opacity-80">Click to open deployment details</p>
+        </button>
+      ) : null}
 
       {/* CMS connect dialog — replaced by GTM deploy configuration */}
       {/* <AuditCmsConnectDialog ... /> */}
@@ -4299,8 +4367,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         key={activeImplementationId || "gtm-deploy-idle"}
         open={deployDialogOpen}
         implementationId={activeImplementationId}
-        onOpenChange={setDeployDialogOpen}
+        onOpenChange={(open) => {
+          setDeployDialogOpen(open)
+          if (!open && deploySnapshot && (deploySnapshot.done || deploySnapshot.failed)) {
+            setActiveImplementationId(null)
+            setDeploySnapshot(null)
+          }
+        }}
         platformLabel={deployPlatformLabel(deployPlatform)}
+        onSnapshotChange={setDeploySnapshot}
         onComplete={handleDeployComplete}
         onDeployFailed={(message) => {
           setDeployFailureMessage(message)
@@ -4407,7 +4482,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             <div className="flex flex-wrap items-center gap-2">
             {canDownloadReport &&
             auditData &&
-            isAuditRunFinished(auditData.overall_status) ? (
+            isAuditRunFinished(auditData.overall_status, auditData) ? (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
@@ -5134,12 +5209,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                           {row.healPossibilityLabel}
                                         </span>
                                       ) : null} */}
-                                      {row.healChannelLabel ? (
+                                      {ENV_CLASSIFY_LABEL && row.healChannelLabel ? (
                                         <span
                                           className={`text-[0.65rem] font-medium whitespace-nowrap ${healChannelTextClass(
                                             row.healChannelLabel
                                           )}`}
-                                          title="Whether this row is fixed via Adobe Launch deploy or website/CMS changes"
+                                          title="Whether this row is fixed via Adobe Launch deploy, CMS, or embed script"
                                         >
                                           {row.healChannelLabel}
                                         </span>

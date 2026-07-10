@@ -58,15 +58,14 @@ GA4_HOST_SUFFIXES = ("google-analytics.com", "g.doubleclick.net", "google.com")
 GA4_PATHS = {"/collect", "/g/collect", "/mp/collect"}
 BUSINESS_EVENTS = {"purchase", "add_to_cart", "form_submit"}
 
-# GA4 event names used for link/button CTA tracking on some GTM sites (e.g. UOB uses custom_link).
-GA4_CTA_LINK_PROOF_EVENT_NAMES = frozenset({
-    "custom_link",
-    "internal_link",
-    "internal_campaign_click",
-    "outbound_link",
-    "nav_click",
-    "navigation_click",
-})
+from services.ga4_collect_utils import (
+    GA4_CTA_LINK_PROOF_EVENT_NAMES as _GA4_CTA_LINK_PROOF_IMPORTED,
+    is_ga4_baseline_event_name as _is_non_cta_baseline_ga4_event_name,
+    is_ga4_click_proof_event_name as is_ga4_cta_click_proof_event_name,
+    normalize_ga4_event_name as _normalize_ga4_cta_event_name,
+)
+
+GA4_CTA_LINK_PROOF_EVENT_NAMES = _GA4_CTA_LINK_PROOF_IMPORTED
 
 GA4_CTA_BASELINE_EVENT_NAMES = frozenset({
     "scroll",
@@ -99,47 +98,6 @@ def _extract_pagenames_from_ss_beacon_url(url: str) -> List[str]:
             if value:
                 names.append(value)
     return names
-
-
-def _normalize_ga4_cta_event_name(raw: str) -> str:
-    try:
-        return re.sub(r"[\s\-_]+", "_", (raw or "").strip().lower())
-    except Exception:
-        return (raw or "").strip().lower()
-
-
-def _is_non_cta_baseline_ga4_event_name(norm_name: str) -> bool:
-    """True if this normalized GA4 event is ambient page noise, not a CTA click."""
-    if not norm_name:
-        return False
-    baseline = {_normalize_ga4_cta_event_name(n) for n in GA4_CTA_BASELINE_EVENT_NAMES}
-    if norm_name in baseline:
-        return True
-    if norm_name.startswith("page_view") or norm_name.startswith("page_scroll"):
-        return True
-    if "scroll" in norm_name:
-        return True
-    if norm_name.startswith("user_engagement"):
-        return True
-    return False
-
-
-def is_ga4_cta_click_proof_event_name(norm_name: str) -> bool:
-    """
-    True when a normalized GA4 event name counts as button/link click proof.
-    Accepts click-style names (cta_click) and link-style aliases (custom_link).
-    """
-    if not norm_name or _is_non_cta_baseline_ga4_event_name(norm_name):
-        return False
-    if norm_name in ("file_download", "form_submit", "generate_lead"):
-        return True
-    if norm_name in GA4_CTA_LINK_PROOF_EVENT_NAMES:
-        return True
-    if norm_name.endswith("_link"):
-        return True
-    if "click" in norm_name or norm_name.endswith("_click"):
-        return True
-    return False
 
 
 def is_ga4_cta_preferred_click_style_event_name(norm_name: str) -> bool:
@@ -231,10 +189,15 @@ _CTA_CARD_CONTEXT_JS = """(el) => {
 
   const findCardTitle = (node) => {
     try {
+      // Prefer the heading inside the clicked card/button container (e.g. team-card h3).
+      if (node && node.querySelector) {
+        const innerH = node.querySelector('h1,h2,h3,h4,h5,h6');
+        const innerT = innerH ? clean(innerH.innerText || innerH.textContent) : '';
+        if (innerT && !isButtonLikeLabel(innerT)) return innerT.substring(0, 120);
+      }
       let cur = node;
       for (let depth = 0; depth < 10 && cur; depth++) {
         const selectors = [
-          'h1','h2','h3','h4','h5','h6',
           '[class*="doctor" i]','[class*="physician" i]',
           '[class*="name" i]:not([class*="button" i]):not([class*="btn" i])',
           '[class*="title" i]:not([class*="button" i])',
@@ -244,7 +207,9 @@ _CTA_CARD_CONTEXT_JS = """(el) => {
           try {
             const nodes = cur.querySelectorAll ? cur.querySelectorAll(sel) : [];
             for (const found of nodes) {
-              if (!found || found === el || el.contains(found)) continue;
+              if (!found || found === el) continue;
+              // Never pick headings from sibling cards in a shared grid.
+              if (!el.contains(found)) continue;
               const t = clean(found.innerText || found.textContent);
               if (!t || isButtonLikeLabel(t)) continue;
               if (looksLikeName(t) || (t.length >= 6 && t.length <= 80 && lower(t) !== buttonText)) {
@@ -281,6 +246,93 @@ _CTA_CARD_CONTEXT_JS = """(el) => {
     context: context.substring(0, 120),
   };
 }"""
+
+
+# Extract short CTA action text + in-card section heading (team cards, aria-label CTAs, etc.).
+_CTA_LABEL_FIELDS_JS = """(el) => {
+  const clean = (t) => String(t || '').replace(/\\s+/g, ' ').trim();
+  const lower = (t) => clean(t).toLowerCase();
+
+  const isButtonLikeLabel = (t) => {
+    const s = lower(t);
+    if (!s || s.length < 3) return true;
+    const ctaPhrases = [
+      'book appointment', 'book now', 'view profile', 'read more', 'learn more',
+      'contact us', 'get started', 'apply now', 'submit', 'ok', 'cancel'
+    ];
+    return ctaPhrases.some((p) => s === p || s.startsWith(p + ' '));
+  };
+
+  const headingInside = () => {
+    if (!el || !el.querySelector) return '';
+    const h = el.querySelector('h1,h2,h3,h4,h5,h6');
+    return h ? clean(h.innerText || h.textContent).substring(0, 120) : '';
+  };
+
+  const actionFromDom = () => {
+    const selectors = [
+      '.team-view-profile',
+      '.team-view-profile span',
+      '[class*="view-profile" i]',
+      '[class*="view_profile" i]',
+      '[class*="cta" i] span',
+      '[class*="btn" i] span',
+    ];
+    for (const sel of selectors) {
+      try {
+        const n = el.querySelector(sel);
+        const t = n ? clean(n.innerText || n.textContent) : '';
+        if (t.length >= 2 && t.length <= 80 && !/^\\d+$/.test(t)) return t.substring(0, 120);
+      } catch (e) {}
+    }
+    return '';
+  };
+
+  const parseAria = () => {
+    const aria = clean(el.getAttribute && el.getAttribute('aria-label') || '');
+    if (!aria) return { action: '', section: '' };
+    const m = aria.match(/^(.+?)\\s+(?:of|for)\\s+([^,]+)/i);
+    if (m) return { action: clean(m[1]), section: clean(m[2]) };
+    return { action: '', section: '' };
+  };
+
+  const ariaParts = parseAria();
+  const inside = headingInside();
+  let action_label = actionFromDom() || ariaParts.action || '';
+  let section_heading = inside || ariaParts.section || '';
+
+  const fullText = clean(el.innerText || el.textContent || '');
+  if (!action_label) {
+    if (fullText.length > 0 && fullText.length <= 40 && !section_heading) {
+      action_label = fullText;
+    } else if (fullText.length > 0 && fullText.length <= 40) {
+      action_label = fullText;
+    }
+  }
+
+  if (section_heading && action_label && lower(section_heading) === lower(action_label)) {
+    section_heading = inside || ariaParts.section || '';
+  }
+
+  return {
+    action_label: action_label.substring(0, 120),
+    section_heading: section_heading.substring(0, 120),
+  };
+}"""
+
+
+async def read_cta_label_fields(element) -> Dict[str, str]:
+    """Short CTA action label and in-card section heading for audit metadata."""
+    try:
+        data = await element.evaluate(_CTA_LABEL_FIELDS_JS)
+        if isinstance(data, dict):
+            return {
+                "action_label": str(data.get("action_label") or "").strip()[:120],
+                "section_heading": str(data.get("section_heading") or "").strip()[:120],
+            }
+    except Exception:
+        pass
+    return {"action_label": "", "section_heading": ""}
 
 
 def cta_display_label(button_text: str, card_context: str) -> str:
@@ -352,9 +404,15 @@ def cap_book_appointment_cta_candidates(
 def cta_scenario_identity_key(evidence_line: str, details: str = "") -> str:
     """Key for collapsing scenario rows — uses full CTA label including card context."""
     blob = f"{evidence_line}\n{details}"
-    m = re.search(r'\bCTA\s+"([^"]+)"', blob)
-    if m and m.group(1).strip():
-        return m.group(1).strip().lower()
+    sec_m = re.search(r'Section:\s*"([^"]+)"', blob, re.I)
+    cta_m = re.search(r'\bCTA\s+"([^"]+)"', blob)
+    if cta_m and cta_m.group(1).strip():
+        cta_label = cta_m.group(1).strip().lower()
+        if "|" in cta_m.group(1):
+            return cta_label
+        if sec_m and sec_m.group(1).strip():
+            return f"{cta_label}::{sec_m.group(1).strip().lower()}"
+        return cta_label
     sec = re.search(r'Section:\s*"([^"]+)"', blob, re.I)
     btn = re.search(r'\bCTA\s+"([^"]+)"', evidence_line)
     if sec and btn:
@@ -1183,6 +1241,17 @@ class AdvancedAnalyticsAuditEngine:
                         }
                     )
                 scenario_results = self._apply_interaction_filter_keys(scenario_results)
+                from services.audit_interaction_scope import emit_scoped_interaction_coverage_gaps
+
+                scenario_results.extend(
+                    emit_scoped_interaction_coverage_gaps(
+                        scenario_results,
+                        scope_runner,
+                        getattr(self, "_interaction_inventory", None) or [],
+                        url,
+                        session=getattr(self, "session", None),
+                    )
+                )
                 scenario_results = filter_out_of_scope_interaction_scenarios(
                     scenario_results,
                     scope_runner,
@@ -1510,6 +1579,17 @@ class AdvancedAnalyticsAuditEngine:
                 )
 
             scenario_results = self._apply_interaction_filter_keys(scenario_results)
+            from services.audit_interaction_scope import emit_scoped_interaction_coverage_gaps
+
+            scenario_results.extend(
+                emit_scoped_interaction_coverage_gaps(
+                    scenario_results,
+                    scope_runner,
+                    getattr(self, "_interaction_inventory", None) or [],
+                    url,
+                    session=getattr(self, "session", None),
+                )
+            )
             scenario_results = filter_out_of_scope_interaction_scenarios(
                 scenario_results,
                 scope_runner,
@@ -2354,10 +2434,18 @@ class AdvancedAnalyticsAuditEngine:
         }
 
         def _append_gtm_cta_scenario(scenario: Dict[str, Any]) -> None:
+            fk = str(cta_prescriptive_ctx.get("interaction_filter_key") or "").strip()
+            if fk:
+                scenario["interaction_filter_key"] = fk
+            meta = cta_prescriptive_ctx.get("element_metadata")
+            if isinstance(meta, dict) and meta:
+                scenario["element_metadata"] = dict(meta)
+            scenario["source_url"] = url
             if prescriptive_mode:
                 scenario = enrich_gtm_cta_scenario_prescriptive(
                     scenario,
                     label=str(cta_prescriptive_ctx.get("label") or ""),
+                    section_heading=str(cta_prescriptive_ctx.get("section_heading") or ""),
                     ga4_events=list(cta_prescriptive_ctx.get("ga4_events") or []),
                     datalayer_pushes=list(cta_prescriptive_ctx.get("datalayer_pushes") or []),
                     href=str(cta_prescriptive_ctx.get("href") or ""),
@@ -2372,10 +2460,36 @@ class AdvancedAnalyticsAuditEngine:
         from services.interaction_probes.inventory_utils import (
             collect_cta_locators_from_inventory,
             discovery_selector,
+            inventory_card_context,
+            inventory_control_label,
         )
+        from services.audit_interaction_scope import scoped_cta_filter_keys
+        from services.cta_tracking_engine import _aep_cta_subtype_key
+
+        scope_runner = getattr(self, "interaction_scope_runner", None)
+        cta_filter_keys = scoped_cta_filter_keys(scope_runner)
 
         inventory = list(getattr(self, "_interaction_inventory", None) or [])
-        inventory_pairs = await collect_cta_locators_from_inventory(page, inventory)
+        try:
+            normalize_url = lambda u: (u or "").replace("https://", "").replace("http://", "").rstrip("/").lower()
+            if page.url and normalize_url(page.url) != normalize_url(url):
+                await page.goto(url, wait_until="domcontentloaded", timeout=45000)
+                await page.wait_for_timeout(500)
+        except Exception:
+            pass
+        try:
+            await page.evaluate("window.scrollTo(0, 0)")
+            await page.wait_for_timeout(400)
+        except Exception:
+            pass
+        if cta_filter_keys:
+            inventory_pairs = await collect_cta_locators_from_inventory(
+                page,
+                inventory,
+                filter_keys=cta_filter_keys,
+            )
+        else:
+            inventory_pairs = await collect_cta_locators_from_inventory(page, inventory)
         use_inventory_cta = bool(inventory_pairs)
 
         # Broad selector set: include anchors that act like buttons (many sites do not use role="button")
@@ -2399,8 +2513,15 @@ class AdvancedAnalyticsAuditEngine:
         skipped_hidden = 0
         skipped_low_score = 0
         skipped_nav = 0
+        skipped_empty_text = 0
+        skipped_out_of_scope = 0
         skipped_book_appointment_cap = 0
         actually_clicked = 0
+        allowed_cta_keys = (
+            {str(k).strip().lower() for k in cta_filter_keys if str(k).strip()}
+            if cta_filter_keys
+            else None
+        )
 
         async def _restore_original_page(original_url: str) -> None:
             """
@@ -2886,12 +3007,27 @@ class AdvancedAnalyticsAuditEngine:
             ]
 
         for i, button, inv_item in button_sources:
-            if not await button.is_visible():
+            try:
+                visible = await button.is_visible()
+            except Exception:
+                visible = False
+            if not visible and use_inventory_cta:
+                try:
+                    await button.scroll_into_view_if_needed(timeout=2500)
+                    await page.wait_for_timeout(150)
+                    visible = await button.is_visible()
+                except Exception:
+                    visible = False
+            if not visible:
+                skipped_hidden += 1
                 continue
 
             facts = await _element_facts(button)
             button_text = (facts.get("txt") or "").strip()
+            if not button_text and inv_item and isinstance(inv_item, dict):
+                button_text = inventory_control_label(inv_item)
             if not button_text:
+                skipped_empty_text += 1
                 continue
 
             text_lower = button_text.strip().lower()
@@ -2904,6 +3040,11 @@ class AdvancedAnalyticsAuditEngine:
 
             class_lower = (facts.get("cls") or "").lower()
             href = (facts.get("href") or "").strip()
+            href_low = href.lower()
+            if href_low.startswith(("tel:", "mailto:")):
+                continue
+            if "wa.me" in href_low or "whatsapp.com" in href_low:
+                continue
             role = (facts.get("role") or "").strip().lower()
             tag = (facts.get("tag") or "").strip().lower()
             type_attr = (facts.get("type") or "").strip().lower()
@@ -2921,11 +3062,6 @@ class AdvancedAnalyticsAuditEngine:
                 }
             )
             
-            # Skip obvious nav/menu items to reduce noise; include nav CTAs ONLY on the first audited page.
-            if in_nav and (not is_first_page):
-                skipped_nav += 1
-                continue
-
             # Skip obvious UI controls
             if _looks_like_ui_control(text_lower, class_lower):
                 continue
@@ -2941,6 +3077,58 @@ class AdvancedAnalyticsAuditEngine:
 
             # Dedupe by label + href + card context (doctor name, section, etc.).
             card_context = await read_cta_card_context(button)
+            if inv_item and isinstance(inv_item, dict):
+                inv_ctx = inventory_card_context(inv_item)
+                if inv_ctx:
+                    card_context = inv_ctx
+            try:
+                from services.advanced_analytics_audit_engine import read_cta_label_fields
+
+                label_fields = await read_cta_label_fields(button)
+                action_label = str(label_fields.get("action_label") or "").strip()
+                section_heading = str(label_fields.get("section_heading") or "").strip()
+                if section_heading:
+                    card_context = section_heading
+                elif not card_context and action_label:
+                    card_context = ""
+            except Exception:
+                action_label = ""
+            if not action_label:
+                action_label = button_text
+            inv_for_key = inv_item
+            if "team-card" in class_lower:
+                inv_for_key = {
+                    "interaction_filter_key": "card_click",
+                    "element": {"tag": tag, "class": facts.get("cls") or ""},
+                    "element_metadata": {"section_heading": card_context},
+                }
+            interaction_filter_key = _aep_cta_subtype_key(
+                inv_for_key,
+                label=action_label,
+                section=card_context,
+                tag=tag,
+                role=role,
+                scoped_keys=cta_filter_keys,
+            )
+            inv_classified_key = str((inv_item or {}).get("interaction_filter_key") or "").strip().lower()
+            if inv_classified_key and (
+                not allowed_cta_keys or inv_classified_key in allowed_cta_keys
+            ):
+                interaction_filter_key = inv_classified_key
+            scoped_allow = (
+                in_nav
+                and (not is_first_page)
+                and allowed_cta_keys
+                and interaction_filter_key in allowed_cta_keys
+                and interaction_filter_key
+                in {"logo_home", "text_link", "cta", "button_click", "card_click"}
+            )
+            if in_nav and (not is_first_page) and not scoped_allow:
+                skipped_nav += 1
+                continue
+            if allowed_cta_keys and interaction_filter_key not in allowed_cta_keys:
+                skipped_out_of_scope += 1
+                continue
             placement = await read_cta_placement(button)
             resolved_href = ""
             if href:
@@ -2955,7 +3143,12 @@ class AdvancedAnalyticsAuditEngine:
                 cls_sig = re.sub(r"\s+", " ", class_lower).strip()
                 cls_sig = "|".join(sorted(set([c for c in cls_sig.split(" ") if c][:4])))
                 structural_sig = f"{tag}|{role}|{type_attr}|{data_cta}|{cls_sig}"
-            dedupe_key = cta_dedupe_key(text_lower, href_part, structural_sig, card_context)
+            dedupe_label = (action_label or button_text).strip().lower()
+            discovery_id = str((inv_item or {}).get("discovery_id") or "").strip()
+            if discovery_id:
+                dedupe_key = f"inv::{discovery_id}"
+            else:
+                dedupe_key = cta_dedupe_key(dedupe_label, href_part, structural_sig, card_context)
             if dedupe_key in seen_keys:
                 skipped_duplicate += 1
                 audit_log.info(
@@ -2965,6 +3158,14 @@ class AdvancedAnalyticsAuditEngine:
                 continue
 
             score = _cta_score(text_lower, tag, role, type_attr, href, class_lower, data_cta)
+            if use_inventory_cta and inv_item:
+                score = max(score, 3)
+            if interaction_filter_key == "card_click" or "team-card" in class_lower:
+                score = max(score, 4)
+            if inv_classified_key and (
+                not allowed_cta_keys or inv_classified_key in allowed_cta_keys
+            ):
+                score = max(score, 3)
             # First page only: force-enable top nav links even though they score low by design.
             if nav_allowed and score < 3:
                 score = 3
@@ -2977,9 +3178,12 @@ class AdvancedAnalyticsAuditEngine:
             inv_selector = discovery_selector(inv_item) if inv_item else ""
             candidates.append({
                 "text": button_text,
+                "raw_text": button_text,
+                "action_label": action_label,
                 "card_context": card_context,
                 "placement": placement,
-                "display_label": cta_display_label(button_text, card_context),
+                "display_label": cta_display_label(action_label, card_context),
+                "interaction_filter_key": interaction_filter_key,
                 "href": href,
                 "resolved_href": resolved_href,
                 "class": facts.get("cls") or "",
@@ -2989,6 +3193,7 @@ class AdvancedAnalyticsAuditEngine:
                 "role": role,
                 "locator_nth": i if not use_inventory_cta else None,
                 "inventory_selector": inv_selector,
+                "inventory_item": inv_item if use_inventory_cta else inv_for_key,
             })
 
         # Click the best-ranked CTAs first (more likely to be "real").
@@ -3026,6 +3231,10 @@ class AdvancedAnalyticsAuditEngine:
         audit_log.info(f"  Skipped (hidden/cloned): {skipped_hidden}")
         audit_log.info(f"  Skipped (duplicate text+href/context): {skipped_duplicate}")
         audit_log.info(f"  Skipped (low score): {skipped_low_score}")
+        if skipped_empty_text:
+            audit_log.info(f"  Skipped (empty label/text): {skipped_empty_text}")
+        if skipped_out_of_scope:
+            audit_log.info(f"  Skipped (out of interaction scope): {skipped_out_of_scope}")
         if skipped_book_appointment_cap:
             kept = min(book_appointment_before_cap, MAX_BOOK_APPOINTMENT_CTA_AUDITS)
             audit_log.info(
@@ -3048,11 +3257,33 @@ class AdvancedAnalyticsAuditEngine:
         original_url = page.url
         cta_timing = get_cta_audit_timing()
         for cta in candidates:
-            text = (cta.get("text") or "").strip() or "<no text>"
+            text = (cta.get("raw_text") or cta.get("text") or "").strip() or "<no text>"
             card_context = (cta.get("card_context") or "").strip()
-            label = (cta.get("display_label") or cta_display_label(text, card_context)).strip() or "<no text>"
+            action_label = (cta.get("action_label") or "").strip() or text
+            label = (cta.get("display_label") or "").strip() or cta_display_label(action_label, card_context)
+            filter_key = str(cta.get("interaction_filter_key") or "").strip() or "button_click"
+            inv_item = cta.get("inventory_item") if isinstance(cta.get("inventory_item"), dict) else None
+            element_metadata: Dict[str, Any] = {
+                "control_label": action_label or label,
+                "section_heading": card_context,
+            }
+            if inv_item:
+                inv_meta = inv_item.get("element_metadata") or {}
+                inv_element = inv_item.get("element") or {}
+                for signal in ("link_kind", "placement_id", "nav_role", "interaction_kind"):
+                    if inv_meta.get(signal) and not element_metadata.get(signal):
+                        element_metadata[signal] = inv_meta[signal]
+                for signal in ("tag", "href", "selector", "class"):
+                    if inv_element.get(signal) and not element_metadata.get(signal):
+                        element_metadata[signal] = inv_element[signal]
+            else:
+                element_metadata["tag"] = cta.get("tag") or ""
+                element_metadata["class"] = cta.get("class") or ""
             cta_prescriptive_ctx = {
                 "label": label,
+                "section_heading": card_context,
+                "interaction_filter_key": filter_key,
+                "element_metadata": element_metadata,
                 "href": (cta.get("resolved_href") or cta.get("href") or "").strip(),
                 "ga4_events": [],
                 "datalayer_pushes": [],
@@ -3076,8 +3307,29 @@ class AdvancedAnalyticsAuditEngine:
                 escaped_text = text.replace('"', '\\"')
                 locator_nth = cta.get("locator_nth")
                 inventory_selector = str(cta.get("inventory_selector") or "").strip()
+                inventory_item = cta.get("inventory_item")
 
-                if inventory_selector:
+                if inventory_item:
+                    try:
+                        from services.interaction_probes.inventory_utils import (
+                            resolve_locator_from_discovery,
+                        )
+
+                        preferred = await resolve_locator_from_discovery(page, inventory_item)
+                        if preferred is not None and await preferred.is_visible(timeout=400):
+                            btn = preferred
+                    except Exception:
+                        pass
+
+                if btn is None and inventory_selector and card_context:
+                    try:
+                        scoped = page.locator(inventory_selector).filter(has_text=card_context)
+                        if await scoped.count() > 0 and await scoped.first.is_visible(timeout=400):
+                            btn = scoped.first
+                    except Exception:
+                        pass
+
+                if btn is None and inventory_selector:
                     try:
                         preferred = page.locator(inventory_selector).first
                         if await preferred.is_visible(timeout=400):
@@ -3817,15 +4069,15 @@ class AdvancedAnalyticsAuditEngine:
 
         best_by_identity: Dict[str, Dict[str, Any]] = {}
         for s in scenarios:
-            ev0 = (s.get("evidence") or [""])[0] if s.get("evidence") else ""
-            key = cta_scenario_identity_key(str(ev0), str(s.get("details") or ""))
+            ev_blob = "\n".join(str(x) for x in (s.get("evidence") or []) if x)
+            key = cta_scenario_identity_key(ev_blob, str(s.get("details") or ""))
             if not key:
                 key = f"{s.get('scenario_id','')}::{s.get('details','')}"
             prev = best_by_identity.get(key)
             if prev is None or _score(s) > _score(prev):
                 best_by_identity[key] = s
 
-        return list(best_by_identity.values())
+        return self._apply_interaction_filter_keys(list(best_by_identity.values()))
 
     async def _run_gtm_form_checks(self, url: str) -> List[Dict[str, Any]]:
         """Detect GA4 form_start coverage on visible forms (no submission)."""
@@ -4208,6 +4460,18 @@ class AdvancedAnalyticsAuditEngine:
                 from services.interaction_probes.prescriptive_probe import enrich_form_scenario_prescriptive
 
                 form_ga4_hits = list(self.ga4_hits[ga4_hits_before_forms:])
+                first_form_label = "Form 1"
+                first_form_heading = ""
+                if forms_identity:
+                    first = forms_identity[0] or {}
+                    first_form_heading = str(first.get("form_heading") or "").strip()
+                    ga4_label = str(first.get("ga4_label") or "").strip()
+                    form_id = str(first.get("form_id") or first.get("form_name") or "").strip()
+                    form_aria = str(first.get("form_aria") or "").strip()
+                    display_index = int(first.get("display_index") or 1)
+                    first_form_label = (
+                        ga4_label or form_id or form_aria or f"Form {display_index}"
+                    )
                 scenarios[-1] = enrich_form_scenario_prescriptive(
                     scenarios[-1],
                     form_index=1,
@@ -4215,6 +4479,8 @@ class AdvancedAnalyticsAuditEngine:
                     hits=[],
                     ga4_events=form_ga4_hits,
                     platform=platform,
+                    form_label=first_form_label,
+                    section_heading=first_form_heading,
                 )
 
         return scenarios
@@ -4956,6 +5222,10 @@ class AdvancedAnalyticsAuditEngine:
             return 'Library Validation'
         
         # Interaction Tracking Audit (1.2×)
+        if id_lower.startswith("scoped_interaction_not_found_") or id_lower.startswith(
+            "aep_scoped_no_target_"
+        ):
+            return "Interaction Tracking Audit"
         if id_lower in {'button_click_tracking', 'button_tracking_summary'}:
             return 'Interaction Tracking Audit'
         if id_lower in {
@@ -5129,6 +5399,11 @@ class AdvancedAnalyticsAuditEngine:
             "status": "PASS" if has_page_view else "FAIL",
             "evidence": [] if has_page_view else [f"Missing GA4 page_view on {current_url}"],
             "details": "GA4 page_view detected on this page" if has_page_view else "GA4 page_view event is not detected on this page",
+            "ui_details": (
+                "The page_view call fired when this page loaded."
+                if has_page_view
+                else "While loading this page, the page_view call did not occur."
+            ),
             "element_metadata": dict(page_meta),
             "recommendation": (
                 "Ensure GA4 page_view fires for this template via GTM triggers."
@@ -5158,7 +5433,7 @@ class AdvancedAnalyticsAuditEngine:
                 "evidence": dup_evidence,
                 "gap_details": dup_gap_details,
                 "details": "Some GA4 events are firing more than once per page load.",
-                "ui_details": "On this page load, more than one call is occurring for the same event.",
+                "ui_details": "A duplicate page_view call occurred while loading this page.",
                 "element_metadata": dict(page_meta),
                 "recommendation": "Review GTM triggers for the reported events and ensure each event fires only once per page load unless intentional.",
             })
@@ -5548,7 +5823,16 @@ class AdvancedAnalyticsAuditEngine:
                 "status": "PASS" if success_rate >= 70 else "WARN" if success_rate >= 40 else "FAIL",
                 "evidence": summary_evidence[:12],
                 "details": f"Button click tracking analysis completed with {success_rate:.1f}% success rate",
-                "recommendation": "Button click tracking is working properly" if success_rate >= 70 else "Implement button click tracking properly"
+                "recommendation": "Button click tracking is working properly" if success_rate >= 70 else "Implement button click tracking properly",
+                **(
+                    {
+                        "probed_interaction_keys": list(
+                            cta_results.get("probed_interaction_keys") or []
+                        )
+                    }
+                    if cta_results.get("probed_interaction_keys")
+                    else {}
+                ),
             })
         else:
             scope_runner = getattr(self, "interaction_scope_runner", None)
@@ -5691,6 +5975,16 @@ class AdvancedAnalyticsAuditEngine:
                     f" GA4 scroll calls={ga4_scroll}."
                 )
 
+        if status == "PASS":
+            ui_details = "Scroll depth milestones were captured while scrolling this page."
+        elif status == "WARN":
+            ui_details = (
+                "Scroll calls were observed, but scroll depth milestones (25%, 50%, 75%, and 100%) "
+                "were not all captured."
+            )
+        else:
+            ui_details = "No scroll tracking call occurred while scrolling this page."
+
         evidence = [
             f"Scroll events: {scroll_events}",
             f"Adobe Analytics: {aa_scroll}",
@@ -5735,6 +6029,7 @@ class AdvancedAnalyticsAuditEngine:
             "status": status,
             "evidence": evidence,
             "details": details,
+            "ui_details": ui_details,
             "recommendation": recommendation,
         }
 
@@ -5876,9 +6171,24 @@ class AdvancedAnalyticsAuditEngine:
         try:
             from services.interaction_probes.runner import run_interaction_probes
 
+            page = self.page
+            if page and url:
+                try:
+                    normalize = lambda u: (u or "").replace("https://", "").replace("http://", "").rstrip("/").lower()
+                    if normalize(page.url) != normalize(url):
+                        await page.goto(url, wait_until="domcontentloaded", timeout=45000)
+                        await page.wait_for_timeout(500)
+                except Exception as exc:
+                    if self.audit_logger:
+                        self.audit_logger.warning(
+                            "Could not restore page URL before interaction probes (%s): %s",
+                            url,
+                            exc,
+                        )
+
             scope_runner = getattr(self, "interaction_scope_runner", None)
             scenarios = await run_interaction_probes(
-                self.page,
+                page,
                 audit_logger=self.audit_logger,
                 scope_runner=scope_runner,
                 audit_type=self.audit_type,
@@ -5886,6 +6196,9 @@ class AdvancedAnalyticsAuditEngine:
                 interaction_inventory=getattr(self, "_interaction_inventory", None),
                 include_hover=False,
             )
+            for scenario in scenarios:
+                if isinstance(scenario, dict) and not scenario.get("source_url"):
+                    scenario["source_url"] = url
             return self._apply_interaction_filter_keys(scenarios)
         except Exception as exc:
             self.audit_logger.warning(f"Interaction probes failed: {exc}")

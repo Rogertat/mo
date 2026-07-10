@@ -263,7 +263,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         depth: "25",
         auditType: "adobe_launch",
         interactionScope: [],
-        showInfrastructureIssues: true,
+        showInfrastructureIssues: false,
       })
       return
     }

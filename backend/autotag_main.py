@@ -7,7 +7,7 @@ Complete FastAPI service for automated Adobe Launch property setup
 from fastapi import FastAPI, HTTPException, BackgroundTasks, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, field_validator
-from typing import AbstractSet, Awaitable, Dict, List, Optional, Any, Set, Tuple
+from typing import AbstractSet, Awaitable, Callable, Dict, List, Optional, Any, Set, Tuple
 import asyncio
 import httpx
 import json
@@ -992,6 +992,7 @@ class AutotagService:
                 
                 for kpi_idx, kpi in enumerate(kpis):
                     logger.info(f"    Processing KPI {kpi_idx + 1}: {kpi.get('kpi_name', 'Unnamed')}")
+                    kpi_name = str(kpi.get("kpi_name") or kpi.get("name") or "").strip()
                     dimensions = kpi.get('dimensions', [])
                     logger.info(f"      Found {len(dimensions)} dimensions in KPI {kpi_idx + 1}")
                     
@@ -1044,6 +1045,7 @@ class AutotagService:
                                     "original_dimension_name": dimension_name,
                                     "path": path,
                                     "evar_name": evar.get('evar_name'),
+                                    "kpi_name": kpi_name,
                                     "evar_scope": evar_scope,
                                     "settings": json.dumps({"path": path})
                                 })
@@ -1083,6 +1085,7 @@ class AutotagService:
                 
                 for kpi_idx, kpi in enumerate(kpis):
                     logger.info(f"    Processing KPI {kpi_idx + 1} for rules: {kpi.get('kpi_name', 'Unnamed')}")
+                    kpi_name = str(kpi.get("kpi_name") or kpi.get("name") or "").strip()
                     metrics = kpi.get('metrics', [])
                     logger.info(f"      Found {len(metrics)} metrics in KPI {kpi_idx + 1}")
                     
@@ -1168,6 +1171,7 @@ class AutotagService:
                                 for evar in evars:
                                     associated_evars.append({
                                         "name": evar.get('evar_name', 'eVar1'),
+                                        "kpi_name": kpi_name,
                                         "dimension_name": dimension.get('dimension_name', ''),
                                         "data_layer_path": evar.get('data_layer_path', [])
                                     })
@@ -1178,6 +1182,7 @@ class AutotagService:
                                 "event_scope": event_scope,
                                 "trigger_type": canonical,
                                 "metric_name": metric_name,
+                                "kpi_name": kpi_name,
                                 "event_name": event_rule_name,
                                 "event_key": event_key,
                                 "event_datalayer_name": event_datalayer_name,
@@ -1191,10 +1196,13 @@ class AutotagService:
                             }
                             element_selector = str(metric_meta.get("element_selector") or "").strip()
                             condition_source = str(metric_meta.get("heal_condition_source") or "").strip()
+                            push_source = str(metric_meta.get("heal_datalayer_push_source") or "").strip()
                             if element_selector:
                                 rule_payload["element_selector"] = element_selector
                             if condition_source:
                                 rule_payload["condition_source"] = condition_source
+                            if push_source:
+                                rule_payload["heal_datalayer_push_source"] = push_source
                             rules.append(rule_payload)
                             counter += 1
                             logger.info(f"          Created rule: {rule_name}")
@@ -1512,7 +1520,8 @@ class AutotagService:
         data = response.json()
         if isinstance(data, list):
             if len(data) == 1 and isinstance(data[0], str):
-                dataset_id = data[0].strip()
+                # Catalog returns ["@/dataSets/<id>"] — a reference path; store the bare id.
+                dataset_id = extract_dataset_id(data)
                 logger.info("Dataset created; catalog returned id array: %s", dataset_id)
                 return {"id": dataset_id, "name": name}
             data = {"data": data}
@@ -1666,13 +1675,24 @@ class AutotagService:
             edge_datastream_record_url,
             merge_datastream_settings_for_put,
             merge_edge_record_for_put,
+            normalize_catalog_dataset_id,
         )
 
         ds_id = str(datastream_id or "").strip()
-        dset_id = str(dataset_id or "").strip()
+        dset_id = normalize_catalog_dataset_id(dataset_id)
         schema = str(schema_id or "").strip()
         if not ds_id or not dset_id:
             return {"skipped": True, "reason": "missing_ids"}
+        if "/" in dset_id or "@" in dset_id:
+            # The verify-read echoes back whatever we write, so a reference-shaped id
+            # would "bind" cleanly while leaving the Event Dataset broken in Adobe.
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Dataset id '{dset_id}' looks like a catalog reference, not a bare "
+                    "dataset id; refusing to write it to the datastream."
+                ),
+            )
 
         edge_headers = build_edge_metadata_list_headers(
             access_token, (credentials.ims_org or "").strip(), sandbox_name
@@ -2362,6 +2382,7 @@ class AutotagService:
         remove_rows_by_origin: Optional[Dict[str, List[str]]] = None,
         poll_interval_s: float = 3.0,
         poll_timeout_s: float = 180.0,
+        on_phase: Optional[Callable[[str], Awaitable[None]]] = None,
     ) -> Dict[str, Any]:
         """Join/create a Web SDK library, attach env + resources, build, and WAIT (WBS 2.3).
 
@@ -2408,6 +2429,12 @@ class AutotagService:
         headers = self._reactor_request_headers(access_token, credentials, include_content_type=True)
         read_headers = self._reactor_request_headers(access_token, credentials)
         name = library_name or f"Web SDK Library ({environment})"
+
+        async def _phase(phase_name: str) -> None:
+            if on_phase is not None:
+                await on_phase(phase_name)
+
+        await _phase("prepare_library")
 
         # 1) Pin the target environment (explicit id wins; stage lookup refuses ambiguity).
         env_id = str(environment_id or "").strip()
@@ -2630,6 +2657,7 @@ class AutotagService:
         #    (the occupant's own alloy/core row must not be duplicated or claimed as ours).
         #    The rows each attach CREATES are recorded (pre/post diff) so the manifest can
         #    later strip exactly them — the per-bulb rollback contract.
+        await _phase("revisions")
         attach_ids: Dict[str, List[str]] = {k: list(v) for k, v in (resource_ids or {}).items() if v}
         attached_revision_rows: Dict[str, List[str]] = {}
         resource_attach_plans: Dict[str, List[Dict[str, Any]]] = {}
@@ -2795,6 +2823,7 @@ class AutotagService:
                 ))
                 attached_extension_head_ids = list(attach_ids.get("extensions") or [])
 
+        await _phase("attach")
         if attach_ids and library_ownership == LIBRARY_OWNERSHIP_EXISTING:
             for resource_type in ("rules", "data_elements", "extensions"):
                 revision_ids = attach_ids.get(resource_type) or []
@@ -2964,6 +2993,7 @@ class AutotagService:
         # 4b) Joined occupant libraries (e.g. the customer's dev library) are often
         #     submitted/approved; Reactor refuses to build until they are back in
         #     development — same unwind path as Adobe Launch heal publish.
+        await _phase("build")
         library_payload = await self.get_launch_library(access_token, credentials, library_id)
         lib_state = launch_library_publishing_state(library_payload)
         logger.info(
@@ -7743,7 +7773,14 @@ async def execute_implementation(
         ImplementationStep(id="extension", name="Find Web SDK Extension", description="Attach to the existing AEP Web SDK (alloy) extension on the connected property."),
         ImplementationStep(id="data_element", name="Create XDM Data Element", description="Create the XDM data element carrying the healed interaction (with the heal correlation id)."),
         ImplementationStep(id="rule", name="Create Send-Event Rule", description="Create the Web SDK send-event rule that fires the healed tracking."),
-        ImplementationStep(id="library_build", name="Build & Publish Library", description="Attach the new resources to a library, build, and publish so the heal goes live."),
+        # The old single "Build & Publish Library" row hid ~3 minutes of work behind one
+        # frozen spinner; it is split into visible sub-steps. The LAST id must stay
+        # "library_build" — rollback/history/completion consumers read the publish
+        # result under that step id.
+        ImplementationStep(id="library_prepare", name="Prepare Publish Library", description="Pick the target Launch environment and create or join the library that will carry the heal."),
+        ImplementationStep(id="library_revisions", name="Prepare Resource Revisions", description="Snapshot point-in-time revisions of the new rule, data element, and the Web SDK / Core extension dependencies."),
+        ImplementationStep(id="library_attach", name="Attach Resources to Library", description="Attach the revisions to the library and record exactly which rows are ours so Rollback removes only the heal."),
+        ImplementationStep(id="library_build", name="Build & Publish in Adobe", description="Ask Adobe to compile the library and wait until Adobe reports Succeeded."),
     ]
 
     implementation_steps = (
@@ -7762,7 +7799,10 @@ async def execute_implementation(
                 ImplementationStep(id="websdk_extension", name="Install Web SDK Extension", description="Install the Adobe Experience Platform Web SDK (alloy) extension and bind the datastream."),
                 ImplementationStep(id="xdm_data_elements", name="Create XDM Data Elements", description="Create XDM data elements for the Web SDK rules."),
                 ImplementationStep(id="websdk_rules", name="Create Web SDK Rules", description="Create Web SDK send-event rules from the saved goals."),
-                ImplementationStep(id="library_build", name="Build & Publish Library", description="Build and publish the Launch library so the Web SDK rules go live."),
+                ImplementationStep(id="library_prepare", name="Prepare Publish Library", description="Pick the target Launch environment and create or join the library that will carry the changes."),
+                ImplementationStep(id="library_revisions", name="Prepare Resource Revisions", description="Snapshot point-in-time revisions of the new rules, data elements, and the Web SDK / Core extension dependencies."),
+                ImplementationStep(id="library_attach", name="Attach Resources to Library", description="Attach the revisions to the library and record exactly which rows were added for precise rollback."),
+                ImplementationStep(id="library_build", name="Build & Publish in Adobe", description="Ask Adobe to compile the library and wait until Adobe reports Succeeded."),
             ]
         )
         if use_aep_websdk_flow
@@ -7926,7 +7966,10 @@ async def execute_implementation(
                     "extension": 2,
                     "data_element": 3,
                     "rule": 4,
-                    "library_build": 5,
+                    "library_prepare": 5,
+                    "library_revisions": 6,
+                    "library_attach": 7,
+                    "library_build": 8,
                 }
 
                 async def _report_aep_heal_step(step_id, status, result=None):
@@ -8210,7 +8253,10 @@ async def execute_implementation(
                 "websdk_extension": 8,
                 "xdm_data_elements": 9,
                 "websdk_rules": 10,
-                "library_build": 11,
+                "library_prepare": 11,
+                "library_revisions": 12,
+                "library_attach": 13,
+                "library_build": 14,
             }
 
             async def _report_tags_step(step_id, status, result=None):
@@ -8360,7 +8406,19 @@ async def execute_implementation(
         # Create a map for quick lookup: evar_name -> full_data_element_name
         # The 'name' field in data_elements_to_create contains the full name like "01|Global|FormName"
         # The 'evar_name' is the friendly name like "eVar41"
-        data_elements_map = {de["evar_name"]: de["name"] for de in data_elements_to_create if "evar_name" in de and "name" in de}
+        from services.adobe_launch_rule_components import data_element_map_key
+
+        data_elements_map: Dict[str, str] = {}
+        for de in data_elements_to_create:
+            evar_name = de.get("evar_name")
+            de_name = de.get("name")
+            if not evar_name or not de_name:
+                continue
+            kpi_name = str(de.get("kpi_name") or "").strip()
+            composite_key = data_element_map_key(kpi_name, str(evar_name))
+            data_elements_map[composite_key] = de_name
+            if composite_key != str(evar_name):
+                data_elements_map.setdefault(str(evar_name), de_name)
         logger.info(f"Generated data elements map: {data_elements_map}")
 
         if not data_elements_to_create:
@@ -8877,7 +8935,7 @@ async def startup_event():
 # EXCEPTION HANDLERS
 # ===========================
 
-from core.exception_handlers import register_exception_handlers
+from monitoring.exception_handlers import register_exception_handlers
 
 register_exception_handlers(app)
 
@@ -8889,7 +8947,7 @@ if __name__ == "__main__":
     import uvicorn
     import os
 
-    from logging_config import setup_application_logging
+    from monitoring.logging_config import setup_application_logging
 
     setup_application_logging()
 

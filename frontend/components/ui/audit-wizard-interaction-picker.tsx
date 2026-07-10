@@ -51,7 +51,7 @@ export function AuditWizardInteractionPicker({
   value,
   onChange,
   auditType,
-  showInfrastructureIssues = true,
+  showInfrastructureIssues = false,
   onShowInfrastructureIssuesChange,
   className,
 }: AuditWizardInteractionPickerProps) {
@@ -164,9 +164,7 @@ export function AuditWizardInteractionPicker({
     if (!onShowInfrastructureIssuesChange) return
     const hadInfra = scopeIncludesInfrastructureInteraction(prevScope, filterOptions)
     const hasInfra = scopeIncludesInfrastructureInteraction(nextScope, filterOptions)
-    if (hasInfra && !hadInfra) {
-      onShowInfrastructureIssuesChange(true)
-    } else if (!hasInfra && hadInfra) {
+    if (!hasInfra && hadInfra) {
       onShowInfrastructureIssuesChange(false)
     }
   }

@@ -6899,14 +6899,24 @@ async def get_implementation_status(
                 "steps": [],
             }
 
-        # Extract status information 
+        # Extract status information
         current_step = implementation_results.get("current_step", 0)
         total_steps = implementation_results.get("total_steps", 0)
         steps = implementation_results.get("steps", [])
         status = implementation_results.get("status", "pending")
-        
-        # Calculate progress
-        progress = (current_step / total_steps * 100) if total_steps > 0 else 0
+
+        # Progress from actual step states — a RUNNING step is in-flight, not done
+        # (current_step counts the running step as finished, which showed 100% while
+        # the last step was still working). Running steps earn half credit, and the
+        # bar can never read 100 until the run itself is completed.
+        from services.implementation_progress import implementation_progress_percent
+
+        progress = implementation_progress_percent(
+            steps,
+            status=status,
+            current_step=current_step,
+            total_steps=total_steps,
+        )
         
         # Format steps for frontend
         formatted_steps = []

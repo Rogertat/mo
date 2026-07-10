@@ -2,10 +2,12 @@ import {
   INFRASTRUCTURE_ENGINE_GATE,
   resolveShowInfrastructureIssues,
   buildAuditValidationSummary,
+  scopeIncludesInfrastructureInteraction,
+  scopeIsExclusivelyInfrastructure,
 } from "@/lib/audit-validation-scope"
 
 const filterOptions = [
-  { key: "cta", label: "CTA Click", engine_gate: "cta_tracking", is_active: true, sort_order: 0 },
+  { key: "button_click", label: "Button click", engine_gate: "cta_tracking", is_active: true, sort_order: 0 },
   {
     key: "page_load",
     label: "Page Load",
@@ -17,15 +19,30 @@ const filterOptions = [
 
 describe("audit-validation-scope", () => {
   it("hides infrastructure when no infrastructure interaction is in scope", () => {
-    expect(resolveShowInfrastructureIssues(["cta", "form"], true, [...filterOptions])).toBe(false)
-    expect(resolveShowInfrastructureIssues(["cta", "form"], false, [...filterOptions])).toBe(false)
+    expect(resolveShowInfrastructureIssues(["button_click", "form"], true, [...filterOptions])).toBe(false)
+    expect(resolveShowInfrastructureIssues(["button_click", "form"], false, [...filterOptions])).toBe(false)
   })
 
   it("shows infrastructure only when an infrastructure interaction is scoped and toggle is on", () => {
-    expect(resolveShowInfrastructureIssues(["page_load", "cta"], true, [...filterOptions])).toBe(
+    expect(resolveShowInfrastructureIssues(["page_load", "button_click"], true, [...filterOptions])).toBe(
       true
     )
-    expect(resolveShowInfrastructureIssues(["page_load", "cta"], false, [...filterOptions])).toBe(
+    expect(resolveShowInfrastructureIssues(["page_load", "button_click"], false, [...filterOptions])).toBe(
+      false
+    )
+  })
+
+  it("always shows infrastructure when scope is exclusively page load", () => {
+    expect(scopeIsExclusivelyInfrastructure(["page_load"], [])).toBe(true)
+    expect(resolveShowInfrastructureIssues(["page_load"], false, [])).toBe(true)
+    expect(resolveShowInfrastructureIssues(["page_load"], false, [...filterOptions])).toBe(true)
+  })
+
+  it("shows infrastructure in mixed-scope audits only when user opts in", () => {
+    expect(resolveShowInfrastructureIssues(["page_load", "button_click"], true, [...filterOptions])).toBe(
+      true
+    )
+    expect(resolveShowInfrastructureIssues(["page_load", "button_click"], false, [...filterOptions])).toBe(
       false
     )
   })
@@ -33,7 +50,7 @@ describe("audit-validation-scope", () => {
   it("builds validation summary with platform, interactions, and depth", () => {
     const summary = buildAuditValidationSummary(
       "gtm",
-      ["cta", "page_load"],
+      ["button_click", "page_load"],
       "Quick (10 pages)",
       [...filterOptions],
       true

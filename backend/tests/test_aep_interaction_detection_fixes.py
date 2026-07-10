@@ -146,7 +146,7 @@ def test_scoped_missing_key_gets_info_row():
     row = out[0]
     assert row["interaction_filter_key"] == "click_whatsapp"
     assert row["status"] == "INFO"
-    assert row["scenario_id"] == "aep_scoped_no_target_click_whatsapp"
+    assert row["scenario_id"] == "scoped_interaction_not_found_click_whatsapp"
 
 
 def test_scoped_covered_key_gets_no_extra_row():
@@ -160,7 +160,7 @@ def test_scoped_mixed_keys_only_missing_added():
     engine = _engine()
     existing = [{"scenario_id": "x", "interaction_filter_key": "dropdown", "status": "FAIL"}]
     out = engine._add_scoped_no_target_rows(existing, _ScopedRunner(["dropdown", "location"]))
-    added = [s for s in out if s.get("scenario_id", "").startswith("aep_scoped_no_target_")]
+    added = [s for s in out if s.get("scenario_id", "").startswith("scoped_interaction_not_found_")]
     assert [s["interaction_filter_key"] for s in added] == ["location"]
 
 

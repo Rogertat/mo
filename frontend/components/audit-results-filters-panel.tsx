@@ -29,6 +29,7 @@ import {
   normalizeHealDateRange,
   type AuditResultsRowFilters,
 } from "@/lib/audit-results-filters"
+import { ENV_CLASSIFY_LABEL } from "@/lib/audit-heal-channel"
 import { Calendar, ChevronDown, Filter, Search, X } from "lucide-react"
 
 type AuditResultsFiltersPanelProps = {
@@ -419,6 +420,7 @@ export function AuditResultsFiltersPanel({
           </Select>
         </div>
 
+        {ENV_CLASSIFY_LABEL ? (
         <div className="space-y-1">
           <label className="text-xs font-medium text-gray-900">Fix type</label>
           <DropdownMenu>
@@ -469,6 +471,7 @@ export function AuditResultsFiltersPanel({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
+        ) : null}
 
         <div className="space-y-1">
           <label className="text-xs font-medium text-gray-900">Interaction type</label>

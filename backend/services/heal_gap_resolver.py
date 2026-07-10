@@ -1,4 +1,3 @@
-"""Backward-compatible import shim — logic lives in ``launch_auto_heal.core.gap_resolver``."""
+from util.module_mirror import mirror_module
 
-from services.launch_auto_heal.core.gap_resolver import *  # noqa: F403
-from services.launch_auto_heal.core.gap_resolver import __all__
+mirror_module(globals(), "core.heal_gap_resolver")

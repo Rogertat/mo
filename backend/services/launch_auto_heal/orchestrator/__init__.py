@@ -1,3 +1,3 @@
-"""Heal job orchestration for Adobe Launch."""
+from util.module_mirror import mirror_module
 
-__all__: list[str] = []
+mirror_module(globals(), "core.launch_auto_heal.orchestrator.__init__")

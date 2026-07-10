@@ -5,6 +5,7 @@ import json
 from services.tracking_blueprint_defaults import PLATFORM_AEP_WEBSDK, PLATFORM_GTM
 from services.tracking_blueprint_models import TrackingBlueprint
 from services.tracking_contract_comparator import (
+    GAP_DUPLICATE_TRACKING,
     GAP_MISSING_FIELD,
     GAP_MISSING_TRACKING,
     GAP_WRONG_EVENT,
@@ -35,14 +36,14 @@ def _blueprint_contract(platform: str, key: str):
 
 
 def test_compare_gtm_missing_tracking():
-    contract = _blueprint_contract(PLATFORM_GTM, "cta")
+    contract = _blueprint_contract(PLATFORM_GTM, "button_click")
     result = compare(contract, build_observed_tracking())
     assert result.status == "FAIL"
     assert result.gap_code == GAP_MISSING_TRACKING
 
 
 def test_compare_gtm_pass_with_datalayer():
-    contract = _blueprint_contract(PLATFORM_GTM, "cta")
+    contract = _blueprint_contract(PLATFORM_GTM, "button_click")
     observed = build_observed_tracking(
         datalayer_pushes=[
             {"event": "cta_click", "link_text": "Shop Now", "link_url": "https://example.com/shop"},
@@ -54,7 +55,7 @@ def test_compare_gtm_pass_with_datalayer():
 
 
 def test_compare_gtm_pass_with_ga4_collect():
-    contract = _blueprint_contract(PLATFORM_GTM, "cta")
+    contract = _blueprint_contract(PLATFORM_GTM, "button_click")
     ga4_url = "https://www.google-analytics.com/g/collect?en=cta_click&ep.link_text=Shop+Now"
     observed = build_observed_tracking(beacons=[{"url": ga4_url, "post_data": ""}])
     result = compare(contract, observed)
@@ -62,7 +63,7 @@ def test_compare_gtm_pass_with_ga4_collect():
 
 
 def test_compare_gtm_wrong_event():
-    contract = _blueprint_contract(PLATFORM_GTM, "cta")
+    contract = _blueprint_contract(PLATFORM_GTM, "button_click")
     observed = build_observed_tracking(
         datalayer_pushes=[{"event": "page_view", "page_location": "https://example.com"}],
     )
@@ -71,14 +72,105 @@ def test_compare_gtm_wrong_event():
     assert result.gap_code == GAP_WRONG_EVENT
 
 
+def test_compare_gtm_pass_with_internalcampaignclick_collect():
+    contract = _blueprint_contract(PLATFORM_GTM, "card_click")
+    ga4_url = (
+        "https://www.google-analytics.com/g/collect?"
+        "v=2&en=internalcampaignClick&dl=https%3A%2F%2Fxerabankaep.xerago.com%2Fabout.html"
+    )
+    observed = build_observed_tracking(beacons=[{"url": ga4_url, "post_data": ""}])
+    result = compare(contract, observed)
+    assert result.status == "PASS"
+    assert result.gap_code is None
+
+
+def test_compare_gtm_multiple_click_events_still_pass():
+    contract = _blueprint_contract(PLATFORM_GTM, "card_click")
+    observed = build_observed_tracking(
+        beacons=[
+            {
+                "url": "https://www.google-analytics.com/g/collect?en=internalcampaignClick",
+                "post_data": "",
+            },
+            {
+                "url": "https://www.google-analytics.com/g/collect?en=banner_click",
+                "post_data": "",
+            },
+        ],
+    )
+    result = compare(contract, observed)
+    assert result.status == "PASS"
+    assert result.gap_code is None
+
+
+def test_compare_gtm_duplicate_exact_click_events_pass_even_with_missing_fields():
+    contract = _blueprint_contract(PLATFORM_GTM, "button_click")
+    observed = build_observed_tracking(
+        datalayer_pushes=[
+            {"event": "cta_click", "link_url": "https://example.com/a"},
+            {"event": "cta_click", "link_url": "https://example.com/b"},
+        ],
+    )
+    result = compare(contract, observed)
+    assert result.status == "PASS"
+    assert result.gap_code is None
+
+
 def test_compare_gtm_missing_field():
-    contract = _blueprint_contract(PLATFORM_GTM, "cta")
+    contract = _blueprint_contract(PLATFORM_GTM, "button_click")
     observed = build_observed_tracking(
         datalayer_pushes=[{"event": "cta_click", "link_url": "https://example.com"}],
     )
     result = compare(contract, observed)
     assert result.status == "FAIL"
     assert result.gap_code == GAP_MISSING_FIELD
+
+
+def test_compare_gtm_multiple_form_events_pass_not_duplicate():
+    """Multiple formLoad/formStart hits (e.g. two forms on page) must stay Accurate."""
+    from services.tracking_contract_generator import TrackingContract
+
+    contract = TrackingContract(
+        interaction_filter_key="form",
+        platform=PLATFORM_GTM,
+        expected_datalayer_push={"event": "formLoad"},
+        datalayer_event_name="formLoad",
+        datalayer_root="",
+        event_trigger_type="load",
+        required_field_paths=[],
+    )
+    observed = build_observed_tracking(
+        datalayer_pushes=[
+            {"event": "formLoad", "ep.formName": "Newsletter Form"},
+            {"event": "formLoad", "ep.formName": "Contact Form"},
+        ],
+    )
+    result = compare(contract, observed)
+    assert result.status == "PASS"
+    assert result.gap_code is None
+
+
+def test_compare_gtm_multiple_page_view_events_warn_duplicate():
+    from services.tracking_contract_generator import TrackingContract
+
+    contract = TrackingContract(
+        interaction_filter_key="page_load",
+        platform=PLATFORM_GTM,
+        expected_datalayer_push={"event": "page_view"},
+        datalayer_event_name="page_view",
+        datalayer_root="",
+        event_trigger_type="load",
+        required_field_paths=[],
+    )
+    observed = build_observed_tracking(
+        datalayer_pushes=[
+            {"event": "page_view", "page_location": "https://example.com/a"},
+            {"event": "page_view", "page_location": "https://example.com/b"},
+        ],
+    )
+    result = compare(contract, observed)
+    assert result.status == "WARN"
+    assert result.gap_code == GAP_DUPLICATE_TRACKING
 
 
 def test_compare_aep_link_click_pass():

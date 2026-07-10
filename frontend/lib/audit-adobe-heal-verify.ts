@@ -33,6 +33,7 @@ import {
   type HealVerificationResult,
   type HealVerificationStatus,
 } from "@/lib/audit-heal-records"
+import { ADOBE_HEAL_ENABLE_POST_DEPLOY_REAUDIT } from "@/lib/audit-adobe-heal-config"
 
 export type HealBeforeSnapshot = {
   scenarioId: string
@@ -52,28 +53,14 @@ export type AdobeHealVerificationSummary = {
   rowResults: Record<string, HealVerificationResult>
 }
 
-const FINISHED_AUDIT_STATUSES = new Set([
-  "COMPLETED",
-  "PASS",
-  "WARN",
-  "FAIL",
-  "ORPHAN",
-  "POOR",
-  "EXCELLENT",
-  "GOOD",
-  "FAIR",
-  "CRITICAL",
-  "CANCELLED",
-])
-
 import {
   HealVerificationAbortedError,
   sleep,
 } from "@/lib/heal-verification-abort"
+import { isAuditRunFinished as isAuditRunFinishedShared } from "@/lib/audit-in-progress-polling"
 
 export function isAuditRunFinished(status?: string | null): boolean {
-  if (!status) return false
-  return FINISHED_AUDIT_STATUSES.has(String(status).toUpperCase())
+  return isAuditRunFinishedShared(status)
 }
 
 export function urlsFromHealRowKeys(rowKeys: string[]): string[] {
@@ -294,6 +281,10 @@ export async function runAdobePostHealVerification(input: {
   libraryBuildSkipped?: boolean
   signal?: AbortSignal
 }): Promise<AdobeHealVerificationSummary> {
+  if (!ADOBE_HEAL_ENABLE_POST_DEPLOY_REAUDIT) {
+    return { rowResults: {} }
+  }
+
   const urls = urlsFromHealRowKeys(input.rowKeys)
   if (!urls.length || !input.projectId) {
     return { rowResults: {} }
