@@ -7,6 +7,8 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
+from core.constants.discovery import DEFAULT_DISCOVERY_MODE, VALID_DISCOVERY_MODES
+
 from core.interaction_discovery.classifier import classify_interaction
 from core.interaction_discovery.collector_registry import collect_all_candidates
 from core.interaction_discovery.discovery_graph import build_discovery_graph, build_region_path
@@ -15,9 +17,6 @@ from core.interaction_discovery.scope_filter import filter_discoveries_by_scope
 from core.tracking_contract_generator import generate_contract
 
 logger = logging.getLogger(__name__)
-
-VALID_DISCOVERY_MODES = frozenset({"off", "inventory_only", "prescriptive"})
-DEFAULT_DISCOVERY_MODE = "prescriptive"
 
 
 def normalize_discovery_mode(value: Optional[str]) -> str:
@@ -65,8 +64,29 @@ def candidates_to_discoveries(
             continue
         seen_ids.add(discovery_id)
 
+        enriched_meta = dict(candidate.element_metadata)
+        element = candidate.element if isinstance(candidate.element, dict) else {}
+        for key in (
+            "tag",
+            "href",
+            "class",
+            "text",
+            "aria_label",
+            "selector",
+            "nearest_heading",
+            "has_image",
+            "role",
+            "input_type",
+            "parent_container",
+        ):
+            value = element.get(key)
+            if value is not None and str(value).strip() and not enriched_meta.get(key):
+                enriched_meta[key] = value
+        if element.get("placement_id") and not enriched_meta.get("placement_id"):
+            enriched_meta["placement_id"] = element.get("placement_id")
+
         filter_key, confidence, classifier_signals = classify_interaction(
-            candidate.element_metadata,
+            enriched_meta,
             session=session,
             classification_cache=classification_cache,
         )

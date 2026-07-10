@@ -1,1 +1,3 @@
-from core.tags_client import *  # noqa: F401,F403
+from util.module_mirror import mirror_module
+
+mirror_module(globals(), "core.tags_client")

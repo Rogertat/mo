@@ -1,1 +1,3 @@
-from db.query.audit_interaction_filter_queries import *  # noqa: F401,F403
+from util.module_mirror import mirror_module
+
+mirror_module(globals(), "db.query.audit_interaction_filter_queries")

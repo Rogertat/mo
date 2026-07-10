@@ -1,1 +1,3 @@
-from core.launch_auto_heal.core.runtime_proof import *  # noqa: F401,F403
+from util.module_mirror import mirror_module
+
+mirror_module(globals(), "core.launch_auto_heal.core.runtime_proof")

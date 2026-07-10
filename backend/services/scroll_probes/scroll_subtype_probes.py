@@ -1,1 +1,3 @@
-from core.scroll_probes.scroll_subtype_probes import *  # noqa: F401,F403
+from util.module_mirror import mirror_module
+
+mirror_module(globals(), "core.scroll_probes.scroll_subtype_probes")
