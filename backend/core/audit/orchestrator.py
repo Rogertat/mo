@@ -838,7 +838,7 @@ class ComprehensiveAuditService:
             
             # Use advanced analytics audit engine for actual website analysis
             try:
-                from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+                from core.audit.engines.launch import AdvancedAnalyticsAuditEngine
                 
                 all_scenario_results = []
                 all_technical_details = []
@@ -1938,7 +1938,7 @@ class ComprehensiveAuditService:
         
         # Always use Adobe analytics audit engine (GTM path disabled)
         try:
-            from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+            from core.audit.engines.launch import AdvancedAnalyticsAuditEngine
             engine = AdvancedAnalyticsAuditEngine(None)
             audit_logger.info("Advanced analytics audit engine initialized for single URL (GTM audits disabled)")
             audit_logger.info(f"Processing URL {url_index}/{total_urls}: {url}")
@@ -2059,13 +2059,13 @@ class ComprehensiveAuditService:
                 # Playwright runs for minutes — do not checkout a DB connection for that duration.
                 audit_type_val = str(audit_type or "launch").strip().lower()
                 if audit_type_val == "aep_websdk":
-                    from .aep_websdk_audit_engine import AepWebSdkAuditEngine
+                    from core.audit.engines.aep import AepWebSdkAuditEngine
                     engine = AepWebSdkAuditEngine(None, shared_browser, shared_context)
                     engine.interaction_scope_runner = interaction_scope_runner
                     engine.discovery_mode = discovery_mode
                     audit_logger.info("Using AEP Web SDK audit engine")
                 else:
-                    from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+                    from core.audit.engines.launch import AdvancedAnalyticsAuditEngine
                     engine = AdvancedAnalyticsAuditEngine(
                         None, shared_browser, shared_context, audit_type=audit_type_val
                     )

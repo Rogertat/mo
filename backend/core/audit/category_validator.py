@@ -137,7 +137,7 @@ class ComprehensiveAuditService:
             
             # Use advanced analytics audit engine for actual website analysis
             try:
-                from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+                from core.audit.engines.launch import AdvancedAnalyticsAuditEngine
                 
                 all_scenario_results = []
                 all_technical_details = []
@@ -459,7 +459,7 @@ class ComprehensiveAuditService:
         # Use advanced analytics audit engine for actual website analysis
         try:
             audit_logger.info(f"Initializing advanced analytics audit engine for URL {url_index}/{total_urls}")
-            from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+            from core.audit.engines.launch import AdvancedAnalyticsAuditEngine
             advanced_engine = AdvancedAnalyticsAuditEngine(self.db)
             audit_logger.info("Advanced analytics audit engine initialized successfully")
             audit_logger.info(f"Processing URL {url_index}/{total_urls}: {url}")
@@ -528,7 +528,7 @@ class ComprehensiveAuditService:
             # Create a fresh database session for this parallel task
             with DatabaseSessionManager() as audit_db:
                 # Initialize advanced analytics audit engine
-                from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+                from core.audit.engines.launch import AdvancedAnalyticsAuditEngine
                 advanced_engine = AdvancedAnalyticsAuditEngine(audit_db)
                 
                 # Run comprehensive audit for this URL
