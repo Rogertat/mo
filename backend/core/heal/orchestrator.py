@@ -1,0 +1,314 @@
+"""Unified HealOrchestrator — single heal entry for all platforms (Step 2.6).
+
+Sequence matches architecture §13.1.5. Each step delegates to existing code
+paths / platform plugins; function bodies inside executors are not rewritten.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import logging
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Union
+
+from core.platform.ids import normalize_platform_id, require_platform_id
+from core.platform.registry import PlatformPlugin, PlatformRegistry
+
+logger = logging.getLogger(__name__)
+
+MaybeAsync = Union[Callable[..., Any], Callable[..., Awaitable[Any]]]
+
+
+def _run_coro(coro):
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    raise RuntimeError(
+        "HealOrchestrator.start_heal() cannot be called from a running event loop; "
+        "use await start_heal_async(...) instead"
+    )
+
+
+async def _call_maybe_async(fn: MaybeAsync, *args, **kwargs) -> Any:
+    if fn is None:
+        return None
+    if inspect.iscoroutinefunction(fn):
+        return await fn(*args, **kwargs)
+    result = fn(*args, **kwargs)
+    if inspect.isawaitable(result):
+        return await result
+    return result
+
+
+class HealOrchestrator:
+    """Facade: prerequisites → registry → heal → (optional) publish/proof → manifest/score/log."""
+
+    def __init__(self, db: Any = None, actor: Optional[Dict[str, Any]] = None) -> None:
+        self.db = db
+        self.actor = actor or {}
+
+    def start_heal(
+        self,
+        *,
+        platform: str,
+        heal_rows: Optional[list] = None,
+        config: Optional[Dict[str, Any]] = None,
+    ) -> dict:
+        return _run_coro(
+            self.start_heal_async(platform=platform, heal_rows=heal_rows, config=config)
+        )
+
+    async def start_heal_async(
+        self,
+        *,
+        platform: str,
+        heal_rows: Optional[list] = None,
+        config: Optional[Dict[str, Any]] = None,
+    ) -> dict:
+        cfg = dict(config or {})
+        rows = list(heal_rows if heal_rows is not None else cfg.get("heal_rows") or [])
+
+        # 1. Prerequisites
+        prereq = self._check_prerequisites(cfg)
+        if not prereq.get("ok", False):
+            return {
+                "status": "failed",
+                "step": "prerequisites",
+                "reason": prereq.get("reason") or "prerequisites_failed",
+                "platform": normalize_platform_id(platform),
+            }
+
+        # 2. Resolve platform
+        plugin = self._resolve_platform(platform)
+        cfg.setdefault("platform", plugin.id)
+
+        # Governance (optional) — architecture §13.1.8
+        if cfg.get("require_deploy_approval"):
+            gate = self._check_deploy_approval(cfg)
+            if not gate.get("ok", False):
+                return {
+                    "status": "failed",
+                    "step": "governance",
+                    "reason": gate.get("reason") or "deploy_approval_required",
+                    "platform": plugin.id,
+                }
+
+        # 3. Build heal plan
+        plan = self._build_heal_plan(rows, cfg)
+        cfg["heal_plan"] = plan
+
+        # 4. IHealExecutor (or legacy production path for Launch/AEP deploy)
+        legacy = cfg.get("legacy_execute")
+        if legacy is not None:
+            raw = await _call_maybe_async(legacy)
+            heal_result = raw if isinstance(raw, dict) else {"status": "completed", "legacy_result": raw}
+        else:
+            execute = plugin.heal.execute
+            if hasattr(plugin.heal, "execute_async") and inspect.iscoroutinefunction(
+                getattr(plugin.heal, "execute_async")
+            ):
+                heal_result = await plugin.heal.execute_async(rows, cfg)
+            else:
+                heal_result = await _call_maybe_async(execute, rows, cfg)
+            if not isinstance(heal_result, dict):
+                heal_result = {"status": "completed", "result": heal_result}
+
+        # 5–6. Publish + proof — skipped when executor already ran the full pipeline
+        # (GTM/Launch/AEP production paths). Step 2.7 wires optional post-publish proof.
+        publish_result = None
+        proof_result = None
+        if not cfg.get("skip_publish_proof", True):
+            publish_result = await self._publish(plugin, heal_result, cfg)
+            proof_result = await self._prove(plugin, heal_result, cfg)
+            if (
+                isinstance(proof_result, dict)
+                and proof_result.get("status") in {"failed", "FAIL"}
+                and cfg.get("rollback_on_fail")
+            ):
+                rb = self.rollback(
+                    platform=plugin.id,
+                    manifest=heal_result.get("manifest") or cfg.get("manifest") or {},
+                    scope=cfg.get("rollback_scope") or cfg,
+                )
+                heal_result = {**heal_result, "rolled_back": True, "rollback": rb}
+
+        # 7. Record manifest
+        manifest_record = self._record_manifest(heal_result, cfg, plugin.id)
+
+        # 8. Score delta
+        score = self._score_delta(heal_result, cfg)
+
+        # 9. Activity log
+        self._activity_log(plugin.id, heal_result, cfg)
+
+        return {
+            "status": str(heal_result.get("status") or "completed"),
+            "platform": plugin.id,
+            "heal": heal_result,
+            "heal_plan": plan,
+            "publish": publish_result,
+            "proof": proof_result,
+            "manifest": manifest_record,
+            "score_delta": score,
+        }
+
+    def rollback(
+        self,
+        *,
+        platform: str,
+        manifest: dict,
+        scope: Optional[Dict[str, Any]] = None,
+    ) -> dict:
+        plugin = self._resolve_platform(platform)
+        result = plugin.rollback.revert(manifest, scope or {})
+        return result if isinstance(result, dict) else {"result": result}
+
+    async def rollback_async(
+        self,
+        *,
+        platform: str,
+        manifest: dict,
+        scope: Optional[Dict[str, Any]] = None,
+    ) -> dict:
+        plugin = self._resolve_platform(platform)
+        rb = plugin.rollback
+        if hasattr(rb, "revert_async") and inspect.iscoroutinefunction(rb.revert_async):
+            result = await rb.revert_async(manifest, scope or {})
+        else:
+            result = await _call_maybe_async(rb.revert, manifest, scope or {})
+        return result if isinstance(result, dict) else {"result": result}
+
+    # ------------------------------------------------------------------ steps
+
+    def _check_prerequisites(self, config: Dict[str, Any]) -> Dict[str, Any]:
+        """Config + interaction/platform goals checks (not KPI/XDR payload)."""
+        if config.get("skip_prerequisites"):
+            return {"ok": True}
+        config_id = config.get("config_id")
+        project_id = config.get("project_id")
+        if not config_id:
+            return {"ok": False, "reason": "missing_config_id"}
+        if not project_id:
+            return {"ok": False, "reason": "missing_project_id"}
+        # Optional: caller already validated Launch property / GTM workspace.
+        if config.get("prerequisites_error"):
+            return {"ok": False, "reason": str(config["prerequisites_error"])}
+        return {"ok": True}
+
+    def _resolve_platform(self, platform: str) -> PlatformPlugin:
+        pid = require_platform_id(platform)
+        return PlatformRegistry.get(pid)
+
+    def _build_heal_plan(self, heal_rows: list, config: Dict[str, Any]) -> Dict[str, Any]:
+        """Assemble plan from request context; detailed gap resolution stays in platform executors."""
+        existing = config.get("heal_plan")
+        if isinstance(existing, dict) and existing:
+            return existing
+        heal_context = dict(config.get("heal_context") or {})
+        return {
+            "heal_rows": list(heal_rows),
+            "scenario_ids": list(heal_context.get("scenario_ids") or config.get("scenario_ids") or []),
+            "issue_types": list(heal_context.get("issue_types") or config.get("issue_types") or []),
+            "categories": list(heal_context.get("categories") or []),
+            "row_keys": list(heal_context.get("row_keys") or config.get("row_keys") or []),
+            "deploy_all_goals": bool(heal_context.get("deploy_all_goals")),
+        }
+
+    def _check_deploy_approval(self, config: Dict[str, Any]) -> Dict[str, Any]:
+        status = str(config.get("deploy_request_status") or "").strip().lower()
+        if status in {"", "approved"}:
+            return {"ok": True}
+        if status == "pending":
+            return {"ok": False, "reason": "deploy_request_pending"}
+        return {"ok": False, "reason": f"deploy_request_{status or 'missing'}"}
+
+    async def _publish(
+        self, plugin: PlatformPlugin, heal_result: dict, config: Dict[str, Any]
+    ) -> Optional[dict]:
+        manifest = heal_result.get("manifest") or config.get("manifest") or heal_result
+        environment = str(config.get("environment") or config.get("publish_environment") or "staging")
+        result = await _call_maybe_async(plugin.publish.publish, manifest, environment)
+        return result if isinstance(result, dict) else {"result": result}
+
+    async def _prove(
+        self, plugin: PlatformPlugin, heal_result: dict, config: Dict[str, Any]
+    ) -> Optional[dict]:
+        url = str(
+            config.get("url")
+            or config.get("heal_url")
+            or (config.get("heal_context") or {}).get("heal_url")
+            or heal_result.get("url")
+            or ""
+        )
+        expected = config.get("expected_contract") or config.get("heal_plan") or heal_result
+        result = await plugin.proof.verify(url, expected)
+        return result if isinstance(result, dict) else {"result": result}
+
+    def _record_manifest(
+        self, heal_result: dict, config: Dict[str, Any], platform_id: str
+    ) -> Dict[str, Any]:
+        """Snapshot keys already present on heal_result; no new persistence schema."""
+        manifest = heal_result.get("manifest")
+        if isinstance(manifest, dict):
+            out = dict(manifest)
+        else:
+            out = {
+                "platform": platform_id,
+                "implementation_id": config.get("implementation_id"),
+                "config_id": config.get("config_id"),
+                "project_id": config.get("project_id"),
+                "status": heal_result.get("status"),
+            }
+        out.setdefault("platform", platform_id)
+        return out
+
+    def _score_delta(self, heal_result: dict, config: Dict[str, Any]) -> Optional[dict]:
+        existing = heal_result.get("score_delta")
+        if isinstance(existing, dict):
+            return existing
+        if hasattr(existing, "to_dict"):
+            try:
+                return existing.to_dict()
+            except Exception:  # noqa: BLE001
+                return None
+        # Optional compute when healed/failed row lists are supplied
+        healed = config.get("healed_rows") or heal_result.get("healed_rows")
+        failed = config.get("failed_rows") or heal_result.get("failed_rows")
+        if healed is None and failed is None:
+            return None
+        try:
+            from core.heal.score_delta import compute_score_delta
+
+            delta = compute_score_delta(healed or [], failed or [])
+            return delta.to_dict() if hasattr(delta, "to_dict") else {"delta": delta}
+        except Exception:  # noqa: BLE001
+            logger.debug("score_delta skipped", exc_info=True)
+            return None
+
+    def _activity_log(self, platform_id: str, heal_result: dict, config: Dict[str, Any]) -> None:
+        if config.get("skip_activity_log"):
+            return
+        actor_user_id = config.get("actor_user_id") or self.actor.get("user_id")
+        actor_email = config.get("actor_email") or self.actor.get("email")
+        if actor_user_id is None and not actor_email:
+            return
+        try:
+            from core.governance.activity_log import log_activity_fresh_session
+
+            log_activity_fresh_session(
+                actor_user_id=actor_user_id,
+                actor_email=actor_email,
+                category="deploy",
+                action="HEAL_ORCHESTRATOR",
+                description=f"HealOrchestrator finished for {platform_id}",
+                details={
+                    "platform": platform_id,
+                    "config_id": config.get("config_id"),
+                    "project_id": config.get("project_id"),
+                    "implementation_id": config.get("implementation_id"),
+                    "status": heal_result.get("status"),
+                },
+            )
+        except Exception:  # noqa: BLE001
+            logger.debug("activity_log skipped", exc_info=True)

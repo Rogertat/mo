@@ -1,0 +1,109 @@
+"""Unit tests for PlatformRegistry + capabilities (Step 2.2)."""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from core.platform.capabilities import all_capabilities, get_capabilities, supports
+from core.platform.ids import PLATFORM_AEP_WEBSDK, PLATFORM_GTM, PLATFORM_LAUNCH
+from core.platform.interfaces import (
+    IAuditAdapter,
+    IDeployClient,
+    IHealExecutor,
+    IProofDriver,
+    IPublishService,
+    IRollback,
+    IScanDetector,
+)
+from core.platform.registry import PlatformPlugin, PlatformRegistry
+
+
+@pytest.fixture(autouse=True)
+def _clear_registry_cache():
+    PlatformRegistry.clear_cache()
+    yield
+    PlatformRegistry.clear_cache()
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("launch", PLATFORM_LAUNCH),
+        ("adobe_launch", PLATFORM_LAUNCH),
+        ("gtm", PLATFORM_GTM),
+        ("aep", PLATFORM_AEP_WEBSDK),
+        ("websdk", PLATFORM_AEP_WEBSDK),
+    ],
+)
+def test_registry_get_normalizes_aliases(raw, expected):
+    plugin = PlatformRegistry.get(raw)
+    assert isinstance(plugin, PlatformPlugin)
+    assert plugin.id == expected
+
+
+def test_registry_get_unknown_raises():
+    with pytest.raises(ValueError):
+        PlatformRegistry.get("unknown_platform")
+
+
+def test_registry_try_get_unknown_returns_none():
+    assert PlatformRegistry.try_get("unknown_platform") is None
+
+
+def test_plugin_exposes_all_interfaces():
+    plugin = PlatformRegistry.get("launch")
+    assert isinstance(plugin.audit, IAuditAdapter)
+    assert isinstance(plugin.scan, IScanDetector)
+    assert isinstance(plugin.deploy, IDeployClient)
+    assert isinstance(plugin.heal, IHealExecutor)
+    assert isinstance(plugin.publish, IPublishService)
+    assert isinstance(plugin.proof, IProofDriver)
+    assert isinstance(plugin.rollback, IRollback)
+
+
+def test_registry_caches_singleton_per_platform():
+    a = PlatformRegistry.get("launch")
+    b = PlatformRegistry.get("adobe_launch")
+    assert a is b
+
+
+def test_honest_capabilities_launch():
+    caps = get_capabilities("adobe_launch")
+    assert caps["audit"] is True
+    assert caps["heal"] is True
+    assert caps["proof"] is True
+    assert caps["rollback"] is True
+
+
+def test_honest_capabilities_gtm_proof_false():
+    caps = get_capabilities("gtm")
+    assert caps["audit"] is True
+    assert caps["heal"] is True
+    assert caps["proof"] is False
+    assert supports("gtm", "proof") is False
+
+
+def test_honest_capabilities_aep_heal_false():
+    caps = get_capabilities("aep_websdk")
+    assert caps["audit"] is True
+    assert caps["heal"] is False
+    assert caps["proof"] is False
+    assert caps["rollback"] is False
+
+
+def test_plugin_capabilities_matches_matrix():
+    plugin = PlatformRegistry.get("gtm")
+    assert plugin.capabilities() == get_capabilities("gtm")
+
+
+def test_all_capabilities_covers_three_platforms():
+    matrix = all_capabilities()
+    assert set(matrix.keys()) == {PLATFORM_LAUNCH, PLATFORM_GTM, PLATFORM_AEP_WEBSDK}
+
+
+def test_stub_proof_returns_not_implemented():
+    plugin = PlatformRegistry.get("gtm")
+    result = asyncio.run(plugin.proof.verify("https://example.com", {}))
+    assert result["status"] == "not_implemented"

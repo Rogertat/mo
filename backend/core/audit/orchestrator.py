@@ -34,6 +34,7 @@ from core.interaction_detection_logger import (
 )
 from core.interaction_discovery.discovery_engine import DEFAULT_DISCOVERY_MODE
 from core.platform.ids import normalize_platform_id
+from core.platform.registry import PlatformRegistry
 from playwright.async_api import async_playwright  # Import Playwright for shared browser
 from core.browser.audit_browser import get_chromium_launch_args
 
@@ -557,6 +558,13 @@ class ComprehensiveAuditService:
         try:
             # Wrap: alias adobe_launch/aep/… → canonical launch|gtm|aep_websdk (Step 2.0).
             audit_type_normalized = normalize_platform_id(audit_type)
+            # Step 2.2: resolve plugin first; keep existing engine if/else as fallback until 2.8.
+            platform_plugin = PlatformRegistry.try_get(audit_type_normalized)
+            if platform_plugin is not None:
+                audit_logger.info(
+                    f"PlatformRegistry resolved plugin={platform_plugin.id} "
+                    f"caps={platform_plugin.capabilities()}"
+                )
             audit_logger.info(f"Audit type: {audit_type_normalized}")
 
             # One timestamped file per run in logs/interaction_detection/ recording

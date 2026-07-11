@@ -1,0 +1,1847 @@
+"""GTM heal/deploy executor (Step 2.4).
+
+Moved from controllers.autotag_controller without changing deploy logic;
+imports are local to the platform layer so controllers can stay thin.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+import urllib.parse
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
+import httpx
+from sqlmodel import Session, select
+
+from core.constants.autotag import GTM_SERVER_CLIENT_REGION_DEFAULT
+from core.governance.activity_log import log_activity_for_actor
+from core.launch_auto_heal.core.deploy_plan import resolve_scoped_project_data_for_heal
+from core.platform.gtm.api_client import (
+    create_container_workspace,
+    persist_workspace_on_config,
+    resolve_or_create_deploy_workspace,
+    workspace_api_base,
+)
+from core.platform.gtm.deploy_catalog import (
+    build_gtm_event_definitions_from_heal_rows,
+    build_gtm_event_definitions_from_project_data,
+)
+from core.platform.gtm.manifest import new_deploy_manifest, record_created, record_updated
+from core.platform.gtm.rollback import append_gtm_heal_history, finalize_deploy_workspace_after_publish
+from database import engine
+from models import AutotagConfigureDB, ProjectCompleteDetailsDB, ProjectDB
+
+logger = logging.getLogger(__name__)
+GTM_WEB_PUBLIC_ID_RE = re.compile(r"^GTM-[A-Za-z0-9]+$")
+
+
+def _gtm_step(step_id: str, name: str, description: str, status: str = "pending", result: Optional[Dict[str, Any]] = None, error: Optional[str] = None) -> Dict[str, Any]:
+    now_iso = datetime.now(timezone.utc).isoformat()
+    return {
+        "id": step_id,
+        "name": name,
+        "description": description,
+        "status": status,
+        "started_at": now_iso if status in ["running", "completed", "error"] else None,
+        "completed_at": now_iso if status in ["completed", "error"] else None,
+        "result": result or {},
+        "error": error,
+    }
+
+
+def _gtm_log(level: str, message: str) -> Dict[str, str]:
+    return {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "level": level,
+        "message": message
+    }
+
+
+def _save_gtm_progress(
+    db: Session,
+    config: AutotagConfigureDB,
+    *,
+    status: str,
+    current_step: int,
+    total_steps: int,
+    steps: List[Dict[str, Any]],
+    logs: List[Dict[str, Any]],
+    results: Optional[Dict[str, Any]] = None,
+    error: Optional[str] = None,
+) -> None:
+    payload = {
+        "implementation_id": str(config.implementation_id or ""),
+        "status": status,
+        "current_step": current_step,
+        "total_steps": total_steps,
+        "steps": steps,
+        "results": results or {},
+        "error": error,
+        "implementation_finalized": status == "completed",
+    }
+    config.auto_tag_status = "failed" if status == "error" else ("completed" if status == "completed" else "implementing")
+    config.implementation_results = json.dumps(payload)
+    config.implementation_logs = json.dumps(logs)
+    config.updated_at = datetime.now(timezone.utc)
+    db.add(config)
+    db.commit()
+    db.refresh(config)
+
+
+def _token_from_refresh(client_id: str, client_secret: str, refresh_token: str) -> str:
+    token_payload = {
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "refresh_token": refresh_token,
+        "grant_type": "refresh_token",
+    }
+    with httpx.Client(timeout=20.0) as client:
+        resp = client.post(
+            "https://oauth2.googleapis.com/token",
+            data=token_payload,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        if resp.status_code != 200 or not data.get("access_token"):
+            raise RuntimeError(f"Failed to get access token: {data.get('error', resp.text)}")
+        return str(data["access_token"])
+
+
+def _gtm_request_with_retry(
+    client: httpx.Client,
+    method: str,
+    url: str,
+    *,
+    headers: Optional[Dict[str, str]] = None,
+    json_body: Optional[Dict[str, Any]] = None,
+    params: Optional[Dict[str, str]] = None,
+    max_retries: int = 5,
+    base_backoff_seconds: float = 2.0,
+    min_pacing_seconds: float = 2.1,
+) -> httpx.Response:
+    """Make GTM API request with rate-limit retry and pacing."""
+    last_response: Optional[httpx.Response] = None
+
+    for attempt in range(max_retries + 1):
+        response = client.request(
+            method,
+            url,
+            headers=headers,
+            json=json_body,
+            params=params,
+        )
+        last_response = response
+
+        if response.status_code != 429:
+            time.sleep(min_pacing_seconds)
+            return response
+
+        if attempt < max_retries:
+            sleep_seconds = base_backoff_seconds * (2 ** attempt)
+            retry_after = response.headers.get("Retry-After")
+            if retry_after:
+                try:
+                    sleep_seconds = max(sleep_seconds, float(retry_after))
+                except ValueError:
+                    pass
+            time.sleep(sleep_seconds)
+            continue
+
+        time.sleep(min_pacing_seconds)
+        return response
+
+    if last_response is None:
+        raise RuntimeError("No GTM response received")
+    return last_response
+
+
+def _gtm_normalize_container_version_rel_path(raw_path: str) -> Optional[str]:
+    p = (raw_path or "").strip()
+    if not p:
+        return None
+    pfx = "https://tagmanager.googleapis.com/tagmanager/v2/"
+    if p.startswith(pfx):
+        p = p[len(pfx) :].lstrip("/")
+    rel = p.rstrip("/")
+    if "/versions/" not in rel:
+        return None
+    return rel
+
+
+def _gtm_publish_rel_candidates(
+    container_version: Dict[str, Any],
+    fallback_account_id: str,
+    fallback_container_id: str,
+    version_id_display: str,
+) -> List[str]:
+    """
+    Ordered publish path candidates (accounts/.../versions/...). New containers may need
+    IDs from containerVersion rather than saved config; fingerprint-only 404s are handled separately.
+    """
+    seen: set = set()
+    out: List[str] = []
+
+    def add(rel: str) -> None:
+        r = rel.strip().rstrip("/")
+        if r and r not in seen:
+            seen.add(r)
+            out.append(r)
+
+    pr = _gtm_normalize_container_version_rel_path(str(container_version.get("path") or ""))
+    if pr:
+        add(pr)
+
+    acc_cv = str(container_version.get("accountId") or "").strip()
+    ctr_cv = str(container_version.get("containerId") or "").strip()
+    vid_cv = str(container_version.get("containerVersionId") or "").strip()
+    if acc_cv and ctr_cv and vid_cv:
+        add(f"accounts/{acc_cv}/containers/{ctr_cv}/versions/{vid_cv}")
+
+    fa = str(fallback_account_id or "").strip()
+    fc = str(fallback_container_id or "").strip()
+    vid_fb = str(version_id_display or "").strip()
+    if fa and fc and vid_fb:
+        add(f"accounts/{fa}/containers/{fc}/versions/{vid_fb}")
+
+    if not out:
+        raise RuntimeError(
+            "GTM create_version response missing path and containerVersionId; cannot build publish URL"
+        )
+    return out
+
+
+def _gtm_request_publish_container_version(
+    client: httpx.Client,
+    headers: Dict[str, str],
+    container_version: Dict[str, Any],
+    fallback_account_id: str,
+    fallback_container_id: str,
+    version_id_display: str,
+    rels: Optional[List[str]] = None,
+) -> httpx.Response:
+    """
+    POST :publish with fallbacks: try each rel path; without fingerprint first (avoids 404 on
+    some new containers), then with fingerprint if present.
+    """
+    rel_list = rels or _gtm_publish_rel_candidates(
+        container_version, fallback_account_id, fallback_container_id, version_id_display
+    )
+    fp_raw = container_version.get("fingerprint")
+    fp_val = str(fp_raw).strip() if fp_raw is not None and str(fp_raw).strip() else ""
+    fp_params: Optional[Dict[str, str]] = {"fingerprint": fp_val} if fp_val else None
+
+    last_resp: Optional[httpx.Response] = None
+    for rel in rel_list:
+        url = f"https://tagmanager.googleapis.com/tagmanager/v2/{rel}:publish"
+        for params in (None, fp_params) if fp_params else (None,):
+            label = "no_fingerprint" if params is None else "with_fingerprint"
+            logger.info("GTM publish attempt path=%s mode=%s", rel, label)
+            last_resp = _gtm_request_with_retry(
+                client, "POST", url, headers=headers, params=params
+            )
+            if last_resp.status_code in (200, 201):
+                return last_resp
+    if last_resp is None:
+        raise RuntimeError("GTM publish produced no response")
+    return last_resp
+
+
+def _sanitize_key(value: str) -> str:
+    sanitized = re.sub(r"[^a-z0-9]+", "_", (value or "").strip().lower())
+    sanitized = re.sub(r"_+", "_", sanitized).strip("_")
+    return sanitized or "na"
+
+
+def _sanitize_dlv_path(value: str) -> str:
+    """
+    Allow dot notation in DLV display names, sanitize other chars.
+
+    IMPORTANT: Preserve original casing because data layer keys are case-sensitive
+    and we want GTM variable names to match the documented paths (e.g. form.applicationStatus).
+    """
+    sanitized = re.sub(r"[^A-Za-z0-9.]+", "_", (value or "").strip())
+    sanitized = re.sub(r"_+", "_", sanitized).strip("_")
+    sanitized = re.sub(r"\.+", ".", sanitized).strip(".")
+    return sanitized or "na"
+
+
+def _gtm_trigger_event_name(value: str) -> str:
+    """
+    GTM Custom Event trigger matching is case-sensitive.
+    Preserve the canonical dataLayer casing (ex: formLoad) when creating triggers.
+    """
+    raw = str(value or "").strip()
+    lower = raw.lower()
+    # Canonical mappings used by our dataLayer/event documents.
+    mapping = {
+        "formload": "formLoad",
+        "formstart": "formStart",
+        "formcomplete": "formComplete",
+        "formstepscomplete": "formStepsComplete",
+        "formcompletiontime": "formCompletionTime",
+        "validationerrors": "validationErrors",
+        # Note: dataLayer doc uses lower 'c' in 'campaign' for this event name.
+        "internalcampaignclick": "internalcampaignClick",
+        "searcheswithresult": "searchesWithResult",
+        "searcheswithoutresult": "searchesWithoutResult",
+        "searchresultclick": "searchResultClick",
+        # "abandonment" is already canonical in lower-case.
+    }
+    return mapping.get(lower, raw)
+
+
+def _build_project_key(schema: Dict[str, Any], config_id: int, project: Optional[ProjectDB] = None) -> str:
+    # Preferred naming: project-based key for readability
+    # Example target: embedur_ai_web
+    if project:
+        raw_name = (
+            str(project.project_name or "").strip()
+            or str(project.title or "").strip()
+            or str(project.project_domain_url or "").strip()
+        )
+        platform = str(project.project_platform or "").strip()
+
+        name_key = _sanitize_key(raw_name)
+        platform_key = _sanitize_key(platform)
+
+        if name_key and platform_key and name_key != "na" and platform_key != "na":
+            return f"{name_key}_{platform_key}"
+        if name_key and name_key != "na":
+            return name_key
+
+    # Fallback to previous deterministic key if project info isn't available
+    account = _sanitize_key(str(schema.get("gtm_account_id", "")))
+    container = _sanitize_key(str(schema.get("gtm_container_id", "")))
+    return f"{account}_{container}_cfg{config_id}"
+
+
+def _auto_server_gtm_client_name(project_key: str) -> str:
+    # Suffix gtm so {{Client Name}} matches the server custom trigger (contains gtm).
+    return f"AA|CLI|{project_key}|gtm"
+
+
+def _require_gtm_web_public_id(raw: str) -> str:
+    v = (raw or "").strip()
+    if not v or not GTM_WEB_PUBLIC_ID_RE.match(v):
+        raise ValueError("Client-side container public ID must match GTM-XXXXX")
+    return v
+
+
+def _server_gtm_client_parameters(web_public_id: str, region_val: str) -> List[Dict[str, Any]]:
+    return [
+        {"type": "boolean", "key": "activateResponseCompression", "value": "true"},
+        {"type": "boolean", "key": "activateGeoResolution", "value": "true"},
+        {"type": "boolean", "key": "activateDependencyServing", "value": "true"},
+        {
+            "type": "list",
+            "key": "allowedContainerIds",
+            "list": [
+                {
+                    "type": "map",
+                    "map": [
+                        {"type": "template", "key": "containerId", "value": web_public_id},
+                    ],
+                }
+            ],
+        },
+        {"type": "template", "key": "region", "value": region_val},
+    ]
+
+
+def _client_googtag_base_parameters(measurement_id: str) -> List[Dict[str, Any]]:
+    # Web GTM googtag per Postman "Create Base Tag (Google Tag) for GA4"; tagId + send_page_view only for client-only deploy.
+    return [
+        {"type": "template", "key": "tagId", "value": measurement_id},
+        {
+            "type": "list",
+            "key": "configSettingsTable",
+            "list": [
+                {
+                    "type": "map",
+                    "map": [
+                        {"type": "template", "key": "parameter", "value": "send_page_view"},
+                        {"type": "template", "key": "parameterValue", "value": "true"},
+                    ],
+                },
+            ],
+        },
+    ]
+
+
+def _parse_tagging_server_url_optional(raw: Optional[str]) -> Optional[str]:
+    s = (raw or "").strip()
+    if not s:
+        return None
+    p = urllib.parse.urlparse(s)
+    if p.scheme not in ("http", "https") or not p.netloc:
+        raise ValueError(
+            "Server tagging URL must be http(s) with a host, e.g. https://sgtm.example.com"
+        )
+    return s
+
+
+def _build_container_put_tagging_server_urls_body(container_get: Dict[str, Any], urls: List[str]) -> Dict[str, Any]:
+    put_body: Dict[str, Any] = {
+        "name": container_get.get("name") or "Container",
+        "usageContext": container_get.get("usageContext") or ["server"],
+        "taggingServerUrls": urls,
+    }
+    fp = container_get.get("fingerprint")
+    if fp is not None:
+        put_body["fingerprint"] = fp
+    return put_body
+
+
+def _sync_put_container_tagging_server_urls(
+    http_client: httpx.Client,
+    headers: Dict[str, str],
+    account_id: str,
+    container_id: str,
+    urls: List[str],
+) -> None:
+    if not urls:
+        return
+    path = f"https://tagmanager.googleapis.com/tagmanager/v2/accounts/{account_id}/containers/{container_id}"
+    gr = http_client.get(path, headers=headers)
+    if gr.status_code != 200:
+        raise RuntimeError(f"Failed to load GTM container for taggingServerUrls: {gr.status_code} {gr.text}")
+    data = gr.json() if gr.headers.get("content-type", "").startswith("application/json") else {}
+    put_body = _build_container_put_tagging_server_urls_body(data, urls)
+    pr = http_client.put(path, headers=headers, json=put_body)
+    if pr.status_code not in (200, 201):
+        raise RuntimeError(f"Failed to set taggingServerUrls on container: {pr.status_code} {pr.text}")
+    logger.info("GTM taggingServerUrls applied container_id=%s urls=%s", container_id, urls)
+
+
+async def _async_put_container_tagging_server_urls(
+    http_client: httpx.AsyncClient,
+    access_token: str,
+    account_id: str,
+    container_id: str,
+    urls: List[str],
+) -> None:
+    if not urls:
+        return
+    path = f"https://tagmanager.googleapis.com/tagmanager/v2/accounts/{account_id}/containers/{container_id}"
+    h = {"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"}
+    gr = await http_client.get(path, headers=h)
+    if gr.status_code != 200:
+        raise RuntimeError(f"Failed to load GTM container for taggingServerUrls: {gr.status_code} {gr.text}")
+    data = gr.json() if gr.headers.get("content-type", "").startswith("application/json") else {}
+    put_body = _build_container_put_tagging_server_urls_body(data, urls)
+    pr = await http_client.put(path, headers=h, json=put_body)
+    if pr.status_code not in (200, 201):
+        raise RuntimeError(f"Failed to set taggingServerUrls on container: {pr.status_code} {pr.text}")
+    logger.info("GTM configure: taggingServerUrls applied container_id=%s urls=%s", container_id, urls)
+
+
+def _execute_gtm_implementation_with_db_update(
+    implementation_id: str,
+    config_id: int,
+    heal_context: Optional[Dict[str, Any]] = None,
+    actor_user_id: Optional[int] = None,
+    actor_email: Optional[str] = None,
+    project_id: Optional[int] = None,
+) -> None:
+    db = Session(engine)
+    logs: List[Dict[str, Any]] = []
+    total_steps = 8
+    steps = [
+        _gtm_step("validate_auth", "Validate Authentication", "Validate OAuth refresh-token flow"),
+        _gtm_step("verify_workspace", "Verify Workspace", "Validate GTM account/container/workspace access"),
+        _gtm_step("create_variable", "Create Data Layer Variables", "Create required data layer variables in GTM"),
+        _gtm_step("create_trigger", "Create Triggers", "Create custom event triggers in GTM"),
+        _gtm_step(
+            "create_base_googtag",
+            "Create Base Google Tag",
+            "Create Google Tag (googtag) for GA4 with All Pages trigger",
+        ),
+        _gtm_step("create_tag", "Create GA4 Tags", "Create GA4 event tags in GTM"),
+        _gtm_step("create_version", "Create Version", "Create GTM container version"),
+        _gtm_step("publish_version", "Publish Version", "Publish GTM container version"),
+    ]
+
+    try:
+        config = db.get(AutotagConfigureDB, config_id)
+        if not config:
+            return
+
+        schema = json.loads(config.auto_tag_schema_details or "{}")
+        project = db.get(ProjectDB, config.project_id) if config.project_id else None
+        account_id = str(schema.get("gtm_account_id", "")).strip()
+        container_id = str(schema.get("gtm_container_id", "")).strip()
+        workspace_id = str(schema.get("gtm_workspace_id", "")).strip()
+        client_id = str(schema.get("gtm_client_id", "")).strip()
+        client_secret = str(schema.get("gtm_client_secret", "")).strip()
+        refresh_token = str(schema.get("gtm_refresh_token", "")).strip()
+        measurement_id = str(schema.get("gtm_measurement_id", "")).strip()
+        deploy_type = str(schema.get("gtm_deploy_type", "client")).strip().lower()
+        if deploy_type not in ("client", "server"):
+            deploy_type = "client"
+        deploy_type_label = "Server Side GTM Deploy" if deploy_type == "server" else "Client Side GTM Deploy"
+        if deploy_type == "server":
+            total_steps = 9
+            steps = [
+                _gtm_step("validate_auth", "Validate Authentication", "Validate OAuth refresh-token flow"),
+                _gtm_step("verify_workspace", "Verify Workspace", "Validate GTM account/container/workspace access"),
+                _gtm_step(
+                    "configure_server_container",
+                    "Server Container",
+                    "Verify server GTM container and apply tagging server URL (taggingServerUrls)",
+                ),
+                _gtm_step("ensure_server_client", "Verify/Create Server Client", "Fetch server client list and create GTM client when missing"),
+                _gtm_step(
+                    "create_builtin_variable",
+                    "Create Built-in Variables",
+                    "Enable Client Name and Visitor Region built-in variables",
+                ),
+                _gtm_step("create_custom_trigger", "Create Custom Trigger", "Create Server GTM custom trigger"),
+                _gtm_step("create_server_ga4_tag", "Create GA4 Tags", "Create Server GTM GA4 tag (sgtmgaaw)"),
+                _gtm_step("create_version", "Create Version", "Create GTM container version"),
+                _gtm_step("publish_version", "Publish Version", "Publish GTM container version"),
+            ]
+        project_key = _build_project_key(schema, config_id, project)
+
+        if not workspace_id:
+            workspace_id = "1"
+
+        logs.append(_gtm_log("INFO", f"Starting {deploy_type_label} implementation"))
+        _save_gtm_progress(db, config, status="running", current_step=0, total_steps=total_steps, steps=steps, logs=logs)
+
+        # Step 1: auth
+        steps[0] = _gtm_step("validate_auth", "Validate Authentication", "Validate OAuth refresh-token flow", "running")
+        _save_gtm_progress(db, config, status="running", current_step=1, total_steps=total_steps, steps=steps, logs=logs)
+        access_token = _token_from_refresh(client_id, client_secret, refresh_token)
+        logs.append(_gtm_log("SUCCESS", "OAuth token generated successfully"))
+        steps[0] = _gtm_step("validate_auth", "Validate Authentication", "Validate OAuth refresh-token flow", "completed")
+        _save_gtm_progress(db, config, status="running", current_step=1, total_steps=total_steps, steps=steps, logs=logs)
+
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json",
+        }
+        base = f"https://tagmanager.googleapis.com/tagmanager/v2/accounts/{account_id}/containers/{container_id}/workspaces/{workspace_id}"
+
+        with httpx.Client(timeout=30.0) as client:
+            # Server GTM: single trigger + single GA4 tag; no Define Goals catalog.
+            event_definitions: List[Dict[str, Any]] = []
+            if deploy_type != "server":
+                complete_details = (
+                    db.exec(
+                        select(ProjectCompleteDetailsDB).where(
+                            ProjectCompleteDetailsDB.project_id == config.project_id,
+                            ProjectCompleteDetailsDB.is_active == True,
+                        )
+                    ).first()
+                    if config.project_id
+                    else None
+                )
+                project_data = (
+                    complete_details.project_data
+                    if complete_details and isinstance(complete_details.project_data, dict)
+                    else {}
+                )
+                scoped_override = heal_context.get("scoped_project_data") if isinstance(heal_context, dict) else None
+                if isinstance(scoped_override, dict):
+                    effective_project_data = resolve_scoped_project_data_for_heal(
+                        scoped_override,
+                        heal_context or {},
+                    )
+                else:
+                    effective_project_data = resolve_scoped_project_data_for_heal(
+                        project_data,
+                        heal_context or {},
+                    )
+                event_definitions = build_gtm_event_definitions_from_project_data(effective_project_data)
+                if not event_definitions:
+                    event_definitions = build_gtm_event_definitions_from_heal_rows(
+                        list((heal_context or {}).get("heal_rows") or [])
+                    )
+                if not event_definitions:
+                    raise RuntimeError(
+                        "No deployable GTM events found from Define Goals. "
+                        "Please complete Define Goals and ensure events have datalayer_event_name and dimensions have data_layer_path."
+                    )
+
+            heal_ctx = heal_context or {}
+            deploy_manifest = new_deploy_manifest(
+                issue_types=heal_ctx.get("issue_types"),
+                categories=heal_ctx.get("categories"),
+                deploy_all_goals=bool(heal_ctx.get("deploy_all_goals")),
+                row_keys=heal_ctx.get("row_keys"),
+                healed_by_email=actor_email,
+                healed_by_user_id=actor_user_id,
+                event_names=[
+                    str(e.get("event_name", "")).strip()
+                    for e in event_definitions
+                    if str(e.get("event_name", "")).strip()
+                ],
+            )
+
+            # Step 2: workspace verification (auto-resolve or create when prior workspace was published/deleted)
+            steps[1] = _gtm_step("verify_workspace", "Verify Workspace", "Validate GTM account/container/workspace access", "running")
+            _save_gtm_progress(db, config, status="running", current_step=2, total_steps=total_steps, steps=steps, logs=logs)
+            original_workspace_id = workspace_id
+            workspace_name = str(schema.get("gtm_workspace_name") or "").strip()
+            workspace_id, created_workspace = resolve_or_create_deploy_workspace(
+                client,
+                headers,
+                account_id,
+                container_id,
+                preferred_workspace_id=workspace_id,
+                preferred_workspace_name=workspace_name or None,
+            )
+            base = workspace_api_base(account_id, container_id, workspace_id)
+            ws_resp = _gtm_request_with_retry(
+                client,
+                "GET",
+                base,
+                headers=headers,
+            )
+            if ws_resp.status_code != 200:
+                workspace_id = create_container_workspace(
+                    client,
+                    headers,
+                    account_id,
+                    container_id,
+                    name=workspace_name or None,
+                )
+                created_workspace = True
+                base = workspace_api_base(account_id, container_id, workspace_id)
+                ws_resp = _gtm_request_with_retry(
+                    client,
+                    "GET",
+                    base,
+                    headers=headers,
+                )
+                if ws_resp.status_code != 200:
+                    raise RuntimeError(
+                        f"Workspace verification failed: {ws_resp.status_code} {ws_resp.text}"
+                    )
+            if workspace_id != original_workspace_id or created_workspace:
+                persist_workspace_on_config(config, workspace_id)
+                schema["gtm_workspace_id"] = workspace_id
+                deploy_manifest["workspace_id_used"] = workspace_id
+                db.add(config)
+                db.commit()
+                if created_workspace:
+                    logs.append(
+                        _gtm_log(
+                            "INFO",
+                            f"Previous GTM workspace unavailable; created new workspace {workspace_id}",
+                        )
+                    )
+                else:
+                    logs.append(
+                        _gtm_log(
+                            "INFO",
+                            f"Previous GTM workspace unavailable; using workspace {workspace_id}",
+                        )
+                    )
+            logs.append(_gtm_log("SUCCESS", "Workspace verified successfully"))
+            steps[1] = _gtm_step("verify_workspace", "Verify Workspace", "Validate GTM account/container/workspace access", "completed")
+            _save_gtm_progress(db, config, status="running", current_step=2, total_steps=total_steps, steps=steps, logs=logs)
+
+            if deploy_type == "server":
+                # Step 3: server container (verify + taggingServerUrls)
+                steps[2] = _gtm_step(
+                    "configure_server_container",
+                    "Server Container",
+                    "Verify server GTM container and apply tagging server URL (taggingServerUrls)",
+                    "running",
+                )
+                _save_gtm_progress(db, config, status="running", current_step=3, total_steps=total_steps, steps=steps, logs=logs)
+                container_resource_url = (
+                    f"https://tagmanager.googleapis.com/tagmanager/v2/accounts/{account_id}/containers/{container_id}"
+                )
+                cverify = _gtm_request_with_retry(client, "GET", container_resource_url, headers=headers)
+                if cverify.status_code != 200:
+                    raise RuntimeError(
+                        f"Server GTM container verification failed: {cverify.status_code} {cverify.text}"
+                    )
+                logs.append(
+                    _gtm_log(
+                        "SUCCESS",
+                        f"Server GTM container verified (containerId={container_id})",
+                    )
+                )
+                try:
+                    tagging_impl = _parse_tagging_server_url_optional(str(schema.get("gtm_server_tagging_url") or ""))
+                except ValueError as ve:
+                    raise RuntimeError(str(ve)) from ve
+                tagging_urls_updated = False
+                if tagging_impl:
+                    _sync_put_container_tagging_server_urls(
+                        client, headers, account_id, container_id, [tagging_impl]
+                    )
+                    tagging_urls_updated = True
+                    logs.append(
+                        _gtm_log("SUCCESS", f"taggingServerUrls set on server container: {tagging_impl}")
+                    )
+                else:
+                    logs.append(_gtm_log("INFO", "No server tagging URL in config; taggingServerUrls unchanged"))
+                steps[2] = _gtm_step(
+                    "configure_server_container",
+                    "Server Container",
+                    "Verify server GTM container and apply tagging server URL (taggingServerUrls)",
+                    "completed",
+                    result={
+                        "container_id": container_id,
+                        "tagging_server_url": tagging_impl,
+                        "tagging_server_urls_updated": tagging_urls_updated,
+                    },
+                )
+                _save_gtm_progress(db, config, status="running", current_step=3, total_steps=total_steps, steps=steps, logs=logs)
+
+                try:
+                    web_pub_impl = _require_gtm_web_public_id(str(schema.get("gtm_web_container_public_id", "") or ""))
+                except ValueError as ve:
+                    raise RuntimeError(str(ve)) from ve
+                server_client_name = _auto_server_gtm_client_name(project_key)
+                region_val = (
+                    str(schema.get("gtm_server_client_region", "") or "").strip()
+                    or GTM_SERVER_CLIENT_REGION_DEFAULT
+                )
+                param_list_impl = _server_gtm_client_parameters(web_pub_impl, region_val)
+                logger.info(
+                    "GTM server implement: ensure server client name=%s allowed_web_public_id=%s",
+                    server_client_name,
+                    web_pub_impl,
+                )
+
+                # Step 4: list/create server GTM client
+                steps[3] = _gtm_step(
+                    "ensure_server_client",
+                    "Verify/Create Server Client",
+                    "Fetch server client list and create GTM client when missing",
+                    "running",
+                )
+                _save_gtm_progress(db, config, status="running", current_step=4, total_steps=total_steps, steps=steps, logs=logs)
+                clients_resp = _gtm_request_with_retry(client, "GET", f"{base}/clients", headers=headers)
+                if clients_resp.status_code != 200:
+                    raise RuntimeError(f"Failed to list server clients: {clients_resp.status_code} {clients_resp.text}")
+                existing_clients = clients_resp.json().get("client", []) or []
+                existing_client = next(
+                    (
+                        c
+                        for c in existing_clients
+                        if str(c.get("name", "")).strip().lower() == server_client_name.lower()
+                    ),
+                    None,
+                )
+                server_client_created = False
+                server_client_updated = False
+                server_client_id = str(existing_client.get("clientId", "")).strip() if existing_client else ""
+                if not existing_client:
+                    create_client_payload = {
+                        "name": server_client_name,
+                        "type": "gtm_client",
+                        "parameter": param_list_impl,
+                    }
+                    create_client_resp = _gtm_request_with_retry(
+                        client,
+                        "POST",
+                        f"{base}/clients",
+                        headers=headers,
+                        json_body=create_client_payload,
+                    )
+                    if create_client_resp.status_code not in [200, 201]:
+                        raise RuntimeError(
+                            f"Failed to create server GTM client: {create_client_resp.status_code} {create_client_resp.text}"
+                        )
+                    server_client_id = str(create_client_resp.json().get("clientId", "")).strip()
+                    server_client_created = True
+                else:
+                    if not server_client_id:
+                        raise RuntimeError("Existing server GTM client missing clientId in API response")
+                    put_payload_impl: Dict[str, Any] = {
+                        "name": server_client_name,
+                        "type": "gtm_client",
+                        "parameter": param_list_impl,
+                    }
+                    fp_impl = existing_client.get("fingerprint")
+                    if fp_impl is not None and str(fp_impl).strip():
+                        put_payload_impl["fingerprint"] = str(fp_impl)
+                    put_client_resp = _gtm_request_with_retry(
+                        client,
+                        "PUT",
+                        f"{base}/clients/{server_client_id}",
+                        headers=headers,
+                        json_body=put_payload_impl,
+                    )
+                    if put_client_resp.status_code not in [200, 201]:
+                        raise RuntimeError(
+                            f"Failed to update server GTM client: {put_client_resp.status_code} {put_client_resp.text}"
+                        )
+                    server_client_updated = True
+                logs.append(
+                    _gtm_log(
+                        "SUCCESS",
+                        f"Server client ready: {server_client_name} (created={server_client_created}, updated={server_client_updated}, web_public_id={web_pub_impl})",
+                    )
+                )
+                steps[3] = _gtm_step(
+                    "ensure_server_client",
+                    "Verify/Create Server Client",
+                    "Fetch server client list and create GTM client when missing",
+                    "completed",
+                    result={
+                        "client_name": server_client_name,
+                        "client_id": server_client_id,
+                        "created": server_client_created,
+                        "updated": server_client_updated,
+                        "web_container_public_id": web_pub_impl,
+                        "existing_count": len(existing_clients),
+                    },
+                )
+                _save_gtm_progress(db, config, status="running", current_step=4, total_steps=total_steps, steps=steps, logs=logs)
+
+                # Read existing triggers/tags once for upsert (single custom trigger + single GA4 tag).
+                existing_triggers_by_name: Dict[str, Dict[str, Any]] = {}
+                trigs_list_resp = _gtm_request_with_retry(client, "GET", f"{base}/triggers", headers=headers)
+                if trigs_list_resp.status_code == 200:
+                    for item in trigs_list_resp.json().get("trigger", []) or []:
+                        name = str(item.get("name", "")).strip()
+                        if name:
+                            existing_triggers_by_name[name] = item
+
+                existing_tags_by_name: Dict[str, Dict[str, Any]] = {}
+                tags_list_resp = _gtm_request_with_retry(client, "GET", f"{base}/tags", headers=headers)
+                if tags_list_resp.status_code == 200:
+                    for item in tags_list_resp.json().get("tag", []) or []:
+                        name = str(item.get("name", "")).strip()
+                        if name:
+                            existing_tags_by_name[name] = item
+
+                created_triggers = 0
+                updated_triggers = 0
+
+                # Step 5: enable built-ins used by server client (Client Name trigger + Visitor Region in client region field).
+                steps[4] = _gtm_step(
+                    "create_builtin_variable",
+                    "Create Built-in Variables",
+                    "Enable Client Name and Visitor Region built-in variables",
+                    "running",
+                )
+                _save_gtm_progress(db, config, status="running", current_step=5, total_steps=total_steps, steps=steps, logs=logs)
+                built_in_payload = {"type": "clientName", "name": "Client Name"}
+                built_in_resp = _gtm_request_with_retry(
+                    client,
+                    "POST",
+                    f"{base}/built_in_variables",
+                    headers=headers,
+                    json_body=built_in_payload,
+                )
+                built_in_created = built_in_resp.status_code in [200, 201]
+                if not built_in_created:
+                    built_in_error_text = (built_in_resp.text or "").lower()
+                    if "already" not in built_in_error_text:
+                        raise RuntimeError(
+                            f"Built-in variable creation failed: {built_in_resp.status_code} {built_in_resp.text}"
+                        )
+                logs.append(_gtm_log("SUCCESS", "Built-in variable 'Client Name' is ready"))
+                # Region field on the server client uses {{Visitor Region}}; enable that built-in or publish validation may fail.
+                built_in_region_payload = {"type": "visitorRegion", "name": "Visitor Region"}
+                built_in_region_resp = _gtm_request_with_retry(
+                    client,
+                    "POST",
+                    f"{base}/built_in_variables",
+                    headers=headers,
+                    json_body=built_in_region_payload,
+                )
+                built_in_region_ok = built_in_region_resp.status_code in [200, 201]
+                if not built_in_region_ok:
+                    region_err = (built_in_region_resp.text or "").lower()
+                    if "already" not in region_err:
+                        raise RuntimeError(
+                            f"Built-in variable Visitor Region failed: {built_in_region_resp.status_code} {built_in_region_resp.text}"
+                        )
+                logs.append(_gtm_log("SUCCESS", "Built-in variable 'Visitor Region' is ready"))
+                steps[4] = _gtm_step(
+                    "create_builtin_variable",
+                    "Create Built-in Variables",
+                    "Enable Client Name and Visitor Region built-in variables",
+                    "completed",
+                    result={"created": built_in_created, "visitor_region": built_in_region_ok},
+                )
+                _save_gtm_progress(db, config, status="running", current_step=5, total_steps=total_steps, steps=steps, logs=logs)
+
+                # Step 6: create custom trigger (single)
+                steps[5] = _gtm_step("create_custom_trigger", "Create Custom Trigger", "Create Server GTM custom trigger", "running")
+                _save_gtm_progress(db, config, status="running", current_step=6, total_steps=total_steps, steps=steps, logs=logs)
+                custom_trigger_name = f"AA|TRG|{project_key}|server_custom"
+                custom_trigger_payload = {
+                    "name": custom_trigger_name,
+                    "type": "always",
+                    "filter": [
+                        {
+                            "type": "contains",
+                            "parameter": [
+                                {"type": "template", "key": "arg0", "value": "{{Client Name}}"},
+                                {"type": "template", "key": "arg1", "value": "gtm"},
+                            ],
+                        }
+                    ],
+                }
+                existing_custom = existing_triggers_by_name.get(custom_trigger_name)
+                if existing_custom and existing_custom.get("triggerId"):
+                    custom_trigger_id = str(existing_custom.get("triggerId"))
+                    custom_resp = _gtm_request_with_retry(
+                        client,
+                        "PUT",
+                        f"{base}/triggers/{custom_trigger_id}",
+                        headers=headers,
+                        json_body=custom_trigger_payload,
+                    )
+                    if custom_resp.status_code not in [200, 201]:
+                        raise RuntimeError(f"Custom trigger update failed: {custom_resp.status_code} {custom_resp.text}")
+                    updated_triggers += 1
+                    custom_trigger_created = False
+                    record_updated(
+                        deploy_manifest,
+                        "triggers",
+                        custom_trigger_id,
+                        custom_trigger_name,
+                        event_name="server_custom",
+                    )
+                else:
+                    custom_resp = _gtm_request_with_retry(
+                        client,
+                        "POST",
+                        f"{base}/triggers",
+                        headers=headers,
+                        json_body=custom_trigger_payload,
+                    )
+                    if custom_resp.status_code not in [200, 201]:
+                        raise RuntimeError(f"Custom trigger creation failed: {custom_resp.status_code} {custom_resp.text}")
+                    custom_trigger_id = str(custom_resp.json().get("triggerId", ""))
+                    created_triggers += 1
+                    custom_trigger_created = True
+                    record_created(
+                        deploy_manifest,
+                        "triggers",
+                        custom_trigger_id,
+                        custom_trigger_name,
+                        event_name="server_custom",
+                    )
+                logs.append(_gtm_log("SUCCESS", "Server custom trigger is ready"))
+                steps[5] = _gtm_step(
+                    "create_custom_trigger",
+                    "Create Custom Trigger",
+                    "Create Server GTM custom trigger",
+                    "completed",
+                    result={"trigger_id": custom_trigger_id, "created": custom_trigger_created},
+                )
+                _save_gtm_progress(db, config, status="running", current_step=6, total_steps=total_steps, steps=steps, logs=logs)
+
+                # Step 7: single GA4 tag (sgtmgaaw) on custom trigger only
+                steps[6] = _gtm_step("create_server_ga4_tag", "Create GA4 Tags", "Create Server GTM GA4 tag (sgtmgaaw)", "running")
+                _save_gtm_progress(db, config, status="running", current_step=7, total_steps=total_steps, steps=steps, logs=logs)
+                created_tags = 0
+                updated_tags = 0
+                single_ga4_tag_name = f"AA|TAG|{project_key}|server_GA4"
+                tag_payload = {
+                    "name": single_ga4_tag_name,
+                    "type": "sgtmgaaw",
+                    "parameter": [
+                        {"type": "boolean", "key": "redactVisitorIp", "value": "false"},
+                        {"type": "template", "key": "epToIncludeDropdown", "value": "all"},
+                        {"type": "template", "key": "upToIncludeDropdown", "value": "all"},
+                        {"type": "template", "key": "measurementId", "value": measurement_id},
+                    ],
+                    "firingTriggerId": [custom_trigger_id] if custom_trigger_id else [],
+                    "tagFiringOption": "oncePerEvent",
+                }
+                existing_tag = existing_tags_by_name.get(single_ga4_tag_name)
+                if existing_tag and existing_tag.get("tagId"):
+                    tag_id = str(existing_tag.get("tagId"))
+                    tag_resp = _gtm_request_with_retry(
+                        client,
+                        "PUT",
+                        f"{base}/tags/{tag_id}",
+                        headers=headers,
+                        json_body=tag_payload,
+                    )
+                    if tag_resp.status_code not in [200, 201]:
+                        raise RuntimeError(f"Server GA4 tag update failed: {tag_resp.status_code} {tag_resp.text}")
+                    updated_tags += 1
+                    record_updated(
+                        deploy_manifest,
+                        "tags",
+                        tag_id,
+                        single_ga4_tag_name,
+                        event_name="server_ga4",
+                    )
+                else:
+                    tag_resp = _gtm_request_with_retry(
+                        client,
+                        "POST",
+                        f"{base}/tags",
+                        headers=headers,
+                        json_body=tag_payload,
+                    )
+                    if tag_resp.status_code not in [200, 201]:
+                        raise RuntimeError(f"Server GA4 tag creation failed: {tag_resp.status_code} {tag_resp.text}")
+                    new_server_tag_id = str(tag_resp.json().get("tagId", "")).strip()
+                    record_created(
+                        deploy_manifest,
+                        "tags",
+                        new_server_tag_id,
+                        single_ga4_tag_name,
+                        event_name="server_ga4",
+                    )
+                    created_tags += 1
+                logs.append(_gtm_log("SUCCESS", f"Server GA4 tag synced: created {created_tags}, updated {updated_tags}"))
+                steps[6] = _gtm_step(
+                    "create_server_ga4_tag",
+                    "Create GA4 Tags",
+                    "Create Server GTM GA4 tag (sgtmgaaw)",
+                    "completed",
+                    result={"tags_created": created_tags, "tags_updated": updated_tags, "tag_name": single_ga4_tag_name},
+                )
+                _save_gtm_progress(db, config, status="running", current_step=7, total_steps=total_steps, steps=steps, logs=logs)
+
+                # Step 8: create container version
+                steps[7] = _gtm_step("create_version", "Create Version", "Create GTM container version", "running")
+                _save_gtm_progress(db, config, status="running", current_step=8, total_steps=total_steps, steps=steps, logs=logs)
+                version_resp = _gtm_request_with_retry(
+                    client,
+                    "POST",
+                    f"{base}:create_version",
+                    headers=headers,
+                    json_body={"name": f"Auto Analytics Server GTM Deploy {int(time.time())}"},
+                )
+                if version_resp.status_code not in [200, 201]:
+                    raise RuntimeError(f"Version creation failed: {version_resp.status_code} {version_resp.text}")
+                version_data = version_resp.json() if version_resp.headers.get("content-type", "").startswith("application/json") else {}
+                if isinstance(version_data, dict) and version_data.get("compilerError") is True:
+                    logs.append(
+                        _gtm_log(
+                            "WARNING",
+                            "GTM create_version set compilerError=true; continuing to publish. If publish fails, open the container in Tag Manager and fix any workspace issues.",
+                        )
+                    )
+                container_version = version_data.get("containerVersion", {}) if isinstance(version_data, dict) else {}
+                if not isinstance(container_version, dict):
+                    container_version = {}
+                new_ws = (
+                    str(version_data.get("newWorkspacePath") or "").strip()
+                    if isinstance(version_data, dict)
+                    else ""
+                )
+                if new_ws:
+                    logs.append(
+                        _gtm_log(
+                            "INFO",
+                            f"GTM created a new default workspace after versioning: {new_ws}. Update workspace ID in config before the next deploy if needed.",
+                        )
+                    )
+                version_id = str(container_version.get("containerVersionId", "")).strip()
+                if not version_id:
+                    version_path = str(container_version.get("path", "")).strip()
+                    if version_path:
+                        version_id = version_path.split("/")[-1]
+                if not version_id:
+                    raise RuntimeError("Version creation succeeded but version id not found in response")
+                publish_paths = _gtm_publish_rel_candidates(
+                    container_version, account_id, container_id, version_id
+                )
+                logs.append(
+                    _gtm_log(
+                        "INFO",
+                        f"GTM publish candidate paths: {publish_paths}",
+                    )
+                )
+                logs.append(_gtm_log("SUCCESS", f"Container version created: {version_id}"))
+                steps[7] = _gtm_step(
+                    "create_version",
+                    "Create Version",
+                    "Create GTM container version",
+                    "completed",
+                    result={"version_id": version_id, "publish_paths": publish_paths},
+                )
+                _save_gtm_progress(db, config, status="running", current_step=8, total_steps=total_steps, steps=steps, logs=logs)
+
+                # Step 9: publish version (fallback paths + try without fingerprint before with)
+                steps[8] = _gtm_step("publish_version", "Publish Version", "Publish GTM container version", "running")
+                _save_gtm_progress(db, config, status="running", current_step=9, total_steps=total_steps, steps=steps, logs=logs)
+                publish_resp = _gtm_request_publish_container_version(
+                    client,
+                    headers,
+                    container_version,
+                    account_id,
+                    container_id,
+                    version_id,
+                    rels=publish_paths,
+                )
+                if publish_resp.status_code not in [200, 201]:
+                    raise RuntimeError(f"Publish failed: {publish_resp.status_code} {publish_resp.text}")
+                logs.append(_gtm_log("SUCCESS", f"Published container version: {version_id}"))
+                steps[8] = _gtm_step(
+                    "publish_version",
+                    "Publish Version",
+                    "Publish GTM container version",
+                    "completed",
+                    result={"published_version_id": version_id},
+                )
+                _save_gtm_progress(db, config, status="running", current_step=9, total_steps=total_steps, steps=steps, logs=logs)
+                finalize_deploy_workspace_after_publish(
+                    config,
+                    workspace_id_used=workspace_id,
+                    version_data=version_data if isinstance(version_data, dict) else {},
+                    deploy_manifest=deploy_manifest,
+                )
+                if deploy_manifest.get("post_publish_workspace_id"):
+                    logs.append(
+                        _gtm_log(
+                            "INFO",
+                            f"GTM active workspace saved as {deploy_manifest['post_publish_workspace_id']}",
+                        )
+                    )
+
+                results = {
+                    "deploy_type": deploy_type,
+                    "deploy_type_label": deploy_type_label,
+                    "property_name": "GTM Server Container",
+                    "property_id": container_id,
+                    "extensions_count": 0,
+                    "data_elements_count": 0,
+                    "rules_count": created_triggers,
+                    "environments_count": 1,
+                    "head_tag_scripts": {},
+                    "tags_count": created_tags,
+                    "tags_updated": updated_tags,
+                    "triggers_updated": updated_triggers,
+                    "variables_updated": 0,
+                    "events_covered": 0,
+                    "published_version_id": version_id,
+                    "server_client_name": server_client_name,
+                    "deploy_manifest": deploy_manifest,
+                }
+                logs.append(_gtm_log("SUCCESS", "Server Side GTM deploy implementation completed successfully"))
+                append_gtm_heal_history(
+                    config,
+                    implementation_id,
+                    deploy_manifest,
+                    actor_email=actor_email,
+                    actor_user_id=actor_user_id,
+                )
+                _save_gtm_progress(
+                    db,
+                    config,
+                    status="completed",
+                    current_step=total_steps,
+                    total_steps=total_steps,
+                    steps=steps,
+                    logs=logs,
+                    results=results,
+                )
+                return
+
+            # Step 3: create all required variables
+            steps[2] = _gtm_step("create_variable", "Create Data Layer Variables", "Create required data layer variables in GTM", "running")
+            _save_gtm_progress(db, config, status="running", current_step=3, total_steps=total_steps, steps=steps, logs=logs)
+
+            # path -> variable name
+            variable_map: Dict[str, str] = {}
+            variable_id_map: Dict[str, str] = {}
+            unique_paths = sorted(
+                {
+                    path
+                    for event_def in event_definitions
+                    for path in event_def["parameters"].values()
+                }
+            )
+
+            # Existing variables by name (for deterministic upsert)
+            existing_variables_by_name: Dict[str, Dict[str, Any]] = {}
+            vars_list_resp = _gtm_request_with_retry(
+                client,
+                "GET",
+                f"{base}/variables",
+                headers=headers,
+            )
+            if vars_list_resp.status_code == 200:
+                for item in vars_list_resp.json().get("variable", []) or []:
+                    name = str(item.get("name", "")).strip()
+                    if name:
+                        existing_variables_by_name[name] = item
+
+            created_variables = 0
+            updated_variables = 0
+            for path in unique_paths:
+                var_name = f"AA|DLV|{project_key}|{_sanitize_dlv_path(path)}"
+                if deploy_type == "server":
+                    variable_payload = {
+                        "name": var_name,
+                        "type": "ed",
+                        "parameter": [
+                            {"type": "boolean", "key": "setDefaultValue", "value": "false"},
+                            {"type": "template", "key": "keyPath", "value": path},
+                        ],
+                    }
+                else:
+                    variable_payload = {
+                        "name": var_name,
+                        "type": "v",
+                        "parameter": [
+                            {"type": "integer", "key": "dataLayerVersion", "value": "2"},
+                            {"type": "boolean", "key": "setDefaultValue", "value": "false"},
+                            {"type": "template", "key": "name", "value": path},
+                        ],
+                    }
+
+                existing_var = existing_variables_by_name.get(var_name)
+                if existing_var and existing_var.get("variableId"):
+                    variable_id = str(existing_var.get("variableId"))
+                    var_resp = _gtm_request_with_retry(
+                        client,
+                        "PUT",
+                        f"{base}/variables/{variable_id}",
+                        headers=headers,
+                        json_body=variable_payload,
+                    )
+                    if var_resp.status_code not in [200, 201]:
+                        raise RuntimeError(f"Variable update failed for {path}: {var_resp.status_code} {var_resp.text}")
+                    updated_variables += 1
+                    variable_map[path] = var_name
+                    variable_id_map[path] = variable_id
+                    record_updated(
+                        deploy_manifest,
+                        "variables",
+                        variable_id,
+                        var_name,
+                    )
+                    logs.append(_gtm_log("INFO", f"Variable updated for path '{path}'"))
+                    continue
+
+                var_resp = _gtm_request_with_retry(
+                    client,
+                    "POST",
+                    f"{base}/variables",
+                    headers=headers,
+                    json_body=variable_payload,
+                )
+                if var_resp.status_code not in [200, 201]:
+                    raise RuntimeError(f"Variable creation failed for {path}: {var_resp.status_code} {var_resp.text}")
+                new_variable_id = str(var_resp.json().get("variableId", ""))
+                variable_map[path] = var_name
+                variable_id_map[path] = new_variable_id
+                record_created(
+                    deploy_manifest,
+                    "variables",
+                    new_variable_id,
+                    var_name,
+                    datalayer_path=path,
+                )
+                created_variables += 1
+                logs.append(_gtm_log("INFO", f"Variable created for path '{path}'"))
+
+            logs.append(_gtm_log("SUCCESS", f"Variables synced: created {created_variables}, updated {updated_variables}"))
+            steps[2] = _gtm_step(
+                "create_variable",
+                "Create Data Layer Variables",
+                "Create required data layer variables in GTM",
+                "completed",
+                result={"variables_created": created_variables, "variables_updated": updated_variables},
+            )
+            _save_gtm_progress(db, config, status="running", current_step=3, total_steps=total_steps, steps=steps, logs=logs)
+
+            # Step 4: create triggers for all events
+            steps[3] = _gtm_step("create_trigger", "Create Triggers", "Create custom event triggers in GTM", "running")
+            _save_gtm_progress(db, config, status="running", current_step=4, total_steps=total_steps, steps=steps, logs=logs)
+            trigger_map: Dict[str, str] = {}
+
+            # Existing triggers by name (for deterministic upsert)
+            existing_triggers_by_name: Dict[str, Dict[str, Any]] = {}
+            trigs_list_resp = _gtm_request_with_retry(
+                client,
+                "GET",
+                f"{base}/triggers",
+                headers=headers,
+            )
+            if trigs_list_resp.status_code == 200:
+                for item in trigs_list_resp.json().get("trigger", []) or []:
+                    name = str(item.get("name", "")).strip()
+                    if name:
+                        existing_triggers_by_name[name] = item
+
+            created_triggers = 0
+            updated_triggers = 0
+            for event_def in event_definitions:
+                event_name = str(event_def["event_name"])
+                trigger_event_name = _gtm_trigger_event_name(event_name)
+                trigger_name = f"AA|TRG|{project_key}|{_sanitize_key(event_name)}"
+                trigger_payload = {
+                    "name": trigger_name,
+                    "type": "customEvent",
+                    "customEventFilter": [
+                        {
+                            "type": "equals",
+                            "parameter": [
+                                {"type": "template", "key": "arg0", "value": "{{_event}}"},
+                                {"type": "template", "key": "arg1", "value": trigger_event_name},
+                            ],
+                        }
+                    ],
+                }
+
+                existing_trigger = existing_triggers_by_name.get(trigger_name)
+                if existing_trigger and existing_trigger.get("triggerId"):
+                    trigger_id = str(existing_trigger.get("triggerId"))
+                    trig_resp = _gtm_request_with_retry(
+                        client,
+                        "PUT",
+                        f"{base}/triggers/{trigger_id}",
+                        headers=headers,
+                        json_body=trigger_payload,
+                    )
+                    if trig_resp.status_code not in [200, 201]:
+                        raise RuntimeError(f"Trigger update failed for {event_name}: {trig_resp.status_code} {trig_resp.text}")
+                    updated_triggers += 1
+                    trigger_map[event_name] = trigger_id
+                    record_updated(
+                        deploy_manifest,
+                        "triggers",
+                        trigger_id,
+                        trigger_name,
+                        event_name=event_name,
+                    )
+                    logs.append(_gtm_log("INFO", f"Trigger updated for event '{event_name}'"))
+                    continue
+
+                trig_resp = _gtm_request_with_retry(
+                    client,
+                    "POST",
+                    f"{base}/triggers",
+                    headers=headers,
+                    json_body=trigger_payload,
+                )
+                if trig_resp.status_code not in [200, 201]:
+                    raise RuntimeError(f"Trigger creation failed for {event_name}: {trig_resp.status_code} {trig_resp.text}")
+                trigger_id = str(trig_resp.json().get("triggerId", ""))
+                trigger_map[event_name] = trigger_id
+                record_created(
+                    deploy_manifest,
+                    "triggers",
+                    trigger_id,
+                    trigger_name,
+                    event_name=event_name,
+                )
+                created_triggers += 1
+                logs.append(_gtm_log("INFO", f"Trigger created for event '{event_name}'"))
+
+            pageview_trigger_name = f"AA|TRG|{project_key}|all_pages"
+            pageview_payload = {"name": pageview_trigger_name, "type": "pageview"}
+            pv_existing = existing_triggers_by_name.get(pageview_trigger_name)
+            pageview_trigger_id = ""
+            if pv_existing and pv_existing.get("triggerId"):
+                pageview_trigger_id = str(pv_existing.get("triggerId"))
+                pv_resp = _gtm_request_with_retry(
+                    client,
+                    "PUT",
+                    f"{base}/triggers/{pageview_trigger_id}",
+                    headers=headers,
+                    json_body=pageview_payload,
+                )
+                if pv_resp.status_code not in [200, 201]:
+                    raise RuntimeError(
+                        f"All Pages trigger update failed: {pv_resp.status_code} {pv_resp.text}"
+                    )
+                updated_triggers += 1
+                record_updated(
+                    deploy_manifest,
+                    "triggers",
+                    pageview_trigger_id,
+                    pageview_trigger_name,
+                    event_name="all_pages",
+                )
+                logs.append(_gtm_log("INFO", "All Pages trigger updated for Google Tag (googtag) base"))
+            else:
+                pv_resp = _gtm_request_with_retry(
+                    client,
+                    "POST",
+                    f"{base}/triggers",
+                    headers=headers,
+                    json_body=pageview_payload,
+                )
+                if pv_resp.status_code not in [200, 201]:
+                    raise RuntimeError(
+                        f"All Pages trigger creation failed: {pv_resp.status_code} {pv_resp.text}"
+                    )
+                pageview_trigger_id = str(pv_resp.json().get("triggerId", "")).strip()
+                if not pageview_trigger_id:
+                    raise RuntimeError("All Pages trigger created but triggerId missing in GTM response")
+                record_created(
+                    deploy_manifest,
+                    "triggers",
+                    pageview_trigger_id,
+                    pageview_trigger_name,
+                    event_name="all_pages",
+                )
+                created_triggers += 1
+                existing_triggers_by_name[pageview_trigger_name] = {
+                    "name": pageview_trigger_name,
+                    "triggerId": pageview_trigger_id,
+                }
+                logs.append(_gtm_log("INFO", "All Pages trigger created for Google Tag (googtag) base"))
+
+            logs.append(_gtm_log("SUCCESS", f"Triggers synced: created {created_triggers}, updated {updated_triggers}"))
+            steps[3] = _gtm_step(
+                "create_trigger",
+                "Create Triggers",
+                "Create custom event triggers in GTM",
+                "completed",
+                result={"triggers_created": created_triggers, "triggers_updated": updated_triggers},
+            )
+            _save_gtm_progress(db, config, status="running", current_step=4, total_steps=total_steps, steps=steps, logs=logs)
+
+            # Step 5: Google Tag (googtag) base on All Pages — same shape as Postman "Create Base Tag (Google Tag) for GA4 in Client GTM".
+            steps[4] = _gtm_step(
+                "create_base_googtag",
+                "Create Base Google Tag",
+                "Create Google Tag (googtag) for GA4 with All Pages trigger",
+                "running",
+            )
+            _save_gtm_progress(db, config, status="running", current_step=5, total_steps=total_steps, steps=steps, logs=logs)
+            if not re.match(r"^G-[A-Za-z0-9]+$", measurement_id):
+                raise RuntimeError(
+                    "Measurement ID is required and must be G-XXXXX format for client GTM Google Tag base"
+                )
+
+            existing_tags_by_name: Dict[str, Dict[str, Any]] = {}
+            tags_list_resp = _gtm_request_with_retry(
+                client,
+                "GET",
+                f"{base}/tags",
+                headers=headers,
+            )
+            if tags_list_resp.status_code == 200:
+                for item in tags_list_resp.json().get("tag", []) or []:
+                    name = str(item.get("name", "")).strip()
+                    if name:
+                        existing_tags_by_name[name] = item
+
+            base_tag_name = f"AA|TAG|{project_key}|google_tag_ga4"
+            googtag_payload: Dict[str, Any] = {
+                "name": base_tag_name,
+                "type": "googtag",
+                "parameter": _client_googtag_base_parameters(measurement_id),
+                "firingTriggerId": [pageview_trigger_id],
+            }
+            created_tags = 0
+            updated_tags = 0
+            existing_base = existing_tags_by_name.get(base_tag_name)
+            if existing_base and existing_base.get("tagId"):
+                base_tag_id = str(existing_base.get("tagId"))
+                base_resp = _gtm_request_with_retry(
+                    client,
+                    "PUT",
+                    f"{base}/tags/{base_tag_id}",
+                    headers=headers,
+                    json_body=googtag_payload,
+                )
+                if base_resp.status_code not in [200, 201]:
+                    raise RuntimeError(
+                        f"Google Tag base update failed: {base_resp.status_code} {base_resp.text}"
+                    )
+                updated_tags += 1
+                record_updated(
+                    deploy_manifest,
+                    "tags",
+                    base_tag_id,
+                    base_tag_name,
+                    is_base=True,
+                )
+                logs.append(_gtm_log("INFO", f"Google Tag (googtag) base updated: {base_tag_name}"))
+            else:
+                base_resp = _gtm_request_with_retry(
+                    client,
+                    "POST",
+                    f"{base}/tags",
+                    headers=headers,
+                    json_body=googtag_payload,
+                )
+                if base_resp.status_code not in [200, 201]:
+                    raise RuntimeError(
+                        f"Google Tag base creation failed: {base_resp.status_code} {base_resp.text}"
+                    )
+                new_base_id = str(base_resp.json().get("tagId", "")).strip()
+                if not new_base_id:
+                    raise RuntimeError("Google Tag base created but tagId missing in GTM response")
+                record_created(
+                    deploy_manifest,
+                    "tags",
+                    new_base_id,
+                    base_tag_name,
+                    is_base=True,
+                )
+                created_tags += 1
+                existing_tags_by_name[base_tag_name] = {"name": base_tag_name, "tagId": new_base_id}
+                logs.append(_gtm_log("INFO", f"Google Tag (googtag) base created: {base_tag_name}"))
+
+            logs.append(_gtm_log("SUCCESS", "Google Tag (googtag) base synced for GA4"))
+            steps[4] = _gtm_step(
+                "create_base_googtag",
+                "Create Base Google Tag",
+                "Create Google Tag (googtag) for GA4 with All Pages trigger",
+                "completed",
+                result={"base_googtag_name": base_tag_name, "all_pages_trigger_id": pageview_trigger_id},
+            )
+            _save_gtm_progress(db, config, status="running", current_step=5, total_steps=total_steps, steps=steps, logs=logs)
+
+            # Step 6: create GA4 event tags (gaawe) for all events
+            steps[5] = _gtm_step("create_tag", "Create GA4 Tags", "Create GA4 event tags in GTM", "running")
+            _save_gtm_progress(db, config, status="running", current_step=6, total_steps=total_steps, steps=steps, logs=logs)
+            for event_def in event_definitions:
+                event_name = str(event_def["event_name"])
+                tag_event_name = _gtm_trigger_event_name(event_name)
+                params: Dict[str, str] = event_def["parameters"]
+                event_settings_list = []
+                for param_name, dl_path in params.items():
+                    variable_name = variable_map.get(dl_path)
+                    if not variable_name:
+                        continue
+                    event_settings_list.append(
+                        {
+                            "type": "map",
+                            "map": [
+                                {"type": "template", "key": "parameter", "value": param_name},
+                                {"type": "template", "key": "parameterValue", "value": f"{{{{{variable_name}}}}}"},
+                            ],
+                        }
+                    )
+
+                tag_name = f"AA|TAG|{project_key}|{_sanitize_key(event_name)}|GA4"
+                if deploy_type == "server":
+                    tag_payload = {
+                        "name": tag_name,
+                        "type": "sgtmgaaw",
+                        "parameter": [
+                            {"type": "boolean", "key": "redactVisitorIp", "value": "false"},
+                            {"type": "template", "key": "epToIncludeDropdown", "value": "all"},
+                            {"type": "template", "key": "upToIncludeDropdown", "value": "all"},
+                            {"type": "template", "key": "measurementId", "value": measurement_id},
+                        ],
+                        "firingTriggerId": [trigger_map.get(event_name)] if trigger_map.get(event_name) else [],
+                        "tagFiringOption": "oncePerEvent",
+                    }
+                else:
+                    tag_payload = {
+                        "name": tag_name,
+                        "type": "gaawe",
+                        "parameter": [
+                            {"type": "boolean", "key": "sendEcommerceData", "value": "false"},
+                            {"type": "list", "key": "eventSettingsTable", "list": event_settings_list},
+                            {"type": "template", "key": "eventName", "value": tag_event_name},
+                            {"type": "template", "key": "measurementIdOverride", "value": measurement_id},
+                        ],
+                        "firingTriggerId": [trigger_map.get(event_name)] if trigger_map.get(event_name) else [],
+                        "tagFiringOption": "oncePerEvent",
+                    }
+
+                existing_tag = existing_tags_by_name.get(tag_name)
+                if existing_tag and existing_tag.get("tagId"):
+                    tag_id = str(existing_tag.get("tagId"))
+                    tag_resp = _gtm_request_with_retry(
+                        client,
+                        "PUT",
+                        f"{base}/tags/{tag_id}",
+                        headers=headers,
+                        json_body=tag_payload,
+                    )
+                    if tag_resp.status_code not in [200, 201]:
+                        raise RuntimeError(f"Tag update failed for {event_name}: {tag_resp.status_code} {tag_resp.text}")
+                    updated_tags += 1
+                    record_updated(
+                        deploy_manifest,
+                        "tags",
+                        tag_id,
+                        tag_name,
+                        event_name=event_name,
+                    )
+                    logs.append(_gtm_log("INFO", f"GA4 tag updated for event '{event_name}'"))
+                    continue
+
+                tag_resp = _gtm_request_with_retry(
+                    client,
+                    "POST",
+                    f"{base}/tags",
+                    headers=headers,
+                    json_body=tag_payload,
+                )
+                if tag_resp.status_code not in [200, 201]:
+                    raise RuntimeError(f"Tag creation failed for {event_name}: {tag_resp.status_code} {tag_resp.text}")
+                new_tag_id = str(tag_resp.json().get("tagId", "")).strip()
+                record_created(
+                    deploy_manifest,
+                    "tags",
+                    new_tag_id,
+                    tag_name,
+                    event_name=event_name,
+                )
+                created_tags += 1
+                logs.append(_gtm_log("INFO", f"GA4 tag created for event '{event_name}'"))
+
+            logs.append(_gtm_log("SUCCESS", f"Tags synced: created {created_tags}, updated {updated_tags}"))
+            steps[5] = _gtm_step(
+                "create_tag",
+                "Create GA4 Tags",
+                "Create GA4 event tags in GTM",
+                "completed",
+                result={"tags_created": created_tags, "tags_updated": updated_tags},
+            )
+            _save_gtm_progress(db, config, status="running", current_step=6, total_steps=total_steps, steps=steps, logs=logs)
+
+            # Step 7: create container version
+            steps[6] = _gtm_step("create_version", "Create Version", "Create GTM container version", "running")
+            _save_gtm_progress(db, config, status="running", current_step=7, total_steps=total_steps, steps=steps, logs=logs)
+            version_resp = _gtm_request_with_retry(
+                client,
+                "POST",
+                f"{base}:create_version",
+                headers=headers,
+                json_body={"name": f"Auto Analytics GTM Deploy {int(time.time())}"},
+            )
+            if version_resp.status_code not in [200, 201]:
+                raise RuntimeError(f"Version creation failed: {version_resp.status_code} {version_resp.text}")
+            version_data = version_resp.json() if version_resp.headers.get("content-type", "").startswith("application/json") else {}
+            if isinstance(version_data, dict) and version_data.get("compilerError") is True:
+                logs.append(
+                    _gtm_log(
+                        "WARNING",
+                        "GTM create_version set compilerError=true; continuing to publish. If publish fails, open the container in Tag Manager and fix any workspace issues.",
+                    )
+                )
+            container_version = version_data.get("containerVersion", {}) if isinstance(version_data, dict) else {}
+            if not isinstance(container_version, dict):
+                container_version = {}
+            new_ws = (
+                str(version_data.get("newWorkspacePath") or "").strip()
+                if isinstance(version_data, dict)
+                else ""
+            )
+            if new_ws:
+                logs.append(
+                    _gtm_log(
+                        "INFO",
+                        f"GTM created a new default workspace after versioning: {new_ws}. Update workspace ID in config before the next deploy if needed.",
+                    )
+                )
+            version_id = str(container_version.get("containerVersionId", "")).strip()
+            if not version_id:
+                version_path = str(container_version.get("path", "")).strip()
+                if version_path:
+                    version_id = version_path.split("/")[-1]
+            if not version_id:
+                raise RuntimeError("Version creation succeeded but version id not found in response")
+            publish_paths = _gtm_publish_rel_candidates(
+                container_version, account_id, container_id, version_id
+            )
+            logs.append(
+                _gtm_log(
+                    "INFO",
+                    f"GTM publish candidate paths: {publish_paths}",
+                )
+            )
+            logs.append(_gtm_log("SUCCESS", f"Container version created: {version_id}"))
+            steps[6] = _gtm_step(
+                "create_version",
+                "Create Version",
+                "Create GTM container version",
+                "completed",
+                result={"version_id": version_id, "publish_paths": publish_paths},
+            )
+            _save_gtm_progress(db, config, status="running", current_step=7, total_steps=total_steps, steps=steps, logs=logs)
+
+            # Step 8: publish version (fallback paths + try without fingerprint before with)
+            steps[7] = _gtm_step("publish_version", "Publish Version", "Publish GTM container version", "running")
+            _save_gtm_progress(db, config, status="running", current_step=8, total_steps=total_steps, steps=steps, logs=logs)
+            publish_resp = _gtm_request_publish_container_version(
+                client,
+                headers,
+                container_version,
+                account_id,
+                container_id,
+                version_id,
+                rels=publish_paths,
+            )
+            if publish_resp.status_code not in [200, 201]:
+                raise RuntimeError(f"Publish failed: {publish_resp.status_code} {publish_resp.text}")
+            logs.append(_gtm_log("SUCCESS", f"Published container version: {version_id}"))
+            steps[7] = _gtm_step(
+                "publish_version",
+                "Publish Version",
+                "Publish GTM container version",
+                "completed",
+                result={"published_version_id": version_id},
+            )
+            _save_gtm_progress(db, config, status="running", current_step=8, total_steps=total_steps, steps=steps, logs=logs)
+            finalize_deploy_workspace_after_publish(
+                config,
+                workspace_id_used=workspace_id,
+                version_data=version_data if isinstance(version_data, dict) else {},
+                deploy_manifest=deploy_manifest,
+            )
+            if deploy_manifest.get("post_publish_workspace_id"):
+                logs.append(
+                    _gtm_log(
+                        "INFO",
+                        f"GTM active workspace saved as {deploy_manifest['post_publish_workspace_id']}",
+                    )
+                )
+
+            results = {
+                "deploy_type": deploy_type,
+                "deploy_type_label": deploy_type_label,
+                "property_name": "GTM Container",
+                "property_id": container_id,
+                "extensions_count": 0,
+                "data_elements_count": created_variables,
+                "rules_count": created_triggers,
+                "environments_count": 1,
+                "head_tag_scripts": {},
+                "tags_count": created_tags,
+                "tags_updated": updated_tags,
+                "triggers_updated": updated_triggers,
+                "variables_updated": updated_variables,
+                "events_covered": len(event_definitions),
+                "published_version_id": version_id,
+                "deploy_manifest": deploy_manifest,
+            }
+            logs.append(_gtm_log("SUCCESS", "GTM deploy implementation completed successfully"))
+            append_gtm_heal_history(
+                config,
+                implementation_id,
+                deploy_manifest,
+                actor_email=actor_email,
+                actor_user_id=actor_user_id,
+            )
+            _save_gtm_progress(
+                db, config,
+                status="completed",
+                current_step=total_steps,
+                total_steps=total_steps,
+                steps=steps,
+                logs=logs,
+                results=results,
+            )
+            log_activity_for_actor(
+                db,
+                actor_user_id=actor_user_id,
+                actor_email=actor_email,
+                category="deploy",
+                action="GTM_DEPLOY_COMPLETE",
+                description=f"Completed GTM deploy for project {project_id or config.project_id}",
+                details={
+                    "project_id": project_id or config.project_id,
+                    "config_id": config_id,
+                    "implementation_id": implementation_id,
+                    "platform": "gtm",
+                    "deploy_type": deploy_type,
+                },
+            )
+            original_audit_id = (heal_context or {}).get("original_audit_id")
+            if original_audit_id:
+                from core.audit_workflow_timing import complete_auto_heal_stage
+
+                complete_auto_heal_stage(
+                    int(original_audit_id),
+                    success=True,
+                    implementation_id=implementation_id,
+                )
+    except Exception as e:
+        original_audit_id = (heal_context or {}).get("original_audit_id")
+        if original_audit_id:
+            try:
+                from core.audit_workflow_timing import complete_auto_heal_stage
+
+                complete_auto_heal_stage(
+                    int(original_audit_id),
+                    success=False,
+                    implementation_id=implementation_id,
+                )
+            except Exception as timing_error:
+                logger.warning(
+                    "Failed to record GTM Auto-Heal timing failure for audit_id=%s: %s",
+                    original_audit_id,
+                    timing_error,
+                )
+        try:
+            config = db.get(AutotagConfigureDB, config_id)
+            if config:
+                logs.append(_gtm_log("ERROR", f"GTM deployment failed: {str(e)}"))
+                _save_gtm_progress(
+                    db, config,
+                    status="error",
+                    current_step=0,
+                    total_steps=total_steps,
+                    steps=steps,
+                    logs=logs,
+                    error=str(e),
+                )
+                log_activity_for_actor(
+                    db,
+                    actor_user_id=actor_user_id,
+                    actor_email=actor_email,
+                    category="deploy",
+                    action="GTM_DEPLOY_FAILED",
+                    description=f"GTM deploy failed for project {project_id or config.project_id}",
+                    details={
+                        "project_id": project_id or config.project_id,
+                        "config_id": config_id,
+                        "implementation_id": implementation_id,
+                        "platform": "gtm",
+                        "error": str(e),
+                    },
+                )
+        except Exception as persist_error:
+            logger.error(
+                "Failed to persist GTM deploy failure state for config %s: %s",
+                config_id,
+                persist_error,
+                exc_info=True,
+                extra={"implementation_id": implementation_id},
+            )
+            try:
+                db.rollback()
+            except Exception as rollback_error:
+                logger.warning(
+                    "GTM deploy failure rollback failed for config %s: %s",
+                    config_id,
+                    rollback_error,
+                    exc_info=True,
+                )
+    finally:
+        db.close()
+
+
+class GtmHealExecutor:
+    """IHealExecutor concrete for GTM heal/deploy."""
+
+    def execute(self, heal_rows: list, config: Any) -> dict:
+        cfg = config if isinstance(config, dict) else {}
+        heal_context = cfg.get("heal_context") or {}
+        if heal_rows:
+            heal_context = dict(heal_context)
+            heal_context["heal_rows"] = heal_rows
+
+        implementation_id = str(cfg.get("implementation_id") or "")
+        config_id = int(cfg.get("config_id") or 0)
+        _execute_gtm_implementation_with_db_update(
+            implementation_id,
+            config_id,
+            heal_context,
+            cfg.get("actor_user_id"),
+            cfg.get("actor_email"),
+            cfg.get("project_id"),
+        )
+        return {
+            "status": "completed",
+            "implementation_id": implementation_id,
+            "config_id": config_id,
+        }
