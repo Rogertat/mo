@@ -39,7 +39,7 @@ from models import (
     PropertyDB,
     TypeDB,
 )
-from routers.base_routes import (
+from controllers.base_controller import (
     init_admin_user,
     init_entity_table,
     init_industries,

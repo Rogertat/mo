@@ -1,3 +1,3 @@
 from util.module_mirror import mirror_module
 
-mirror_module(globals(), "core.aep_connect_options")
+mirror_module(globals(), "core.platform.aep_websdk.connect_options")

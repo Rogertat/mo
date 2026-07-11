@@ -21,7 +21,7 @@ from autotag_main import (
     resolve_configured_launch_property_id,
 )
 from models import AutotagConfigureDB
-from repositories.autotag_config_repository import persist_schema_details_on_session
+from db.query.autotag_config_queries import persist_schema_details_on_session
 from services.aep_config import (
     PLACEHOLDER_DATASTREAM_ID,
     has_real_datastream_id,

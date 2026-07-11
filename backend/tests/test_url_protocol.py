@@ -2,7 +2,7 @@
 
 import pytest
 
-from services.url_protocol import (
+from util.url_protocol import (
     ensure_url_with_protocol,
     is_localhost_host,
 )

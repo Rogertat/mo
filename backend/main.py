@@ -85,8 +85,8 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 from pydantic import BaseModel
 
-from jwt_auth import _jwt_secret
-from monitoring.exception_handlers import register_exception_handlers
+from middleware.jwt_auth import _jwt_secret
+from middleware.exception_handlers import register_exception_handlers
 from monitoring.logging_config import setup_application_logging
 
 setup_application_logging()
@@ -203,7 +203,7 @@ except ImportError:
 
 # Import XRapper Analytics Validation
 try:
-    from validation_endpoints import router as validation_router
+    from controllers.validation_controller import router as validation_router
     validation_available = True
     logger.info("XRapper Analytics Validation module imported successfully")
 except ImportError as e:
@@ -857,7 +857,7 @@ app.add_middleware(
     expose_headers=["Content-Type", "Authorization", "X-Request-ID"],
 )
 
-from monitoring.request_logging import ApiRequestLoggingMiddleware
+from middleware.request_logging import ApiRequestLoggingMiddleware
 
 app.add_middleware(ApiRequestLoggingMiddleware)
 

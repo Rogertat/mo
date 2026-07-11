@@ -19,7 +19,7 @@ from core.constants.audit_filter import (
 )
 
 _REGISTRY_PATH = (
-    Path(__file__).resolve().parent.parent / "data" / "audit_interaction_registry.json"
+    Path(__file__).resolve().parent / "constants" / "audit_interaction_registry.json"
 )
 
 

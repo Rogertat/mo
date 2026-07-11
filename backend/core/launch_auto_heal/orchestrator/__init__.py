@@ -1,3 +1,5 @@
-"""Heal job orchestration for Adobe Launch."""
+"""Compat shim — canonical module is ``core.heal.launch.orchestrator``."""
+import importlib as _importlib
 
-__all__: list[str] = []
+_mod = _importlib.import_module("core.heal.launch.orchestrator")
+globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})

@@ -1,3 +1,2 @@
-from util.module_mirror import mirror_module
-
-mirror_module(globals(), "core.url_protocol")
+"""Compat shim — canonical module is ``util.url_protocol``."""
+from util.url_protocol import *  # noqa: F401,F403

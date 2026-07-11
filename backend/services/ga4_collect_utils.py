@@ -1,3 +1,3 @@
 from util.module_mirror import mirror_module
 
-mirror_module(globals(), "core.ga4_collect_utils")
+mirror_module(globals(), "core.platform.gtm.ga4_collect_utils")

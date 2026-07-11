@@ -1,8 +1,5 @@
-"""Scroll subtype probe package."""
+"""Compat shim package — prefer ``core.interaction.scroll_probes``."""
+import importlib as _importlib
 
-from core.scroll_probes.scroll_subtype_probes import (
-    run_scroll_subtype_audits,
-    scroll_subtype_keys_for_scope,
-)
-
-__all__ = ["run_scroll_subtype_audits", "scroll_subtype_keys_for_scope"]
+_mod = _importlib.import_module("core.interaction.scroll_probes")
+globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})

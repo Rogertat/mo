@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session
 
 from database import get_db
-from repositories.audit_interaction_filter_repository import (
+from db.query.audit_interaction_filter_queries import (
     create_filter_key_row,
     create_mapping_row,
     deactivate_filter_key_row,

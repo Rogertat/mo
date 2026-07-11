@@ -4,7 +4,7 @@ from sqlmodel import Session, select, desc, delete, SQLModel
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional, Dict, Any, Union
 from sqlalchemy import func
-from database import get_db, get_db_readonly, engine
+from db.engine import get_db, get_db_readonly, engine
 import asyncio
 import sys
 import os
@@ -16,29 +16,34 @@ from models import (
     AuditDB, AuditLogDB, AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB, AutotagDB, AuditSessionLogDB, AuditScheduleDB,
     utc_now
 )
-from schemas import (
-    Project, ProjectCreate, ProjectUpdate,
-    CategoryCreate, CategoryUpdate, Platform,
-    Environment, AnalyticsTool, User, UserCreate, UserLogin, UserUpdate, UserStatusUpdate, BulkDeleteUsersRequest, TokenResponse,
-    EventCreate, EventUpdate, Category, IndustryResponse, IndustryCreateRequest,
+from models.project_schemas import Project, ProjectCreate, ProjectUpdate
+from models.industry_schemas import Platform, Environment, AnalyticsTool, IndustryResponse, IndustryCreateRequest
+from models.user_schemas import (
+    User, UserCreate, UserLogin, UserUpdate, UserStatusUpdate, BulkDeleteUsersRequest, TokenResponse,
+)
+from models.event_schemas import EventCreate, EventUpdate
+from models.mapping_schemas import CategoryCreate, CategoryUpdate, Category
+from models.audit_schemas import (
     Audit, AuditCreate, AuditUpdate, AuditLog, AuditLogCreate, AuditLogUpdate,
     AuditSchedule, AuditScheduleCreate, AuditScheduleUpdate,
+)
+from models.analytics_presence_schemas import (
     AnalyticsPresenceAudit, AnalyticsPresenceAuditCreate, AnalyticsPresenceAuditUpdate,
     AnalyticsPresenceScenario, AnalyticsPresenceScenarioCreate, AnalyticsPresenceScenarioUpdate,
     AnalyticsPresenceAuditRequest, AnalyticsPresenceAuditResponse, AnalyticsPresenceAuditSummary,
     PlatformAuditSlot, MultiPlatformAuditResponse, AuditGroupLookupResponse,
     DetectLaunchersRequest, DetectLaunchersResponse,
 )
-from auth import create_user, authenticate_user, get_users, get_password_hash, verify_password
-from jwt_auth import create_access_token, get_current_user
+from middleware.auth import create_user, authenticate_user, get_users, get_password_hash, verify_password
+from middleware.jwt_auth import create_access_token, get_current_user
 from services.activity_log_service import log_activity, log_activity_for_actor, safe_json_string
 from services.comprehensive_audit_service import ComprehensiveAuditService
 import json
 import traceback
 import logging
 import uuid
-from websocket_manager import websocket_manager
-from websocket_auth import get_websocket_auth_middleware
+from core.realtime.websocket_manager import websocket_manager
+from middleware.websocket_auth import get_websocket_auth_middleware
 from services.web_proxy_settings import WEB_PROXY_SETTING_KEY
 from sqlalchemy import text, union_all
 from sqlalchemy.orm import load_only

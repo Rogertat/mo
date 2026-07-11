@@ -22,7 +22,7 @@ from models import (
     UserDB,
 )
 from routers import deploy_request_routes
-from routers.deploy_request_routes import get_scan_runner
+from controllers.deploy_request_controller import get_scan_runner
 from services.deploy_recheck import (
     ERROR,
     FAILED,

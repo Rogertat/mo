@@ -87,7 +87,7 @@ async def test_orchestrator_threads_same_correlation_and_tenant_to_deploy(monkey
         captured.update(kw)
         return {"applied": [{"scenario_id": "aep_button_click_tracking"}], "manifest": {}, "mock": True}
 
-    monkeypatch.setattr("services.aep_heal_orchestrator.run_aep_heal_fix", fake_deploy)
+    monkeypatch.setattr("core.heal.aep.orchestrator.run_aep_heal_fix", fake_deploy)
     plan = build_aep_heal_plan(None, {"scenario_ids": ["aep_button_click_tracking"]})
     res = await AepHealOrchestrator(MockTagsClient()).execute(
         heal_plan=plan, url="https://site.com", property_id="P",

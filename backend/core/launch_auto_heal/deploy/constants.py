@@ -1,13 +1,5 @@
-from core.constants.deploy import (
-    LAUNCH_LIBRARY_ADD_ORDER,
-    LAUNCH_LIBRARY_BUILD_MAX_WAIT_SEC,
-    LAUNCH_LIBRARY_BUILD_POLL_INTERVAL_SEC,
-    LAUNCH_LIBRARY_RESOURCE_TYPES,
-)
+"""Compat shim — canonical module is ``core.heal.launch.deploy.constants``."""
+import importlib as _importlib
 
-__all__ = [
-    "LAUNCH_LIBRARY_ADD_ORDER",
-    "LAUNCH_LIBRARY_BUILD_MAX_WAIT_SEC",
-    "LAUNCH_LIBRARY_BUILD_POLL_INTERVAL_SEC",
-    "LAUNCH_LIBRARY_RESOURCE_TYPES",
-]
+_mod = _importlib.import_module("core.heal.launch.deploy.constants")
+globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})

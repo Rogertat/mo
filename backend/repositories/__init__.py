@@ -1,3 +1,4 @@
+"""Compat package — prefer ``db.query.*_queries``. Deleted after Step 1.10."""
 from db.query.autotag_config_queries import (
     close_read_session,
     find_config_by_implementation_id,

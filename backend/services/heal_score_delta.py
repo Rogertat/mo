@@ -1,3 +1,3 @@
 from util.module_mirror import mirror_module
 
-mirror_module(globals(), "core.heal_score_delta")
+mirror_module(globals(), "core.heal.score_delta")

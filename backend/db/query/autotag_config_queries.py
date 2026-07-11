@@ -11,7 +11,7 @@ from typing import Optional
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, select
 
-from database import engine
+from db.engine import engine
 from models import AutotagConfigureDB
 from services.launch_auto_heal.core.history import (
     load_adobe_manifest_from_config,

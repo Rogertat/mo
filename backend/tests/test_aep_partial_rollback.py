@@ -200,7 +200,7 @@ class _FakeConfig:
 def partial_harness(monkeypatch, tmp_path):
     from database import get_db
     from jwt_auth import get_current_user
-    import routers.autotag_routes as routes
+    import controllers.autotag_controller as routes
     import services.aep_heal_run_logger as run_logger_module
 
     import services.tags_client as tags_client_module

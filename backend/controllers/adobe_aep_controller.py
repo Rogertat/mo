@@ -12,7 +12,7 @@ from pathlib import Path
 
 from database import get_db
 from models import AutotagDB, ProjectDB
-from schemas import Autotag
+from models.autotag_schemas import Autotag
 
 logger = logging.getLogger(__name__)
 

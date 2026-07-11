@@ -1,3 +1,5 @@
-"""Shared Adobe Launch Auto-Heal logic (interaction-agnostic)."""
+"""Compat shim — canonical module is ``core.heal.launch.core``."""
+import importlib as _importlib
 
-__all__: list[str] = []
+_mod = _importlib.import_module("core.heal.launch.core")
+globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})

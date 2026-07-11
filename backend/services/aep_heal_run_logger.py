@@ -1,3 +1,3 @@
 from util.module_mirror import mirror_module
 
-mirror_module(globals(), "core.aep_heal_run_logger")
+mirror_module(globals(), "core.heal.aep.run_logger")

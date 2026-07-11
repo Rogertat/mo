@@ -70,7 +70,7 @@ class _FakeConfig:
 def rollback_harness(monkeypatch, tmp_path):
     from database import get_db
     from jwt_auth import get_current_user
-    import routers.autotag_routes as routes
+    import controllers.autotag_controller as routes
     import services.aep_heal_run_logger as run_logger_module
 
     # Keep test log output out of the real backend/logs/ folders.
@@ -112,7 +112,7 @@ def _post(client):
 
 
 def test_rollback_completes_and_marks_manifest(rollback_harness, monkeypatch):
-    import routers.autotag_routes as routes
+    import controllers.autotag_controller as routes
     import services.tags_client as tags_client_module
     from services.tags_client import MockTagsClient
 
@@ -139,7 +139,7 @@ def test_rollback_completes_and_marks_manifest(rollback_harness, monkeypatch):
 
 
 def test_rollback_always_builds_authenticated_tags_client(rollback_harness, monkeypatch):
-    import routers.autotag_routes as routes
+    import controllers.autotag_controller as routes
     import services.tags_client as tags_client_module
     from services.tags_client import MockTagsClient
 

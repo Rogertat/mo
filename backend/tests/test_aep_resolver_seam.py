@@ -44,7 +44,7 @@ def _ctx(key="button_click", gap=GapCode.MISSING_TRACKING, scenario_id=None, cor
 
 
 def _enable(monkeypatch, on=True):
-    monkeypatch.setattr("services.heal_gap_resolver._aep_heal_enabled", lambda: on)
+    monkeypatch.setattr("core.heal.launch.core.gap_resolver._aep_heal_enabled", lambda: on)
 
 
 # ------------------------------- bridge (pure) ------------------------------- #

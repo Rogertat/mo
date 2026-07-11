@@ -1,3 +1,3 @@
 from util.module_mirror import mirror_module
 
-mirror_module(globals(), "core.project_uniqueness")
+mirror_module(globals(), "core.governance.project")

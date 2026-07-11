@@ -65,7 +65,7 @@ def test_runs_and_persists_when_enabled(monkeypatch):
     async def fake_proof(_cd, *, page_factory):
         return {"status": "ok", "proof": {"all_pass": True}, "negative_control": {"ok": True}}
 
-    monkeypatch.setattr("services.aep_heal_proof_service.run_aep_heal_proof_for_config", fake_proof)
+    monkeypatch.setattr("core.heal.aep.proof_service.run_aep_heal_proof_for_config", fake_proof)
     config = _FakeConfig(_aep_cd())
     db = _FakeDB(config)
 

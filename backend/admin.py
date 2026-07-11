@@ -13,7 +13,7 @@ from models import (
     MapGoalIndustryDB, AutotagDB
 )
 
-from schemas import (
+from models.mapping_schemas import (
     MapGoalKpiCategoryKpiCreate,
     MapGoalKpiCategoryKpiUpdate
 )

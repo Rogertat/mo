@@ -1,19 +1,5 @@
-"""Pluggable audit stage pipeline for interaction orchestration."""
+"""Compat shim — canonical module is ``core.audit.pipeline``."""
+import importlib as _importlib
 
-from core.audit_pipeline.models import AuditStageSpec, StageContext, StageResult
-from core.audit_pipeline.pipeline import AuditPipeline
-from core.audit_pipeline.presets import (
-    build_aep_interaction_specs,
-    build_gtm_interaction_specs,
-    build_launch_interaction_specs,
-)
-
-__all__ = [
-    "AuditPipeline",
-    "AuditStageSpec",
-    "StageContext",
-    "StageResult",
-    "build_aep_interaction_specs",
-    "build_gtm_interaction_specs",
-    "build_launch_interaction_specs",
-]
+_mod = _importlib.import_module("core.audit.pipeline")
+globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})

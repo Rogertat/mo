@@ -8,14 +8,26 @@ from models import MapGoalIndustryDB, Industry as IndustryDB
 import json
 import uuid
 import logging
-from database import get_db
+from db.engine import get_db
 from models import (
     MapGoalKpiDB, MapGoalKpiCategoryDB, MapKpiCategoryKpiDB, 
     MapKpiMetricDB, MapKpiDimensionDB, MapMetricEventDB,
     MapDimensionEvarDB, MapDimensionPropertyDB, KpiStructuredDetailsDB,  # Changed KpiDetailsDB to KpiStructuredDetailsDB
     GoalDB, KpiCategoryDB, KpiDB, MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB,ProjectDB,KpiCategoryRequest, ProjectCompleteDetailsDB, ProjectDB,  MapGoalIndustryDB, Industry 
 )
-from schemas import (
+from models.project_schemas import ProjectStatusUpdate
+from models.industry_schemas import (
+    MapGoalIndustryCreate,
+    MapGoalIndustryUpdate,
+    MapGoalIndustryBase,
+    GoalIndustryMappingRequest,
+)
+from models.autotag_schemas import (
+    XrapperUpdateRequest,
+    XrapperUpdateResponse,
+    XrapperGetResponse,
+)
+from models.mapping_schemas import (
     MapGoalKpiCreate, MapGoalKpiUpdate,
     MapGoalKpiCategoryCreate, MapGoalKpiCategoryUpdate,
     MapKpiCategoryKpiCreate, MapKpiCategoryKpiUpdate,
@@ -37,14 +49,6 @@ from schemas import (
     KpiCategoryDetailsCreate,
     GoalDetailsCreate, 
     KpiRelationshipRequest,
-    ProjectStatusUpdate,
-    MapGoalIndustryCreate, 
-    MapGoalIndustryUpdate, 
-    MapGoalIndustryBase,
-    GoalIndustryMappingRequest,
-    XrapperUpdateRequest, 
-    XrapperUpdateResponse,
-    XrapperGetResponse
 )
 from jwt_auth import get_current_user
 from models import UserDB

@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 from sqlmodel import Session
 
 from database import DatabaseSessionManager
-from repositories.audit_interaction_filter_repository import (
+from db.query.audit_interaction_filter_queries import (
     load_audit_interaction_filters,
     replace_audit_interaction_filters,
     seed_default_audit_interaction_filters,

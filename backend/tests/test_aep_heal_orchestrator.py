@@ -149,7 +149,7 @@ async def test_deploy_failure_before_any_create_is_isolated(monkeypatch):
     async def boom(*_a, **_k):
         raise RuntimeError("reactor down")
 
-    monkeypatch.setattr("services.aep_heal_orchestrator.run_aep_heal_fix", boom)
+    monkeypatch.setattr("core.heal.aep.orchestrator.run_aep_heal_fix", boom)
     res = await _orch().execute(
         heal_plan=_plan(["aep_button_click_tracking"]),
         url=URL,
@@ -182,8 +182,8 @@ async def test_partial_deploy_failure_cleans_up_created_resources(monkeypatch):
         rollback_calls["environment_id"] = environment_id
         return {"rolled_back": True, "deleted": {"rules": ["RLpartial"], "data_elements": ["DEpartial"]}}
 
-    monkeypatch.setattr("services.aep_heal_orchestrator.run_aep_heal_fix", fail_after_create)
-    monkeypatch.setattr("services.aep_heal_orchestrator.run_aep_heal_rollback", spy_rollback)
+    monkeypatch.setattr("core.heal.aep.orchestrator.run_aep_heal_fix", fail_after_create)
+    monkeypatch.setattr("core.heal.aep.orchestrator.run_aep_heal_rollback", spy_rollback)
 
     res = await _orch().execute(
         heal_plan=_plan(["aep_button_click_tracking"]),

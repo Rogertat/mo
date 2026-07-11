@@ -1,3 +1,3 @@
 from util.module_mirror import mirror_module
 
-mirror_module(globals(), "core.adobe_launch_setup_summary")
+mirror_module(globals(), "core.platform.launch.setup_summary")

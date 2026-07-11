@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from services.quick_scan import config
-from services.quick_scan.concurrency import ScanConcurrencyLimiter, scan_concurrency
+from core.quick_scan import config
+from core.quick_scan.concurrency import ScanConcurrencyLimiter, scan_concurrency
 
 
 class TestScanConcurrencyLimiter:

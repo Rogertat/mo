@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 from models import AnalyticsPresenceAuditDB
-from routers.base_routes import (
+from controllers.base_controller import (
     _analytics_presence_audit_list_statement,
     _fetch_analytics_presence_audits_for_projects,
 )
@@ -34,7 +34,7 @@ def test_fetch_returns_empty_for_non_positive_limit():
     assert _fetch_analytics_presence_audits_for_projects(MagicMock(), [1, 2], 0) == {}
 
 
-@patch("routers.base_routes._ensure_analytics_presence_indexes")
+@patch("controllers.base_controller._ensure_analytics_presence_indexes")
 def test_fetch_queries_each_project_with_limit(mock_ensure_indexes):
     db = MagicMock()
     project_one_rows = [_make_audit(1, 10, datetime(2026, 1, 1, tzinfo=timezone.utc))]
@@ -53,7 +53,7 @@ def test_fetch_queries_each_project_with_limit(mock_ensure_indexes):
     assert result == {10: project_one_rows, 20: project_two_rows}
 
 
-@patch("routers.base_routes._ensure_analytics_presence_indexes")
+@patch("controllers.base_controller._ensure_analytics_presence_indexes")
 def test_fetch_falls_back_to_per_project_when_union_fails(mock_ensure_indexes):
     db = MagicMock()
     row = _make_audit(7, 99, datetime(2026, 2, 1, tzinfo=timezone.utc))
@@ -68,7 +68,7 @@ def test_fetch_falls_back_to_per_project_when_union_fails(mock_ensure_indexes):
     assert result == {99: [row]}
 
 
-@patch("routers.base_routes._ensure_analytics_presence_indexes")
+@patch("controllers.base_controller._ensure_analytics_presence_indexes")
 def test_fetch_omits_projects_without_audits(mock_ensure_indexes):
     db = MagicMock()
     db.exec.return_value = MagicMock(all=MagicMock(return_value=[]))

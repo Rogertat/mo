@@ -1,3 +1,3 @@
 from util.module_mirror import mirror_module
 
-mirror_module(globals(), "core.adobe_launch_rule_components")
+mirror_module(globals(), "core.platform.launch.rule_components")

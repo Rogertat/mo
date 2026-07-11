@@ -16,9 +16,9 @@ from fastapi.responses import JSONResponse
 import os
 
 # Import our custom modules
-from response_logger import ResponseLogger, ResponseMiddleware
-from file_manager import LogFileManager
-from logging_config import setup_response_logging, get_current_run_log_path
+from middleware.decorators import ResponseLogger, ResponseMiddleware
+from util.file_manager import LogFileManager
+from monitoring.logging_config import setup_response_logging, get_current_run_log_path
 
 # 🔁 Define constants at the top
 DOMAIN_REGEX = r'^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'

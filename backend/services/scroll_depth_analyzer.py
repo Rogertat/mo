@@ -1,3 +1,4 @@
 from util.module_mirror import mirror_module
 
-mirror_module(globals(), "core.scroll_depth_analyzer")
+mirror_module(globals(), "core.interaction.scroll_engine")
+

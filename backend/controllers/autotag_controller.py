@@ -4,7 +4,7 @@ from typing import List, Optional, Dict, Any
 from database import get_db, engine, DatabaseSessionManager
 from models import AutotagDB, ProjectDB, AutotagConfigureDB, ProjectCompleteDetailsDB, UserDB
 from jwt_auth import get_current_user
-from schemas import AutotagCreate, AutotagUpdate, Autotag, AutotagCompletionResponse, AutotagScriptResponse
+from models.autotag_schemas import AutotagCreate, AutotagUpdate, Autotag, AutotagCompletionResponse, AutotagScriptResponse
 import httpx
 import logging
 from pydantic import BaseModel, Field
@@ -80,7 +80,7 @@ from services.gtm_rollback_service import (
     finalize_deploy_workspace_after_publish,
     find_config_by_implementation_id,
 )
-from repositories.autotag_config_repository import close_read_session
+from db.query.autotag_config_queries import close_read_session
 from services.gtm_workspace_utils import (
     create_container_workspace,
     persist_workspace_on_config,

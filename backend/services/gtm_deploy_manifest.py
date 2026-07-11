@@ -1,3 +1,3 @@
 from util.module_mirror import mirror_module
 
-mirror_module(globals(), "core.gtm_deploy_manifest")
+mirror_module(globals(), "core.platform.gtm.manifest")

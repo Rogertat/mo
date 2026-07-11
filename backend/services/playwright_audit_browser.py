@@ -1,3 +1,3 @@
 from util.module_mirror import mirror_module
 
-mirror_module(globals(), "core.playwright_audit_browser")
+mirror_module(globals(), "core.browser.audit_browser")

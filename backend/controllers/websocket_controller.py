@@ -12,7 +12,7 @@ import json
 from datetime import datetime
 
 from database import get_db, get_db_session
-from websocket_manager import websocket_manager
+from core.realtime.websocket_manager import websocket_manager
 from services.audit_logger import AuditLogManager
 from websocket_auth import get_websocket_auth_middleware
 

@@ -1,29 +1,14 @@
-#!/usr/bin/env python3
-"""Create heal_interaction_mappings table (also created by SQLModel metadata on startup)."""
-
+"""Compat shim — canonical migration is ``db.migration.add_heal_interaction_mappings_table``."""
 from __future__ import annotations
 
-import logging
+import runpy
 import sys
 from pathlib import Path
 
-backend_dir = Path(__file__).parent.parent
-sys.path.insert(0, str(backend_dir))
-
-from database import create_db_and_tables
-from services.heal_interaction_config_service import bootstrap_heal_interaction_mappings
-
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
-
-
-def main() -> int:
-    logger.info("Creating heal_interaction_mappings table and seeding defaults")
-    create_db_and_tables()
-    inserted = bootstrap_heal_interaction_mappings()
-    logger.info("Seed complete (%s rows inserted)", inserted)
-    return 0
-
+_TARGET = Path(__file__).resolve().parent.parent / "db" / "migration" / "add_heal_interaction_mappings_table.py"
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    runpy.run_path(str(_TARGET), run_name="__main__")
+else:
+    _mod = runpy.run_path(str(_TARGET), run_name="_migration_shim")
+    globals().update({k: v for k, v in _mod.items() if not str(k).startswith("_")})
