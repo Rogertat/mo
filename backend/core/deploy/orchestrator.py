@@ -38,6 +38,7 @@ from core.platform.launch.rule_components import (
     interaction_rule_requires_send_beacon,
     is_pageload_trigger as _is_pageload_trigger,
     match_rules_by_name,
+    normalize_launch_send_beacon_link_type,
     resolve_global_page_event_name,
     rule_component_manifests_match,
     rule_requires_send_beacon,
@@ -1189,7 +1190,9 @@ class AutotagService:
                                 ).strip()
                                 link_settings = {
                                     "linkName": metric_name,
-                                    "linkType": launch_link_type or "o",
+                                    "linkType": normalize_launch_send_beacon_link_type(
+                                        launch_link_type or "o"
+                                    ),
                                 }
 
                             # Get associated dimensions and eVars for this metric/event

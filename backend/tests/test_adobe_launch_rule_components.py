@@ -152,6 +152,17 @@ def test_build_send_beacon_settings_for_link_rule():
     }
 
 
+def test_build_send_beacon_settings_normalizes_pe_link_type():
+    rule = _interaction_rule()
+    rule["link_settings"] = {"linkName": "Logo / Home Click", "linkType": "lnk_o"}
+    settings = build_send_beacon_settings(rule)
+    assert settings == {
+        "type": "link",
+        "linkName": "Logo / Home Click",
+        "linkType": "o",
+    }
+
+
 def test_build_rule_component_payloads_includes_send_beacon_for_interaction_rule():
     extension_ids = {
         "client-data-layer": "EX_CDL",

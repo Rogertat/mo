@@ -239,7 +239,12 @@ def validate_beacon_payload_mapping(
             f"Multiple interaction beacons detected ({len(ss_urls)}); expected at most {max_beacons}"
         )
 
-    expected_pe = str(launch_link_type or "").strip()
+    # Launch stores linkType as o|d|e; AppMeasurement beacons use pe=lnk_o|lnk_d|lnk_e.
+    raw_link = str(launch_link_type or "").strip().lower()
+    if raw_link in {"o", "d", "e"}:
+        expected_pe = f"lnk_{raw_link}"
+    else:
+        expected_pe = raw_link
     if expected_pe:
         matching_pe = [row for row in parsed_rows if str(row.get("pe") or "") == expected_pe]
         if not matching_pe:

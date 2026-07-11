@@ -87,7 +87,7 @@ def test_resolve_launch_beacon_intent_phone_link():
         contract,
         {"tag_name": "a", "href": "tel:+123"},
     )
-    assert intent == {"beacon_type": "link", "link_type": "lnk_o"}
+    assert intent == {"beacon_type": "link", "link_type": "o"}
 
 
 def test_resolve_launch_beacon_intent_scroll_other():
@@ -124,7 +124,7 @@ def test_merge_contract_goals_produces_deployable_metrics():
     event = metric["events"][0]
     assert event["datalayer_event_name"] == "internalcampaignClick"
     assert event["beacon_type"] == "link"
-    assert event["launch_link_type"] == "lnk_o"
+    assert event["launch_link_type"] == "o"
 
 
 def test_merge_contract_goals_stamps_phone_rule_scope():

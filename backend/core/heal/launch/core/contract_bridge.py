@@ -184,7 +184,8 @@ def resolve_launch_beacon_intent(
         return {"beacon_type": "link", "link_type": "o"}
 
     if tag == "a" and href:
-        return {"beacon_type": "link", "link_type": "lnk_o"}
+        # Launch Send Beacon linkType must be o|d|e (not pe=lnk_o wire format).
+        return {"beacon_type": "link", "link_type": "o"}
 
     return {"beacon_type": "link", "link_type": "o"}
 
