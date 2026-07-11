@@ -136,7 +136,7 @@ def generate_tracking_goals(payload: GoalsGeneratePayload) -> Dict[str, Any]:
 def generate_tracking_goals_from_observed(
     payload: ObservedGoalsGeneratePayload,
 ) -> Dict[str, Any]:
-    from core.goal_generator_from_observed import generate_from_observed_heal_rows
+    from core.contract.goal_generator_from_observed import generate_from_observed_heal_rows
 
     if not payload.heal_rows:
         raise HTTPException(status_code=422, detail="At least one heal row is required")

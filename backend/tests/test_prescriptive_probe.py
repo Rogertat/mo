@@ -3,8 +3,8 @@
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
-from core.interaction_discovery.platform_utils import prescriptive_probe_context
-from core.interaction_probes.prescriptive_probe import (
+from core.interaction.discovery.platform_utils import prescriptive_probe_context
+from core.interaction.probes.prescriptive_probe import (
     enrich_cta_scenario_prescriptive,
     enrich_form_scenario_prescriptive,
     enrich_gtm_cta_scenario_prescriptive,
@@ -82,7 +82,7 @@ def test_enrich_gtm_cta_scenario_missing_tracking():
 
 
 def test_enrich_aep_cta_pageview_only_legacy_pass_downgrades():
-    from core.interaction_probes.prescriptive_probe import enrich_aep_cta_scenario_prescriptive
+    from core.interaction.probes.prescriptive_probe import enrich_aep_cta_scenario_prescriptive
     from core.contract.comparator import GAP_MISSING_TRACKING
 
     pageview_body = (
@@ -112,7 +112,7 @@ def test_enrich_aep_cta_pageview_only_legacy_pass_downgrades():
 
 
 def test_enrich_aep_cta_scenario_pass():
-    from core.interaction_probes.prescriptive_probe import enrich_aep_cta_scenario_prescriptive
+    from core.interaction.probes.prescriptive_probe import enrich_aep_cta_scenario_prescriptive
 
     post_data = (
         '{"events":[{"xdm":{"eventType":"web.webinteraction.linkClicks",'
@@ -139,7 +139,7 @@ def test_enrich_aep_cta_scenario_preserves_element_selector():
     # Phase 1 regression (2026-07-05, audit 116): the enrich used to REPLACE element_metadata
     # wholesale, silently destroying the live-captured per-element selector the heal needs
     # for per-issue rules/rollback. It must MERGE.
-    from core.interaction_probes.prescriptive_probe import enrich_aep_cta_scenario_prescriptive
+    from core.interaction.probes.prescriptive_probe import enrich_aep_cta_scenario_prescriptive
 
     scenario = {
         "scenario_id": "aep_cta_1",

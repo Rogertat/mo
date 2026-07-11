@@ -6,7 +6,7 @@ import json
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from core.adobe_trigger_types import (
+from core.platform.launch.trigger_types import (
     CUSTOM_LINK_TYPE,
     LINK_BEACON_TYPE,
     PAGE_BEACON_TYPE,

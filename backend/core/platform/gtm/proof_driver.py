@@ -7,7 +7,7 @@ import json
 import logging
 import os
 
-from core.gtm_data_layer_service import GTM_PROBE_AGGREGATE_KEY
+from core.platform.gtm.data_layer import GTM_PROBE_AGGREGATE_KEY
 from collections import defaultdict
 from typing import Any, Dict, List, Optional
 

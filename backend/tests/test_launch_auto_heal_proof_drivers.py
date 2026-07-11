@@ -4,18 +4,18 @@ from __future__ import annotations
 
 import pytest
 
-from core.launch_auto_heal.core.proof_drivers.registry import (
+from core.heal.launch.core.proof_drivers.registry import (
     PROOF_DRIVER_KEYS,
     get_interaction_script,
     get_proof_driver_key_for_row,
     resolve_proof_driver_key,
 )
-from core.launch_auto_heal.core.proof_evidence import (
+from core.heal.launch.core.proof_evidence import (
     beacon_carries_correlation_id,
     evaluate_negative_control_evidence,
     evaluate_proof_driver_evidence,
 )
-from core.launch_auto_heal.core.proof_runner_bridge import ProfileProofDriver
+from core.heal.launch.core.proof_runner_bridge import ProfileProofDriver
 
 
 def test_proof_driver_keys_match_profiles():

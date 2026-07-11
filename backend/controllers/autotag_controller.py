@@ -3,7 +3,7 @@ from sqlmodel import Session, select, desc, text
 from typing import List, Optional, Dict, Any
 from database import get_db, engine, DatabaseSessionManager
 from models import AutotagDB, ProjectDB, AutotagConfigureDB, ProjectCompleteDetailsDB, UserDB
-from jwt_auth import get_current_user
+from middleware.jwt_auth import get_current_user
 from models.autotag_schemas import AutotagCreate, AutotagUpdate, Autotag, AutotagCompletionResponse, AutotagScriptResponse
 import httpx
 import logging
@@ -2392,7 +2392,7 @@ async def execute_autotag_implementation_with_db_update(
             )
 
         if original_audit_id:
-            from core.audit_workflow_timing import complete_auto_heal_stage
+            from core.audit.workflow_timing import complete_auto_heal_stage
 
             complete_auto_heal_stage(
                 int(original_audit_id),
@@ -2450,7 +2450,7 @@ async def execute_autotag_implementation_with_db_update(
     except Exception as e:
         if original_audit_id:
             try:
-                from core.audit_workflow_timing import complete_auto_heal_stage
+                from core.audit.workflow_timing import complete_auto_heal_stage
 
                 complete_auto_heal_stage(
                     int(original_audit_id),
@@ -3528,7 +3528,7 @@ async def trigger_gtm_implementation(
         }
         if request.original_audit_id:
             heal_context["original_audit_id"] = request.original_audit_id
-            from core.audit_workflow_timing import start_auto_heal_stage
+            from core.audit.workflow_timing import start_auto_heal_stage
 
             start_auto_heal_stage(
                 request.original_audit_id,
@@ -3831,7 +3831,7 @@ async def trigger_adobe_implementation(
             project_data, heal_context
         )
         validation_error = validate_heal_deploy_project_data(scoped_project_data, heal_context)
-        from core.audit_step_tracker import (
+        from core.audit.step_tracker import (
             STEP_VALIDATION,
             log_auto_heal_step,
             resolve_audit_logger_for_original_audit,
@@ -3883,7 +3883,7 @@ async def trigger_adobe_implementation(
             heal_deploy_step_count = 7
 
             if request.original_audit_id:
-                from core.audit_workflow_timing import start_auto_heal_stage
+                from core.audit.workflow_timing import start_auto_heal_stage
 
                 start_auto_heal_stage(
                     request.original_audit_id,
@@ -4058,7 +4058,7 @@ async def run_adobe_heal_runtime_proof(
     """
     try:
         from core.heal.launch.core.runtime_proof import run_heal_runtime_proof
-        from core.audit_step_tracker import log_verification_step, resolve_audit_logger_for_original_audit
+        from core.audit.step_tracker import log_verification_step, resolve_audit_logger_for_original_audit
 
         result = await run_heal_runtime_proof(
             request.project_data,
@@ -4124,7 +4124,7 @@ async def compute_adobe_heal_impact(
         from sqlmodel import select
         from models import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB
         from core.heal.launch.core.impact import compute_heal_impact
-        from core.audit_weighted_scoring import scenarios_dicts_from_db_rows
+        from core.audit.scoring import scenarios_dicts_from_db_rows
 
         audit = db.get(AnalyticsPresenceAuditDB, request.original_audit_id)
         if not audit:

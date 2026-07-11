@@ -1,5 +1,5 @@
 """
-Tests for core_services.py to improve coverage from 0% to 70%
+Tests for core.validate.orchestrator.py to improve coverage from 0% to 70%
 Focusing on utility classes and core business logic
 """
 import pytest
@@ -8,7 +8,7 @@ from datetime import datetime
 import logging
 import threading
 
-from core_services import (
+from core.validate.orchestrator import (
     TimestampFormatter,
     LogCapture,
     AsyncXrapper,
@@ -137,7 +137,7 @@ class TestAsyncXrapper:
         assert xrapper.headless is False
     
     @pytest.mark.asyncio
-    @patch('core_services.async_playwright')
+    @patch('core.validate.common.async_playwright')
     async def test_extract_links_success(self, mock_playwright):
         """Test extracting links successfully"""
         # Mock Playwright context manager - will fallback to entry URL on error
@@ -154,7 +154,7 @@ class TestAsyncXrapper:
         assert "example.com" in urls[0]
     
     @pytest.mark.asyncio
-    @patch('core_services.async_playwright')
+    @patch('core.validate.common.async_playwright')
     async def test_extract_links_exception(self, mock_playwright):
         """Test extracting links with exception"""
         mock_playwright.side_effect = Exception("Browser error")
@@ -168,7 +168,7 @@ class TestAsyncXrapper:
         assert len(urls) >= 1
     
     @pytest.mark.asyncio
-    @patch('core_services.AsyncXrapper.extract_links')
+    @patch('core.validate.common.AsyncXrapper.extract_links')
     async def test_run(self, mock_extract):
         """Test run method"""
         mock_extract.return_value = ["https://example.com/page1", "https://example.com/page2"]
@@ -222,7 +222,7 @@ class TestAsyncDataLayerService:
         service._log_initialization("https://example.com")
     
     @pytest.mark.asyncio
-    @patch('core_services.AsyncXrapper')
+    @patch('core.validate.datalayer_checker.AsyncXrapper')
     async def test_process_url_list(self, mock_xrapper_class):
         """Test processing URL list"""
         mock_xrapper = AsyncMock()
@@ -260,7 +260,7 @@ class TestExactValidationService:
     
     def test_exact_validation_service_initialization(self):
         """Test ExactValidationService initialization"""
-        from core_services import ExactValidationService
+        from core.validate.orchestrator import ExactValidationService
         
         service = ExactValidationService()
         
@@ -270,18 +270,18 @@ class TestExactValidationService:
     
     def test_exact_validation_service_with_log_capture(self):
         """Test ExactValidationService initialization with log capture"""
-        from core_services import ExactValidationService
+        from core.validate.orchestrator import ExactValidationService
         
         log_capture = LogCapture()
         service = ExactValidationService(log_capture=log_capture)
         
         assert service.log_capture == log_capture
     
-    @patch('core_services.os.path.exists')
-    @patch('core_services.os.remove')
+    @patch('core.validate.contract_checker.os.path.exists')
+    @patch('core.validate.contract_checker.os.remove')
     def test_cleanup_previous_results_success(self, mock_remove, mock_exists):
         """Test cleaning up previous results successfully"""
-        from core_services import ExactValidationService
+        from core.validate.orchestrator import ExactValidationService
         
         mock_exists.return_value = True
         
@@ -291,11 +291,11 @@ class TestExactValidationService:
         # Should attempt to remove files
         assert mock_exists.called
     
-    @patch('core_services.os.path.exists')
-    @patch('core_services.os.remove')
+    @patch('core.validate.contract_checker.os.path.exists')
+    @patch('core.validate.contract_checker.os.remove')
     def test_cleanup_previous_results_file_not_exists(self, mock_remove, mock_exists):
         """Test cleaning up when files don't exist"""
-        from core_services import ExactValidationService
+        from core.validate.orchestrator import ExactValidationService
         
         mock_exists.return_value = False
         
@@ -305,11 +305,11 @@ class TestExactValidationService:
         # Should not attempt to remove
         assert not mock_remove.called
     
-    @patch('core_services.os.path.exists')
-    @patch('core_services.os.remove')
+    @patch('core.validate.contract_checker.os.path.exists')
+    @patch('core.validate.contract_checker.os.remove')
     def test_cleanup_previous_results_exception(self, mock_remove, mock_exists):
         """Test cleaning up with exception"""
-        from core_services import ExactValidationService
+        from core.validate.orchestrator import ExactValidationService
         
         mock_exists.return_value = True
         mock_remove.side_effect = Exception("Permission denied")
@@ -320,7 +320,7 @@ class TestExactValidationService:
     
     def test_get_data_layer_status_none(self):
         """Test getting data layer status when None"""
-        from core_services import ExactValidationService
+        from core.validate.orchestrator import ExactValidationService
         
         service = ExactValidationService()
         status = service._get_data_layer_status(None)
@@ -329,7 +329,7 @@ class TestExactValidationService:
     
     def test_get_data_layer_status_empty(self):
         """Test getting data layer status when empty"""
-        from core_services import ExactValidationService
+        from core.validate.orchestrator import ExactValidationService
         
         service = ExactValidationService()
         # Empty list is falsy, so returns 'None'
@@ -339,7 +339,7 @@ class TestExactValidationService:
     
     def test_get_data_layer_status_with_items(self):
         """Test getting data layer status with items"""
-        from core_services import ExactValidationService
+        from core.validate.orchestrator import ExactValidationService
         
         service = ExactValidationService()
         status = service._get_data_layer_status([1, 2, 3])
@@ -348,7 +348,7 @@ class TestExactValidationService:
     
     def test_get_excel_layer_status_none(self):
         """Test getting excel layer status when None"""
-        from core_services import ExactValidationService
+        from core.validate.orchestrator import ExactValidationService
         
         service = ExactValidationService()
         status = service._get_excel_layer_status(None)
@@ -357,7 +357,7 @@ class TestExactValidationService:
     
     def test_get_excel_layer_status_empty(self):
         """Test getting excel layer status when empty"""
-        from core_services import ExactValidationService
+        from core.validate.orchestrator import ExactValidationService
         
         service = ExactValidationService()
         # Empty list is falsy, so returns 'None'
@@ -367,7 +367,7 @@ class TestExactValidationService:
     
     def test_get_excel_layer_status_with_items(self):
         """Test getting excel layer status with items"""
-        from core_services import ExactValidationService
+        from core.validate.orchestrator import ExactValidationService
         
         service = ExactValidationService()
         status = service._get_excel_layer_status([1, 2])

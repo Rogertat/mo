@@ -1,6 +1,6 @@
 """Tests for CTA placement labels."""
 
-from core.cta_placement import cta_placement_display_label
+from core.interaction.cta_placement import cta_placement_display_label
 
 
 def test_cta_placement_display_label_known_ids():

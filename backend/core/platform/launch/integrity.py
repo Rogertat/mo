@@ -299,7 +299,7 @@ def validate_launch_environment_host_consistency(
     environments_result: List[Dict[str, Any]],
 ) -> Optional[str]:
     """Module 11 — surface host assignment drift across dev, staging, and production."""
-    from autotag_main import (
+    from core.deploy.orchestrator import (
         find_launch_environment_payload,
         launch_environment_display_name,
         launch_environment_host_id,

@@ -155,7 +155,7 @@ async def collect_link_candidates(
                 if generic_count >= MAX_GENERIC_LINKS:
                     continue
                 generic_count += 1
-                from core.cta_placement import read_cta_placement
+                from core.interaction.cta_placement import read_cta_placement
 
                 placement_id = await read_cta_placement(link)
                 element["placement_id"] = placement_id

@@ -14,8 +14,8 @@ from sqlmodel import Session, select
 
 from database import engine
 from models import AutotagConfigureDB
-from core.gtm_deploy_manifest import filter_manifest_for_rollback
-from core.gtm_workspace_utils import (
+from core.platform.gtm.manifest import filter_manifest_for_rollback
+from core.platform.gtm.api_client import (
     extract_post_publish_workspace_id,
     fetch_entities_by_name,
     persist_workspace_on_config,

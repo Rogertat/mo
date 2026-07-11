@@ -18,7 +18,7 @@ from core.audit.orchestrator import (
     ComprehensiveAuditService,
     _filter_deduped_urls_by_reachability,
 )
-from core.url_crawler import crawl_page
+from core.audit.crawler import crawl_page
 
 
 class _NoDbAuditLogger:

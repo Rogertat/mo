@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterable, List, Optional
 
-from core.adobe_launch_rule_components import (
+from core.platform.launch.rule_components import (
     PAGE_BEACON_TYPE,
     inspect_rule_send_beacon_structure,
 )

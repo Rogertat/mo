@@ -149,7 +149,7 @@ async def _probe_links_from_inventory(
             logger.debug("%s link probe failed (inventory): %s", link_kind, exc)
 
     if audit_logger:
-        from core.interaction_crawl_logging import inventory_samples, log_probe_crawl
+        from core.interaction.crawl_logging import inventory_samples, log_probe_crawl
 
         log_probe_crawl(
             audit_logger,
@@ -180,7 +180,7 @@ async def _probe_phone_from_dom(
         MAX_LINK_PROBES_PER_KIND,
     )
     if audit_logger:
-        from core.interaction_crawl_logging import log_probe_crawl
+        from core.interaction.crawl_logging import log_probe_crawl
 
         log_probe_crawl(
             audit_logger,
@@ -239,7 +239,7 @@ async def _probe_whatsapp_from_dom(
     )
     wa_links = await _visible_link_candidates(page, whatsapp_selector, MAX_LINK_PROBES_PER_KIND)
     if audit_logger:
-        from core.interaction_crawl_logging import log_probe_crawl
+        from core.interaction.crawl_logging import log_probe_crawl
 
         log_probe_crawl(
             audit_logger,

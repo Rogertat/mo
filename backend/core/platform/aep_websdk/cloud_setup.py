@@ -3,7 +3,7 @@
 Creates the Web SDK data model — datatypes -> field group -> schema -> dataset —
 by calling the :class:`AEPClient` interface, so it runs end-to-end against
 ``MockAEPClient`` (simulated) today and ``RealAEPClient`` (live) at cutover with
-no change here. Extracted from ``autotag_main.execute_implementation`` so it is
+no change here. Extracted from ``core.deploy.orchestrator.execute_implementation`` so it is
 unit-testable without a database: progress is emitted through an optional
 ``on_step`` callback instead of writing step status directly.
 
@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import Any, Awaitable, Callable, Dict, Optional
 
-from core.aep_datastream import normalize_catalog_dataset_id
+from core.platform.aep_websdk.datastream import normalize_catalog_dataset_id
 
 OnStep = Callable[[str, str, Optional[Dict[str, Any]]], Awaitable[None]]
 
@@ -305,7 +305,7 @@ async def ensure_property_datastream_aep_binding(
     Launch heal rules stamp schema on XDM data elements; the datastream must route those
     events to the dataset created during Save Configuration. Skips placeholder/missing ids.
     """
-    from core.aep_config import is_placeholder_datastream_id
+    from core.platform.aep_websdk.config import is_placeholder_datastream_id
 
     ds_id = str(datastream_id or "").strip()
     dset_id = normalize_catalog_dataset_id(dataset_id)

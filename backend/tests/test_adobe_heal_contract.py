@@ -1,6 +1,6 @@
 """Tests for contract-driven Adobe Launch Auto Heal."""
 
-from core.launch_auto_heal.core.contract_bridge import (
+from core.heal.launch.core.contract_bridge import (
     enrich_scoped_project_data_with_contracts,
     extract_contracts_from_heal_rows,
     merge_contract_goals_into_scoped_data,
@@ -8,7 +8,7 @@ from core.launch_auto_heal.core.contract_bridge import (
     normalize_heal_row,
     resolve_launch_beacon_intent,
 )
-from core.launch_auto_heal.core.deploy_plan import (
+from core.heal.launch.core.deploy_plan import (
     scope_project_data_for_heal,
     validate_heal_deploy_project_data,
 )
@@ -213,8 +213,8 @@ def test_enrich_scoped_project_data_uses_observed_when_no_expected_contract():
 
 def test_merge_observed_goals_upserts_into_existing_goal_instead_of_appending():
     from core.contract.goal_generator import SOURCE_BLUEPRINT_GENERATED
-    from core.goal_generator_from_observed import SOURCE_OBSERVED_DATALAYER
-    from core.launch_auto_heal.core.metrics_matcher import count_deployable_rules
+    from core.contract.goal_generator_from_observed import SOURCE_OBSERVED_DATALAYER
+    from core.heal.launch.core.metrics_matcher import count_deployable_rules
 
     existing = {
         "goals": [
@@ -277,8 +277,8 @@ def test_merge_observed_goals_upserts_into_existing_goal_instead_of_appending():
 
 
 def test_enrich_scoped_project_data_skips_observed_when_expected_contract_present():
-    from core.launch_auto_heal.core.deploy_plan import build_adobe_deploy_plan
-    from core.launch_auto_heal.core.metrics_matcher import (
+    from core.heal.launch.core.deploy_plan import build_adobe_deploy_plan
+    from core.heal.launch.core.metrics_matcher import (
         count_deployable_rules,
         list_metric_specs_from_goals,
     )

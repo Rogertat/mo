@@ -1,4 +1,4 @@
-from core.launch_auto_heal.core.deploy_plan import (
+from core.heal.launch.core.deploy_plan import (
     build_adobe_deploy_plan,
     parse_form_tracking_scenario,
     scope_project_data_for_heal,
@@ -156,7 +156,7 @@ def test_scope_project_data_for_heal_selects_one_metric_for_beacon_infrastructur
 
 
 def test_resolve_scoped_project_data_reapplies_server_scope_over_client_payload():
-    from core.launch_auto_heal.core.deploy_plan import resolve_scoped_project_data_for_heal
+    from core.heal.launch.core.deploy_plan import resolve_scoped_project_data_for_heal
 
     project_data = _pageload_form_metrics_project_data()
     client_scoped = {
@@ -279,7 +279,7 @@ def test_scope_project_data_for_phone_whatsapp_excludes_cta_clicks_and_dedupes()
 
 
 def test_apply_scoped_goals_replaces_root_goals():
-    from core.launch_auto_heal.core.deploy_plan import apply_scoped_goals_to_xdr_config
+    from core.heal.launch.core.deploy_plan import apply_scoped_goals_to_xdr_config
 
     xdr = {
         "goals": [{"goal_name": "Full", "kpi_categories": []}],
@@ -314,7 +314,7 @@ def test_build_adobe_deploy_plan_includes_form_context():
 
 
 def test_scope_click_to_phone_collapses_multi_event_metric_to_one_rule():
-    from core.launch_auto_heal.core.metrics_matcher import count_deployable_rules
+    from core.heal.launch.core.metrics_matcher import count_deployable_rules
 
     phone_metric = {
         "metric_id": 10,
@@ -371,8 +371,8 @@ def test_scope_click_to_phone_collapses_multi_event_metric_to_one_rule():
 
 def test_scope_click_to_phone_collapses_duplicate_goals_to_one_rule():
     from core.contract.goal_generator import SOURCE_BLUEPRINT_GENERATED
-    from core.goal_generator_from_observed import SOURCE_OBSERVED_DATALAYER
-    from core.launch_auto_heal.core.metrics_matcher import count_deployable_rules
+    from core.contract.goal_generator_from_observed import SOURCE_OBSERVED_DATALAYER
+    from core.heal.launch.core.metrics_matcher import count_deployable_rules
 
     def _phone_goal(
         *,

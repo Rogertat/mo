@@ -19,7 +19,7 @@ from sqlmodel import Session, select
 
 from core.constants.autotag import GTM_SERVER_CLIENT_REGION_DEFAULT
 from core.governance.activity_log import log_activity_for_actor
-from core.launch_auto_heal.core.deploy_plan import resolve_scoped_project_data_for_heal
+from core.heal.launch.core.deploy_plan import resolve_scoped_project_data_for_heal
 from core.platform.gtm.api_client import (
     create_container_workspace,
     persist_workspace_on_config,
@@ -1747,7 +1747,7 @@ def _execute_gtm_implementation_with_db_update(
             )
             original_audit_id = (heal_context or {}).get("original_audit_id")
             if original_audit_id:
-                from core.audit_workflow_timing import complete_auto_heal_stage
+                from core.audit.workflow_timing import complete_auto_heal_stage
 
                 complete_auto_heal_stage(
                     int(original_audit_id),
@@ -1758,7 +1758,7 @@ def _execute_gtm_implementation_with_db_update(
         original_audit_id = (heal_context or {}).get("original_audit_id")
         if original_audit_id:
             try:
-                from core.audit_workflow_timing import complete_auto_heal_stage
+                from core.audit.workflow_timing import complete_auto_heal_stage
 
                 complete_auto_heal_stage(
                     int(original_audit_id),

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import asyncio
 
-from core.audit_interaction_scope import InteractionScopeRunner, internal_search_enabled
-from core.interaction_probes.internal_search_probe import (
+from core.audit.interaction_scope import InteractionScopeRunner, internal_search_enabled
+from core.interaction.probes.internal_search_probe import (
     aep_payload_looks_like_search,
     count_search_aep_ee_hits,
     run_internal_search_probe,

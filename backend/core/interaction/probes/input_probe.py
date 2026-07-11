@@ -7,7 +7,7 @@ import os
 import tempfile
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
 
-from core.audit_interaction_scope import InteractionScopeRunner, scope_includes_key
+from core.audit.interaction_scope import InteractionScopeRunner, scope_includes_key
 from core.interaction.probes.prescriptive_probe import evaluate_probe_interaction
 from core.interaction.probes.probe_common import (
     log_subtype_probe_crawls,

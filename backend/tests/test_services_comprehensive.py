@@ -318,7 +318,7 @@ class TestQuickAnalyticsScanService:
 
     @pytest.mark.unit
     def test_legacy_shim_exports(self):
-        from core.quick_analytics_scan_service import (
+        from core.quick_scan.orchestrator import (
             QuickAnalyticsScanService,
             run_quick_scan_in_thread,
         )

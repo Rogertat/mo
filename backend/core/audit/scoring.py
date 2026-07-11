@@ -33,7 +33,7 @@ def filter_db_scenario_rows_for_interaction_scope(
     session=None,
 ) -> List[Any]:
     """Keep only persisted scenario rows that match the audit interaction scope."""
-    from core.audit_interaction_filter_service import get_audit_interaction_filters
+    from core.audit.interaction_filter_service import get_audit_interaction_filters
 
     allowed = set(interaction_scope)
     filters = get_audit_interaction_filters(session)

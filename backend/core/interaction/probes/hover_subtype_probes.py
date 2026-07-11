@@ -139,7 +139,7 @@ async def _run_from_inventory(
             )
 
     if audit_logger:
-        from core.interaction_crawl_logging import inventory_samples, log_probe_crawl
+        from core.interaction.crawl_logging import inventory_samples, log_probe_crawl
 
         log_probe_crawl(
             audit_logger,
@@ -209,7 +209,7 @@ async def _run_from_dom(
             )
 
     if audit_logger:
-        from core.interaction_crawl_logging import log_probe_crawl
+        from core.interaction.crawl_logging import log_probe_crawl
 
         log_probe_crawl(
             audit_logger,

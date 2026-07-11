@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Dict, Optional, Tuple
 from urllib.parse import urlparse
 
-from core.legacy_click_filter_keys import normalize_legacy_click_filter_key
+from core.interaction.legacy_click_filter_keys import normalize_legacy_click_filter_key
 
 GTM_CLICK_FILTER_KEYS = frozenset(
     {

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 import httpx
 from fastapi import HTTPException
 
-from core.adobe_launch_rule_components import (
+from core.platform.launch.rule_components import (
     build_desired_rule_component_manifest,
     build_rule_component_payloads,
     components_for_deploy_manifest,
@@ -26,7 +26,7 @@ from core.heal.launch.deploy.manifest import (
 )
 
 if TYPE_CHECKING:
-    from autotag_main import AutotagService
+    from core.deploy.orchestrator import AutotagService
 
 logger = logging.getLogger(__name__)
 
@@ -239,9 +239,9 @@ async def create_rules(
 
     created_rules: List[Dict[str, Any]] = []
     if deploy_manifest is not None:
-        from core.adobe_deploy_manifest import record_created as record_adobe_created
-        from core.adobe_deploy_manifest import record_rule_components
-        from core.adobe_deploy_manifest import record_updated as record_adobe_updated
+        from core.platform.launch.manifest import record_created as record_adobe_created
+        from core.platform.launch.manifest import record_rule_components
+        from core.platform.launch.manifest import record_updated as record_adobe_updated
 
         async def _record_manifest_components(
             rule_data: Dict[str, Any],
@@ -267,7 +267,7 @@ async def create_rules(
             )
 
         def _record_rule(rule_data: Dict[str, Any], *, updated: bool) -> None:
-            from core.adobe_launch_pageload_baseline import rule_manifest_is_global_pageload
+            from core.platform.launch.pageload_baseline import rule_manifest_is_global_pageload
 
             attrs = (rule_data or {}).get("attributes") or {}
             rule_name = str(attrs.get("name") or "")

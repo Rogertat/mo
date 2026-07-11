@@ -21,8 +21,8 @@ from env_defaults import (
     env_scheduled_recheck_interval_seconds,
 )
 from models import DeployRequestDB, DeployRequestRecheckDB
-from core.deploy_recheck_runner import NoDeployUrlError, run_recheck_for_request
-from core.deploy_request_queue import APPROVED, normalize_status
+from core.deploy.recheck_runner import NoDeployUrlError, run_recheck_for_request
+from core.governance.deploy_request import APPROVED, normalize_status
 
 logger = logging.getLogger(__name__)
 

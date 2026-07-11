@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, Dict, List
 
 from fastapi import HTTPException
 
-from core.adobe_launch_integrity import (
+from core.platform.launch.integrity import (
     DEFAULT_LAUNCH_PUBLISH_ENVIRONMENT,
     launch_publish_prerequisite_stages,
     normalize_launch_publish_environment,
@@ -18,7 +18,7 @@ from core.heal.launch.deploy.constants import (
 )
 
 if TYPE_CHECKING:
-    from autotag_main import AutotagService
+    from core.deploy.orchestrator import AutotagService
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +55,7 @@ async def publish_launch_rollback(
     target_environment: str = DEFAULT_LAUNCH_PUBLISH_ENVIRONMENT,
 ) -> Dict[str, Any]:
     """Remove heal resources by disabling them and publishing a rollback library."""
-    from autotag_main import (
+    from core.deploy.orchestrator import (
         _reactor_error_detail,
         extract_launch_build_artifact_url,
         find_launch_environment_id,

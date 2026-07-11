@@ -1,5 +1,5 @@
-from core.tracking_blueprint_defaults import PLATFORM_ADOBE_LAUNCH, default_tracking_blueprint_rows
-from core.tracking_blueprint_models import TrackingBlueprint, TrackingBlueprintRegistry
+from core.contract.blueprint.defaults import PLATFORM_ADOBE_LAUNCH, default_tracking_blueprint_rows
+from core.contract.blueprint.models import TrackingBlueprint, TrackingBlueprintRegistry
 from core.contract.generator import (
     build_datalayer_push,
     generate_contract_from_blueprint,

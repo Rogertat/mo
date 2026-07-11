@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
 
-from core.audit_interaction_scope import InteractionScopeRunner
+from core.audit.interaction_scope import InteractionScopeRunner
 from core.interaction.probes.prescriptive_probe import evaluate_probe_interaction
 from core.interaction.probes.probe_common import (
     log_subtype_probe_crawls,

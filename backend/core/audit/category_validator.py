@@ -15,7 +15,7 @@ from models import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB, Projec
 import uuid
 import time
 from core.audit.logger import AuditLogger
-from websocket_manager import websocket_manager
+from core.realtime.websocket_manager import websocket_manager
 from database import get_db_session, DatabaseSessionManager, engine
 # AdvancedAnalyticsAuditEngine is the only audit engine now
 from core.audit.crawler import crawl_page  # Import the URL crawler

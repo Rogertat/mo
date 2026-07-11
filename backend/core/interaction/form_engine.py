@@ -573,7 +573,7 @@ async def run_form_tracking_analysis(
                 session=session,
             )
         elif hits:
-            from core.interaction_tracking_evidence import attach_observed_tracking_evidence
+            from core.interaction.tracking_evidence import attach_observed_tracking_evidence
 
             beacon_rows = [
                 {"url": str(hit.get("url") or ""), "post_data": str(hit.get("post_data") or "")}

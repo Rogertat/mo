@@ -20,7 +20,7 @@ from datetime import datetime
 
 from main import app
 from database import get_db, get_db_readonly
-from jwt_auth import get_current_user
+from middleware.jwt_auth import get_current_user
 from models import ProjectDB, UserDB, Industry, AuditDB
 
 

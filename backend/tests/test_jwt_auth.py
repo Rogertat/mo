@@ -1,7 +1,7 @@
 import pytest
 from unittest.mock import MagicMock
 
-from jwt_auth import create_access_token, resolve_user_from_token, _jwt_secret
+from middleware.jwt_auth import create_access_token, resolve_user_from_token, _jwt_secret
 
 
 def test_jwt_secret_requires_configuration(monkeypatch):

@@ -104,7 +104,7 @@ async def run_image_click_probe(
             logger.debug("image_click probe failed: %s", exc)
 
     if audit_logger:
-        from core.interaction_crawl_logging import log_probe_crawl
+        from core.interaction.crawl_logging import log_probe_crawl
 
         page_url = None
         try:

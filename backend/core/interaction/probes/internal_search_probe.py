@@ -7,7 +7,7 @@ import json
 import logging
 from typing import Any, Callable, Dict, List, Optional
 
-from core.aep_xdm_utils import is_aep_tracking_url
+from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
 from core.interaction.probes.beacon_capture import count_tracking_during
 from core.interaction.probes.prescriptive_probe import evaluate_probe_interaction
 from core.interaction.probes.probe_common import build_probe_scenario
@@ -279,7 +279,7 @@ async def run_internal_search_probe(
 
     if audit_logger:
         from core.interaction.probes.inventory_utils import filter_inventory_for_search
-        from core.interaction_crawl_logging import inventory_samples, log_probe_crawl
+        from core.interaction.crawl_logging import inventory_samples, log_probe_crawl
 
         search_items = filter_inventory_for_search(inventory) if inventory else []
         method = (

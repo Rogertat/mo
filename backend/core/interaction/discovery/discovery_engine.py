@@ -160,7 +160,7 @@ async def discover_interactions_on_page(
     discoveries = filter_discoveries_by_scope(discoveries, interaction_scope)
 
     if audit_logger:
-        from core.interaction_crawl_logging import log_discovery_crawl_summary
+        from core.interaction.crawl_logging import log_discovery_crawl_summary
 
         discovery_dicts = [item.to_dict() for item in discoveries]
         log_discovery_crawl_summary(

@@ -16,7 +16,7 @@ from core.heal.launch.core.scenario_registry import (
     launch_infrastructure_scenario_ids,
     parse_form_tracking_scenario,
 )
-from core.adobe_trigger_types import (
+from core.platform.launch.trigger_types import (
     PAGELOAD_CANONICAL,
     canonicalize_trigger_type,
 )
@@ -241,7 +241,7 @@ def _collect_metric_event_path_roots(spec: Dict[str, Any]) -> Set[str]:
 
 def _expected_labels_for_heal_row(row: Dict[str, Any]) -> Set[str]:
     """Labels from interaction_filter_key / scenario registry (e.g. Click to Phone)."""
-    from core.goal_generator import FILTER_KEY_LABELS
+    from core.contract.goal_generator import FILTER_KEY_LABELS
 
     labels: Set[str] = set()
     filter_key = str(row.get("interaction_filter_key") or "").strip().lower()

@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Tuple
 
-from core.audit_pipeline.models import StageContext, StageResult
-from core.audit_pipeline.pipeline import AuditPipeline
+from core.audit.pipeline.models import StageContext, StageResult
+from core.audit.pipeline.pipeline import AuditPipeline
 
 
 async def run_interaction_pipeline(

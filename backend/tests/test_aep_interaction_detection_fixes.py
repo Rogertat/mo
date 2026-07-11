@@ -24,7 +24,7 @@ from core.interaction.cta_engine import (
     _aep_cta_subtype_key,
     _drop_positively_rejected_aep_hits,
 )
-from core.interaction_probes.beacon_capture import (
+from core.interaction.probes.beacon_capture import (
     CapturedBeacon,
     CaptureResult,
     beacon_positively_rejected,
@@ -336,7 +336,7 @@ EDGE_RESPONSE_ENVELOPE = json.dumps({"requestId": "r1", "handle": [{"type": "ide
 
 
 def _run_search_count(page, response):
-    from core.interaction_probes.internal_search_probe import count_aep_search_hits_during
+    from core.interaction.probes.internal_search_probe import count_aep_search_hits_during
 
     async def action():
         await page.emit("response", response)

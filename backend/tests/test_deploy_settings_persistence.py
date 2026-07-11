@@ -16,7 +16,7 @@ import pytest
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, create_engine
 
-from autotag_main import (
+from core.deploy.orchestrator import (
     resolve_adobe_credentials_from_storage,
     resolve_configured_launch_property_id,
 )

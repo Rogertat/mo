@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
-import logging_config
+import monitoring.logging_config as logging_config
 
 
 @pytest.fixture(autouse=True)
@@ -50,7 +50,7 @@ def test_logs_disabled_produces_no_output(temp_logs_dir, monkeypatch, capsys):
     monkeypatch.setenv("ENABLE_LOGS", "false")
     logging_config.setup_application_logging()
 
-    logger = logging.getLogger("autotag_main")
+    logger = logging.getLogger("core.deploy.orchestrator")
     logger.info("Found 1 KPI categories in goal 1")
 
     captured = capsys.readouterr()
@@ -64,13 +64,13 @@ def test_logs_enabled_writes_console_and_file(temp_logs_dir, monkeypatch, capsys
     monkeypatch.setenv("ENABLE_LOGS", "true")
     logging_config.setup_application_logging()
 
-    logger = logging.getLogger("autotag_main")
+    logger = logging.getLogger("core.deploy.orchestrator")
     message = "Found 1 KPI categories in goal 1"
     logger.info(message)
 
     captured = capsys.readouterr()
     combined = captured.out + captured.err
-    assert "autotag_main" in combined
+    assert "core.deploy.orchestrator" in combined
     assert message in combined
 
     log_path = logging_config.get_current_run_log_path()
@@ -78,7 +78,7 @@ def test_logs_enabled_writes_console_and_file(temp_logs_dir, monkeypatch, capsys
     assert log_path.parent.name == "main"
     assert log_path.exists()
     content = log_path.read_text(encoding="utf-8")
-    assert "autotag_main" in content
+    assert "core.deploy.orchestrator" in content
     assert message in content
     assert " - INFO - " in content
 
@@ -94,7 +94,7 @@ def test_each_startup_creates_new_log_file(temp_logs_dir, monkeypatch):
         logging.getLogger().removeHandler(handler)
         handler.close()
 
-    with patch("logging_config.datetime") as mock_dt:
+    with patch("monitoring.logging_config.datetime") as mock_dt:
         mock_dt.now.return_value.strftime.return_value = "20260618_999999"
         logging_config.setup_application_logging()
         second_path = logging_config.get_current_run_log_path()

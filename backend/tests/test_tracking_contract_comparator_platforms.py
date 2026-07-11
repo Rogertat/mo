@@ -2,8 +2,8 @@
 
 import json
 
-from core.tracking_blueprint_defaults import PLATFORM_AEP_WEBSDK, PLATFORM_GTM
-from core.tracking_blueprint_models import TrackingBlueprint
+from core.contract.blueprint.defaults import PLATFORM_AEP_WEBSDK, PLATFORM_GTM
+from core.contract.blueprint.models import TrackingBlueprint
 from core.contract.comparator import (
     GAP_DUPLICATE_TRACKING,
     GAP_MISSING_FIELD,
@@ -22,7 +22,7 @@ class _Row:
 
 
 def _blueprint_contract(platform: str, key: str):
-    from core.tracking_blueprint_defaults import default_tracking_blueprint_rows
+    from core.contract.blueprint.defaults import default_tracking_blueprint_rows
 
     rows = {
         (row["platform"], row["interaction_filter_key"]): row

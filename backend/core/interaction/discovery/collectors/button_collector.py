@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any, List
 
-from core.cta_placement import read_cta_placement
+from core.interaction.cta_placement import read_cta_placement
 from core.interaction.discovery.models import RawInteractionCandidate
 
 logger = logging.getLogger(__name__)

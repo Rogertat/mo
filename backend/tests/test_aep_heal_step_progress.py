@@ -144,9 +144,9 @@ async def test_execute_implementation_heal_branch_uses_short_steps_and_finalizes
             return False
 
     monkeypatch.setattr(autotag_main, "update_step_status", fake_update_step_status)
-    monkeypatch.setattr(autotag_main.AutotagService, "authenticate", fake_authenticate)
+    monkeypatch.setattr(core.deploy.orchestrator.AutotagService, "authenticate", fake_authenticate)
     monkeypatch.setattr(
-        autotag_main.AutotagService, "_get_config_data", lambda self, cfg: {"project_domain_url": "https://site.example"}
+        core.deploy.orchestrator.AutotagService, "_get_config_data", lambda self, cfg: {"project_domain_url": "https://site.example"}
     )
     monkeypatch.setattr(autotag_main, "DatabaseSessionManager", _FakeSessionManager)
 
@@ -176,7 +176,7 @@ async def test_execute_implementation_heal_branch_uses_short_steps_and_finalizes
         existing_property_id="PRtest123",
     )
 
-    await autotag_main.execute_implementation("impl-test-1", request, config_id=7)
+    await core.deploy.orchestrator.execute_implementation("impl-test-1", request, config_id=7)
 
     # The heal shows its OWN short step list — not the 12-step from-scratch cloud list.
     # The publish row is split into prepare/revisions/attach/build sub-steps.

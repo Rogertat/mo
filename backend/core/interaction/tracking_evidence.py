@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Union
 
-from core.tracking_contract_comparator import build_observed_tracking
+from core.contract.comparator import build_observed_tracking
 
 
 def _normalize_beacon_rows(

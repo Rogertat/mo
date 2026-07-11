@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from autotag_main import AutotagService, canonical_extension_key_from_attributes
+from core.deploy.orchestrator import AutotagService, canonical_extension_key_from_attributes
 
 REQUIRED_LAUNCH_EXTENSIONS: List[Dict[str, str]] = [
     {
@@ -168,7 +168,7 @@ async def build_launch_setup_summary(
     project_data: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Return Launch property setup: extensions, environments, analytics mapping, deploy catalog."""
-    from autotag_main import AdobeCredentials
+    from core.deploy.orchestrator import AdobeCredentials
 
     credentials = AdobeCredentials(
         client_secret="",

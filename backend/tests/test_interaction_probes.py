@@ -1,8 +1,8 @@
 """Tests for P3 interaction probe helpers."""
 
-from core.interaction_probes.link_utils import resolve_link_kind
-from core.interaction_probes.probe_common import build_probe_scenario
-from core.interaction_probes.probe_config import probe_config_for_project
+from core.interaction.probes.link_utils import resolve_link_kind
+from core.interaction.probes.probe_common import build_probe_scenario
+from core.interaction.probes.probe_config import probe_config_for_project
 
 
 WHATSAPP_HOSTS = ("wa.me", "api.whatsapp.com", "web.whatsapp.com")

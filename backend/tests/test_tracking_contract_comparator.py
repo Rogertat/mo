@@ -1,7 +1,7 @@
 """Tests for prescriptive tracking contract comparator."""
 
-from core.tracking_blueprint_defaults import PLATFORM_ADOBE_LAUNCH, default_tracking_blueprint_rows
-from core.tracking_blueprint_models import TrackingBlueprint
+from core.contract.blueprint.defaults import PLATFORM_ADOBE_LAUNCH, default_tracking_blueprint_rows
+from core.contract.blueprint.models import TrackingBlueprint
 from core.contract.comparator import (
     GAP_MISSING_FIELD,
     GAP_MISSING_TRACKING,

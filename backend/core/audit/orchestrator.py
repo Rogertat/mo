@@ -27,12 +27,12 @@ try:
 except ImportError:
     crawl_page = None
 from core.audit.issue_counting import count_ui_aligned_total_issues
-from core.interaction_detection_logger import (
+from core.interaction.detection_logger import (
     end_interaction_detection_run,
     get_interaction_detection_run,
     start_interaction_detection_run,
 )
-from core.interaction_discovery.discovery_engine import DEFAULT_DISCOVERY_MODE
+from core.interaction.discovery.discovery_engine import DEFAULT_DISCOVERY_MODE
 from core.platform.ids import normalize_platform_id
 from core.platform.registry import PlatformRegistry
 from playwright.async_api import async_playwright  # Import Playwright for shared browser
@@ -238,7 +238,7 @@ async def shutdown_audit_playwright_resources() -> None:
         return
 
     try:
-        from core.audit_browser_pool import audit_browser_pool
+        from core.browser.pool import audit_browser_pool
 
         await audit_browser_pool.shutdown()
     except Exception as exc:
@@ -586,7 +586,7 @@ class ComprehensiveAuditService:
             if interaction_scope:
                 audit_logger.info(f"Interaction scope: {interaction_scope}")
 
-            from core.interaction_discovery.discovery_engine import normalize_discovery_mode
+            from core.interaction.discovery.discovery_engine import normalize_discovery_mode
 
             try:
                 discovery_mode_normalized = normalize_discovery_mode(discovery_mode)
@@ -859,7 +859,7 @@ class ComprehensiveAuditService:
                 audit_logger.info("Acquiring shared audit browser from pool...")
 
                 try:
-                    from core.audit_browser_pool import audit_browser_pool
+                    from core.browser.pool import audit_browser_pool
 
                     browser_lease = await audit_browser_pool.checkout()
                     shared_browser = browser_lease.browser
@@ -1199,7 +1199,7 @@ class ComprehensiveAuditService:
                     "discovery_mode": discovery_mode_normalized,
                 }
                 if all_discovered_interactions:
-                    from core.interaction_discovery.discovery_engine import summarize_discoveries
+                    from core.interaction.discovery.discovery_engine import summarize_discoveries
 
                     technical_details_calc["discovered_interactions"] = all_discovered_interactions
                     technical_details_calc["discovered_summary"] = summarize_discoveries(
@@ -1338,7 +1338,7 @@ class ComprehensiveAuditService:
                 if browser_lease is not None:
                     audit_logger.info("Returning shared browser to audit pool...")
                     try:
-                        from core.audit_browser_pool import audit_browser_pool
+                        from core.browser.pool import audit_browser_pool
 
                         await audit_browser_pool.checkin(browser_lease)
                         audit_logger.info("Shared browser returned to pool successfully")
@@ -1563,7 +1563,7 @@ class ComprehensiveAuditService:
                             
                             element_metadata = None
                             try:
-                                from core.prescriptive_audit_fields import (
+                                from core.audit.prescriptive_audit_fields import (
                                     merge_prescriptive_element_metadata,
                                 )
 

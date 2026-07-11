@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, Optional
 
-from core.tracking_contract_generator import TrackingContract
+from core.contract.generator import TrackingContract
 
 
 def resolve_element_selector_for_heal(

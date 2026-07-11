@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from core.adobe_analytics_beacon import BEACON_KIND_INTERACTION, BEACON_KIND_PAGE_VIEW
+from core.platform.launch.analytics_beacon import BEACON_KIND_INTERACTION, BEACON_KIND_PAGE_VIEW
 
 
 def _trim_beacon(beacon: Dict[str, Any]) -> Dict[str, Any]:

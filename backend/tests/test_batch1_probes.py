@@ -1,28 +1,28 @@
 """Tests for Batch 1 planned subtype probes (input, selection, popup overlay)."""
 
-from core.audit_diagnosis_capabilities import get_diagnosis_capabilities
-from core.audit_interaction_filter_defaults import clear_interaction_registry_cache
-from core.audit_interaction_filter_service import sync_registry_audit_interaction_filters
-from core.audit_interaction_scope import (
+from core.audit.diagnosis_capabilities import get_diagnosis_capabilities
+from core.audit.interaction_filter_defaults import clear_interaction_registry_cache
+from core.audit.interaction_filter_service import sync_registry_audit_interaction_filters
+from core.audit.interaction_scope import (
     GATE_INPUT_PROBE,
     GATE_POPUP_OVERLAY_PROBE,
     GATE_SELECTION_PROBE,
     engine_gates_for_scope,
     scope_keys_include_gate,
 )
-from core.interaction_probes.input_probe import (
+from core.interaction.probes.input_probe import (
     INPUT_SUBTYPE_KEYS,
     input_subtype_keys_for_scope,
 )
-from core.interaction_probes.popup_overlay_probe import (
+from core.interaction.probes.popup_overlay_probe import (
     POPUP_OVERLAY_SUBTYPE_KEYS,
     popup_overlay_subtype_keys_for_scope,
 )
-from core.interaction_probes.selection_probe import (
+from core.interaction.probes.selection_probe import (
     SELECTION_SUBTYPE_KEYS,
     selection_subtype_keys_for_scope,
 )
-from core.audit_interaction_scope import InteractionScopeRunner
+from core.audit.interaction_scope import InteractionScopeRunner
 
 _BATCH1_NEW_KEYS = (
     *INPUT_SUBTYPE_KEYS,

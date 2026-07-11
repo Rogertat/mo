@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlparse
 
 from playwright.async_api import async_playwright
 
-from core_services import AsyncXrapper, ValidationCancelledError
+from core.validate.orchestrator import AsyncXrapper, ValidationCancelledError
 
 logger = logging.getLogger(__name__)
 

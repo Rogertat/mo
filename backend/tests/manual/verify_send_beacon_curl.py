@@ -21,7 +21,7 @@ if str(BACKEND_ROOT) not in sys.path:
 from sqlmodel import select
 
 from database import get_db
-from jwt_auth import create_access_token
+from middleware.jwt_auth import create_access_token
 from models import UserDB
 
 SAMPLE_PAYLOAD = {

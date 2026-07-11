@@ -38,7 +38,7 @@ import logging
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional
 
-from core.adobe_deploy_manifest import new_adobe_deploy_manifest
+from core.platform.launch.manifest import new_adobe_deploy_manifest
 from core.heal.aep.runtime_proof import (
     FAIL,
     LOW_CONFIDENCE,

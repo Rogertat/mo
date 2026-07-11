@@ -51,7 +51,7 @@ from models.mapping_schemas import (
     GoalDetailsCreate, 
     KpiRelationshipRequest,
 )
-from jwt_auth import get_current_user
+from middleware.jwt_auth import get_current_user
 from models import UserDB
 
 

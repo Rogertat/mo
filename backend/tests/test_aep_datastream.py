@@ -306,7 +306,7 @@ def test_merge_datastream_settings_for_put_preserves_name():
 # Mock-integration: AutotagService.create_aep_datastream via mocked transport
 # --------------------------------------------------------------------------- #
 def _service():
-    from autotag_main import AutotagService
+    from core.deploy.orchestrator import AutotagService
 
     return AutotagService()
 

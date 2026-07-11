@@ -2,7 +2,7 @@
 
 import pytest
 
-from core.audit_issue_counting import count_ui_aligned_total_issues, map_scenario_to_category
+from core.audit.issue_counting import count_ui_aligned_total_issues, map_scenario_to_category
 
 
 def test_map_scenario_to_category_interaction_and_error():

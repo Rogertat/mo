@@ -157,7 +157,7 @@ def _is_validation_run_active() -> bool:
 
 
 # Import core services
-from core_services import (
+from core.validate.orchestrator import (
     AsyncDataLayerService,
     ExactValidationService,
     ValidationCancelledError,
@@ -258,7 +258,7 @@ async def validation_health():
     """Health check for validation service"""
     try:
         # Test if core services can be imported
-        from core_services import AsyncDataLayerService, ExactValidationService, log_capture
+        from core.validate.orchestrator import AsyncDataLayerService, ExactValidationService, log_capture
         from core.platform.gtm.data_layer import GtmDataLayerService
         from core.platform.gtm.proof_driver import GtmValidationService
 

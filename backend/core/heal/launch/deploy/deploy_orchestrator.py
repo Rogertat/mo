@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException
 
-from core.adobe_launch_integrity import normalize_launch_publish_environment
+from core.platform.launch.integrity import normalize_launch_publish_environment
 from core.heal.launch.core.deploy_plan import (
     apply_scoped_goals_to_xdr_config,
     build_adobe_deploy_plan,
@@ -95,7 +95,7 @@ def prepare_heal_deploy_context(
     autotag_service: Any,
 ) -> HealDeployContext:
     """Build scoped goals, manifest, and deploy config for a heal implementation."""
-    from core.adobe_deploy_manifest import new_adobe_deploy_manifest
+    from core.platform.launch.manifest import new_adobe_deploy_manifest
 
     heal_context = request.heal_context or {}
     config_data = autotag_service._get_config_data(request.xdr_config)

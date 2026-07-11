@@ -15,7 +15,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 try:
-    from core.audit_scheduler_service import scheduler_loop
+    from core.audit.scheduler import scheduler_loop
     audit_scheduler_available = True
 except Exception as e:
     audit_scheduler_available = False
@@ -707,7 +707,7 @@ register_exception_handlers(app)
 @app.on_event("startup")
 async def startup_scheduler_event():
     """Start server-side audit scheduler loop."""
-    from websocket_manager import websocket_manager
+    from core.realtime.websocket_manager import websocket_manager
 
     websocket_manager.register_main_loop(asyncio.get_running_loop())
 
@@ -716,7 +716,7 @@ async def startup_scheduler_event():
             # Always run schema bootstrap on service startup (including additive column fixes).
             create_db_and_tables()
             from core.heal.interaction_config import bootstrap_heal_interaction_mappings
-            from core.audit_interaction_filter_service import bootstrap_audit_interaction_filters
+            from core.audit.interaction_filter_service import bootstrap_audit_interaction_filters
             from core.contract.blueprint.registry import bootstrap_tracking_blueprint_registry
 
             inserted = bootstrap_heal_interaction_mappings()

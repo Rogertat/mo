@@ -6,7 +6,7 @@ real value is absent, so the mock flow runs end-to-end today; at cutover the rea
 datastream ID is written into config — a **value swap, not a code change**.
 
 ``resolve_sandbox_name`` reproduces the precedence the deploy orchestrator already
-uses inline (``autotag_main.execute_implementation``: ``x_sandbox_name`` ->
+uses inline (``core.deploy.orchestrator.execute_implementation``: ``x_sandbox_name`` ->
 ``sandbox_name`` -> env default -> ``"prod"``) so it can replace that logic without
 changing behaviour.
 """
@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from core.aep_client import MOCK_DATASTREAM_ID
+from core.platform.aep_websdk.aep_client import MOCK_DATASTREAM_ID
 
 # A datastream ID that is intentionally NOT a real Adobe Edge Config ID, so the
 # deploy/banner can detect "no real datastream bound yet".

@@ -54,12 +54,12 @@ from core.proof.runner import (
     ProofReport,
     RuntimeProofRunner,
 )
-from core.tracking_contract_comparator import (
+from core.contract.comparator import (
     GAP_MISSING_TRACKING,
     GAP_NO_BLUEPRINT,
     GAP_UNCLASSIFIED_ELEMENT,
 )
-from core.tracking_contract_generator import TrackingContract
+from core.contract.generator import TrackingContract
 
 
 logger = logging.getLogger(__name__)

@@ -1,11 +1,11 @@
-from core.tracking_blueprint_catalog import extended_interaction_filter_keys
-from core.tracking_blueprint_defaults import (
+from core.contract.blueprint.catalog import extended_interaction_filter_keys
+from core.contract.blueprint.defaults import (
     PLATFORM_ADOBE_LAUNCH,
     PLATFORM_AEP_WEBSDK,
     PLATFORM_GTM,
     default_tracking_blueprint_rows,
 )
-from core.tracking_blueprint_models import TrackingBlueprint, TrackingBlueprintRegistry
+from core.contract.blueprint.models import TrackingBlueprint, TrackingBlueprintRegistry
 
 
 class _Row:

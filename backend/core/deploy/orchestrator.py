@@ -67,13 +67,13 @@ from core.platform.launch.integrity import (
     validate_launch_host_health,
     validate_report_suites_required_for_analytics_heal,
 )
-from core.launch_auto_heal.deploy.constants import (
+from core.heal.launch.deploy.constants import (
     LAUNCH_LIBRARY_ADD_ORDER,
     LAUNCH_LIBRARY_BUILD_MAX_WAIT_SEC,
     LAUNCH_LIBRARY_BUILD_POLL_INTERVAL_SEC,
     LAUNCH_LIBRARY_RESOURCE_TYPES,
 )
-from core.launch_auto_heal.deploy.manifest import (
+from core.heal.launch.deploy.manifest import (
     collect_deploy_run_resource_ids,
     collect_heal_publish_resource_ids,
     heal_manifest_has_publishable_changes,
@@ -1067,7 +1067,7 @@ class AutotagService:
         
         logger.info(f"Config data keys for rules: {list(config_data.keys()) if config_data else 'None'}")
         goals = config_data.get('goals', [])
-        from core.launch_auto_heal.core.metrics_matcher import collapse_goals_for_heal_deploy
+        from core.heal.launch.core.metrics_matcher import collapse_goals_for_heal_deploy
 
         deploy_all_goals = bool(xdr_config.get("deploy_all_goals"))
         goals = collapse_goals_for_heal_deploy(goals, deploy_all_goals=deploy_all_goals)
@@ -3629,7 +3629,7 @@ class AutotagService:
         credentials: AdobeCredentials,
         property_id: str,
     ) -> None:
-        from core.launch_auto_heal.deploy.verification import verify_launch_heal_publish_readiness
+        from core.heal.launch.deploy.verification import verify_launch_heal_publish_readiness
 
         await verify_launch_heal_publish_readiness(
             self, access_token, credentials, property_id
@@ -4026,7 +4026,7 @@ class AutotagService:
         deploy_manifest: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """Create or update data elements on a Launch property."""
-        from core.launch_auto_heal.deploy.data_elements import create_data_elements as heal_create_data_elements
+        from core.heal.launch.deploy.data_elements import create_data_elements as heal_create_data_elements
 
         return await heal_create_data_elements(
             self,
@@ -4054,7 +4054,7 @@ class AutotagService:
         global_page_beacon_exists: bool = True,
     ) -> None:
         """Module 9 — replace rule components safely."""
-        from core.launch_auto_heal.deploy.rules import refresh_rule_components as heal_refresh_rule_components
+        from core.heal.launch.deploy.rules import refresh_rule_components as heal_refresh_rule_components
 
         await heal_refresh_rule_components(
             self,
@@ -4087,7 +4087,7 @@ class AutotagService:
         record_rule: Optional[Any] = None,
         record_manifest_components: Optional[Any] = None,
     ) -> Dict[str, Any]:
-        from core.launch_auto_heal.deploy.rules import heal_update_existing_rule
+        from core.heal.launch.deploy.rules import heal_update_existing_rule
 
         return await heal_update_existing_rule(
             self,
@@ -4123,7 +4123,7 @@ class AutotagService:
         fail_on_rule_error: bool = False,
     ) -> List[Dict[str, Any]]:
         """Create rules in Adobe Launch"""
-        from core.launch_auto_heal.deploy.rules import create_rules as heal_create_rules
+        from core.heal.launch.deploy.rules import create_rules as heal_create_rules
 
         return await heal_create_rules(
             self,
@@ -4185,7 +4185,7 @@ class AutotagService:
         global_page_beacon_exists: bool = True,
     ) -> Dict[str, Any]:
         """Module 7 — confirm heal rules include Send Beacon in Reactor when required."""
-        from core.launch_auto_heal.deploy.rules import verify_heal_rules_send_beacon_components
+        from core.heal.launch.deploy.rules import verify_heal_rules_send_beacon_components
 
         return await verify_heal_rules_send_beacon_components(
             self,
@@ -6392,7 +6392,7 @@ class AutotagService:
         credentials: AdobeCredentials,
         resources: Dict[str, List[str]],
     ) -> Dict[str, List[str]]:
-        from core.launch_auto_heal.deploy.rollback import prepare_launch_rollback_resources
+        from core.heal.launch.deploy.rollback import prepare_launch_rollback_resources
 
         return await prepare_launch_rollback_resources(
             self, access_token, credentials, resources
@@ -6409,7 +6409,7 @@ class AutotagService:
         *,
         target_environment: str = DEFAULT_LAUNCH_PUBLISH_ENVIRONMENT,
     ) -> Dict[str, Any]:
-        from core.launch_auto_heal.deploy.rollback import publish_launch_rollback as heal_publish_launch_rollback
+        from core.heal.launch.deploy.rollback import publish_launch_rollback as heal_publish_launch_rollback
 
         return await heal_publish_launch_rollback(
             self,
@@ -6431,7 +6431,7 @@ class AutotagService:
         library_name: str,
         rollback_resource_ids: Dict[str, List[str]],
     ) -> Dict[str, Any]:
-        from core.launch_auto_heal.deploy.rollback import publish_launch_rollback_to_staging
+        from core.heal.launch.deploy.rollback import publish_launch_rollback_to_staging
 
         return await publish_launch_rollback_to_staging(
             self,
@@ -6973,7 +6973,7 @@ class AutotagService:
         deploy_resource_ids: Optional[Dict[str, List[str]]] = None,
         deploy_manifest: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, List[str]]:
-        from core.launch_auto_heal.deploy.library_publish import resolve_launch_library_resources
+        from core.heal.launch.deploy.library_publish import resolve_launch_library_resources
 
         return await resolve_launch_library_resources(
             self,
@@ -6994,7 +6994,7 @@ class AutotagService:
         transition_before: Optional[str] = None,
         log_label: str = "",
     ) -> Tuple[str, Dict[str, Any]]:
-        from core.launch_auto_heal.deploy.library_publish import build_launch_library_in_environment
+        from core.heal.launch.deploy.library_publish import build_launch_library_in_environment
 
         return await build_launch_library_in_environment(
             self,
@@ -7018,7 +7018,7 @@ class AutotagService:
         deploy_resource_ids: Optional[Dict[str, List[str]]] = None,
         deploy_manifest: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        from core.launch_auto_heal.deploy.library_publish import publish_launch_library as heal_publish_launch_library
+        from core.heal.launch.deploy.library_publish import publish_launch_library as heal_publish_launch_library
 
         return await heal_publish_launch_library(
             self,
@@ -7043,7 +7043,7 @@ class AutotagService:
         deploy_resource_ids: Optional[Dict[str, List[str]]] = None,
         deploy_manifest: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        from core.launch_auto_heal.deploy.library_publish import publish_launch_library_to_staging
+        from core.heal.launch.deploy.library_publish import publish_launch_library_to_staging
 
         return await publish_launch_library_to_staging(
             self,
@@ -7692,7 +7692,7 @@ def persist_implementation_failure(
         db.add(config)
 
         try:
-            from core.launch_auto_heal.core.history import (
+            from core.heal.launch.core.history import (
                 load_adobe_manifest_from_config,
                 mark_adobe_heal_deploy_failed,
             )
@@ -7730,7 +7730,7 @@ async def execute_implementation(
 
     heal_deploy_ctx = None
     if is_heal_deploy and not use_aep_websdk_flow:
-        from core.launch_auto_heal.deploy.deploy_orchestrator import prepare_heal_deploy_context
+        from core.heal.launch.deploy.deploy_orchestrator import prepare_heal_deploy_context
 
         heal_deploy_ctx = prepare_heal_deploy_context(request, autotag_service)
         heal_plan = heal_deploy_ctx.heal_plan
@@ -7817,7 +7817,7 @@ async def execute_implementation(
         )
 
         if is_heal_deploy and not use_aep_websdk_flow:
-            from core.launch_auto_heal.core.deploy_plan import (
+            from core.heal.launch.core.deploy_plan import (
                 heal_selection_requires_tracking_rules,
                 infrastructure_heal_requires_pageload_metric,
             )
@@ -7849,7 +7849,7 @@ async def execute_implementation(
             and not use_aep_websdk_flow
             and not skip_adobe_analytics
         ):
-            from core.launch_auto_heal.core.deploy_plan import (
+            from core.heal.launch.core.deploy_plan import (
                 heal_selection_requires_tracking_rules,
                 infrastructure_heal_requires_pageload_metric,
             )
@@ -8024,7 +8024,7 @@ async def execute_implementation(
                                 "during auto-heal. Save configuration with sandbox selected, then retry."
                             ),
                         )
-                    from autotag_main import _detect_aep_modules_from_goals
+                    from core.deploy.orchestrator import _detect_aep_modules_from_goals
                     from core.platform.aep_websdk.cloud_setup import ensure_aep_web_event_schema_for_connect
                     from core.platform.aep_websdk.config import resolve_aep_cloud_binding
 
@@ -8459,7 +8459,7 @@ async def execute_implementation(
         rules_to_create = autotag_service.extract_rules(deploy_xdr_config)
         logger.info(f"Extracted {len(rules_to_create)} rules for implementation {implementation_id}")
         if is_heal_deploy and not use_aep_websdk_flow:
-            from core.launch_auto_heal.core.deploy_plan import (
+            from core.heal.launch.core.deploy_plan import (
                 heal_selection_requires_tracking_rules,
                 infrastructure_heal_requires_pageload_metric,
             )
@@ -8555,7 +8555,7 @@ async def execute_implementation(
         library_build_result: Dict[str, Any] = {}
         heal_needs_publish = True
         if is_heal_deploy:
-            from core.launch_auto_heal.deploy.deploy_orchestrator import (
+            from core.heal.launch.deploy.deploy_orchestrator import (
                 resolve_heal_needs_publish,
             )
 
@@ -8570,7 +8570,7 @@ async def execute_implementation(
                 heal_deploy_ctx.heal_needs_publish = heal_needs_publish
 
         if is_heal_deploy and not heal_needs_publish:
-            from core.launch_auto_heal.deploy.deploy_orchestrator import build_skipped_library_result
+            from core.heal.launch.deploy.deploy_orchestrator import build_skipped_library_result
 
             skip_reason = (
                 "configure_only"
@@ -8630,7 +8630,7 @@ async def execute_implementation(
             await update_step_status(config_id, implementation_id, 5, StepStatus.COMPLETED, {"environments_created": len(environments_result), "environment_details": environment_details, "environments": environments_result})
 
             if is_heal_deploy:
-                from core.launch_auto_heal.deploy.deploy_orchestrator import run_heal_library_publish
+                from core.heal.launch.deploy.deploy_orchestrator import run_heal_library_publish
 
                 await update_step_status(config_id, implementation_id, 6, StepStatus.RUNNING)
                 library_build_result = await run_heal_library_publish(
@@ -8720,7 +8720,7 @@ async def execute_implementation(
                 )
                 config.implementation_results = json.dumps(implementation_results)
                 if is_heal_deploy:
-                    from core.launch_auto_heal.core.history import (
+                    from core.heal.launch.core.history import (
                         append_adobe_heal_history,
                         build_heal_manifest_from_completion,
                     )

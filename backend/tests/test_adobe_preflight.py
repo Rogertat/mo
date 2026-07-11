@@ -169,7 +169,7 @@ def test_probe_never_raises_even_when_everything_fails():
 # Mock-integration: real AutotagService + httpx.MockTransport (fake 200/403)
 # --------------------------------------------------------------------------- #
 def _install_mock_transport(monkeypatch, stats_status, stats_json):
-    import autotag_main
+    import core.deploy.orchestrator
 
     def handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
@@ -190,12 +190,12 @@ def _install_mock_transport(monkeypatch, stats_status, stats_json):
         kwargs.pop("transport", None)
         return real_async_client(transport=httpx.MockTransport(handler), **kwargs)
 
-    monkeypatch.setattr(autotag_main.httpx, "AsyncClient", make_client)
+    monkeypatch.setattr(core.deploy.orchestrator.httpx, "AsyncClient", make_client)
 
 
 @pytest.fixture
 def credentials():
-    from autotag_main import AdobeCredentials
+    from core.deploy.orchestrator import AdobeCredentials
 
     return AdobeCredentials(
         client_secret="secret",

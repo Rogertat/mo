@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional, Set
 
-from core.audit_interaction_scope import InteractionScopeRunner, scope_includes_key
+from core.audit.interaction_scope import InteractionScopeRunner, scope_includes_key
 from core.interaction.probes.prescriptive_probe import evaluate_probe_interaction
 from core.interaction.probes.probe_common import scroll_control_into_view_if_needed
 
@@ -436,7 +436,7 @@ async def run_navigation_probe(
         probed_counts["anchor_link_navigation"] = len(rows)
 
     if audit_logger:
-        from core.interaction_crawl_logging import log_probe_crawl
+        from core.interaction.crawl_logging import log_probe_crawl
 
         page_url = None
         try:

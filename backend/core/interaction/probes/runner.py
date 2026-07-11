@@ -6,7 +6,7 @@ import asyncio
 import logging
 from typing import Any, Dict, List, Optional, Set
 
-from core.audit_interaction_scope import (
+from core.audit.interaction_scope import (
     GATE_AUTH_PROBE,
     GATE_CLICK_TO_TOP_PROBE,
     GATE_DROPDOWN_PROBE,
@@ -122,7 +122,7 @@ async def run_interaction_probes(
     run_hover = include_hover and gate_enabled(scope_runner, GATE_HOVER_PROBE, audit_logger)
 
     if audit_logger:
-        from core.interaction_crawl_logging import log_interaction_crawl
+        from core.interaction.crawl_logging import log_interaction_crawl
 
         log_interaction_crawl(
             audit_logger,

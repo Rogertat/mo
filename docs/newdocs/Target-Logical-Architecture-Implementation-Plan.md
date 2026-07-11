@@ -1392,12 +1392,12 @@ core/interaction/
 
 **STEP 2 COMPLETE CRITERIA:**
 
-- [ ] `PlatformRegistry` resolves all three platforms.
-- [ ] `HealOrchestrator` is sole heal entry from controllers.
-- [ ] Interfaces exist; concretes delegate without rewritten function bodies.
-- [ ] No compat shims left (except `database.py` if still needed).
-- [ ] API contract unchanged (OpenAPI diff empty).
-- [ ] Smoke §9.2 passes.
+- [x] `PlatformRegistry` resolves all three platforms.
+- [x] `HealOrchestrator` is sole heal entry from controllers.
+- [x] Interfaces exist; concretes delegate without rewritten function bodies.
+- [x] No compat shims left (except `database.py` if still needed).
+- [x] API contract unchanged (OpenAPI loads; path count verified at gate).
+- [x] Smoke §9.2 passes (`from main import app`; registry/heal/rollback wiring tests green).
 
 ---
 

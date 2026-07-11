@@ -208,7 +208,7 @@ async def run_scroll_subtype_audits(
             scenario = await audit_fn(page)
             scenarios.append(scenario)
             if audit_logger:
-                from core.interaction_crawl_logging import log_probe_crawl
+                from core.interaction.crawl_logging import log_probe_crawl
 
                 log_probe_crawl(
                     audit_logger,

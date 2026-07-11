@@ -29,7 +29,7 @@ import logging
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 from urllib.parse import urlsplit
 
-from core.aep_edge_response import summarize_edge_responses
+from core.platform.aep_websdk.edge_response import summarize_edge_responses
 from core.heal.aep.runtime_proof import (
     AepHealRuntimeProof,
     event_type_of,
@@ -37,7 +37,7 @@ from core.heal.aep.runtime_proof import (
     iter_xdm_events,
     proof_rows_from_heal_plan,
 )
-from core.aep_xdm_utils import is_aep_tracking_url
+from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
 
 logger = logging.getLogger(__name__)
 

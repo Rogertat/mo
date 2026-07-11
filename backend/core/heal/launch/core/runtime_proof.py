@@ -7,7 +7,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlparse
 
-from core.adobe_analytics_beacon import parse_ss_beacon as _parse_ss_beacon_full
+from core.platform.launch.analytics_beacon import parse_ss_beacon as _parse_ss_beacon_full
 from core.heal.launch.core.metrics_matcher import find_matching_metric_for_row, list_metric_specs_from_goals
 from core.heal.launch.core.proof_drivers.registry import (
     get_proof_driver_key_for_row,
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 SS_BEACON_PATH_RE = re.compile(r"/b/ss/", re.I)
 
 from core.audit.data_layer_hook import AUDIT_DATA_LAYER_HOOK_SCRIPT as DATA_LAYER_HOOK_SCRIPT
-from core.datalayer_event_matcher import (
+from core.contract.datalayer_event_matcher import (
     filter_pushes_matching_event_key,
     infer_datalayer_root,
     push_matches_event_key,

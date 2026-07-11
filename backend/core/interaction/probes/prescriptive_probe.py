@@ -14,7 +14,7 @@ from core.contract.comparator import (
     build_observed_tracking,
     compare,
 )
-from core.aep_xdm_utils import aep_hits_have_link_click_evidence, describe_aep_cta_miss_reason, dedupe_aep_hits_by_payload
+from core.platform.aep_websdk.xdm_utils import aep_hits_have_link_click_evidence, describe_aep_cta_miss_reason, dedupe_aep_hits_by_payload
 from core.contract.generator import TrackingContract, generate_contract
 
 ProbeAction = Callable[[], Awaitable[None]]

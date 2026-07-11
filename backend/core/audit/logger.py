@@ -158,7 +158,7 @@ class AuditLogger:
         file_handler.setLevel(logging.INFO)
         
         # Console handler (safe on Windows cp1252 terminals)
-        from logging_config import SafeUnicodeStreamHandler
+        from monitoring.logging_config import SafeUnicodeStreamHandler
 
         console_handler = SafeUnicodeStreamHandler()
         console_handler.setLevel(logging.INFO)
@@ -233,7 +233,7 @@ class AuditLogger:
         try:
             if not isinstance(data, dict) or not data.get("interaction_crawl"):
                 return
-            from core.interaction_detection_logger import get_interaction_detection_run
+            from core.interaction.detection_logger import get_interaction_detection_run
 
             run = get_interaction_detection_run(self.audit_session_id)
             if run is None:
@@ -314,7 +314,7 @@ class AuditLogger:
     ):
         """Send real-time update via WebSocket"""
         try:
-            from websocket_manager import websocket_manager
+            from core.realtime.websocket_manager import websocket_manager
 
             effective_url = self._resolve_log_url(url, data)
             websocket_message = {
@@ -507,7 +507,7 @@ class AuditLogger:
     def send_scenario_update(self, scenario_id: str, status: str, evidence: List[str] = None):
         """Send scenario update via WebSocket"""
         try:
-            from websocket_manager import websocket_manager
+            from core.realtime.websocket_manager import websocket_manager
 
             scenario_message = {
                 "type": "scenario_update",
@@ -544,7 +544,7 @@ class AuditLogger:
     def send_audit_completion(self, health_score: int, total_scenarios: int, passed: int, failed: int, warnings: int, duration: float):
         """Send audit completion via WebSocket"""
         try:
-            from websocket_manager import websocket_manager
+            from core.realtime.websocket_manager import websocket_manager
 
             completion_message = {
                 "type": "audit_completed",

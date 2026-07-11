@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-from core.audit_interaction_scope import any_interaction_audit_enabled
+from core.audit.interaction_scope import any_interaction_audit_enabled
 from core.interaction.discovery.discovery_engine import (
     discover_interactions_on_page,
     normalize_discovery_mode,
@@ -45,7 +45,7 @@ async def run_interaction_discovery_for_engine(engine, page_url: str, audit_logg
     effective_mode = discovery_mode if discovery_mode != "off" else "inventory_only"
 
     if audit_logger:
-        from core.interaction_crawl_logging import log_scoped_crawl_plan
+        from core.interaction.crawl_logging import log_scoped_crawl_plan
 
         log_scoped_crawl_plan(
             audit_logger,

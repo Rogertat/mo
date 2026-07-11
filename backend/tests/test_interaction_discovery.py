@@ -1,17 +1,17 @@
 import pytest
 
-from core.audit_interaction_filter_defaults import clear_interaction_registry_cache
-from core.audit_interaction_filter_service import sync_registry_audit_interaction_filters
-from core.interaction_discovery.classifier import classify_interaction
-from core.interaction_discovery.discovery_engine import (
+from core.audit.interaction_filter_defaults import clear_interaction_registry_cache
+from core.audit.interaction_filter_service import sync_registry_audit_interaction_filters
+from core.interaction.discovery.classifier import classify_interaction
+from core.interaction.discovery.discovery_engine import (
     build_discovery_id,
     candidates_to_discoveries,
     normalize_discovery_mode,
 )
-from core.interaction_discovery.models import RawInteractionCandidate
-from core.interaction_discovery.scope_filter import filter_discoveries_by_scope
-from core.tracking_blueprint_defaults import PLATFORM_ADOBE_LAUNCH, default_tracking_blueprint_rows
-from core.tracking_blueprint_models import TrackingBlueprint
+from core.interaction.discovery.models import RawInteractionCandidate
+from core.interaction.discovery.scope_filter import filter_discoveries_by_scope
+from core.contract.blueprint.defaults import PLATFORM_ADOBE_LAUNCH, default_tracking_blueprint_rows
+from core.contract.blueprint.models import TrackingBlueprint
 
 
 @pytest.fixture(autouse=True)

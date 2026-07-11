@@ -25,7 +25,7 @@ except Exception:
 import httpx
 from sqlmodel import Session
 
-from autotag_main import (
+from core.deploy.orchestrator import (
     AutotagService,
     LAUNCH_LIBRARY_RESOURCE_TYPES,
     collect_deploy_run_resource_ids,

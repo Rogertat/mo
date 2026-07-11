@@ -10,8 +10,8 @@ from __future__ import annotations
 import copy
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from core.adobe_trigger_types import canonicalize_trigger_type
-from core.goal_generator import (
+from core.platform.launch.trigger_types import canonicalize_trigger_type
+from core.contract.goal_generator import (
     SOURCE_BLUEPRINT_GENERATED,
     contract_from_dict,
     generate_from_contract_dicts,
@@ -24,7 +24,7 @@ from core.heal.launch.core.gap_resolver import (
     ResolveContext,
     resolve_heal_actions,
 )
-from core.tracking_contract_generator import TrackingContract
+from core.contract.generator import TrackingContract
 
 
 # Fields preserved when normalizing heal rows from the client.
@@ -359,7 +359,7 @@ def merge_observed_goals_into_scoped_data(
 ) -> Dict[str, Any]:
     """Merge goals inferred from observed datalayer_pushes on heal rows."""
     from core.heal.launch.core.metrics_matcher import count_metrics_in_goals
-    from core.goal_generator_from_observed import (
+    from core.contract.goal_generator_from_observed import (
         generate_from_observed_heal_rows,
         heal_rows_have_observed_pushes,
     )

@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlmodel import Session
 
 from db.engine import get_db, get_db_session
-from jwt_auth import get_current_user
+from middleware.jwt_auth import get_current_user
 from models import ProjectDB, UserDB
 from models.quick_scan_schemas import (
     QuickAnalyticsScanRequest,

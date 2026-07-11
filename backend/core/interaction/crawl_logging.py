@@ -132,7 +132,7 @@ def _taxonomy_for_key(
             "engine_gate": None,
         }
     try:
-        from core.audit_interaction_filter_service import get_audit_interaction_filters
+        from core.audit.interaction_filter_service import get_audit_interaction_filters
 
         filters = get_audit_interaction_filters(session)
         for item in filters.filter_keys:
@@ -219,7 +219,7 @@ def log_scoped_crawl_plan(
         )
         return
 
-    from core.audit_interaction_scope import engine_gates_for_scope
+    from core.audit.interaction_scope import engine_gates_for_scope
 
     gates = sorted(engine_gates_for_scope(scope, session) or [])
     by_category: Dict[str, List[Dict[str, Any]]] = defaultdict(list)

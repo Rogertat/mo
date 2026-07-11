@@ -22,7 +22,7 @@ from sqlmodel import Session
 
 
 
-from autotag_main import AdobeCredentials, autotag_service, resolve_adobe_credentials_from_storage
+from core.deploy.orchestrator import AdobeCredentials, autotag_service, resolve_adobe_credentials_from_storage
 
 from core.exceptions import (
 
@@ -46,9 +46,9 @@ from db.query.autotag_config_queries import (
     persist_schema_details_fresh_session,
 )
 
-from core.adobe_deploy_manifest import filter_manifest_for_rollback, manifest_rollback_resource_ids
+from core.platform.launch.manifest import filter_manifest_for_rollback, manifest_rollback_resource_ids
 
-from core.launch_auto_heal.core.history import (
+from core.heal.launch.core.history import (
 
     load_adobe_heal_history_entry,
 
@@ -66,7 +66,7 @@ from core.launch_auto_heal.core.history import (
 
 )
 
-from core.adobe_launch_integrity import normalize_launch_publish_environment
+from core.platform.launch.integrity import normalize_launch_publish_environment
 
 
 

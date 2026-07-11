@@ -16,7 +16,7 @@ from core.platform.aep_websdk.tag_link import verify_datastream_link
 
 
 def _service():
-    from autotag_main import AutotagService
+    from core.deploy.orchestrator import AutotagService
 
     return AutotagService()
 

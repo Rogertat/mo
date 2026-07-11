@@ -8,8 +8,8 @@ import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Set
 
-from core.aep_presence import aep_websdk_present
-from core.aep_xdm_utils import is_aep_tracking_url
+from core.platform.aep_websdk.scan_detector import aep_websdk_present
+from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
 
 logger = logging.getLogger(__name__)
 

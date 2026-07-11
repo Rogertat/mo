@@ -1,7 +1,7 @@
 """Tests for planned subtype scope helpers."""
 
-from core.audit_diagnosis_capabilities import is_diagnosis_supported_filter_key
-from core.audit_interaction_scope import (
+from core.audit.diagnosis_capabilities import is_diagnosis_supported_filter_key
+from core.audit.interaction_scope import (
     InteractionScopeRunner,
     scoped_cta_filter_keys,
     scoped_hover_subtype_keys,

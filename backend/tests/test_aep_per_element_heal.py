@@ -186,7 +186,7 @@ async def test_existing_de_is_adopted_by_name_not_claimed():
 def test_service_rule_create_uses_row_selector(adobe_http_mock, aep_credentials):
     import httpx
 
-    from autotag_main import AutotagService
+    from core.deploy.orchestrator import AutotagService
 
     captured = {}
 

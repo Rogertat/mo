@@ -7,7 +7,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from core.heal.launch.core.metrics_matcher import find_matching_metric_for_row, list_metric_specs_from_goals
-from core.datalayer_event_matcher import filter_pushes_matching_event_key
+from core.contract.datalayer_event_matcher import filter_pushes_matching_event_key
 from core.audit.data_layer_hook import AUDIT_DATA_LAYER_HOOK_SCRIPT
 
 logger = logging.getLogger(__name__)

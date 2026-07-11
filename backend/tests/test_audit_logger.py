@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from core.audit_logger import AuditLogger
+from core.audit.logger import AuditLogger
 
 
 def test_info_accepts_percent_format_positional_args():

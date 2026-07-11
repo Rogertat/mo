@@ -1,8 +1,8 @@
 """Integration tests for form/scroll prescriptive enrich + heal contract flow."""
 
-from core.launch_auto_heal.core.deploy_plan import validate_heal_deploy_project_data
+from core.heal.launch.core.deploy_plan import validate_heal_deploy_project_data
 from core.contract.goal_generator import generate_from_contract_dicts
-from core.interaction_probes.prescriptive_probe import (
+from core.interaction.probes.prescriptive_probe import (
     enrich_form_scenario_prescriptive,
     enrich_scroll_scenario_prescriptive,
 )

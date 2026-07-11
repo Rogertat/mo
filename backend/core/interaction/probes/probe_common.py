@@ -193,7 +193,7 @@ async def log_subtype_probe_crawls(
 ) -> None:
     if not audit_logger:
         return
-    from core.interaction_crawl_logging import log_probe_crawl
+    from core.interaction.crawl_logging import log_probe_crawl
 
     page_url = None
     try:

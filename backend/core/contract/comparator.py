@@ -5,15 +5,15 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Union
 
-from core.adobe_analytics_beacon import (
+from core.platform.launch.analytics_beacon import (
     BEACON_KIND_INTERACTION,
     BEACON_KIND_PAGE_VIEW,
     classify_ss_beacon,
 )
-from core.launch_auto_heal.core.runtime_proof import resolve_data_layer_path
-from core.datalayer_event_matcher import filter_pushes_matching_event_key
-from core.aep_xdm_utils import aep_events_from_beacon, has_web_interaction_link_click
-from core.ga4_collect_utils import (
+from core.heal.launch.core.runtime_proof import resolve_data_layer_path
+from core.contract.datalayer_event_matcher import filter_pushes_matching_event_key
+from core.platform.aep_websdk.xdm_utils import aep_events_from_beacon, has_web_interaction_link_click
+from core.platform.gtm.ga4_collect_utils import (
     ga4_events_from_beacon,
     gtm_click_proof_event_names,
     is_gtm_click_interaction_filter_key,
@@ -265,7 +265,7 @@ def _matching_dl_pushes(
 
 
 def _classify_beacon(url: str, post_data: str = "") -> Dict[str, Any]:
-    from core.adobe_analytics_beacon import build_structured_beacon_record
+    from core.platform.launch.analytics_beacon import build_structured_beacon_record
 
     if "/b/ss/" not in str(url or ""):
         return {"url": url, "post_data": post_data or "", "kind": "UNKNOWN"}

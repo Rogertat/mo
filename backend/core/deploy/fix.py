@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, Dict, List, Optional
 
-from core.adobe_deploy_manifest import (
+from core.platform.launch.manifest import (
     filter_manifest_for_rollback,
     manifest_rollback_resource_ids,
 )

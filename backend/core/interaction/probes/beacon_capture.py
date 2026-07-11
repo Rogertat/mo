@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List
 from urllib.parse import urlparse, parse_qs
 
-from core.aep_xdm_utils import is_aep_tracking_url
+from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
 
 GA4_HOST_SUFFIXES = ("google-analytics.com", "g.doubleclick.net", "google.com")
 GA4_PATHS = ("/collect", "/g/collect", "/mp/collect")

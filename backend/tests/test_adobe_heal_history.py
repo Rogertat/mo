@@ -1,6 +1,6 @@
 import json
 
-from core.launch_auto_heal.core.history import (
+from core.heal.launch.core.history import (
     append_adobe_heal_history,
     build_heal_manifest_from_completion,
     is_adobe_heal_rollback_eligible,

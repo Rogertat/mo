@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 import httpx
 
-from core.adobe_launch_copublish_session import gather_with_concurrency_limit
+from core.platform.launch.copublish_session import gather_with_concurrency_limit
 from core.heal.launch.deploy.manifest import (
     ensure_launch_resource_enabled_for_heal,
     launch_data_element_config_matches,
@@ -15,7 +15,7 @@ from core.heal.launch.deploy.manifest import (
 )
 
 if TYPE_CHECKING:
-    from autotag_main import AutotagService
+    from core.deploy.orchestrator import AutotagService
 
 logger = logging.getLogger(__name__)
 
@@ -183,8 +183,8 @@ async def create_data_elements(
     url = f"{service.base_url}/properties/{property_id}/data_elements"
     headers = service._reactor_request_headers(access_token, credentials, include_content_type=True)
     if deploy_manifest is not None:
-        from core.adobe_deploy_manifest import record_created as record_adobe_created
-        from core.adobe_deploy_manifest import record_updated as record_adobe_updated
+        from core.platform.launch.manifest import record_created as record_adobe_created
+        from core.platform.launch.manifest import record_updated as record_adobe_updated
     else:
         record_adobe_created = None
         record_adobe_updated = None

@@ -1,6 +1,6 @@
 """Tests for plugin collector registry."""
 
-from core.interaction_discovery.collector_registry import (
+from core.interaction.discovery.collector_registry import (
     COLLECTOR_REGISTRY,
     DEFAULT_COLLECTOR_ORDER,
     collector_names_for_scope,

@@ -12,7 +12,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from schemas import AnalyticsPresenceAuditRequest
+from models import AnalyticsPresenceAuditRequest
 from core.browser.pool import AuditBrowserPool
 
 

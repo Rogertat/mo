@@ -9,12 +9,12 @@ from dataclasses import dataclass, field
 from typing import Optional, List, Dict, Any, Tuple
 import time
 import logging
-from core.adobe_analytics_beacon import (
+from core.platform.launch.analytics_beacon import (
     check_link_tracking_in_payload,
     classify_ss_beacon,
 )
-from core.aep_xdm_utils import is_aep_tracking_url
-from core.web_proxy_settings import get_web_proxy_enabled, get_web_proxy_entries_raw
+from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
+from core.browser.web_proxy_settings import get_web_proxy_enabled, get_web_proxy_entries_raw
 
 logger = logging.getLogger(__name__)
 CTA_LOCATOR_SELECTOR = (
@@ -268,7 +268,7 @@ def _aep_cta_subtype_key(
                 if value:
                     merged[signal] = value
             if merged:
-                from core.audit_interaction_filter_service import get_audit_interaction_filters
+                from core.audit.interaction_filter_service import get_audit_interaction_filters
 
                 via_resolver = get_audit_interaction_filters(None).resolve_filter_key("", merged)
                 if via_resolver in _AEP_CTA_SUBTYPE_KEYS:
@@ -466,7 +466,7 @@ async def _scan_dom_cta_button_entries(
     buttons = await page.locator(CTA_LOCATOR_SELECTOR).all()
     button_entries = [_pack_cta_button_entry(button) for button in buttons]
     if audit_logger:
-        from core.interaction_crawl_logging import log_probe_crawl
+        from core.interaction.crawl_logging import log_probe_crawl
 
         log_probe_crawl(
             audit_logger,
@@ -522,7 +522,7 @@ async def collect_merged_cta_button_entries(
             filter_keys=cta_filter_keys,
         )
         if audit_logger and inventory_pairs:
-            from core.interaction_crawl_logging import (
+            from core.interaction.crawl_logging import (
                 inventory_samples,
                 log_inventory_subtype_probe_crawls,
                 log_probe_crawl,
@@ -1205,7 +1205,7 @@ async def get_comprehensive_button_info(button):
             parts.append(f'[section="{element_data["nearestHeading"]}"]')
 
         try:
-            from core.cta_placement import cta_placement_display_label, read_cta_placement
+            from core.interaction.cta_placement import cta_placement_display_label, read_cta_placement
 
             placement_id = await read_cta_placement(button)
             parts.append(f'[placement="{cta_placement_display_label(placement_id)}"]')
@@ -1223,7 +1223,7 @@ async def read_cta_context_fields(button) -> Dict[str, str]:
     action_label = ""
     section_heading = ""
     try:
-        from core.advanced_analytics_audit_engine import read_cta_label_fields
+        from core.audit.engines.launch import read_cta_label_fields
 
         label_fields = await read_cta_label_fields(button)
         action_label = str(label_fields.get("action_label") or "").strip()
@@ -1232,7 +1232,7 @@ async def read_cta_context_fields(button) -> Dict[str, str]:
         pass
     if not section_heading:
         try:
-            from core.advanced_analytics_audit_engine import read_cta_card_context
+            from core.audit.engines.launch import read_cta_card_context
 
             section_heading = (await read_cta_card_context(button) or "").strip()
         except Exception:
@@ -1282,7 +1282,7 @@ async def read_cta_context_fields(button) -> Dict[str, str]:
     placement_id = "body"
     placement_label = ""
     try:
-        from core.cta_placement import cta_placement_display_label, read_cta_placement
+        from core.interaction.cta_placement import cta_placement_display_label, read_cta_placement
 
         placement_id = (await read_cta_placement(button) or "body").strip().lower()
         placement_label = cta_placement_display_label(placement_id)
@@ -1888,7 +1888,7 @@ async def run_launch_cta_tracking_with_page(
     """
     Adobe Launch CTA on an existing audit page — no parallel workers or extra contexts.
     """
-    from core.interaction_detection_logger import get_run_for_logger
+    from core.interaction.detection_logger import get_run_for_logger
 
     detection_run = get_run_for_logger(audit_logger)
     if not url.startswith(("http://", "https://")):
@@ -2118,7 +2118,7 @@ async def run_launch_cta_tracking_with_page(
             await asyncio.sleep(0.5)
 
         if audit_logger:
-            from core.interaction_crawl_logging import log_cta_click_completion_crawls
+            from core.interaction.crawl_logging import log_cta_click_completion_crawls
 
             log_cta_click_completion_crawls(
                 audit_logger,
@@ -2591,7 +2591,7 @@ async def run_cta_tracking_analysis_with_page(
         GAP_WRONG_EVENT,
         build_cta_prescriptive_ui_details,
     )
-    from core.interaction_detection_logger import get_run_for_logger
+    from core.interaction.detection_logger import get_run_for_logger
 
     detection_run = get_run_for_logger(audit_logger)
 
@@ -2949,7 +2949,7 @@ async def run_cta_tracking_analysis_with_page(
         last_failed_label = ""
         consecutive_same_label_failures = 0
 
-        from core.element_selector import build_element_selector
+        from core.interaction.element_selector import build_element_selector
 
         for i, packed_entry in enumerate(packed_button_entries):
             btn, inv_item = _unpack_cta_button_entry(packed_entry)
@@ -3086,7 +3086,7 @@ async def run_cta_tracking_analysis_with_page(
                 # Keep only beacons that positively carry link-click XDM. Page-view-only payloads
                 # (web.webPageDetails.pageView — common when a CTA navigates and alloy flushes a
                 # destination page-view into the click window, e.g. Luma demo) must not count.
-                from core.aep_xdm_utils import (
+                from core.platform.aep_websdk.xdm_utils import (
                     aep_hits_have_page_view_evidence,
                     aep_post_data_is_link_click_evidence,
                     dedupe_aep_hits_by_payload,
@@ -3406,7 +3406,7 @@ async def run_cta_tracking_analysis_with_page(
                 detection_run.line(f"SUSPECTED INTERACTION BLOCK: {suspicion}")
         if audit_logger:
             audit_logger.info(f"AEP CTA: {successful} calls, {with_payload} with web.webInteraction, {failed} failed")
-            from core.interaction_crawl_logging import log_cta_click_completion_crawls
+            from core.interaction.crawl_logging import log_cta_click_completion_crawls
 
             completion_map = matched_by_subtype or {"cta": len(packed_button_entries)}
             log_cta_click_completion_crawls(
@@ -3616,7 +3616,7 @@ def _generate_cta_scenarios(
                 link_beacons=worker_result.link_beacons,
             )
         elif worker_result.link_beacons:
-            from core.interaction_tracking_evidence import attach_observed_tracking_evidence
+            from core.interaction.tracking_evidence import attach_observed_tracking_evidence
 
             scenario_dict = attach_observed_tracking_evidence(
                 scenario_dict,

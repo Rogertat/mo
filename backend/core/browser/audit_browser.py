@@ -136,7 +136,7 @@ async def new_audit_browser_context(browser: Any, audit_logger: Any = None) -> A
     context = await browser.new_context(**get_browser_context_options())
     await apply_playwright_stealth_to_context(context, audit_logger=audit_logger)
     try:
-        from core.audit_data_layer_hook import AUDIT_DATA_LAYER_HOOK_SCRIPT
+        from core.audit.data_layer_hook import AUDIT_DATA_LAYER_HOOK_SCRIPT
 
         await context.add_init_script(AUDIT_DATA_LAYER_HOOK_SCRIPT)
         if audit_logger:
@@ -144,7 +144,7 @@ async def new_audit_browser_context(browser: Any, audit_logger: Any = None) -> A
     except Exception as exc:
         logger.debug("Data Layer audit hook init failed: %s", exc)
     try:
-        from core.audit_sendbeacon_hook import SENDBEACON_CAPTURE_HOOK_SCRIPT
+        from core.audit.sendbeacon_hook import SENDBEACON_CAPTURE_HOOK_SCRIPT
 
         # Must be installed before page scripts load: alloy binds navigator.sendBeacon at load time,
         # so a post-load patch is too late. Recovers AEP /ee/.../collect link-click payloads that

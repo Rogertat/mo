@@ -27,7 +27,7 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session, desc, select
 
 from database import get_db
-from jwt_auth import get_current_user
+from middleware.jwt_auth import get_current_user
 from models import (
     ActivityLogDB,
     AutotagConfigureDB,

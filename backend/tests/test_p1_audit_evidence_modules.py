@@ -1,5 +1,5 @@
-from core.audit_interaction_timeline import build_page_interaction_timeline
-from core.interaction_tracking_evidence import attach_observed_tracking_evidence
+from core.audit.interaction_timeline import build_page_interaction_timeline
+from core.interaction.tracking_evidence import attach_observed_tracking_evidence
 from core.platform.launch.library_registry import build_launch_libraries_from_urls, parse_launch_library_url
 from core.contract.comparator import GAP_MISSING_TRACKING
 

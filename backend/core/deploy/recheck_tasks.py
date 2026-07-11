@@ -18,7 +18,7 @@ import os
 from celery import Celery
 
 from env_defaults import env_scheduled_recheck_interval_seconds
-from core.deploy_scheduler import execute_scheduled_recheck_run
+from core.governance.deploy_scheduler import execute_scheduled_recheck_run
 
 _BROKER = (
     os.getenv("CELERY_BROKER_URL")

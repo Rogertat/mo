@@ -65,7 +65,7 @@ def log_operation(logger: logging.Logger, operation: str) -> Callable[[F], F]:
 
     return decorator
 
-# --- moved from response_logger.py (Phase 1.3) ---
+# --- moved from middleware.decorators.py (Phase 1.3) ---
 import json
 import aiofiles
 from datetime import datetime

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from core.audit_interaction_filter_service import get_audit_interaction_filters
+from core.audit.interaction_filter_service import get_audit_interaction_filters
 from core.platform.ids import CANONICAL_PLATFORM_IDS, normalize_platform_id
 
 VALID_AUDIT_TYPES = CANONICAL_PLATFORM_IDS

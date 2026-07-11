@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
 
-from core.adobe_launch_integrity import (
+from core.platform.launch.integrity import (
     DEFAULT_LAUNCH_PUBLISH_ENVIRONMENT,
     launch_publish_prerequisite_stages,
     normalize_launch_publish_environment,
@@ -22,7 +22,7 @@ from core.heal.launch.deploy.manifest import (
 )
 
 if TYPE_CHECKING:
-    from autotag_main import AutotagService
+    from core.deploy.orchestrator import AutotagService
 
 logger = logging.getLogger(__name__)
 
@@ -99,7 +99,7 @@ async def publish_launch_library(
     deploy_manifest: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Publish pending Launch changes to development, staging, or production."""
-    from autotag_main import (
+    from core.deploy.orchestrator import (
         extract_launch_build_artifact_url,
         find_launch_environment_id,
         validate_launch_publish_readiness,

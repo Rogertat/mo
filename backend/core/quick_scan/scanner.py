@@ -396,7 +396,7 @@ class QuickAnalyticsScanService:
             "block_status": None,
         }
         try:
-            from core.block_detection import detect_block_from_page
+            from core.interaction.block_detection import detect_block_from_page
 
             block = await detect_block_from_page(self.page, nav_response)
             block_info = block.to_dict()

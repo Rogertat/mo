@@ -16,9 +16,9 @@ from playwright.async_api import async_playwright, Page, Browser, BrowserContext
 from util.audit_pipeline import run_interaction_pipeline
 from core.audit.pipeline.presets import build_aep_interaction_specs
 from core.audit.logger import AuditLogger
-from core.aep_presence import aep_websdk_present
-from core.aep_xdm_utils import is_aep_tracking_url
-from core.interaction_probes.internal_search_probe import try_internal_search as _try_internal_search
+from core.platform.aep_websdk.scan_detector import aep_websdk_present
+from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
+from core.interaction.probes.internal_search_probe import try_internal_search as _try_internal_search
 
 logger = logging.getLogger(__name__)
 CTA_LOCATOR_SELECTOR = (
@@ -555,13 +555,13 @@ class AepWebSdkAuditEngine:
         self._stage_timer = AuditStageTimer()
 
     def _init_classification_cache(self) -> None:
-        from core.audit_interaction_classification_cache import InteractionClassificationCache
+        from core.audit.interaction_classification_cache import InteractionClassificationCache
 
         self._classification_cache = InteractionClassificationCache()
 
     def _apply_interaction_filter_keys(self, scenarios):
         from core.audit.interaction_taxonomy import apply_interaction_filter_keys
-        from core.audit_infrastructure_scenarios import is_aep_baseline_scenario_id
+        from core.audit.infrastructure_scenarios import is_aep_baseline_scenario_id
 
         result = apply_interaction_filter_keys(
             scenarios,
@@ -655,7 +655,7 @@ class AepWebSdkAuditEngine:
 
     async def _run_interaction_discovery(self, url: str, audit_logger: AuditLogger) -> List[Dict[str, Any]]:
         try:
-            from core.interaction_discovery.engine_hooks import run_interaction_discovery_for_engine
+            from core.interaction.discovery.engine_hooks import run_interaction_discovery_for_engine
 
             discoveries = await run_interaction_discovery_for_engine(self, url, audit_logger)
             self._interaction_inventory = list(discoveries or [])
@@ -724,7 +724,7 @@ class AepWebSdkAuditEngine:
             )
             interact_urls = detection_results.get("interact_ee_requests") or []
             try:
-                from core.interaction_crawl_logging import log_page_load_crawl
+                from core.interaction.crawl_logging import log_page_load_crawl
 
                 log_page_load_crawl(
                     audit_logger,
@@ -791,7 +791,7 @@ class AepWebSdkAuditEngine:
                 filter_out_of_scope_interaction_scenarios,
                 infrastructure_enabled,
             )
-            from core.audit_infrastructure_scenarios import (
+            from core.audit.infrastructure_scenarios import (
                 AEP_BASELINE_SCENARIO_IDS,
                 filter_out_infrastructure_scenarios,
             )
@@ -866,7 +866,7 @@ class AepWebSdkAuditEngine:
             scenario_results = self._add_scoped_no_target_rows(scenario_results, scope_runner)
             # Every row carries heal_supported so the UI never offers "Auto Heal Now" on a
             # scenario with no fix recipe (e.g. 404 page tagging — infrastructure finding).
-            from core.aep_heal_plan import stamp_heal_supported
+            from core.heal.aep.plan import stamp_heal_supported
 
             scenario_results = stamp_heal_supported(scenario_results)
 
@@ -934,7 +934,7 @@ class AepWebSdkAuditEngine:
                 "requested_url_matched_landed_url": requested_url_matched_landed_url,
             }
             if discovered_interactions:
-                from core.interaction_discovery.discovery_engine import (
+                from core.interaction.discovery.discovery_engine import (
                     attach_discovery_metadata,
                 )
 
@@ -1120,7 +1120,7 @@ class AepWebSdkAuditEngine:
             return
 
         if self.browser and not self.context:
-            from core.playwright_audit_browser import new_audit_browser_context
+            from core.browser.audit_browser import new_audit_browser_context
 
             self.audit_logger.info("Using shared browser with isolated audit context")
             self.context = await new_audit_browser_context(
@@ -1129,8 +1129,8 @@ class AepWebSdkAuditEngine:
             self.page = await self.context.new_page()
             return
 
-        from core.audit_browser_pool import audit_browser_pool
-        from core.playwright_audit_browser import new_audit_browser_context
+        from core.browser.pool import audit_browser_pool
+        from core.browser.audit_browser import new_audit_browser_context
 
         self._browser_lease = await audit_browser_pool.checkout()
         self.playwright = self._browser_lease.playwright
@@ -1154,7 +1154,7 @@ class AepWebSdkAuditEngine:
                 await self.context.close()
                 self.context = None
             if self._browser_lease is not None:
-                from core.audit_browser_pool import audit_browser_pool
+                from core.browser.pool import audit_browser_pool
 
                 await audit_browser_pool.checkin(self._browser_lease)
                 self._browser_lease = None
@@ -1493,7 +1493,7 @@ class AepWebSdkAuditEngine:
                         "timestamp": datetime.now(timezone.utc)
                     })
 
-        from core.interaction_detection_logger import get_run_for_logger
+        from core.interaction.detection_logger import get_run_for_logger
 
         detection_run = get_run_for_logger(self.audit_logger)
 
@@ -1547,7 +1547,7 @@ class AepWebSdkAuditEngine:
             # fine but is not the real site, so detection would silently look empty. Record it
             # so the audit result can say "site blocked us" rather than "site has no AEP".
             try:
-                from core.block_detection import detect_block_from_page
+                from core.interaction.block_detection import detect_block_from_page
 
                 block = await detect_block_from_page(self.page, nav_response)
                 if block.blocked:
@@ -1606,7 +1606,7 @@ class AepWebSdkAuditEngine:
             # country picker) that then poisons DISCOVERY and CTA - their "visible
             # elements" become the modal's links. Close any overlay before moving on.
             try:
-                from core.cta_tracking_engine import check_popup_exists, escape_popup
+                from core.interaction.cta_engine import check_popup_exists, escape_popup
 
                 if await check_popup_exists(self.page):
                     closed, method = await escape_popup(self.page)
@@ -1897,8 +1897,8 @@ class AepWebSdkAuditEngine:
         """Run AEP Web SDK CTA tracking (web.webInteraction) with page-based analyzer."""
         try:
             from core.audit.interaction_scope import scoped_cta_filter_keys
-            from core.cta_tracking_engine import run_cta_tracking_analysis_with_page
-            from core.interaction_discovery.platform_utils import prescriptive_probe_context
+            from core.interaction.cta_engine import run_cta_tracking_analysis_with_page
+            from core.interaction.discovery.platform_utils import prescriptive_probe_context
 
             normalize = lambda u: (u or "").replace("https://", "").replace("http://", "").rstrip("/")
             include_nav_ctas = normalize(url) == normalize(self.base_url or url)
@@ -1924,8 +1924,8 @@ class AepWebSdkAuditEngine:
     async def _run_form_tracking_analysis(self, url: str) -> Optional[Dict]:
         """Run form tracking analysis (reuses existing engine with AEP support)."""
         try:
-            from core.form_tracking_engine import run_form_tracking_analysis
-            from core.interaction_discovery.platform_utils import prescriptive_probe_context
+            from core.interaction.form_engine import run_form_tracking_analysis
+            from core.interaction.discovery.platform_utils import prescriptive_probe_context
 
             prescriptive_mode, platform = prescriptive_probe_context(
                 getattr(self, "discovery_mode", "off") or "off",
@@ -1962,7 +1962,7 @@ class AepWebSdkAuditEngine:
         Capture must never break an audit: failures yield [] / selector-less entries, which heal
         grouped instead of per-element.
         """
-        from core.element_selector import build_element_selector
+        from core.interaction.element_selector import build_element_selector
 
         addresses: List[Dict] = []
         handles = await self.page.query_selector_all("form")
@@ -2021,8 +2021,8 @@ class AepWebSdkAuditEngine:
     async def _run_scroll_depth_analysis(self, url: str) -> Optional[Dict]:
         """Run scroll depth analysis (reuses existing engine with Web SDK support)."""
         try:
-            from core.scroll_depth_analyzer import run_scroll_depth_analysis
-            from core.scroll_probes.scroll_subtype_probes import (
+            from core.interaction.scroll_engine import run_scroll_depth_analysis
+            from core.interaction.scroll_probes.scroll_subtype_probes import (
                 run_scroll_subtype_audits,
                 scroll_subtype_keys_for_scope,
             )
@@ -2058,7 +2058,7 @@ class AepWebSdkAuditEngine:
     async def _run_interaction_probes(self, url: str) -> List[Dict[str, Any]]:
         """Run lightweight interaction probes (phone, dropdown, etc.) for AEP audits."""
         try:
-            from core.interaction_probes.runner import run_interaction_probes
+            from core.interaction.probes.runner import run_interaction_probes
 
             scope_runner = getattr(self, "interaction_scope_runner", None)
             scenarios = await run_interaction_probes(
@@ -2083,9 +2083,9 @@ class AepWebSdkAuditEngine:
                 scoped_hover_subtype_keys,
                 should_run_generic_hover,
             )
-            from core.interaction_discovery.platform_utils import prescriptive_probe_context
-            from core.interaction_probes.hover_probe import run_hover_probe
-            from core.interaction_probes.hover_subtype_probes import run_hover_subtype_probes
+            from core.interaction.discovery.platform_utils import prescriptive_probe_context
+            from core.interaction.probes.hover_probe import run_hover_probe
+            from core.interaction.probes.hover_subtype_probes import run_hover_subtype_probes
 
             scope_runner = getattr(self, "interaction_scope_runner", None)
             prescriptive_mode, platform = prescriptive_probe_context(
@@ -2138,8 +2138,8 @@ class AepWebSdkAuditEngine:
     async def _run_internal_search_probe(self, url: str) -> List[Dict[str, Any]]:
         """Run internal site search probe for AEP audits (parity with Launch/GTM)."""
         try:
-            from core.interaction_discovery.platform_utils import prescriptive_probe_context
-            from core.interaction_probes.internal_search_probe import run_internal_search_probe
+            from core.interaction.discovery.platform_utils import prescriptive_probe_context
+            from core.interaction.probes.internal_search_probe import run_internal_search_probe
 
             prescriptive_mode, platform = prescriptive_probe_context(
                 getattr(self, "discovery_mode", "off") or "off",
@@ -2162,7 +2162,7 @@ class AepWebSdkAuditEngine:
     async def _run_404_tracking_analysis(self, base_url: str) -> Optional[Dict]:
         """Run 404 tracking analysis (already has Web SDK detection)."""
         try:
-            from core.page404_tracking_engine import run_404_tracking_analysis
+            from core.interaction.page404_engine import run_404_tracking_analysis
             return await run_404_tracking_analysis(
                 base_url, self.audit_logger, audit_mode="aep"
             )
@@ -2698,14 +2698,14 @@ class AepWebSdkAuditEngine:
                 "details": details,
                 "recommendation": recommendation,
             })
-            from core.interaction_discovery.platform_utils import prescriptive_probe_context
+            from core.interaction.discovery.platform_utils import prescriptive_probe_context
 
             prescriptive_mode, platform = prescriptive_probe_context(
                 getattr(self, "discovery_mode", "off") or "off",
                 "aep_websdk",
             )
             if prescriptive_mode:
-                from core.interaction_probes.prescriptive_probe import enrich_scroll_scenario_prescriptive
+                from core.interaction.probes.prescriptive_probe import enrich_scroll_scenario_prescriptive
 
                 scenarios[-1] = enrich_scroll_scenario_prescriptive(
                     scenarios[-1],

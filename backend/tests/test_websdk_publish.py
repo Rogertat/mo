@@ -197,7 +197,7 @@ def test_build_status():
 # Mock-integration (full live flow against a mocked transport)
 # --------------------------------------------------------------------------- #
 def _service():
-    from autotag_main import AutotagService
+    from core.deploy.orchestrator import AutotagService
 
     return AutotagService()
 

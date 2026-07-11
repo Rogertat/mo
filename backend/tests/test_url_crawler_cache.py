@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from core.url_crawler_cache import (
+from core.audit.crawler_cache import (
     get_url_crawler_cache_dir,
     load_cached_urls,
     save_cached_urls,

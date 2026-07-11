@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
-from core.adobe_deploy_manifest import (
+from core.platform.launch.manifest import (
     record_created,
     record_updated,
 )
@@ -215,7 +215,7 @@ async def run_aep_heal_fix(
         if on_step is not None:
             await on_step(step_id, status, result)
 
-    from core.aep_config import is_placeholder_datastream_id
+    from core.platform.aep_websdk.config import is_placeholder_datastream_id
 
     datastream_binding: Dict[str, Any] = {}
     needs_datastream_binding = (
@@ -233,7 +233,7 @@ async def run_aep_heal_fix(
                 "schema_id": schema_id,
             },
         )
-        from core.aep_cloud_setup import ensure_property_datastream_aep_binding
+        from core.platform.aep_websdk.cloud_setup import ensure_property_datastream_aep_binding
 
         try:
             datastream_binding = await ensure_property_datastream_aep_binding(
@@ -407,7 +407,7 @@ async def run_aep_heal_fix(
 
     publish: Dict[str, Any] = {}
     if applied:
-        from core.websdk_publish import make_library_publish_progress
+        from core.platform.aep_websdk.publish import make_library_publish_progress
 
         # The publish is minutes of sequential Reactor work; surface its internal
         # phases as separate progress steps instead of one silent library_build row.

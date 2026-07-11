@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from core.adobe_trigger_types import PATH_ROOT_DEFAULT_TRIGGER_LABEL, canonicalize_trigger_type
+from core.platform.launch.trigger_types import PATH_ROOT_DEFAULT_TRIGGER_LABEL, canonicalize_trigger_type
 from core.contract.goal_generator import (
     generate_from_contract_dicts,
     generate_goal_tree_from_contracts,
 )
-from core.payload_path_resolver import (
+from core.contract.payload_path_resolver import (
     extract_leaf_paths,
     infer_datalayer_root,
     paths_to_dimension_mappings,

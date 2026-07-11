@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, Optional
 from sqlmodel import Session
 
 from models import DeployRequestDB, DeployRequestRecheckDB, ProjectDB
-from core.deploy_recheck import RUNNING, evaluate_recheck
+from core.deploy.recheck import RUNNING, evaluate_recheck
 
 # scan_runner(url, scan_session_id) -> result dict
 ScanRunner = Callable[[str, Optional[str]], Dict[str, Any]]

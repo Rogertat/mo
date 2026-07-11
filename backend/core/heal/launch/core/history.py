@@ -6,7 +6,7 @@ import json
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple
 
-from core.adobe_deploy_manifest import compact_adobe_manifest_for_storage
+from core.platform.launch.manifest import compact_adobe_manifest_for_storage
 
 HEAL_HISTORY_SCHEMA_KEYS = ("adobe_heal_history", "gtm_heal_history")
 

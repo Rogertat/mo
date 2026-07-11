@@ -11,7 +11,7 @@ import tempfile
 import shutil
 import aiofiles
 
-from response_logger import ResponseLogger, ResponseMiddleware
+from middleware.decorators import ResponseLogger, ResponseMiddleware
 
 
 @pytest.fixture

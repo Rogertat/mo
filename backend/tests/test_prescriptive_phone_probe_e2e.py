@@ -10,12 +10,12 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import AsyncMock, patch
 
-from core.launch_auto_heal.core.metrics_matcher import heal_row_matches_metric, list_metric_specs_from_goals
-from core.launch_auto_heal.core.deploy_plan import validate_heal_deploy_project_data
+from core.heal.launch.core.metrics_matcher import heal_row_matches_metric, list_metric_specs_from_goals
+from core.heal.launch.core.deploy_plan import validate_heal_deploy_project_data
 from core.contract.goal_generator import SOURCE_BLUEPRINT_GENERATED, generate_from_contract_dicts
-from core.interaction_probes.beacon_capture import CaptureResult, CapturedBeacon
-from core.interaction_probes.prescriptive_probe import evaluate_probe_interaction
-from core.prescriptive_audit_fields import enrich_scenario_api_dict, merge_prescriptive_element_metadata
+from core.interaction.probes.beacon_capture import CaptureResult, CapturedBeacon
+from core.interaction.probes.prescriptive_probe import evaluate_probe_interaction
+from core.audit.prescriptive_audit_fields import enrich_scenario_api_dict, merge_prescriptive_element_metadata
 from core.contract.comparator import (
     GAP_MISSING_TRACKING,
     apply_comparison_to_scenario,

@@ -29,8 +29,8 @@ from core.heal.launch.core.contract_bridge import (
     enrich_scoped_project_data_with_contracts,
     resolve_contract_heal_actions,
 )
-from core.adobe_launch_integrity import normalize_launch_publish_environment
-from core.adobe_trigger_types import (
+from core.platform.launch.integrity import normalize_launch_publish_environment
+from core.platform.launch.trigger_types import (
     normalize_goals_missing_event_trigger_types,
     validate_goals_event_trigger_types,
 )
@@ -283,7 +283,7 @@ def apply_scoped_goals_to_xdr_config(
     xdr_config: Dict[str, Any],
     scoped_data: Dict[str, Any],
 ) -> Dict[str, Any]:
-    """Merge scoped goals back into the xdr_config shape used by autotag_main."""
+    """Merge scoped goals back into the xdr_config shape used by core.deploy.orchestrator."""
     result = copy.deepcopy(xdr_config)
     scoped_goals = scoped_data.get("goals")
     if isinstance(scoped_goals, list):
