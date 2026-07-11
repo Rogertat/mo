@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional, Tuple
 
-from core.audit.interaction_filter_service import get_audit_interaction_filters
 from core.interaction.discovery.gtm_click_segregation import classify_gtm_click_interaction
 from core.interaction.legacy_click_filter_keys import normalize_legacy_click_filter_key
 
@@ -21,6 +20,9 @@ def classify_interaction(
     Uses registry mappings first, then GTM click segregation heuristics for
     unclassified click-shaped elements (tag, URL, CSS class, placement).
     """
+    # Lazy import avoids circular: audit.__init__ → orchestrator → discovery_engine → classifier.
+    from core.audit.interaction_filter_service import get_audit_interaction_filters
+
     meta = dict(element_metadata or {})
     signals: Dict[str, Any] = {"inputs": dict(meta)}
 

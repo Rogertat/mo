@@ -289,9 +289,39 @@ def _aep_cta_subtype_key(
     if not resolved:
         resolved = _tag_based_click_key(element_tag, role) or "cta"
 
+    # Never remap dropdown openers into button_click CTAs.
+    kind = str((item.get("element_metadata") or {}).get("interaction_kind") or "").strip().lower()
+    meta = item.get("element_metadata") or {}
+    element = item.get("element") or {}
+    cls = str(element.get("class") or meta.get("class") or "").lower()
+    aria_haspopup = str(meta.get("aria_haspopup") or element.get("aria_haspopup") or "").lower()
+    placement = str(meta.get("placement_id") or element.get("placement_id") or "").lower()
+    parent = str(meta.get("parent_container") or element.get("parent_container") or "").lower()
+    if (
+        resolved in {"hover_dropdown", "dropdown"}
+        or kind in {"hover_dropdown", "dropdown"}
+        or aria_haspopup in {"true", "menu", "listbox"}
+        or "nav-dropdown-toggle" in cls
+        or "dropdown-toggle" in cls
+        or "menu-toggle" in cls
+    ):
+        return "hover_dropdown"
+
+    # Footer / nav destination anchors stay text_link even if a stale key said button_click.
+    if element_tag == "a" and (
+        placement == "footer"
+        or parent == "footer"
+        or "footer" in cls
+        or str(meta.get("link_kind") or "").lower() == "text_link"
+    ):
+        if resolved in {"button_click", "cta", ""}:
+            resolved = "text_link"
+
     if scoped_keys:
         scoped = {str(k).strip().lower() for k in scoped_keys if str(k).strip()}
         if resolved not in scoped:
+            if resolved in {"hover_dropdown", "dropdown"}:
+                return resolved
             tag_key = _tag_based_click_key(element_tag, role)
             if tag_key and tag_key in scoped:
                 resolved = tag_key
@@ -373,17 +403,22 @@ async def _infer_cta_filter_key_from_locator(locator) -> str:
               const href = String(el.href || el.getAttribute('href') || '').toLowerCase();
               const cls = String(el.className || '').toLowerCase();
               const role = String(el.getAttribute('role') || '').toLowerCase();
+              const ariaHaspopup = String(el.getAttribute('aria-haspopup') || '').toLowerCase();
               let inHeaderNav = false;
+              let inFooter = false;
               let cur = el;
               for (let i = 0; i < 8 && cur; i++) {
                 const t = (cur.tagName || '').toLowerCase();
+                if (t === 'footer' || String(cur.className || '').toLowerCase().includes('footer')) {
+                  inFooter = true;
+                }
                 if (t === 'header' || t === 'nav' || t === 'footer') {
-                  inHeaderNav = true;
+                  inHeaderNav = t !== 'footer';
                   break;
                 }
                 cur = cur.parentElement;
               }
-              return { tag, href, cls, role, inHeaderNav };
+              return { tag, href, cls, role, ariaHaspopup, inHeaderNav, inFooter };
             }
             """
         )
@@ -394,8 +429,19 @@ async def _infer_cta_filter_key_from_locator(locator) -> str:
     href = str((meta or {}).get("href") or "")
     cls = str((meta or {}).get("cls") or "")
     role = str((meta or {}).get("role") or "")
+    aria_haspopup = str((meta or {}).get("ariaHaspopup") or "").lower()
     in_header_nav = bool((meta or {}).get("inHeaderNav"))
+    in_footer = bool((meta or {}).get("inFooter"))
 
+    if (
+        aria_haspopup in {"true", "menu", "listbox"}
+        or "nav-dropdown-toggle" in cls
+        or "dropdown-toggle" in cls
+        or "menu-toggle" in cls
+    ):
+        return "hover_dropdown"
+    if tag == "a" and (in_footer or "footer" in cls):
+        return "text_link"
     if tag in {"button", "input"} or role == "button":
         return "button_click"
     if in_header_nav and (href in {"", "/", "#"} or "logo" in cls or "home" in cls):
@@ -405,7 +451,6 @@ async def _infer_cta_filter_key_from_locator(locator) -> str:
     if tag == "a" and href:
         return "text_link"
     return "button_click"
-
 
 def _synthetic_inventory_item(filter_key: str) -> Dict[str, Any]:
     return {
@@ -555,23 +600,55 @@ async def collect_merged_cta_button_entries(
             )
 
     merged: List[Any] = []
-    seen: set[str] = set()
+    seen: dict[str, int] = {}
+
+    _CTA_EXCLUDE_KEYS = frozenset(
+        {
+            "hover_dropdown",
+            "dropdown",
+            "hover",
+            "hover_animation",
+            "hover_tooltip",
+            "hover_zoom",
+            "click_phone",
+            "click_whatsapp",
+            "image_click",
+            "click_to_top",
+        }
+    )
 
     for entry in dom_entries:
         button, inv_item = _unpack_cta_button_entry(entry)
         fp = await _cta_element_fingerprint(button)
         if not fp or fp in seen:
             continue
-        seen.add(fp)
         if inv_item is None:
             inv_item = _synthetic_inventory_item(await _infer_cta_filter_key_from_locator(button))
+        key = str((inv_item or {}).get("interaction_filter_key") or "").strip().lower()
+        if key in _CTA_EXCLUDE_KEYS:
+            continue
+        seen[fp] = len(merged)
         merged.append(_pack_cta_button_entry(button, inv_item))
 
     for locator, inv_item in inventory_pairs:
         fp = await _cta_element_fingerprint(locator)
-        if not fp or fp in seen:
+        if not fp:
             continue
-        seen.add(fp)
+        inv_key = ""
+        if isinstance(inv_item, dict):
+            inv_key = str(inv_item.get("interaction_filter_key") or "").strip().lower()
+        if inv_key in _CTA_EXCLUDE_KEYS:
+            continue
+        if fp in seen:
+            # Prefer discovery inventory classification over DOM inference.
+            idx = seen[fp]
+            existing_button, existing_inv = _unpack_cta_button_entry(merged[idx])
+            if inv_key and isinstance(existing_inv, dict):
+                existing_key = str(existing_inv.get("interaction_filter_key") or "").strip().lower()
+                if existing_key != inv_key:
+                    merged[idx] = _pack_cta_button_entry(existing_button, inv_item)
+            continue
+        seen[fp] = len(merged)
         merged.append(_pack_cta_button_entry(locator, inv_item))
 
     merged = await _sort_cta_entries_main_content_first(merged)
@@ -589,6 +666,8 @@ async def collect_merged_cta_button_entries(
                     key = (await _infer_cta_filter_key_from_locator(button)).strip().lower()
                     if isinstance(inv_item, dict):
                         inv_item["interaction_filter_key"] = key
+                if key in _CTA_EXCLUDE_KEYS:
+                    continue
                 if key in allowed:
                     scoped.append(_pack_cta_button_entry(button, inv_item))
             merged = scoped
@@ -3587,11 +3666,38 @@ def _generate_cta_scenarios(
             recommendation = "Implement button click tracking properly"
         
         # Create single comprehensive scenario per interaction
+        filter_key = "button_click"
+        inventory_item = getattr(worker_result, "inventory_item", None)
+        if isinstance(inventory_item, dict):
+            filter_key = (
+                str(inventory_item.get("interaction_filter_key") or "").strip().lower()
+                or "button_click"
+            )
+        subtype_titles = {
+            "text_link": "Text Link Click",
+            "logo_home": "Logo/Home Click",
+            "card_click": "Card Click",
+            "button_click": "Button Click",
+            "cta": "Button Click",
+            "hero_banner": "Hero Banner Click",
+            "popup": "Popup Click",
+        }
+        subtype_categories = {
+            "text_link": "Text Link Tracking",
+            "logo_home": "Logo/Home Click Tracking",
+            "card_click": "Card Click Tracking",
+            "button_click": "Button Click Tracking",
+            "cta": "Button Click Tracking",
+            "hero_banner": "Hero Banner Tracking",
+            "popup": "Popup Tracking",
+        }
+        subtype_label = subtype_titles.get(filter_key, "Button Click")
         scenario_dict = {
             "scenario_id": f"{interaction_id}",
-            "scenario_title": button_name or f"Button Click - Interaction {i+1}",
+            "scenario_title": button_name or f"{subtype_label} - Interaction {i+1}",
             "status": status,
-            "category": "Button Click Tracking",
+            "category": subtype_categories.get(filter_key, "Button Click Tracking"),
+            "interaction_filter_key": filter_key,
             "evidence": [
                 f"Button: {worker_result.button_info}",
                 *( [f'Placement: "{placement_heading}"'] if placement_heading else [] ),

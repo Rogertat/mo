@@ -170,6 +170,52 @@ def _looks_click_related(meta: Dict[str, Any]) -> bool:
     }
 
 
+DROPDOWN_TOGGLE_CLASS_TOKENS = (
+    "nav-dropdown-toggle",
+    "dropdown-toggle",
+    "dropdown-btn",
+    "menu-toggle",
+    "nav-toggle",
+)
+
+FOOTER_CLASS_TOKENS = (
+    "footer",
+    "site-footer",
+    "page-footer",
+    "footer-col",
+    "footer-nav",
+    "footer-link",
+)
+
+
+def _is_nav_dropdown_toggle(meta: Dict[str, Any], class_blob: str) -> bool:
+    """True for nav menu openers (not destination CTAs)."""
+    tag = _field(meta, "tag").lower()
+    role = _field(meta, "role").lower()
+    aria_haspopup = _field(meta, "aria_haspopup").lower() or _field(meta, "aria-haspopup").lower()
+    interaction_kind = normalize_legacy_click_filter_key(_field(meta, "interaction_kind"))
+    if interaction_kind in {"hover_dropdown", "dropdown"}:
+        return True
+    if aria_haspopup in {"true", "menu", "listbox"}:
+        return True
+    if _matches(DROPDOWN_TOGGLE_CLASS_TOKENS, class_blob):
+        return True
+    if tag == "button" and ("dropdown" in class_blob or "haspopup" in class_blob):
+        return True
+    if role == "button" and _matches(DROPDOWN_TOGGLE_CLASS_TOKENS, class_blob):
+        return True
+    return False
+
+
+def _is_footer_text_link(meta: Dict[str, Any], class_blob: str, placement: str, parent: str) -> bool:
+    tag = _field(meta, "tag").lower()
+    if tag != "a":
+        return False
+    if placement == "footer" or parent == "footer":
+        return True
+    return _matches(FOOTER_CLASS_TOKENS, class_blob)
+
+
 def classify_gtm_click_interaction(
     meta: Dict[str, Any],
 ) -> Tuple[Optional[str], float, Dict[str, Any]]:
@@ -209,6 +255,11 @@ def classify_gtm_click_interaction(
         signals["rule"] = "click_to_top"
         return "click_to_top", 0.96, signals
 
+    # Nav dropdown openers belong to hover/dropdown probes — never button_click CTAs.
+    if _is_nav_dropdown_toggle(meta, class_blob):
+        signals["rule"] = "hover_dropdown"
+        return "hover_dropdown", 0.95, signals
+
     if (
         link_kind == "image_click"
         or interaction_kind == "image_click"
@@ -230,6 +281,11 @@ def classify_gtm_click_interaction(
         signals["rule"] = "logo_home"
         return "logo_home", 0.93, signals
 
+    # Footer destination links are text links, not buttons.
+    if link_kind == "text_link" or _is_footer_text_link(meta, class_blob, placement, parent):
+        signals["rule"] = "text_link_footer" if placement == "footer" or parent == "footer" else "text_link"
+        return "text_link", 0.9, signals
+
     if (
         placement == "card_listing"
         or parent == "card"
@@ -244,7 +300,7 @@ def classify_gtm_click_interaction(
         return "button_click", 0.88, signals
 
     if tag == "a":
-        if link_kind == "text_link" or _matches(TEXT_LINK_CLASS_TOKENS, class_blob):
+        if _matches(TEXT_LINK_CLASS_TOKENS, class_blob):
             signals["rule"] = "text_link"
             return "text_link", 0.86, signals
         if placement in {"header_nav", "footer", "sidebar"}:

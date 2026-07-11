@@ -104,16 +104,67 @@ def normalize_heal_row(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 
 def element_context_from_heal_row(row: Dict[str, Any]) -> Dict[str, Any]:
-    """Resolve element context for beacon decisions."""
+    """Resolve element context for beacon decisions and Launch click selectors."""
+    context: Dict[str, Any] = {}
     explicit = row.get("element_context")
     if isinstance(explicit, dict):
-        return dict(explicit)
+        context.update(explicit)
     meta = row.get("element_metadata")
     if isinstance(meta, dict):
         nested = meta.get("element_context")
         if isinstance(nested, dict):
-            return dict(nested)
-    return {}
+            for key, value in nested.items():
+                if value not in (None, "") and key not in context:
+                    context[key] = value
+        for key in (
+            "tag",
+            "tag_name",
+            "href",
+            "selector",
+            "class",
+            "placement_id",
+            "parent_container",
+            "text",
+            "control_label",
+        ):
+            value = meta.get(key)
+            if value not in (None, "") and key not in context:
+                context[key] = value
+    element = row.get("element")
+    if isinstance(element, dict):
+        for key, value in element.items():
+            if value not in (None, "") and key not in context:
+                context[key] = value
+    return context
+
+
+def ensure_expected_contract_on_heal_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Attach a blueprint expected_contract when the heal row only has scenario/filter key."""
+    if not isinstance(row, dict):
+        return row
+    if read_expected_contract(row) is not None:
+        return row
+
+    from core.contract.generator import generate_contract
+    from core.heal.launch.core.scenario_registry import interaction_filter_key_for_scenario
+
+    filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
+    if not filter_key:
+        filter_key = interaction_filter_key_for_scenario(str(row.get("scenario_id") or ""))
+    if not filter_key:
+        return row
+
+    element = element_context_from_heal_row(row)
+    contract = generate_contract(filter_key, "adobe_launch", element)
+    if contract is None:
+        return row
+
+    enriched = dict(row)
+    enriched["interaction_filter_key"] = filter_key
+    enriched["expected_contract"] = contract.to_api_dict()
+    if not str(row.get("gap_code") or "").strip():
+        enriched["gap_code"] = "missing_tracking"
+    return enriched
 
 
 def resolve_launch_beacon_intent(
@@ -169,8 +220,13 @@ def _contract_dedupe_key(contract: TrackingContract) -> Tuple[str, str, str]:
 def _metric_matches_contract(metric: Dict[str, Any], contract: TrackingContract) -> bool:
     meta = metric.get("metadata") if isinstance(metric.get("metadata"), dict) else {}
     filter_key = str(meta.get("interaction_filter_key") or "").strip().lower()
-    if filter_key and filter_key == str(contract.interaction_filter_key or "").strip().lower():
-        return True
+    contract_key = str(contract.interaction_filter_key or "").strip().lower()
+    if filter_key:
+        # When the metric already carries a subtype key, never match another subtype
+        # that shares the same datalayer event (e.g. phone vs WhatsApp both use
+        # internalcampaignClick).
+        return bool(contract_key and filter_key == contract_key)
+
     events = metric.get("events") or []
     for event in events:
         if not isinstance(event, dict):
@@ -433,11 +489,15 @@ def enrich_scoped_project_data_with_contracts(
 ) -> Dict[str, Any]:
     """Apply contract- and observed-evidence goals when heal rows carry evidence."""
     heal_context = heal_context or {}
-    heal_rows = heal_context.get("heal_rows") or heal_context.get("rows") or []
+    from core.heal.launch.core.scenario_registry import heal_rows_from_context
+
+    # Always resolve through heal_rows_from_context so scenario_ids filter out
+    # stray CTA/hover rows during infrastructure-only heals.
+    heal_rows = heal_rows_from_context(heal_context)
     if not isinstance(heal_rows, list) or not heal_rows:
         return scoped_data
     normalized_rows = [
-        normalized
+        ensure_expected_contract_on_heal_row(normalized)
         for item in heal_rows
         if isinstance(item, dict) and (normalized := normalize_heal_row(item))
     ]

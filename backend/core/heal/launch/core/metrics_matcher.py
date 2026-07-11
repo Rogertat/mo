@@ -277,11 +277,20 @@ def _heal_metric_match_score(spec: Dict[str, Any], row: Dict[str, Any]) -> Optio
     expected_labels = _expected_labels_for_heal_row(row)
     kpi_name = str(spec.get("kpi_name") or "").strip()
     metric_name = str(spec.get("metric_name") or "").strip()
-    if expected_labels:
+    filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
+    if not filter_key:
+        filter_key = interaction_filter_key_for_scenario(scenario_id)
+
+    # Phone / WhatsApp / click-to-top must never heal via the catch-all CTA Clicks metric.
+    if expected_labels or filter_key in {
+        "click_phone",
+        "click_whatsapp",
+        "click_to_top",
+    }:
         if kpi_name in expected_labels or metric_name in expected_labels:
             score += 500
         elif metric_name == "CTA Clicks" or kpi_name == "Internal Campaign Click":
-            score -= 600
+            return None
 
     if scenario_id in launch_infrastructure_scenario_ids():
         if row_interaction == metric_interaction:
@@ -314,6 +323,9 @@ def find_matching_metric_for_row(
         return None
 
     ranked.sort(key=lambda item: (-item[0], item[1]))
+    # Reject weak catch-all matches (e.g. only CTA Clicks left after penalties).
+    if ranked[0][0] < 0:
+        return None
     return ranked[0][2]
 
 

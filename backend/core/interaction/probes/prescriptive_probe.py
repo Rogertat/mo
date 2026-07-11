@@ -663,10 +663,15 @@ def enrich_cta_scenario_prescriptive(
     inv_meta: Dict[str, Any] = {}
     inv_element: Dict[str, Any] = {}
     discovery_id = None
+    existing_filter_key = str(scenario.get("interaction_filter_key") or "").strip().lower()
     if isinstance(inventory_item, dict):
         inv_meta = dict(inventory_item.get("element_metadata") or {})
         inv_element = dict(inventory_item.get("element") or {})
         discovery_id = inventory_item.get("discovery_id")
+        if not existing_filter_key:
+            existing_filter_key = str(
+                inventory_item.get("interaction_filter_key") or ""
+            ).strip().lower()
 
     element_metadata = {
         "control_label": button_name,
@@ -676,16 +681,25 @@ def enrich_cta_scenario_prescriptive(
         "interaction_kind": inv_meta.get("interaction_kind"),
         "discovery_id": discovery_id,
         "selector": inv_element.get("selector"),
+        "tag": inv_element.get("tag") or inv_meta.get("tag"),
+        "href": inv_element.get("href") or inv_meta.get("href"),
+        "class": inv_element.get("class") or inv_meta.get("class"),
+        "parent_container": inv_element.get("parent_container") or inv_meta.get("parent_container"),
+        "aria_haspopup": inv_element.get("aria_haspopup") or inv_meta.get("aria_haspopup"),
     }
     element_metadata = {k: v for k, v in element_metadata.items() if v not in (None, "")}
 
-    filter_key = _resolve_cta_filter_key(
-        button_name,
-        section,
-        placement,
-        element_metadata=element_metadata,
-        session=session,
-    )
+    # Prefer the inventory/discovery key so footer links stay text_link and dropdowns stay hover_dropdown.
+    if existing_filter_key and existing_filter_key not in {"", "cta"}:
+        filter_key = existing_filter_key
+    else:
+        filter_key = _resolve_cta_filter_key(
+            button_name,
+            section,
+            placement,
+            element_metadata=element_metadata,
+            session=session,
+        )
     element = {
         "text": button_name.replace("Button Click - Interaction", "").strip() or button_name,
         "control_label": button_name,

@@ -141,10 +141,90 @@ def test_merge_contract_goals_stamps_phone_rule_scope():
     scoped = merge_contract_goals_into_scoped_data({"goals": []}, heal_rows)
     metric = scoped["goals"][0]["kpi_categories"][0]["kpis"][0]["metrics"][0]
     meta = metric["metadata"]
-    assert meta["element_selector"] == "a.header-phone"
+    assert meta["element_selector"] == 'a[href^="tel:"]'
     assert "phone click" in meta["heal_condition_source"].lower()
     assert "adobeDataLayer.push" in meta["heal_datalayer_push_source"]
     assert "internalcampaignClick" in meta["heal_datalayer_push_source"]
+
+
+def test_scope_phone_whatsapp_does_not_deploy_cta_clicks_metric():
+    """Regression: phone/WhatsApp heal must not create the global CTA Clicks rule."""
+    from core.heal.launch.core.deploy_plan import scope_project_data_for_heal
+
+    project_data = {
+        "goals": [
+            {
+                "goal_name": "Engagement Tracking",
+                "kpi_categories": [
+                    {
+                        "kpi_category_name": "Button / CTA",
+                        "kpis": [
+                            {
+                                "kpi_name": "Internal Campaign Click",
+                                "metrics": [
+                                    {
+                                        "metric_id": 99,
+                                        "metric_name": "CTA Clicks",
+                                        "events": [
+                                            {
+                                                "event_name": "CTA Clicks",
+                                                "datalayer_event_name": "internalcampaignClick",
+                                                "datalayer_path": ["internalCampaign.ctatext"],
+                                                "event_trigger_type": "Click",
+                                            }
+                                        ],
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+    heal_context = {
+        "scenario_ids": ["click_to_phone_tracking", "click_to_whatsapp_tracking"],
+        "issue_types": ["Button / CTA"],
+        "heal_rows": [
+            {
+                "scenario_id": "click_to_phone_tracking",
+                "interaction_filter_key": "click_phone",
+                "gap_code": "wrong_event",
+                "element_context": {
+                    "tag": "a",
+                    "href": "tel:+9118001234567",
+                    "selector": "a.header-phone",
+                },
+            },
+            {
+                "scenario_id": "click_to_whatsapp_tracking",
+                "interaction_filter_key": "click_whatsapp",
+                "gap_code": "wrong_event",
+                "element_context": {
+                    "tag": "a",
+                    "href": "https://wa.me/911800123456",
+                    "selector": "a.whatsapp-float",
+                },
+            },
+        ],
+    }
+    scoped = scope_project_data_for_heal(project_data, heal_context)
+    metric_names = []
+    selectors = []
+    for goal in scoped.get("goals") or []:
+        for category in goal.get("kpi_categories") or []:
+            for kpi in category.get("kpis") or []:
+                for metric in kpi.get("metrics") or []:
+                    metric_names.append(str(metric.get("metric_name") or ""))
+                    meta = metric.get("metadata") or {}
+                    if meta.get("element_selector"):
+                        selectors.append(meta["element_selector"])
+
+    assert "CTA Clicks" not in metric_names
+    assert any("Phone" in name for name in metric_names)
+    assert any("WhatsApp" in name for name in metric_names)
+    assert any("tel:" in sel for sel in selectors)
+    assert any("wa.me" in sel or "whatsapp" in sel for sel in selectors)
 
 
 def test_scope_project_data_enriches_from_heal_rows():

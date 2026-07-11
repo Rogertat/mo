@@ -23,6 +23,7 @@ from core.heal.launch.core.scenario_registry import (
     derive_interaction_type,
     heal_rows_from_context,
     heal_selection_requires_tracking_rules,
+    interaction_filter_key_for_scenario,
     launch_infrastructure_scenario_ids,
     parse_form_tracking_scenario,
     scenario_to_issue_types,
@@ -187,6 +188,56 @@ def heal_selection_is_infrastructure_only(
     return all(scenario_id in infrastructure for scenario_id in scenario_ids)
 
 
+def _blueprint_metric_selection_keys(
+    scoped_goals: List[Any],
+    heal_rows: List[Dict[str, Any]],
+) -> Set[str]:
+    """Keep blueprint/prescriptive metrics produced for the current heal rows."""
+    from core.contract.goal_generator import SOURCE_BLUEPRINT_GENERATED
+    from core.heal.launch.core.metrics_matcher import _metric_selection_key
+
+    heal_filter_keys = {
+        str(
+            row.get("interaction_filter_key")
+            or interaction_filter_key_for_scenario(str(row.get("scenario_id") or ""))
+            or ""
+        )
+        .strip()
+        .lower()
+        for row in heal_rows
+        if isinstance(row, dict)
+    }
+    heal_filter_keys.discard("")
+
+    keys: Set[str] = set()
+    for goal in scoped_goals or []:
+        if not isinstance(goal, dict):
+            continue
+        for category in goal.get("kpi_categories") or []:
+            if not isinstance(category, dict):
+                continue
+            for kpi in category.get("kpis") or []:
+                if not isinstance(kpi, dict):
+                    continue
+                kpi_name = str(kpi.get("kpi_name") or kpi.get("name") or "")
+                for metric in kpi.get("metrics") or []:
+                    if not isinstance(metric, dict):
+                        continue
+                    meta = metric.get("metadata") if isinstance(metric.get("metadata"), dict) else {}
+                    filter_key = str(meta.get("interaction_filter_key") or "").strip().lower()
+                    source = str(meta.get("source") or "").strip().lower()
+                    stamped = bool(
+                        meta.get("element_selector") or meta.get("heal_datalayer_push_source")
+                    )
+                    if (
+                        source == SOURCE_BLUEPRINT_GENERATED
+                        or stamped
+                        or (filter_key and filter_key in heal_filter_keys)
+                    ):
+                        keys.add(_metric_selection_key(metric, kpi_name))
+    return keys
+
+
 def enforce_goals_match_heal_selection(
     scoped_goals: List[Any],
     source_goals: List[Any],
@@ -197,6 +248,8 @@ def enforce_goals_match_heal_selection(
 
     Uses selection keys from the original project goals so enrich/collapse cannot
     reintroduce out-of-scope interactions (CTA, hover, etc.) into a page_load heal.
+    Blueprint metrics stamped for phone/WhatsApp/etc. are preserved even when
+    Define Goals only had a catch-all CTA Clicks metric.
     """
     heal_context = heal_context or {}
     if heal_context.get("deploy_all_goals"):
@@ -209,6 +262,7 @@ def enforce_goals_match_heal_selection(
         heal_rows,
         deploy_all_goals=False,
     )
+    allowed_keys |= _blueprint_metric_selection_keys(scoped_goals, heal_rows)
     if heal_selection_is_infrastructure_only(heal_context):
         pageload_keys = collect_pageload_metric_selection_keys(goals_for_keys)
         if not pageload_keys:

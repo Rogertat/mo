@@ -14,13 +14,10 @@ def resolve_element_selector_for_heal(
 ) -> str:
     """Return a CSS selector that scopes click heals to the audited element."""
     element = element or {}
-    selector = str(
-        element.get("placement_id") or element.get("selector") or ""
-    ).strip()
-    if selector:
-        return selector
-
     key = str(interaction_filter_key or "").strip().lower()
+
+    # Phone / WhatsApp / back-to-top always use href/class family selectors so the
+    # Launch rule covers every matching link, not one accidental placement token.
     if key == "click_phone":
         return 'a[href^="tel:"]'
     if key == "click_whatsapp":
@@ -30,7 +27,42 @@ def resolve_element_selector_for_heal(
             'a[href="#"], a[href="#top"], .scroll-to-top, .back-to-top, '
             'button.scroll-top, [aria-label*="top" i], [title*="top" i]'
         )
+
+    selector = str(element.get("selector") or "").strip()
+    if selector and _looks_like_css_selector(selector):
+        return selector
+
+    # Legacy callers sometimes stuffed a CSS selector into placement_id.
+    placement = str(element.get("placement_id") or "").strip()
+    if placement and _looks_like_css_selector(placement):
+        return placement
     return ""
+
+
+_PLACEMENT_TOKENS = frozenset(
+    {
+        "header_nav",
+        "footer",
+        "body",
+        "hero_banner",
+        "card_listing",
+        "sidebar",
+        "sticky_bar",
+        "carousel",
+        "header",
+        "nav",
+        "main",
+    }
+)
+
+
+def _looks_like_css_selector(value: str) -> bool:
+    text = str(value or "").strip()
+    if not text or text.lower() in _PLACEMENT_TOKENS:
+        return False
+    return any(ch in text for ch in ".#[:> ") or text.lower().startswith(
+        ("a[", "button", "input", "div", "span", "li")
+    )
 
 
 def _expected_category_literal(contract: TrackingContract) -> str:

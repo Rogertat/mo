@@ -690,14 +690,25 @@ def validate_rule_components_have_send_beacon(
         return None
 
     delegate_ids = {_component_delegate_id(component) for component in components}
-    required = {
-        DELEGATE_DATALAYER_PUSH,
-        DELEGATE_SET_VARIABLES,
-        DELEGATE_SEND_BEACON,
-        DELEGATE_CLEAR_VARIABLES,
-    }
-    if str(rule.get("condition_source") or "").strip():
-        required.add("core::conditions::custom-code")
+    if heal_uses_click_trigger(rule):
+        # Click heals: Core Click → push adobeDataLayer → Set Variables → Beacon → Clear.
+        # Scoping is the elementSelector on the click event (no custom-code condition).
+        required = {
+            DELEGATE_CORE_CLICK,
+            DELEGATE_CUSTOM_CODE_ACTION,
+            DELEGATE_SET_VARIABLES,
+            DELEGATE_SEND_BEACON,
+            DELEGATE_CLEAR_VARIABLES,
+        }
+    else:
+        required = {
+            DELEGATE_DATALAYER_PUSH,
+            DELEGATE_SET_VARIABLES,
+            DELEGATE_SEND_BEACON,
+            DELEGATE_CLEAR_VARIABLES,
+        }
+        if str(rule.get("condition_source") or "").strip():
+            required.add("core::conditions::custom-code")
     missing = required - delegate_ids
     if missing:
         return (
