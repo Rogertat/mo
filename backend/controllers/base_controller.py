@@ -72,6 +72,10 @@ from core.constants.messages import (
     MOBILE_REGEX,
     PROJECT_NOT_FOUND,
 )
+from core.governance.project import (
+    format_project_dict,
+    update_project_fields,
+)
 
 def _purge_deploy_requests_for_project(db: Session, project_id: int) -> None:
     """Remove deploy approval rows before deleting autotag_configure (FK deploy_requests.config_id)."""
@@ -1082,35 +1086,6 @@ def get_industry_lookup(db: Session, projects: List[ProjectDB]) -> Dict[int, str
             industry_lookup = {ind.id: ind.name for ind in industries}
     return industry_lookup
 
-def format_project_dict(project: ProjectDB, industry_name: Optional[str] = None) -> Dict:
-    """Format project as dictionary for API response"""
-    logger.debug(f"Project {project.id} ({project.project_name}): XDR={project.xdr_status}, TagXpert={project.tagxpert_status}")
-    
-    return {
-        'id': project.id,
-        'title': project.title,
-        'owner': project.owner,
-        'created_date': project.created_date.strftime(DATE_FORMAT),
-        'xdr_status': project.xdr_status,
-        'tagxpert_status': project.tagxpert_status,
-        'validate_status': project.validate_status,
-        'project_type': project.project_type,
-        'project_name': project.project_name,
-        'project_description': project.project_description,
-        'project_industry': project.project_industry,
-        'project_platform': project.project_platform,
-        'project_domain_url': project.project_domain_url,
-        'project_dev_url': project.project_dev_url,
-        'project_qa_url': project.project_qa_url,
-        'project_environment': project.project_environment,
-        'project_analytics_tool': project.project_analytics_tool,
-        'project_detected_tools': project.project_detected_tools,
-        'tag_management_type': project.tag_management_type,
-        "has_details": False,  # Simplified - avoid relationship loading
-        "project_industry_id": project.project_industry_id,
-        "industry_name": industry_name,
-    }
-
 # Refactored get_projects function with reduced complexity
 @router.get("/api/projects", response_model=Dict, tags=["Projects"])
 def get_projects(
@@ -1345,56 +1320,6 @@ def create_project(
         "industry_id": db_project.project_industry_id,
         "industry_name": db_project.industry.name if db_project.industry else None
     }
-
-def update_project_fields(db_project: ProjectDB, project_update: ProjectUpdate):
-    """Update project fields based on provided data"""
-    # Helper function to normalize URLs
-    def normalize_url(url: Optional[str]) -> Optional[str]:
-        if not url:
-            return None
-        url = url.strip()
-        if url.startswith('http://'):
-            url = url[7:]  # Remove 'http://'
-        elif url.startswith('https://'):
-            url = url[8:]  # Remove 'https://'
-        # Also strip leading 'www.' to store canonical host
-        if url.startswith('www.'):
-            url = url[4:]
-        return url
-    
-    field_mappings = [
-        ('title', 'title'),
-        ('owner', 'owner'),
-        ('xdr_status', 'xdr_status'),
-        ('tagxpert_status', 'tagxpert_status'),
-        ('validate_status', 'validate_status'),
-        ('project_type', 'project_type'),
-        ('project_name', 'project_name'),
-        ('project_description', 'project_description'),
-        ('project_industry', 'project_industry'),
-        ('project_platform', 'project_platform'),
-        ('project_domain_url', 'project_domain_url'),
-        ('project_dev_url', 'project_dev_url'),
-        ('project_qa_url', 'project_qa_url'),
-        ('project_environment', 'project_environment'),
-        ('project_analytics_tool', 'project_analytics_tool'),
-        ('project_detected_tools', 'project_detected_tools'),
-        ('tag_management_type', 'tag_management_type'),
-        ('is_active', 'is_active'),
-    ]
-    
-    # URL fields that need normalization
-    url_fields = {'project_domain_url', 'project_dev_url', 'project_qa_url'}
-    
-    for update_field, db_field in field_mappings:
-        update_value = getattr(project_update, update_field)
-        if update_value is not None:
-            # Normalize URL fields
-            if db_field in url_fields:
-                normalized_url = normalize_url(update_value)
-                setattr(db_project, db_field, normalized_url)
-            else:
-                setattr(db_project, db_field, update_value)
 
 @router.put("/api/projects/{project_id}", response_model=Dict, tags=["Projects"])
 def update_project(
@@ -4921,9 +4846,9 @@ def get_analytics_presence_audit_scenarios(audit_id: int, db: Session = Depends(
     statement = select(AnalyticsPresenceScenarioDB).where(AnalyticsPresenceScenarioDB.audit_id == audit_id).order_by(AnalyticsPresenceScenarioDB.id)
     scenarios = db.exec(statement).all()
 
-    from core.audit_interaction_filter_service import get_audit_interaction_filters
+    from core.contract.goals import get_goals_manager
 
-    filters = get_audit_interaction_filters(db)
+    filters = get_goals_manager().get_interaction_scope(db)
     from core.prescriptive_audit_fields import enrich_scenario_api_dict
 
     enriched: List[AnalyticsPresenceScenario] = []

@@ -16,6 +16,7 @@ from models import (
     GoalDB, KpiCategoryDB, KpiDB, MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB,ProjectDB,KpiCategoryRequest, ProjectCompleteDetailsDB, ProjectDB,  MapGoalIndustryDB, Industry 
 )
 from models.project_schemas import ProjectStatusUpdate
+from core.contract.xdr import get_xdr_manager
 from models.industry_schemas import (
     MapGoalIndustryCreate,
     MapGoalIndustryUpdate,
@@ -2033,12 +2034,10 @@ def create_or_update_project_complete_details(
         if isinstance(goals, list):
             normalize_goals_missing_event_trigger_types(goals)
         
-        # Check for existing complete details
-        statement = select(ProjectCompleteDetailsDB).where(
-            ProjectCompleteDetailsDB.project_id == project_id
-        )
-        existing_details = db.exec(statement).first()
-        
+        # Check for existing complete details (via XdrManager seam)
+        xdr = get_xdr_manager()
+        existing_details = xdr.get_complete_details(db, project_id)
+
         if existing_details:
             # Update existing record
             existing_details.project_title = project_details.project_title
@@ -2047,8 +2046,8 @@ def create_or_update_project_complete_details(
 
             flag_modified(existing_details, "project_data")
             existing_details.updated_date = datetime.now(timezone.utc)
-            
-            db.add(existing_details)
+
+            xdr.save_complete_details(db, existing_details, commit=False)
         else:
             # Create new record if doesn't exist
             new_details = ProjectCompleteDetailsDB(
@@ -2058,7 +2057,7 @@ def create_or_update_project_complete_details(
                 project_details=None,
                 is_active=True
             )
-            db.add(new_details)
+            xdr.save_complete_details(db, new_details, commit=False)
         
         # Update project status to indicate XDR goals are saved
         logger.info(f"🔄 Updating XDR status for project {project_id} from {project.xdr_status} to 100")
@@ -2098,12 +2097,8 @@ def get_project_complete_details(
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
     
-    # Retrieve complete details
-    statement = select(ProjectCompleteDetailsDB).where(
-        ProjectCompleteDetailsDB.project_id == project_id
-    )
-    complete_details = db.exec(statement).first()
-    
+    complete_details = get_xdr_manager().get_complete_details(db, project_id)
+
     if not complete_details:
         project_title = project.title or project.project_name or ""
         return {
@@ -2115,15 +2110,15 @@ def get_project_complete_details(
             "created_date": None,
             "updated_date": None,
         }
-    
+
     # Extract platform and domain from project data if available
     project_platform = None
     project_domain = None
-    
+
     if complete_details.project_data:
         project_platform = complete_details.project_data.get('project_platform')
         project_domain = complete_details.project_data.get('project_domain')
-    
+
     return {
         "project_id": project_id,
         "project_title": complete_details.project_title,

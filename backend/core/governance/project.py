@@ -1,13 +1,28 @@
-"""Project uniqueness rules: owner + domain URL + analytics tool."""
+"""Project governance helpers (Step 1 extract from base_controller).
+
+Uniqueness rules plus shared format/update helpers used by project routes.
+HTTP/auth stay in controllers; this module holds the reusable project logic.
+"""
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Dict, Optional
 
 from sqlalchemy import func
 from sqlmodel import Session
 
+from core.constants.messages import DATE_FORMAT
 from models import ProjectDB
+from models.project_schemas import ProjectUpdate
+
+__all__ = [
+    "canonical_analytics_tool_key",
+    "find_conflicting_project",
+    "duplicate_project_detail",
+    "normalize_project_url",
+    "format_project_dict",
+    "update_project_fields",
+]
 
 
 def canonical_analytics_tool_key(tool: Optional[str]) -> Optional[str]:
@@ -81,3 +96,92 @@ def duplicate_project_detail(existing: ProjectDB, owner: str) -> str:
         f"A project with this URL and analytics tool already exists for owner '{owner}' "
         f"(project_id={existing.id}, tool='{tool_label}')."
     )
+
+
+def normalize_project_url(url: Optional[str]) -> Optional[str]:
+    """Strip scheme/www and empty strings for stored project URL fields."""
+    if not url:
+        return None
+    if isinstance(url, str) and url.strip() == "":
+        return None
+    url = url.strip()
+    if not url:
+        return None
+    if url.startswith("http://"):
+        url = url[7:]
+    elif url.startswith("https://"):
+        url = url[8:]
+    if url.startswith("www."):
+        url = url[4:]
+    return url
+
+
+def format_project_dict(project: ProjectDB, industry_name: Optional[str] = None) -> Dict[str, Any]:
+    """Format project as dictionary for API response."""
+    import logging
+
+    logging.getLogger(__name__).debug(
+        "Project %s (%s): XDR=%s, TagXpert=%s",
+        project.id,
+        project.project_name,
+        project.xdr_status,
+        project.tagxpert_status,
+    )
+    return {
+        "id": project.id,
+        "title": project.title,
+        "owner": project.owner,
+        "created_date": project.created_date.strftime(DATE_FORMAT),
+        "xdr_status": project.xdr_status,
+        "tagxpert_status": project.tagxpert_status,
+        "validate_status": project.validate_status,
+        "project_type": project.project_type,
+        "project_name": project.project_name,
+        "project_description": project.project_description,
+        "project_industry": project.project_industry,
+        "project_platform": project.project_platform,
+        "project_domain_url": project.project_domain_url,
+        "project_dev_url": project.project_dev_url,
+        "project_qa_url": project.project_qa_url,
+        "project_environment": project.project_environment,
+        "project_analytics_tool": project.project_analytics_tool,
+        "project_detected_tools": project.project_detected_tools,
+        "tag_management_type": project.tag_management_type,
+        "has_details": False,  # Simplified - avoid relationship loading
+        "project_industry_id": project.project_industry_id,
+        "industry_name": industry_name,
+    }
+
+
+def update_project_fields(db_project: ProjectDB, project_update: ProjectUpdate) -> None:
+    """Update project fields based on provided data."""
+    field_mappings = [
+        ("title", "title"),
+        ("owner", "owner"),
+        ("xdr_status", "xdr_status"),
+        ("tagxpert_status", "tagxpert_status"),
+        ("validate_status", "validate_status"),
+        ("project_type", "project_type"),
+        ("project_name", "project_name"),
+        ("project_description", "project_description"),
+        ("project_industry", "project_industry"),
+        ("project_platform", "project_platform"),
+        ("project_domain_url", "project_domain_url"),
+        ("project_dev_url", "project_dev_url"),
+        ("project_qa_url", "project_qa_url"),
+        ("project_environment", "project_environment"),
+        ("project_analytics_tool", "project_analytics_tool"),
+        ("project_detected_tools", "project_detected_tools"),
+        ("tag_management_type", "tag_management_type"),
+        ("is_active", "is_active"),
+    ]
+
+    url_fields = {"project_domain_url", "project_dev_url", "project_qa_url"}
+
+    for update_field, db_field in field_mappings:
+        update_value = getattr(project_update, update_field)
+        if update_value is not None:
+            if db_field in url_fields:
+                setattr(db_project, db_field, normalize_project_url(update_value))
+            else:
+                setattr(db_project, db_field, update_value)

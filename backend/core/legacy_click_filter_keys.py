@@ -1,13 +1,5 @@
-"""Legacy click filter key aliases shared across audit scope, UI, and discovery."""
+"""Compat shim — canonical module is ``core.interaction.legacy_click_filter_keys``."""
+import importlib as _importlib
 
-from __future__ import annotations
-
-from typing import Optional
-
-
-def normalize_legacy_click_filter_key(key: Optional[str]) -> Optional[str]:
-    """Map deprecated ``cta`` to ``button_click`` for scope, UI, and contracts."""
-    normalized = str(key or "").strip().lower()
-    if normalized == "cta":
-        return "button_click"
-    return normalized or None
+_mod = _importlib.import_module("core.interaction.legacy_click_filter_keys")
+globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})

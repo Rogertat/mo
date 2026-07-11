@@ -8,7 +8,7 @@ from urllib.parse import urlparse, parse_qs
 
 logger = logging.getLogger(__name__)
 from playwright.async_api import async_playwright
-from .cta_tracking_engine import handle_cookie_consent
+from .cta_engine import handle_cookie_consent
 
 # Constants
 ADOBE_ANALYTICS_TYPE = "Adobe Analytics"

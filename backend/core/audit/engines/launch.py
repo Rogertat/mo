@@ -6283,7 +6283,7 @@ class AdvancedAnalyticsAuditEngine:
             
             # Import CTA tracking engine
             from core.interaction_discovery.platform_utils import prescriptive_probe_context
-            from .cta_tracking_engine import run_cta_tracking_analysis
+            from core.interaction.cta_engine import run_cta_tracking_analysis
             
             # Run CTA tracking analysis
             normalize = lambda u: (u or "").replace("https://", "").replace("http://", "").rstrip("/")
@@ -6322,7 +6322,7 @@ class AdvancedAnalyticsAuditEngine:
             self.audit_logger.info("Starting form tracking analysis...")
             
             # Import form tracking engine
-            from .form_tracking_engine import run_form_tracking_analysis
+            from core.interaction.form_engine import run_form_tracking_analysis
             
             # Ensure URL has protocol
             if not url.startswith(('http://', 'https://')):
@@ -6578,7 +6578,7 @@ class AdvancedAnalyticsAuditEngine:
             self.audit_logger.info("Starting 404 error page tagging analysis...")
             
             # Import 404 tracking engine
-            from .page404_tracking_engine import run_404_tracking_analysis
+            from core.interaction.page404_engine import run_404_tracking_analysis
             
             # Ensure URL has protocol
             if not base_url.startswith(('http://', 'https://')):

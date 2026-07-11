@@ -1,7 +1,7 @@
 """Goals stage — interactions + platforms scope only (architecture §6.1).
 
 KPI / metrics / events / project_complete_details belong in ``core.contract.xdr``.
-Controllers still own HTTP; this module is the Step 1 seam for Goals helpers.
+Controllers own HTTP; this module is the Step 1 home for Goals helpers.
 """
 from __future__ import annotations
 
@@ -9,10 +9,19 @@ from typing import Any, Dict, List, Optional
 
 from sqlmodel import Session
 
-from core.audit_interaction_filter_service import (
+from core.audit.interaction_filter_service import (
+    AuditInteractionFilterConfigError,
     get_audit_interaction_filters,
     update_audit_interaction_filters,
 )
+
+__all__ = [
+    "GoalsManager",
+    "get_goals_manager",
+    "AuditInteractionFilterConfigError",
+    "get_audit_interaction_filters",
+    "update_audit_interaction_filters",
+]
 
 
 class GoalsManager:

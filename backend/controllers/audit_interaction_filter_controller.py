@@ -18,14 +18,13 @@ from db.query.audit_interaction_filter_queries import (
     update_filter_key_row,
     update_mapping_row,
 )
-from core.audit_interaction_filter_service import (
+from core.audit.interaction_filter_service import (
     AuditInteractionFilterConfigError,
     bootstrap_audit_interaction_filters,
-    get_audit_interaction_filters,
     invalidate_audit_interaction_filters_cache,
     refresh_audit_interaction_filters,
-    update_audit_interaction_filters,
 )
+from core.contract.goals import get_goals_manager
 
 from models.audit_interaction_filter_api_schemas import FilterKeyPayload, FilterKeyPatchPayload, FilterMappingPayload, FilterMappingPatchPayload, AuditInteractionFiltersPayload
 router = APIRouter(prefix="/api/audit", tags=["Audit Interaction Filters"])
@@ -45,7 +44,7 @@ router = APIRouter(prefix="/api/audit", tags=["Audit Interaction Filters"])
 def read_audit_interaction_filters(response: Response) -> Dict[str, Any]:
     response.headers["Cache-Control"] = "private, max-age=300"
     try:
-        filters = get_audit_interaction_filters()
+        filters = get_goals_manager().get_interaction_scope()
         return filters.to_api_dict()
     except AuditInteractionFilterConfigError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
@@ -70,7 +69,7 @@ def _filter_key_response(row, heal_issue_types: Optional[List[str]] = None) -> D
 @router.get("/interaction-filters/keys", response_model=List[Dict[str, Any]])
 def read_active_filter_keys(response: Response) -> List[Dict[str, Any]]:
     response.headers["Cache-Control"] = "private, max-age=300"
-    filters = get_audit_interaction_filters()
+    filters = get_goals_manager().get_interaction_scope()
     return [
         _filter_key_response(item)
         for item in filters.filter_keys
@@ -83,7 +82,7 @@ def read_filter_key(key: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
     row = get_filter_key_row(db, key)
     if not row:
         raise HTTPException(status_code=404, detail=f"Filter key '{key}' not found")
-    filters = get_audit_interaction_filters()
+    filters = get_goals_manager().get_interaction_scope()
     return _filter_key_response(
         row,
         heal_issue_types=filters.filter_key_to_issue_types.get(row.key, []),
@@ -96,7 +95,7 @@ def write_audit_interaction_filters(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     try:
-        filters = update_audit_interaction_filters(db, payload.model_dump())
+        filters = get_goals_manager().save_interaction_scope(db, payload.model_dump())
         return filters.to_api_dict()
     except AuditInteractionFilterConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -182,5 +181,5 @@ def remove_filter_mapping(mapping_id: int, db: Session = Depends(get_db)) -> Dic
 @router.post("/interaction-filters/bootstrap")
 def bootstrap_filters(db: Session = Depends(get_db)) -> Dict[str, Any]:
     inserted = bootstrap_audit_interaction_filters()
-    filters = get_audit_interaction_filters()
+    filters = get_goals_manager().get_interaction_scope()
     return {"inserted": inserted, "active_keys": filters.active_keys()}

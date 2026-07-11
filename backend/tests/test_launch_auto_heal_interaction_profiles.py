@@ -5,13 +5,13 @@ from __future__ import annotations
 import pytest
 
 from core.launch_auto_heal.interactions.base import COARSE_BUCKETS, InteractionHealProfile
-from core.launch_auto_heal.interactions.click.__init__ import profile as click
-from core.launch_auto_heal.interactions.form.__init__ import profile as form
-from core.launch_auto_heal.interactions.hover.__init__ import profile as hover
-from core.launch_auto_heal.interactions.page_load.__init__ import profile as page_load
-from core.launch_auto_heal.interactions.scroll.__init__ import profile as scroll
-from core.launch_auto_heal.interactions.search.__init__ import profile as search
-from core.launch_auto_heal.interactions.video.__init__ import profile as video
+from core.launch_auto_heal.interactions.click import profile as click
+from core.launch_auto_heal.interactions.form import profile as form
+from core.launch_auto_heal.interactions.hover import profile as hover
+from core.launch_auto_heal.interactions.page_load import profile as page_load
+from core.launch_auto_heal.interactions.scroll import profile as scroll
+from core.launch_auto_heal.interactions.search import profile as search
+from core.launch_auto_heal.interactions.video import profile as video
 from core.launch_auto_heal.interactions.registry import (
     clear_profiles_cache,
     derive_coarse_bucket,
