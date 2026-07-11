@@ -18,6 +18,7 @@ from core.audit.pipeline.presets import build_aep_interaction_specs
 from core.audit.logger import AuditLogger
 from core.platform.aep_websdk.scan_detector import aep_websdk_present
 from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
+from core.platform.launch.library_registry import is_launch_script_url
 from core.interaction.probes.internal_search_probe import try_internal_search as _try_internal_search
 
 logger = logging.getLogger(__name__)
@@ -1423,7 +1424,7 @@ class AepWebSdkAuditEngine:
                 request_timestamps.append(request_time)
 
             # Launch library (Launch or _satellite)
-            if re.search(r"launch-[a-zA-Z0-9]+\.min\.js", url_str) or "adobedtm.com" in url_lower:
+            if is_launch_script_url(url_str) or "adobedtm.com" in url_lower:
                 if url_str not in launch_scripts:
                     launch_scripts.append(url_str)
 

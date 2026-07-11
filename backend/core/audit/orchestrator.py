@@ -1648,7 +1648,7 @@ class ComprehensiveAuditService:
             
             # Mark audit as completed in monitor (using retry for this too)
             def _complete_monitor(audit_db):
-                from .real_time_audit_monitor import get_audit_monitor
+                from .real_time_monitor import get_audit_monitor
                 monitor = get_audit_monitor(audit_db)
                 final_results = dict(audit_result)
                 monitor.complete_audit(audit_session_id, final_results)
@@ -1919,7 +1919,7 @@ class ComprehensiveAuditService:
         )
         
         # In-memory monitor only; avoid holding a DB session during Playwright.
-        from .real_time_audit_monitor import RealTimeAuditMonitor
+        from .real_time_monitor import RealTimeAuditMonitor
         monitor = RealTimeAuditMonitor(None)
         monitor.start_monitoring(audit_session_id, project_id, url)
         

@@ -21,6 +21,11 @@ def _path_segments(url: str) -> List[str]:
     return [segment for segment in (parsed.path or "").split("/") if segment]
 
 
+def is_launch_script_url(url: str) -> bool:
+    """True when URL is an Adobe Launch container script (any environment)."""
+    return parse_launch_library_url(url) is not None
+
+
 def parse_launch_library_url(url: str) -> Optional[Dict[str, Any]]:
     """Return a launch library record when the URL is a Launch container script."""
     url_text = str(url or "").strip()

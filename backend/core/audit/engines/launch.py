@@ -37,6 +37,7 @@ from core.platform.launch.analytics_beacon import (
     build_structured_beacon_record,
     classify_ss_beacon,
 )
+from core.platform.launch.library_registry import is_launch_script_url
 from core.browser.audit_browser import (
     get_chromium_launch_args,
     get_cta_audit_timing,
@@ -4765,8 +4766,8 @@ class AdvancedAnalyticsAuditEngine:
                 except Exception:
                     pass
             
-            # Check for Adobe Launch Container
-            if re.search(r'launch-[a-zA-Z0-9]+\.min\.js', url_str):
+            # Check for Adobe Launch Container (prod + env builds like -development.min.js)
+            if is_launch_script_url(url_str):
                 key = _dedupe_key(url_str)
                 if key and key not in launch_script_keys:
                     launch_script_keys.add(key)
@@ -6534,7 +6535,7 @@ class AdvancedAnalyticsAuditEngine:
                         rsids_found.update(rsid_list)
                 except Exception:
                     pass
-            if re.search(r'launch-[a-zA-Z0-9]+\.min\.js', req_url) and req_url not in launch_scripts:
+            if is_launch_script_url(req_url) and req_url not in launch_scripts:
                 launch_scripts.append(req_url)
 
         for req_url in ss_beacons:
