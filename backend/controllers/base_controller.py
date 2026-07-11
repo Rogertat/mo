@@ -37,7 +37,7 @@ from models.analytics_presence_schemas import (
 from middleware.auth import create_user, authenticate_user, get_users, get_password_hash, verify_password
 from middleware.jwt_auth import create_access_token, get_current_user
 from core.governance.activity_log import log_activity, log_activity_for_actor, safe_json_string
-from core.audit.orchestrator import ComprehensiveAuditService
+from core.audit.orchestrator import AuditOrchestrator, ComprehensiveAuditService
 import json
 import traceback
 import logging
@@ -3651,7 +3651,7 @@ def update_audit_schedule(
 
         if running_audit is not None:
             try:
-                ComprehensiveAuditService.cancel_audit(running_audit.audit_session_id)
+                AuditOrchestrator.cancel_audit(running_audit.audit_session_id)
             except Exception as exc:
                 logger.warning(
                     "Failed to signal cancellation for audit_session_id=%s while stopping schedule_id=%s: %s",
@@ -4410,8 +4410,8 @@ async def run_audit_background(
     """Run the actual audit in the background"""
     try:
         # Check for cancellation before starting
-        from core.audit.orchestrator import ComprehensiveAuditService
-        if ComprehensiveAuditService.is_audit_cancelled(audit_session_id):
+        from core.audit.orchestrator import AuditOrchestrator
+        if AuditOrchestrator.is_audit_cancelled(audit_session_id):
             logger.info(f"Background audit cancelled before starting: {audit_session_id}")
             return
         
@@ -4426,11 +4426,11 @@ async def run_audit_background(
 
         # Do not hold a DB session open for the full audit (Playwright can run many minutes).
         # create_comprehensive_audit opens short-lived sessions only for writes.
-        if ComprehensiveAuditService.is_audit_cancelled(audit_session_id):
+        if AuditOrchestrator.is_audit_cancelled(audit_session_id):
             logger.info(f"Background audit cancelled before service creation: {audit_session_id}")
             return
 
-        service = ComprehensiveAuditService()
+        service = AuditOrchestrator()
         passed_depth = audit_depth_value if audit_depth_value else "single"
         logger.info(f"Passing audit_depth to service: '{passed_depth}'")
         audit_type_val = getattr(request, "audit_type", None) or "launch"
@@ -4591,7 +4591,7 @@ def get_core_audit_logics():
 @router.get("/api/analytics-presence-audit/summary", response_model=AnalyticsPresenceAuditSummary, tags=["AnalyticsPresenceAudit"])
 def get_analytics_presence_audit_summary(db: Session = Depends(get_db)):
     """Get summary statistics for analytics presence audits"""
-    service = ComprehensiveAuditService(db)
+    service = AuditOrchestrator(db)
     summary = service.get_audit_summary()
     
     return AnalyticsPresenceAuditSummary(**summary)
@@ -4665,10 +4665,10 @@ def get_analytics_presence_audit_dashboard(
 @router.get("/api/analytics-presence-audit/{audit_session_id}", response_model=AnalyticsPresenceAudit, tags=["AnalyticsPresenceAudit"])
 def get_analytics_presence_audit(audit_session_id: str, db: Session = Depends(get_db_readonly)):
     """Get analytics presence audit results by session ID"""
-    from core.audit.presence import AnalyticsPresenceService
+    from core.audit.presence import AuditPresence
     from models import AnalyticsPresenceAuditDB
     
-    service = AnalyticsPresenceService(db)
+    service = AuditPresence(db)
     audit = service.get_audit_by_session_id(audit_session_id)
     
     if audit is None:
@@ -4930,9 +4930,9 @@ def export_audit_excel_by_session(audit_session_id: str, db: Session = Depends(g
 @router.delete("/api/analytics-presence-audit/{audit_id}", tags=["AnalyticsPresenceAudit"])
 def delete_analytics_presence_audit(audit_id: int, db: Session = Depends(get_db)):
     """Delete an analytics presence audit and all its scenarios"""
-    from core.audit.presence import AnalyticsPresenceService
+    from core.audit.presence import AuditPresence
     
-    service = AnalyticsPresenceService(db)
+    service = AuditPresence(db)
     success = service.delete_audit(audit_id)
     
     if not success:
@@ -5234,9 +5234,9 @@ def cancel_audit(audit_session_id: str, db: Session = Depends(get_db)):
                 "message": f"Audit is already {audit.overall_status.lower()}"
             }
         
-        # Set cancellation flag in ComprehensiveAuditService
-        from core.audit.orchestrator import ComprehensiveAuditService
-        ComprehensiveAuditService.cancel_audit(audit_session_id)
+        # Set cancellation flag in AuditOrchestrator
+        from core.audit.orchestrator import AuditOrchestrator
+        AuditOrchestrator.cancel_audit(audit_session_id)
         
         # Update audit status to CANCELLED
         audit.overall_status = "CANCELLED"

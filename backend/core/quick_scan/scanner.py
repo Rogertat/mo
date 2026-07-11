@@ -468,3 +468,7 @@ class QuickAnalyticsScanService:
 
         logger.debug("JavaScript check results: %s", js_check)
         return js_check
+
+
+# Architecture §5 / Step 2.8 — preferred name; old class name kept for callers.
+QuickScanOrchestrator = QuickAnalyticsScanService

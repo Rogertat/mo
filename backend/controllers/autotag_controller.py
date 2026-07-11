@@ -17,8 +17,8 @@ import re
 import uuid
 import urllib.parse
 
-# Import from autotag_main for implementation
-from autotag_main import (
+# Import deploy helpers from canonical module (Step 2.8 — avoid autotag_main shim).
+from core.deploy.orchestrator import (
     AdobeCredentials,
     AutotagService,
     ImplementationRequest,
@@ -32,12 +32,12 @@ from core.platform.aep_websdk.config import (
     resolve_aep_schema_binding,
     resolve_sandbox_name,
 )
-from core.launch_auto_heal.core.deploy_plan import (
+from core.heal.launch.core.deploy_plan import (
     build_adobe_deploy_plan,
     resolve_scoped_project_data_for_heal,
     validate_heal_deploy_project_data,
 )
-from core.launch_auto_heal.core.runtime_proof import enrich_heal_rows_source_urls
+from core.heal.launch.core.runtime_proof import enrich_heal_rows_source_urls
 from core.platform.launch.rule_components import (
     build_rule_component_payloads,
     build_send_beacon_settings,
@@ -48,8 +48,8 @@ from core.platform.launch.rule_components import (
     validate_data_element_dependencies,
     validate_rules_send_beacon_readiness,
 )
-from core.launch_auto_heal.core.scenario_registry import heal_selection_requires_tracking_rules
-from core.launch_auto_heal.core.history import (
+from core.heal.launch.core.scenario_registry import heal_selection_requires_tracking_rules
+from core.heal.launch.core.history import (
     append_adobe_heal_history,
     build_heal_manifest_from_completion,
     load_adobe_manifest_from_config,
@@ -64,15 +64,14 @@ from core.launch_auto_heal.core.history import (
 )
 from core.platform.launch.rollback import (
     AdobeRollbackDbSaveError,
-    execute_adobe_rollback,
     find_adobe_config_by_implementation_id,
 )
 from core.exceptions import AppError, ExternalServiceError, ValidationError
 from core.platform.gtm.rollback import (
     GtmRollbackDbSaveError,
-    execute_gtm_rollback,
     find_config_by_implementation_id,
 )
+from core.rollback.orchestrator import RollbackOrchestrator
 from core.platform.gtm.heal_executor import (
     _async_put_container_tagging_server_urls,
     _auto_server_gtm_client_name,
@@ -337,7 +336,7 @@ async def adobe_property_proxy(property_data: PropertyCreateRequest):
         }
         
         # Clean domains before sending to Adobe API
-        from autotag_main import AutotagService
+        from core.deploy.orchestrator import AutotagService
         cleaned_domains = [AutotagService.clean_domain(domain) for domain in property_data.domains]
         
         payload = {
@@ -2323,7 +2322,7 @@ async def execute_autotag_implementation_with_db_update(
     original_audit_id = heal_context.get("original_audit_id")
     launch_property_id = str(implementation_request.existing_property_id or "").strip()
     try:
-        from autotag_main import execute_implementation
+        from core.deploy.orchestrator import execute_implementation
 
         await execute_implementation(implementation_id, implementation_request, config_id)
 
@@ -2403,7 +2402,7 @@ async def execute_autotag_implementation_with_db_update(
 
         if heal_context.get("auto_verify"):
             try:
-                from core.launch_auto_heal.core.runtime_proof import run_post_heal_auto_verify
+                from core.heal.launch.core.runtime_proof import run_post_heal_auto_verify
 
                 scoped_project_data = heal_context.get("scoped_project_data")
                 if not isinstance(scoped_project_data, dict):
@@ -2578,7 +2577,7 @@ async def save_autotag_configuration(
                 or str(auto_tag_schema_details.get("datastream_id") or "").strip()
             )
             if is_aep_websdk_connect:
-                from autotag_main import _detect_aep_modules_from_goals
+                from core.deploy.orchestrator import _detect_aep_modules_from_goals
                 from core.platform.aep_websdk.aep_client import resolve_aep_client
                 from core.platform.aep_websdk.cloud_setup import ensure_aep_web_event_schema_for_connect
 
@@ -4020,7 +4019,7 @@ async def log_adobe_heal_validation(
 ):
     """Record Auto Heal prerequisite validation (including blockers) in application logs."""
     try:
-        from core.launch_auto_heal.core.validation_logging import log_heal_validation_result
+        from core.heal.launch.core.validation_logging import log_heal_validation_result
 
         summary = log_heal_validation_result(
             project_id=request.project_id,
@@ -4058,7 +4057,7 @@ async def run_adobe_heal_runtime_proof(
     Uses Define Goals contracts + heal row scenario identity (not per-site regex).
     """
     try:
-        from core.launch_auto_heal.core.runtime_proof import run_heal_runtime_proof
+        from core.heal.launch.core.runtime_proof import run_heal_runtime_proof
         from core.audit_step_tracker import log_verification_step, resolve_audit_logger_for_original_audit
 
         result = await run_heal_runtime_proof(
@@ -4124,7 +4123,7 @@ async def compute_adobe_heal_impact(
     try:
         from sqlmodel import select
         from models import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB
-        from core.launch_auto_heal.core.impact import compute_heal_impact
+        from core.heal.launch.core.impact import compute_heal_impact
         from core.audit_weighted_scoring import scenarios_dicts_from_db_rows
 
         audit = db.get(AnalyticsPresenceAuditDB, request.original_audit_id)
@@ -4174,7 +4173,7 @@ async def persist_adobe_heal_verification(
 
         impact = None
         if request.original_audit_id:
-            from core.launch_auto_heal.core.impact import apply_heal_impact_to_audit
+            from core.heal.launch.core.impact import apply_heal_impact_to_audit
 
             impact = apply_heal_impact_to_audit(
                 db,
@@ -4502,7 +4501,6 @@ async def rollback_aep_implementation(
         environment_id = str(heal_result_details.get("environment_id") or "")
 
         from core.heal.aep.run_logger import AepHealRunLogger, LoggingTagsClient
-        from core.platform.aep_websdk.rollback_executor import AepRollback
         from core.platform.aep_websdk.tags_client import get_tags_client
 
         rollback_run_logger = AepHealRunLogger(
@@ -4540,9 +4538,10 @@ async def rollback_aep_implementation(
         tags_client = LoggingTagsClient(raw_tags_client, rollback_run_logger)
 
         try:
-            result = await AepRollback().revert_async(
-                manifest,
-                {
+            result = await RollbackOrchestrator().rollback_async(
+                platform="aep_websdk",
+                manifest=manifest,
+                scope={
                     "tags_client": tags_client,
                     "property_id": property_id,
                     "environment": environment,
@@ -4621,14 +4620,18 @@ async def rollback_adobe_implementation(
     """Remove Adobe Launch rules and data elements created by an Auto Heal deploy."""
     actor_user_id, actor_email = actor_fields(current_user)
     try:
-        result = await execute_adobe_rollback(
-            db,
-            implementation_id=request.implementation_id,
-            config_id=request.config_id,
-            project_id=request.project_id,
-            include_base=bool(request.include_base),
-            rolled_back_by_email=actor_email,
-            rolled_back_by_user_id=actor_user_id,
+        result = await RollbackOrchestrator().rollback_async(
+            platform="launch",
+            manifest={},
+            scope={
+                "db": db,
+                "implementation_id": request.implementation_id,
+                "config_id": request.config_id,
+                "project_id": request.project_id,
+                "include_base": bool(request.include_base),
+                "rolled_back_by_email": actor_email,
+                "rolled_back_by_user_id": actor_user_id,
+            },
         )
         log_activity_fresh_session(
             actor_user_id=actor_user_id,
@@ -4695,15 +4698,19 @@ async def rollback_gtm_implementation(
         if config.project_id != request.project_id:
             raise HTTPException(status_code=400, detail="Project ID does not match implementation")
 
-        result = execute_gtm_rollback(
-            db,
-            implementation_id=request.implementation_id,
-            config_id=request.config_id,
-            project_id=request.project_id,
-            event_names=list(request.event_names or []) or None,
-            include_base=bool(request.include_base),
-            rolled_back_by_email=actor_email,
-            rolled_back_by_user_id=actor_user_id,
+        result = RollbackOrchestrator().rollback(
+            platform="gtm",
+            manifest={},
+            scope={
+                "db": db,
+                "implementation_id": request.implementation_id,
+                "config_id": request.config_id,
+                "project_id": request.project_id,
+                "event_names": list(request.event_names or []) or None,
+                "include_base": bool(request.include_base),
+                "rolled_back_by_email": actor_email,
+                "rolled_back_by_user_id": actor_user_id,
+            },
         )
         log_activity_fresh_session(
             actor_user_id=actor_user_id,

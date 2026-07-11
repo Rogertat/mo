@@ -8963,4 +8963,8 @@ if __name__ == "__main__":
         host="0.0.0.0", 
         port=PORT,
         log_level="debug"
-    ) 
+    )
+
+
+# Architecture §5 / Step 2.8 — preferred name; old class name kept for callers.
+DeployOrchestrator = AutotagService

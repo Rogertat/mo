@@ -114,24 +114,50 @@ class HealOrchestrator:
             if not isinstance(heal_result, dict):
                 heal_result = {"status": "completed", "result": heal_result}
 
-        # 5–6. Publish + proof — skipped when executor already ran the full pipeline
-        # (GTM/Launch/AEP production paths). Step 2.7 wires optional post-publish proof.
+        # 5. Publish — skipped when executor already published (production paths).
         publish_result = None
-        proof_result = None
-        if not cfg.get("skip_publish_proof", True):
+        skip_publish = cfg.get("skip_publish")
+        if skip_publish is None:
+            skip_publish = cfg.get("skip_publish_proof", True)
+        if not skip_publish:
             publish_result = await self._publish(plugin, heal_result, cfg)
+
+        # 6. Proof via registry (Step 2.7.2). Opt-in via auto_verify / run_proof so
+        # existing background deploys stay unchanged unless the flag is set.
+        proof_result = None
+        run_proof = cfg.get("run_proof")
+        if run_proof is None:
+            heal_ctx = cfg.get("heal_context") if isinstance(cfg.get("heal_context"), dict) else {}
+            run_proof = bool(cfg.get("auto_verify") or heal_ctx.get("auto_verify"))
+            if cfg.get("skip_proof") is False:
+                run_proof = True
+            elif cfg.get("skip_publish_proof") is False and cfg.get("skip_proof") is not True:
+                run_proof = True
+        if run_proof:
             proof_result = await self._prove(plugin, heal_result, cfg)
-            if (
-                isinstance(proof_result, dict)
-                and proof_result.get("status") in {"failed", "FAIL"}
-                and cfg.get("rollback_on_fail")
-            ):
-                rb = self.rollback(
+            proof_failed = self._proof_failed(proof_result)
+            rollback_on_fail = cfg.get("rollback_on_fail")
+            if rollback_on_fail is None:
+                rollback_on_fail = bool(
+                    (cfg.get("heal_context") or {}).get("rollback_on_fail")
+                ) if isinstance(cfg.get("heal_context"), dict) else False
+            if proof_failed and rollback_on_fail:
+                from core.rollback.orchestrator import RollbackOrchestrator
+
+                rb = await RollbackOrchestrator().rollback_async(
                     platform=plugin.id,
                     manifest=heal_result.get("manifest") or cfg.get("manifest") or {},
-                    scope=cfg.get("rollback_scope") or cfg,
+                    scope=cfg.get("rollback_scope") or {
+                        **cfg,
+                        "db": cfg.get("db") or self.db,
+                    },
                 )
                 heal_result = {**heal_result, "rolled_back": True, "rollback": rb}
+                if str(heal_result.get("status") or "").upper() not in {
+                    "PROOF_FAILED_ROLLED_BACK",
+                    "FAILED",
+                }:
+                    heal_result["status"] = "PROOF_FAILED_ROLLED_BACK"
 
         # 7. Record manifest
         manifest_record = self._record_manifest(heal_result, cfg, plugin.id)
@@ -160,9 +186,11 @@ class HealOrchestrator:
         manifest: dict,
         scope: Optional[Dict[str, Any]] = None,
     ) -> dict:
-        plugin = self._resolve_platform(platform)
-        result = plugin.rollback.revert(manifest, scope or {})
-        return result if isinstance(result, dict) else {"result": result}
+        from core.rollback.orchestrator import RollbackOrchestrator
+
+        return RollbackOrchestrator().rollback(
+            platform=platform, manifest=manifest, scope=scope
+        )
 
     async def rollback_async(
         self,
@@ -171,15 +199,27 @@ class HealOrchestrator:
         manifest: dict,
         scope: Optional[Dict[str, Any]] = None,
     ) -> dict:
-        plugin = self._resolve_platform(platform)
-        rb = plugin.rollback
-        if hasattr(rb, "revert_async") and inspect.iscoroutinefunction(rb.revert_async):
-            result = await rb.revert_async(manifest, scope or {})
-        else:
-            result = await _call_maybe_async(rb.revert, manifest, scope or {})
-        return result if isinstance(result, dict) else {"result": result}
+        from core.rollback.orchestrator import RollbackOrchestrator
+
+        return await RollbackOrchestrator().rollback_async(
+            platform=platform, manifest=manifest, scope=scope
+        )
 
     # ------------------------------------------------------------------ steps
+
+    @staticmethod
+    def _proof_failed(proof_result: Any) -> bool:
+        if not isinstance(proof_result, dict):
+            return False
+        status = str(proof_result.get("status") or "").strip().lower()
+        if status in {"failed", "fail", "proof_failed"}:
+            return True
+        if status in {"not_implemented", "skipped", "unverifiable", "ok", "passed", "pass"}:
+            return False
+        summary = proof_result.get("summary")
+        if isinstance(summary, dict) and int(summary.get("FAIL") or 0) > 0:
+            return True
+        return False
 
     def _check_prerequisites(self, config: Dict[str, Any]) -> Dict[str, Any]:
         """Config + interaction/platform goals checks (not KPI/XDR payload)."""
@@ -242,7 +282,7 @@ class HealOrchestrator:
             or ""
         )
         expected = config.get("expected_contract") or config.get("heal_plan") or heal_result
-        result = await plugin.proof.verify(url, expected)
+        result = await _call_maybe_async(plugin.proof.verify, url, expected)
         return result if isinstance(result, dict) else {"result": result}
 
     def _record_manifest(

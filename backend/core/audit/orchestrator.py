@@ -3053,3 +3053,7 @@ class ComprehensiveAuditService:
         except Exception as e:
             logger.error(f"Error getting audit summary: {e}")
             raise
+
+
+# Architecture §5 / Step 2.8 — preferred name; old class name kept for callers.
+AuditOrchestrator = ComprehensiveAuditService

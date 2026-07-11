@@ -253,7 +253,7 @@ class AdobePropertyService:
         property_name = custom_name or AdobePropertyService.generate_property_name(domain, platform)
         
         # Clean domain before sending to Adobe API
-        from autotag_main import AutotagService
+        from core.deploy.orchestrator import AutotagService
         clean_domain = AutotagService.clean_domain(domain)
         
         property_data = {
@@ -328,7 +328,7 @@ class AdobePropertyService:
         property_name = custom_name or AdobePropertyService.generate_property_name(domain, platform)
         
         # Clean domain before sending to Adobe API
-        from autotag_main import AutotagService
+        from core.deploy.orchestrator import AutotagService
         clean_domain = AutotagService.clean_domain(domain)
         
         property_data = {
@@ -1077,7 +1077,7 @@ async def _reactor_list_company_properties(
                         params={"page[number]": 1, "page[size]": 100},
                     )
                 if r.status_code != 200:
-                    from autotag_main import format_reactor_api_error
+                    from core.deploy.orchestrator import format_reactor_api_error
 
                     logger.warning(
                         "Reactor list properties failed: status=%s body=%s",
@@ -1353,7 +1353,7 @@ async def get_property_aep_setup(property_id: str, body: ReactorListPropertiesBo
                 params={"page[size]": 100},
             )
             if env_resp.status_code != 200:
-                from autotag_main import format_reactor_api_error
+                from core.deploy.orchestrator import format_reactor_api_error
 
                 raise HTTPException(
                     status_code=env_resp.status_code,
@@ -1612,7 +1612,7 @@ async def create_adobe_property(
             headers["X-Gw-Ims-Org-Id"] = x_gw_ims_org_id
         
         # Clean domains before sending to Adobe API
-        from autotag_main import AutotagService
+        from core.deploy.orchestrator import AutotagService
         cleaned_domains = [AutotagService.clean_domain(domain) for domain in property_data.domains]
         
         payload = {
