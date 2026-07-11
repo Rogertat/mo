@@ -21,8 +21,8 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy.exc import OperationalError
 
-from services.comprehensive_audit_service import ComprehensiveAuditService
-from services.analytics_presence_service import AnalyticsPresenceService
+from core.audit.orchestrator import ComprehensiveAuditService
+from core.audit.presence import AnalyticsPresenceService
 from models import ProjectDB
 
 
@@ -93,7 +93,7 @@ class TestComprehensiveAuditService:
         ComprehensiveAuditService.cancel_audit(session_id)
         try:
             with patch(
-                "services.comprehensive_audit_service.AuditLogger",
+                "core.audit.orchestrator.AuditLogger",
                 return_value=Mock(),
             ):
                 service = ComprehensiveAuditService()
@@ -180,9 +180,9 @@ class TestComprehensiveAuditService:
         fake_ctx.__enter__.return_value = Mock()
         fake_ctx.__exit__.return_value = False
         with patch(
-            "services.comprehensive_audit_service.DatabaseSessionManager",
+            "core.audit.orchestrator.DatabaseSessionManager",
             return_value=fake_ctx,
-        ), patch("services.comprehensive_audit_service.time.sleep"):
+        ), patch("core.audit.orchestrator.time.sleep"):
             result = service._execute_with_retry(operation, max_retries=2, retry_delay=0.01)
 
         assert result == "ok"
@@ -201,7 +201,7 @@ class TestComprehensiveAuditService:
         fake_ctx.__enter__.return_value = Mock()
         fake_ctx.__exit__.return_value = False
         with patch(
-            "services.comprehensive_audit_service.DatabaseSessionManager",
+            "core.audit.orchestrator.DatabaseSessionManager",
             return_value=fake_ctx,
         ):
             with pytest.raises(ValueError):
@@ -223,8 +223,8 @@ class TestAnalyticsPresenceService:
         engine = Mock()
         engine.run_comprehensive_audit = AsyncMock(return_value=_sample_engine_result())
 
-        with patch("services.analytics_presence_service.AuditLogger", return_value=Mock()), patch(
-            "services.advanced_analytics_audit_engine.AdvancedAnalyticsAuditEngine",
+        with patch("core.audit.presence.AuditLogger", return_value=Mock()), patch(
+            "core.audit.engines.launch.AdvancedAnalyticsAuditEngine",
             return_value=engine,
         ), patch.object(
             AnalyticsPresenceService,
@@ -250,7 +250,7 @@ class TestAnalyticsPresenceService:
     async def test_run_audit_project_not_found(self, mock_db_session):
         mock_db_session.get.return_value = None
 
-        with patch("services.analytics_presence_service.AuditLogger", return_value=Mock()):
+        with patch("core.audit.presence.AuditLogger", return_value=Mock()):
             service = AnalyticsPresenceService(mock_db_session)
             with pytest.raises(ValueError, match="not found"):
                 await service.run_audit(project_id=999, url="https://example.com")
@@ -267,8 +267,8 @@ class TestAnalyticsPresenceService:
         engine = Mock()
         engine.run_comprehensive_audit = AsyncMock(side_effect=Exception("Network error"))
 
-        with patch("services.analytics_presence_service.AuditLogger", return_value=Mock()), patch(
-            "services.advanced_analytics_audit_engine.AdvancedAnalyticsAuditEngine",
+        with patch("core.audit.presence.AuditLogger", return_value=Mock()), patch(
+            "core.audit.engines.launch.AdvancedAnalyticsAuditEngine",
             return_value=engine,
         ):
             service = AnalyticsPresenceService(mock_db_session)
@@ -292,8 +292,8 @@ class TestAnalyticsPresenceService:
         engine = Mock()
         engine.run_comprehensive_audit = AsyncMock(side_effect=TimeoutError("Request timeout"))
 
-        with patch("services.analytics_presence_service.AuditLogger", return_value=Mock()), patch(
-            "services.advanced_analytics_audit_engine.AdvancedAnalyticsAuditEngine",
+        with patch("core.audit.presence.AuditLogger", return_value=Mock()), patch(
+            "core.audit.engines.launch.AdvancedAnalyticsAuditEngine",
             return_value=engine,
         ):
             service = AnalyticsPresenceService(mock_db_session)
@@ -312,13 +312,13 @@ class TestQuickAnalyticsScanService:
 
     @pytest.mark.unit
     def test_normalize_url_via_service_module(self):
-        from services.quick_scan.url_utils import normalize_url
+        from core.quick_scan.url_utils import normalize_url
 
         assert normalize_url("example.com") == "https://example.com"
 
     @pytest.mark.unit
     def test_legacy_shim_exports(self):
-        from services.quick_analytics_scan_service import (
+        from core.quick_scan.orchestrator import (
             QuickAnalyticsScanService,
             run_quick_scan_in_thread,
         )
@@ -363,7 +363,7 @@ class TestServiceEdgeCases:
             ComprehensiveAuditService.cancel_audit(session_id)
         try:
             with patch(
-                "services.comprehensive_audit_service.AuditLogger",
+                "core.audit.orchestrator.AuditLogger",
                 return_value=Mock(),
             ):
                 service = ComprehensiveAuditService()
@@ -451,7 +451,7 @@ class TestServiceIntegration:
             # Cancel, then invoke the real entry point: it must short-circuit.
             ComprehensiveAuditService.cancel_audit(session_id)
             with patch(
-                "services.comprehensive_audit_service.AuditLogger",
+                "core.audit.orchestrator.AuditLogger",
                 return_value=Mock(),
             ):
                 service = ComprehensiveAuditService()

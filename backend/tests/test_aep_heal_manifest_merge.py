@@ -16,13 +16,13 @@ Covers:
 
 All mock-only; no Adobe calls.
 """
-from services.adobe_deploy_manifest import new_adobe_deploy_manifest
-from services.aep_heal_setup import (
+from core.platform.launch.manifest import new_adobe_deploy_manifest
+from core.heal.aep.setup import (
     merge_aep_heal_manifest,
     run_aep_heal_fix,
     run_aep_heal_rollback,
 )
-from services.tags_client import MockTagsClient
+from core.platform.aep_websdk.tags_client import MockTagsClient
 
 PROPERTY = "PRtest123"
 

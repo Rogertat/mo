@@ -1,7 +1,7 @@
 import pytest
 from datetime import datetime
 from pydantic import ValidationError
-from schemas import (
+from models import (
     UserBase,
     UserCreate,
     UserLogin,

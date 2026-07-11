@@ -14,8 +14,8 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from playwright.async_api import async_playwright
-from services.form_validation_service import FormValidationService
-from services.xrapper_validation_logger import create_validation_logger, LogLevel
+from core.validate.form_validation_service import FormValidationService
+from core.validate.xrapper_validation_logger import create_validation_logger, LogLevel
 from utils.database_formatters import DatabaseFormatter, FormValidationStatusCalculator
 
 # Setup logging

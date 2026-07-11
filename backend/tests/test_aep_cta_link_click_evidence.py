@@ -2,7 +2,7 @@
 
 import json
 
-from services.aep_xdm_utils import aep_post_data_is_link_click_evidence
+from core.platform.aep_websdk.xdm_utils import aep_post_data_is_link_click_evidence
 
 
 def _pageview_only():

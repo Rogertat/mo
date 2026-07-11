@@ -18,9 +18,9 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, create_engine
 
 from database import get_db
-from jwt_auth import get_current_user
+from middleware.jwt_auth import get_current_user
 from models import ActivityLogDB, DeployRequestDB, UserDB
-from routers import deploy_request_routes
+from controllers import deploy_request_controller as deploy_request_routes
 
 BASE = "/api/deploy-requests"
 

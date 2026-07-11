@@ -13,20 +13,20 @@ docs/Interaction-Auto-Heal-Subtype-Gap-Fix.md:
 
 from __future__ import annotations
 
-from services.audit_diagnosis_capabilities import get_diagnosis_capabilities
-from services.audit_interaction_filter_defaults import (
+from core.audit.diagnosis_capabilities import get_diagnosis_capabilities
+from core.audit.interaction_filter_defaults import (
     default_audit_interaction_filter_mapping_rows,
     default_filter_keys,
 )
-from services.audit_interaction_filter_service import (
+from core.audit.interaction_filter_service import (
     invalidate_audit_interaction_filters_cache,
     sync_registry_audit_interaction_filters,
 )
-from services.heal_interaction_config_service import (
+from core.heal.interaction_config import (
     get_heal_interaction_mappings,
     invalidate_heal_interaction_mappings_cache,
 )
-from services.heal_interaction_defaults import default_heal_interaction_mapping_rows
+from core.heal.interaction_defaults import default_heal_interaction_mapping_rows
 
 
 SCROLL_SUBTYPE_KEYS = (

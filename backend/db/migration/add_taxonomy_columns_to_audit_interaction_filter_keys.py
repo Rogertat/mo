@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 backend_dir = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_dir))
 
-from services.audit_interaction_filter_defaults import default_filter_keys
+from core.audit.interaction_filter_defaults import default_filter_keys
 
 load_dotenv()
 

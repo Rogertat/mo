@@ -16,10 +16,10 @@ if str(BACKEND_ROOT) not in sys.path:
 from sqlmodel import select
 
 from database import get_db
-from jwt_auth import create_access_token
+from middleware.jwt_auth import create_access_token
 from models import UserDB
-from services.launch_auto_heal.core.deploy_plan import build_adobe_deploy_plan
-from services.launch_auto_heal.core.metrics_matcher import (
+from core.heal.launch.core.deploy_plan import build_adobe_deploy_plan
+from core.heal.launch.core.metrics_matcher import (
     count_deployable_rules,
     list_metric_specs_from_goals,
 )

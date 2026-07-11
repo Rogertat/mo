@@ -1,7 +1,7 @@
 """Unit tests for the AEP Web SDK heal plan (services.aep_heal_plan)."""
 import pytest
 
-from services.aep_heal_plan import (
+from core.heal.aep.plan import (
     AEP_HEAL_RECIPES,
     aep_scenario_is_healable,
     build_aep_heal_plan,
@@ -133,7 +133,7 @@ def test_search_recipe_uses_standard_xdm_shape():
 
 
 def test_new_form_phases_present_and_healable():
-    from services.aep_heal_plan import resolve_aep_recipe
+    from core.heal.aep.plan import resolve_aep_recipe
 
     for rid in ("aep_form_field_error_tracking", "aep_form_load_tracking", "aep_form_abandon_tracking"):
         assert rid in AEP_HEAL_RECIPES
@@ -197,7 +197,7 @@ def test_tier2_firing_recipes_are_corrections(scenario, correction):
 
 
 def test_resolve_recipe_exact_alias_keyword_and_none():
-    from services.aep_heal_plan import resolve_aep_recipe
+    from core.heal.aep.plan import resolve_aep_recipe
 
     assert resolve_aep_recipe("aep_button_click_tracking") == "aep_button_click_tracking"      # exact
     assert resolve_aep_recipe("aep_click_tracking_classified") == "aep_button_click_tracking"  # alias
@@ -239,7 +239,7 @@ def test_build_plan_dedupes_variants_of_same_interaction():
 
 
 def test_stamp_heal_supported_flags_each_row():
-    from services.aep_heal_plan import stamp_heal_supported
+    from core.heal.aep.plan import stamp_heal_supported
 
     scenarios = [
         {"scenario_id": "aep_page_view", "status": "FAIL"},          # recipe exists
@@ -265,7 +265,7 @@ def test_stamp_heal_supported_flags_each_row():
 
 
 def test_stamp_heal_supported_preserves_existing_flag_and_tolerates_junk():
-    from services.aep_heal_plan import stamp_heal_supported
+    from core.heal.aep.plan import stamp_heal_supported
 
     scenarios = [
         {"scenario_id": "aep_page_view", "heal_supported": False},  # pre-set flag wins

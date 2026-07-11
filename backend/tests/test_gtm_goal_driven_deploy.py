@@ -2,7 +2,7 @@ import pytest
 
 
 def test_build_gtm_event_definitions_from_project_data_preserves_casing():
-    from services.gtm_deploy_catalog import build_gtm_event_definitions_from_project_data
+    from core.platform.gtm.deploy_catalog import build_gtm_event_definitions_from_project_data
 
     project_data = {
         "project_title": "X",
@@ -75,7 +75,7 @@ def test_build_gtm_event_definitions_from_project_data_preserves_casing():
 
 
 def test_build_gtm_event_definitions_from_project_data_only_defined_events():
-    from services.gtm_deploy_catalog import build_gtm_event_definitions_from_project_data
+    from core.platform.gtm.deploy_catalog import build_gtm_event_definitions_from_project_data
 
     project_data = {
         "goals": [
@@ -111,7 +111,7 @@ def test_build_gtm_event_definitions_from_project_data_only_defined_events():
 
 
 def test_build_gtm_event_definitions_normalizes_legacy_searches_paths():
-    from services.gtm_deploy_catalog import build_gtm_event_definitions_from_project_data
+    from core.platform.gtm.deploy_catalog import build_gtm_event_definitions_from_project_data
 
     project_data = {
         "goals": [
@@ -140,7 +140,7 @@ def test_build_gtm_event_definitions_normalizes_legacy_searches_paths():
 
 
 def test_build_gtm_event_definitions_fallbacks_form_name_when_missing_path():
-    from services.gtm_deploy_catalog import build_gtm_event_definitions_from_project_data
+    from core.platform.gtm.deploy_catalog import build_gtm_event_definitions_from_project_data
 
     project_data = {
         "goals": [
@@ -170,7 +170,7 @@ def test_build_gtm_event_definitions_fallbacks_form_name_when_missing_path():
 
 
 def test_build_gtm_event_definitions_from_heal_rows_contract():
-    from services.gtm_deploy_catalog import build_gtm_event_definitions_from_heal_rows
+    from core.platform.gtm.deploy_catalog import build_gtm_event_definitions_from_heal_rows
 
     heal_rows = [
         {
@@ -195,7 +195,7 @@ def test_build_gtm_event_definitions_from_heal_rows_contract():
 
 
 def test_build_gtm_event_definitions_from_heal_rows_ignores_non_gtm():
-    from services.gtm_deploy_catalog import build_gtm_event_definitions_from_heal_rows
+    from core.platform.gtm.deploy_catalog import build_gtm_event_definitions_from_heal_rows
 
     heal_rows = [
         {

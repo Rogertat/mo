@@ -53,7 +53,7 @@ HEADER = """from typing import List, Optional, Dict, Any, Union
 from pydantic import BaseModel, Field, ValidationError, EmailStr, field_validator
 from datetime import datetime
 
-from services.interaction_discovery.discovery_engine import DEFAULT_DISCOVERY_MODE
+from core.interaction.discovery.discovery_engine import DEFAULT_DISCOVERY_MODE
 
 """
 

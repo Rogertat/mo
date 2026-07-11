@@ -1,4 +1,4 @@
-from services.adobe_launch_deploy_lock import (
+from core.platform.launch.deploy_lock import (
     acquire_launch_property_deploy_lock,
     get_launch_property_deploy_lock_holder,
     launch_deploy_lock_conflict_message,

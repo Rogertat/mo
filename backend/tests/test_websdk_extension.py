@@ -12,7 +12,7 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
-from services.websdk_extension import (
+from core.platform.aep_websdk.extension import (
     ALLOY_DELEGATE_DESCRIPTOR,
     WEBSDK_EXTENSION_DISPLAY_NAME,
     build_websdk_extension_payload,
@@ -107,7 +107,7 @@ def test_find_installed_extension_id():
 # Mock-integration via mocked Reactor transport
 # --------------------------------------------------------------------------- #
 def _service():
-    from autotag_main import AutotagService
+    from core.deploy.orchestrator import AutotagService
 
     return AutotagService()
 

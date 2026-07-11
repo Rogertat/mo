@@ -1,12 +1,12 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
-from services.launch_auto_heal.deploy.manifest import ensure_launch_resource_enabled_for_heal
+from core.heal.launch.deploy.manifest import ensure_launch_resource_enabled_for_heal
 
 import pytest
 from fastapi import HTTPException
 
-from autotag_main import (
+from core.deploy.orchestrator import (
     AdobeCredentials,
     AutotagService,
     _is_pageload_trigger,
@@ -1749,7 +1749,7 @@ def test_collect_heal_publish_resource_ids_uses_manifest_buckets_only():
 
 
 def test_heal_manifest_has_publishable_changes():
-    from autotag_main import heal_manifest_has_publishable_changes
+    from core.deploy.orchestrator import heal_manifest_has_publishable_changes
 
     assert heal_manifest_has_publishable_changes(None) is False
     assert heal_manifest_has_publishable_changes({}) is False
@@ -2050,7 +2050,7 @@ def test_create_launch_library_build_sends_json_api_attributes():
 
     fake_client.request = capture_request
 
-    with patch("autotag_main.httpx.AsyncClient", return_value=fake_client):
+    with patch("core.deploy.orchestrator.httpx.AsyncClient", return_value=fake_client):
         result = asyncio.run(
             service.create_launch_library_build("token", credentials, "LB_TEST")
         )
@@ -2192,7 +2192,7 @@ def test_assign_launch_library_environment_releases_before_post():
 
     service.release_launch_environment = fake_release  # type: ignore[method-assign]
 
-    with patch("autotag_main.httpx.AsyncClient", return_value=fake_client):
+    with patch("core.deploy.orchestrator.httpx.AsyncClient", return_value=fake_client):
         asyncio.run(
             service.assign_launch_library_environment("token", credentials, "LB_NEW", "EN_DEV")
         )

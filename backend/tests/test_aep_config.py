@@ -2,7 +2,7 @@
 
 import pytest
 
-from services.aep_config import (
+from core.platform.aep_websdk.config import (
     PLACEHOLDER_DATASTREAM_ID,
     has_real_datastream_id,
     is_placeholder_datastream_id,
@@ -99,13 +99,13 @@ def test_resolve_aep_schema_id_falls_back_to_deploy_manifest():
 
 
 def test_resolve_aep_schema_version_prefers_saved_connect_form():
-    from services.aep_config import resolve_aep_schema_version
+    from core.platform.aep_websdk.config import resolve_aep_schema_version
 
     assert resolve_aep_schema_version({"aep_schema_version": "2.1"}) == "2.1"
 
 
 def test_resolve_aep_schema_binding_pairs_id_and_version():
-    from services.aep_config import resolve_aep_schema_binding
+    from core.platform.aep_websdk.config import resolve_aep_schema_binding
 
     assert resolve_aep_schema_binding(
         {
@@ -116,14 +116,14 @@ def test_resolve_aep_schema_binding_pairs_id_and_version():
 
 
 def test_resolve_aep_dataset_id_prefers_saved_connect_form():
-    from services.aep_config import resolve_aep_dataset_id
+    from core.platform.aep_websdk.config import resolve_aep_dataset_id
 
     assert resolve_aep_dataset_id({"aep_dataset_id": "ds-saved"}) == "ds-saved"
     assert resolve_aep_dataset_id({}, {"dataset_id": "ds-manifest"}) == "ds-manifest"
 
 
 def test_resolve_aep_cloud_binding_pairs_schema_and_dataset():
-    from services.aep_config import resolve_aep_cloud_binding
+    from core.platform.aep_websdk.config import resolve_aep_cloud_binding
 
     binding = resolve_aep_cloud_binding(
         {

@@ -1,6 +1,6 @@
 """Tests for data layer path normalization used during Adobe deploy."""
 
-from services.gtm_deploy_catalog import _normalize_datalayer_path
+from core.platform.gtm.deploy_catalog import _normalize_datalayer_path
 
 
 def test_page_name_dimension_defaults_to_page_info_name():

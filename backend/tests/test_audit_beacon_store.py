@@ -1,4 +1,4 @@
-from services.audit_beacon_store import (
+from core.audit.beacon_store import (
     build_beacon_step_payload,
     merge_parsed_beacons_for_urls,
     record_parsed_ss_beacon,

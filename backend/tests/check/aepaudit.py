@@ -18,7 +18,7 @@ BACKEND_DIR = os.path.join(REPO_ROOT, "backend")
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
-from services.aep_websdk_audit_engine import _request_post_body_str
+from core.audit.engines.aep import _request_post_body_str
 
 logger = logging.getLogger(__name__)
 
@@ -634,7 +634,7 @@ async def _import_cta_helpers():
     """
     Reuse battle-tested helper logic already present in backend codebase.
     """
-    from services.cta_tracking_engine import (  # type: ignore
+    from core.interaction.cta_engine import (  # type: ignore
         handle_cookie_consent,
         filter_clickable_elements,
         filter_menu_elements,

@@ -1,4 +1,4 @@
-from services.adobe_launch_integrity import (
+from core.platform.launch.integrity import (
     dedupe_launch_prepared_resources,
     extract_launch_analytics_report_suite_accounts,
     launch_publish_prerequisite_stages,

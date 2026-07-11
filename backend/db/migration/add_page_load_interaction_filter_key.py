@@ -10,7 +10,7 @@ from pathlib import Path
 backend_dir = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_dir))
 
-from services.audit_interaction_filter_service import bootstrap_audit_interaction_filters
+from core.audit.interaction_filter_service import bootstrap_audit_interaction_filters
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)

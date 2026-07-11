@@ -27,7 +27,7 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session, desc, select
 
 from database import get_db
-from jwt_auth import get_current_user
+from middleware.jwt_auth import get_current_user
 from models import (
     ActivityLogDB,
     AutotagConfigureDB,
@@ -36,17 +36,17 @@ from models import (
     ProjectDB,
     UserDB,
 )
-from services.activity_log_service import actor_fields, log_activity
-from services.deploy_bundle import build_deploy_bundle, bundle_to_zip_bytes
-from services.deploy_notifications import (
+from core.governance.activity_log import actor_fields, log_activity
+from core.deploy.bundle import build_deploy_bundle, bundle_to_zip_bytes
+from core.deploy.notifications import (
     EVENT_APPROVED,
     EVENT_REJECTED,
     EVENT_SUBMITTED,
     deliver_notifications,
     send_email_smtp,
 )
-from services.deploy_recheck_runner import NoDeployUrlError, run_recheck_for_request
-from services.deploy_request_queue import (
+from core.deploy.recheck_runner import NoDeployUrlError, run_recheck_for_request
+from core.governance.deploy_request import (
     ACTION_TARGET,
     APPROVED,
     APPROVER_ROLES,
@@ -58,7 +58,7 @@ from services.deploy_request_queue import (
     normalize_status,
     validate_transition,
 )
-from services.quick_scan.runner import run_quick_scan_in_thread
+from core.quick_scan.runner import run_quick_scan_in_thread
 
 logger = logging.getLogger(__name__)
 

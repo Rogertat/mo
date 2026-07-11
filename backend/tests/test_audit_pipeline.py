@@ -3,11 +3,11 @@
 import asyncio
 from unittest.mock import MagicMock
 
-from services.audit_pipeline.helpers import run_interaction_pipeline
-from services.audit_pipeline.models import AuditStageSpec, StageContext
-from services.audit_pipeline.pipeline import AuditPipeline
-from services.audit_pipeline.presets import build_launch_interaction_specs
-from services.audit_stage_timing import AuditStageTimer
+from core.audit.pipeline.helpers import run_interaction_pipeline
+from core.audit.pipeline.models import AuditStageSpec, StageContext
+from core.audit.pipeline.pipeline import AuditPipeline
+from core.audit.pipeline.presets import build_launch_interaction_specs
+from core.audit.stage_timing import AuditStageTimer
 
 
 def test_pipeline_runs_enabled_stages_and_skips_disabled():

@@ -11,8 +11,8 @@ import json
 
 import pytest
 
-from services.aep_heal_plan import build_aep_heal_plan
-from services.aep_heal_proof_driver import build_aep_proof_driver, verify_aep_heal
+from core.heal.aep.plan import build_aep_heal_plan
+from core.heal.aep.proof_driver import build_aep_proof_driver, verify_aep_heal
 
 EDGE = "https://x.adobedc.net/ee/v2/interact"
 
@@ -118,7 +118,7 @@ async def test_driver_captures_aep_beacon():
 async def test_default_capture_reads_edge_receipt_after_settle():
     # Regression for the 2026-07-05 fix: a SYNC response handler stashes the response and the
     # body is read after settle — an async handler lost the receipt (edge_receipt_seen=false live).
-    from services.aep_heal_proof_driver import _default_capture
+    from core.heal.aep.proof_driver import _default_capture
 
     page = FakePage(url="https://site.com")
     accepted_body = json.dumps({"handle": [{"type": "identity:result"}]})
@@ -139,7 +139,7 @@ async def test_default_capture_reads_edge_receipt_after_settle():
 
 async def test_default_capture_unreadable_body_is_unknown_not_crash():
     # A 204 sendBeacon reply with no body -> recorded with body=None (UNKNOWN), never raises.
-    from services.aep_heal_proof_driver import _default_capture
+    from core.heal.aep.proof_driver import _default_capture
 
     page = FakePage(url="https://site.com")
 

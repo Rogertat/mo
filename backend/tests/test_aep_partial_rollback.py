@@ -17,13 +17,13 @@ from unittest.mock import Mock
 import pytest
 from fastapi.testclient import TestClient
 
-from jwt_auth import create_access_token
+from middleware.jwt_auth import create_access_token
 from main import app
 from models import UserDB
-from services.adobe_deploy_manifest import new_adobe_deploy_manifest
-from services.aep_heal_plan import build_aep_heal_plan
-from services.aep_heal_setup import run_aep_heal_fix, run_aep_heal_rollback
-from services.tags_client import MockTagsClient
+from core.platform.launch.manifest import new_adobe_deploy_manifest
+from core.heal.aep.plan import build_aep_heal_plan
+from core.heal.aep.setup import run_aep_heal_fix, run_aep_heal_rollback
+from core.platform.aep_websdk.tags_client import MockTagsClient
 
 
 def _row(sid, selector, label="Btn"):
@@ -117,7 +117,7 @@ async def test_full_rollback_still_takes_the_recorded_rows_path():
 def test_service_remove_rows_by_origin_strips_matching_rows_only(adobe_http_mock, aep_credentials):
     import httpx
 
-    from autotag_main import AutotagService
+    from core.deploy.orchestrator import AutotagService
 
     lib_rows = {"rules": [
         {"id": "REVr1", "type": "rules"},
@@ -199,12 +199,11 @@ class _FakeConfig:
 @pytest.fixture
 def partial_harness(monkeypatch, tmp_path):
     from database import get_db
-    from jwt_auth import get_current_user
-    import routers.autotag_routes as routes
-    import services.aep_heal_run_logger as run_logger_module
-
-    import services.tags_client as tags_client_module
-    from services.tags_client import MockTagsClient
+    from middleware.jwt_auth import get_current_user
+    import controllers.autotag_controller as routes
+    import core.heal.aep.run_logger as run_logger_module
+    import core.platform.aep_websdk.tags_client as tags_client_module
+    from core.platform.aep_websdk.tags_client import MockTagsClient
 
     monkeypatch.setattr(run_logger_module, "LOGS_ROOT", tmp_path)
     monkeypatch.setattr(

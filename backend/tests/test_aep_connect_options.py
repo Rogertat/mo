@@ -6,7 +6,7 @@ Shapes mirror the live responses captured during the 2026-07-04 Phase 6 verifica
 """
 import json
 
-from services.aep_connect_options import (
+from core.platform.aep_websdk.connect_options import (
     next_schemas_page_start,
     parse_property_environments,
     parse_tenant_schemas,

@@ -38,7 +38,7 @@ except Exception:
 import httpx
 from sqlmodel import Session
 
-from autotag_main import (
+from core.deploy.orchestrator import (
     AdobeCredentials,
     AutotagService,
     DEFAULT_ADOBE_OAUTH_SCOPES,

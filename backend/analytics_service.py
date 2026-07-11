@@ -119,7 +119,7 @@ class AnalyticsTestError(Exception):
 # ============================================================================
 
 try:
-    from xrapper_module import xrapper
+    from core.validate.xrapper import xrapper
     XRAPPER_AVAILABLE = True
     logger.info(" xrapper_module imported successfully")
 except ImportError:

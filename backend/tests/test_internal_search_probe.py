@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from services.interaction_probes.internal_search_probe import (
+from core.interaction.probes.internal_search_probe import (
     count_search_ga4_hits,
     ga4_hit_looks_like_search,
 )

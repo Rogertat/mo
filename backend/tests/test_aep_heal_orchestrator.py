@@ -10,9 +10,9 @@ import json
 
 import pytest
 
-from services.aep_heal_orchestrator import AepHealJobResult, AepHealOrchestrator
-from services.aep_heal_plan import build_aep_heal_plan
-from services.tags_client import MockTagsClient
+from core.heal.aep.orchestrator import AepHealJobResult, AepHealOrchestrator
+from core.heal.aep.plan import build_aep_heal_plan
+from core.platform.aep_websdk.tags_client import MockTagsClient
 
 URL = "https://site.example.com"
 
@@ -149,7 +149,7 @@ async def test_deploy_failure_before_any_create_is_isolated(monkeypatch):
     async def boom(*_a, **_k):
         raise RuntimeError("reactor down")
 
-    monkeypatch.setattr("services.aep_heal_orchestrator.run_aep_heal_fix", boom)
+    monkeypatch.setattr("core.heal.aep.orchestrator.run_aep_heal_fix", boom)
     res = await _orch().execute(
         heal_plan=_plan(["aep_button_click_tracking"]),
         url=URL,
@@ -165,7 +165,7 @@ async def test_partial_deploy_failure_cleans_up_created_resources(monkeypatch):
     # 2026-07-05 fix: run_aep_heal_fix mutates the manifest IN PLACE as it creates resources,
     # then throws (e.g. publish 4xx). The orchestrator must roll back what was already created
     # instead of leaving orphans on the property (this bit the live campaign, runs 2 & 4).
-    from services.adobe_deploy_manifest import record_created
+    from core.platform.launch.manifest import record_created
 
     async def fail_after_create(_client, *, manifest, **_k):
         record_created(manifest, "data_elements", "DEpartial", "AEP Heal - Link Clicks XDM",
@@ -182,8 +182,8 @@ async def test_partial_deploy_failure_cleans_up_created_resources(monkeypatch):
         rollback_calls["environment_id"] = environment_id
         return {"rolled_back": True, "deleted": {"rules": ["RLpartial"], "data_elements": ["DEpartial"]}}
 
-    monkeypatch.setattr("services.aep_heal_orchestrator.run_aep_heal_fix", fail_after_create)
-    monkeypatch.setattr("services.aep_heal_orchestrator.run_aep_heal_rollback", spy_rollback)
+    monkeypatch.setattr("core.heal.aep.orchestrator.run_aep_heal_fix", fail_after_create)
+    monkeypatch.setattr("core.heal.aep.orchestrator.run_aep_heal_rollback", spy_rollback)
 
     res = await _orch().execute(
         heal_plan=_plan(["aep_button_click_tracking"]),

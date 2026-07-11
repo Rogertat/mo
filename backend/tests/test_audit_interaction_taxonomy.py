@@ -2,8 +2,8 @@
 
 import pytest
 
-from services.audit_interaction_filter_service import invalidate_audit_interaction_filters_cache
-from services.audit_interaction_taxonomy import (
+from core.audit.interaction_filter_service import invalidate_audit_interaction_filters_cache
+from core.audit.interaction_taxonomy import (
     apply_interaction_filter_key,
     apply_interaction_filter_keys,
 )

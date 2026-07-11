@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from env_defaults import env_tags_mode
-from services.tags_client import (
+from core.platform.aep_websdk.tags_client import (
     WEBSDK_EXTENSION_NAME,
     MockTagsClient,
     RealTagsClient,

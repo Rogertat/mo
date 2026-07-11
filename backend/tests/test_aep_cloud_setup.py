@@ -10,8 +10,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from services.aep_client import MockAEPClient, RealAEPClient
-from services.aep_cloud_setup import (
+from core.platform.aep_websdk.aep_client import MockAEPClient, RealAEPClient
+from core.platform.aep_websdk.cloud_setup import (
     ensure_aep_web_event_schema_for_connect,
     extract_dataset_id,
     run_aep_cloud_setup,
@@ -88,7 +88,7 @@ def test_ensure_schema_reuse_normalizes_saved_dataset_reference():
 
 
 def test_ensure_binding_normalizes_dataset_reference_before_bind():
-    from services.aep_cloud_setup import ensure_property_datastream_aep_binding
+    from core.platform.aep_websdk.cloud_setup import ensure_property_datastream_aep_binding
 
     class _BindClient:
         is_mock = False
@@ -259,7 +259,7 @@ def test_extract_dataset_id(payload, expected):
 
 
 def test_find_dataset_id_in_catalog_body_prefers_schema_match_then_name():
-    from services.aep_cloud_setup import find_dataset_id_in_catalog_body
+    from core.platform.aep_websdk.cloud_setup import find_dataset_id_in_catalog_body
 
     body = {
         "ds-old": {

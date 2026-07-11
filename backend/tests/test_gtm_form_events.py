@@ -1,6 +1,6 @@
 """Tests for GTM form lifecycle GA4 event matching."""
 
-from services.gtm_form_events import (
+from core.platform.gtm.form_events import (
     GTM_FORM_PHASE_COMPLETE,
     GTM_FORM_PHASE_LOAD,
     GTM_FORM_PHASE_START,

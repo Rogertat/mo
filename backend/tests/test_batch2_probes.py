@@ -1,6 +1,6 @@
 """Tests for batch 2 interaction probes (categories 9-12)."""
 
-from services.audit_interaction_scope import (
+from core.audit.interaction_scope import (
     GATE_AUTH_PROBE,
     GATE_FEEDBACK_PROBE,
     GATE_GESTURE_PROBE,
@@ -9,17 +9,17 @@ from services.audit_interaction_scope import (
     engine_gates_for_scope,
     scope_keys_include_gate,
 )
-from services.audit_diagnosis_capabilities import get_diagnosis_capabilities
-from services.audit_interaction_filter_defaults import clear_interaction_registry_cache
-from services.audit_interaction_filter_service import sync_registry_audit_interaction_filters
-from services.interaction_probes.auth_probe import (
+from core.audit.diagnosis_capabilities import get_diagnosis_capabilities
+from core.audit.interaction_filter_defaults import clear_interaction_registry_cache
+from core.audit.interaction_filter_service import sync_registry_audit_interaction_filters
+from core.interaction.probes.auth_probe import (
     auth_subtype_keys_for_scope,
     is_login_form_label,
     is_signup_form_label,
 )
-from services.interaction_probes.feedback_probe import feedback_subtype_keys_for_scope
-from services.interaction_probes.gesture_probe import gesture_subtype_keys_for_scope
-from services.interaction_probes.hero_media_probe import hero_media_subtype_keys_for_scope
+from core.interaction.probes.feedback_probe import feedback_subtype_keys_for_scope
+from core.interaction.probes.gesture_probe import gesture_subtype_keys_for_scope
+from core.interaction.probes.hero_media_probe import hero_media_subtype_keys_for_scope
 
 _HERO_MEDIA_KEYS = (
     "carousel_slider",

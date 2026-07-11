@@ -7,13 +7,13 @@ from unittest.mock import Mock, patch, MagicMock
 from datetime import datetime, timedelta
 import hashlib
 
-from auth import (
+from middleware.auth import (
     create_user, authenticate_user, get_user_by_email, get_user_by_id,
     get_users, update_user, delete_user, get_password_hash, verify_password,
     is_email_taken, change_user_password, reset_user_password
 )
 from models import UserDB
-from schemas import UserCreate
+from models import UserCreate
 
 
 @pytest.fixture

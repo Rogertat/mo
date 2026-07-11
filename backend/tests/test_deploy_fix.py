@@ -6,7 +6,7 @@ applier/deleter mocks — NO live Reactor writes.
 
 import pytest
 
-from services.deploy_fix import (
+from core.deploy.fix import (
     FixTargetError,
     apply_single_fix,
     build_fix_preview,

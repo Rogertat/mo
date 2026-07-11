@@ -22,7 +22,7 @@ except Exception:
 
 from sqlmodel import Session
 
-from autotag_main import AutotagService, resolve_adobe_credentials_from_storage, resolve_configured_launch_property_id
+from core.deploy.orchestrator import AutotagService, resolve_adobe_credentials_from_storage, resolve_configured_launch_property_id
 from database import engine
 from models import AutotagConfigureDB
 

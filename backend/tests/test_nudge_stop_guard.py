@@ -1,6 +1,6 @@
 """Fix (2026-07-03): the AEP nudge phase must stop early on hostile pages."""
 
-from services.aep_websdk_audit_engine import (
+from core.audit.engines.aep import (
     NUDGE_MAX_ATTEMPTS,
     NUDGE_MAX_CONSECUTIVE_FAILS,
     NUDGE_TIME_BUDGET_S,

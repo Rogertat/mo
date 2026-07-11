@@ -3,7 +3,7 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
-from autotag_main import (
+from core.deploy.orchestrator import (
     AutotagService,
     AdobeCredentials,
     build_extension_ids_from_property,

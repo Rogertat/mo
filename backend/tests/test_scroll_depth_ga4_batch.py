@@ -1,6 +1,6 @@
 """Tests for GA4 batched collect scroll detection (scroll_depth_analyzer)."""
 
-from services.scroll_depth_analyzer import (
+from core.interaction.scroll_engine import (
     GA4_TYPE,
     _aa_beacon_pev2,
     _build_analysis_result,

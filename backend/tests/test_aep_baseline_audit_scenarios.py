@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from services.aep_websdk_audit_engine import AepWebSdkAuditEngine
-from services.audit_infrastructure_scenarios import (
+from core.audit.engines.aep import AepWebSdkAuditEngine
+from core.audit.infrastructure_scenarios import (
     AEP_BASELINE_SCENARIO_IDS,
     filter_out_infrastructure_scenarios,
 )
-from services.audit_interaction_scope import (
+from core.audit.interaction_scope import (
     InteractionScopeRunner,
     filter_out_of_scope_interaction_scenarios,
 )

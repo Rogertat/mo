@@ -1,11 +1,11 @@
-from services.tracking_blueprint_catalog import extended_interaction_filter_keys
-from services.tracking_blueprint_defaults import (
+from core.contract.blueprint.catalog import extended_interaction_filter_keys
+from core.contract.blueprint.defaults import (
     PLATFORM_ADOBE_LAUNCH,
     PLATFORM_AEP_WEBSDK,
     PLATFORM_GTM,
     default_tracking_blueprint_rows,
 )
-from services.tracking_blueprint_models import TrackingBlueprint, TrackingBlueprintRegistry
+from core.contract.blueprint.models import TrackingBlueprint, TrackingBlueprintRegistry
 
 
 class _Row:
@@ -115,7 +115,7 @@ def test_blueprint_from_api_dict_nested_contract():
 
 
 def test_aep_contract_snippet_for_hover_animation():
-    from services.tracking_contract_generator import contract_to_aep_snippet, generate_contract
+    from core.contract.generator import contract_to_aep_snippet, generate_contract
 
     contract = generate_contract(
         "hover_animation",

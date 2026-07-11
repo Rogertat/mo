@@ -1,6 +1,6 @@
 """Launch property id resolution for multi-instance Adobe deploy."""
 
-from autotag_main import (
+from core.deploy.orchestrator import (
     is_usable_launch_property_id,
     normalize_launch_property_id,
     resolve_configured_launch_property_id,

@@ -20,16 +20,16 @@ import json
 
 import pytest
 
-from services.cta_tracking_engine import (
+from core.interaction.cta_engine import (
     _aep_cta_subtype_key,
     _drop_positively_rejected_aep_hits,
 )
-from services.interaction_probes.beacon_capture import (
+from core.interaction.probes.beacon_capture import (
     CapturedBeacon,
     CaptureResult,
     beacon_positively_rejected,
 )
-from services.scroll_depth_analyzer import _is_websdk_scroll_url
+from core.interaction.scroll_engine import _is_websdk_scroll_url
 
 
 AEP_EDGE_URL = "https://edge.adobedc.net/ee/v1/interact?configId=abc"
@@ -128,7 +128,7 @@ def test_subtype_key_scoped_remap_never_fakes_specific_subtypes():
 # --------------------------------------------------------------------------------------------- #
 
 def _engine():
-    from services.aep_websdk_audit_engine import AepWebSdkAuditEngine
+    from core.audit.engines.aep import AepWebSdkAuditEngine
 
     return AepWebSdkAuditEngine(db=None)
 
@@ -336,7 +336,7 @@ EDGE_RESPONSE_ENVELOPE = json.dumps({"requestId": "r1", "handle": [{"type": "ide
 
 
 def _run_search_count(page, response):
-    from services.interaction_probes.internal_search_probe import count_aep_search_hits_during
+    from core.interaction.probes.internal_search_probe import count_aep_search_hits_during
 
     async def action():
         await page.emit("response", response)
@@ -416,7 +416,7 @@ class TestBeaconCaptureNotShadowed:
     per audited page; see docs/AEP-Detection-Issues-2026-07-02.md Issue 1)."""
 
     def test_is_aep_tracking_url_is_not_a_local_of_detect(self):
-        from services.aep_websdk_audit_engine import AepWebSdkAuditEngine
+        from core.audit.engines.aep import AepWebSdkAuditEngine
 
         code = AepWebSdkAuditEngine._detect_aep_websdk.__code__
         bound_names = set(code.co_varnames) | set(code.co_cellvars)
@@ -427,8 +427,7 @@ class TestBeaconCaptureNotShadowed:
         )
 
     def test_module_level_import_present(self):
-        import services.aep_websdk_audit_engine as engine_mod
-
+        import core.audit.engines.aep as engine_mod
         assert callable(getattr(engine_mod, "is_aep_tracking_url", None))
 
 
@@ -439,22 +438,22 @@ class TestAuditPageUrlsEquivalent:
     (docs/AEP-Detection-Issues-2026-07-02.md Issue 2)"""
 
     def test_same_url_is_equivalent(self):
-        from services.aep_websdk_audit_engine import _audit_page_urls_equivalent
+        from core.audit.engines.aep import _audit_page_urls_equivalent
 
         assert _audit_page_urls_equivalent("https://a.com/x", "https://a.com/x")
 
     def test_trailing_slash_is_equivalent(self):
-        from services.aep_websdk_audit_engine import _audit_page_urls_equivalent
+        from core.audit.engines.aep import _audit_page_urls_equivalent
 
         assert _audit_page_urls_equivalent("https://a.com/x/", "https://a.com/x")
 
     def test_fragment_is_equivalent(self):
-        from services.aep_websdk_audit_engine import _audit_page_urls_equivalent
+        from core.audit.engines.aep import _audit_page_urls_equivalent
 
         assert _audit_page_urls_equivalent("https://a.com/x#section", "https://a.com/x")
 
     def test_search_query_drift_is_not_equivalent(self):
-        from services.aep_websdk_audit_engine import _audit_page_urls_equivalent
+        from core.audit.engines.aep import _audit_page_urls_equivalent
 
         # the exact vasopot failure: '/' nudged to shop.html?search=test
         assert not _audit_page_urls_equivalent(
@@ -463,7 +462,7 @@ class TestAuditPageUrlsEquivalent:
         )
 
     def test_path_drift_is_not_equivalent(self):
-        from services.aep_websdk_audit_engine import _audit_page_urls_equivalent
+        from core.audit.engines.aep import _audit_page_urls_equivalent
 
         # the exact ibm failure: '/' nudged to /search?lang=en&cc=in&q=test
         assert not _audit_page_urls_equivalent(

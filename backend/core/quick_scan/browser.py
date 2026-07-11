@@ -10,13 +10,13 @@ from typing import Any, Dict, Optional, Tuple
 
 from playwright.async_api import Browser, BrowserContext, Page, Playwright, async_playwright
 
-from core.playwright_audit_browser import (
+from core.browser.audit_browser import (
     apply_playwright_stealth_to_context,
     get_browser_context_options,
     get_chromium_launch_args,
 )
 from core.quick_scan.config import BLOCKED_RESOURCE_TYPES, QUICK_SCAN_STEALTH
-from core.web_proxy_settings import choose_random_proxy_from_settings
+from core.browser.web_proxy_settings import choose_random_proxy_from_settings
 
 logger = logging.getLogger(__name__)
 

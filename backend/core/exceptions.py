@@ -1,4 +1,4 @@
-from monitoring.exceptions import (
+from middleware.exceptions import (
     AdobeRollbackDbSaveError,
     AppError,
     ConflictError,

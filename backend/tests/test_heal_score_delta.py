@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from services.launch_auto_heal.core.gap_resolver import (
+from core.heal.launch.core.gap_resolver import (
     GAP_DUPLICATE_TRACKING,
     GAP_MISSING_DATALAYER,
     GAP_MISSING_FIELD,
@@ -20,7 +20,7 @@ from services.launch_auto_heal.core.gap_resolver import (
     GAP_WRONG_EVENT,
     REGRESSION_PENALTY_MULTIPLIER,
 )
-from services.heal_score_delta import compute_score_delta
+from core.heal.score_delta import compute_score_delta
 
 
 def _row(row_key, gap):

@@ -11,10 +11,10 @@ transform) AND Adobe's rule-components endpoint documentation.
 import asyncio
 import json
 
-from services.aep_heal_plan import AEP_HEAL_RECIPES, build_aep_heal_plan, resolve_aep_recipe
-from services.aep_websdk_audit_engine import AepWebSdkAuditEngine
-from services.tags_client import MockTagsClient
-from services.websdk_rules import (
+from core.heal.aep.plan import AEP_HEAL_RECIPES, build_aep_heal_plan, resolve_aep_recipe
+from core.audit.engines.aep import AepWebSdkAuditEngine
+from core.platform.aep_websdk.tags_client import MockTagsClient
+from core.platform.aep_websdk.rules import (
     CORE_CUSTOM_CODE_CONDITION_DELEGATE,
     build_rule_condition_component_payload,
 )

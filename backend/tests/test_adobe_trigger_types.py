@@ -1,6 +1,6 @@
 import pytest
 
-from services.adobe_trigger_types import (
+from core.platform.launch.trigger_types import (
     PAGELOAD_CANONICAL,
     beacon_type_for_canonical_trigger,
     beacon_type_for_trigger,

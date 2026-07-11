@@ -12,10 +12,10 @@ Covers:
 import asyncio
 import json
 
-from services.adobe_deploy_manifest import new_adobe_deploy_manifest
-from services.aep_heal_plan import build_aep_heal_plan, build_scoped_rule_name
-from services.aep_heal_setup import run_aep_heal_fix
-from services.tags_client import MockTagsClient
+from core.platform.launch.manifest import new_adobe_deploy_manifest
+from core.heal.aep.plan import build_aep_heal_plan, build_scoped_rule_name
+from core.heal.aep.setup import run_aep_heal_fix
+from core.platform.aep_websdk.tags_client import MockTagsClient
 
 
 def _ctx(rows):
@@ -186,7 +186,7 @@ async def test_existing_de_is_adopted_by_name_not_claimed():
 def test_service_rule_create_uses_row_selector(adobe_http_mock, aep_credentials):
     import httpx
 
-    from autotag_main import AutotagService
+    from core.deploy.orchestrator import AutotagService
 
     captured = {}
 

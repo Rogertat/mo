@@ -8,9 +8,9 @@ when addresses exist (otherwise the UI could heal BOTH the grouped aggregate and
 per-form rules — double-fire).
 """
 
-from services.aep_heal_plan import build_aep_heal_plan, resolve_aep_recipe
-from services.aep_websdk_audit_engine import AepWebSdkAuditEngine, _classify_ee_event
-from services.websdk_rules import default_event_settings, event_delegate_for_trigger
+from core.heal.aep.plan import build_aep_heal_plan, resolve_aep_recipe
+from core.audit.engines.aep import AepWebSdkAuditEngine, _classify_ee_event
+from core.platform.aep_websdk.rules import default_event_settings, event_delegate_for_trigger
 
 
 def _engine():

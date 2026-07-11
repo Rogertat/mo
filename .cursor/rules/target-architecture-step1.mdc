@@ -1,0 +1,28 @@
+---
+description: Target Logical Architecture Step 1 — move-only migration rules for backend
+globs: backend/**/*
+alwaysApply: false
+---
+
+# Target Architecture — Step 1 (Move Only)
+
+Follow `docs/newdocs/Target-Logical-Architecture-Implementation-Plan.md` and `docs/newdocs/Target-Logical-Architecture.md` §2 layout.
+
+## Hard rules (Step 1)
+
+- **Move/copy only** — update imports, add compat shims at old paths. No logic changes, no class renames, no API/DB shape changes.
+- **One phase / one story at a time** — finish listed pytest + smoke before the next story.
+- Prefer `git mv`; leave a re-export shim at the old path until Step 2.8.
+- Import direction: `controllers` → `core` → (`models`, `db/query`, `util`). `core` must not import `controllers`.
+
+## Backend root freeze
+
+Until Step 1 is complete, **do not add new business `.py` files** at `backend/` root.
+
+Allowed at root only (end state): `main.py`, `app.py`, `__init__.py`, `env_defaults.py`.
+
+Put new code under: `middleware/`, `controllers/`, `core/`, `db/`, `models/`, `monitoring/` (logging only), `util/`.
+
+## Standard move procedure
+
+Discover → create package + `__init__.py` → `git mv` → fix imports in moved file → shim at old path → update callers/tests → `python -c "from main import app"` → run story pytest.

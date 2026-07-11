@@ -9,7 +9,7 @@ import tempfile
 import shutil
 import json
 
-from file_manager import LogFileManager
+from util.file_manager import LogFileManager
 
 
 @pytest.fixture
@@ -265,7 +265,7 @@ class TestLogFileManager:
     async def test_analyze_directory_exception(self, file_manager):
         """Test analyzing directory with exception"""
         # Use path that causes exception
-        with patch('file_manager.Path.rglob', side_effect=Exception("Test error")):
+        with patch('util.file_manager.Path.rglob', side_effect=Exception("Test error")):
             info = await file_manager._analyze_directory(Path("/test"))
             
             assert "size_mb" in info
@@ -325,7 +325,7 @@ class TestLogFileManager:
     async def test_export_logs_exception(self, file_manager):
         """Test exporting logs with exception"""
         # Mock shutil.make_archive to raise exception
-        with patch('file_manager.shutil.make_archive', side_effect=Exception("Test error")):
+        with patch('util.file_manager.shutil.make_archive', side_effect=Exception("Test error")):
             with pytest.raises(Exception):
                 await file_manager.export_logs()
     

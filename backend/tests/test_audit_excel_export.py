@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 from openpyxl import load_workbook
 
-from services.audit_excel_export import (
+from core.audit.excel_export import (
     AEP_CTA_DUPLICATE_WARN_IMPACT,
     DEFAULT_IMPACT,
     EXCEL_EXCLUDED_AEP_SCENARIO_IDS,

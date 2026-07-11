@@ -3,7 +3,7 @@ so the dashboard's category/severity numbers + health label populate for AEP (we
 
 import pytest
 
-from services.aep_websdk_audit_engine import AepWebSdkAuditEngine, _beacon_urls_for_capture
+from core.audit.engines.aep import AepWebSdkAuditEngine, _beacon_urls_for_capture
 
 
 def _engine():

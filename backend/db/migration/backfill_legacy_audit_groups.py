@@ -14,7 +14,7 @@ sys.path.insert(0, str(backend_dir))
 from sqlmodel import create_engine
 
 from database import create_connection_string
-from services.legacy_audit_group_backfill import (
+from core.audit.legacy_group_backfill import (
     DEFAULT_LEGACY_GROUP_WINDOW_SECONDS,
     run_legacy_audit_group_backfill,
 )

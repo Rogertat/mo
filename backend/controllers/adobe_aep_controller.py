@@ -12,7 +12,7 @@ from pathlib import Path
 
 from database import get_db
 from models import AutotagDB, ProjectDB
-from schemas import Autotag
+from models.autotag_schemas import Autotag
 
 logger = logging.getLogger(__name__)
 
@@ -253,7 +253,7 @@ class AdobePropertyService:
         property_name = custom_name or AdobePropertyService.generate_property_name(domain, platform)
         
         # Clean domain before sending to Adobe API
-        from autotag_main import AutotagService
+        from core.deploy.orchestrator import AutotagService
         clean_domain = AutotagService.clean_domain(domain)
         
         property_data = {
@@ -328,7 +328,7 @@ class AdobePropertyService:
         property_name = custom_name or AdobePropertyService.generate_property_name(domain, platform)
         
         # Clean domain before sending to Adobe API
-        from autotag_main import AutotagService
+        from core.deploy.orchestrator import AutotagService
         clean_domain = AutotagService.clean_domain(domain)
         
         property_data = {
@@ -1077,7 +1077,7 @@ async def _reactor_list_company_properties(
                         params={"page[number]": 1, "page[size]": 100},
                     )
                 if r.status_code != 200:
-                    from autotag_main import format_reactor_api_error
+                    from core.deploy.orchestrator import format_reactor_api_error
 
                     logger.warning(
                         "Reactor list properties failed: status=%s body=%s",
@@ -1177,8 +1177,8 @@ async def list_aep_tenant_schemas(body: AepListSchemasBody):
     empty ``schema`` block — live-verified 2026-07-04), so the form auto-fetches the schemas
     and lets the user pick instead of typing an id. Read-only Platform GETs.
     """
-    from services.aep_config import resolve_sandbox_name
-    from services.aep_connect_options import (
+    from core.platform.aep_websdk.config import resolve_sandbox_name
+    from core.platform.aep_websdk.connect_options import (
         SCHEMA_LIST_ACCEPT,
         next_schemas_page_start,
         parse_tenant_schemas,
@@ -1266,8 +1266,8 @@ async def list_aep_datastreams(body: AepListSchemasBody):
     Read-only GET against ``edge.adobe.io/.../datastreams/records/`` — the same list the
     Data Collection UI and alloy extension use (not ``platform.adobe.io/data/core/edge/configs``).
     """
-    from services.aep_config import resolve_sandbox_name
-    from services.aep_datastream import (
+    from core.platform.aep_websdk.config import resolve_sandbox_name
+    from core.platform.aep_websdk.datastream import (
         DATASTREAM_LIST_ENDPOINT,
         build_edge_metadata_list_headers,
         next_datastreams_page_start,
@@ -1327,7 +1327,7 @@ async def get_property_aep_setup(property_id: str, body: ReactorListPropertiesBo
     carry several same-stage environments and the deploy refuses to guess between them.
     Read-only Reactor GETs.
     """
-    from services.aep_connect_options import parse_property_environments, parse_websdk_setup
+    from core.platform.aep_websdk.connect_options import parse_property_environments, parse_websdk_setup
 
     pid = (property_id or "").strip()
     if not pid:
@@ -1353,7 +1353,7 @@ async def get_property_aep_setup(property_id: str, body: ReactorListPropertiesBo
                 params={"page[size]": 100},
             )
             if env_resp.status_code != 200:
-                from autotag_main import format_reactor_api_error
+                from core.deploy.orchestrator import format_reactor_api_error
 
                 raise HTTPException(
                     status_code=env_resp.status_code,
@@ -1612,7 +1612,7 @@ async def create_adobe_property(
             headers["X-Gw-Ims-Org-Id"] = x_gw_ims_org_id
         
         # Clean domains before sending to Adobe API
-        from autotag_main import AutotagService
+        from core.deploy.orchestrator import AutotagService
         cleaned_domains = [AutotagService.clean_domain(domain) for domain in property_data.domains]
         
         payload = {
@@ -2418,7 +2418,7 @@ async def get_launch_setup_summary(
 ):
     """Return extensions, environments, analytics mapping, and Define Goals deploy catalog."""
     from models import ProjectCompleteDetailsDB
-    from services.adobe_launch_setup_summary import build_launch_setup_summary
+    from core.platform.launch.setup_summary import build_launch_setup_summary
 
     project_data: Optional[Dict[str, Any]] = None
     if body.project_id is not None:

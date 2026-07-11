@@ -1,6 +1,6 @@
 """Regression: interact/ee request URL helpers."""
 
-from services.aep_websdk_audit_engine import (
+from core.audit.engines.aep import (
     _interact_request_url,
     _is_ee_interact_request_url,
     count_ee_interact_requests,

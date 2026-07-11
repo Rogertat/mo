@@ -1,6 +1,6 @@
 import pytest
 from unittest.mock import Mock, patch
-from auth import (
+from middleware.auth import (
     verify_password,
     get_password_hash,
     create_user,
@@ -74,7 +74,7 @@ class TestUserOperations:
     
     def test_create_user(self, mock_db_session, sample_user):
         """Test user creation"""
-        with patch('auth.UserDB') as mock_userdb:
+        with patch('middleware.auth.UserDB') as mock_userdb:
             mock_user_instance = Mock()
             mock_userdb.return_value = mock_user_instance
             

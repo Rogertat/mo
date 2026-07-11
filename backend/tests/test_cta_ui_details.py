@@ -1,6 +1,6 @@
 """Plain-language CTA detail copy for audit UI."""
 
-from services.tracking_contract_comparator import (
+from core.contract.comparator import (
     GAP_DUPLICATE_TRACKING,
     GAP_MISSING_TRACKING,
     build_cta_prescriptive_ui_details,

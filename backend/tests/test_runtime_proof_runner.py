@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from services.runtime_proof_runner import RuntimeProofRunner
+from core.proof.runner import RuntimeProofRunner
 
 
 def _row(key="cta", **overrides) -> dict:
