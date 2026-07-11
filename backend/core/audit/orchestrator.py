@@ -42,6 +42,10 @@ DISCOVERY_REACHABILITY_CONCURRENCY = 12
 DISCOVERY_REACHABILITY_TIMEOUT_SEC = 8.0
 
 
+class AuditCancelledError(RuntimeError):
+    """Raised when the user cancels a running analytics presence audit."""
+
+
 def _discovery_path_soft_excluded(url: str) -> bool:
     """Skip sitemap/crawl noise: app hosts, SSO paths, and placeholder pages not suited for marketing audits."""
     try:
@@ -254,6 +258,9 @@ class ComprehensiveAuditService:
     
     # Class-level dictionary to track cancellation flags
     _cancellation_flags = {}
+    # Short-lived cache for durable (DB) cancel checks — avoids a query on every probe.
+    _cancellation_db_cache: Dict[str, tuple] = {}  # session_id -> (is_cancelled, monotonic_ts)
+    _CANCELLATION_DB_CACHE_TTL_SEC = 1.0
     
     def __init__(self, db: Optional[Session] = None):
         self.db = db
@@ -262,12 +269,48 @@ class ComprehensiveAuditService:
     def cancel_audit(cls, audit_session_id: str):
         """Set cancellation flag for an audit session"""
         cls._cancellation_flags[audit_session_id] = True
+        cls._cancellation_db_cache[audit_session_id] = (True, time.monotonic())
         logger.info(f"Cancellation flag set for audit session: {audit_session_id}")
     
     @classmethod
     def is_audit_cancelled(cls, audit_session_id: str) -> bool:
-        """Check if an audit session has been cancelled"""
-        return cls._cancellation_flags.get(audit_session_id, False)
+        """Check if an audit session has been cancelled (in-memory flag, then DB)."""
+        if not audit_session_id:
+            return False
+        if cls._cancellation_flags.get(audit_session_id, False):
+            return True
+
+        now = time.monotonic()
+        cached = cls._cancellation_db_cache.get(audit_session_id)
+        if cached is not None:
+            cached_value, cached_at = cached
+            if (now - cached_at) < cls._CANCELLATION_DB_CACHE_TTL_SEC:
+                return bool(cached_value)
+
+        cancelled = False
+        try:
+            from sqlmodel import select
+
+            from models import AnalyticsPresenceAuditDB
+
+            with get_db_session() as cancel_db:
+                row = cancel_db.exec(
+                    select(AnalyticsPresenceAuditDB).where(
+                        AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                    )
+                ).first()
+                if row is not None and str(row.overall_status or "").upper() == "CANCELLED":
+                    cancelled = True
+                    cls._cancellation_flags[audit_session_id] = True
+        except Exception as exc:
+            logger.debug(
+                "Durable cancel check failed for %s: %s",
+                audit_session_id,
+                exc,
+            )
+
+        cls._cancellation_db_cache[audit_session_id] = (cancelled, now)
+        return cancelled
     
     # Per-session URL completion counters for realistic loading progress (parallel-safe).
     _url_progress_trackers: Dict[str, Dict[str, Any]] = {}
@@ -295,6 +338,8 @@ class ComprehensiveAuditService:
         success: bool,
     ) -> None:
         """Log and websocket-push progress each time one page finishes (not per batch)."""
+        if self.is_audit_cancelled(audit_session_id):
+            return
         tracker = self._url_progress_trackers.get(audit_session_id)
         if tracker is None:
             self._init_url_progress_tracker(audit_session_id, total_urls)
@@ -331,6 +376,7 @@ class ComprehensiveAuditService:
     def clear_cancellation_flag(cls, audit_session_id: str):
         """Clear cancellation flag for an audit session"""
         cls._cancellation_flags.pop(audit_session_id, None)
+        cls._cancellation_db_cache.pop(audit_session_id, None)
         logger.info(f"Cancellation flag cleared for audit session: {audit_session_id}")
     
     def _create_cancelled_result(self, url: str) -> Dict[str, Any]:

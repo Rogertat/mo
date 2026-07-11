@@ -1661,7 +1661,7 @@ async def run_parallel_analysis(
     
     # Check for cancellation before starting
     if audit_session_id:
-        from .comprehensive_audit_service import ComprehensiveAuditService
+        from core.audit.orchestrator import ComprehensiveAuditService
         if ComprehensiveAuditService.is_audit_cancelled(audit_session_id):
             print(f"CTA analysis cancelled before starting: {audit_session_id}")
             return []

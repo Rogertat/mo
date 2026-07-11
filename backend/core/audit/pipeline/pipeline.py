@@ -43,6 +43,24 @@ class AuditPipeline:
                 )
                 continue
 
+            session_id = getattr(ctx, "audit_session_id", None)
+            if session_id:
+                from core.audit.orchestrator import (
+                    AuditCancelledError,
+                    ComprehensiveAuditService,
+                )
+
+                if ComprehensiveAuditService.is_audit_cancelled(session_id):
+                    log_pipeline_stage_crawl(
+                        ctx.audit_logger,
+                        url=ctx.url,
+                        stage=spec.name,
+                        status="skipped",
+                        skip_reason="cancelled",
+                        session=getattr(ctx.engine, "session", None),
+                    )
+                    raise AuditCancelledError(f"Audit cancelled by user: {session_id}")
+
             log_pipeline_stage_crawl(
                 ctx.audit_logger,
                 url=ctx.url,

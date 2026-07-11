@@ -1111,13 +1111,19 @@ class AdvancedAnalyticsAuditEngine:
                     pass
                 from core.audit.pipeline.helpers import run_interaction_pipeline
                 from core.audit.pipeline.presets import build_gtm_interaction_specs
+                from core.audit.orchestrator import AuditCancelledError
 
-                pipeline_results, pipeline = await run_interaction_pipeline(
-                    self,
-                    url,
-                    audit_logger,
-                    build_gtm_interaction_specs,
-                )
+                try:
+                    pipeline_results, pipeline = await run_interaction_pipeline(
+                        self,
+                        url,
+                        audit_logger,
+                        build_gtm_interaction_specs,
+                    )
+                except AuditCancelledError:
+                    audit_logger.info("Audit cancelled during GTM interaction pipeline")
+                    await self._cleanup_browser()
+                    return self._create_cancelled_result(url)
                 discovered_interactions = pipeline.get_value(
                     pipeline_results, "discovery", []
                 ) or []
@@ -1432,13 +1438,19 @@ class AdvancedAnalyticsAuditEngine:
 
             from core.audit.pipeline.helpers import run_interaction_pipeline
             from core.audit.pipeline.presets import build_launch_interaction_specs
+            from core.audit.orchestrator import AuditCancelledError
 
-            pipeline_results, pipeline = await run_interaction_pipeline(
-                self,
-                url,
-                audit_logger,
-                build_launch_interaction_specs,
-            )
+            try:
+                pipeline_results, pipeline = await run_interaction_pipeline(
+                    self,
+                    url,
+                    audit_logger,
+                    build_launch_interaction_specs,
+                )
+            except AuditCancelledError:
+                audit_logger.info("Audit cancelled during Launch interaction pipeline")
+                await self._cleanup_browser()
+                return self._create_cancelled_result(url)
             discovered_interactions = pipeline.get_value(
                 pipeline_results, "discovery", []
             ) or []
@@ -6618,7 +6630,7 @@ class AdvancedAnalyticsAuditEngine:
     def _is_audit_cancelled(self, audit_session_id: str) -> bool:
         """Check if the audit has been cancelled"""
         try:
-            from .comprehensive_audit_service import ComprehensiveAuditService
+            from core.audit.orchestrator import ComprehensiveAuditService
             return ComprehensiveAuditService.is_audit_cancelled(audit_session_id)
         except Exception:
             # In lightweight/local contexts, optional backend deps (DB models, etc.) may be unavailable.

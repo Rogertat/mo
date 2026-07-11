@@ -756,13 +756,19 @@ class AepWebSdkAuditEngine:
                 await self._cleanup_browser()
                 return self._create_cancelled_result(url)
 
+            from core.audit.orchestrator import AuditCancelledError
 
-            pipeline_results, pipeline = await run_interaction_pipeline(
-                self,
-                url,
-                audit_logger,
-                build_aep_interaction_specs,
-            )
+            try:
+                pipeline_results, pipeline = await run_interaction_pipeline(
+                    self,
+                    url,
+                    audit_logger,
+                    build_aep_interaction_specs,
+                )
+            except AuditCancelledError:
+                audit_logger.info("Audit cancelled during AEP interaction pipeline")
+                await self._cleanup_browser()
+                return self._create_cancelled_result(url)
             discovered_interactions = pipeline.get_value(
                 pipeline_results, "discovery", []
             ) or []
