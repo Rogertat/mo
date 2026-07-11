@@ -61,7 +61,7 @@ def lookup_data_element_name(
 
 def heal_uses_click_trigger(rule: Dict[str, Any]) -> bool:
     """Heal rules that push adobeDataLayer on click instead of waiting for a site push."""
-    return (
+    return bool(
         not is_pageload_trigger(rule.get("trigger_type"))
         and str(rule.get("element_selector") or "").strip()
         and str(rule.get("heal_datalayer_push_source") or "").strip()

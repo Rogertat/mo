@@ -21,7 +21,8 @@ def resolve_element_selector_for_heal(
     if key == "click_phone":
         return 'a[href^="tel:"]'
     if key == "click_whatsapp":
-        return 'a[href*="wa.me"], a[href*="whatsapp"]'
+        # Prefer a single primary selector — Core Click is more reliable with one pattern.
+        return 'a[href*="wa.me"], a[href*="api.whatsapp.com"], a[href*="whatsapp.com"], a[href*="whatsapp"]'
     if key == "click_to_top":
         return (
             'a[href="#"], a[href="#top"], .scroll-to-top, .back-to-top, '

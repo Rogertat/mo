@@ -8,7 +8,9 @@ from typing import Any, Dict, List, Optional, Union
 from core.platform.launch.analytics_beacon import (
     BEACON_KIND_INTERACTION,
     BEACON_KIND_PAGE_VIEW,
-    classify_ss_beacon,
+    LINK_TYPE_CUSTOM,
+    LINK_TYPE_DOWNLOAD,
+    LINK_TYPE_EXIT,
 )
 from core.heal.launch.core.runtime_proof import resolve_data_layer_path
 from core.contract.datalayer_event_matcher import filter_pushes_matching_event_key
@@ -465,6 +467,52 @@ def compare(
     return _compare_adobe_launch(expected, observed)
 
 
+def _is_gtm_noise_push(push: Dict[str, Any]) -> bool:
+    """True for GTM container noise that should not fail Adobe Launch contracts."""
+    if not isinstance(push, dict):
+        return False
+    for name in _observed_event_names([push]):
+        text = str(name or "").strip().lower()
+        if text.startswith("gtm.") or text in {"gtm.js", "gtm.dom", "gtm.load"}:
+            return True
+    return False
+
+
+def _adobe_meaningful_pushes(pushes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    return [push for push in pushes if isinstance(push, dict) and not _is_gtm_noise_push(push)]
+
+
+def _beacon_link_type(beacon: Dict[str, Any]) -> str:
+    link_type = str(beacon.get("link_type") or "").strip().lower()
+    if link_type:
+        return link_type
+    pe = str(beacon.get("pe") or "").strip().lower()
+    if pe.startswith("lnk_") and len(pe) >= 5:
+        return pe[4]
+    return ""
+
+
+def _custom_or_download_link_beacons(beacons: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Heal / blueprint custom-link proof (lnk_o) and download (lnk_d) — not auto exit (lnk_e)."""
+    out: List[Dict[str, Any]] = []
+    for beacon in beacons or []:
+        if str(beacon.get("kind") or "") != BEACON_KIND_INTERACTION:
+            continue
+        if _beacon_link_type(beacon) in {LINK_TYPE_CUSTOM, LINK_TYPE_DOWNLOAD}:
+            out.append(beacon)
+    return out
+
+
+def _exit_link_beacons(beacons: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    for beacon in beacons or []:
+        if str(beacon.get("kind") or "") != BEACON_KIND_INTERACTION:
+            continue
+        if _beacon_link_type(beacon) == LINK_TYPE_EXIT:
+            out.append(beacon)
+    return out
+
+
 def _compare_adobe_launch(
     expected: TrackingContract,
     observed: ObservedTracking,
@@ -473,6 +521,7 @@ def _compare_adobe_launch(
     gap_details: List[str] = []
     beacons = list(observed.beacons or [])
     pushes = list(observed.datalayer_pushes or [])
+    adobe_pushes = _adobe_meaningful_pushes(pushes)
     event_name = str(expected.datalayer_event_name or "").strip()
     event_paths = [
         str(path).strip()
@@ -480,17 +529,18 @@ def _compare_adobe_launch(
         if str(path).strip()
     ]
     matching_pushes = _matching_dl_pushes(
-        pushes,
+        adobe_pushes,
         event_name,
         platform=expected.platform,
         datalayer_root=str(expected.datalayer_root or ""),
         interaction_filter_key=str(expected.interaction_filter_key or ""),
         event_paths=event_paths,
     )
-    ss_beacons = [b for b in beacons if str(b.get("kind") not in ("UNKNOWN", ""))]
+    custom_link_beacons = _custom_or_download_link_beacons(beacons)
+    exit_link_beacons = _exit_link_beacons(beacons)
     has_beacon_activity = bool(beacons)
-    has_dl_activity = bool(pushes)
-    has_any_activity = has_beacon_activity or has_dl_activity
+    has_dl_activity = bool(adobe_pushes)
+    has_any_activity = has_beacon_activity or has_dl_activity or bool(pushes)
 
     observed_contract = observed.to_api_dict()
 
@@ -521,17 +571,45 @@ def _compare_adobe_launch(
                     matched=False,
                 )
 
+    # Heal proof: custom/download link beacon is enough even when GTM polluted dataLayer
+    # or the adobeDataLayer push was missed by the capture hook.
+    if (
+        expected_kind == BEACON_KIND_INTERACTION
+        and custom_link_beacons
+        and not matching_pushes
+    ):
+        return ComparisonResult(
+            status="PASS",
+            gap_code=None,
+            gap_details=[],
+            observed_contract=observed_contract,
+            matched=True,
+        )
+
     if event_name:
         if not matching_pushes:
             if has_dl_activity:
-                observed_events = _observed_event_names(pushes)
+                observed_events = _observed_event_names(adobe_pushes)
                 gap_details.append(
                     f"Expected data layer event '{event_name}'"
                     + (f"; observed: {', '.join(observed_events[:5])}" if observed_events else "")
                 )
                 return ComparisonResult(
                     status="FAIL",
-                    gap_code=GAP_WRONG_EVENT if has_dl_activity else GAP_MISSING_DATALAYER,
+                    gap_code=GAP_WRONG_EVENT,
+                    gap_details=gap_details,
+                    observed_contract=observed_contract,
+                    matched=False,
+                )
+            if exit_link_beacons and not custom_link_beacons:
+                gap_details.append(
+                    "Only automatic exit-link beacon(s) (pe=lnk_e) observed; "
+                    "expected custom link tracking (pe=lnk_o) or data layer event "
+                    f"'{event_name}'"
+                )
+                return ComparisonResult(
+                    status="FAIL",
+                    gap_code=GAP_WRONG_EVENT,
                     gap_details=gap_details,
                     observed_contract=observed_contract,
                     matched=False,
@@ -575,10 +653,8 @@ def _compare_adobe_launch(
                 matched=False,
             )
 
-    duplicate_hits = 0
-    if expected_kind == BEACON_KIND_INTERACTION:
-        duplicate_hits += len([b for b in beacons if b.get("kind") == BEACON_KIND_INTERACTION])
-    duplicate_hits = max(duplicate_hits, len(matching_pushes))
+    # Do not treat AA auto exit-link (lnk_e) alongside heal custom link (lnk_o) as a duplicate.
+    duplicate_hits = max(len(custom_link_beacons), len(matching_pushes))
     if duplicate_hits > 1:
         gap_details.append("Multiple matching tracking hits observed for single interaction")
         return ComparisonResult(

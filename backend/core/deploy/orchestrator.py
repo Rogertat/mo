@@ -254,6 +254,38 @@ def missing_required_launch_extension_keys(
     return [key for key in required if not extension_ids.get(key)]
 
 
+# Keep tel:/wa.me/mailto out of automatic exit-link (lnk_e) so heal click rules can
+# send the intended custom link (lnk_o) instead of competing with AppMeasurement.
+LINK_INTERNAL_FILTERS_HEAL = "javascript:,tel:,mailto:,sms:,whatsapp,wa.me"
+
+
+def merge_link_internal_filters(
+    existing: str,
+    required: str = LINK_INTERNAL_FILTERS_HEAL,
+) -> str:
+    """Union comma-separated AppMeasurement linkInternalFilters tokens."""
+    parts: List[str] = []
+    seen: Set[str] = set()
+    for raw in f"{existing},{required}".split(","):
+        token = str(raw or "").strip()
+        if not token:
+            continue
+        key = token.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        parts.append(token)
+    return ",".join(parts)
+
+
+def adobe_analytics_settings_need_link_internal_filters(settings: Dict[str, Any]) -> bool:
+    tracker = settings.get("trackerProperties")
+    if not isinstance(tracker, dict):
+        return True
+    current = str(tracker.get("linkInternalFilters") or "")
+    return merge_link_internal_filters(current) != current
+
+
 LAUNCH_PROPERTY_NOT_FOUND_DETAIL = (
     "Adobe Launch property was not found or is not accessible with the configured credentials. "
     "Open Auto-Tag configuration, confirm Company ID and Organization ID match the property account, "
@@ -3309,6 +3341,9 @@ class AutotagService:
                     "trackInlineStats": True,
                     "trackDownloadLinks": True,
                     "trackExternalLinks": True,
+                    # Keep tel:/wa.me/mailto out of automatic exit-link (lnk_e) so heal
+                    # click rules can send the intended custom link (lnk_o) instead.
+                    "linkInternalFilters": LINK_INTERNAL_FILTERS_HEAL,
                     "linkDownloadFileTypes": [
                         "doc", "docx", "eps", "jpg", "png", "svg", "xls", "ppt", "pptx", "pdf",
                         "xlsx", "tab", "csv", "zip", "txt", "vsd", "vxd", "xml", "js", "css",
@@ -3435,7 +3470,97 @@ class AutotagService:
         if still_missing:
             logger.warning("Required Launch extensions still missing after install: %s", still_missing)
 
+        if not skip_adobe_analytics and extension_ids.get("adobe-analytics"):
+            await self._ensure_adobe_analytics_link_internal_filters(
+                access_token,
+                credentials,
+                property_id,
+                refreshed_list if refreshed_list else existing_list,
+            )
+
         return extension_ids, created_extensions
+
+    async def _ensure_adobe_analytics_link_internal_filters(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        extension_rows: List[Dict[str, Any]],
+    ) -> bool:
+        """
+        Merge heal linkInternalFilters into an already-installed Adobe Analytics extension.
+
+        Without tel:/wa.me filters, AppMeasurement auto exit-link (lnk_e) steals phone /
+        WhatsApp clicks before heal custom-link rules can prove Accurate.
+        """
+        target: Optional[Dict[str, Any]] = None
+        for row in extension_rows or []:
+            if not isinstance(row, dict):
+                continue
+            attrs = row.get("attributes") if isinstance(row.get("attributes"), dict) else {}
+            if canonical_extension_key_from_attributes(attrs) == "adobe-analytics":
+                target = row
+                break
+        if target is None:
+            return False
+
+        attrs = target.get("attributes") if isinstance(target.get("attributes"), dict) else {}
+        raw_settings = attrs.get("settings")
+        settings: Dict[str, Any]
+        if isinstance(raw_settings, dict):
+            settings = dict(raw_settings)
+        elif isinstance(raw_settings, str) and raw_settings.strip():
+            try:
+                parsed = json.loads(raw_settings)
+                settings = parsed if isinstance(parsed, dict) else {}
+            except json.JSONDecodeError:
+                settings = {}
+        else:
+            settings = {}
+
+        if not adobe_analytics_settings_need_link_internal_filters(settings):
+            return False
+
+        tracker = dict(settings.get("trackerProperties") or {})
+        tracker["linkInternalFilters"] = merge_link_internal_filters(
+            str(tracker.get("linkInternalFilters") or "")
+        )
+        if "trackExternalLinks" not in tracker:
+            tracker["trackExternalLinks"] = True
+        settings["trackerProperties"] = tracker
+
+        ext_id = str(target.get("id") or "").strip()
+        if not ext_id:
+            return False
+        url = f"{self.base_url}/extensions/{ext_id}"
+        headers = self._reactor_request_headers(
+            access_token, credentials, include_content_type=True
+        )
+        payload = {
+            "data": {
+                "id": ext_id,
+                "type": "extensions",
+                "attributes": {
+                    "settings": json.dumps(settings),
+                },
+            }
+        }
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.patch(url, json=payload, headers=headers)
+        if response.status_code not in (200, 201):
+            logger.warning(
+                "Failed to patch Adobe Analytics linkInternalFilters on %s (%s): %s",
+                ext_id,
+                response.status_code,
+                response.text,
+            )
+            return False
+        logger.info(
+            "Updated Adobe Analytics extension %s linkInternalFilters for heal "
+            "(exclude tel:/wa.me from automatic exit links).",
+            ext_id,
+        )
+        return True
 
     async def create_extensions(self, access_token: str, credentials: AdobeCredentials, 
                               property_id: str, report_suite_dev: str = None, 

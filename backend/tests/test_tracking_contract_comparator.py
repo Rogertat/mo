@@ -52,17 +52,77 @@ def test_compare_page_beacon_fails_wrong_beacon_type():
 
 def test_compare_wrong_dl_event_fails():
     contract = _phone_contract()
+    # Only automatic exit-link + wrong DL — heal custom link did not fire.
+    exit_url = (
+        "https://metrics.example.com/b/ss/rsid/1?"
+        "pe=lnk_e&pev2=tel%3A%2B18005551212"
+    )
+    observed = build_observed_tracking(
+        beacons=[exit_url],
+        datalayer_pushes=[{"event": "pageLoad", "page": {"name": "Home"}}],
+    )
+    result = compare(contract, observed)
+    assert result.status == "FAIL"
+    assert result.gap_code == GAP_WRONG_EVENT
+
+
+def test_compare_custom_link_beacon_passes_despite_gtm_noise():
+    """Heal lnk_o proof wins even when GTM dataLayer noise is present."""
+    contract = _phone_contract()
     link_url = (
         "https://metrics.example.com/b/ss/rsid/1?"
         "pe=lnk_o&pev2=Call+Us&events=event10"
     )
     observed = build_observed_tracking(
         beacons=[link_url],
-        datalayer_pushes=[{"event": "pageLoad", "page": {"name": "Home"}}],
+        datalayer_pushes=[{"event": "gtm.click"}, {"event": "gtm.js"}],
+    )
+    result = compare(contract, observed)
+    assert result.status == "PASS"
+    assert result.gap_code is None
+
+
+def test_compare_exit_link_only_with_gtm_noise_is_wrong_event():
+    contract = _phone_contract()
+    exit_url = (
+        "https://metrics.example.com/b/ss/rsid/1?"
+        "pe=lnk_e&pev2=tel%3A%2B18005551212"
+    )
+    observed = build_observed_tracking(
+        beacons=[exit_url],
+        datalayer_pushes=[{"event": "gtm.click"}, {"event": "gtm.js"}],
     )
     result = compare(contract, observed)
     assert result.status == "FAIL"
     assert result.gap_code == GAP_WRONG_EVENT
+
+
+def test_compare_exit_plus_custom_link_and_dl_is_accurate_not_duplicate():
+    """AA auto exit-link alongside heal custom link must not WARN as duplicate."""
+    contract = _phone_contract()
+    exit_url = (
+        "https://metrics.example.com/b/ss/rsid/1?"
+        "pe=lnk_e&pev2=tel%3A%2B18005551212"
+    )
+    custom_url = (
+        "https://metrics.example.com/b/ss/rsid/1?"
+        "pe=lnk_o&pev2=Call+Us&events=event10"
+    )
+    observed = build_observed_tracking(
+        beacons=[exit_url, custom_url],
+        datalayer_pushes=[
+            {
+                "event": "internalcampaignClick",
+                "internalCampaign": {
+                    "ctatext": "Call Us",
+                    "category": "Phone Click",
+                },
+            }
+        ],
+    )
+    result = compare(contract, observed)
+    assert result.status == "PASS"
+    assert result.gap_code is None
 
 
 def test_compare_missing_required_field_fails():
