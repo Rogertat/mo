@@ -5,7 +5,11 @@ from core.validate.common import (
     TimestampFormatter,
     ValidationCancelledError,
 )
-from core.validate.contract_checker import CustomLogHandler, ExactValidationService
+from core.validate.contract_checker import (
+    CustomLogHandler,
+    ExactValidationService,
+    log_capture,
+)
 from core.validate.datalayer_checker import AsyncDataLayerService
 
 __all__ = [
@@ -16,4 +20,5 @@ __all__ = [
     "LogCapture",
     "TimestampFormatter",
     "ValidationCancelledError",
+    "log_capture",
 ]
