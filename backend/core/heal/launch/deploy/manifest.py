@@ -136,6 +136,15 @@ def launch_working_copy_is_dirty(resource_data: Dict[str, Any]) -> bool:
     return attrs.get("dirty") is True
 
 
+def _launch_working_copy_id(resource_data: Dict[str, Any]) -> str:
+    """Return the origin (head) id for a Launch resource, falling back to ``id``."""
+    resource_id = str(resource_data.get("id") or "").strip()
+    origin_rel = (resource_data.get("relationships") or {}).get("origin") or {}
+    origin_data = origin_rel.get("data") if isinstance(origin_rel.get("data"), dict) else {}
+    origin_id = str(origin_data.get("id") or "").strip()
+    return origin_id or resource_id
+
+
 async def ensure_launch_resource_enabled_for_heal(
     service: Any,
     client: Any,
@@ -143,13 +152,21 @@ async def ensure_launch_resource_enabled_for_heal(
     resource_type: str,
     resource_data: Dict[str, Any],
 ) -> Tuple[Dict[str, Any], bool]:
-    """Enable a disabled Launch rule or data element when heal reuses it by name."""
-    resource_id = str(resource_data.get("id") or "").strip()
-    if not resource_id or resource_type not in {"rules", "data_elements"}:
+    """Force-enable a Launch rule or data element working copy for heal create/reuse.
+
+    Patches the origin (head) id when a revision snapshot is passed in. Treats any
+    value other than explicit ``True`` as needing enable — Adobe may omit or ignore
+    ``enabled`` on create, and co-publish revise otherwise publishes disabled rules.
+    """
+    if resource_type not in {"rules", "data_elements"}:
+        return resource_data, False
+
+    resource_id = _launch_working_copy_id(resource_data)
+    if not resource_id:
         return resource_data, False
 
     attrs = resource_data.get("attributes") or {}
-    if attrs.get("enabled") is not False:
+    if attrs.get("enabled") is True and str(resource_data.get("id") or "").strip() == resource_id:
         return resource_data, False
 
     resource_name = str(attrs.get("name") or "").strip()
@@ -169,7 +186,7 @@ async def ensure_launch_resource_enabled_for_heal(
     )
     if response.status_code not in (200, 201):
         logger.warning(
-            "Failed to enable disabled Launch %s '%s' (%s): %s",
+            "Failed to enable Launch %s '%s' (%s): %s",
             resource_type,
             resource_name,
             resource_id,
@@ -178,7 +195,7 @@ async def ensure_launch_resource_enabled_for_heal(
         return resource_data, False
 
     logger.info(
-        "Enabled disabled Launch %s '%s' (%s) for heal reuse.",
+        "Enabled Launch %s '%s' (%s) for heal create/reuse.",
         resource_type,
         resource_name,
         resource_id,

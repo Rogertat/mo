@@ -103,10 +103,17 @@ def resolve_global_page_beacon_exists(
     skip_global_rule_creation: bool,
 ) -> bool:
     """
-    True when a page-view beacon will fire from the global rule (existing or created
-    in the same deploy batch). Pageload metric rules must not Send Beacon when True.
+    True when a page-view beacon will fire from the global rule.
+
+    - skip_global_rule_creation=True  → property already has a verified page Send Beacon
+    - skip_global_rule_creation=False → this deploy batch creates/repairs the global
+      page-view rule with Send Beacon (type=page)
+
+    Pageload metric rules must not Send Beacon when True (append-to-list only).
+    Callers must fail the deploy if global create/repair fails when skip is False.
     """
-    # Global already on the property, or this batch will create it.
+    # Both paths guarantee a page beacon; metric rules stay append-only.
+    _ = skip_global_rule_creation
     return True
 
 

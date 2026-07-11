@@ -190,6 +190,14 @@ async def heal_update_existing_rule(
         client_data_layer_key,
         global_page_beacon_exists=global_page_beacon_exists,
     )
+    # Component refresh can leave/restore a disabled working copy — re-assert enabled.
+    existing_rule, _ = await ensure_launch_resource_enabled_for_heal(
+        service,
+        client,
+        headers,
+        "rules",
+        existing_rule,
+    )
     if record_rule is not None:
         record_rule(existing_rule, updated=True)
     if record_manifest_components is not None:
@@ -365,6 +373,14 @@ async def create_rules(
 
             rule_data = rule_response.json()["data"]
             rule_id = rule_data["id"]
+            # Adobe may ignore enabled on POST; force-enable the working copy.
+            rule_data, _ = await ensure_launch_resource_enabled_for_heal(
+                service,
+                client,
+                headers,
+                "rules",
+                rule_data,
+            )
             await service.create_rule_components(
                 client,
                 component_url,
@@ -384,6 +400,69 @@ async def create_rules(
                 await _record_manifest_components(rule_data, updated=False)
 
         global_event_name = resolve_global_page_event_name(rules)
+        from core.platform.launch.rule_components import is_pageload_trigger
+
+        batch_has_pageload = any(
+            is_pageload_trigger((rule or {}).get("trigger_type")) for rule in (rules or [])
+        )
+
+        async def _publish_existing_page_beacon_rule() -> Optional[Dict[str, Any]]:
+            """
+            Keep the property's page Send Beacon rule in the heal library.
+
+            skip_global_rule_creation=True means the rule already exists on the
+            property, but a heal library that only contains metric rules will
+            replace the development embed and drop that page beacon — Omnibug empty.
+
+            Always force-enable the rule before publish — a disabled page beacon
+            in the library leaves Omnibug empty even when Send Beacon components exist.
+            """
+            page_rule = await service.find_page_send_beacon_rule(
+                access_token,
+                credentials,
+                property_id,
+            )
+            if page_rule is None:
+                page_rule = await service.ensure_global_page_view_send_beacon(
+                    client,
+                    component_url,
+                    headers,
+                    extension_ids,
+                    property_id,
+                    client_data_layer_key,
+                    global_event_name,
+                    access_token=access_token,
+                    credentials=credentials,
+                )
+            if page_rule is None:
+                return None
+            page_rule, enabled_changed = await ensure_launch_resource_enabled_for_heal(
+                service,
+                client,
+                headers,
+                "rules",
+                page_rule,
+            )
+            rule_attrs = page_rule.get("attributes") or {}
+            rule_name = str(rule_attrs.get("name") or "").strip()
+            rule_id = str(page_rule.get("id") or "").strip()
+            if enabled_changed:
+                logger.info(
+                    "Enabled disabled page Send Beacon rule for heal publish: %s (%s)",
+                    rule_name,
+                    rule_id,
+                )
+            if _record_rule is not None:
+                # Force inclusion in library publish even when components were unchanged.
+                _record_rule(page_rule, updated=True)
+            logger.info(
+                "Included existing page Send Beacon rule in heal publish: %s (%s) enabled=%s",
+                rule_name,
+                rule_id,
+                rule_attrs.get("enabled"),
+            )
+            return page_rule
+
         if skip_global_rule_creation:
             synced = await service.sync_global_page_view_rule_event(
                 access_token,
@@ -396,6 +475,18 @@ async def create_rules(
                     "Synced existing global page-view rule to eventKey '%s'.",
                     global_event_name,
                 )
+            if batch_has_pageload:
+                page_rule = await _publish_existing_page_beacon_rule()
+                if page_rule:
+                    created_rules.append(page_rule)
+                else:
+                    message = (
+                        "Pageload heal found no publishable Global Page View rule with "
+                        "Send Beacon (type=page). Metric rules alone do not send hits."
+                    )
+                    logger.error(message)
+                    if fail_on_rule_error:
+                        raise ValueError(message)
         else:
             has_global = await service.property_has_global_pageload_rule(
                 access_token,
@@ -414,6 +505,10 @@ async def create_rules(
                         "Synced existing global page-view rule to eventKey '%s'.",
                         global_event_name,
                     )
+                if batch_has_pageload:
+                    page_rule = await _publish_existing_page_beacon_rule()
+                    if page_rule:
+                        created_rules.append(page_rule)
             else:
                 global_rule = await service.create_global_page_view_rule(
                     client,
@@ -425,10 +520,37 @@ async def create_rules(
                     client_data_layer_key,
                     global_event_name,
                 )
+                if not global_rule:
+                    global_rule = await service.ensure_global_page_view_send_beacon(
+                        client,
+                        component_url,
+                        headers,
+                        extension_ids,
+                        property_id,
+                        client_data_layer_key,
+                        global_event_name,
+                        access_token=access_token,
+                        credentials=credentials,
+                    )
+                    if global_rule:
+                        logger.info(
+                            "Repaired existing global page-view rule with Send Beacon "
+                            "(type=page) after create failed."
+                        )
                 if global_rule:
                     created_rules.append(global_rule)
                     if _record_rule is not None:
                         _record_rule(global_rule, updated=False)
+                else:
+                    message = (
+                        "Failed to create or repair the Global Page View rule with "
+                        "Send Beacon (type=page). Pageload metric rules alone do not "
+                        "send Adobe Analytics hits — Omnibug will stay empty until "
+                        "a page beacon exists."
+                    )
+                    logger.error(message)
+                    if fail_on_rule_error:
+                        raise ValueError(message)
 
     return created_rules
 

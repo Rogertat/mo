@@ -98,6 +98,7 @@ async def process_single_data_element(
                         "delegate_descriptor_id": DATA_ELEMENT_DELEGATE,
                         "name": element_name,
                         "settings": element_settings,
+                        "enabled": True,
                     },
                 }
             }
@@ -133,6 +134,7 @@ async def process_single_data_element(
                 "delegate_descriptor_id": DATA_ELEMENT_DELEGATE,
                 "name": element_name,
                 "settings": element_settings,
+                "enabled": True,
             },
             "relationships": {
                 "extension": {
@@ -156,8 +158,17 @@ async def process_single_data_element(
         )
         return None
     create_body = response.json()
+    element_data = (create_body or {}).get("data") or {}
+    if element_data:
+        element_data, _ = await ensure_launch_resource_enabled_for_heal(
+            service,
+            client,
+            headers,
+            "data_elements",
+            element_data,
+        )
+        create_body = {"data": element_data}
     if record_adobe_created is not None:
-        element_data = (create_body or {}).get("data") or {}
         record_adobe_created(
             deploy_manifest,
             "data_elements",
