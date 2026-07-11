@@ -4472,8 +4472,27 @@ async def run_audit_background(
         logger.error(f"Background audit failed: {e}")
         try:
             from database import get_db_session
+            from sqlmodel import select
+            from models import AnalyticsPresenceAuditDB
 
             with get_db_session() as fail_db:
+                row = fail_db.exec(
+                    select(AnalyticsPresenceAuditDB).where(
+                        AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                    )
+                ).first()
+                if row is not None and str(row.overall_status or "").upper() in {
+                    "RUNNING",
+                    "PENDING",
+                    "",
+                }:
+                    row.overall_status = "FAILED"
+                    row.recommendations = [
+                        f"Audit failed: {str(e)[:500]}",
+                    ]
+                    fail_db.add(row)
+                    fail_db.commit()
+
                 log_activity_for_actor(
                     fail_db,
                     actor_user_id=actor_user_id,

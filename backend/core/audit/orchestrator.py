@@ -827,6 +827,14 @@ class ComprehensiveAuditService:
             timing.end_stage(STAGE_AUDIT)
             timing.start_stage(STAGE_DIAGNOSIS)
             audit_logger.info("Audit stage complete; starting diagnosis stage")
+
+            # Initialize before the try/finally so cleanup never hits UnboundLocalError
+            # if setup fails before the assignments inside the try body.
+            shared_browser = None
+            shared_context = None
+            shared_playwright = None
+            browser_lease = None
+            semaphore = None
             
             # Use advanced analytics audit engine for actual website analysis
             try:
@@ -839,11 +847,6 @@ class ComprehensiveAuditService:
                 
                 # OPTIMIZATION: Acquire ONE shared browser from pool for all URLs
                 audit_logger.info("Acquiring shared audit browser from pool...")
-                shared_browser = None
-                shared_context = None
-                shared_playwright = None
-                browser_lease = None
-                semaphore = None
 
                 try:
                     from core.audit_browser_pool import audit_browser_pool
