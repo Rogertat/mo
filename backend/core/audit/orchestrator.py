@@ -33,6 +33,7 @@ from core.interaction_detection_logger import (
     start_interaction_detection_run,
 )
 from core.interaction_discovery.discovery_engine import DEFAULT_DISCOVERY_MODE
+from core.platform.ids import normalize_platform_id
 from playwright.async_api import async_playwright  # Import Playwright for shared browser
 from core.browser.audit_browser import get_chromium_launch_args
 
@@ -554,7 +555,8 @@ class ComprehensiveAuditService:
         timing.start_stage(STAGE_AUDIT)
         
         try:
-            audit_type_normalized = str(audit_type or "launch").strip().lower()
+            # Wrap: alias adobe_launch/aep/… → canonical launch|gtm|aep_websdk (Step 2.0).
+            audit_type_normalized = normalize_platform_id(audit_type)
             audit_logger.info(f"Audit type: {audit_type_normalized}")
 
             # One timestamped file per run in logs/interaction_detection/ recording
@@ -2057,7 +2059,7 @@ class ComprehensiveAuditService:
                 audit_logger.info(f"Processing URL {url_index}/{total_urls}: {normalized_url} (audit_type={audit_type})")
 
                 # Playwright runs for minutes — do not checkout a DB connection for that duration.
-                audit_type_val = str(audit_type or "launch").strip().lower()
+                audit_type_val = normalize_platform_id(audit_type)
                 if audit_type_val == "aep_websdk":
                     from core.audit.engines.aep import AepWebSdkAuditEngine
                     engine = AepWebSdkAuditEngine(None, shared_browser, shared_context)

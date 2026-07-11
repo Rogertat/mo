@@ -5,14 +5,17 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from core.audit_interaction_filter_service import get_audit_interaction_filters
+from core.platform.ids import CANONICAL_PLATFORM_IDS, normalize_platform_id
 
-VALID_AUDIT_TYPES = frozenset({"launch", "gtm", "aep_websdk"})
+VALID_AUDIT_TYPES = CANONICAL_PLATFORM_IDS
 
-# UI / project metadata often uses adobe_launch; audit engines use launch.
+# Kept for callers/tests that still reference the local alias table; normalization
+# delegates to core.platform.ids (Step 2.0 wrap — do not delete until Step 2.8).
 _AUDIT_TYPE_ALIASES = {
     "adobe_launch": "launch",
     "adobe": "launch",
     "aep": "aep_websdk",
+    "websdk": "aep_websdk",
 }
 
 INFRASTRUCTURE_ENGINE_GATE = "infrastructure_audit"
@@ -26,8 +29,10 @@ _HEAL_PARTIAL_NOTES_BY_AUDIT_TYPE = {
 
 
 def normalize_capabilities_audit_type(audit_type: str) -> str:
-    normalized = str(audit_type or "").strip().lower()
-    return _AUDIT_TYPE_ALIASES.get(normalized, normalized)
+    # Wrap: single source of truth is normalize_platform_id; empty stays empty for validation.
+    if audit_type is None or str(audit_type).strip() == "":
+        return ""
+    return normalize_platform_id(audit_type, default="")
 
 
 def normalize_audit_types(values: List[str]) -> List[str]:
