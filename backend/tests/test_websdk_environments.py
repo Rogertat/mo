@@ -5,7 +5,7 @@ import asyncio
 import pytest
 from fastapi import HTTPException
 
-from services.websdk_environments import (
+from core.platform.aep_websdk.environments import (
     environment_host_id,
     find_environment_by_stage,
     validate_publish_readiness,

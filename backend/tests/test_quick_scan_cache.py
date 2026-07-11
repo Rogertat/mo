@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from services.quick_scan.cache import QuickScanResultCache
+from core.quick_scan.cache import QuickScanResultCache
 
 
 class TestQuickScanResultCache:

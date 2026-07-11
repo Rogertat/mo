@@ -2027,7 +2027,7 @@ def create_or_update_project_complete_details(
     try:
         # Prepare project data
         project_data = jsonable_encoder(project_details.dict())
-        from services.adobe_trigger_types import normalize_goals_missing_event_trigger_types
+        from core.platform.launch.trigger_types import normalize_goals_missing_event_trigger_types
 
         goals = project_data.get("goals")
         if isinstance(goals, list):

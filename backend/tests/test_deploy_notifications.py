@@ -15,9 +15,9 @@ from sqlmodel import Session, create_engine
 from database import get_db
 from jwt_auth import get_current_user
 from models import ActivityLogDB, DeployRequestDB, UserDB
-from routers import deploy_request_routes
+from controllers import deploy_request_controller as deploy_request_routes
 from controllers.deploy_request_controller import get_notification_sender
-from services.deploy_notifications import (
+from core.deploy.notifications import (
     EVENT_APPROVED,
     EVENT_REJECTED,
     EVENT_SUBMITTED,

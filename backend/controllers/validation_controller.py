@@ -37,7 +37,7 @@ except Exception:
 
 from middleware.jwt_auth import get_optional_current_user
 from models import UserDB
-from services.activity_log_service import log_activity
+from core.governance.activity_log import log_activity
 
 _VALIDATION_REDIS_KEY = "xdr:validate_sync:lock"
 _VALIDATION_REDIS_TTL_SEC = 7200
@@ -163,7 +163,7 @@ from core_services import (
     ValidationCancelledError,
     log_capture,
 )
-from services.gtm_data_layer_service import GTM_PROBE_AGGREGATE_KEY
+from core.platform.gtm.data_layer import GTM_PROBE_AGGREGATE_KEY
 
 
 def _raise_if_validation_cancelled() -> None:
@@ -259,8 +259,8 @@ async def validation_health():
     try:
         # Test if core services can be imported
         from core_services import AsyncDataLayerService, ExactValidationService, log_capture
-        from services.gtm_data_layer_service import GtmDataLayerService
-        from services.gtm_validation_service import GtmValidationService
+        from core.platform.gtm.data_layer import GtmDataLayerService
+        from core.platform.gtm.proof_driver import GtmValidationService
 
         # Read-only: health runs while validate-sync may be active; never clear the live buffer.
         log_line_count = len(log_capture.get_logs())
@@ -331,8 +331,8 @@ async def _initialize_validation_services(headless_mode: bool, cancel_event: thr
 async def _initialize_gtm_validation_services(headless_mode: bool, cancel_event: threading.Event) -> tuple:
     """Initialize GTM validation services"""
     try:
-        from services.gtm_data_layer_service import GtmDataLayerService
-        from services.gtm_validation_service import GtmValidationService
+        from core.platform.gtm.data_layer import GtmDataLayerService
+        from core.platform.gtm.proof_driver import GtmValidationService
         data_layer_service = GtmDataLayerService(
             headless=headless_mode,
             log_capture=log_capture,

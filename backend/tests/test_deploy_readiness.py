@@ -1,7 +1,7 @@
 """Tests for per-area deploy readiness from the saved manifest (WBS 2.5)."""
 
-from services.aep_config import PLACEHOLDER_DATASTREAM_ID
-from services.deploy_readiness import compute_deploy_readiness
+from core.platform.aep_websdk.config import PLACEHOLDER_DATASTREAM_ID
+from core.deploy.readiness import compute_deploy_readiness
 
 
 def _mock_manifest(**overrides):

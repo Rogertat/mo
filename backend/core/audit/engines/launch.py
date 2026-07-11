@@ -4115,14 +4115,14 @@ class AdvancedAnalyticsAuditEngine:
         if not page:
             return scenarios
 
-        from services.gtm_form_audit import (
+        from core.platform.gtm.form_audit import (
             build_gtm_form_phase_scenario,
             gtm_fill_form_for_complete,
             gtm_submit_form,
             gtm_wait_for_ga4,
             simulate_form_start_on_field,
         )
-        from services.gtm_form_events import (
+        from core.platform.gtm.form_events import (
             GTM_FORM_PHASE_COMPLETE,
             GTM_FORM_PHASE_LOAD,
             GTM_FORM_PHASE_START,
@@ -4417,7 +4417,7 @@ class AdvancedAnalyticsAuditEngine:
 
             if prescriptive_mode:
                 from core.interaction_probes.prescriptive_probe import enrich_form_scenario_prescriptive
-                from services.gtm_form_events import GTM_FORM_PHASE_CANONICAL_EVENT
+                from core.platform.gtm.form_events import GTM_FORM_PHASE_CANONICAL_EVENT
 
                 first_form_label = "Form 1"
                 first_form_heading = ""

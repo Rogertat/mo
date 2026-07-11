@@ -1,6 +1,6 @@
 """Fix 1 (2026-07-03): skip CTA candidates whose label keeps failing."""
 
-from services.cta_tracking_engine import _should_skip_repeat_failure
+from core.interaction.cta_engine import _should_skip_repeat_failure
 
 
 def test_skips_after_two_consecutive_failures_of_same_label():

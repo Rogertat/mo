@@ -21,7 +21,7 @@ try:
 except Exception:
     pass
 
-from services.audit_interaction_scope import (
+from core.audit_interaction_scope import (
     is_click_tracking_scenario_id,
     is_scroll_tracking_scenario_id,
 )

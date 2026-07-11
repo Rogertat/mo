@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from services.audit_diagnosis_capabilities import get_diagnosis_capabilities
-from services.audit_interaction_filter_defaults import default_filter_keys
-from services.audit_interaction_filter_service import sync_registry_audit_interaction_filters
-from services.audit_interaction_scope import validate_interaction_scope_for_audit_type
+from core.audit_diagnosis_capabilities import get_diagnosis_capabilities
+from core.audit_interaction_filter_defaults import default_filter_keys
+from core.audit_interaction_filter_service import sync_registry_audit_interaction_filters
+from core.audit_interaction_scope import validate_interaction_scope_for_audit_type
 
 _PROMOTED_SUBTYPE_KEYS = (
     "card_click",
@@ -85,21 +85,21 @@ def test_validate_interaction_scope_accepts_promoted_subtypes_for_launch():
 
 
 def test_normalize_audit_types_dedupes_and_aliases():
-    from services.audit_diagnosis_capabilities import normalize_audit_types
+    from core.audit_diagnosis_capabilities import normalize_audit_types
 
     assert normalize_audit_types(["launch", "adobe_launch", "gtm"]) == ["launch", "gtm"]
     assert normalize_audit_types(["aep", "aep_websdk"]) == ["aep_websdk"]
 
 
 def test_normalize_audit_types_rejects_unknown():
-    from services.audit_diagnosis_capabilities import normalize_audit_types
+    from core.audit_diagnosis_capabilities import normalize_audit_types
 
     with pytest.raises(ValueError):
         normalize_audit_types(["launch", "unknown_platform"])
 
 
 def test_normalize_audit_types_requires_at_least_one():
-    from services.audit_diagnosis_capabilities import normalize_audit_types
+    from core.audit_diagnosis_capabilities import normalize_audit_types
 
     with pytest.raises(ValueError):
         normalize_audit_types([])

@@ -15,7 +15,7 @@ from core.audit_interaction_filter_defaults import (
     MAPPING_KIND_SCENARIO_FILTER_KEY,
     MAPPING_KIND_SCENARIO_FILTER_KEY_PREFIX,
 )
-from services.legacy_click_filter_keys import normalize_legacy_click_filter_key
+from core.legacy_click_filter_keys import normalize_legacy_click_filter_key
 
 
 @dataclass

@@ -10,9 +10,9 @@ import json
 
 import pytest
 
-from services.aep_heal_orchestrator import AepHealJobResult, AepHealOrchestrator
-from services.aep_heal_plan import build_aep_heal_plan
-from services.tags_client import MockTagsClient
+from core.heal.aep.orchestrator import AepHealJobResult, AepHealOrchestrator
+from core.heal.aep.plan import build_aep_heal_plan
+from core.platform.aep_websdk.tags_client import MockTagsClient
 
 URL = "https://site.example.com"
 
@@ -165,7 +165,7 @@ async def test_partial_deploy_failure_cleans_up_created_resources(monkeypatch):
     # 2026-07-05 fix: run_aep_heal_fix mutates the manifest IN PLACE as it creates resources,
     # then throws (e.g. publish 4xx). The orchestrator must roll back what was already created
     # instead of leaving orphans on the property (this bit the live campaign, runs 2 & 4).
-    from services.adobe_deploy_manifest import record_created
+    from core.platform.launch.manifest import record_created
 
     async def fail_after_create(_client, *, manifest, **_k):
         record_created(manifest, "data_elements", "DEpartial", "AEP Heal - Link Clicks XDM",

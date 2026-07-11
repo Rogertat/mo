@@ -20,7 +20,7 @@ import json
 
 import pytest
 
-from services.aep_xdm_utils import has_web_interaction_link_click
+from core.platform.aep_websdk.xdm_utils import has_web_interaction_link_click
 
 
 # --------------------------------------------------------------------------------------------- #
@@ -74,8 +74,7 @@ class _FakeCapture:
 
 
 def _run_probe(monkeypatch, *, platform, interaction_count):
-    import services.interaction_probes.prescriptive_probe as pp
-
+    import core.interaction_probes.prescriptive_probe as pp
     monkeypatch.setattr(pp, "generate_contract", lambda *a, **k: None)
 
     async def _fake_capture(page, action, **kwargs):
@@ -132,8 +131,7 @@ def test_non_aep_platform_keeps_hard_no_blueprint_fail(monkeypatch):
 # --------------------------------------------------------------------------------------------- #
 
 def test_enrich_keeps_classified_subtype_and_legacy_status(monkeypatch):
-    import services.interaction_probes.prescriptive_probe as pp
-
+    import core.interaction_probes.prescriptive_probe as pp
     monkeypatch.setattr(pp, "generate_contract", lambda *a, **k: None)
     scenario = {
         "scenario_id": "aep_cta_1",
@@ -157,8 +155,7 @@ def test_enrich_keeps_classified_subtype_and_legacy_status(monkeypatch):
 
 
 def test_enrich_no_contract_fail_row_gets_gap_annotation(monkeypatch):
-    import services.interaction_probes.prescriptive_probe as pp
-
+    import core.interaction_probes.prescriptive_probe as pp
     monkeypatch.setattr(pp, "generate_contract", lambda *a, **k: None)
     scenario = {
         "scenario_id": "aep_cta_2",
@@ -186,8 +183,7 @@ def test_enrich_no_contract_fail_row_gets_gap_annotation(monkeypatch):
 
 
 def test_enrich_falls_back_to_generic_cta_contract(monkeypatch):
-    import services.interaction_probes.prescriptive_probe as pp
-
+    import core.interaction_probes.prescriptive_probe as pp
     calls = []
 
     def _contract(key, platform, element, **kwargs):
@@ -228,7 +224,7 @@ class _FakeEl:
 
 
 def _navigates(meta):
-    from services.aep_websdk_audit_engine import _element_navigates_document
+    from core.audit.engines.aep import _element_navigates_document
 
     return asyncio.run(_element_navigates_document(_FakeEl(meta)))
 
@@ -257,7 +253,7 @@ def test_buttons():
 # --------------------------------------------------------------------------------------------- #
 
 def test_logo_home_recognises_relative_index():
-    from services.interaction_discovery.collectors.link_collector import _is_probable_logo_home
+    from core.interaction_discovery.collectors.link_collector import _is_probable_logo_home
 
     assert _is_probable_logo_home("index.html", "VasoPot", "header_nav") is True
     assert _is_probable_logo_home("https://x.com/index.html", "Brand", "header_nav") is True
@@ -266,7 +262,7 @@ def test_logo_home_recognises_relative_index():
 
 
 def test_link_selector_matches_any_href():
-    from services.interaction_discovery.collectors.link_collector import (
+    from core.interaction_discovery.collectors.link_collector import (
         LINK_SELECTOR,
         _SKIP_HREF_SCHEMES,
     )
@@ -296,7 +292,7 @@ class _FakePage:
 
 
 def _collect(inventory, filter_keys):
-    from services.interaction_probes.inventory_utils import collect_cta_locators_from_inventory
+    from core.interaction_probes.inventory_utils import collect_cta_locators_from_inventory
 
     return asyncio.run(
         collect_cta_locators_from_inventory(_FakePage(), inventory, filter_keys=filter_keys)
@@ -383,7 +379,7 @@ class _AmbiguousPage:
 
 
 def test_ambiguous_selector_disambiguates_by_href():
-    from services.interaction_probes.inventory_utils import resolve_locator_from_discovery
+    from core.interaction_probes.inventory_utils import resolve_locator_from_discovery
 
     page = _AmbiguousPage()
     item = {
@@ -398,7 +394,7 @@ def test_ambiguous_selector_disambiguates_by_href():
 
 
 def test_unique_selector_needs_no_href_disambiguation():
-    from services.interaction_probes.inventory_utils import resolve_locator_from_discovery
+    from core.interaction_probes.inventory_utils import resolve_locator_from_discovery
 
     class _UniquePage(_AmbiguousPage):
         def locator(self, selector):

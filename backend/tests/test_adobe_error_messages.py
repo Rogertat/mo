@@ -2,7 +2,7 @@
 
 import pytest
 
-from services.adobe_error_messages import humanize_adobe_error, humanize_adobe_error_dict
+from core.platform.launch.error_messages import humanize_adobe_error, humanize_adobe_error_dict
 
 
 # (status_code, detail) -> expected stable code

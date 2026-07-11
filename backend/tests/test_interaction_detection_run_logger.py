@@ -4,8 +4,8 @@ import uuid
 
 import pytest
 
-from services.audit_logger import AuditLogger
-from services.interaction_detection_logger import (
+from core.audit_logger import AuditLogger
+from core.interaction_detection_logger import (
     InteractionDetectionRunLogger,
     end_interaction_detection_run,
     get_interaction_detection_run,

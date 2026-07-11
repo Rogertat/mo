@@ -48,8 +48,8 @@ try:
 except Exception:
     pass
 
-from services.launch_auto_heal.core.scenario_registry import scenario_to_issue_types
-from services.audit_issue_counting import map_scenario_to_category
+from core.launch_auto_heal.core.scenario_registry import scenario_to_issue_types
+from core.audit_issue_counting import map_scenario_to_category
 
 # Xerabank defaults
 XERABANK_PROJECT_ID = 277

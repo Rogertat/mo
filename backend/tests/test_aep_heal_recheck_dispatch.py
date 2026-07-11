@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from services.deploy_scheduler import _maybe_run_aep_heal_proof
+from core.governance.deploy_scheduler import _maybe_run_aep_heal_proof
 
 
 class _FakeConfig:

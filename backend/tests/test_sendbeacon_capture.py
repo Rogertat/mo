@@ -10,8 +10,8 @@ import json
 
 import pytest
 
-from services.audit_sendbeacon_hook import SENDBEACON_CAPTURE_GLOBAL
-from services.interaction_probes.beacon_capture import capture_tracking_during
+from core.audit_sendbeacon_hook import SENDBEACON_CAPTURE_GLOBAL
+from core.interaction_probes.beacon_capture import capture_tracking_during
 
 EE_URL = "https://adobedc.demdex.net/ee/ind1/v1/collect?configId=abc"
 
@@ -129,7 +129,7 @@ class _EvalPage:
 
 async def test_cta_engine_recovers_sendbeacon_aep_hits():
     # The CTA-button engine's separate capture loop must also recover sendBeacon /collect link-clicks.
-    from services.cta_tracking_engine import _read_sendbeacon_aep_hits
+    from core.interaction.cta_engine import _read_sendbeacon_aep_hits
 
     linkclick = json.dumps({"events": [{"xdm": {
         "eventType": "web.webinteraction.linkClicks",
@@ -148,7 +148,7 @@ async def test_cta_engine_recovers_sendbeacon_aep_hits():
 
 
 async def test_cta_engine_sendbeacon_read_survives_failure():
-    from services.cta_tracking_engine import _read_sendbeacon_aep_hits
+    from core.interaction.cta_engine import _read_sendbeacon_aep_hits
 
     class _Broken:
         async def evaluate(self, *a, **k):
@@ -160,7 +160,7 @@ async def test_cta_engine_sendbeacon_read_survives_failure():
 async def test_new_audit_context_installs_sendbeacon_hook(monkeypatch):
     # The shared audit context factory must install the sendBeacon hook (before any page script runs).
     monkeypatch.setenv("AUDIT_PLAYWRIGHT_STEALTH", "false")  # skip stealth coupling in the test
-    from services.playwright_audit_browser import new_audit_browser_context
+    from core.browser.audit_browser import new_audit_browser_context
 
     browser = _FakeBrowser()
     context = await new_audit_browser_context(browser)

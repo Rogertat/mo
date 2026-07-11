@@ -10,9 +10,9 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import MagicMock
 
-from services import cta_tracking_engine as cte
-from services.audit_pipeline.models import StageContext
-from services.audit_pipeline.presets import _run_cta_with_timeout, build_aep_interaction_specs
+from core.__init__ import cta_tracking_engine as cte
+from core.audit_pipeline.models import StageContext
+from core.audit_pipeline.presets import _run_cta_with_timeout, build_aep_interaction_specs
 
 
 # ---- the cap ------------------------------------------------------------------------------- #

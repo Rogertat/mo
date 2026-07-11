@@ -1,7 +1,7 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
-from services.launch_auto_heal.deploy.manifest import ensure_launch_resource_enabled_for_heal
+from core.launch_auto_heal.deploy.manifest import ensure_launch_resource_enabled_for_heal
 
 import pytest
 from fastapi import HTTPException

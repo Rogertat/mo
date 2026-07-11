@@ -1,4 +1,4 @@
-from services.adobe_analytics_beacon import (
+from core.platform.launch.analytics_beacon import (
     BEACON_KIND_INTERACTION,
     BEACON_KIND_PAGE_VIEW,
     TRACKING_METHOD_LINK,

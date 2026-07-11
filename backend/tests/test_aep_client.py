@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from services.aep_client import (
+from core.platform.aep_websdk.aep_client import (
     MOCK_DATASTREAM_ID,
     AEPClient,
     MockAEPClient,

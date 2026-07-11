@@ -12,7 +12,7 @@ import json
 
 import pytest
 
-from services.aep_heal_runtime_proof import (
+from core.heal.aep.runtime_proof import (
     FAIL,
     LOW_CONFIDENCE,
     PASS,

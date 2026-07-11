@@ -11,7 +11,7 @@ import json
 import pytest
 from fastapi import HTTPException
 
-from services.websdk_rules import (
+from core.platform.aep_websdk.rules import (
     SEND_EVENT_DELEGATE,
     XDM_DATA_ELEMENT_DELEGATE,
     build_send_event_component_payload,

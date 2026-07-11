@@ -12,7 +12,7 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
-from services.adobe_preflight import (
+from core.platform.launch.preflight import (
     PreflightCheck,
     PreflightResult,
     preflight_banner_payload,

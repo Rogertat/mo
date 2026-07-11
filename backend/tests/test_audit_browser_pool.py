@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from services.audit_browser_pool import AuditBrowserPool, AuditBrowserLease, _keep_warm
+from core.browser.pool import AuditBrowserPool, AuditBrowserLease, _keep_warm
 
 
 @pytest.fixture

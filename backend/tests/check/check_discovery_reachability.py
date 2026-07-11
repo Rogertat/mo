@@ -14,11 +14,11 @@ BACKEND_ROOT = Path(__file__).resolve().parents[2]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-from services.comprehensive_audit_service import (
+from core.audit.orchestrator import (
     ComprehensiveAuditService,
     _filter_deduped_urls_by_reachability,
 )
-from services.url_crawler import crawl_page
+from core.url_crawler import crawl_page
 
 
 class _NoDbAuditLogger:

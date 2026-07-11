@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional
 
-from services.gtm_form_events import (
+from core.platform.gtm.form_events import (
     GTM_FORM_PHASE_COMPLETE,
     GTM_FORM_PHASE_LOAD,
     GTM_FORM_PHASE_START,

@@ -10,9 +10,9 @@ import json
 
 import httpx
 
-from services.aep_client import MockAEPClient
-from services.aep_cloud_setup import run_aep_cloud_setup
-from services.aep_tag_link import verify_datastream_link
+from core.platform.aep_websdk.aep_client import MockAEPClient
+from core.platform.aep_websdk.cloud_setup import run_aep_cloud_setup
+from core.platform.aep_websdk.tag_link import verify_datastream_link
 
 
 def _service():

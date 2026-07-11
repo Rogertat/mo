@@ -144,7 +144,7 @@ class AnalyticsPresenceAuditRequest(BaseModel):
     def _normalize_audit_types(cls, value: Optional[List[str]]) -> Optional[List[str]]:
         if value is None:
             return value
-        from services.audit_diagnosis_capabilities import normalize_audit_types
+        from core.audit_diagnosis_capabilities import normalize_audit_types
 
         return normalize_audit_types(value)
 

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from services.deploy_request_queue import (
+from core.governance.deploy_request import (
     ACTION_TARGET,
     ALL_STATUSES,
     ALLOWED_TRANSITIONS,

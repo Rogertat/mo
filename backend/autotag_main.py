@@ -1,2 +1,5 @@
 """Compat shim — canonical module is ``core.deploy.orchestrator``."""
-from core.deploy.orchestrator import *  # noqa: F401,F403
+import importlib as _importlib
+
+_mod = _importlib.import_module("core.deploy.orchestrator")
+globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})

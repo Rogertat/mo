@@ -36,15 +36,15 @@ from models.analytics_presence_schemas import (
 )
 from middleware.auth import create_user, authenticate_user, get_users, get_password_hash, verify_password
 from middleware.jwt_auth import create_access_token, get_current_user
-from services.activity_log_service import log_activity, log_activity_for_actor, safe_json_string
-from services.comprehensive_audit_service import ComprehensiveAuditService
+from core.governance.activity_log import log_activity, log_activity_for_actor, safe_json_string
+from core.audit.orchestrator import ComprehensiveAuditService
 import json
 import traceback
 import logging
 import uuid
 from core.realtime.websocket_manager import websocket_manager
 from middleware.websocket_auth import get_websocket_auth_middleware
-from services.web_proxy_settings import WEB_PROXY_SETTING_KEY
+from core.web_proxy_settings import WEB_PROXY_SETTING_KEY
 from sqlalchemy import text, union_all
 from sqlalchemy.orm import load_only
 import re
@@ -379,7 +379,7 @@ def _scenario_rows_by_audit_id_for_scoped_audits(
 ) -> Dict[int, List[AnalyticsPresenceScenarioDB]]:
     """Batch-load scenario rows for audits that have a narrowed interaction scope."""
     from collections import defaultdict
-    from services.audit_weighted_scoring import audit_interaction_scope
+    from core.audit_weighted_scoring import audit_interaction_scope
 
     scoped_audit_ids = [
         audit.id
@@ -408,7 +408,7 @@ def _serialize_analytics_presence_audit_summary(
     scenario_rows: Optional[List[Any]] = None,
 ) -> Dict[str, Any]:
     """Serialize audit list rows returned by dashboard and per-project endpoints."""
-    from services.audit_weighted_scoring import audit_interaction_scope, build_weighted_audit_snapshot
+    from core.audit_weighted_scoring import audit_interaction_scope, build_weighted_audit_snapshot
 
     created = audit.created_date
     interaction_scope = audit_interaction_scope(audit)
@@ -4022,7 +4022,7 @@ def _run_detect_launchers_sync(url: str):
         loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     try:
-        from services.launcher_detection_service import detect_launchers
+        from core.quick_scan.launcher_detection import detect_launchers
         return loop.run_until_complete(detect_launchers(url))
     finally:
         try:
@@ -4076,11 +4076,11 @@ async def run_analytics_presence_audit(
     if not project:
         raise HTTPException(status_code=404, detail=f"Project with ID {request.project_id} not found")
 
-    from services.audit_issue_counting import normalize_audit_url
+    from core.audit_issue_counting import normalize_audit_url
 
     normalized_url = normalize_audit_url(request.url)
 
-    from services.audit_diagnosis_capabilities import (
+    from core.audit_diagnosis_capabilities import (
         normalize_capabilities_audit_type,
         VALID_AUDIT_TYPES,
     )
@@ -4110,7 +4110,7 @@ async def run_analytics_presence_audit(
                 detail="interaction_scope must include at least one interaction type",
             )
         try:
-            from services.audit_interaction_scope import (
+            from core.audit_interaction_scope import (
                 validate_interaction_scope_for_audit_type,
                 validate_interaction_scope_keys,
             )
@@ -4129,7 +4129,7 @@ async def run_analytics_presence_audit(
         getattr(request, "show_infrastructure_issues", False)
     )
     if interaction_scope is not None:
-        from services.audit_interaction_scope import (
+        from core.audit_interaction_scope import (
             GATE_INFRASTRUCTURE,
             scope_keys_include_gate,
         )
@@ -4137,7 +4137,7 @@ async def run_analytics_presence_audit(
         if not scope_keys_include_gate(interaction_scope, GATE_INFRASTRUCTURE, db):
             show_infrastructure_issues = False
 
-    from services.interaction_discovery.discovery_engine import (
+    from core.interaction_discovery.discovery_engine import (
         DEFAULT_DISCOVERY_MODE,
         normalize_discovery_mode,
     )
@@ -4169,7 +4169,7 @@ async def run_analytics_presence_audit(
             normalized_requested_urls = [normalized_url]
 
         from models import AnalyticsPresenceAuditDB
-        from services.audit_diagnosis_capabilities import get_diagnosis_capabilities
+        from core.audit_diagnosis_capabilities import get_diagnosis_capabilities
 
         audit_depth_value = getattr(request, "audit_depth", "single") or "single"
         loop = asyncio.get_event_loop()
@@ -4280,7 +4280,7 @@ async def run_analytics_presence_audit(
 
         for platform in effective_platforms:
             if interaction_scope is not None:
-                from services.audit_interaction_scope import (
+                from core.audit_interaction_scope import (
                     validate_interaction_scope_for_audit_type,
                 )
 
@@ -4402,7 +4402,7 @@ def read_discovered_interactions(
                 filtered.append(item)
         items = filtered
 
-    from services.interaction_discovery.discovery_engine import (
+    from core.interaction_discovery.discovery_engine import (
         DEFAULT_DISCOVERY_MODE,
         summarize_discoveries,
     )
@@ -4425,7 +4425,7 @@ def read_discovered_interactions(
 def _shutdown_audit_event_loop(loop: asyncio.AbstractEventLoop) -> None:
     """Close a per-audit event loop after Playwright resources are released."""
     try:
-        from services.comprehensive_audit_service import shutdown_audit_playwright_resources
+        from core.audit.orchestrator import shutdown_audit_playwright_resources
 
         loop.run_until_complete(shutdown_audit_playwright_resources())
     except Exception as exc:
@@ -4485,13 +4485,13 @@ async def run_audit_background(
     """Run the actual audit in the background"""
     try:
         # Check for cancellation before starting
-        from services.comprehensive_audit_service import ComprehensiveAuditService
+        from core.audit.orchestrator import ComprehensiveAuditService
         if ComprehensiveAuditService.is_audit_cancelled(audit_session_id):
             logger.info(f"Background audit cancelled before starting: {audit_session_id}")
             return
         
         from database import get_db_session
-        from services.interaction_discovery.discovery_engine import DEFAULT_DISCOVERY_MODE
+        from core.interaction_discovery.discovery_engine import DEFAULT_DISCOVERY_MODE
 
         # Log audit depth for debugging
         audit_depth_value = request.audit_depth or "single"  # Ensure we have a value
@@ -4568,7 +4568,7 @@ async def run_audit_background(
             pass
     finally:
         try:
-            from services.comprehensive_audit_service import shutdown_audit_playwright_resources
+            from core.audit.orchestrator import shutdown_audit_playwright_resources
 
             await shutdown_audit_playwright_resources()
         except Exception as shutdown_exc:
@@ -4721,7 +4721,7 @@ def get_analytics_presence_audit_dashboard(
 @router.get("/api/analytics-presence-audit/{audit_session_id}", response_model=AnalyticsPresenceAudit, tags=["AnalyticsPresenceAudit"])
 def get_analytics_presence_audit(audit_session_id: str, db: Session = Depends(get_db_readonly)):
     """Get analytics presence audit results by session ID"""
-    from services.analytics_presence_service import AnalyticsPresenceService
+    from core.audit.presence import AnalyticsPresenceService
     from models import AnalyticsPresenceAuditDB
     
     service = AnalyticsPresenceService(db)
@@ -4739,7 +4739,7 @@ def _analytics_presence_audit_response(
     """Build API audit payload with PRD weighted scores derived from scenario rows."""
     from sqlmodel import select
     from models import AnalyticsPresenceScenarioDB
-    from services.audit_weighted_scoring import (
+    from core.audit_weighted_scoring import (
         audit_interaction_scope,
         build_weighted_audit_snapshot,
     )
@@ -4790,7 +4790,7 @@ def get_analytics_presence_audits_by_group(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Return all platform audit rows that share an audit_group_id."""
-    from services.analytics_presence_audit_queries import (
+    from core.analytics_presence_audit_queries import (
         fetch_analytics_presence_audits_by_group,
     )
 
@@ -4807,7 +4807,7 @@ def get_analytics_presence_audits_by_group(
             detail=f"No audits found for audit_group_id '{group_key}'",
         )
 
-    from services.audit_diagnosis_capabilities import get_diagnosis_capabilities
+    from core.audit_diagnosis_capabilities import get_diagnosis_capabilities
 
     platforms: List[PlatformAuditSlot] = []
     for audit in audits:
@@ -4921,10 +4921,10 @@ def get_analytics_presence_audit_scenarios(audit_id: int, db: Session = Depends(
     statement = select(AnalyticsPresenceScenarioDB).where(AnalyticsPresenceScenarioDB.audit_id == audit_id).order_by(AnalyticsPresenceScenarioDB.id)
     scenarios = db.exec(statement).all()
 
-    from services.audit_interaction_filter_service import get_audit_interaction_filters
+    from core.audit_interaction_filter_service import get_audit_interaction_filters
 
     filters = get_audit_interaction_filters(db)
-    from services.prescriptive_audit_fields import enrich_scenario_api_dict
+    from core.prescriptive_audit_fields import enrich_scenario_api_dict
 
     enriched: List[AnalyticsPresenceScenario] = []
     for scenario in scenarios:
@@ -4957,7 +4957,7 @@ def export_audit_excel_by_session(audit_session_id: str, db: Session = Depends(g
     Use the audit_session_id returned when you run the audit (e.g. audit_a1b26a9d-2700-47f6-97a6-4fe635f9e8).
     Returns: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
     """
-    from services.audit_excel_export import generate_audit_excel
+    from core.audit_excel_export import generate_audit_excel
     statement = select(AnalyticsPresenceAuditDB).where(
         AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
     )
@@ -4986,7 +4986,7 @@ def export_audit_excel_by_session(audit_session_id: str, db: Session = Depends(g
 @router.delete("/api/analytics-presence-audit/{audit_id}", tags=["AnalyticsPresenceAudit"])
 def delete_analytics_presence_audit(audit_id: int, db: Session = Depends(get_db)):
     """Delete an analytics presence audit and all its scenarios"""
-    from services.analytics_presence_service import AnalyticsPresenceService
+    from core.audit.presence import AnalyticsPresenceService
     
     service = AnalyticsPresenceService(db)
     success = service.delete_audit(audit_id)
@@ -4999,7 +4999,7 @@ def delete_analytics_presence_audit(audit_id: int, db: Session = Depends(get_db)
 @router.get("/api/analytics-presence-audit/{audit_session_id}/logs", tags=["AnalyticsPresenceAudit"])
 def get_audit_logs(audit_session_id: str):
     """Get audit logs for a specific audit session"""
-    from services.audit_logger import AuditLogManager
+    from core.audit_logger import AuditLogManager
     
     try:
         logs = AuditLogManager.get_audit_logs(audit_session_id)
@@ -5291,7 +5291,7 @@ def cancel_audit(audit_session_id: str, db: Session = Depends(get_db)):
             }
         
         # Set cancellation flag in ComprehensiveAuditService
-        from services.comprehensive_audit_service import ComprehensiveAuditService
+        from core.audit.orchestrator import ComprehensiveAuditService
         ComprehensiveAuditService.cancel_audit(audit_session_id)
         
         # Update audit status to CANCELLED

@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from services.adobe_launch_rule_components import (
+from core.platform.launch.rule_components import (
     DELEGATE_CLEAR_VARIABLES,
     DELEGATE_DATALAYER_PUSH,
     DELEGATE_SEND_BEACON,
@@ -352,7 +352,7 @@ def test_summarize_heal_send_beacon_plan():
 
 
 def test_rule_component_manifests_match_ignores_order():
-    from services.adobe_launch_rule_components import (
+    from core.platform.launch.rule_components import (
         components_from_rule_payloads,
         rule_component_manifests_match,
     )
@@ -374,7 +374,7 @@ def test_rule_component_manifests_match_ignores_order():
 
 
 def test_rule_component_manifests_match_detects_settings_change():
-    from services.adobe_launch_rule_components import rule_component_manifests_match
+    from core.platform.launch.rule_components import rule_component_manifests_match
 
     existing = [
         {

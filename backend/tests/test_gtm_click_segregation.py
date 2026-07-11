@@ -1,8 +1,8 @@
 """Tests for GTM click interaction segregation heuristics."""
 
-from services.interaction_discovery.classifier import classify_interaction
-from services.interaction_discovery.gtm_click_segregation import classify_gtm_click_interaction
-from services.legacy_click_filter_keys import normalize_legacy_click_filter_key
+from core.interaction_discovery.classifier import classify_interaction
+from core.interaction.discovery.gtm_click_segregation import classify_gtm_click_interaction
+from core.legacy_click_filter_keys import normalize_legacy_click_filter_key
 
 
 def test_normalize_legacy_click_filter_key():

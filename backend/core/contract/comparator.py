@@ -19,7 +19,7 @@ from core.ga4_collect_utils import (
     is_gtm_click_interaction_filter_key,
     normalize_ga4_event_name,
 )
-from services.gtm_form_events import (
+from core.platform.gtm.form_events import (
     gtm_form_proof_event_names,
     normalize_prescriptive_form_phase,
 )

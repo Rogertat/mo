@@ -21,9 +21,9 @@ from models import (
     ProjectDB,
     UserDB,
 )
-from routers import deploy_request_routes
+from controllers import deploy_request_controller as deploy_request_routes
 from controllers.deploy_request_controller import get_scan_runner
-from services.deploy_recheck import (
+from core.deploy.recheck import (
     ERROR,
     FAILED,
     PASSED,

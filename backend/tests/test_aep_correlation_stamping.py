@@ -11,10 +11,10 @@ import json
 
 import pytest
 
-from services.aep_heal_orchestrator import AepHealOrchestrator
-from services.aep_heal_plan import build_aep_heal_plan
-from services.tags_client import MockTagsClient
-from services.websdk_rules import build_xdm_data_element_payload
+from core.heal.aep.orchestrator import AepHealOrchestrator
+from core.heal.aep.plan import build_aep_heal_plan
+from core.platform.aep_websdk.tags_client import MockTagsClient
+from core.platform.aep_websdk.rules import build_xdm_data_element_payload
 
 
 def _data_map(payload):
@@ -58,8 +58,8 @@ async def test_mock_client_accepts_and_echoes_correlation():
 
 
 async def test_run_aep_heal_fix_accepts_correlation_kwargs():
-    from services.adobe_deploy_manifest import new_adobe_deploy_manifest
-    from services.aep_heal_setup import run_aep_heal_fix
+    from core.platform.launch.manifest import new_adobe_deploy_manifest
+    from core.heal.aep.setup import run_aep_heal_fix
 
     plan = build_aep_heal_plan(None, {"scenario_ids": ["aep_button_click_tracking"]})
     manifest = new_adobe_deploy_manifest(property_id="P")

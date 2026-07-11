@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 
 from schemas import AnalyticsPresenceScenario
-from services.prescriptive_audit_fields import (
+from core.prescriptive_audit_fields import (
     enrich_scenario_api_dict,
     merge_prescriptive_element_metadata,
     prepare_scenario_db_kwargs,

@@ -12,10 +12,10 @@ Covers:
 import asyncio
 import json
 
-from services.adobe_deploy_manifest import new_adobe_deploy_manifest
-from services.aep_heal_plan import build_aep_heal_plan, build_scoped_rule_name
-from services.aep_heal_setup import run_aep_heal_fix
-from services.tags_client import MockTagsClient
+from core.platform.launch.manifest import new_adobe_deploy_manifest
+from core.heal.aep.plan import build_aep_heal_plan, build_scoped_rule_name
+from core.heal.aep.setup import run_aep_heal_fix
+from core.platform.aep_websdk.tags_client import MockTagsClient
 
 
 def _ctx(rows):

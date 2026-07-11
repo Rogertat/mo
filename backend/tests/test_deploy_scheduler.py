@@ -14,7 +14,7 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, create_engine
 
 from models import DeployRequestDB, DeployRequestRecheckDB, ProjectDB
-from services.deploy_scheduler import (
+from core.governance.deploy_scheduler import (
     execute_scheduled_recheck_run,
     find_due_recheck_requests,
     is_recheck_due,
@@ -148,7 +148,7 @@ def _make_factory(engine):
 def test_celery_task_registered_and_noops_when_disabled(monkeypatch):
     pytest.importorskip("celery")
     monkeypatch.delenv("SCHEDULED_RECHECK_ENABLED", raising=False)
-    from services.deploy_recheck_tasks import SCHEDULED_RECHECK_TASK, celery_app, scheduled_recheck_task
+    from core.deploy.recheck_tasks import SCHEDULED_RECHECK_TASK, celery_app, scheduled_recheck_task
 
     assert SCHEDULED_RECHECK_TASK in celery_app.tasks
     # Disabled -> no DB access, returns the disabled summary.

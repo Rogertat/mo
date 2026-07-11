@@ -1,4 +1,4 @@
-from services.adobe_launch_setup_summary import (
+from core.platform.launch.setup_summary import (
     REQUIRED_LAUNCH_EXTENSIONS,
     _deploy_catalog_from_project,
     _extension_status,

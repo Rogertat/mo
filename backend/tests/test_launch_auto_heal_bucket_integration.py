@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from services.launch_auto_heal.core.gap_resolver import GapCode, Platform
-from services.launch_auto_heal.interactions.registry import get_profile_for_row
-from services.launch_auto_heal.orchestrator.interaction_heal_orchestrator import (
+from core.launch_auto_heal.core.gap_resolver import GapCode, Platform
+from core.launch_auto_heal.interactions.registry import get_profile_for_row
+from core.launch_auto_heal.orchestrator.interaction_heal_orchestrator import (
     HealRowRequest,
     InteractionHealOrchestrator,
 )
-from services.tracking_contract_generator import TrackingContract
+from core.contract.generator import TrackingContract
 
 
 def _contract(event_name: str = "testEvent", filter_key: str = "cta"):

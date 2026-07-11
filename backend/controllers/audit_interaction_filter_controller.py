@@ -18,7 +18,7 @@ from db.query.audit_interaction_filter_queries import (
     update_filter_key_row,
     update_mapping_row,
 )
-from services.audit_interaction_filter_service import (
+from core.audit_interaction_filter_service import (
     AuditInteractionFilterConfigError,
     bootstrap_audit_interaction_filters,
     get_audit_interaction_filters,

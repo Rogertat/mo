@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Sequence, Set
 
 from core.audit_interaction_filter_service import get_audit_interaction_filters
-from services.legacy_click_filter_keys import normalize_legacy_click_filter_key
+from core.legacy_click_filter_keys import normalize_legacy_click_filter_key
 
 # Known engine gate ids (see Module 4 in filter_implementation.md)
 GATE_INFRASTRUCTURE = "infrastructure_audit"

@@ -10,19 +10,19 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import AsyncMock, patch
 
-from services.launch_auto_heal.core.metrics_matcher import heal_row_matches_metric, list_metric_specs_from_goals
-from services.launch_auto_heal.core.deploy_plan import validate_heal_deploy_project_data
-from services.goal_generator import SOURCE_BLUEPRINT_GENERATED, generate_from_contract_dicts
-from services.interaction_probes.beacon_capture import CaptureResult, CapturedBeacon
-from services.interaction_probes.prescriptive_probe import evaluate_probe_interaction
-from services.prescriptive_audit_fields import enrich_scenario_api_dict, merge_prescriptive_element_metadata
-from services.tracking_contract_comparator import (
+from core.launch_auto_heal.core.metrics_matcher import heal_row_matches_metric, list_metric_specs_from_goals
+from core.launch_auto_heal.core.deploy_plan import validate_heal_deploy_project_data
+from core.contract.goal_generator import SOURCE_BLUEPRINT_GENERATED, generate_from_contract_dicts
+from core.interaction_probes.beacon_capture import CaptureResult, CapturedBeacon
+from core.interaction_probes.prescriptive_probe import evaluate_probe_interaction
+from core.prescriptive_audit_fields import enrich_scenario_api_dict, merge_prescriptive_element_metadata
+from core.contract.comparator import (
     GAP_MISSING_TRACKING,
     apply_comparison_to_scenario,
     build_observed_tracking,
     compare,
 )
-from services.tracking_contract_generator import generate_contract
+from core.contract.generator import generate_contract
 
 
 def _phone_element() -> dict:
@@ -45,7 +45,7 @@ def _phone_heal_row(scenario: dict) -> dict:
 async def _run_missing_tracking_probe() -> dict:
     empty_capture = CaptureResult(beacons=[], datalayer_pushes=[])
     with patch(
-        "services.interaction_probes.prescriptive_probe.capture_tracking_during",
+        "core.interaction_probes.prescriptive_probe.capture_tracking_during",
         new_callable=AsyncMock,
         return_value=empty_capture,
     ):
@@ -123,7 +123,7 @@ async def _run_pass_probe() -> dict:
         ],
     )
     with patch(
-        "services.interaction_probes.prescriptive_probe.capture_tracking_during",
+        "core.interaction_probes.prescriptive_probe.capture_tracking_during",
         new_callable=AsyncMock,
         return_value=capture,
     ):

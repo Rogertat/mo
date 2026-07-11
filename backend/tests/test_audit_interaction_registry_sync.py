@@ -6,8 +6,8 @@ from sqlmodel import select
 
 from database import DatabaseSessionManager, create_db_and_tables
 from models import AuditInteractionFilterKeyDB, AuditInteractionFilterMappingDB
-from services.audit_interaction_filter_defaults import clear_interaction_registry_cache
-from services.audit_interaction_filter_service import (
+from core.audit_interaction_filter_defaults import clear_interaction_registry_cache
+from core.audit_interaction_filter_service import (
     get_audit_interaction_filters,
     sync_registry_audit_interaction_filters,
 )

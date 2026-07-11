@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session
 
 from database import get_db
-from services.heal_interaction_config_service import (
+from core.heal.interaction_config import (
     HealInteractionConfigError,
     get_heal_interaction_mappings,
     refresh_heal_interaction_mappings,

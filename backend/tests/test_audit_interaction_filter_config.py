@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from services.audit_interaction_filter_defaults import default_audit_interaction_filter_mapping_rows
-from services.audit_interaction_filter_mappings import AuditInteractionFilters
+from core.audit_interaction_filter_defaults import default_audit_interaction_filter_mapping_rows
+from core.audit_interaction_filter_mappings import AuditInteractionFilters
 
 
 class _Row:

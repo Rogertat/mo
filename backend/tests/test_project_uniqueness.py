@@ -2,7 +2,7 @@
 
 from unittest.mock import MagicMock
 
-from services.project_uniqueness import (
+from core.governance.project import (
     canonical_analytics_tool_key,
     duplicate_project_detail,
     find_conflicting_project,

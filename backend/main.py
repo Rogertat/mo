@@ -15,7 +15,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 try:
-    from services.audit_scheduler_service import scheduler_loop
+    from core.audit_scheduler_service import scheduler_loop
     audit_scheduler_available = True
 except Exception as e:
     audit_scheduler_available = False
@@ -715,9 +715,9 @@ async def startup_scheduler_event():
         try:
             # Always run schema bootstrap on service startup (including additive column fixes).
             create_db_and_tables()
-            from services.heal_interaction_config_service import bootstrap_heal_interaction_mappings
-            from services.audit_interaction_filter_service import bootstrap_audit_interaction_filters
-            from services.tracking_blueprint_service import bootstrap_tracking_blueprint_registry
+            from core.heal.interaction_config import bootstrap_heal_interaction_mappings
+            from core.audit_interaction_filter_service import bootstrap_audit_interaction_filters
+            from core.contract.blueprint.registry import bootstrap_tracking_blueprint_registry
 
             inserted = bootstrap_heal_interaction_mappings()
             if inserted:
@@ -758,7 +758,7 @@ async def shutdown_scheduler_event():
         logger.warning(f"Audit scheduler shutdown warning: {e}")
 
     try:
-        from services.quick_scan.browser_pool import browser_pool
+        from core.quick_scan.browser_pool import browser_pool
 
         await browser_pool.shutdown()
     except Exception as e:

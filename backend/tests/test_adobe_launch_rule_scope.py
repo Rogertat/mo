@@ -1,6 +1,6 @@
 """Tests for scoped Adobe Launch heal rule components."""
 
-from services.adobe_launch_rule_components import (
+from core.platform.launch.rule_components import (
     build_rule_component_payloads,
     components_from_rule_payloads,
 )

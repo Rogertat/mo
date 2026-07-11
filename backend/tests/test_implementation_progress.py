@@ -5,7 +5,7 @@ Regression (2026-07-09): current_step counts a running step as finished, so the 
 build to go; before the sub-step split it read 100% for the whole ~3-minute publish).
 """
 
-from services.implementation_progress import implementation_progress_percent
+from core.governance.implementation_progress import implementation_progress_percent
 
 
 def _steps(*statuses: str):

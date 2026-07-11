@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from services.audit_interaction_filter_service import invalidate_audit_interaction_filters_cache
-from services.audit_interaction_scope import (
+from core.audit_interaction_filter_service import invalidate_audit_interaction_filters_cache
+from core.audit_interaction_scope import (
     GATE_INFRASTRUCTURE,
     InteractionScopeRunner,
     filter_out_of_scope_interaction_scenarios,
@@ -102,7 +102,7 @@ def test_cta_scope_keeps_aep_baseline_rows_without_page_load_key():
             "interaction_filter_key": "cta",
         },
     ]
-    from services.audit_infrastructure_scenarios import AEP_BASELINE_SCENARIO_IDS
+    from core.audit_infrastructure_scenarios import AEP_BASELINE_SCENARIO_IDS
 
     filtered = filter_out_of_scope_interaction_scenarios(
         scenarios,

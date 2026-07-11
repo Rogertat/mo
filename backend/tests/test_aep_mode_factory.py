@@ -10,7 +10,7 @@ import pytest
 from fastapi import HTTPException
 
 from env_defaults import env_aep_mode
-from services.aep_client import (
+from core.platform.aep_websdk.aep_client import (
     MockAEPClient,
     RealAEPClient,
     get_aep_client,

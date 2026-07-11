@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta
 
-from services.adobe_analytics_beacon import classify_ss_beacon
-from services.advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+from core.platform.launch.analytics_beacon import classify_ss_beacon
+from core.audit.engines.launch import AdvancedAnalyticsAuditEngine
 
 
 def test_multiple_server_calls_ignores_link_beacons():

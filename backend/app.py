@@ -66,7 +66,7 @@ app.add_middleware(ResponseMiddleware, response_logger=response_logger)
 
 # Include base routes (login, register, etc.) if available
 try:
-    from routers import base_routes
+    from controllers import base_controller as base_routes
     app.include_router(base_routes.router)
     logger.info("✅ Base routes (login, register) included successfully")
 except ImportError as e:

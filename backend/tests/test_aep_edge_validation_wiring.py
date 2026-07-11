@@ -9,8 +9,8 @@ from __future__ import annotations
 import json
 import types
 
-from services.aep_heal_plan import build_aep_heal_plan
-from services.aep_heal_proof_driver import build_aep_proof_driver, verify_aep_heal
+from core.heal.aep.plan import build_aep_heal_plan
+from core.heal.aep.proof_driver import build_aep_proof_driver, verify_aep_heal
 
 EDGE = "https://x.adobedc.net/ee/v2/interact"
 

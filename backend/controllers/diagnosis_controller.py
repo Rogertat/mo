@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlmodel import Session
 
 from database import get_db
-from services.audit_diagnosis_capabilities import get_diagnosis_capabilities
+from core.audit_diagnosis_capabilities import get_diagnosis_capabilities
 
 router = APIRouter(prefix="/api/diagnosis", tags=["Diagnosis"])
 

@@ -9,10 +9,10 @@ import asyncio
 
 import pytest
 
-from services.aep_client import MockAEPClient
-from services.aep_cloud_setup import run_aep_cloud_setup
-from services.tags_client import MockTagsClient
-from services.websdk_tags_setup import run_websdk_tags_setup
+from core.platform.aep_websdk.aep_client import MockAEPClient
+from core.platform.aep_websdk.cloud_setup import run_aep_cloud_setup
+from core.platform.aep_websdk.tags_client import MockTagsClient
+from core.platform.aep_websdk.tags_setup import run_websdk_tags_setup
 
 ALL_MODULES = {"form": True, "search": True, "webInteraction": True}
 

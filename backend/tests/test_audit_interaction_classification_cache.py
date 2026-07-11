@@ -1,6 +1,6 @@
 """Tests for per-session interaction classification cache."""
 
-from services.audit_interaction_classification_cache import (
+from core.audit_interaction_classification_cache import (
     InteractionClassificationCache,
     build_classification_cache_key,
 )

@@ -49,7 +49,7 @@ from models import (
     ProjectCompleteDetailsDB,
     ProjectDB,
 )
-from services.heal_interaction_config_service import bootstrap_heal_interaction_mappings
+from core.heal.interaction_config import bootstrap_heal_interaction_mappings
 
 logger = logging.getLogger(__name__)
 

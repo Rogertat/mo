@@ -1,6 +1,6 @@
 """CTA action label + section heading extraction for card-style buttons."""
 
-from services.advanced_analytics_audit_engine import cta_display_label
+from core.audit.engines.launch import cta_display_label
 
 
 def test_cta_display_label_keeps_distinct_context_when_not_in_text():

@@ -356,7 +356,7 @@ def enrich_form_scenario_prescriptive(
     section_heading: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Apply blueprint comparator results to a form tracking scenario row."""
-    from services.gtm_form_events import (
+    from core.platform.gtm.form_events import (
         GTM_FORM_PHASE_CANONICAL_EVENT,
         find_form_phase_events,
         normalize_prescriptive_form_phase,

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import pytest
 
-from services.launch_auto_heal.core.gap_resolver import (
+from core.launch_auto_heal.core.gap_resolver import (
     AEPNotSupported,
     FIX_ACTION_TYPES,
     GapCode,
@@ -31,7 +31,7 @@ from services.launch_auto_heal.core.gap_resolver import (
     resolve_heal_actions,
     severity_weight,
 )
-from services.tracking_contract_generator import TrackingContract
+from core.contract.generator import TrackingContract
 
 
 # ---------------------------------------------------------------------------
@@ -313,14 +313,14 @@ def test_severity_weights(gap_code, expected_weight):
 
 
 def test_rollback_without_handler_returns_false():
-    from services.launch_auto_heal.core.gap_resolver import HealFixAction, rollback
+    from core.launch_auto_heal.core.gap_resolver import HealFixAction, rollback
 
     action = HealFixAction(action_type="launch_rule", priority=20)
     assert rollback(action) is False
 
 
 def test_rollback_with_handler_runs_and_returns_true():
-    from services.launch_auto_heal.core.gap_resolver import (
+    from core.launch_auto_heal.core.gap_resolver import (
         HealFixAction,
         Platform,
         register_rollback_handler,

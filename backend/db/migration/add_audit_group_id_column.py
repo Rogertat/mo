@@ -112,7 +112,7 @@ def run_migration() -> None:
             connection.commit()
         logger.info("Backfilled audit_group_id for %s row(s) from technical_details JSON", updated)
 
-        from services.legacy_audit_group_backfill import run_legacy_audit_group_backfill
+        from core.legacy_audit_group_backfill import run_legacy_audit_group_backfill
 
         legacy_stats = run_legacy_audit_group_backfill(connection)
         if legacy_stats.get("rows_updated"):

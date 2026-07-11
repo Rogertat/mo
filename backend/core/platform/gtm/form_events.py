@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional
 
-from services.ga4_collect_utils import normalize_ga4_event_name
+from core.platform.gtm.ga4_collect_utils import normalize_ga4_event_name
 
 # Internal phase keys used by the audit engine and prescriptive enrichment.
 GTM_FORM_PHASE_LOAD = "form_load"

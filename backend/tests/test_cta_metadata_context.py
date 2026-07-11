@@ -1,6 +1,6 @@
 """CTA section heading metadata for audit UI."""
 
-from services.cta_tracking_engine import (
+from core.interaction.cta_engine import (
     build_cta_metadata_evidence,
     merge_cta_element_metadata,
     prepend_cta_metadata_evidence,

@@ -23,12 +23,12 @@ from sqlmodel import Session
 from database import DatabaseSessionManager
 from models import AutotagConfigureDB
 from env_defaults import env_aep_sandbox_name
-from services.gtm_deploy_catalog import coerce_first_path, _normalize_datalayer_path
-from services.adobe_trigger_types import (
+from core.platform.gtm.deploy_catalog import coerce_first_path, _normalize_datalayer_path
+from core.platform.launch.trigger_types import (
     beacon_type_for_canonical_trigger,
     canonicalize_trigger_type,
 )
-from services.adobe_launch_rule_components import (
+from core.platform.launch.rule_components import (
     build_desired_rule_component_manifest,
     build_global_page_send_beacon_settings,
     build_rule_component_payloads,
@@ -48,15 +48,15 @@ from services.adobe_launch_rule_components import (
     validate_rule_components_have_send_beacon,
     validate_rules_send_beacon_readiness,
 )
-from services.adobe_launch_copublish_session import (
+from core.platform.launch.copublish_session import (
     LaunchCoPublishSession,
     gather_with_concurrency_limit,
 )
-from services.adobe_launch_revision_wait import (
+from core.platform.launch.revision_wait import (
     launch_revision_number_for_id,
     wait_for_launch_library_ready_revision,
 )
-from services.adobe_launch_integrity import (
+from core.platform.launch.integrity import (
     DEFAULT_LAUNCH_PUBLISH_ENVIRONMENT,
     dedupe_launch_prepared_resources,
     format_analytics_discovery_error,
@@ -67,13 +67,13 @@ from services.adobe_launch_integrity import (
     validate_launch_host_health,
     validate_report_suites_required_for_analytics_heal,
 )
-from services.launch_auto_heal.deploy.constants import (
+from core.launch_auto_heal.deploy.constants import (
     LAUNCH_LIBRARY_ADD_ORDER,
     LAUNCH_LIBRARY_BUILD_MAX_WAIT_SEC,
     LAUNCH_LIBRARY_BUILD_POLL_INTERVAL_SEC,
     LAUNCH_LIBRARY_RESOURCE_TYPES,
 )
-from services.launch_auto_heal.deploy.manifest import (
+from core.launch_auto_heal.deploy.manifest import (
     collect_deploy_run_resource_ids,
     collect_heal_publish_resource_ids,
     heal_manifest_has_publishable_changes,
@@ -1067,7 +1067,7 @@ class AutotagService:
         
         logger.info(f"Config data keys for rules: {list(config_data.keys()) if config_data else 'None'}")
         goals = config_data.get('goals', [])
-        from services.launch_auto_heal.core.metrics_matcher import collapse_goals_for_heal_deploy
+        from core.launch_auto_heal.core.metrics_matcher import collapse_goals_for_heal_deploy
 
         deploy_all_goals = bool(xdr_config.get("deploy_all_goals"))
         goals = collapse_goals_for_heal_deploy(goals, deploy_all_goals=deploy_all_goals)
@@ -1483,7 +1483,7 @@ class AutotagService:
         name: str,
         schema_id: str,
     ) -> Dict[str, Any]:
-        from services.aep_cloud_setup import extract_dataset_id
+        from core.platform.aep_websdk.cloud_setup import extract_dataset_id
 
         url = "https://platform.adobe.io/data/foundation/catalog/dataSet"
         headers = self._platform_headers(access_token, credentials, sandbox_name)
@@ -1554,7 +1554,7 @@ class AutotagService:
         schema_id: str = "",
     ) -> str:
         """Look up a Web Event dataset id by exact catalog name (idempotent reuse)."""
-        from services.aep_cloud_setup import find_dataset_id_in_catalog_body
+        from core.platform.aep_websdk.cloud_setup import find_dataset_id_in_catalog_body
 
         url = "https://platform.adobe.io/data/foundation/catalog/dataSets"
         headers = self._platform_headers(access_token, credentials, sandbox_name)
@@ -1613,7 +1613,7 @@ class AutotagService:
         service enabled and the Web Event dataset bound as the event dataset.
         Idempotent: on a name conflict, look up and reuse the existing datastream.
         """
-        from services.aep_datastream import (
+        from core.platform.aep_websdk.datastream import (
             DATASTREAM_ENDPOINT,
             build_datastream_payload,
             datastream_result,
@@ -1665,7 +1665,7 @@ class AutotagService:
         Tries the edge metadata record API first (what the Data Collection UI reads/writes),
         then falls back to legacy ``platform.adobe.io/data/core/edge/configs``. Idempotent.
         """
-        from services.aep_datastream import (
+        from core.platform.aep_websdk.datastream import (
             DATASTREAM_ENDPOINT,
             aep_binding_already_matches,
             build_datastream_aep_binding_patch_payload,
@@ -1849,7 +1849,7 @@ class AutotagService:
         the datastream bound across environments. Idempotent: reuses an existing
         alloy extension on a name/already-exists conflict.
         """
-        from services.websdk_extension import (
+        from core.platform.aep_websdk.extension import (
             EXTENSION_PACKAGES_PATH,
             WEBSDK_EXTENSION_DISPLAY_NAME,
             build_websdk_extension_payload,
@@ -1932,7 +1932,7 @@ class AutotagService:
         ``install_websdk_extension``). Returns ``{extension_id, reused}``; ``extension_id`` is
         "" when alloy is not present on the property.
         """
-        from services.websdk_extension import find_installed_extension_id
+        from core.platform.aep_websdk.extension import find_installed_extension_id
 
         read_headers = self._reactor_request_headers(access_token, credentials)
         ext_url = f"{self.base_url}/properties/{property_id}/extensions"
@@ -1953,8 +1953,8 @@ class AutotagService:
         property_id: str,
     ) -> Dict[str, str]:
         """Reuse schema {id, version} from an existing alloy XDM data element on the property."""
-        from services.aep_connect_options import parse_xdm_schema_binding_from_settings
-        from services.websdk_rules import XDM_DATA_ELEMENT_DELEGATE
+        from core.platform.aep_websdk.connect_options import parse_xdm_schema_binding_from_settings
+        from core.platform.aep_websdk.rules import XDM_DATA_ELEMENT_DELEGATE
 
         headers = self._reactor_request_headers(access_token, credentials)
         url = f"{self.base_url}/properties/{property_id}/data_elements"
@@ -1988,7 +1988,7 @@ class AutotagService:
         name: str,
     ) -> Dict[str, Any]:
         """Return an existing alloy XDM-object data element on the property by exact name."""
-        from services.websdk_rules import XDM_DATA_ELEMENT_DELEGATE
+        from core.platform.aep_websdk.rules import XDM_DATA_ELEMENT_DELEGATE
 
         target_name = str(name or "").strip()
         if not target_name:
@@ -2039,7 +2039,7 @@ class AutotagService:
         ``_{tenant}.healCorrelationId`` for the heal runtime proof (default ``""`` adds nothing —
         wire body unchanged).
         """
-        from services.websdk_rules import build_xdm_data_element_payload, extract_data_element_id
+        from core.platform.aep_websdk.rules import build_xdm_data_element_payload, extract_data_element_id
 
         headers = self._reactor_request_headers(access_token, credentials, include_content_type=True)
         url = f"{self.base_url}/properties/{property_id}/data_elements"
@@ -2085,8 +2085,8 @@ class AutotagService:
         changed field is actually invalid. A doorman that fails to install FAILS the whole
         rule creation: deploying the rule without it would mistrack (fire on every change).
         """
-        from services.websdk_extension import find_alloy_instance_name, find_core_extension_id
-        from services.websdk_rules import (
+        from core.platform.aep_websdk.extension import find_alloy_instance_name, find_core_extension_id
+        from core.platform.aep_websdk.rules import (
             build_rule_condition_component_payload,
             build_rule_event_component_payload,
             build_send_event_component_payload,
@@ -2214,7 +2214,7 @@ class AutotagService:
         """
         from collections import defaultdict
 
-        from services.websdk_publish import extract_relationship_row_ids, extract_revision_origin_id
+        from core.platform.aep_websdk.publish import extract_relationship_row_ids, extract_revision_origin_id
 
         dependency_head_ids = [
             str(head_id).strip() for head_id in (dependency_head_ids or []) if str(head_id or "").strip()
@@ -2310,7 +2310,7 @@ class AutotagService:
         """
         from collections import defaultdict
 
-        from services.websdk_publish import extract_relationship_row_ids, extract_revision_origin_id
+        from core.platform.aep_websdk.publish import extract_relationship_row_ids, extract_revision_origin_id
 
         attach_revision_ids = [
             str(revision_id).strip()
@@ -2407,8 +2407,8 @@ class AutotagService:
         The build is polled to a terminal state so the runtime proof never runs against a
         half-built bundle.
         """
-        from services.websdk_extension import ALLOY_PACKAGE_NAME, CORE_EXTENSION_NAME
-        from services.websdk_publish import (
+        from core.platform.aep_websdk.extension import ALLOY_PACKAGE_NAME, CORE_EXTENSION_NAME
+        from core.platform.aep_websdk.publish import (
             LIBRARY_OWNERSHIP_CREATED,
             LIBRARY_OWNERSHIP_EXISTING,
             LIBRARY_RESOURCE_TYPES,
@@ -2485,7 +2485,7 @@ class AutotagService:
                 )
             library_id = extract_library_id(lib_response.json() if lib_response.text else {})
 
-            from services.websdk_publish import (
+            from core.platform.aep_websdk.publish import (
                 is_heal_library_name,
                 parse_environment_in_use_library_id,
             )
@@ -3067,7 +3067,7 @@ class AutotagService:
         stage: str = "staging",
     ) -> Dict[str, Any]:
         """Validate the property has a ``stage`` environment with a host pre-publish (WBS 2.4)."""
-        from services.websdk_environments import validate_publish_readiness
+        from core.platform.aep_websdk.environments import validate_publish_readiness
 
         headers = self._reactor_request_headers(access_token, credentials)
         url = f"{self.base_url}/properties/{property_id}/environments"
@@ -3480,7 +3480,7 @@ class AutotagService:
         **kwargs: Any,
     ) -> httpx.Response:
         """Issue a Reactor API request with 429 rate-limit retry."""
-        from services.adobe_reactor_http import reactor_request_with_retry
+        from core.platform.launch.reactor_client import reactor_request_with_retry
 
         return await reactor_request_with_retry(
             client,
@@ -3629,7 +3629,7 @@ class AutotagService:
         credentials: AdobeCredentials,
         property_id: str,
     ) -> None:
-        from services.launch_auto_heal.deploy.verification import verify_launch_heal_publish_readiness
+        from core.launch_auto_heal.deploy.verification import verify_launch_heal_publish_readiness
 
         await verify_launch_heal_publish_readiness(
             self, access_token, credentials, property_id
@@ -3659,7 +3659,7 @@ class AutotagService:
         report_suite_prod: Optional[str],
     ) -> None:
         """Verify configured RSIDs against the connected Launch property before Analytics heal deploy."""
-        from services.adobe_launch_integrity import (
+        from core.platform.launch.integrity import (
             extract_launch_analytics_report_suite_accounts,
             validate_configured_report_suites_on_launch_property,
         )
@@ -3962,7 +3962,7 @@ class AutotagService:
         property_id: str,
     ) -> bool:
         """Return True when the property already has a pageload baseline rule."""
-        from services.adobe_launch_pageload_baseline import (
+        from core.platform.launch.pageload_baseline import (
             components_include_page_send_beacon,
             rule_name_indicates_global_pageload,
         )
@@ -4026,7 +4026,7 @@ class AutotagService:
         deploy_manifest: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """Create or update data elements on a Launch property."""
-        from services.launch_auto_heal.deploy.data_elements import create_data_elements as heal_create_data_elements
+        from core.launch_auto_heal.deploy.data_elements import create_data_elements as heal_create_data_elements
 
         return await heal_create_data_elements(
             self,
@@ -4054,7 +4054,7 @@ class AutotagService:
         global_page_beacon_exists: bool = True,
     ) -> None:
         """Module 9 — replace rule components safely."""
-        from services.launch_auto_heal.deploy.rules import refresh_rule_components as heal_refresh_rule_components
+        from core.launch_auto_heal.deploy.rules import refresh_rule_components as heal_refresh_rule_components
 
         await heal_refresh_rule_components(
             self,
@@ -4087,7 +4087,7 @@ class AutotagService:
         record_rule: Optional[Any] = None,
         record_manifest_components: Optional[Any] = None,
     ) -> Dict[str, Any]:
-        from services.launch_auto_heal.deploy.rules import heal_update_existing_rule
+        from core.launch_auto_heal.deploy.rules import heal_update_existing_rule
 
         return await heal_update_existing_rule(
             self,
@@ -4123,7 +4123,7 @@ class AutotagService:
         fail_on_rule_error: bool = False,
     ) -> List[Dict[str, Any]]:
         """Create rules in Adobe Launch"""
-        from services.launch_auto_heal.deploy.rules import create_rules as heal_create_rules
+        from core.launch_auto_heal.deploy.rules import create_rules as heal_create_rules
 
         return await heal_create_rules(
             self,
@@ -4185,7 +4185,7 @@ class AutotagService:
         global_page_beacon_exists: bool = True,
     ) -> Dict[str, Any]:
         """Module 7 — confirm heal rules include Send Beacon in Reactor when required."""
-        from services.launch_auto_heal.deploy.rules import verify_heal_rules_send_beacon_components
+        from core.launch_auto_heal.deploy.rules import verify_heal_rules_send_beacon_components
 
         return await verify_heal_rules_send_beacon_components(
             self,
@@ -6392,7 +6392,7 @@ class AutotagService:
         credentials: AdobeCredentials,
         resources: Dict[str, List[str]],
     ) -> Dict[str, List[str]]:
-        from services.launch_auto_heal.deploy.rollback import prepare_launch_rollback_resources
+        from core.launch_auto_heal.deploy.rollback import prepare_launch_rollback_resources
 
         return await prepare_launch_rollback_resources(
             self, access_token, credentials, resources
@@ -6409,7 +6409,7 @@ class AutotagService:
         *,
         target_environment: str = DEFAULT_LAUNCH_PUBLISH_ENVIRONMENT,
     ) -> Dict[str, Any]:
-        from services.launch_auto_heal.deploy.rollback import publish_launch_rollback as heal_publish_launch_rollback
+        from core.launch_auto_heal.deploy.rollback import publish_launch_rollback as heal_publish_launch_rollback
 
         return await heal_publish_launch_rollback(
             self,
@@ -6431,7 +6431,7 @@ class AutotagService:
         library_name: str,
         rollback_resource_ids: Dict[str, List[str]],
     ) -> Dict[str, Any]:
-        from services.launch_auto_heal.deploy.rollback import publish_launch_rollback_to_staging
+        from core.launch_auto_heal.deploy.rollback import publish_launch_rollback_to_staging
 
         return await publish_launch_rollback_to_staging(
             self,
@@ -6973,7 +6973,7 @@ class AutotagService:
         deploy_resource_ids: Optional[Dict[str, List[str]]] = None,
         deploy_manifest: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, List[str]]:
-        from services.launch_auto_heal.deploy.library_publish import resolve_launch_library_resources
+        from core.launch_auto_heal.deploy.library_publish import resolve_launch_library_resources
 
         return await resolve_launch_library_resources(
             self,
@@ -6994,7 +6994,7 @@ class AutotagService:
         transition_before: Optional[str] = None,
         log_label: str = "",
     ) -> Tuple[str, Dict[str, Any]]:
-        from services.launch_auto_heal.deploy.library_publish import build_launch_library_in_environment
+        from core.launch_auto_heal.deploy.library_publish import build_launch_library_in_environment
 
         return await build_launch_library_in_environment(
             self,
@@ -7018,7 +7018,7 @@ class AutotagService:
         deploy_resource_ids: Optional[Dict[str, List[str]]] = None,
         deploy_manifest: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        from services.launch_auto_heal.deploy.library_publish import publish_launch_library as heal_publish_launch_library
+        from core.launch_auto_heal.deploy.library_publish import publish_launch_library as heal_publish_launch_library
 
         return await heal_publish_launch_library(
             self,
@@ -7043,7 +7043,7 @@ class AutotagService:
         deploy_resource_ids: Optional[Dict[str, List[str]]] = None,
         deploy_manifest: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        from services.launch_auto_heal.deploy.library_publish import publish_launch_library_to_staging
+        from core.launch_auto_heal.deploy.library_publish import publish_launch_library_to_staging
 
         return await publish_launch_library_to_staging(
             self,
@@ -7160,7 +7160,7 @@ class AutotagService:
         global_page_event_name: str,
     ) -> bool:
         """Update an existing global page-view rule to use the pageload event contract."""
-        from services.adobe_launch_pageload_baseline import rule_name_indicates_global_pageload
+        from core.platform.launch.pageload_baseline import rule_name_indicates_global_pageload
 
         event_name = str(global_page_event_name or "").strip()
         if not event_name:
@@ -7692,7 +7692,7 @@ def persist_implementation_failure(
         db.add(config)
 
         try:
-            from services.launch_auto_heal.core.history import (
+            from core.launch_auto_heal.core.history import (
                 load_adobe_manifest_from_config,
                 mark_adobe_heal_deploy_failed,
             )
@@ -7730,7 +7730,7 @@ async def execute_implementation(
 
     heal_deploy_ctx = None
     if is_heal_deploy and not use_aep_websdk_flow:
-        from services.launch_auto_heal.deploy.deploy_orchestrator import prepare_heal_deploy_context
+        from core.launch_auto_heal.deploy.deploy_orchestrator import prepare_heal_deploy_context
 
         heal_deploy_ctx = prepare_heal_deploy_context(request, autotag_service)
         heal_plan = heal_deploy_ctx.heal_plan
@@ -7817,7 +7817,7 @@ async def execute_implementation(
         )
 
         if is_heal_deploy and not use_aep_websdk_flow:
-            from services.launch_auto_heal.core.deploy_plan import (
+            from core.launch_auto_heal.core.deploy_plan import (
                 heal_selection_requires_tracking_rules,
                 infrastructure_heal_requires_pageload_metric,
             )
@@ -7849,7 +7849,7 @@ async def execute_implementation(
             and not use_aep_websdk_flow
             and not skip_adobe_analytics
         ):
-            from services.launch_auto_heal.core.deploy_plan import (
+            from core.launch_auto_heal.core.deploy_plan import (
                 heal_selection_requires_tracking_rules,
                 infrastructure_heal_requires_pageload_metric,
             )
@@ -7871,11 +7871,11 @@ async def execute_implementation(
                 # AEP Web SDK targeted auto-heal (parallel branch — leaves the from-scratch
                 # setup below untouched). Maps detected aep_* scenarios -> Web SDK fixes and
                 # applies them to the connected property via the live RealTagsClient.
-                from services.adobe_deploy_manifest import new_adobe_deploy_manifest
-                from services.aep_heal_plan import build_aep_heal_plan
-                from services.aep_heal_setup import merge_aep_heal_manifest, run_aep_heal_fix
-                from services.tags_client import get_tags_client
-                from services.heal_gap_resolver import new_correlation_id
+                from core.platform.launch.manifest import new_adobe_deploy_manifest
+                from core.heal.aep.plan import build_aep_heal_plan
+                from core.heal.aep.setup import merge_aep_heal_manifest, run_aep_heal_fix
+                from core.platform.aep_websdk.tags_client import get_tags_client
+                from core.heal.gap_resolver import new_correlation_id
 
                 heal_config_data = autotag_service._get_config_data(request.xdr_config)
                 aep_heal_plan = build_aep_heal_plan(heal_config_data, heal_context)
@@ -7909,7 +7909,7 @@ async def execute_implementation(
                             "aep_heal_manifest"
                         )
                 aep_manifest = merge_aep_heal_manifest(previous_heal_manifest, aep_manifest)
-                from services.aep_heal_run_logger import AepHealRunLogger, LoggingTagsClient
+                from core.heal.aep.run_logger import AepHealRunLogger, LoggingTagsClient
 
                 heal_run_logger = AepHealRunLogger(
                     "deploy",
@@ -8013,7 +8013,7 @@ async def execute_implementation(
                         ),
                     )
 
-                from services.aep_client import resolve_aep_client
+                from core.platform.aep_websdk.aep_client import resolve_aep_client
 
                 if not dataset_id:
                     if not sandbox_name:
@@ -8025,8 +8025,8 @@ async def execute_implementation(
                             ),
                         )
                     from autotag_main import _detect_aep_modules_from_goals
-                    from services.aep_cloud_setup import ensure_aep_web_event_schema_for_connect
-                    from services.aep_config import resolve_aep_cloud_binding
+                    from core.platform.aep_websdk.cloud_setup import ensure_aep_web_event_schema_for_connect
+                    from core.platform.aep_websdk.config import resolve_aep_cloud_binding
 
                     heal_aep_client_for_stack = await resolve_aep_client(
                         request.credentials,
@@ -8194,9 +8194,9 @@ async def execute_implementation(
             # no longer dead-ends at the tenant step; AEP entitlement flips them live
             # with no code change here. The cloud sequence itself lives in the
             # unit-tested services.aep_cloud_setup helper.
-            from services.aep_client import resolve_aep_client
-            from services.aep_cloud_setup import run_aep_cloud_setup
-            from services.aep_config import resolve_sandbox_name
+            from core.platform.aep_websdk.aep_client import resolve_aep_client
+            from core.platform.aep_websdk.cloud_setup import run_aep_cloud_setup
+            from core.platform.aep_websdk.config import resolve_sandbox_name
 
             config_data = autotag_service._get_config_data(request.xdr_config)
             sandbox_name = resolve_sandbox_name(config_data)
@@ -8239,8 +8239,8 @@ async def execute_implementation(
             # WBS 2.0: unified path — after the AEP cloud setup, run the Tags sub-flow
             # (Web SDK extension + XDM rules + build/publish) on the SAME deploy, through
             # the live RealTagsClient. Use a designated throwaway test property only.
-            from services.tags_client import get_tags_client
-            from services.websdk_tags_setup import run_websdk_tags_setup
+            from core.platform.aep_websdk.tags_client import get_tags_client
+            from core.platform.aep_websdk.tags_setup import run_websdk_tags_setup
 
             tags_client = get_tags_client(
                 service=autotag_service,
@@ -8406,7 +8406,7 @@ async def execute_implementation(
         # Create a map for quick lookup: evar_name -> full_data_element_name
         # The 'name' field in data_elements_to_create contains the full name like "01|Global|FormName"
         # The 'evar_name' is the friendly name like "eVar41"
-        from services.adobe_launch_rule_components import data_element_map_key
+        from core.platform.launch.rule_components import data_element_map_key
 
         data_elements_map: Dict[str, str] = {}
         for de in data_elements_to_create:
@@ -8459,7 +8459,7 @@ async def execute_implementation(
         rules_to_create = autotag_service.extract_rules(deploy_xdr_config)
         logger.info(f"Extracted {len(rules_to_create)} rules for implementation {implementation_id}")
         if is_heal_deploy and not use_aep_websdk_flow:
-            from services.launch_auto_heal.core.deploy_plan import (
+            from core.launch_auto_heal.core.deploy_plan import (
                 heal_selection_requires_tracking_rules,
                 infrastructure_heal_requires_pageload_metric,
             )
@@ -8555,7 +8555,7 @@ async def execute_implementation(
         library_build_result: Dict[str, Any] = {}
         heal_needs_publish = True
         if is_heal_deploy:
-            from services.launch_auto_heal.deploy.deploy_orchestrator import (
+            from core.launch_auto_heal.deploy.deploy_orchestrator import (
                 resolve_heal_needs_publish,
             )
 
@@ -8570,7 +8570,7 @@ async def execute_implementation(
                 heal_deploy_ctx.heal_needs_publish = heal_needs_publish
 
         if is_heal_deploy and not heal_needs_publish:
-            from services.launch_auto_heal.deploy.deploy_orchestrator import build_skipped_library_result
+            from core.launch_auto_heal.deploy.deploy_orchestrator import build_skipped_library_result
 
             skip_reason = (
                 "configure_only"
@@ -8630,7 +8630,7 @@ async def execute_implementation(
             await update_step_status(config_id, implementation_id, 5, StepStatus.COMPLETED, {"environments_created": len(environments_result), "environment_details": environment_details, "environments": environments_result})
 
             if is_heal_deploy:
-                from services.launch_auto_heal.deploy.deploy_orchestrator import run_heal_library_publish
+                from core.launch_auto_heal.deploy.deploy_orchestrator import run_heal_library_publish
 
                 await update_step_status(config_id, implementation_id, 6, StepStatus.RUNNING)
                 library_build_result = await run_heal_library_publish(
@@ -8700,7 +8700,7 @@ async def execute_implementation(
                         else {}
                     ),
                 }
-                from services.adobe_deploy_manifest import compact_completion_details_for_storage
+                from core.platform.launch.manifest import compact_completion_details_for_storage
 
                 config.completion_details = compact_completion_details_for_storage(completion_details)
                 try:
@@ -8720,7 +8720,7 @@ async def execute_implementation(
                 )
                 config.implementation_results = json.dumps(implementation_results)
                 if is_heal_deploy:
-                    from services.launch_auto_heal.core.history import (
+                    from core.launch_auto_heal.core.history import (
                         append_adobe_heal_history,
                         build_heal_manifest_from_completion,
                     )
