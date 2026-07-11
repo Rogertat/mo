@@ -1,15 +1,5 @@
-"""Per-bucket runtime proof interaction drivers for Adobe Launch Auto-Heal."""
+"""Compat shim — canonical module is ``core.heal.launch.core.proof_drivers``."""
+import importlib as _importlib
 
-from core.launch_auto_heal.core.proof_drivers.registry import (
-    PROOF_DRIVER_KEYS,
-    get_proof_driver_key_for_row,
-    perform_proof_interaction,
-    resolve_proof_driver_key,
-)
-
-__all__ = [
-    "PROOF_DRIVER_KEYS",
-    "get_proof_driver_key_for_row",
-    "perform_proof_interaction",
-    "resolve_proof_driver_key",
-]
+_mod = _importlib.import_module("core.heal.launch.core.proof_drivers")
+globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})

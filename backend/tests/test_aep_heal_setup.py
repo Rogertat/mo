@@ -4,10 +4,10 @@ Drives the full apply pipeline end-to-end against MockTagsClient — proving the
 recipe (aep_button_click_tracking) produces an XDM data element + send-event rule, records
 them on the manifest for rollback, and publishes. No Adobe calls.
 """
-from services.adobe_deploy_manifest import new_adobe_deploy_manifest
-from services.aep_heal_plan import build_aep_heal_plan
-from services.aep_heal_setup import run_aep_heal_fix, run_aep_heal_rollback
-from services.tags_client import MockTagsClient
+from core.platform.launch.manifest import new_adobe_deploy_manifest
+from core.heal.aep.plan import build_aep_heal_plan
+from core.heal.aep.setup import run_aep_heal_fix, run_aep_heal_rollback
+from core.platform.aep_websdk.tags_client import MockTagsClient
 
 
 async def test_run_aep_heal_fix_button_click_end_to_end():
@@ -44,7 +44,7 @@ async def test_run_aep_heal_fix_button_click_end_to_end():
 
 
 async def test_run_aep_heal_fix_binds_property_datastream_before_rules():
-    from services.aep_client import MockAEPClient
+    from core.platform.aep_websdk.aep_client import MockAEPClient
 
     plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_button_click_tracking"]})
     manifest = new_adobe_deploy_manifest(scenario_ids=["aep_button_click_tracking"])

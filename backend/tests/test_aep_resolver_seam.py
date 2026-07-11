@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import pytest
 
-from services.aep_heal_plan import aep_fix_action_payload
-from services.heal_gap_resolver import (
+from core.heal.aep.plan import aep_fix_action_payload
+from core.heal.gap_resolver import (
     AEPNotSupported,
     GapCode,
     HealResolutionBlocked,
@@ -18,7 +18,7 @@ from services.heal_gap_resolver import (
     ResolveContext,
     resolve_heal_actions,
 )
-from services.tracking_contract_generator import TrackingContract
+from core.contract.generator import TrackingContract
 
 
 def _contract(key="button_click", scenario_id=None):
@@ -44,7 +44,7 @@ def _ctx(key="button_click", gap=GapCode.MISSING_TRACKING, scenario_id=None, cor
 
 
 def _enable(monkeypatch, on=True):
-    monkeypatch.setattr("services.heal_gap_resolver._aep_heal_enabled", lambda: on)
+    monkeypatch.setattr("core.heal.launch.core.gap_resolver._aep_heal_enabled", lambda: on)
 
 
 # ------------------------------- bridge (pure) ------------------------------- #

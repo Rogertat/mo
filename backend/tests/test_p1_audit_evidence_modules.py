@@ -1,7 +1,7 @@
-from services.audit_interaction_timeline import build_page_interaction_timeline
-from services.interaction_tracking_evidence import attach_observed_tracking_evidence
-from services.launch_library_registry import build_launch_libraries_from_urls, parse_launch_library_url
-from services.tracking_contract_comparator import GAP_MISSING_TRACKING
+from core.audit_interaction_timeline import build_page_interaction_timeline
+from core.interaction_tracking_evidence import attach_observed_tracking_evidence
+from core.platform.launch.library_registry import build_launch_libraries_from_urls, parse_launch_library_url
+from core.contract.comparator import GAP_MISSING_TRACKING
 
 
 def test_parse_launch_library_url_extracts_org_and_property_hints():

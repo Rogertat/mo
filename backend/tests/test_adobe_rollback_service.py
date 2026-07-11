@@ -1,8 +1,8 @@
 import json
 from types import SimpleNamespace
 
-from services.launch_auto_heal.core.history import append_adobe_heal_history
-from services.adobe_rollback_service import find_adobe_config_by_implementation_id
+from core.launch_auto_heal.core.history import append_adobe_heal_history
+from core.platform.launch.rollback import find_adobe_config_by_implementation_id
 
 
 class _FakeSession:

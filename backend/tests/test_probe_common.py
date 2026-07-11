@@ -1,6 +1,6 @@
 """Tests for structured probe failure logging."""
 
-from services.interaction_probes.probe_common import (
+from core.interaction_probes.probe_common import (
     ProbeDiagnostics,
     build_probe_failure_scenario,
     log_probe_failure,

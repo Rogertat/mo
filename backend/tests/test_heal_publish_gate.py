@@ -1,7 +1,7 @@
 """Tests for heal library publish gate after deploy manifest is populated."""
 
-from services.adobe_deploy_manifest import new_adobe_deploy_manifest, record_created
-from services.launch_auto_heal.deploy.deploy_orchestrator import (
+from core.platform.launch.manifest import new_adobe_deploy_manifest, record_created
+from core.launch_auto_heal.deploy.deploy_orchestrator import (
     resolve_heal_needs_publish,
     should_skip_heal_library_publish,
 )

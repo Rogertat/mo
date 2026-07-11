@@ -1,1 +1,0 @@
-from controllers.quick_scan_controller import router

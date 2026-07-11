@@ -1,6 +1,6 @@
 """Tests for probe interaction inventory helpers."""
 
-from services.interaction_probes.inventory_utils import (
+from core.interaction_probes.inventory_utils import (
     cta_inventory_dedupe_key,
     discovered_filter_keys_in_inventory,
     discovery_href,

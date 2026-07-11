@@ -9,7 +9,7 @@ import asyncio
 
 import pytest
 
-from services.launch_auto_heal.core.gap_resolver import (
+from core.launch_auto_heal.core.gap_resolver import (
     AEPNotSupported,
     GapCode,
     HealFixAction,
@@ -18,11 +18,11 @@ from services.launch_auto_heal.core.gap_resolver import (
     ResolveContext,
     resolve_heal_actions,
 )
-from services.launch_auto_heal.orchestrator.interaction_heal_orchestrator import (
+from core.launch_auto_heal.orchestrator.interaction_heal_orchestrator import (
     HealRowRequest,
     InteractionHealOrchestrator,
 )
-from services.tracking_contract_generator import TrackingContract
+from core.contract.generator import TrackingContract
 
 
 # ---------------------------------------------------------------------------

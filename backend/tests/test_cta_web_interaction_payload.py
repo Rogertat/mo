@@ -14,7 +14,7 @@ FAIL while the Adobe run and the oracle both showed it tracked).
 
 import pytest
 
-from services.cta_tracking_engine import _has_web_interaction_in_payload as has_wi
+from core.interaction.cta_engine import _has_web_interaction_in_payload as has_wi
 
 
 def test_no_web_interaction_returns_false_without_raising():

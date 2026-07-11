@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from services.quick_scan.cookies import CONSENT_PROVIDERS, SelectorConsentProvider
+from core.quick_scan.cookies import CONSENT_PROVIDERS, SelectorConsentProvider
 
 
 class TestConsentProviders:

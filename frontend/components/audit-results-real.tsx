@@ -139,6 +139,7 @@ import {
   summarizeHealStates,
   type AuditResultsRowFilters,
 } from "@/lib/audit-results-filters"
+import { ENV_CLASSIFY_LABEL } from "@/lib/audit-heal-channel"
 import { summarizeInteractionScopeLabels } from "@/lib/audit-cost-estimate"
 import { getActiveFilterKeysSync, getFilterKeyLabelSync, areAuditInteractionFiltersReady } from "@/lib/audit-interaction-filter-taxonomy"
 import {
@@ -498,6 +499,7 @@ function issueTypeTextClass(rawStatus: string): string {
 function healChannelTextClass(label: string): string {
   const normalized = String(label || "").trim().toLowerCase()
   if (normalized.includes("cms")) return "text-orange-700"
+  if (normalized.includes("embed")) return "text-rose-700"
   if (normalized.includes("launch")) return "text-indigo-700"
   return "text-amber-800"
 }
@@ -2286,7 +2288,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                     it.ui_details,
                     it.details,
                     it.recommendation,
-                    it.status
+                    it.status,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    resolvedAuditType || deployPlatform
                   ),
                   raw_details: String(it.details || ""),
                   status: it.status,
@@ -3787,22 +3795,41 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     };
   }, [auditData, trackingIds, urlGroups]);
 
-  const johariCounts = React.useMemo(
-    () =>
-      computeJohariCountsFromUrlGroups(urlGroups, {
-        goalMetrics,
-        auditType: resolvedAuditType,
-        showInfrastructureIssues,
-        interactionScope: activeInteractionScope,
-      }),
-    [
-      urlGroups,
-      goalMetrics,
-      resolvedAuditType,
-      showInfrastructureIssues,
-      activeInteractionScope,
-    ]
-  )
+  const johariCounts = React.useMemo(() => {
+    const allRows = urlGroups.flatMap((ug: any) =>
+      (ug.allCategories || []).flatMap((cat: any) =>
+        (cat.iterations || []).map((it: any) => ({
+          scenario_id: it.scenario_id,
+          scenario_title: it.scenario_title,
+          status: it.status,
+          details: getMistrackedDetailDisplay(
+            it.scenario_id,
+            it.ui_details,
+            it.details,
+            it.recommendation,
+            it.status,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            resolvedAuditType || deployPlatform
+          ),
+        }))
+      )
+    )
+
+    const counts = { total: 0, open: 0, blind: 0, hiddenUnknown: 0, orphan: 0 }
+    allRows.forEach((r: any) => {
+      const status = String(r.status || "").toUpperCase()
+      if (status === "PASS") counts.open += 1
+      else if (status === "WARN") counts.blind += 1
+      else if (status === "FAIL") counts.hiddenUnknown += 1
+      else if (status === "ORPHAN") counts.orphan += 1
+    })
+    counts.total = counts.open + counts.blind + counts.hiddenUnknown + counts.orphan
+    return counts
+  }, [urlGroups])
 
   const handleDownloadReport = async (format: "csv" | "xlsx" | "pdf" = "csv") => {
     if (!auditData || !canDownloadReport) return
@@ -5209,12 +5236,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                           {row.healPossibilityLabel}
                                         </span>
                                       ) : null} */}
-                                      {row.healChannelLabel ? (
+                                      {ENV_CLASSIFY_LABEL && row.healChannelLabel ? (
                                         <span
                                           className={`text-[0.65rem] font-medium whitespace-nowrap ${healChannelTextClass(
                                             row.healChannelLabel
                                           )}`}
-                                          title="Whether this row is fixed via Adobe Launch deploy or website/CMS changes"
+                                          title="Whether this row is fixed via Adobe Launch deploy, CMS, or embed script"
                                         >
                                           {row.healChannelLabel}
                                         </span>

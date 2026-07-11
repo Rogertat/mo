@@ -26,9 +26,9 @@ from models import (
     ProjectDB,
     UserDB,
 )
-from routers import deploy_request_routes
-from routers.deploy_request_routes import get_scan_runner
-from services.deploy_bundle import (
+from controllers import deploy_request_controller as deploy_request_routes
+from controllers.deploy_request_controller import get_scan_runner
+from core.deploy.bundle import (
     MANIFEST_NAME,
     SUMMARY_NAME,
     build_deploy_bundle,

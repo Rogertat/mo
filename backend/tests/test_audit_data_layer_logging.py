@@ -1,5 +1,5 @@
-from services.launch_auto_heal.core.metrics_matcher import list_metric_specs_from_goals
-from services.audit_data_layer_logging import (
+from core.launch_auto_heal.core.metrics_matcher import list_metric_specs_from_goals
+from core.audit_data_layer_logging import (
     format_data_layer_audit_log,
     resolve_goals_from_payload,
 )

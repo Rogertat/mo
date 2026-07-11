@@ -11,7 +11,7 @@ backend_dir = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_dir))
 
 from database import create_db_and_tables
-from services.heal_interaction_config_service import bootstrap_heal_interaction_mappings
+from core.heal.interaction_config import bootstrap_heal_interaction_mappings
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)

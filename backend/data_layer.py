@@ -1,4 +1,4 @@
-from xrapper_module import xrapper
+from core.validate.xrapper import xrapper
 from playwright.sync_api import sync_playwright,Page,Playwright
 from collections import defaultdict
 import json

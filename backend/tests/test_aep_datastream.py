@@ -10,7 +10,7 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
-from services.aep_datastream import (
+from core.platform.aep_websdk.datastream import (
     AEP_SERVICE_KEY,
     EDGE_METADATA_API_KEY,
     aep_binding_already_matches,

@@ -5,9 +5,9 @@ firstEntry|everyEntry. The per-element override must PRESERVE frequency=firstEnt
 selector-only override would re-fire on every scroll pass = duplicate impressions).
 """
 
-from services.aep_heal_plan import build_aep_heal_plan, resolve_aep_recipe
-from services.aep_websdk_audit_engine import AepWebSdkAuditEngine
-from services.websdk_rules import event_settings_for
+from core.heal.aep.plan import build_aep_heal_plan, resolve_aep_recipe
+from core.audit.engines.aep import AepWebSdkAuditEngine
+from core.platform.aep_websdk.rules import event_settings_for
 from tests.test_aep_form_start_rows import _detection, _form_results
 
 

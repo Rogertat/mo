@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from services.quick_scan.stats import _percentile
-from routers.quick_scan_routes import _results_to_response
+from core.quick_scan.stats import _percentile
+from controllers.quick_scan_controller import _results_to_response
 
 
 class TestDurationStats:

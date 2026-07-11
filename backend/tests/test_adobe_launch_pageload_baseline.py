@@ -1,6 +1,6 @@
 """Tests for Adobe Launch pageload baseline detection."""
 
-from services.adobe_launch_pageload_baseline import (
+from core.platform.launch.pageload_baseline import (
     components_include_page_send_beacon,
     resolve_skip_global_rule_from_property_rules,
     rule_name_indicates_global_pageload,

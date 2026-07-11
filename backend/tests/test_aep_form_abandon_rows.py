@@ -7,9 +7,9 @@ by Launch) whose source tracks started(input)/submitted(submit) per form and cal
 on pagehide/beforeunload only when started && !submitted.
 """
 
-from services.aep_heal_plan import AEP_HEAL_RECIPES, build_aep_heal_plan, resolve_aep_recipe
-from services.aep_websdk_audit_engine import AepWebSdkAuditEngine
-from services.websdk_rules import (
+from core.heal.aep.plan import AEP_HEAL_RECIPES, build_aep_heal_plan, resolve_aep_recipe
+from core.audit.engines.aep import AepWebSdkAuditEngine
+from core.platform.aep_websdk.rules import (
     event_delegate_for_trigger,
     event_settings_for,
     form_abandon_event_source,

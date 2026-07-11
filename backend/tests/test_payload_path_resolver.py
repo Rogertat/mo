@@ -1,6 +1,6 @@
 """Tests for payload path resolver."""
 
-from services.payload_path_resolver import (
+from core.payload_path_resolver import (
     extract_leaf_paths,
     humanize_path_segment,
     infer_datalayer_root,

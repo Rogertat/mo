@@ -8,8 +8,8 @@ from typing import List
 from sqlmodel import Session, select
 
 from models import TrackingBlueprintDB
-from services.tracking_blueprint_defaults import default_tracking_blueprint_rows
-from services.tracking_blueprint_models import TrackingBlueprintRegistry
+from core.tracking_blueprint_defaults import default_tracking_blueprint_rows
+from core.tracking_blueprint_models import TrackingBlueprintRegistry
 
 
 def load_tracking_blueprint_registry(session: Session) -> TrackingBlueprintRegistry:

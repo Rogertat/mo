@@ -39,18 +39,18 @@ from models import (
     PropertyDB,
     TypeDB,
 )
-from routers.base_routes import (
+from controllers.base_controller import (
     init_admin_user,
     init_entity_table,
     init_industries,
 )
-from services.audit_interaction_filter_service import (
+from core.audit_interaction_filter_service import (
     bootstrap_audit_interaction_filters,
 )
-from services.heal_interaction_config_service import (
+from core.heal.interaction_config import (
     bootstrap_heal_interaction_mappings,
 )
-from services.tracking_blueprint_service import (
+from core.contract.blueprint.registry import (
     bootstrap_tracking_blueprint_registry,
 )
 

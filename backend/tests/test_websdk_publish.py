@@ -14,7 +14,7 @@ import pytest
 from fastapi import HTTPException
 
 from tests.reactor_mock_helpers import mock_reactor_library_get_response
-from services.websdk_publish import (
+from core.platform.aep_websdk.publish import (
     LIBRARY_PUBLISH_SUBSTEPS,
     build_library_environment_relationship_payload,
     build_library_payload,
@@ -151,7 +151,7 @@ def test_resolve_environment_id_none_and_bad_body():
 
 
 def test_parse_environment_in_use_library_id():
-    from services.websdk_publish import (
+    from core.platform.aep_websdk.publish import (
         is_heal_library_name,
         parse_environment_in_use_library_id,
     )

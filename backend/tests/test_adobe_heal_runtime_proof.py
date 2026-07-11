@@ -1,4 +1,4 @@
-from services.launch_auto_heal.core.runtime_proof import (
+from core.launch_auto_heal.core.runtime_proof import (
     beacon_has_evar,
     beacon_has_event,
     build_runtime_proof_contracts,

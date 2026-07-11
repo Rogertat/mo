@@ -1,6 +1,6 @@
 import asyncio
 
-from services.adobe_launch_revision_wait import (
+from core.platform.launch.revision_wait import (
     pick_library_ready_revision_id,
     wait_for_launch_library_ready_revision,
 )

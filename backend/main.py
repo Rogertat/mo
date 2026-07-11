@@ -15,7 +15,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 try:
-    from services.audit_scheduler_service import scheduler_loop
+    from core.audit_scheduler_service import scheduler_loop
     audit_scheduler_available = True
 except Exception as e:
     audit_scheduler_available = False
@@ -85,8 +85,8 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 from pydantic import BaseModel
 
-from jwt_auth import _jwt_secret
-from monitoring.exception_handlers import register_exception_handlers
+from middleware.jwt_auth import _jwt_secret
+from middleware.exception_handlers import register_exception_handlers
 from monitoring.logging_config import setup_application_logging
 
 setup_application_logging()
@@ -203,7 +203,7 @@ except ImportError:
 
 # Import XRapper Analytics Validation
 try:
-    from validation_endpoints import router as validation_router
+    from controllers.validation_controller import router as validation_router
     validation_available = True
     logger.info("XRapper Analytics Validation module imported successfully")
 except ImportError as e:
@@ -715,9 +715,9 @@ async def startup_scheduler_event():
         try:
             # Always run schema bootstrap on service startup (including additive column fixes).
             create_db_and_tables()
-            from services.heal_interaction_config_service import bootstrap_heal_interaction_mappings
-            from services.audit_interaction_filter_service import bootstrap_audit_interaction_filters
-            from services.tracking_blueprint_service import bootstrap_tracking_blueprint_registry
+            from core.heal.interaction_config import bootstrap_heal_interaction_mappings
+            from core.audit_interaction_filter_service import bootstrap_audit_interaction_filters
+            from core.contract.blueprint.registry import bootstrap_tracking_blueprint_registry
 
             inserted = bootstrap_heal_interaction_mappings()
             if inserted:
@@ -758,7 +758,7 @@ async def shutdown_scheduler_event():
         logger.warning(f"Audit scheduler shutdown warning: {e}")
 
     try:
-        from services.quick_scan.browser_pool import browser_pool
+        from core.quick_scan.browser_pool import browser_pool
 
         await browser_pool.shutdown()
     except Exception as e:
@@ -857,7 +857,7 @@ app.add_middleware(
     expose_headers=["Content-Type", "Authorization", "X-Request-ID"],
 )
 
-from monitoring.request_logging import ApiRequestLoggingMiddleware
+from middleware.request_logging import ApiRequestLoggingMiddleware
 
 app.add_middleware(ApiRequestLoggingMiddleware)
 

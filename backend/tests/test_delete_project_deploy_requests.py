@@ -2,7 +2,7 @@
 
 from unittest.mock import MagicMock
 
-from routers.base_routes import _purge_deploy_requests_for_project
+from controllers.base_controller import _purge_deploy_requests_for_project
 
 
 def test_purge_deploy_requests_for_project_executes_delete():

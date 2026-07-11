@@ -6,7 +6,7 @@ engine) now share, so they can no longer disagree on the same site.
 
 from __future__ import annotations
 
-from services.aep_presence import aep_websdk_present
+from core.platform.aep_websdk.scan_detector import aep_websdk_present
 from env_defaults import (
     env_aep_edge_validation_enabled,
     env_aep_unified_presence_enabled,

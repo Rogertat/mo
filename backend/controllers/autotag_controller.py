@@ -4,7 +4,7 @@ from typing import List, Optional, Dict, Any
 from database import get_db, engine, DatabaseSessionManager
 from models import AutotagDB, ProjectDB, AutotagConfigureDB, ProjectCompleteDetailsDB, UserDB
 from jwt_auth import get_current_user
-from schemas import AutotagCreate, AutotagUpdate, Autotag, AutotagCompletionResponse, AutotagScriptResponse
+from models.autotag_schemas import AutotagCreate, AutotagUpdate, Autotag, AutotagCompletionResponse, AutotagScriptResponse
 import httpx
 import logging
 from pydantic import BaseModel, Field
@@ -26,23 +26,23 @@ from autotag_main import (
     resolve_adobe_credentials_from_storage,
     resolve_configured_launch_property_id,
 )
-from services.gtm_deploy_catalog import (
+from core.platform.gtm.deploy_catalog import (
     build_gtm_event_definitions_from_heal_rows,
     build_gtm_event_definitions_from_project_data,
 )
-from services.adobe_launch_integrity import normalize_launch_publish_environment
-from services.aep_config import (
+from core.platform.launch.integrity import normalize_launch_publish_environment
+from core.platform.aep_websdk.config import (
     resolve_aep_cloud_binding,
     resolve_aep_schema_binding,
     resolve_sandbox_name,
 )
-from services.launch_auto_heal.core.deploy_plan import (
+from core.launch_auto_heal.core.deploy_plan import (
     build_adobe_deploy_plan,
     resolve_scoped_project_data_for_heal,
     validate_heal_deploy_project_data,
 )
-from services.launch_auto_heal.core.runtime_proof import enrich_heal_rows_source_urls
-from services.adobe_launch_rule_components import (
+from core.launch_auto_heal.core.runtime_proof import enrich_heal_rows_source_urls
+from core.platform.launch.rule_components import (
     build_rule_component_payloads,
     build_send_beacon_settings,
     interaction_rule_requires_send_beacon,
@@ -52,8 +52,8 @@ from services.adobe_launch_rule_components import (
     validate_data_element_dependencies,
     validate_rules_send_beacon_readiness,
 )
-from services.launch_auto_heal.core.scenario_registry import heal_selection_requires_tracking_rules
-from services.launch_auto_heal.core.history import (
+from core.launch_auto_heal.core.scenario_registry import heal_selection_requires_tracking_rules
+from core.launch_auto_heal.core.history import (
     append_adobe_heal_history,
     build_heal_manifest_from_completion,
     load_adobe_manifest_from_config,
@@ -66,28 +66,28 @@ from services.launch_auto_heal.core.history import (
     ADOBE_HEAL_DEPLOY_STATUS_FAILED,
     update_adobe_heal_verification,
 )
-from services.adobe_rollback_service import (
+from core.platform.launch.rollback import (
     AdobeRollbackDbSaveError,
     execute_adobe_rollback,
     find_adobe_config_by_implementation_id,
 )
 from core.exceptions import AppError, ExternalServiceError, ValidationError
-from services.gtm_deploy_manifest import new_deploy_manifest, record_created, record_updated
-from services.gtm_rollback_service import (
+from core.platform.gtm.manifest import new_deploy_manifest, record_created, record_updated
+from core.platform.gtm.rollback import (
     GtmRollbackDbSaveError,
     append_gtm_heal_history,
     execute_gtm_rollback,
     finalize_deploy_workspace_after_publish,
     find_config_by_implementation_id,
 )
-from repositories.autotag_config_repository import close_read_session
-from services.gtm_workspace_utils import (
+from db.query.autotag_config_queries import close_read_session
+from core.platform.gtm.api_client import (
     create_container_workspace,
     persist_workspace_on_config,
     resolve_or_create_deploy_workspace,
     workspace_api_base,
 )
-from services.activity_log_service import (
+from core.governance.activity_log import (
     actor_fields,
     log_activity,
     log_activity_for_actor,
@@ -2397,7 +2397,7 @@ async def execute_autotag_implementation_with_db_update(
             )
 
         if original_audit_id:
-            from services.audit_workflow_timing import complete_auto_heal_stage
+            from core.audit_workflow_timing import complete_auto_heal_stage
 
             complete_auto_heal_stage(
                 int(original_audit_id),
@@ -2407,7 +2407,7 @@ async def execute_autotag_implementation_with_db_update(
 
         if heal_context.get("auto_verify"):
             try:
-                from services.launch_auto_heal.core.runtime_proof import run_post_heal_auto_verify
+                from core.launch_auto_heal.core.runtime_proof import run_post_heal_auto_verify
 
                 scoped_project_data = heal_context.get("scoped_project_data")
                 if not isinstance(scoped_project_data, dict):
@@ -2455,7 +2455,7 @@ async def execute_autotag_implementation_with_db_update(
     except Exception as e:
         if original_audit_id:
             try:
-                from services.audit_workflow_timing import complete_auto_heal_stage
+                from core.audit_workflow_timing import complete_auto_heal_stage
 
                 complete_auto_heal_stage(
                     int(original_audit_id),
@@ -2492,7 +2492,7 @@ async def execute_autotag_implementation_with_db_update(
         )
     finally:
         if launch_property_id:
-            from services.adobe_launch_deploy_lock import release_launch_property_deploy_lock
+            from core.platform.launch.deploy_lock import release_launch_property_deploy_lock
 
             release_launch_property_deploy_lock(launch_property_id, implementation_id)
 
@@ -2554,7 +2554,7 @@ async def save_autotag_configuration(
                 existing_schema_details = json.loads(existing_config.auto_tag_schema_details or "{}")
             except json.JSONDecodeError:
                 existing_schema_details = {}
-            from services.aep_config import merge_aep_connect_persisted_fields
+            from core.platform.aep_websdk.config import merge_aep_connect_persisted_fields
 
             auto_tag_schema_details = merge_aep_connect_persisted_fields(
                 existing_schema_details,
@@ -2583,8 +2583,8 @@ async def save_autotag_configuration(
             )
             if is_aep_websdk_connect:
                 from autotag_main import _detect_aep_modules_from_goals
-                from services.aep_client import resolve_aep_client
-                from services.aep_cloud_setup import ensure_aep_web_event_schema_for_connect
+                from core.platform.aep_websdk.aep_client import resolve_aep_client
+                from core.platform.aep_websdk.cloud_setup import ensure_aep_web_event_schema_for_connect
 
                 autotag_service = AutotagService()
                 try:
@@ -2650,7 +2650,7 @@ async def save_autotag_configuration(
                     and schema_result.get("dataset_id")
                     and schema_result.get("schema_id")
                 ):
-                    from services.aep_cloud_setup import ensure_property_datastream_aep_binding
+                    from core.platform.aep_websdk.cloud_setup import ensure_property_datastream_aep_binding
 
                     try:
                         bind_result = await ensure_property_datastream_aep_binding(
@@ -5197,7 +5197,7 @@ def _execute_gtm_implementation_with_db_update(
             )
             original_audit_id = (heal_context or {}).get("original_audit_id")
             if original_audit_id:
-                from services.audit_workflow_timing import complete_auto_heal_stage
+                from core.audit_workflow_timing import complete_auto_heal_stage
 
                 complete_auto_heal_stage(
                     int(original_audit_id),
@@ -5208,7 +5208,7 @@ def _execute_gtm_implementation_with_db_update(
         original_audit_id = (heal_context or {}).get("original_audit_id")
         if original_audit_id:
             try:
-                from services.audit_workflow_timing import complete_auto_heal_stage
+                from core.audit_workflow_timing import complete_auto_heal_stage
 
                 complete_auto_heal_stage(
                     int(original_audit_id),
@@ -5316,7 +5316,7 @@ async def trigger_gtm_implementation(
         }
         if request.original_audit_id:
             heal_context["original_audit_id"] = request.original_audit_id
-            from services.audit_workflow_timing import start_auto_heal_stage
+            from core.audit_workflow_timing import start_auto_heal_stage
 
             start_auto_heal_stage(
                 request.original_audit_id,
@@ -5613,7 +5613,7 @@ async def trigger_adobe_implementation(
             project_data, heal_context
         )
         validation_error = validate_heal_deploy_project_data(scoped_project_data, heal_context)
-        from services.audit_step_tracker import (
+        from core.audit_step_tracker import (
             STEP_VALIDATION,
             log_auto_heal_step,
             resolve_audit_logger_for_original_audit,
@@ -5648,7 +5648,7 @@ async def trigger_adobe_implementation(
 
         implementation_id = f"adobe_impl_{request.config_id}_{int(datetime.now(timezone.utc).timestamp())}"
 
-        from services.adobe_launch_deploy_lock import (
+        from core.platform.launch.deploy_lock import (
             acquire_launch_property_deploy_lock,
             launch_deploy_lock_conflict_message,
             release_launch_property_deploy_lock,
@@ -5665,7 +5665,7 @@ async def trigger_adobe_implementation(
             heal_deploy_step_count = 7
 
             if request.original_audit_id:
-                from services.audit_workflow_timing import start_auto_heal_stage
+                from core.audit_workflow_timing import start_auto_heal_stage
 
                 start_auto_heal_stage(
                     request.original_audit_id,
@@ -5786,7 +5786,7 @@ async def log_adobe_heal_validation(
 ):
     """Record Auto Heal prerequisite validation (including blockers) in application logs."""
     try:
-        from services.launch_auto_heal.core.validation_logging import log_heal_validation_result
+        from core.launch_auto_heal.core.validation_logging import log_heal_validation_result
 
         summary = log_heal_validation_result(
             project_id=request.project_id,
@@ -5824,8 +5824,8 @@ async def run_adobe_heal_runtime_proof(
     Uses Define Goals contracts + heal row scenario identity (not per-site regex).
     """
     try:
-        from services.launch_auto_heal.core.runtime_proof import run_heal_runtime_proof
-        from services.audit_step_tracker import log_verification_step, resolve_audit_logger_for_original_audit
+        from core.launch_auto_heal.core.runtime_proof import run_heal_runtime_proof
+        from core.audit_step_tracker import log_verification_step, resolve_audit_logger_for_original_audit
 
         result = await run_heal_runtime_proof(
             request.project_data,
@@ -5890,8 +5890,8 @@ async def compute_adobe_heal_impact(
     try:
         from sqlmodel import select
         from models import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB
-        from services.launch_auto_heal.core.impact import compute_heal_impact
-        from services.audit_weighted_scoring import scenarios_dicts_from_db_rows
+        from core.launch_auto_heal.core.impact import compute_heal_impact
+        from core.audit_weighted_scoring import scenarios_dicts_from_db_rows
 
         audit = db.get(AnalyticsPresenceAuditDB, request.original_audit_id)
         if not audit:
@@ -5940,7 +5940,7 @@ async def persist_adobe_heal_verification(
 
         impact = None
         if request.original_audit_id:
-            from services.launch_auto_heal.core.impact import apply_heal_impact_to_audit
+            from core.launch_auto_heal.core.impact import apply_heal_impact_to_audit
 
             impact = apply_heal_impact_to_audit(
                 db,
@@ -6048,7 +6048,7 @@ async def trigger_aep_implementation(
         property_id = resolve_configured_launch_property_id(schema_details)
 
         schema_binding = resolve_aep_schema_binding(schema_details, config.completion_details)
-        from services.aep_config import resolve_aep_dataset_id
+        from core.platform.aep_websdk.config import resolve_aep_dataset_id
 
         heal_context = {
             "issue_types": list(request.issue_types or []),
@@ -6170,7 +6170,7 @@ async def run_aep_heal_runtime_proof(
                 detail="No AEP Web SDK heal found for this configuration; nothing to verify.",
             )
 
-        from services.aep_heal_proof_service import real_audit_page_factory, run_aep_heal_proof_for_config
+        from core.heal.aep.proof_service import real_audit_page_factory, run_aep_heal_proof_for_config
 
         # Read-only: drives a headless browser + reads beacons; no Reactor writes, no rollback.
         return await run_aep_heal_proof_for_config(completion, page_factory=real_audit_page_factory)
@@ -6250,9 +6250,9 @@ async def rollback_aep_implementation(
         )
         environment_id = str(heal_result_details.get("environment_id") or "")
 
-        from services.aep_heal_run_logger import AepHealRunLogger, LoggingTagsClient
-        from services.aep_heal_setup import run_aep_heal_rollback
-        from services.tags_client import get_tags_client
+        from core.heal.aep.run_logger import AepHealRunLogger, LoggingTagsClient
+        from core.heal.aep.setup import run_aep_heal_rollback
+        from core.platform.aep_websdk.tags_client import get_tags_client
 
         rollback_run_logger = AepHealRunLogger(
             "rollback",
@@ -6664,7 +6664,7 @@ async def get_implementation_status(
         # (current_step counts the running step as finished, which showed 100% while
         # the last step was still working). Running steps earn half credit, and the
         # bar can never read 100 until the run itself is completed.
-        from services.implementation_progress import implementation_progress_percent
+        from core.governance.implementation_progress import implementation_progress_percent
 
         progress = implementation_progress_percent(
             steps,

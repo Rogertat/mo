@@ -6,11 +6,11 @@ call without changing engine behavior. A logging failure must never break a run.
 """
 import pytest
 
-from services.adobe_deploy_manifest import new_adobe_deploy_manifest
-from services.aep_heal_plan import build_aep_heal_plan
-from services.aep_heal_run_logger import AepHealRunLogger, LoggingTagsClient
-from services.aep_heal_setup import run_aep_heal_fix, run_aep_heal_rollback
-from services.tags_client import MockTagsClient
+from core.platform.launch.manifest import new_adobe_deploy_manifest
+from core.heal.aep.plan import build_aep_heal_plan
+from core.heal.aep.run_logger import AepHealRunLogger, LoggingTagsClient
+from core.heal.aep.setup import run_aep_heal_fix, run_aep_heal_rollback
+from core.platform.aep_websdk.tags_client import MockTagsClient
 
 
 def _new_logger(tmp_path, kind="deploy"):

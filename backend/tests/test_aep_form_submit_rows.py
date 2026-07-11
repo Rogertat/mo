@@ -11,12 +11,12 @@ capture helper, and the heal plan fanning out one scoped SUBMIT rule per form.
 
 import asyncio
 
-from services.aep_heal_plan import (
+from core.heal.aep.plan import (
     build_aep_heal_plan,
     build_scoped_rule_name,
     resolve_aep_recipe,
 )
-from services.aep_websdk_audit_engine import AepWebSdkAuditEngine
+from core.audit.engines.aep import AepWebSdkAuditEngine
 
 
 def _engine():

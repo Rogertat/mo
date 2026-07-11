@@ -1,0 +1,176 @@
+"""Bridge profile proof drivers to RuntimeProofRunner."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any, Awaitable, Callable, Dict, List, Optional
+
+from core.audit.data_layer_hook import AUDIT_DATA_LAYER_HOOK_SCRIPT as DATA_LAYER_HOOK_SCRIPT
+from core.heal.launch.core.proof_drivers.registry import (
+    get_proof_driver_key_for_row,
+    perform_proof_interaction,
+    resolve_proof_driver_key,
+)
+from core.heal.launch.core.proof_evidence import (
+    evaluate_negative_control_evidence,
+    evaluate_proof_driver_evidence,
+)
+from core.heal.launch.core.runtime_proof import (
+    SS_BEACON_PATH_RE,
+    normalize_heal_proof_url,
+)
+from core.runtime_proof_runner import ProofDriver
+
+logger = logging.getLogger(__name__)
+
+PageFactory = Callable[[], Awaitable[Any]]
+
+
+class ProfileProofDriver:
+    """
+    RuntimeProofRunner driver that dispatches by ``proof_driver_key``.
+
+    When no Playwright page is supplied, returns empty evidence (FAIL) unless
+    the row carries ``_mock_evidence`` for unit tests.
+    """
+
+    def __init__(
+        self,
+        page: Any = None,
+        *,
+        page_factory: Optional[PageFactory] = None,
+    ) -> None:
+        self._page = page
+        self._page_factory = page_factory
+
+    async def __call__(self, row: Dict[str, Any]) -> Dict[str, Any]:
+        mock = row.get("_mock_evidence")
+        if isinstance(mock, dict):
+            return dict(mock)
+
+        page = self._page
+        owns_page = False
+        if page is None and self._page_factory is not None:
+            page = await self._page_factory()
+            owns_page = True
+
+        if page is None:
+            return {
+                "beacon_count": 0,
+                "matched_event_name": False,
+                "has_correlation_id": False,
+                "samples": [],
+                "control_fired": False,
+            }
+
+        try:
+            return await self._run_with_page(page, row)
+        finally:
+            if owns_page:
+                try:
+                    await page.close()
+                except Exception:  # noqa: BLE001
+                    logger.debug("failed to close proof page", exc_info=True)
+
+    async def _run_with_page(self, page: Any, row: Dict[str, Any]) -> Dict[str, Any]:
+        url = normalize_heal_proof_url(row.get("source_url") or row.get("url"))
+        correlation_id = str(row.get("_correlation_id") or "")
+        is_control = bool(row.get("_control"))
+        driver_key = resolve_proof_driver_key(row)
+        wait_ms = int(row.get("proof_wait_ms") or 500)
+        datalayer_event_name = str(row.get("datalayer_event_name") or "")
+        event_id = row.get("event_id")
+
+        if not url:
+            return {
+                "beacon_count": 0,
+                "matched_event_name": False,
+                "has_correlation_id": False,
+                "samples": [],
+                "control_fired": False,
+            }
+
+        beacon_urls: List[str] = []
+
+        def on_request(request) -> None:
+            req_url = str(request.url or "")
+            if SS_BEACON_PATH_RE.search(req_url) and req_url not in beacon_urls:
+                beacon_urls.append(req_url)
+
+        page.on("request", on_request)
+        await page.add_init_script(DATA_LAYER_HOOK_SCRIPT)
+
+        context = {
+            "source_url": url,
+            "scenario_id": row.get("scenario_id"),
+            "element_context": row.get("element_context") or {},
+            "interaction_filter_key": row.get("interaction_filter_key"),
+            "datalayer_event_name": datalayer_event_name,
+        }
+
+        try:
+            if driver_key != "page_load" or is_control:
+                await page.goto(url, wait_until="domcontentloaded", timeout=45000)
+                await page.wait_for_timeout(1000)
+            await perform_proof_interaction(
+                page,
+                driver_key,
+                context,
+                negative_control=is_control,
+            )
+            await page.wait_for_timeout(wait_ms)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("proof interaction failed for %s: %s", row.get("row_key"), exc)
+            return {
+                "beacon_count": 0,
+                "matched_event_name": False,
+                "has_correlation_id": False,
+                "samples": [],
+                "control_fired": False,
+            }
+
+        if is_control:
+            return evaluate_negative_control_evidence(
+                beacon_urls,
+                datalayer_event_name=datalayer_event_name,
+                event_id=event_id,
+            )
+
+        return evaluate_proof_driver_evidence(
+            beacon_urls,
+            correlation_id=correlation_id,
+            datalayer_event_name=datalayer_event_name,
+            event_id=event_id,
+        )
+
+
+def create_profile_proof_driver(
+    page: Any = None,
+    *,
+    page_factory: Optional[PageFactory] = None,
+) -> ProofDriver:
+    """Factory for a ProfileProofDriver compatible with RuntimeProofRunner."""
+    driver = ProfileProofDriver(page=page, page_factory=page_factory)
+    return driver.__call__
+
+
+def proof_wait_ms_for_row(row: Dict[str, Any]) -> int:
+    """Read proof_wait_ms from row or resolve from interaction profile."""
+    explicit = row.get("proof_wait_ms")
+    if explicit is not None:
+        return int(explicit)
+    try:
+        from core.heal.launch.interactions.registry import get_profile_for_row
+
+        return get_profile_for_row(row).proof_wait_ms
+    except (KeyError, ValueError):
+        return 500
+
+
+__all__ = [
+    "ProfileProofDriver",
+    "create_profile_proof_driver",
+    "get_proof_driver_key_for_row",
+    "proof_wait_ms_for_row",
+    "resolve_proof_driver_key",
+]

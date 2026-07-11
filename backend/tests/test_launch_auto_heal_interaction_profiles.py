@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import pytest
 
-from services.launch_auto_heal.interactions.base import COARSE_BUCKETS, InteractionHealProfile
-from services.launch_auto_heal.interactions.click import profile as click
-from services.launch_auto_heal.interactions.form import profile as form
-from services.launch_auto_heal.interactions.hover import profile as hover
-from services.launch_auto_heal.interactions.page_load import profile as page_load
-from services.launch_auto_heal.interactions.scroll import profile as scroll
-from services.launch_auto_heal.interactions.search import profile as search
-from services.launch_auto_heal.interactions.video import profile as video
-from services.launch_auto_heal.interactions.registry import (
+from core.launch_auto_heal.interactions.base import COARSE_BUCKETS, InteractionHealProfile
+from core.launch_auto_heal.interactions.click import profile as click
+from core.launch_auto_heal.interactions.form import profile as form
+from core.launch_auto_heal.interactions.hover import profile as hover
+from core.launch_auto_heal.interactions.page_load import profile as page_load
+from core.launch_auto_heal.interactions.scroll import profile as scroll
+from core.launch_auto_heal.interactions.search import profile as search
+from core.launch_auto_heal.interactions.video import profile as video
+from core.launch_auto_heal.interactions.registry import (
     clear_profiles_cache,
     derive_coarse_bucket,
     get_profile_by_bucket,

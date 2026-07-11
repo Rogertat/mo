@@ -1,6 +1,6 @@
 """Tests for audit workflow performance timing."""
 
-from services.audit_workflow_timing import (
+from core.audit_workflow_timing import (
     STAGE_AUDIT,
     STAGE_DIAGNOSIS,
     AuditWorkflowTiming,

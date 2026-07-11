@@ -1,12 +1,12 @@
 """Integration tests for form/scroll prescriptive enrich + heal contract flow."""
 
-from services.launch_auto_heal.core.deploy_plan import validate_heal_deploy_project_data
-from services.goal_generator import generate_from_contract_dicts
-from services.interaction_probes.prescriptive_probe import (
+from core.launch_auto_heal.core.deploy_plan import validate_heal_deploy_project_data
+from core.contract.goal_generator import generate_from_contract_dicts
+from core.interaction_probes.prescriptive_probe import (
     enrich_form_scenario_prescriptive,
     enrich_scroll_scenario_prescriptive,
 )
-from services.tracking_contract_comparator import GAP_MISSING_TRACKING
+from core.contract.comparator import GAP_MISSING_TRACKING
 
 
 def test_form_prescriptive_enrich_produces_healable_contract():

@@ -169,7 +169,7 @@ class TestBaseRoutes:
     @pytest.mark.unit
     def test_register_user_success(self, client, sample_user, mock_db_session):
         """Test successful user registration (admin-only endpoint, returns 200)"""
-        with patch('routers.base_routes.create_user') as mock_create:
+        with patch('controllers.base_controller.create_user') as mock_create:
             mock_create.return_value = make_user_db(sample_user)
 
             response = client.post("/api/register", json=sample_user)
@@ -214,7 +214,7 @@ class TestBaseRoutes:
     @pytest.mark.unit
     def test_login_success(self, client, sample_user, mock_db_session):
         """Test successful login"""
-        with patch('routers.base_routes.authenticate_user') as mock_auth:
+        with patch('controllers.base_controller.authenticate_user') as mock_auth:
             mock_auth.return_value = make_user_db(sample_user)
 
             login_data = {
@@ -228,7 +228,7 @@ class TestBaseRoutes:
     @pytest.mark.unit
     def test_login_invalid_credentials(self, client, mock_db_session):
         """Test login with invalid credentials"""
-        with patch('routers.base_routes.authenticate_user') as mock_auth:
+        with patch('controllers.base_controller.authenticate_user') as mock_auth:
             mock_auth.return_value = False  # Authentication failed
 
             login_data = {
@@ -669,14 +669,14 @@ class TestIntegration:
         }
 
         # Register user
-        with patch('routers.base_routes.create_user') as mock_create:
+        with patch('controllers.base_controller.create_user') as mock_create:
             mock_create.return_value = make_user_db(user_data)
 
             register_response = client.post("/api/register", json=user_data)
             assert register_response.status_code == 200
 
         # Login with registered user
-        with patch('routers.base_routes.authenticate_user') as mock_auth:
+        with patch('controllers.base_controller.authenticate_user') as mock_auth:
             mock_auth.return_value = make_user_db(user_data)
 
             login_data = {

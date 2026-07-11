@@ -7,7 +7,7 @@ Analytics (/b/ss/), GA4, or unparseable AEP beacons.
 """
 import json
 
-from services.interaction_probes.beacon_capture import (
+from core.interaction_probes.beacon_capture import (
     CapturedBeacon,
     CaptureResult,
     aep_event_type_is_interaction,

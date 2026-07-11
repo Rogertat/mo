@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from services.adobe_launch_copublish_session import (
+from core.platform.launch.copublish_session import (
     LaunchCoPublishSession,
     gather_with_concurrency_limit,
 )

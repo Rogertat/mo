@@ -1,16 +1,16 @@
 """Tests for blueprint-generated Define Goals from tracking contracts."""
 
-from services.launch_auto_heal.core.metrics_matcher import heal_row_matches_metric, list_metric_specs_from_goals
-from services.launch_auto_heal.core.deploy_plan import validate_heal_deploy_project_data
-from services.goal_generator import (
+from core.launch_auto_heal.core.metrics_matcher import heal_row_matches_metric, list_metric_specs_from_goals
+from core.launch_auto_heal.core.deploy_plan import validate_heal_deploy_project_data
+from core.contract.goal_generator import (
     SOURCE_BLUEPRINT_GENERATED,
     dedupe_contracts,
     generate_from_contract_dicts,
     generate_goal_tree_from_contracts,
 )
-from services.tracking_blueprint_defaults import default_tracking_blueprint_rows
-from services.tracking_blueprint_models import TrackingBlueprint
-from services.tracking_contract_generator import generate_contract_from_blueprint
+from core.tracking_blueprint_defaults import default_tracking_blueprint_rows
+from core.tracking_blueprint_models import TrackingBlueprint
+from core.contract.generator import generate_contract_from_blueprint
 
 
 class _Row:
@@ -83,7 +83,7 @@ def test_generated_goals_match_click_to_phone_row():
 
 
 def test_generate_gtm_metric_push_target():
-    from services.tracking_blueprint_defaults import default_tracking_blueprint_rows
+    from core.tracking_blueprint_defaults import default_tracking_blueprint_rows
 
     rows = {
         (row["platform"], row["interaction_filter_key"]): row

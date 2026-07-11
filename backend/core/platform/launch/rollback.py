@@ -1,0 +1,744 @@
+"""Rollback Adobe Launch Auto Heal deploy by deleting manifest-tracked entities."""
+
+
+
+from __future__ import annotations
+
+
+
+import json
+
+import logging
+
+import time
+
+from datetime import datetime, timezone
+
+from typing import Any, Dict, List, Optional, Tuple
+
+
+
+from sqlmodel import Session
+
+
+
+from autotag_main import AdobeCredentials, autotag_service, resolve_adobe_credentials_from_storage
+
+from core.exceptions import (
+
+    AdobeRollbackDbSaveError,
+
+    ConflictError,
+
+    ExternalServiceError,
+
+    NotFoundError,
+
+    ValidationError,
+
+)
+
+from core.structured_logging import log_error, log_info, log_warning
+
+from db.query.autotag_config_queries import (
+    close_read_session,
+    find_config_by_implementation_id,
+    persist_schema_details_fresh_session,
+)
+
+from core.adobe_deploy_manifest import filter_manifest_for_rollback, manifest_rollback_resource_ids
+
+from core.launch_auto_heal.core.history import (
+
+    load_adobe_heal_history_entry,
+
+    mark_adobe_manifest_rolled_back,
+
+    materialize_adobe_heal_manifest_from_completion,
+
+    append_adobe_heal_history,
+
+    is_adobe_heal_rollback_eligible,
+
+    ADOBE_HEAL_DEPLOY_STATUS_RUNNING,
+
+    ADOBE_HEAL_DEPLOY_STATUS_FAILED,
+
+)
+
+from core.adobe_launch_integrity import normalize_launch_publish_environment
+
+
+
+logger = logging.getLogger(__name__)
+
+
+
+DELETE_PACE_SEC = 1.2
+
+
+
+# Backward-compatible re-export for existing imports.
+
+__all__ = [
+
+    "AdobeRollbackDbSaveError",
+
+    "execute_adobe_rollback",
+
+    "find_adobe_config_by_implementation_id",
+
+]
+
+
+
+
+
+def find_adobe_config_by_implementation_id(
+
+    db: Session,
+
+    implementation_id: str,
+
+    project_id: Optional[int] = None,
+
+):
+
+    return find_config_by_implementation_id(db, implementation_id, project_id=project_id)
+
+
+
+
+
+def _credentials_from_schema(schema: Dict[str, Any]) -> AdobeCredentials:
+
+    return resolve_adobe_credentials_from_storage(schema)
+
+
+
+
+
+def _not_found_message(implementation_id: str) -> str:
+
+    return (
+
+        f"Implementation '{implementation_id}' was not found. "
+
+        "Refresh the audit page to reload heal history from the server, "
+
+        "then roll back using a completed Auto Heal deploy."
+
+    )
+
+
+
+
+
+async def _delete_manifest_entities(
+
+    access_token: str,
+
+    credentials: AdobeCredentials,
+
+    created: Dict[str, List[Dict[str, str]]],
+
+) -> Tuple[Dict[str, List[Dict[str, str]]], List[str]]:
+
+    deleted: Dict[str, List[Dict[str, str]]] = {"rules": [], "data_elements": []}
+
+    errors: List[str] = []
+
+
+
+    for rule in created.get("rules") or []:
+
+        rule_id = str(rule.get("id") or "").strip()
+
+        rule_name = str(rule.get("name") or "").strip()
+
+        if not rule_id:
+
+            continue
+
+        ok = await autotag_service.delete_launch_resource(
+
+            access_token, credentials, "rules", rule_id
+
+        )
+
+        if ok:
+
+            deleted["rules"].append({"id": rule_id, "name": rule_name})
+
+        else:
+
+            errors.append(f"rule {rule_name or rule_id}: delete failed")
+
+        time.sleep(DELETE_PACE_SEC)
+
+
+
+    for element in created.get("data_elements") or []:
+
+        element_id = str(element.get("id") or "").strip()
+
+        element_name = str(element.get("name") or "").strip()
+
+        if not element_id:
+
+            continue
+
+        ok = await autotag_service.delete_launch_resource(
+
+            access_token, credentials, "data_elements", element_id
+
+        )
+
+        if ok:
+
+            deleted["data_elements"].append({"id": element_id, "name": element_name})
+
+        else:
+
+            errors.append(f"data element {element_name or element_id}: delete failed")
+
+        time.sleep(DELETE_PACE_SEC)
+
+
+
+    return deleted, errors
+
+
+
+
+
+def _validate_rollback_preconditions(
+
+    config,
+
+    *,
+
+    implementation_id: str,
+
+    config_id: int,
+
+    project_id: int,
+
+) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
+
+    if not config:
+
+        raise NotFoundError(
+
+            _not_found_message(implementation_id),
+
+            client_message=_not_found_message(implementation_id),
+
+        )
+
+    if config.id != config_id:
+
+        raise ValidationError(
+
+            "Config ID does not match implementation",
+
+            client_message="Config ID does not match implementation",
+
+        )
+
+    if config.project_id != project_id:
+
+        raise ValidationError(
+
+            "Config ID and Project ID mismatch",
+
+            client_message="Project ID does not match configuration",
+
+        )
+
+
+
+    manifest, history_item = load_adobe_heal_history_entry(config, implementation_id)
+
+    if manifest:
+
+        deploy_status = str(manifest.get("deploy_status") or "").strip().lower()
+
+        if deploy_status == ADOBE_HEAL_DEPLOY_STATUS_RUNNING:
+
+            raise ConflictError(
+
+                f"Implementation '{implementation_id}' deploy still running",
+
+                client_message=(
+
+                    f"Implementation '{implementation_id}' is still deploying. "
+
+                    "Wait for Auto Heal to finish, then try Roll Back again."
+
+                ),
+
+            )
+
+        if deploy_status == ADOBE_HEAL_DEPLOY_STATUS_FAILED:
+
+            raise ValidationError(
+
+                f"Implementation '{implementation_id}' deploy failed",
+
+                client_message=(
+
+                    f"Implementation '{implementation_id}' failed during deploy "
+
+                    "and has nothing to roll back. Run Auto Heal again, then roll back the new deploy."
+
+                ),
+
+            )
+
+
+
+    if not manifest:
+
+        manifest = materialize_adobe_heal_manifest_from_completion(config, implementation_id)
+
+        if manifest:
+
+            append_adobe_heal_history(
+
+                config,
+
+                implementation_id,
+
+                manifest,
+
+                actor_email=manifest.get("healed_by_email"),
+
+                actor_user_id=manifest.get("healed_by_user_id"),
+
+            )
+
+            try:
+
+                persist_schema_details_fresh_session(
+
+                    int(config.id),
+
+                    auto_tag_schema_details=config.auto_tag_schema_details,
+
+                )
+
+            except Exception as exc:
+
+                log_warning(
+
+                    logger,
+
+                    "Adobe heal manifest materialized before rollback but schema save failed",
+
+                    implementation_id=implementation_id,
+
+                    config_id=config.id,
+
+                    error=str(exc),
+
+                    exc_info=True,
+
+                )
+
+            _, history_item = load_adobe_heal_history_entry(config, implementation_id)
+
+
+
+    if not manifest:
+
+        raise NotFoundError(
+
+            _not_found_message(implementation_id),
+
+            client_message=_not_found_message(implementation_id),
+
+        )
+
+    if not is_adobe_heal_rollback_eligible(
+
+        manifest,
+
+        history_item=history_item if isinstance(history_item, dict) else None,
+
+    ):
+
+        raise ConflictError(
+
+            f"Implementation '{implementation_id}' not rollback eligible",
+
+            client_message=(
+
+                f"Implementation '{implementation_id}' is not ready for rollback. "
+
+                "Wait for Auto Heal to finish, refresh the audit page, then try again."
+
+            ),
+
+        )
+
+    if manifest.get("rolled_back"):
+
+        raise ValidationError(
+
+            f"Implementation '{implementation_id}' already rolled back",
+
+            client_message="This implementation was already rolled back",
+
+        )
+
+
+
+    return manifest, history_item if isinstance(history_item, dict) else None
+
+
+
+
+
+async def execute_adobe_rollback(
+
+    db: Session,
+
+    *,
+
+    implementation_id: str,
+
+    config_id: int,
+
+    project_id: int,
+
+    include_base: bool = False,
+
+    rolled_back_by_email: Optional[str] = None,
+
+    rolled_back_by_user_id: Optional[int] = None,
+
+) -> Dict[str, Any]:
+
+    config = find_config_by_implementation_id(
+
+        db,
+
+        implementation_id,
+
+        project_id=project_id,
+
+    )
+
+    manifest, _history_item = _validate_rollback_preconditions(
+
+        config,
+
+        implementation_id=implementation_id,
+
+        config_id=config_id,
+
+        project_id=project_id,
+
+    )
+
+
+
+    heal_context = manifest.get("heal_context") or {}
+
+    if include_base is False and heal_context.get("deploy_all_goals"):
+
+        include_base = True
+
+
+
+    scoped = filter_manifest_for_rollback(
+
+        manifest,
+
+        scenario_ids=list(heal_context.get("scenario_ids") or []),
+
+        include_base=include_base,
+
+    )
+
+    created = scoped.get("created") or {}
+
+
+
+    try:
+
+        schema = json.loads(config.auto_tag_schema_details or "{}")
+
+    except json.JSONDecodeError:
+
+        schema = {}
+
+
+
+    property_id = str(
+
+        manifest.get("property_id")
+
+        or schema.get("property_id")
+
+        or schema.get("selected_existing_property")
+
+        or ""
+
+    ).strip()
+
+    if not property_id:
+
+        raise ValidationError(
+
+            "Adobe Launch property id missing from heal manifest",
+
+            client_message="Adobe Launch property id is missing from heal manifest",
+
+        )
+
+
+
+    credentials = _credentials_from_schema(schema)
+
+    if not credentials.client_secret or not credentials.api_key or not credentials.ims_org:
+
+        raise ValidationError(
+
+            "Adobe credentials incomplete",
+
+            client_message="Adobe credentials are incomplete",
+
+        )
+
+
+
+    db_config_id = int(config.id)
+
+    schema_snapshot = json.dumps(schema)
+
+
+
+    close_read_session(db, context="Adobe rollback")
+
+
+
+    access_token = await autotag_service.authenticate(credentials)
+
+    rollback_resource_ids = manifest_rollback_resource_ids(created)
+
+
+
+    library_build: Dict[str, Any] = {}
+
+    library_publish_error: Optional[str] = None
+
+    try:
+
+        environments = await autotag_service.list_property_environments(
+
+            access_token, credentials, property_id
+
+        )
+
+        library_name = f"Auto Heal Rollback {datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
+
+        publish_environment = normalize_launch_publish_environment(
+
+            heal_context.get("publish_environment")
+
+        )
+
+        library_build = await autotag_service.publish_launch_rollback(
+
+            access_token,
+
+            credentials,
+
+            property_id,
+
+            environments,
+
+            library_name,
+
+            rollback_resource_ids,
+
+            target_environment=publish_environment,
+
+        )
+
+    except Exception as exc:
+
+        library_publish_error = str(exc)
+
+        log_warning(
+
+            logger,
+
+            "Adobe rollback library publish failed",
+
+            implementation_id=implementation_id,
+
+            config_id=db_config_id,
+
+            error=library_publish_error,
+
+            exc_info=True,
+
+        )
+
+
+
+    deleted, errors = await _delete_manifest_entities(access_token, credentials, created)
+
+
+
+    if library_publish_error and errors and not any(deleted.values()):
+
+        raise ExternalServiceError(
+
+            f"Rollback library publish failed: {library_publish_error}; " + "; ".join(errors[:8]),
+
+            client_message=(
+
+                f"Rollback library publish failed: {library_publish_error}; "
+
+                + "; ".join(errors[:8])
+
+            ),
+
+        )
+
+    if errors and not any(deleted.values()) and not library_build.get("library_id"):
+
+        raise ExternalServiceError(
+
+            "; ".join(errors[:8]),
+
+            client_message="; ".join(errors[:8]),
+
+        )
+
+
+
+    rollback_result = {
+
+        "deleted": deleted,
+
+        "errors": errors,
+
+        "library_build": library_build,
+
+        "library_publish_error": library_publish_error,
+
+        "property_id": property_id,
+
+    }
+
+
+
+    class _ConfigProxy:
+
+        def __init__(self, schema_str: str):
+
+            self.auto_tag_schema_details = schema_str
+
+
+
+    config_proxy = _ConfigProxy(schema_snapshot)
+
+    mark_adobe_manifest_rolled_back(
+
+        config_proxy,
+
+        implementation_id,
+
+        rollback_result=rollback_result,
+
+        rolled_back_by_email=rolled_back_by_email,
+
+        rolled_back_by_user_id=rolled_back_by_user_id,
+
+    )
+
+    updated_schema = config_proxy.auto_tag_schema_details
+
+
+
+    adobe_result = {
+
+        "implementation_id": implementation_id,
+
+        "status": "completed",
+
+        "adobe_rollback_status": "completed",
+
+        "deleted": deleted,
+
+        "errors": errors,
+
+        "library_build": library_build,
+
+    }
+
+
+
+    try:
+
+        persist_schema_details_fresh_session(
+
+            db_config_id,
+
+            auto_tag_schema_details=updated_schema,
+
+        )
+
+    except Exception as exc:
+
+        log_error(
+
+            logger,
+
+            "Adobe rollback DB save failed after successful Launch changes",
+
+            implementation_id=implementation_id,
+
+            config_id=db_config_id,
+
+            error=str(exc),
+
+        )
+
+        raise AdobeRollbackDbSaveError(
+
+            "Adobe Launch rollback completed, but saving status to the app failed.",
+
+            adobe_result,
+
+        ) from exc
+
+
+
+    log_info(
+
+        logger,
+
+        "Adobe Launch rollback completed successfully",
+
+        implementation_id=implementation_id,
+
+        config_id=db_config_id,
+
+        project_id=project_id,
+
+    )
+
+    return {
+
+        **adobe_result,
+
+        "message": "Adobe Launch rollback completed successfully",
+
+    }
+

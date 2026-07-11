@@ -13,7 +13,7 @@ from sqlalchemy import inspect, text
 from sqlmodel import create_engine
 
 from database import create_connection_string
-from services.legacy_audit_group_backfill import (
+from core.legacy_audit_group_backfill import (
     extract_audit_type_from_details,
     parse_technical_details,
 )

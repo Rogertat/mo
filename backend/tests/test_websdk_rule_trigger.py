@@ -5,7 +5,7 @@ rule does nothing live.
 """
 import json
 
-from services.websdk_rules import (
+from core.platform.aep_websdk.rules import (
     build_rule_event_component_payload,
     default_event_settings,
     event_delegate_for_trigger,
@@ -70,7 +70,7 @@ def test_dropdown_trigger_selector_matches_probe_controls():
     # The deployed dropdown rule must fire on the SAME controls dropdown_probe detects — otherwise
     # the heal "resolves" to a recipe but never tracks the dropdown on the live page. This locks in
     # the efficacy fix and guards against silently inheriting the generic-click selector again.
-    from services.interaction_probes.dropdown_probe import DROPDOWN_SELECTOR
+    from core.interaction_probes.dropdown_probe import DROPDOWN_SELECTOR
 
     assert event_delegate_for_trigger("dropdown") == "core::events::click"
     selector = default_event_settings("dropdown")["elementSelector"]

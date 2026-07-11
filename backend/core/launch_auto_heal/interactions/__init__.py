@@ -1,21 +1,5 @@
-"""Interaction heal profiles for Adobe Launch Auto-Heal."""
+"""Compat shim — canonical module is ``core.heal.launch.interactions``."""
+import importlib as _importlib
 
-from core.launch_auto_heal.interactions.base import (
-    COARSE_BUCKETS,
-    InteractionHealProfile,
-)
-from core.launch_auto_heal.interactions.registry import (
-    derive_coarse_bucket,
-    get_profile_by_bucket,
-    get_profile_for_row,
-    list_coarse_buckets,
-)
-
-__all__ = [
-    "COARSE_BUCKETS",
-    "InteractionHealProfile",
-    "derive_coarse_bucket",
-    "get_profile_by_bucket",
-    "get_profile_for_row",
-    "list_coarse_buckets",
-]
+_mod = _importlib.import_module("core.heal.launch.interactions")
+globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})

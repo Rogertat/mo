@@ -2,7 +2,7 @@
 
 import json
 
-from services.aep_xdm_utils import (
+from core.platform.aep_websdk.xdm_utils import (
     dedupe_aep_hits_by_payload,
     describe_aep_cta_miss_reason,
     enrich_aep_cta_hits_link_click_fields,

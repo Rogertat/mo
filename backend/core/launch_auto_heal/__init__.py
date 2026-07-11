@@ -1,6 +1,5 @@
-"""Adobe Launch Auto-Heal package.
+"""Compat shim — canonical module is ``core.heal.launch``."""
+import importlib as _importlib
 
-Import submodules directly, e.g. ``services.launch_auto_heal.core.deploy_plan``.
-"""
-
-__all__: list[str] = []
+_mod = _importlib.import_module("core.heal.launch")
+globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})

@@ -1,9 +1,8 @@
-"""Backward-compatible entry point for running migrations in backend/migrations/."""
+"""Backward-compatible entry point — canonical runner is ``db/migration/run_migration.py``."""
 
 from __future__ import annotations
 
 import runpy
-import sys
 from pathlib import Path
 
 _MIGRATION_RUNNER = Path(__file__).resolve().parent / "db" / "migration" / "run_migration.py"

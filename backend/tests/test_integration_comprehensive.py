@@ -5,7 +5,7 @@ Tests complete workflows and interactions between components.
 Rewritten against the CURRENT API surface:
 - Project/user endpoints now require JWT auth -> tests override the real
   jwt_auth.get_current_user dependency via app.dependency_overrides (patching
-  routers.base_routes.get_db never worked with Depends and the old tests were
+  controllers.base_controller.get_db never worked with Depends and the old tests were
   silently running unauthenticated).
 - DB access goes through the get_db / get_db_readonly dependencies -> both are
   overridden with a Mock session; no live database is touched.
@@ -131,14 +131,14 @@ class TestUserProjectWorkflow:
         )
 
         mock_db_session.exec.return_value.first.return_value = None  # email not taken
-        with patch("routers.base_routes.create_user", return_value=new_user):
+        with patch("controllers.base_controller.create_user", return_value=new_user):
             register_response = auth_client.post("/api/register", json=user_data)
         assert register_response.status_code == 200
         assert register_response.json()["email"] == user_data["email"]
 
         # Step 2: Login
-        with patch("routers.base_routes.init_admin_user"):
-            with patch("routers.base_routes.authenticate_user", return_value=new_user):
+        with patch("controllers.base_controller.init_admin_user"):
+            with patch("controllers.base_controller.authenticate_user", return_value=new_user):
                 login_response = auth_client.post(
                     "/api/login",
                     json={"email": user_data["email"], "password": user_data["password"]},

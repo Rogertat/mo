@@ -2,11 +2,11 @@
 
 import pytest
 
-from services.url_protocol import (
+from util.url_protocol import (
     ensure_url_with_protocol,
     is_localhost_host,
 )
-from services.quick_scan.url_utils import normalize_url
+from core.quick_scan.url_utils import normalize_url
 
 
 @pytest.mark.parametrize(

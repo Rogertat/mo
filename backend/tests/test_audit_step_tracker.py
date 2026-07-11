@@ -1,5 +1,5 @@
-from services.audit_logger import AuditLogger
-from services.audit_step_tracker import (
+from core.audit_logger import AuditLogger
+from core.audit_step_tracker import (
     AuditStepTracker,
     STEP_BEACON_CAPTURE,
     STEP_DATA_LAYER_CAPTURE,
@@ -105,8 +105,8 @@ def test_log_data_layer_capture_step_skipped_when_not_required():
 
 
 def test_log_interaction_detection_step_skipped_for_page_load_only_scope():
-    from services.audit_interaction_scope import InteractionScopeRunner
-    from services.audit_step_tracker import (
+    from core.audit_interaction_scope import InteractionScopeRunner
+    from core.audit_step_tracker import (
         STEP_INTERACTION_DETECTION,
         log_interaction_detection_step,
     )

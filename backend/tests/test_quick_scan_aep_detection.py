@@ -7,7 +7,7 @@ Fixes verified here:
   * Edge-request matching is the strict Adobe path match, so non-Adobe '/ee'-ish traffic
     (CloudFront chunks, Glassbox, Google Ads) no longer counts as AEP — closes the panera false positive.
 """
-from services.quick_scan.detection import AnalyticsDetectionState, compile_results
+from core.quick_scan.detection import AnalyticsDetectionState, compile_results
 
 
 def _js(**overrides):

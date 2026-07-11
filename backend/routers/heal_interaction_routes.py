@@ -1,1 +1,0 @@
-from controllers.heal_interaction_controller import router

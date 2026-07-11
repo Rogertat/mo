@@ -1,4 +1,4 @@
-from services.advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+from core.audit.engines.launch import AdvancedAnalyticsAuditEngine
 
 
 def test_ga4_batched_ep_params_do_not_smear_across_events():

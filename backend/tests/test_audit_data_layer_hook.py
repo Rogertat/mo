@@ -1,10 +1,10 @@
 """Tests for audit Data Layer capture hook script."""
 
-from services.audit_data_layer_hook import (
+from core.audit_data_layer_hook import (
     AUDIT_DATA_LAYER_HOOK_SCRIPT,
     as_self_invoking_init_script,
 )
-from services.launch_auto_heal.core.runtime_proof import DATA_LAYER_HOOK_SCRIPT
+from core.launch_auto_heal.core.runtime_proof import DATA_LAYER_HOOK_SCRIPT
 
 
 def test_audit_and_heal_share_canonical_hook_script():

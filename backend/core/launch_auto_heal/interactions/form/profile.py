@@ -1,12 +1,5 @@
-"""Form heal profile — form lifecycle phases and authentication inputs."""
+"""Compat shim — canonical module is ``core.heal.launch.interactions.form.profile``."""
+import importlib as _importlib
 
-from __future__ import annotations
-
-from core.launch_auto_heal.interactions.base import BUCKET_FOLDER_TO_COARSE
-from core.launch_auto_heal.interactions.registry import get_profile_by_bucket
-
-BUCKET = BUCKET_FOLDER_TO_COARSE["form"]
-
-
-def get_profile():
-    return get_profile_by_bucket(BUCKET)
+_mod = _importlib.import_module("core.heal.launch.interactions.form.profile")
+globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})

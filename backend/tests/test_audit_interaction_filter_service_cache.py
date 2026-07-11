@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from services import audit_interaction_filter_service as svc
-from services.audit_interaction_filter_mappings import AuditInteractionFilterKey, AuditInteractionFilters
+from core.audit import interaction_filter_service as svc
+from core.audit.interaction_filter_mappings import AuditInteractionFilterKey, AuditInteractionFilters
 
 
 @pytest.fixture(autouse=True)

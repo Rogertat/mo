@@ -1,6 +1,6 @@
 """Tests for contract-driven Adobe Launch Auto Heal."""
 
-from services.launch_auto_heal.core.contract_bridge import (
+from core.launch_auto_heal.core.contract_bridge import (
     enrich_scoped_project_data_with_contracts,
     extract_contracts_from_heal_rows,
     merge_contract_goals_into_scoped_data,
@@ -8,12 +8,12 @@ from services.launch_auto_heal.core.contract_bridge import (
     normalize_heal_row,
     resolve_launch_beacon_intent,
 )
-from services.launch_auto_heal.core.deploy_plan import (
+from core.launch_auto_heal.core.deploy_plan import (
     scope_project_data_for_heal,
     validate_heal_deploy_project_data,
 )
-from services.goal_generator import contract_from_dict
-from services.tracking_contract_comparator import GAP_MISSING_TRACKING
+from core.contract.goal_generator import contract_from_dict
+from core.contract.comparator import GAP_MISSING_TRACKING
 
 
 def _phone_contract_dict() -> dict:
@@ -212,9 +212,9 @@ def test_enrich_scoped_project_data_uses_observed_when_no_expected_contract():
 
 
 def test_merge_observed_goals_upserts_into_existing_goal_instead_of_appending():
-    from services.goal_generator import SOURCE_BLUEPRINT_GENERATED
-    from services.goal_generator_from_observed import SOURCE_OBSERVED_DATALAYER
-    from services.launch_auto_heal.core.metrics_matcher import count_deployable_rules
+    from core.contract.goal_generator import SOURCE_BLUEPRINT_GENERATED
+    from core.goal_generator_from_observed import SOURCE_OBSERVED_DATALAYER
+    from core.launch_auto_heal.core.metrics_matcher import count_deployable_rules
 
     existing = {
         "goals": [
@@ -277,12 +277,12 @@ def test_merge_observed_goals_upserts_into_existing_goal_instead_of_appending():
 
 
 def test_enrich_scoped_project_data_skips_observed_when_expected_contract_present():
-    from services.launch_auto_heal.core.deploy_plan import build_adobe_deploy_plan
-    from services.launch_auto_heal.core.metrics_matcher import (
+    from core.launch_auto_heal.core.deploy_plan import build_adobe_deploy_plan
+    from core.launch_auto_heal.core.metrics_matcher import (
         count_deployable_rules,
         list_metric_specs_from_goals,
     )
-    from services.tracking_contract_comparator import GAP_MISSING_FIELD, GAP_WRONG_EVENT
+    from core.contract.comparator import GAP_MISSING_FIELD, GAP_WRONG_EVENT
 
     heal_rows = [
         {
