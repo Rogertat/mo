@@ -480,6 +480,7 @@ async def _try_click_interactions(page: Page, detection_run=None, url: str = "")
                         outcome="ok",
                         duration_s=_time.time() - t_click,
                         tracking="(nudge only - beacons evaluated at page level)",
+                        interaction_type="cta",
                     )
                 await asyncio.sleep(1)
 
@@ -505,6 +506,7 @@ async def _try_click_interactions(page: Page, detection_run=None, url: str = "")
                         duration_s=_time.time() - t_click if attempted else None,
                         tracking=None,
                         note=str(click_exc),
+                        interaction_type="cta",
                     )
                 continue
     except Exception:

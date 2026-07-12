@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, Optional, Tuple
 from urllib.parse import urlparse
 
@@ -46,6 +47,82 @@ LOGO_CLASS_TOKENS = (
     "navbar-brand",
     "brand-logo",
 )
+
+# Extra known brand-mark classes that do not contain a logo_* / *-logo token.
+_LOGO_ALIAS_TOKENS = frozenset({"navbar-brand"})
+
+
+def class_has_token_pattern(
+    class_blob: str,
+    token: str,
+    *,
+    aliases: Optional[frozenset] = None,
+) -> bool:
+    """True when any CSS class matches ``token`` / ``token-*`` / ``token_*`` / ``*-token`` / ``*_token``.
+
+    Also matches compound tokens where a ``-`` / ``_`` segment equals ``token``
+    (e.g. ``custom-logo-link``, ``site-search-toggle``).
+    """
+    needle = str(token or "").strip().lower()
+    if not needle:
+        return False
+    raw = str(class_blob or "").strip().lower()
+    if not raw:
+        return False
+
+    alias_set = aliases or frozenset()
+    tokens = [t for t in re.split(r"[\s\"'./]+", raw) if t]
+    for tok in tokens:
+        if tok in alias_set:
+            return True
+        if tok == needle:
+            return True
+        if tok.startswith((f"{needle}-", f"{needle}_", f"{needle}__", f"{needle}--")):
+            return True
+        if tok.endswith((f"-{needle}", f"_{needle}")):
+            return True
+        if needle in tok and any(
+            part == needle for part in re.split(r"[-_]+", tok) if part
+        ):
+            return True
+    return False
+
+
+def class_has_logo_pattern(class_blob: str) -> bool:
+    """True when any CSS class matches logo brand-mark patterns.
+
+    Accepted shapes (case-insensitive):
+    - exact ``logo``
+    - ``logo-*`` / ``logo_*`` (and BEM ``logo__*`` / ``logo--*``)
+    - ``*-logo`` / ``*_logo``
+    - compound tokens where a ``-`` / ``_`` segment is exactly ``logo``
+      (e.g. ``custom-logo-link``)
+    """
+    return class_has_token_pattern(
+        class_blob,
+        "logo",
+        aliases=_LOGO_ALIAS_TOKENS,
+    )
+
+
+def class_has_search_pattern(class_blob: str) -> bool:
+    """True when any CSS class matches search control patterns.
+
+    Accepted shapes: ``search`` / ``search-*`` / ``search_*`` / ``*-search`` / ``*_search``
+    (e.g. ``search-toggle``, ``site-search``, ``search_panel``).
+    """
+    return class_has_token_pattern(class_blob, "search")
+
+
+def class_has_dropdown_pattern(class_blob: str) -> bool:
+    """True when any CSS class matches dropdown control patterns.
+
+    Accepted shapes: ``dropdown`` / ``dropdown-*`` / ``dropdown_*`` / ``*-dropdown`` /
+    ``*_dropdown`` / compound tokens with a ``dropdown`` segment
+    (e.g. ``nav-dropdown``, ``nav-dropdown-toggle``, ``dropdown-menu``).
+    """
+    return class_has_token_pattern(class_blob, "dropdown")
+
 
 PHONE_CLASS_TOKENS = ("phone", "contact-phone", "call-button", "tel-link")
 
@@ -198,11 +275,13 @@ def _is_nav_dropdown_toggle(meta: Dict[str, Any], class_blob: str) -> bool:
         return True
     if aria_haspopup in {"true", "menu", "listbox"}:
         return True
-    if _matches(DROPDOWN_TOGGLE_CLASS_TOKENS, class_blob):
+    if class_has_dropdown_pattern(class_blob) or _matches(DROPDOWN_TOGGLE_CLASS_TOKENS, class_blob):
         return True
-    if tag == "button" and ("dropdown" in class_blob or "haspopup" in class_blob):
+    if tag == "button" and class_has_dropdown_pattern(class_blob):
         return True
-    if role == "button" and _matches(DROPDOWN_TOGGLE_CLASS_TOKENS, class_blob):
+    if role == "button" and (
+        class_has_dropdown_pattern(class_blob) or _matches(DROPDOWN_TOGGLE_CLASS_TOKENS, class_blob)
+    ):
         return True
     return False
 
@@ -272,11 +351,8 @@ def classify_gtm_click_interaction(
 
     if (
         nav_role == "logo_home"
-        or (
-            _matches(LOGO_CLASS_TOKENS, class_blob)
-            and _is_home_href(href_low)
-        )
-        or (placement == "header_nav" and _matches(LOGO_CLASS_TOKENS, class_blob))
+        or class_has_logo_pattern(class_blob)
+        or _matches(LOGO_CLASS_TOKENS, class_blob)
     ):
         signals["rule"] = "logo_home"
         return "logo_home", 0.93, signals

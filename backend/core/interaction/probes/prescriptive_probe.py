@@ -112,6 +112,110 @@ async def evaluate_probe_interaction(
     audit_logger=None,
     log_label: Optional[str] = None,
 ) -> Dict[str, Any]:
+    """Run a probe interaction and return a legacy or prescriptive scenario row.
+
+    Always writes an ATTEMPT detail line (with interaction_type) when an audit
+    detection-run logger is attached, so form/phone/image/hover/etc. match CTA logs.
+    """
+    import time
+
+    from core.interaction.crawl_logging import pipeline_stage_for_subtype
+    from core.interaction.detection_logger import log_interaction_attempt
+
+    started = time.time()
+    label = log_label or control_label or scenario_title
+    page_url = None
+    try:
+        page_url = page.url
+    except Exception:
+        page_url = None
+
+    scenario: Optional[Dict[str, Any]] = None
+    fail_note: Optional[str] = None
+    try:
+        scenario = await _evaluate_probe_interaction_core(
+            page,
+            action,
+            scenario_id=scenario_id,
+            scenario_title=scenario_title,
+            interaction_filter_key=interaction_filter_key,
+            element=element,
+            prescriptive_mode=prescriptive_mode,
+            platform=platform,
+            session=session,
+            interaction_kind=interaction_kind,
+            link_kind=link_kind,
+            control_label=control_label,
+            evidence_lines=evidence_lines,
+            audit_logger=audit_logger,
+            log_label=log_label,
+        )
+        return scenario
+    except Exception as exc:
+        fail_note = str(exc)
+        raise
+    finally:
+        status = str((scenario or {}).get("status") or "").upper()
+        if fail_note:
+            outcome = "failed"
+            tracking = None
+            note = fail_note
+        elif status == "PASS":
+            outcome = "ok"
+            tracking = str((scenario or {}).get("details") or "PASS")
+            note = None
+        elif status == "WARN":
+            outcome = "warn"
+            tracking = str((scenario or {}).get("details") or "WARN")
+            note = None
+        elif status:
+            outcome = "failed"
+            tracking = str((scenario or {}).get("details") or status)
+            note = None
+        else:
+            outcome = "ok"
+            tracking = None
+            note = None
+        selector = None
+        if isinstance(element, dict):
+            selector = element.get("selector") or (
+                (element.get("element") or {}).get("selector")
+                if isinstance(element.get("element"), dict)
+                else None
+            )
+        log_interaction_attempt(
+            audit_logger,
+            url=page_url,
+            stage=pipeline_stage_for_subtype(interaction_filter_key),
+            action="interact",
+            label=label,
+            outcome=outcome,
+            duration_s=max(0.0, time.time() - started),
+            selector=str(selector) if selector else None,
+            tracking=tracking,
+            note=note,
+            interaction_type=interaction_filter_key,
+        )
+
+
+async def _evaluate_probe_interaction_core(
+    page,
+    action: ProbeAction,
+    *,
+    scenario_id: str,
+    scenario_title: str,
+    interaction_filter_key: str,
+    element: Dict[str, Any],
+    prescriptive_mode: bool,
+    platform: str,
+    session=None,
+    interaction_kind: Optional[str] = None,
+    link_kind: Optional[str] = None,
+    control_label: str = "",
+    evidence_lines: Optional[List[str]] = None,
+    audit_logger=None,
+    log_label: Optional[str] = None,
+) -> Dict[str, Any]:
     """Run a probe interaction and return a legacy or prescriptive scenario row."""
     evidence = list(evidence_lines or [])
     label = log_label or control_label or scenario_title
@@ -345,9 +449,35 @@ async def evaluate_probe_interaction(
         evidence=evidence,
         tracking_count=tracking_count,
     )
+    # Automatic AA exit-link (lnk_e) only → Mistracked, not Accurate.
+    try:
+        from core.platform.launch.analytics_beacon import ss_beacons_are_exit_link_only
+
+        if (
+            str(scenario.get("status") or "").upper() == "PASS"
+            and ss_beacons_are_exit_link_only(capture.beacons)
+        ):
+            scenario["status"] = "WARN"
+            scenario["ui_details"] = (
+                "Exit Link (lnk_e) fired — mistracked; "
+                "expected Custom Link (lnk_o) click tracking"
+            )
+            scenario["recommendation"] = (
+                "Replace automatic exit-link (lnk_e) with intentional custom link "
+                "(lnk_o) click tracking for this interaction"
+            )
+            evidence.append("Only automatic exit-link beacon(s) (pe=lnk_e) observed")
+            scenario["evidence"] = list(evidence)
+            scenario["details"] = (
+                "Tracking calls after interaction: "
+                f"{tracking_count} (exit link / lnk_e only — mistracked)"
+            )
+    except Exception:
+        pass
     if audit_logger:
         audit_logger.info(
             f"{scenario_title} probe: {label} - tracking calls={tracking_count}"
+            f" status={scenario.get('status')}"
         )
     return _attach_element_metadata(
         scenario,
@@ -1039,7 +1169,7 @@ def _resolve_cta_filter_key(
     haystack = f"{button_name} {section} {placement}".lower()
     if "hero" in haystack or "banner" in haystack:
         return "hero_banner"
-    if "logo" in haystack or "home" in haystack:
+    if "logo" in haystack:
         return "logo_home"
     if "popup" in haystack or "modal" in haystack:
         return "popup"

@@ -312,6 +312,7 @@ def test_interaction_attempt_written_to_detail(tmp_path):
             duration_s=3.24,
             selector="a.btn-primary",
             note="click_failed: Locator.click: Timeout 3000ms",
+            interaction_type="button_click",
         )
         run.interaction_attempt(
             url="https://truist.com/",
@@ -322,14 +323,18 @@ def test_interaction_attempt_written_to_detail(tmp_path):
             outcome="ok",
             duration_s=2.0,
             tracking="1 AEP call(s), eventType=web.webinteraction.linkClicks -> verdict PASS",
+            interaction_type="text_link",
         )
         content = _read_detail(tmp_path)
         assert "INTERACTION DETAIL LOG" in content
-        assert 'ATTEMPT cta_tracking #3 click "Open an account" -> FAILED in 3.2s' in content
+        assert (
+            'ATTEMPT cta_tracking #3 [button_click] click "Open an account" '
+            "-> FAILED in 3.2s"
+        ) in content
         assert "selector: a.btn-primary" in content
         assert "note: click_failed: Locator.click: Timeout 3000ms" in content
         assert "tracking: NONE" in content
-        assert 'ATTEMPT cta_tracking #4 click "Sign in" -> OK in 2.0s' in content
+        assert 'ATTEMPT cta_tracking #4 [text_link] click "Sign in" -> OK in 2.0s' in content
         assert "eventType=web.webinteraction.linkClicks -> verdict PASS" in content
     finally:
         end_interaction_detection_run(sid)

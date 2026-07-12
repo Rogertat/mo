@@ -123,16 +123,25 @@ async def collect_button_candidates(page, *, page_url: str) -> List[RawInteracti
             class_name = str(element.get("class") or "").lower()
             href = str(element.get("href") or "").lower()
             aria_haspopup = str(element.get("aria_haspopup") or "").lower()
+            aria_label = str(element.get("aria_label") or "").lower()
             haystack = f"{selector} {class_name} {href}"
+            from core.interaction.discovery.gtm_click_segregation import (
+                class_has_dropdown_pattern,
+                class_has_search_pattern,
+            )
+
             if any(token in haystack for token in ("back-to-top", "scroll-top", "to-top", "totop")):
                 metadata["interaction_kind"] = "click_to_top"
             elif (
-                "nav-dropdown-toggle" in haystack
-                or "dropdown-toggle" in haystack
+                class_has_dropdown_pattern(class_name)
+                or class_has_dropdown_pattern(selector)
                 or aria_haspopup in {"true", "menu", "listbox"}
             ):
                 metadata["interaction_kind"] = "hover_dropdown"
-            elif "search-toggle" in haystack:
+            elif class_has_search_pattern(class_name) or class_has_search_pattern(selector):
+                metadata["interaction_kind"] = "search"
+            elif "search" in aria_label and ("open" in aria_label or "toggle" in aria_label):
+                # aria-label="Open search" / "Toggle search" without a search-* class.
                 metadata["interaction_kind"] = "search"
 
             signals: dict = {}

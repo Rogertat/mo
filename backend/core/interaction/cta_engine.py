@@ -280,7 +280,7 @@ def _aep_cta_subtype_key(
         haystack = f"{label} {section}".lower()
         if "hero" in haystack or "banner" in haystack:
             resolved = "hero_banner"
-        elif "logo" in haystack or "home" in haystack:
+        elif "logo" in haystack:
             resolved = "logo_home"
         elif "popup" in haystack or "modal" in haystack:
             resolved = "popup"
@@ -460,19 +460,30 @@ async def _infer_cta_filter_key_from_locator(locator) -> str:
     in_header_nav = bool((meta or {}).get("inHeaderNav"))
     in_footer = bool((meta or {}).get("inFooter"))
 
+    from core.interaction.discovery.gtm_click_segregation import (
+        class_has_dropdown_pattern,
+        class_has_logo_pattern,
+        class_has_search_pattern,
+    )
+
+    # Nav / menu dropdown openers (nav-dropdown-toggle, *_dropdown_*, aria-haspopup).
     if (
-        aria_haspopup in {"true", "menu", "listbox"}
-        or "nav-dropdown-toggle" in cls
-        or "dropdown-toggle" in cls
+        class_has_dropdown_pattern(cls)
+        or aria_haspopup in {"true", "menu", "listbox"}
         or "menu-toggle" in cls
     ):
         return "hover_dropdown"
+    # Search openers (search-toggle, site-search, …) are not button_click CTAs.
+    if class_has_search_pattern(cls):
+        return "search"
+    # Brand logo control — logo_* / logo-* / *_logo / *-logo (header or footer).
+    # Must run before the footer→text_link rule so footer logo-link is not demoted.
+    if class_has_logo_pattern(cls):
+        return "logo_home"
     if tag == "a" and (in_footer or "footer" in cls):
         return "text_link"
     if tag in {"button", "input"} or role == "button":
         return "button_click"
-    if in_header_nav and (href in {"", "/", "#"} or "logo" in cls or "home" in cls):
-        return "logo_home"
     if "btn" in cls or "button" in cls or "cta" in cls:
         return "cta"
     if tag == "a" and href:
@@ -641,6 +652,7 @@ async def collect_merged_cta_button_entries(
             "click_whatsapp",
             "image_click",
             "click_to_top",
+            "search",
         }
     )
 
@@ -2213,6 +2225,7 @@ async def run_launch_cta_tracking_with_page(
                         else "NONE"
                     ),
                     note="; ".join(launch_notes) if launch_notes else None,
+                    interaction_type=_entry_interaction_filter_key(entry),
                 )
             worker_results.append(
                 WorkerResult(
@@ -3106,6 +3119,7 @@ async def run_cta_tracking_analysis_with_page(
                                 f"identical label already failed "
                                 f"{consecutive_same_label_failures}x in a row"
                             ),
+                            interaction_type=filter_key,
                         )
                     continue
                 # Per-bulb address (Phase 1, 2026-07-05): capture the element's durable CSS
@@ -3180,6 +3194,7 @@ async def run_cta_tracking_analysis_with_page(
                             selector=btn_selector_info.get("selector"),
                             tracking=None,
                             note="; ".join(click_errors) if click_errors else "click_failed",
+                            interaction_type=filter_key,
                         )
                     await _dismiss_open_overlay(f"after failed click {i+1}")
                     continue
@@ -3415,6 +3430,7 @@ async def run_cta_tracking_analysis_with_page(
                             else f"NONE -> verdict {status}"
                         ),
                         note=details,
+                        interaction_type=filter_key,
                     )
                 await _dismiss_open_overlay(f"after click {i+1}")
             except Exception as e:
@@ -3482,6 +3498,7 @@ async def run_cta_tracking_analysis_with_page(
                         selector=fail_selector,
                         tracking=None,
                         note=str(e),
+                        interaction_type=filter_key,
                     )
                 await _dismiss_open_overlay(f"after failed click {i+1}")
         try:
@@ -3668,6 +3685,9 @@ def _generate_cta_scenarios(
         
         if worker_result.success:
             # s.tl() link tracking call was fired
+            from core.platform.launch.analytics_beacon import is_exit_link_tracking
+
+            exit_link = is_exit_link_tracking(worker_result.link_type)
             if worker_result.tracking_calls == 1:
                 result_text = "Single tracking call fired"
                 status = "PASS"
@@ -3682,13 +3702,32 @@ def _generate_cta_scenarios(
             # Check link tracking
             if worker_result.has_link_tracking:
                 details_parts.append(f"  Link tracking found - {worker_result.link_type or 'Unknown'}")
+                # Automatic exit-link (lnk_e) is not intentional click tracking → Mistracked.
+                if exit_link:
+                    status = "WARN"
+                    ui_details = (
+                        "Exit Link (lnk_e) fired — mistracked; "
+                        "expected Custom Link (lnk_o) click tracking"
+                    )
+                    details_parts.append(
+                        "Exit link (pe=lnk_e) is automatic AppMeasurement behavior, "
+                        "not intentional CTA/click tracking"
+                    )
             else:
                 details_parts.append("Link tracking NOT found!")
                 details_parts.append("Expected s.tl() link beacon (pe=lnk_o, lnk_d, or lnk_e)")
                 status = "FAIL"  # Override to FAIL if no link tracking
                 ui_details = "Button Click - Link tracking missing"  # Simple for UI
             
-            recommendation = "Button click tracking is working properly" if status == "PASS" else "Implement button click tracking properly"
+            if status == "PASS":
+                recommendation = "Button click tracking is working properly"
+            elif exit_link:
+                recommendation = (
+                    "Replace automatic exit-link (lnk_e) with intentional custom link "
+                    "(lnk_o) click tracking for this interaction"
+                )
+            else:
+                recommendation = "Implement button click tracking properly"
             
         else:
             # No s.tl() link tracking call fired

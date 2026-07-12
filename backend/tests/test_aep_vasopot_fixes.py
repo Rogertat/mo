@@ -259,6 +259,141 @@ def test_logo_home_recognises_relative_index():
     assert _is_probable_logo_home("https://x.com/index.html", "Brand", "header_nav") is True
     assert _is_probable_logo_home("shop.html", "SHOP", "header_nav") is False
     assert _is_probable_logo_home("index.html", "VasoPot", "body") is False
+    # Plain nav "Home" is text_link, not logo — unless logo chrome is present.
+    assert _is_probable_logo_home("index.html", "Home", "header_nav") is False
+    assert _is_probable_logo_home("/", "Home", "header_nav") is False
+    assert (
+        _is_probable_logo_home(
+            "index.html",
+            "Xera Bank — Home",
+            "header_nav",
+            "logo-link",
+        )
+        is True
+    )
+    assert _is_probable_logo_home("/", "", "header_nav", "site-logo") is True
+    # Footer brand logo with logo* class must still be logo_home.
+    assert (
+        _is_probable_logo_home(
+            "index.html",
+            "XeraBANK",
+            "footer",
+            "logo-link",
+        )
+        is True
+    )
+    assert _is_probable_logo_home("index.html", "XeraBANK", "footer", "logo-text") is True
+    assert _is_probable_logo_home("index.html", "Products", "footer") is False
+
+
+def test_logo_class_token_classifies_footer_logo():
+    from core.interaction.discovery.gtm_click_segregation import (
+        classify_gtm_click_interaction,
+        class_has_logo_pattern,
+        class_has_search_pattern,
+    )
+
+    assert class_has_logo_pattern("logo-link") is True
+    assert class_has_logo_pattern("logo_home") is True
+    assert class_has_logo_pattern("site-logo") is True
+    assert class_has_logo_pattern("brand_logo") is True
+    assert class_has_logo_pattern("custom-logo-link") is True
+    assert class_has_logo_pattern("logo") is True
+    assert class_has_logo_pattern("nav-link home-link") is False
+    assert class_has_logo_pattern("dialog") is False
+
+    assert class_has_search_pattern("search-toggle") is True
+    assert class_has_search_pattern("site-search") is True
+    assert class_has_search_pattern("search_panel") is True
+    assert class_has_search_pattern("btn-primary") is False
+    assert class_has_search_pattern("research-link") is False
+
+    key, _conf, signals = classify_gtm_click_interaction(
+        {
+            "tag": "a",
+            "href": "index.html",
+            "class": "logo-link",
+            "text": "XeraBANK",
+            "placement_id": "footer",
+            "link_kind": "text_link",
+        }
+    )
+    assert key == "logo_home"
+    assert signals.get("rule") == "logo_home"
+
+    key2, _, _ = classify_gtm_click_interaction(
+        {
+            "tag": "a",
+            "href": "index.html",
+            "class": "brand_logo footer-brand",
+            "text": "XeraBANK",
+            "placement_id": "footer",
+        }
+    )
+    assert key2 == "logo_home"
+
+
+def test_search_toggle_classifies_as_search_not_button():
+    from core.interaction.discovery.classifier import classify_interaction
+
+    key, conf, signals = classify_interaction(
+        {
+            "tag": "button",
+            "class": "search-toggle",
+            "aria_label": "Open search",
+            "text": "Open search",
+            "placement_id": "header_nav",
+        }
+    )
+    assert key == "search"
+    assert signals.get("rule") == "search_class"
+    assert conf >= 0.9
+
+    key2, _, signals2 = classify_interaction(
+        {
+            "tag": "button",
+            "class": "btn btn-primary",
+            "interaction_kind": "search",
+            "text": "Search",
+        }
+    )
+    assert key2 == "search"
+    assert signals2.get("rule") == "search_class"
+
+
+def test_nav_dropdown_toggle_classifies_as_hover_dropdown():
+    from core.interaction.discovery.classifier import classify_interaction
+    from core.interaction.discovery.gtm_click_segregation import class_has_dropdown_pattern
+
+    assert class_has_dropdown_pattern("nav-dropdown-toggle") is True
+    assert class_has_dropdown_pattern("nav-dropdown") is True
+    assert class_has_dropdown_pattern("dropdown-menu") is True
+    assert class_has_dropdown_pattern("btn-primary") is False
+
+    key, conf, signals = classify_interaction(
+        {
+            "tag": "button",
+            "class": "nav-dropdown-toggle",
+            "aria_haspopup": "true",
+            "text": "Products",
+            "placement_id": "header_nav",
+        }
+    )
+    assert key == "hover_dropdown"
+    assert signals.get("rule") == "dropdown_class"
+    assert conf >= 0.9
+
+    # Inner menu destination links stay text links (no dropdown class on the <a>).
+    key2, _, signals2 = classify_interaction(
+        {
+            "tag": "a",
+            "href": "products.html#savings",
+            "text": "Savings Account",
+            "link_kind": "text_link",
+            "placement_id": "header_nav",
+        }
+    )
+    assert key2 == "text_link"
 
 
 def test_link_selector_matches_any_href():

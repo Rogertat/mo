@@ -313,12 +313,20 @@ class InteractionDetectionRunLogger:
         selector: Optional[str] = None,
         tracking: Optional[str] = None,
         note: Optional[str] = None,
+        interaction_type: Optional[str] = None,
     ) -> None:
-        """Record one attempted interaction: element, action, outcome, tracking evidence."""
+        """Record one attempted interaction: element, action, outcome, tracking evidence.
+
+        ``interaction_type`` is the scope/filter key (e.g. card_click, text_link,
+        click_phone) so detail logs show which diagnosis subtype was exercised.
+        """
         try:
             head = f"[{self._stamp()}] ATTEMPT {stage or '?'}"
             if index is not None:
                 head += f" #{index}"
+            itype = str(interaction_type or "").strip()
+            if itype:
+                head += f" [{itype}]"
             head += f" {action} \"{_squash(label, 80) or '<element>'}\" -> {str(outcome).upper()}"
             if duration_s is not None:
                 head += f" in {float(duration_s):.1f}s"
@@ -529,6 +537,40 @@ def get_run_for_logger(audit_logger) -> Optional[InteractionDetectionRunLogger]:
         )
     except Exception:
         return None
+
+
+def log_interaction_attempt(
+    audit_logger,
+    *,
+    url: Optional[str] = None,
+    stage: Optional[str] = None,
+    action: str = "click",
+    label: Optional[str] = None,
+    index: Optional[int] = None,
+    outcome: str = "ok",
+    duration_s: Optional[float] = None,
+    selector: Optional[str] = None,
+    tracking: Optional[str] = None,
+    note: Optional[str] = None,
+    interaction_type: Optional[str] = None,
+) -> None:
+    """Best-effort ATTEMPT line on the active interaction-detection detail log."""
+    run = get_run_for_logger(audit_logger)
+    if run is None:
+        return
+    run.interaction_attempt(
+        url=url,
+        stage=stage,
+        action=action,
+        label=label,
+        index=index,
+        outcome=outcome,
+        duration_s=duration_s,
+        selector=selector,
+        tracking=tracking,
+        note=note,
+        interaction_type=interaction_type,
+    )
 
 
 def end_interaction_detection_run(
