@@ -16,10 +16,19 @@ class _Row:
 
 def test_default_seed_has_seventy_one_keys_per_platform():
     rows = default_tracking_blueprint_rows()
-    for platform in (PLATFORM_ADOBE_LAUNCH, PLATFORM_GTM, PLATFORM_AEP_WEBSDK):
+    for platform in (PLATFORM_ADOBE_LAUNCH, PLATFORM_AEP_WEBSDK):
         platform_rows = [row for row in rows if row["platform"] == platform]
         keys = {row["interaction_filter_key"] for row in platform_rows}
         assert len(keys) == 71, f"expected 71 keys for {platform}, got {len(keys)}"
+    # GTM core seed already includes button_click/card_click/image_click, which
+    # also appear in the extended catalog — unique key count is 68.
+    gtm_keys = {
+        row["interaction_filter_key"]
+        for row in rows
+        if row["platform"] == PLATFORM_GTM
+    }
+    assert len(gtm_keys) == 68
+    # Row count is still 71 per platform (extended re-emits overlapping GTM keys).
     assert len(rows) == 71 * 3
 
 
@@ -40,7 +49,7 @@ def test_default_seed_includes_gtm_and_aep_platforms():
     gtm_phone = next(
         row for row in rows if row["interaction_filter_key"] == "click_phone" and row["platform"] == "gtm"
     )
-    assert gtm_phone["datalayer_event_name"] == "cta_click"
+    assert gtm_phone["datalayer_event_name"] == ""
     assert gtm_phone["beacon_type"] is None
 
 
@@ -63,10 +72,10 @@ def test_click_phone_blueprint_fields():
         if row["platform"] == PLATFORM_ADOBE_LAUNCH
     }
     phone = rows["click_phone"]
-    assert phone["datalayer_event_name"] == "internalcampaignClick"
+    assert phone["datalayer_event_name"] == ""
     assert phone["beacon_type"] == "link"
     assert phone["scenario_id"] == "click_to_phone_tracking"
-    assert phone["field_bindings"]["category"] == "literal:Phone Click"
+    assert phone["field_bindings"]["category"] == "literal:Click to phone"
 
 
 def test_registry_get_blueprint():
@@ -90,7 +99,7 @@ def test_blueprint_api_round_trip():
     assert len(restored.blueprints) == 71
     phone = restored.get_blueprint("click_phone", PLATFORM_ADOBE_LAUNCH)
     assert phone is not None
-    assert phone.datalayer_event_name == "internalcampaignClick"
+    assert phone.datalayer_event_name == ""
 
 
 def test_blueprint_from_api_dict_nested_contract():
@@ -100,17 +109,17 @@ def test_blueprint_from_api_dict_nested_contract():
         "label": "CTA Click",
         "coarse_interaction": "Click",
         "contract": {
-            "datalayer_event_name": "internalcampaignClick",
-            "datalayer_root": "internalCampaign",
+            "datalayer_event_name": "clickInteraction",
+            "datalayer_root": "clickInteraction",
             "event_trigger_type": "click",
             "beacon_type": "link",
-            "required_fields": ["ctatext"],
-            "field_bindings": {"ctatext": "element.text"},
+            "required_fields": ["label"],
+            "field_bindings": {"label": "element.text"},
         },
         "heal": {"scenario_id": "button_click_tracking", "issue_types": ["Button / CTA"]},
     }
     blueprint = TrackingBlueprint.from_api_dict(item)
-    assert blueprint.datalayer_event_name == "internalcampaignClick"
+    assert blueprint.datalayer_event_name == "clickInteraction"
     assert blueprint.scenario_id == "button_click_tracking"
 
 

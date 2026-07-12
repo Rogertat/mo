@@ -1,9 +1,14 @@
-"""Per-run interaction-detection logs.
+"""Per-run interaction-detection (crawl) logs.
 
-Folder:   backend/logs/interaction_detection/   (gitignored)
+Folder layout (under ``logs/main/``):
 
-Enabled only when ``INTERACTION_LOG=true`` (or ``1`` / ``yes``) in the environment.
-When disabled, no files are created and all logging calls are no-ops.
+* ``adobe_crawl/`` — Adobe Launch / Analytics audits
+* ``gtm_crawl/`` — GTM / GA4 audits
+* ``aep_crawl/`` — AEP Web SDK audits
+
+Enabled only when **both** ``ENABLE_LOGS=true`` and ``INTERACTION_LOG=true``
+(or ``1`` / ``yes``). When disabled, no files are created and all logging
+calls are no-ops. Default for both flags is false.
 
 Two files per audit run, sharing one filename stem:
 
@@ -26,17 +31,19 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-logger = logging.getLogger(__name__)
+from monitoring.logging_config import (
+    get_crawl_logs_dir,
+    is_detail_file_logging_enabled,
+    is_interaction_log_enabled,
+)
 
-LOGS_SUBDIR = Path("logs") / "interaction_detection"
-INTERACTION_LOG_ENV = "INTERACTION_LOG"
+logger = logging.getLogger(__name__)
 
 _RULE = "=" * 78
 _PAGE_RULE = "-" * 78
@@ -51,15 +58,6 @@ PLATFORM_LABELS = {
     "launch": "Adobe Launch / Analytics",
     "adobe_launch": "Adobe Launch / Analytics",
 }
-
-
-def is_interaction_log_enabled() -> bool:
-    """Return True when INTERACTION_LOG env is true/1/yes (default: disabled)."""
-    return os.getenv(INTERACTION_LOG_ENV, "false").strip().lower() in (
-        "true",
-        "1",
-        "yes",
-    )
 
 
 def platform_label(audit_type) -> str:
@@ -107,12 +105,11 @@ class InteractionDetectionRunLogger:
         self._stage_started: Dict[Tuple[str, str], datetime] = {}
         self.file_path: Optional[Path] = None
         self.detail_path: Optional[Path] = None
-        if not is_interaction_log_enabled():
+        if not is_detail_file_logging_enabled():
             self._disabled = True
             return
         try:
-            root = Path(base_dir) if base_dir else LOGS_SUBDIR
-            root.mkdir(parents=True, exist_ok=True)
+            root = get_crawl_logs_dir(self.audit_type, base_dir=base_dir)
             stamp = self.start_time.strftime("%Y-%m-%d_%H-%M-%S")
             stem = f"{stamp}_{self.audit_type}_{_short_session_id(self.audit_session_id)}"
             self.file_path = root / f"{stem}.txt"
@@ -497,7 +494,7 @@ def start_interaction_detection_run(
     base_dir=None,
 ) -> Optional[InteractionDetectionRunLogger]:
     """Create + register the run log files. Returns None (never raises) on failure."""
-    if not is_interaction_log_enabled():
+    if not is_detail_file_logging_enabled():
         return None
     try:
         run = InteractionDetectionRunLogger(

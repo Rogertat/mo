@@ -119,6 +119,8 @@ async def test_execute_implementation_heal_branch_uses_short_steps_and_finalizes
         lambda **kwargs: MockTagsClient(property_id="PRtest123"),
     )
     # Keep test log output out of the real backend/logs/ folders.
+    monkeypatch.setenv("ENABLE_LOGS", "true")
+    monkeypatch.setenv("INTERACTION_LOG", "true")
     monkeypatch.setattr(run_logger_module, "LOGS_ROOT", tmp_path)
 
     recorded = {"initial_steps": None, "updates": []}

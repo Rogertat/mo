@@ -74,10 +74,12 @@ def update_tracking_blueprint_registry(
             raise TrackingBlueprintConfigError(
                 "Each blueprint requires interaction_filter_key and platform."
             )
-        if not blueprint.datalayer_event_name or not blueprint.datalayer_root:
+        # Event name is site-crawled at audit/heal time — empty seed is allowed.
+        # Keep datalayer_root when the platform uses a nested payload shape.
+        if blueprint.platform == "adobe_launch" and not blueprint.datalayer_root:
             raise TrackingBlueprintConfigError(
                 f"Blueprint {blueprint.interaction_filter_key}/{blueprint.platform} "
-                "requires datalayer_event_name and datalayer_root."
+                "requires datalayer_root."
             )
     saved = replace_tracking_blueprint_registry(session, registry)
     global _cached_registry

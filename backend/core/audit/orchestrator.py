@@ -567,8 +567,9 @@ class ComprehensiveAuditService:
                 )
             audit_logger.info(f"Audit type: {audit_type_normalized}")
 
-            # One timestamped file per run in logs/interaction_detection/ recording
-            # the platform (AEP Web SDK / Adobe Launch / GTM), per-page stages, and results.
+            # One timestamped file per run in logs/main/<adobe|gtm|aep>_crawl/ recording
+            # the platform (AEP Web SDK / Adobe Launch / GTM), per-page stages, and results
+            # (gated by ENABLE_LOGS + INTERACTION_LOG).
             start_interaction_detection_run(
                 audit_session_id,
                 audit_type_normalized,

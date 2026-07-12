@@ -149,8 +149,8 @@ def test_candidates_to_discoveries_generates_contract_for_phone():
     from core.contract.generator import generate_contract_from_blueprint
 
     contract = generate_contract_from_blueprint(phone_blueprint, candidate.element)
-    assert contract.datalayer_event_name == "internalcampaignClick"
-    assert contract.expected_datalayer_push["internalCampaign"]["category"] == "Phone Click"
+    assert contract.datalayer_event_name == "clickInteraction"
+    assert contract.expected_datalayer_push["clickInteraction"]["category"] == "Click to phone"
 
 
 def test_filter_discoveries_by_scope():

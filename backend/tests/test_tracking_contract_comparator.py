@@ -112,10 +112,10 @@ def test_compare_exit_plus_custom_link_and_dl_is_accurate_not_duplicate():
         beacons=[exit_url, custom_url],
         datalayer_pushes=[
             {
-                "event": "internalcampaignClick",
-                "internalCampaign": {
-                    "ctatext": "Call Us",
-                    "category": "Phone Click",
+                "event": "clickInteraction",
+                "clickInteraction": {
+                    "label": "Call Us",
+                    "category": "Click to phone",
                 },
             }
         ],
@@ -135,8 +135,8 @@ def test_compare_missing_required_field_fails():
         beacons=[link_url],
         datalayer_pushes=[
             {
-                "event": "internalcampaignClick",
-                "internalCampaign": {"category": "Phone Click"},
+                "event": "clickInteraction",
+                "clickInteraction": {"category": "Click to phone"},
             }
         ],
     )
@@ -155,10 +155,10 @@ def test_compare_correct_link_beacon_and_dl_passes():
         beacons=[link_url],
         datalayer_pushes=[
             {
-                "event": "internalcampaignClick",
-                "internalCampaign": {
-                    "ctatext": "Call Us",
-                    "category": "Phone Click",
+                "event": "clickInteraction",
+                "clickInteraction": {
+                    "label": "Call Us",
+                    "category": "Click to phone",
                 },
             }
         ],
@@ -174,10 +174,10 @@ def test_compare_dl_only_without_beacon_fails():
     observed = build_observed_tracking(
         datalayer_pushes=[
             {
-                "event": "internalcampaignClick",
-                "internalCampaign": {
-                    "ctatext": "Call Us",
-                    "category": "Phone Click",
+                "event": "clickInteraction",
+                "clickInteraction": {
+                    "label": "Call Us",
+                    "category": "Click to phone",
                 },
             }
         ],

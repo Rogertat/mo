@@ -205,6 +205,8 @@ def partial_harness(monkeypatch, tmp_path):
     import core.platform.aep_websdk.tags_client as tags_client_module
     from core.platform.aep_websdk.tags_client import MockTagsClient
 
+    monkeypatch.setenv("ENABLE_LOGS", "true")
+    monkeypatch.setenv("INTERACTION_LOG", "true")
     monkeypatch.setattr(run_logger_module, "LOGS_ROOT", tmp_path)
     monkeypatch.setattr(
         tags_client_module,

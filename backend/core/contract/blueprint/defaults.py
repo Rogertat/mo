@@ -9,18 +9,90 @@ PLATFORM_GTM = "gtm"
 PLATFORM_AEP_WEBSDK = "aep_websdk"
 
 CLICK_ISSUE_TYPES = ["Button / CTA"]
-INTERNAL_CAMPAIGN_DIMENSIONS = [
-    {"name": "CTA Text", "data_layer_path": "internalCampaign.ctatext"},
-    {"name": "Category", "data_layer_path": "internalCampaign.category"},
+
+# Align Adobe Launch click heals with xerabank js/analytics/core.js when the site
+# pushes clickInteraction. Event names are NOT used as audit/heal fallback —
+# prefer_site_contract requires a live site push for every interaction family.
+CLICK_INTERACTION_EVENT = "clickInteraction"  # docs/seed template only
+CLICK_INTERACTION_ROOT = "clickInteraction"
+CLICK_INTERACTION_DIMENSIONS = [
+    {"name": "CTA Text", "data_layer_path": "clickInteraction.label"},
+    {"name": "Category", "data_layer_path": "clickInteraction.category"},
 ]
+
+# interaction_filter_key → value pushed as clickInteraction.category (site subtype).
+SITE_CLICK_CATEGORY_BY_FILTER_KEY = {
+    "button_click": "Button click",
+    "text_link": "Text link click",
+    "logo_home": "Logo/Home click",
+    "click_phone": "Click to phone",
+    "click_whatsapp": "Click to WhatsApp",
+    "cta": "CTA click",
+    "click_to_top": "Click to top",
+    "card_click": "Card click",
+    "image_click": "Image click",
+    "hero_banner": "CTA click",
+    "popup": "CTA click",
+    "dropdown": "Button click",
+    "location": "Text link click",
+}
+
+# Back-compat aliases used by older imports / docs.
+INTERNAL_CAMPAIGN_DIMENSIONS = CLICK_INTERACTION_DIMENSIONS
+
+
+def site_click_category_literal(
+    interaction_filter_key: str,
+    fallback: str = "",
+) -> str:
+    key = str(interaction_filter_key or "").strip().lower()
+    if key in SITE_CLICK_CATEGORY_BY_FILTER_KEY:
+        return SITE_CLICK_CATEGORY_BY_FILTER_KEY[key]
+    return str(fallback or "").strip()
+
+
+def _click_interaction_bindings(category_literal: str) -> Dict[str, str]:
+    return {
+        "label": "element.text",
+        "category": f"literal:{category_literal}",
+        "placement": "element.placement_id",
+    }
 
 
 def _internal_campaign_bindings(category_literal: str) -> Dict[str, str]:
+    """Deprecated alias — Launch clicks use clickInteraction.label/category."""
+    return _click_interaction_bindings(category_literal)
+
+
+def _click_interaction_row(
+    *,
+    interaction_filter_key: str,
+    label: str,
+    category_literal: str,
+    scenario_id: str,
+    platform: str = PLATFORM_ADOBE_LAUNCH,
+    sort_order: int = 0,
+) -> Dict[str, Any]:
+    category = site_click_category_literal(interaction_filter_key, category_literal)
     return {
-        "ctatext": "element.text",
-        "category": f"literal:{category_literal}",
-        "title": "element.text",
-        "slot": "element.placement_id",
+        "interaction_filter_key": interaction_filter_key,
+        "platform": platform,
+        "label": label,
+        "coarse_interaction": "Click",
+        # Site-crawled event only — do not treat this as a runtime fallback.
+        # "datalayer_event_name": CLICK_INTERACTION_EVENT,
+        "datalayer_event_name": "",
+        "datalayer_root": CLICK_INTERACTION_ROOT,
+        "event_trigger_type": "click",
+        "beacon_type": "link",
+        "required_fields": ["label", "category"],
+        "optional_fields": ["placement"],
+        "field_bindings": _click_interaction_bindings(category),
+        "dimension_mappings": list(CLICK_INTERACTION_DIMENSIONS),
+        "scenario_id": scenario_id,
+        "issue_types": list(CLICK_ISSUE_TYPES),
+        "is_active": True,
+        "sort_order": sort_order,
     }
 
 
@@ -33,24 +105,15 @@ def _internal_campaign_row(
     platform: str = PLATFORM_ADOBE_LAUNCH,
     sort_order: int = 0,
 ) -> Dict[str, Any]:
-    return {
-        "interaction_filter_key": interaction_filter_key,
-        "platform": platform,
-        "label": label,
-        "coarse_interaction": "Click",
-        "datalayer_event_name": "internalcampaignClick",
-        "datalayer_root": "internalCampaign",
-        "event_trigger_type": "click",
-        "beacon_type": "link",
-        "required_fields": ["ctatext", "category"],
-        "optional_fields": ["title", "slot"],
-        "field_bindings": _internal_campaign_bindings(category_literal),
-        "dimension_mappings": list(INTERNAL_CAMPAIGN_DIMENSIONS),
-        "scenario_id": scenario_id,
-        "issue_types": list(CLICK_ISSUE_TYPES),
-        "is_active": True,
-        "sort_order": sort_order,
-    }
+    """Back-compat name — emits clickInteraction contract (site-aligned)."""
+    return _click_interaction_row(
+        interaction_filter_key=interaction_filter_key,
+        label=label,
+        category_literal=category_literal,
+        scenario_id=scenario_id,
+        platform=platform,
+        sort_order=sort_order,
+    )
 
 
 def default_tracking_blueprint_rows() -> List[Dict[str, Any]]:
@@ -131,7 +194,8 @@ def default_tracking_blueprint_rows() -> List[Dict[str, Any]]:
             "platform": PLATFORM_ADOBE_LAUNCH,
             "label": "Form Interaction",
             "coarse_interaction": "Form",
-            "datalayer_event_name": "formStart",
+            # "datalayer_event_name": "formStart",  # site must supply
+            "datalayer_event_name": "",
             "datalayer_root": "form",
             "event_trigger_type": "focus",
             "beacon_type": "link",
@@ -155,7 +219,8 @@ def default_tracking_blueprint_rows() -> List[Dict[str, Any]]:
             "platform": PLATFORM_ADOBE_LAUNCH,
             "label": "Site Search",
             "coarse_interaction": "Search",
-            "datalayer_event_name": "search",
+            # "datalayer_event_name": "search",  # site must supply
+            "datalayer_event_name": "",
             "datalayer_root": "search",
             "event_trigger_type": "submit",
             "beacon_type": "link",
@@ -177,7 +242,8 @@ def default_tracking_blueprint_rows() -> List[Dict[str, Any]]:
             "platform": PLATFORM_ADOBE_LAUNCH,
             "label": "Scroll Depth",
             "coarse_interaction": "Scroll",
-            "datalayer_event_name": "scrollDepth",
+            # "datalayer_event_name": "scrollDepth",  # site must supply
+            "datalayer_event_name": "",
             "datalayer_root": "scroll",
             "event_trigger_type": "scroll",
             "beacon_type": "link",
@@ -199,7 +265,8 @@ def default_tracking_blueprint_rows() -> List[Dict[str, Any]]:
             "platform": PLATFORM_ADOBE_LAUNCH,
             "label": "Hover",
             "coarse_interaction": "Hover",
-            "datalayer_event_name": "hover",
+            # "datalayer_event_name": "hover",  # site must supply
+            "datalayer_event_name": "",
             "datalayer_root": "hover",
             "event_trigger_type": "mouseover",
             "beacon_type": "link",
@@ -221,7 +288,8 @@ def default_tracking_blueprint_rows() -> List[Dict[str, Any]]:
             "platform": PLATFORM_ADOBE_LAUNCH,
             "label": "Page Load",
             "coarse_interaction": "Page Load",
-            "datalayer_event_name": "pageLoad",
+            # "datalayer_event_name": "pageLoad",  # site must supply
+            "datalayer_event_name": "",
             "datalayer_root": "page",
             "event_trigger_type": "pageload",
             "beacon_type": "page",
@@ -254,7 +322,7 @@ def _gtm_flat_click_row(
     label: str,
     scenario_id: str,
     sort_order: int,
-    event_name: str = "cta_click",
+    event_name: str = "",  # site must supply — was "cta_click"
     issue_types: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     return {
@@ -350,7 +418,8 @@ def _gtm_tracking_blueprint_rows() -> List[Dict[str, Any]]:
             "platform": PLATFORM_GTM,
             "label": "Form Interaction",
             "coarse_interaction": "Form",
-            "datalayer_event_name": "form_start",
+            "datalayer_event_name": "",  # was form_start
+            # "datalayer_event_name": "form_start",
             "datalayer_root": "",
             "event_trigger_type": "focus",
             "beacon_type": None,
@@ -374,7 +443,8 @@ def _gtm_tracking_blueprint_rows() -> List[Dict[str, Any]]:
             "platform": PLATFORM_GTM,
             "label": "Site Search",
             "coarse_interaction": "Search",
-            "datalayer_event_name": "search",
+            "datalayer_event_name": "",  # was search
+            # "datalayer_event_name": "search",
             "datalayer_root": "",
             "event_trigger_type": "submit",
             "beacon_type": None,
@@ -394,7 +464,8 @@ def _gtm_tracking_blueprint_rows() -> List[Dict[str, Any]]:
             "platform": PLATFORM_GTM,
             "label": "Scroll Depth",
             "coarse_interaction": "Scroll",
-            "datalayer_event_name": "scroll",
+            "datalayer_event_name": "",  # was scroll
+            # "datalayer_event_name": "scroll",
             "datalayer_root": "",
             "event_trigger_type": "scroll",
             "beacon_type": None,
@@ -414,7 +485,7 @@ def _gtm_tracking_blueprint_rows() -> List[Dict[str, Any]]:
             label="Hover",
             scenario_id="gtm_hover_tracking",
             sort_order=13,
-            event_name="hover",
+            event_name="",  # site must supply — was "hover"
             issue_types=["Hover"],
         ),
         {
@@ -422,7 +493,8 @@ def _gtm_tracking_blueprint_rows() -> List[Dict[str, Any]]:
             "platform": PLATFORM_GTM,
             "label": "Page Load",
             "coarse_interaction": "Page Load",
-            "datalayer_event_name": "page_view",
+            "datalayer_event_name": "",  # was page_view
+            # "datalayer_event_name": "page_view",
             "datalayer_root": "",
             "event_trigger_type": "pageload",
             "beacon_type": None,

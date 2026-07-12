@@ -139,32 +139,46 @@ def element_context_from_heal_row(row: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def ensure_expected_contract_on_heal_row(row: Dict[str, Any]) -> Dict[str, Any]:
-    """Attach a blueprint expected_contract when the heal row only has scenario/filter key."""
+    """Attach expected_contract from observed site pushes only (no blueprint fallback)."""
     if not isinstance(row, dict):
         return row
+
+    from core.contract.goal_generator_from_observed import (
+        apply_site_observed_to_heal_row,
+        _read_observed_pushes,
+    )
+
+    # Site evidence wins when the click already pushed a data-layer event.
+    if _read_observed_pushes(row):
+        return apply_site_observed_to_heal_row(row)
+
     if read_expected_contract(row) is not None:
         return row
 
-    from core.contract.generator import generate_contract
-    from core.heal.launch.core.scenario_registry import interaction_filter_key_for_scenario
-
-    filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
-    if not filter_key:
-        filter_key = interaction_filter_key_for_scenario(str(row.get("scenario_id") or ""))
-    if not filter_key:
-        return row
-
-    element = element_context_from_heal_row(row)
-    contract = generate_contract(filter_key, "adobe_launch", element)
-    if contract is None:
-        return row
-
-    enriched = dict(row)
-    enriched["interaction_filter_key"] = filter_key
-    enriched["expected_contract"] = contract.to_api_dict()
-    if not str(row.get("gap_code") or "").strip():
-        enriched["gap_code"] = "missing_tracking"
-    return enriched
+    # Blueprint fallback disabled — do not invent expected_contract from hardcoded
+    # tracking blueprint (clickInteraction / label / category) when the site
+    # never pushed an interaction event.
+    # from core.contract.generator import generate_contract
+    # from core.heal.launch.core.scenario_registry import interaction_filter_key_for_scenario
+    #
+    # filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
+    # if not filter_key:
+    #     filter_key = interaction_filter_key_for_scenario(str(row.get("scenario_id") or ""))
+    # if not filter_key:
+    #     return row
+    #
+    # element = element_context_from_heal_row(row)
+    # contract = generate_contract(filter_key, "adobe_launch", element)
+    # if contract is None:
+    #     return row
+    #
+    # enriched = dict(row)
+    # enriched["interaction_filter_key"] = filter_key
+    # enriched["expected_contract"] = contract.to_api_dict()
+    # if not str(row.get("gap_code") or "").strip():
+    #     enriched["gap_code"] = "missing_tracking"
+    # return enriched
+    return row
 
 
 def resolve_launch_beacon_intent(
@@ -509,14 +523,13 @@ def enrich_scoped_project_data_with_contracts(
     if extract_contracts_from_heal_rows(normalized_rows):
         result = merge_contract_goals_into_scoped_data(result, normalized_rows)
 
-    # Prescriptive rows already carry expected contracts — do not also deploy
-    # goals inferred from wrong/missing observed data layer events.
-    rows_for_observed = [
-        row for row in normalized_rows if read_expected_contract(row) is None
-    ]
-    if not rows_for_observed:
-        return result
-    return merge_observed_goals_into_scoped_data(result, rows_for_observed)
+    # Prefer site-observed pushes for goals whenever present (overrides stale
+    # Define Goals event names like internalcampaignClick).
+    from core.contract.goal_generator_from_observed import heal_rows_have_observed_pushes
+
+    if heal_rows_have_observed_pushes(normalized_rows):
+        return merge_observed_goals_into_scoped_data(result, normalized_rows)
+    return result
 
 
 def resolve_contract_heal_actions(

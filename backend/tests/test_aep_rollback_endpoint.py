@@ -73,6 +73,8 @@ def rollback_harness(monkeypatch, tmp_path):
     import controllers.autotag_controller as routes
     import core.heal.aep.run_logger as run_logger_module
     # Keep test log output out of the real backend/logs/ folders.
+    monkeypatch.setenv("ENABLE_LOGS", "true")
+    monkeypatch.setenv("INTERACTION_LOG", "true")
     monkeypatch.setattr(run_logger_module, "LOGS_ROOT", tmp_path)
 
     fake_config = _FakeConfig(_completion())

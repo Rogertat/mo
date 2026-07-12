@@ -348,6 +348,33 @@ class WorkerResult:
     timeout_occurred: bool
     link_beacons: List[Dict[str, str]] = field(default_factory=list)
     inventory_item: Optional[Dict[str, Any]] = None
+    datalayer_pushes: List[Dict[str, Any]] = field(default_factory=list)
+
+
+async def _snapshot_heal_proof_pushes(page) -> List[Dict[str, Any]]:
+    """Read captured adobeDataLayer/dataLayer pushes from the audit hook."""
+    try:
+        pushes = await page.evaluate(
+            "() => Array.isArray(window.__healProofPushes) "
+            "? window.__healProofPushes.map((p) => p) : []"
+        )
+        if isinstance(pushes, list):
+            return [dict(item) for item in pushes if isinstance(item, dict)]
+    except Exception:
+        pass
+    return []
+
+
+def _datalayer_push_delta(
+    before: List[Dict[str, Any]],
+    after: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    if not after:
+        return []
+    start = len(before or [])
+    if start <= 0:
+        return list(after)
+    return list(after[start:])
 
 
 def _unpack_cta_button_entry(entry) -> Tuple[Any, Optional[Dict[str, Any]]]:
@@ -1585,6 +1612,7 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                 # Clear interaction tracker
                 interaction_calls.clear()
                 original_url = page.url
+                pushes_before = await _snapshot_heal_proof_pushes(page)
 
                 # Perform click
                 timeout_occurred = False
@@ -1623,10 +1651,10 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                                 logger.debug(f"Error clicking popup button with selector {selector}: {e}")
                                 continue
 
-                        # If no tracking, try to escape popup
-                        if len(interaction_calls) == 0:
-                            escape_success, _ = await escape_popup(page)
-                            await asyncio.sleep(3)
+                        # Always dismiss overlays so later clicks are not blocked
+                        # (including after a successful beacon click opened a modal).
+                        escape_success, _ = await escape_popup(page)
+                        await asyncio.sleep(1.5 if escape_success else 0.5)
                     else:
                         try:
                             await page.wait_for_load_state("networkidle", timeout=8000)
@@ -1639,6 +1667,9 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                     error_msg = str(e)
                     if 'timeout' in error_msg.lower():
                         timeout_occurred = True
+
+                pushes_after = await _snapshot_heal_proof_pushes(page)
+                datalayer_pushes = _datalayer_push_delta(pushes_before, pushes_after)
 
                 # Check for s.tl() link tracking across captured calls in this click window.
                 # Page-view beacons (s.t) must not count as interaction proof.
@@ -1682,6 +1713,7 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                     timeout_occurred=timeout_occurred,
                     link_beacons=link_beacons,
                     inventory_item=inventory_item,
+                    datalayer_pushes=datalayer_pushes,
                 )
 
                 await result_queue.put(result)
@@ -2065,6 +2097,7 @@ async def run_launch_cta_tracking_with_page(
             button_info = await get_comprehensive_button_info(button)
             interaction_calls.clear()
             original_url = page.url
+            pushes_before = await _snapshot_heal_proof_pushes(page)
 
             timeout_occurred = False
             navigation_occurred = False
@@ -2105,9 +2138,10 @@ async def run_launch_cta_tracking_with_page(
                                 selector,
                                 exc,
                             )
-                    if len(interaction_calls) == 0:
-                        await escape_popup(page)
-                        await asyncio.sleep(3)
+                    # Always dismiss overlays so later clicks are not blocked
+                    # (including after a successful beacon click opened a modal).
+                    await escape_popup(page)
+                    await asyncio.sleep(1.5)
                 else:
                     try:
                         await page.wait_for_load_state("networkidle", timeout=8000)
@@ -2118,6 +2152,9 @@ async def run_launch_cta_tracking_with_page(
                 error_msg = str(exc)
                 if "timeout" in error_msg.lower():
                     timeout_occurred = True
+
+            pushes_after = await _snapshot_heal_proof_pushes(page)
+            datalayer_pushes = _datalayer_push_delta(pushes_before, pushes_after)
 
             link_calls = [
                 call
@@ -2192,6 +2229,7 @@ async def run_launch_cta_tracking_with_page(
                     timeout_occurred=timeout_occurred,
                     link_beacons=link_beacons,
                     inventory_item=inventory_item,
+                    datalayer_pushes=datalayer_pushes,
                 )
             )
             await asyncio.sleep(0.5)

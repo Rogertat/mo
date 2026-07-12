@@ -103,3 +103,45 @@ def test_each_startup_creates_new_log_file(temp_logs_dir, monkeypatch):
     assert first_path.parent.name == "main"
     assert first_path.name.startswith("application_")
     assert second_path.name == "application_20260618_999999.log"
+
+
+def test_response_logging_writes_to_adobe_aep_container(temp_logs_dir, monkeypatch):
+    monkeypatch.setenv("ENABLE_LOGS", "true")
+    logging_config.setup_response_logging()
+
+    log_path = logging_config.get_current_run_log_path()
+    assert log_path is not None
+    assert log_path.parent.name == "adobe_aep_integration"
+    assert log_path.name.startswith("adobe_aep_integration_")
+    assert log_path.exists()
+    assert list((temp_logs_dir / "main").glob("adobe_aep_integration_*.log")) == []
+
+
+def test_detail_file_logging_requires_both_env_flags(monkeypatch):
+    monkeypatch.setenv("ENABLE_LOGS", "false")
+    monkeypatch.setenv("INTERACTION_LOG", "false")
+    assert logging_config.is_detail_file_logging_enabled() is False
+
+    monkeypatch.setenv("ENABLE_LOGS", "true")
+    monkeypatch.setenv("INTERACTION_LOG", "false")
+    assert logging_config.is_detail_file_logging_enabled() is False
+
+    monkeypatch.setenv("ENABLE_LOGS", "false")
+    monkeypatch.setenv("INTERACTION_LOG", "true")
+    assert logging_config.is_detail_file_logging_enabled() is False
+
+    monkeypatch.setenv("ENABLE_LOGS", "true")
+    monkeypatch.setenv("INTERACTION_LOG", "true")
+    assert logging_config.is_detail_file_logging_enabled() is True
+
+
+def test_crawl_and_auto_heal_dirs_live_under_main(temp_logs_dir):
+    adobe = logging_config.get_crawl_logs_dir("launch")
+    gtm = logging_config.get_crawl_logs_dir("gtm")
+    aep = logging_config.get_crawl_logs_dir("aep_websdk")
+    heal = logging_config.get_auto_heal_logs_dir("deploy")
+
+    assert adobe.resolve() == (temp_logs_dir / "logs" / "main" / "adobe_crawl").resolve()
+    assert gtm.resolve() == (temp_logs_dir / "logs" / "main" / "gtm_crawl").resolve()
+    assert aep.resolve() == (temp_logs_dir / "logs" / "main" / "aep_crawl").resolve()
+    assert heal.resolve() == (temp_logs_dir / "logs" / "main" / "auto_heal" / "deploy").resolve()

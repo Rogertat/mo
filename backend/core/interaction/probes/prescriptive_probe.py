@@ -7,6 +7,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from core.interaction.probes.beacon_capture import capture_tracking_during
 from core.interaction.probes.probe_common import build_probe_scenario
 from core.contract.comparator import (
+    GAP_MISSING_DATALAYER,
     GAP_MISSING_TRACKING,
     GAP_NO_BLUEPRINT,
     apply_comparison_to_scenario,
@@ -186,6 +187,92 @@ async def evaluate_probe_interaction(
             beacons=[{"url": b.url, "post_data": b.post_data} for b in capture.beacons],
             datalayer_pushes=capture.datalayer_pushes,
         )
+        from core.contract.goal_generator_from_observed import (
+            SOURCE_NO_SITE_EVENT,
+            SOURCE_SITE_CRAWLED,
+            prefer_site_contract,
+            select_site_interaction_push,
+            _event_name_from_push,
+        )
+
+        blueprint_event = str(getattr(expected, "datalayer_event_name", "") or "").strip()
+        site_push = select_site_interaction_push(
+            list(capture.datalayer_pushes or []),
+            interaction_filter_key=interaction_filter_key,
+        )
+        site_event = _event_name_from_push(site_push) if site_push else ""
+        site_expected = prefer_site_contract(
+            expected,
+            list(capture.datalayer_pushes or []),
+            interaction_filter_key=interaction_filter_key,
+            scenario_id=scenario_id,
+            platform=platform,
+            audit_logger=audit_logger,
+        )
+        # Blueprint fallback disabled — do not reinject hardcoded contract.
+        # expected = site_expected or expected
+        if site_expected is None:
+            evidence.append(
+                "No usable site interaction event crawled; blueprint fallback disabled"
+            )
+            evidence.append(
+                f"Tracking calls after interaction: {capture.tracking_count}"
+            )
+            evidence.append(
+                f"Data layer pushes after interaction: {len(capture.datalayer_pushes)}"
+            )
+            scenario = build_probe_scenario(
+                scenario_id,
+                scenario_title,
+                interaction_kind=interaction_kind,
+                link_kind=link_kind,
+                control_label=control_label,
+                evidence=evidence,
+                tracking_count=capture.tracking_count,
+                status="FAIL",
+            )
+            scenario["prescriptive_mode"] = True
+            scenario["gap_code"] = GAP_MISSING_DATALAYER
+            scenario["interaction_filter_key"] = interaction_filter_key
+            scenario["expected_event_name"] = ""
+            scenario["expected_event_source"] = SOURCE_NO_SITE_EVENT
+            scenario["recommendation"] = (
+                "Site must push a data-layer interaction event on this click; "
+                "blueprint fallback is disabled."
+            )
+            if capture.datalayer_pushes:
+                scenario["observed_contract"] = {
+                    "datalayer_pushes": list(capture.datalayer_pushes),
+                    "beacons": [
+                        {"url": b.url, "post_data": b.post_data} for b in capture.beacons
+                    ],
+                }
+            if audit_logger:
+                audit_logger.info(
+                    f"{scenario_title} prescriptive probe: {label} - "
+                    f"status=FAIL gap={GAP_MISSING_DATALAYER} "
+                    f"event='' source={SOURCE_NO_SITE_EVENT}",
+                    {
+                        "scenario_id": scenario_id,
+                        "expected_event_name": "",
+                        "expected_event_source": SOURCE_NO_SITE_EVENT,
+                        "blueprint_fallback_event": blueprint_event or None,
+                        "site_event_crawled": False,
+                        "blueprint_fallback_disabled": True,
+                    },
+                )
+            return _attach_element_metadata(
+                scenario,
+                element=element,
+                control_label=control_label,
+                interaction_kind=interaction_kind,
+                link_kind=link_kind,
+            )
+
+        expected = site_expected
+        used_event = str(getattr(expected, "datalayer_event_name", "") or "").strip()
+        event_source = SOURCE_SITE_CRAWLED
+        evidence.append(f"Expected event crawled from site: '{site_event or used_event}'")
         result = compare(expected, observed)
         evidence.extend(
             [
@@ -213,10 +300,28 @@ async def evaluate_probe_interaction(
             result=result,
             prescriptive_mode=True,
         )
+        scenario["expected_event_name"] = used_event
+        scenario["expected_event_source"] = event_source
+        if capture.datalayer_pushes:
+            scenario["observed_contract"] = {
+                "datalayer_pushes": list(capture.datalayer_pushes),
+                "beacons": [
+                    {"url": b.url, "post_data": b.post_data} for b in capture.beacons
+                ],
+            }
         if audit_logger:
             audit_logger.info(
                 f"{scenario_title} prescriptive probe: {label} - "
-                f"status={scenario['status']} gap={scenario.get('gap_code')}"
+                f"status={scenario['status']} gap={scenario.get('gap_code')} "
+                f"event='{used_event}' source={event_source}",
+                {
+                    "scenario_id": scenario_id,
+                    "expected_event_name": used_event,
+                    "expected_event_source": event_source,
+                    "blueprint_fallback_event": blueprint_event or None,
+                    "site_event_crawled": True,
+                    "blueprint_fallback_disabled": True,
+                },
             )
         return _attach_element_metadata(
             scenario,
@@ -324,6 +429,44 @@ def enrich_gtm_cta_scenario_prescriptive(
             beacons.append({"url": collect_url, "post_data": ""})
 
     observed = build_observed_tracking(beacons=beacons, datalayer_pushes=pushes)
+    from core.contract.goal_generator_from_observed import (
+        SOURCE_NO_SITE_EVENT,
+        SOURCE_SITE_CRAWLED,
+        prefer_site_contract,
+    )
+
+    site_expected = prefer_site_contract(
+        expected,
+        pushes,
+        interaction_filter_key=filter_key,
+        scenario_id=str(scenario.get("scenario_id") or "").strip() or None,
+        platform=platform,
+    )
+    # Blueprint fallback disabled:
+    # expected = site_expected or expected
+    if site_expected is None:
+        scenario["prescriptive_mode"] = True
+        scenario["gap_code"] = GAP_MISSING_DATALAYER
+        scenario["interaction_filter_key"] = filter_key
+        scenario["status"] = "FAIL"
+        scenario["expected_event_source"] = SOURCE_NO_SITE_EVENT
+        scenario["expected_event_name"] = ""
+        scenario["recommendation"] = (
+            "Site must push a click data-layer event; blueprint cta_click "
+            "fallback is disabled."
+        )
+        scenario["ui_details"] = build_cta_prescriptive_ui_details(
+            status="FAIL",
+            gap_code=GAP_MISSING_DATALAYER,
+            label=label,
+            section=section,
+            platform=platform,
+        )
+        if pushes:
+            scenario["observed_contract"] = {"datalayer_pushes": pushes, "beacons": beacons}
+        return scenario
+
+    expected = site_expected
     result = compare(expected, observed)
     scenario = apply_comparison_to_scenario(
         scenario,
@@ -333,6 +476,8 @@ def enrich_gtm_cta_scenario_prescriptive(
         ui_context={"control_label": label, "section_heading": section},
     )
     scenario["interaction_filter_key"] = filter_key
+    scenario["expected_event_name"] = str(expected.datalayer_event_name or "")
+    scenario["expected_event_source"] = SOURCE_SITE_CRAWLED
     scenario["element_metadata"] = {
         "control_label": label,
         "action_label": label,
@@ -355,11 +500,15 @@ def enrich_form_scenario_prescriptive(
     form_label: Optional[str] = None,
     section_heading: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Apply blueprint comparator results to a form tracking scenario row."""
+    """Apply site-crawled contract (site event only) to a form scenario row."""
     from core.platform.gtm.form_events import (
-        GTM_FORM_PHASE_CANONICAL_EVENT,
         find_form_phase_events,
         normalize_prescriptive_form_phase,
+    )
+    from core.contract.goal_generator_from_observed import (
+        SOURCE_NO_SITE_EVENT,
+        SOURCE_SITE_CRAWLED,
+        prefer_site_contract,
     )
 
     filter_key = "form"
@@ -374,45 +523,36 @@ def enrich_form_scenario_prescriptive(
         element["section_heading"] = section
         element["nearest_heading"] = section
         element["form_heading"] = section
-    expected = generate_contract(filter_key, platform, element, session=session)
-    if expected is None:
-        scenario["prescriptive_mode"] = True
-        scenario["gap_code"] = "no_blueprint"
-        scenario["interaction_filter_key"] = filter_key
-        scenario["status"] = "FAIL"
-        return scenario
+    blueprint = generate_contract(filter_key, platform, element, session=session)
+    # Blueprint event names (formStart / form_start) are templates only — site push wins.
 
     platform_norm = str(platform or "").strip().lower()
     phase_key = normalize_prescriptive_form_phase(phase)
     phase_ga4_events = list(ga4_events or [])
-    if platform_norm == "gtm":
-        canonical_event = GTM_FORM_PHASE_CANONICAL_EVENT.get(phase_key, str(phase or "formStart"))
-        expected = TrackingContract(
-            interaction_filter_key=expected.interaction_filter_key,
-            platform=expected.platform,
-            expected_datalayer_push={"event": canonical_event},
-            datalayer_event_name=canonical_event,
-            datalayer_root=expected.datalayer_root,
-            event_trigger_type=expected.event_trigger_type,
-            beacon_type=expected.beacon_type,
-            dimension_mappings=list(expected.dimension_mappings or []),
-            required_field_paths=[],
-            scenario_id=expected.scenario_id,
-            coarse_interaction=expected.coarse_interaction,
-            issue_types=list(expected.issue_types or []),
-            discovery_id=expected.discovery_id,
-        )
-        phase_ga4_events = find_form_phase_events(phase_ga4_events, phase_key) or phase_ga4_events
 
     beacons: List[Dict[str, str]] = []
     pushes: List[Dict[str, Any]] = []
     for hit in hits or []:
-        url = str(hit.get("url") or "")
-        if not url:
+        if not isinstance(hit, dict):
             continue
-        beacons.append({"url": url, "post_data": str(hit.get("post_data") or "")})
+        url = str(hit.get("url") or "")
+        if url:
+            beacons.append({"url": url, "post_data": str(hit.get("post_data") or "")})
+        for push_key in ("datalayer_push", "data_layer_push", "adobeDataLayer", "dataLayer"):
+            raw_push = hit.get(push_key)
+            if isinstance(raw_push, dict):
+                pushes.append(dict(raw_push))
+            elif isinstance(raw_push, list):
+                pushes.extend(dict(item) for item in raw_push if isinstance(item, dict))
+        hit_event = str(hit.get("event") or hit.get("eventName") or "").strip()
+        if hit_event:
+            pushes.append({"event": hit_event})
 
     if platform_norm == "gtm":
+        # Hardcoded GTM phase event (form_start / form_submit) disabled — use site/GA4 only.
+        # from core.platform.gtm.form_events import GTM_FORM_PHASE_CANONICAL_EVENT
+        # canonical_event = GTM_FORM_PHASE_CANONICAL_EVENT.get(...)
+        phase_ga4_events = find_form_phase_events(phase_ga4_events, phase_key) or phase_ga4_events
         for hit in phase_ga4_events:
             if not isinstance(hit, dict):
                 continue
@@ -433,6 +573,31 @@ def enrich_form_scenario_prescriptive(
                 beacons.append({"url": collect_url, "post_data": ""})
 
     observed = build_observed_tracking(beacons=beacons, datalayer_pushes=pushes)
+    site_expected = prefer_site_contract(
+        blueprint,
+        pushes,
+        interaction_filter_key=filter_key,
+        scenario_id=str(scenario.get("scenario_id") or "").strip() or None,
+        platform=platform,
+    )
+    # Blueprint fallback disabled:
+    # expected = site_expected or blueprint
+    if site_expected is None:
+        scenario["prescriptive_mode"] = True
+        scenario["gap_code"] = GAP_MISSING_DATALAYER
+        scenario["interaction_filter_key"] = filter_key
+        scenario["status"] = "FAIL"
+        scenario["expected_event_source"] = SOURCE_NO_SITE_EVENT
+        scenario["expected_event_name"] = ""
+        scenario["recommendation"] = (
+            "Site must push a form data-layer event; blueprint formStart/form_start "
+            "fallback is disabled."
+        )
+        if pushes:
+            scenario["observed_contract"] = {"datalayer_pushes": pushes, "beacons": beacons}
+        return scenario
+
+    expected = site_expected
     result = compare(expected, observed)
     scenario = apply_comparison_to_scenario(
         scenario,
@@ -441,6 +606,8 @@ def enrich_form_scenario_prescriptive(
         prescriptive_mode=True,
     )
     scenario["interaction_filter_key"] = filter_key
+    scenario["expected_event_name"] = str(expected.datalayer_event_name or "")
+    scenario["expected_event_source"] = SOURCE_SITE_CRAWLED
     element_metadata = {
         "form_index": form_index,
         "phase": phase,
@@ -452,6 +619,8 @@ def enrich_form_scenario_prescriptive(
         element_metadata["nearest_heading"] = section
         element_metadata["form_heading"] = section
     scenario["element_metadata"] = element_metadata
+    if pushes:
+        scenario["observed_contract"] = {"datalayer_pushes": pushes, "beacons": beacons}
     return scenario
 
 
@@ -462,19 +631,20 @@ def enrich_scroll_scenario_prescriptive(
     platform: str = "adobe_launch",
     session=None,
 ) -> Dict[str, Any]:
-    """Apply blueprint comparator results to a scroll depth scenario row."""
+    """Apply site-crawled contract (site event only) to a scroll scenario."""
+    from core.contract.goal_generator_from_observed import (
+        SOURCE_NO_SITE_EVENT,
+        SOURCE_SITE_CRAWLED,
+        prefer_site_contract,
+    )
+
     filter_key = "scroll"
     element = {
         "text": "<Scroll Percent>",
         "control_label": "Scroll depth",
     }
-    expected = generate_contract(filter_key, platform, element, session=session)
-    if expected is None:
-        scenario["prescriptive_mode"] = True
-        scenario["gap_code"] = "no_blueprint"
-        scenario["interaction_filter_key"] = filter_key
-        scenario["status"] = "FAIL"
-        return scenario
+    blueprint = generate_contract(filter_key, platform, element, session=session)
+    # Blueprint event names (scrollDepth / scroll) are templates only — site push wins.
 
     beacons: List[Dict[str, str]] = []
     pushes: List[Dict[str, Any]] = []
@@ -495,8 +665,45 @@ def enrich_scroll_scenario_prescriptive(
             if event.get("percent") is not None and "percent_scrolled" not in push:
                 push["percent_scrolled"] = str(event.get("percent"))
             pushes.append(push)
+        for push_key in ("datalayer_push", "data_layer_push", "adobeDataLayer", "dataLayer"):
+            raw_push = event.get(push_key)
+            if isinstance(raw_push, dict):
+                pushes.append(dict(raw_push))
+            elif isinstance(raw_push, list):
+                pushes.extend(dict(item) for item in raw_push if isinstance(item, dict))
+        site_event = str(event.get("event") or event.get("event_name") or "").strip()
+        if site_event and event_type != "GA4":
+            scroll_push: Dict[str, Any] = {"event": site_event}
+            if event.get("percent") is not None:
+                scroll_push["percent"] = str(event.get("percent"))
+            pushes.append(scroll_push)
 
     observed = build_observed_tracking(beacons=beacons, datalayer_pushes=pushes)
+    site_expected = prefer_site_contract(
+        blueprint,
+        pushes,
+        interaction_filter_key=filter_key,
+        scenario_id=str(scenario.get("scenario_id") or "").strip() or None,
+        platform=platform,
+    )
+    # Blueprint fallback disabled:
+    # expected = site_expected or blueprint
+    if site_expected is None:
+        scenario["prescriptive_mode"] = True
+        scenario["gap_code"] = GAP_MISSING_DATALAYER
+        scenario["interaction_filter_key"] = filter_key
+        scenario["status"] = "FAIL"
+        scenario["expected_event_source"] = SOURCE_NO_SITE_EVENT
+        scenario["expected_event_name"] = ""
+        scenario["recommendation"] = (
+            "Site must push a scroll data-layer event; blueprint scrollDepth/scroll "
+            "fallback is disabled."
+        )
+        if pushes:
+            scenario["observed_contract"] = {"datalayer_pushes": pushes, "beacons": beacons}
+        return scenario
+
+    expected = site_expected
     result = compare(expected, observed)
     scenario = apply_comparison_to_scenario(
         scenario,
@@ -505,7 +712,11 @@ def enrich_scroll_scenario_prescriptive(
         prescriptive_mode=True,
     )
     scenario["interaction_filter_key"] = filter_key
+    scenario["expected_event_name"] = str(expected.datalayer_event_name or "")
+    scenario["expected_event_source"] = SOURCE_SITE_CRAWLED
     scenario["element_metadata"] = {"control_label": "Scroll depth"}
+    if pushes:
+        scenario["observed_contract"] = {"datalayer_pushes": pushes, "beacons": beacons}
     return scenario
 
 
@@ -723,9 +934,68 @@ def enrich_cta_scenario_prescriptive(
         return scenario
 
     beacons = list(link_beacons or [])
-    observed = build_observed_tracking(beacons=beacons)
+    pushes = list(getattr(worker_result, "datalayer_pushes", None) or [])
+    observed = build_observed_tracking(beacons=beacons, datalayer_pushes=pushes)
     if observed.tracking_count == 0 and int(getattr(worker_result, "tracking_calls", 0) or 0) == 0:
-        observed = build_observed_tracking()
+        observed = build_observed_tracking(datalayer_pushes=pushes)
+
+    from core.contract.goal_generator_from_observed import (
+        SOURCE_NO_SITE_EVENT,
+        SOURCE_SITE_CRAWLED,
+        prefer_site_contract,
+        select_site_interaction_push,
+        _event_name_from_push,
+    )
+
+    blueprint_event = str(getattr(expected, "datalayer_event_name", "") or "").strip()
+    site_push = select_site_interaction_push(
+        pushes,
+        interaction_filter_key=filter_key,
+    )
+    site_event = _event_name_from_push(site_push) if site_push else ""
+    site_expected = prefer_site_contract(
+        expected,
+        pushes,
+        interaction_filter_key=filter_key,
+        scenario_id=str(scenario.get("scenario_id") or "").strip() or None,
+        platform=platform,
+    )
+    # Blueprint fallback disabled — do not reinject hardcoded contract.
+    # expected = site_expected or expected
+    if site_expected is None:
+        evidence = list(scenario.get("evidence") or [])
+        evidence.append(
+            "No usable site interaction event crawled; blueprint fallback disabled"
+        )
+        scenario["evidence"] = evidence
+        scenario["status"] = "FAIL"
+        scenario["prescriptive_mode"] = True
+        scenario["gap_code"] = GAP_MISSING_DATALAYER
+        scenario["expected_event_name"] = ""
+        scenario["expected_event_source"] = SOURCE_NO_SITE_EVENT
+        scenario["interaction_filter_key"] = filter_key
+        scenario["element_metadata"] = element_metadata
+        scenario["recommendation"] = (
+            "Site must push a data-layer interaction event on this click; "
+            "blueprint fallback is disabled."
+        )
+        scenario["ui_details"] = build_cta_prescriptive_ui_details(
+            status="FAIL",
+            gap_code=GAP_MISSING_DATALAYER,
+            label=button_name,
+            section=section,
+            platform=platform,
+        )
+        return scenario
+
+    expected = site_expected
+    used_event = str(getattr(expected, "datalayer_event_name", "") or "").strip()
+    event_source = SOURCE_SITE_CRAWLED
+    scenario["expected_event_name"] = used_event
+    scenario["expected_event_source"] = event_source
+    evidence = list(scenario.get("evidence") or [])
+    evidence.append(f"Expected event crawled from site: '{site_event or used_event}'")
+    scenario["evidence"] = evidence
 
     result = compare(expected, observed)
     scenario = apply_comparison_to_scenario(
@@ -737,6 +1007,11 @@ def enrich_cta_scenario_prescriptive(
     )
     scenario["interaction_filter_key"] = filter_key
     scenario["element_metadata"] = element_metadata
+    if pushes:
+        scenario["observed_contract"] = {
+            "datalayer_pushes": pushes,
+            "beacons": beacons,
+        }
     return scenario
 
 
