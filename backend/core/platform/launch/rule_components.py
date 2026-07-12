@@ -61,7 +61,7 @@ def lookup_data_element_name(
 
 def heal_uses_click_trigger(rule: Dict[str, Any]) -> bool:
     """Heal rules that push adobeDataLayer on click instead of waiting for a site push."""
-    return (
+    return bool(
         not is_pageload_trigger(rule.get("trigger_type"))
         and str(rule.get("element_selector") or "").strip()
         and str(rule.get("heal_datalayer_push_source") or "").strip()
@@ -78,6 +78,7 @@ __all__ = [
     "build_rule_component_payloads",
     "resolve_global_page_event_name",
     "build_send_beacon_settings",
+    "normalize_launch_send_beacon_link_type",
     "build_set_variables_tracker_properties",
     "components_for_deploy_manifest",
     "components_from_rule_payloads",
@@ -103,10 +104,17 @@ def resolve_global_page_beacon_exists(
     skip_global_rule_creation: bool,
 ) -> bool:
     """
-    True when a page-view beacon will fire from the global rule (existing or created
-    in the same deploy batch). Pageload metric rules must not Send Beacon when True.
+    True when a page-view beacon will fire from the global rule.
+
+    - skip_global_rule_creation=True  → property already has a verified page Send Beacon
+    - skip_global_rule_creation=False → this deploy batch creates/repairs the global
+      page-view rule with Send Beacon (type=page)
+
+    Pageload metric rules must not Send Beacon when True (append-to-list only).
+    Callers must fail the deploy if global create/repair fails when skip is False.
     """
-    # Global already on the property, or this batch will create it.
+    # Both paths guarantee a page beacon; metric rules stay append-only.
+    _ = skip_global_rule_creation
     return True
 
 
@@ -239,17 +247,40 @@ def build_set_variables_tracker_properties(
     return tracker_properties
 
 
+def normalize_launch_send_beacon_link_type(link_type: Any) -> str:
+    """Map pe=lnk_* wire values to Adobe Launch Send Beacon linkType (o|d|e)."""
+    text = str(link_type or "").strip().lower()
+    if text.startswith("lnk_") and len(text) >= 5:
+        text = text[4]
+    if text in {"o", "d", "e"}:
+        return text
+    return "o"
+
+
 def build_send_beacon_settings(rule: Dict[str, Any]) -> Dict[str, Any]:
     """Build Send Beacon action settings from rule intent (beacon_type + link_settings)."""
-    beacon_type = str(rule.get("beacon_type") or "").strip()
-    if not beacon_type:
+    raw_beacon = str(rule.get("beacon_type") or "").strip().lower()
+    if not raw_beacon:
         raise ValueError(
             f"Rule '{rule.get('name')}' is missing beacon_type required for Send Beacon."
         )
+    # Launch Send Beacon schema only accepts type page|link (not pe=lnk_* wire values).
+    if raw_beacon == PAGE_BEACON_TYPE:
+        beacon_type = PAGE_BEACON_TYPE
+    elif raw_beacon in {LINK_BEACON_TYPE, "lnk_o", "lnk_d", "lnk_e", "o", "d", "e", "tl"}:
+        beacon_type = LINK_BEACON_TYPE
+    else:
+        beacon_type = (
+            PAGE_BEACON_TYPE if is_pageload_trigger(rule.get("trigger_type")) else LINK_BEACON_TYPE
+        )
     settings: Dict[str, Any] = {"type": beacon_type}
     link_settings = rule.get("link_settings")
-    if isinstance(link_settings, dict):
-        settings.update(link_settings)
+    if isinstance(link_settings, dict) and beacon_type == LINK_BEACON_TYPE:
+        link_name = str(link_settings.get("linkName") or rule.get("metric_name") or "").strip()
+        link_type = normalize_launch_send_beacon_link_type(link_settings.get("linkType"))
+        if link_name:
+            settings["linkName"] = link_name
+        settings["linkType"] = link_type
     return settings
 
 
@@ -683,14 +714,25 @@ def validate_rule_components_have_send_beacon(
         return None
 
     delegate_ids = {_component_delegate_id(component) for component in components}
-    required = {
-        DELEGATE_DATALAYER_PUSH,
-        DELEGATE_SET_VARIABLES,
-        DELEGATE_SEND_BEACON,
-        DELEGATE_CLEAR_VARIABLES,
-    }
-    if str(rule.get("condition_source") or "").strip():
-        required.add("core::conditions::custom-code")
+    if heal_uses_click_trigger(rule):
+        # Click heals: Core Click → push adobeDataLayer → Set Variables → Beacon → Clear.
+        # Scoping is the elementSelector on the click event (no custom-code condition).
+        required = {
+            DELEGATE_CORE_CLICK,
+            DELEGATE_CUSTOM_CODE_ACTION,
+            DELEGATE_SET_VARIABLES,
+            DELEGATE_SEND_BEACON,
+            DELEGATE_CLEAR_VARIABLES,
+        }
+    else:
+        required = {
+            DELEGATE_DATALAYER_PUSH,
+            DELEGATE_SET_VARIABLES,
+            DELEGATE_SEND_BEACON,
+            DELEGATE_CLEAR_VARIABLES,
+        }
+        if str(rule.get("condition_source") or "").strip():
+            required.add("core::conditions::custom-code")
     missing = required - delegate_ids
     if missing:
         return (

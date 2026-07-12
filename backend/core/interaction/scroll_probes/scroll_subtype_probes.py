@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Any, Dict, List, Optional, Set
 
 logger = logging.getLogger(__name__)
@@ -204,11 +205,13 @@ async def run_scroll_subtype_audits(
         audit_fn = _AUDIT_BY_KEY.get(key)
         if not audit_fn:
             continue
+        attempt_started = time.time()
         try:
             scenario = await audit_fn(page)
             scenarios.append(scenario)
             if audit_logger:
                 from core.interaction.crawl_logging import log_probe_crawl
+                from core.interaction.detection_logger import log_interaction_attempt
 
                 log_probe_crawl(
                     audit_logger,
@@ -220,6 +223,24 @@ async def run_scroll_subtype_audits(
                     probed_count=1,
                     extra={"status": scenario.get("status")},
                 )
+                status = str(scenario.get("status") or "").upper()
+                log_interaction_attempt(
+                    audit_logger,
+                    url=url,
+                    stage="scroll_depth",
+                    action="scroll",
+                    label=str(scenario.get("scenario_title") or key),
+                    outcome=(
+                        "ok"
+                        if status == "PASS"
+                        else "warn"
+                        if status == "WARN"
+                        else "failed"
+                    ),
+                    duration_s=max(0.0, time.time() - attempt_started),
+                    tracking=str(scenario.get("details") or status or None),
+                    interaction_type=key,
+                )
         except Exception as exc:
             logger.debug("scroll subtype %s failed: %s", key, exc)
             scenarios.append(
@@ -230,6 +251,21 @@ async def run_scroll_subtype_audits(
                     evidence=[str(exc)],
                 )
             )
+            if audit_logger:
+                from core.interaction.detection_logger import log_interaction_attempt
+
+                log_interaction_attempt(
+                    audit_logger,
+                    url=url,
+                    stage="scroll_depth",
+                    action="scroll",
+                    label=key,
+                    outcome="failed",
+                    duration_s=max(0.0, time.time() - attempt_started),
+                    tracking=None,
+                    note=str(exc),
+                    interaction_type=key,
+                )
     return scenarios
 
 

@@ -5,6 +5,7 @@ from core.platform.launch.pageload_baseline import (
     resolve_skip_global_rule_from_property_rules,
     rule_name_indicates_global_pageload,
 )
+from core.platform.launch.rule_components import resolve_global_page_beacon_exists
 
 
 def _send_beacon_component(beacon_type: str) -> dict:
@@ -29,9 +30,17 @@ def test_components_include_page_send_beacon():
     assert components_include_page_send_beacon([_send_beacon_component("link")]) is False
 
 
-def test_resolve_skip_global_from_named_global_rule():
+def test_resolve_skip_global_false_for_named_global_without_page_beacon():
+    """Name alone must not skip — empty global rules caused Omnibug-empty heals."""
     rules = [{"id": "RL1", "attributes": {"name": "Page View Rule Using API"}}]
-    assert resolve_skip_global_rule_from_property_rules(rules, {}) is True
+    assert resolve_skip_global_rule_from_property_rules(rules, {}) is False
+    assert resolve_skip_global_rule_from_property_rules(rules, {"RL1": []}) is False
+
+
+def test_resolve_skip_global_from_named_global_rule_with_page_beacon():
+    rules = [{"id": "RL1", "attributes": {"name": "Page View Rule Using API"}}]
+    components = [_send_beacon_component("page")]
+    assert resolve_skip_global_rule_from_property_rules(rules, {"RL1": components}) is True
 
 
 def test_resolve_skip_global_from_custom_rule_with_page_beacon():
@@ -56,3 +65,8 @@ def test_resolve_skip_global_false_for_append_only_pageload():
 
 def test_resolve_skip_global_false_for_empty_property():
     assert resolve_skip_global_rule_from_property_rules([], {}) is False
+
+
+def test_resolve_global_page_beacon_exists_when_creating_or_skipping():
+    assert resolve_global_page_beacon_exists(skip_global_rule_creation=True) is True
+    assert resolve_global_page_beacon_exists(skip_global_rule_creation=False) is True

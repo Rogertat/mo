@@ -108,36 +108,82 @@ def format_data_layer_audit_log(
     metric_specs: List[Dict[str, Any]],
 ) -> List[str]:
     """Build human-readable audit log lines for one scenario."""
-    matched = find_matching_metric_for_row(metric_specs, _scenario_row(scenario))
-    expected = str((matched or {}).get("event_name") or "").strip()
+    from core.contract.goal_generator_from_observed import (
+        select_site_interaction_push,
+        _event_name_from_push,
+    )
+
     scenario_id = str(scenario.get("scenario_id") or "unknown")
 
-    if not matched or not expected:
+    # Site-crawled event only — no blueprint / Define Goals event-name fallback.
+    expected = ""
+    expected_paths: List[str] = []
+    site_push = None
+    lines_prefix_note: Optional[str] = None
+    filter_key = str(scenario.get("interaction_filter_key") or "").strip()
+
+    expected_contract = scenario.get("expected_contract")
+    if isinstance(expected_contract, dict):
+        # Paths from scenario contract are fine; event name must still come from site.
+        expected_paths = list(expected_contract.get("required_field_paths") or [])
+        if not filter_key:
+            filter_key = str(
+                expected_contract.get("interaction_filter_key") or ""
+            ).strip()
+
+    observed_on_scenario = scenario.get("observed_contract")
+    if isinstance(observed_on_scenario, dict):
+        site_push = select_site_interaction_push(
+            list(observed_on_scenario.get("datalayer_pushes") or []),
+            interaction_filter_key=filter_key,
+        )
+    if site_push is None:
+        site_push = select_site_interaction_push(
+            pushes, interaction_filter_key=filter_key
+        )
+    if site_push is not None:
+        site_event = _event_name_from_push(site_push)
+        if site_event:
+            expected = site_event
+            lines_prefix_note = f"* Event source: crawled from site ('{site_event}')"
+
+    # Field paths may still come from a matched metric; never invent expected event.
+    matched = find_matching_metric_for_row(metric_specs, _scenario_row(scenario))
+    if not expected_paths and matched:
+        expected_paths = list(dict.fromkeys((matched or {}).get("event_paths") or []))
+
+    if not expected:
         return [
             "Data Layer Event Not Found:",
             f"* Expected Event Name: {expected or '(not configured)'}",
             (
-                "* Reason: No Define Goals metric with datalayer_event_name is mapped "
-                f"to scenario '{scenario_id}'."
+                "* Reason: No site data-layer interaction event was captured and no "
+                f"Define Goals metric is mapped to scenario '{scenario_id}'."
             ),
         ]
 
     matching_pushes = filter_pushes_matching_event_key(
         pushes,
         expected,
-        event_paths=list(dict.fromkeys(matched.get("event_paths") or [])),
+        event_paths=list(dict.fromkeys(expected_paths or (matched or {}).get("event_paths") or [])),
     )
-    trigger_type = _read_trigger_type_display(matched)
-    paths = list(dict.fromkeys(matched.get("event_paths") or []))
-    path_label = ", ".join(paths) if paths else "(not configured)"
+    trigger_type = _read_trigger_type_display(matched) if matched else "Click"
+    paths = list(dict.fromkeys(expected_paths or (matched or {}).get("event_paths") or []))
+    path_label = ", ".join(paths) if paths else "(from site push)"
 
     if matching_pushes:
         lines = [
             "Data Layer Event Found:",
             f"* Event Name: {expected}",
-            f"* Trigger Type: {trigger_type}",
-            f"* Data Layer Path: {path_label}",
         ]
+        if lines_prefix_note:
+            lines.append(lines_prefix_note)
+        lines.extend(
+            [
+                f"* Trigger Type: {trigger_type}",
+                f"* Data Layer Path: {path_label}",
+            ]
+        )
         payload = matching_pushes[-1]
         lines.append(f"* Event Payload: {_format_payload(payload)}")
         return lines
@@ -157,11 +203,14 @@ def format_data_layer_audit_log(
     else:
         reason = "No matching event was detected in the Data Layer during the audit."
 
-    return [
+    lines = [
         "Data Layer Event Not Found:",
         f"* Expected Event Name: {expected}",
-        f"* Reason: {reason}",
     ]
+    if lines_prefix_note:
+        lines.append(lines_prefix_note)
+    lines.append(f"* Reason: {reason}")
+    return lines
 
 
 def log_scenario_data_layer_details(

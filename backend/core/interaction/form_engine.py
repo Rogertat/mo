@@ -589,6 +589,10 @@ async def run_form_tracking_analysis(
         for phase, action_fn in [
             ("formStart", _simulate_start),
         ]:
+            attempt_started = time.time()
+            attempt_outcome = "failed"
+            attempt_tracking = None
+            attempt_note = None
             try:
                 t0 = time.time()
                 
@@ -608,6 +612,10 @@ async def run_form_tracking_analysis(
                 for h in hits:
                     if h["etype"] == phase:
                         found = True
+                        attempt_outcome = "ok"
+                        attempt_tracking = (
+                            f"1+ {h['platform']} call(s), phase={phase}"
+                        )
                         result = {
                             "form": i,
                             "phase": phase,
@@ -631,6 +639,8 @@ async def run_form_tracking_analysis(
                         break  # Exit loop once match is found to avoid duplicates
                 
                 if not found:
+                    attempt_outcome = "failed"
+                    attempt_tracking = "NONE"
                     result = {
                         "form": i,
                         "phase": phase,
@@ -654,6 +664,8 @@ async def run_form_tracking_analysis(
             except Exception as e:
                 # CRITICAL: Always add FAIL scenario if exception occurs
                 # This ensures failures are always reported in the issue list
+                attempt_outcome = "failed"
+                attempt_note = str(e)
                 if audit_logger:
                     audit_logger.warning(f"Exception during form {i} {phase} tracking: {str(e)}")
                 
@@ -678,6 +690,26 @@ async def run_form_tracking_analysis(
                     phase=phase,
                     hits=[],
                 )
+            finally:
+                try:
+                    from core.interaction.detection_logger import log_interaction_attempt
+
+                    log_interaction_attempt(
+                        audit_logger,
+                        url=url,
+                        stage="form_tracking",
+                        action=phase,
+                        label=f"Form {i}",
+                        index=i,
+                        outcome=attempt_outcome,
+                        duration_s=max(0.0, time.time() - attempt_started),
+                        selector=sel,
+                        tracking=attempt_tracking,
+                        note=attempt_note,
+                        interaction_type="form",
+                    )
+                except Exception:
+                    pass
     
     if audit_logger:
         passed = len([r for r in scenario_results if r['status'] == 'PASS'])

@@ -369,7 +369,7 @@ class ComprehensiveAuditService:
             
             # Mark audit as completed in monitor (using retry for this too)
             def _complete_monitor(audit_db):
-                from .real_time_audit_monitor import get_audit_monitor
+                from .real_time_monitor import get_audit_monitor
                 monitor = get_audit_monitor(audit_db)
                 
                 final_results = {
@@ -435,7 +435,7 @@ class ComprehensiveAuditService:
         audit_logger.info(f"Starting analysis for URL {url_index}/{total_urls}: {url}")
         
         # Initialize real-time monitoring
-        from .real_time_audit_monitor import get_audit_monitor
+        from .real_time_monitor import get_audit_monitor
         monitor = get_audit_monitor(self.db)
         monitor.start_monitoring(audit_session_id, project_id, url)
         

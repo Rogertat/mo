@@ -13,6 +13,7 @@ from core.contract.blueprint.defaults import (
     _aep_interaction_row,
     _gtm_flat_click_row,
     _internal_campaign_row,
+    site_click_category_literal,
 )
 
 # (interaction_filter_key, scenario_id, issue_types)
@@ -95,7 +96,8 @@ def _launch_hover_row(key: str, label: str, scenario_id: str, issue_types: List[
         "platform": PLATFORM_ADOBE_LAUNCH,
         "label": label,
         "coarse_interaction": "Hover",
-        "datalayer_event_name": "hover",
+        "datalayer_event_name": "",  # site must supply
+        # "datalayer_event_name": "hover",
         "datalayer_root": "hover",
         "event_trigger_type": "mouseover",
         "beacon_type": "link",
@@ -116,7 +118,8 @@ def _launch_scroll_row(key: str, label: str, scenario_id: str, issue_types: List
         "platform": PLATFORM_ADOBE_LAUNCH,
         "label": label,
         "coarse_interaction": "Scroll",
-        "datalayer_event_name": "scrollDepth",
+        "datalayer_event_name": "",  # site must supply
+        # "datalayer_event_name": "scrollDepth",
         "datalayer_root": "scroll",
         "event_trigger_type": "scroll",
         "beacon_type": "link",
@@ -137,7 +140,8 @@ def _launch_form_row(key: str, label: str, scenario_id: str, issue_types: List[s
         "platform": PLATFORM_ADOBE_LAUNCH,
         "label": label,
         "coarse_interaction": "Form",
-        "datalayer_event_name": "formStart",
+        "datalayer_event_name": "",  # site must supply
+        # "datalayer_event_name": "formStart",
         "datalayer_root": "form",
         "event_trigger_type": "focus",
         "beacon_type": "link",
@@ -164,7 +168,8 @@ def _gtm_scroll_row(key: str, label: str, scenario_id: str, issue_types: List[st
         "platform": PLATFORM_GTM,
         "label": label,
         "coarse_interaction": "Scroll",
-        "datalayer_event_name": "scroll",
+        "datalayer_event_name": "",  # site must supply
+        # "datalayer_event_name": "scroll",
         "datalayer_root": "",
         "event_trigger_type": "scroll",
         "beacon_type": None,
@@ -185,7 +190,8 @@ def _gtm_form_row(key: str, label: str, scenario_id: str, issue_types: List[str]
         "platform": PLATFORM_GTM,
         "label": label,
         "coarse_interaction": "Form",
-        "datalayer_event_name": "form_start",
+        "datalayer_event_name": "",  # site must supply
+        # "datalayer_event_name": "form_start",
         "datalayer_root": "",
         "event_trigger_type": "focus",
         "beacon_type": None,
@@ -223,7 +229,7 @@ def _rows_for_subtype(
                 label=label,
                 scenario_id=scenario_id,
                 sort_order=sort_order,
-                event_name="hover",
+                event_name="",  # site must supply — was "hover"
                 issue_types=issue_types,
             ),
             _aep_interaction_row(
@@ -283,8 +289,8 @@ def _rows_for_subtype(
                 issue_types=issue_types,
             ),
         ]
-    # click / interaction default
-    category = label
+    # click / interaction default — category literals match site CLICK_SUBTYPES
+    category = site_click_category_literal(key, label)
     return [
         _internal_campaign_row(
             interaction_filter_key=key,

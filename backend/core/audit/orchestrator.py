@@ -567,8 +567,9 @@ class ComprehensiveAuditService:
                 )
             audit_logger.info(f"Audit type: {audit_type_normalized}")
 
-            # One timestamped file per run in logs/interaction_detection/ recording
-            # the platform (AEP Web SDK / Adobe Launch / GTM), per-page stages, and results.
+            # One timestamped file per run in logs/main/<adobe|gtm|aep>_crawl/ recording
+            # the platform (AEP Web SDK / Adobe Launch / GTM), per-page stages, and results
+            # (gated by ENABLE_LOGS + INTERACTION_LOG).
             start_interaction_detection_run(
                 audit_session_id,
                 audit_type_normalized,
@@ -1648,7 +1649,7 @@ class ComprehensiveAuditService:
             
             # Mark audit as completed in monitor (using retry for this too)
             def _complete_monitor(audit_db):
-                from .real_time_audit_monitor import get_audit_monitor
+                from .real_time_monitor import get_audit_monitor
                 monitor = get_audit_monitor(audit_db)
                 final_results = dict(audit_result)
                 monitor.complete_audit(audit_session_id, final_results)
@@ -1919,7 +1920,7 @@ class ComprehensiveAuditService:
         )
         
         # In-memory monitor only; avoid holding a DB session during Playwright.
-        from .real_time_audit_monitor import RealTimeAuditMonitor
+        from .real_time_monitor import RealTimeAuditMonitor
         monitor = RealTimeAuditMonitor(None)
         monitor.start_monitoring(audit_session_id, project_id, url)
         

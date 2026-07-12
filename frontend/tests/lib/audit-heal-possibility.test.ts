@@ -36,6 +36,49 @@ describe("audit-heal-possibility", () => {
     expect(siteSignals.siteDlPresent).toBe(true)
   })
 
+  it("does not treat missing adobe_launch row as Embed (interaction-scoped audits)", () => {
+    const siteSignals = extractSiteTrackingSignals({
+      allCategories: [
+        {
+          iterations: [
+            {
+              scenario_id: "button_click_tracking",
+              status: "FAIL",
+              gap_code: "missing_tracking",
+              observed_contract: { beacons: [], datalayer_pushes: [] },
+            },
+          ],
+        },
+      ],
+    })
+    expect(siteSignals.tagPresent).toBe(true)
+  })
+
+  it("marks tagPresent false only when adobe_launch explicitly failed", () => {
+    const siteSignals = extractSiteTrackingSignals({
+      allCategories: [
+        {
+          iterations: [{ scenario_id: "adobe_launch", status: "FAIL" }],
+        },
+      ],
+    })
+    expect(siteSignals.tagPresent).toBe(false)
+  })
+
+  it("treats AA beacon PASS as tag present when launch scenario failed", () => {
+    const siteSignals = extractSiteTrackingSignals({
+      allCategories: [
+        {
+          iterations: [
+            { scenario_id: "adobe_launch", status: "FAIL" },
+            { scenario_id: "adobe_analytics_beacons", status: "PASS" },
+          ],
+        },
+      ],
+    })
+    expect(siteSignals.tagPresent).toBe(true)
+  })
+
   it("maps missing_tracking + launch present + no interaction beacon to mistracked full heal", () => {
     const siteSignals = extractSiteTrackingSignals({
       allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],

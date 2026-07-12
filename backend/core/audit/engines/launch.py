@@ -37,6 +37,7 @@ from core.platform.launch.analytics_beacon import (
     build_structured_beacon_record,
     classify_ss_beacon,
 )
+from core.platform.launch.library_registry import is_launch_script_url
 from core.browser.audit_browser import (
     get_chromium_launch_args,
     get_cta_audit_timing,
@@ -2436,7 +2437,7 @@ class AdvancedAnalyticsAuditEngine:
 
         prescriptive_mode, platform = prescriptive_probe_context(
             getattr(self, "discovery_mode", "off") or "off",
-            "gtm",
+            self.audit_type or "launch",
         )
         cta_prescriptive_ctx: Dict[str, Any] = {
             "label": "",
@@ -2679,26 +2680,38 @@ class AdvancedAnalyticsAuditEngine:
                       const tag = (node.tagName || '').toLowerCase();
                       const type = (node.getAttribute?.('type') || '').toLowerCase();
                       const dataCta = node.hasAttribute?.('data-cta') ? '1' : '';
-                      const inNav = (() => {
-                        let cur = node;
-                        let depth = 0;
-                        while (cur && depth < 8) {
-                          const t = (cur.tagName || '').toLowerCase();
-                          const c = (cur.getAttribute?.('class') || '').toString().toLowerCase();
-                          const id = (cur.getAttribute?.('id') || '').toString().toLowerCase();
-                          const al = (cur.getAttribute?.('aria-label') || '').toString().toLowerCase();
-                          if (t === 'nav' || t === 'header') return true;
-                          if (/(\\bnav\\b|\\bnavbar\\b|\\bnavigation\\b|\\bmenu\\b|\\bmega-?menu\\b)/i.test(c + ' ' + id + ' ' + al)) return true;
-                          cur = cur.parentElement;
-                          depth++;
-                        }
-                        return false;
-                      })();
-                      return { txt, cls, href, role, tag, type, dataCta, inNav };
+                      const ariaHaspopup = (node.getAttribute?.('aria-haspopup') || '').toString().toLowerCase();
+                      let inNav = false;
+                      let inFooter = false;
+                      let cur = node;
+                      let depth = 0;
+                      while (cur && depth < 8) {
+                        const t = (cur.tagName || '').toLowerCase();
+                        const c = (cur.getAttribute?.('class') || '').toString().toLowerCase();
+                        const id = (cur.getAttribute?.('id') || '').toString().toLowerCase();
+                        const al = (cur.getAttribute?.('aria-label') || '').toString().toLowerCase();
+                        if (t === 'footer' || /\\bfooter\\b/.test(c + ' ' + id)) inFooter = true;
+                        if (t === 'nav' || t === 'header') inNav = true;
+                        if (/(\\bnav\\b|\\bnavbar\\b|\\bnavigation\\b|\\bmenu\\b|\\bmega-?menu\\b)/i.test(c + ' ' + id + ' ' + al)) inNav = true;
+                        cur = cur.parentElement;
+                        depth++;
+                      }
+                      return { txt, cls, href, role, tag, type, dataCta, inNav, inFooter, ariaHaspopup };
                     }"""
                 )
             except Exception:
-                return {"txt": "", "cls": "", "href": "", "role": "", "tag": "", "type": "", "dataCta": "", "inNav": False}
+                return {
+                    "txt": "",
+                    "cls": "",
+                    "href": "",
+                    "role": "",
+                    "tag": "",
+                    "type": "",
+                    "dataCta": "",
+                    "inNav": False,
+                    "inFooter": False,
+                    "ariaHaspopup": "",
+                }
 
         def _looks_like_ui_control(text_lower: str, class_lower: str) -> bool:
             if text_lower in {"next", "previous", "prev", "back", "close", "×", "<", ">", "ok", "cancel"}:
@@ -3071,6 +3084,8 @@ class AdvancedAnalyticsAuditEngine:
             type_attr = (facts.get("type") or "").strip().lower()
             data_cta = (facts.get("dataCta") or "").strip()
             in_nav = bool(facts.get("inNav"))
+            in_footer = bool(facts.get("inFooter"))
+            aria_haspopup = str(facts.get("ariaHaspopup") or "").strip().lower()
             nav_allowed = (
                 in_nav
                 and is_first_page
@@ -3148,11 +3163,19 @@ class AdvancedAnalyticsAuditEngine:
             # Segregation overrides beat stale discovery keys (e.g. team-card stored as button_click).
             if "team-card" in inv_class or "team-card" in class_lower:
                 interaction_filter_key = "card_click"
+            elif (
+                interaction_kind in {"hover_dropdown", "dropdown"}
+                or aria_haspopup in {"true", "menu", "listbox"}
+                or "nav-dropdown-toggle" in class_lower
+                or "dropdown-toggle" in class_lower
+                or "menu-toggle" in class_lower
+            ):
+                interaction_filter_key = "hover_dropdown"
             elif link_kind == "text_link" or interaction_kind == "text_link":
                 interaction_filter_key = "text_link"
             elif (
                 tag == "a"
-                and in_nav
+                and (in_nav or in_footer)
                 and interaction_filter_key in {"button_click", "cta", ""}
             ):
                 interaction_filter_key = "text_link"
@@ -3168,6 +3191,9 @@ class AdvancedAnalyticsAuditEngine:
                 skipped_nav += 1
                 continue
             if allowed_cta_keys and interaction_filter_key not in allowed_cta_keys:
+                skipped_out_of_scope += 1
+                continue
+            if interaction_filter_key in {"hover_dropdown", "dropdown"}:
                 skipped_out_of_scope += 1
                 continue
             placement = await read_cta_placement(button)
@@ -4148,7 +4174,7 @@ class AdvancedAnalyticsAuditEngine:
 
         prescriptive_mode, platform = prescriptive_probe_context(
             getattr(self, "discovery_mode", "off") or "off",
-            self.audit_type or "gtm",
+            self.audit_type or "launch",
         )
         ga4_hits_before_forms = len(self.ga4_hits)
         page_label = self._page_label(url)
@@ -4765,8 +4791,8 @@ class AdvancedAnalyticsAuditEngine:
                 except Exception:
                     pass
             
-            # Check for Adobe Launch Container
-            if re.search(r'launch-[a-zA-Z0-9]+\.min\.js', url_str):
+            # Check for Adobe Launch Container (prod + env builds like -development.min.js)
+            if is_launch_script_url(url_str):
                 key = _dedupe_key(url_str)
                 if key and key not in launch_script_keys:
                     launch_script_keys.add(key)
@@ -6534,7 +6560,7 @@ class AdvancedAnalyticsAuditEngine:
                         rsids_found.update(rsid_list)
                 except Exception:
                     pass
-            if re.search(r'launch-[a-zA-Z0-9]+\.min\.js', req_url) and req_url not in launch_scripts:
+            if is_launch_script_url(req_url) and req_url not in launch_scripts:
                 launch_scripts.append(req_url)
 
         for req_url in ss_beacons:

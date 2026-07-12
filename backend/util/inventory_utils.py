@@ -35,6 +35,11 @@ _CTA_SKIP_KEYS = frozenset(
         "search",
         "internal_search",
         "hover",
+        "hover_dropdown",
+        "dropdown",
+        "hover_animation",
+        "hover_tooltip",
+        "hover_zoom",
     }
 )
 
@@ -45,6 +50,8 @@ _PROBE_OWNED_CTA_KEYS = frozenset(
         "click_whatsapp",
         "image_click",
         "click_to_top",
+        "hover_dropdown",
+        "dropdown",
     }
 )
 
@@ -401,6 +408,18 @@ def filter_inventory_for_cta(
             continue
 
         class_name = str(element.get("class") or meta.get("class") or "").lower()
+        interaction_kind = str(meta.get("interaction_kind") or "").strip().lower()
+        if interaction_kind in {"hover_dropdown", "dropdown"}:
+            continue
+        if any(
+            token in class_name
+            for token in (
+                "nav-dropdown-toggle",
+                "dropdown-toggle",
+                "menu-toggle",
+            )
+        ):
+            continue
         is_cta = (
             filter_key in _CTA_FILTER_KEYS
             or tag in _CTA_TAGS

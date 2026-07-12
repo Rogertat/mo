@@ -121,6 +121,24 @@ def prepare_heal_deploy_context(
         heal_context.get("scenario_ids"),
         heal_context.get("issue_types"),
     )
+    scoped_metric_names: List[str] = []
+    for goal in scoped_data.get("goals") or []:
+        if not isinstance(goal, dict):
+            continue
+        for category in goal.get("kpi_categories") or []:
+            if not isinstance(category, dict):
+                continue
+            for kpi in category.get("kpis") or []:
+                if not isinstance(kpi, dict):
+                    continue
+                for metric in kpi.get("metrics") or []:
+                    if isinstance(metric, dict) and metric.get("metric_name"):
+                        scoped_metric_names.append(str(metric["metric_name"]))
+    logger.info(
+        "Adobe heal deploy scoped metrics (%s): %s",
+        len(scoped_metric_names),
+        scoped_metric_names,
+    )
     configure_only = bool(heal_context.get("configure_only"))
     heal_needs_publish = resolve_heal_needs_publish(
         deploy_manifest,

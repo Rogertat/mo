@@ -39,7 +39,7 @@ def test_generate_metric_from_phone_contract():
     assert result["metric_count"] == 1
     metric = result["metrics"][0]
     assert metric["metric_name"] == "Click to Phone"
-    assert metric["events"][0]["datalayer_event_name"] == "internalcampaignClick"
+    assert metric["events"][0]["datalayer_event_name"] == ""
     assert metric["events"][0]["event_trigger_type"] == "Click"
     assert metric["metadata"]["source"] == SOURCE_BLUEPRINT_GENERATED
     assert metric["metadata"]["interaction_filter_key"] == "click_phone"
@@ -84,6 +84,7 @@ def test_generated_goals_match_click_to_phone_row():
 
 def test_generate_gtm_metric_push_target():
     from core.contract.blueprint.defaults import default_tracking_blueprint_rows
+    from core.contract.goal_generator_from_observed import infer_contract_from_push
 
     rows = {
         (row["platform"], row["interaction_filter_key"]): row
@@ -96,9 +97,19 @@ def test_generate_gtm_metric_push_target():
     )
     result = generate_from_contract_dicts([contract.to_api_dict()])
     assert result["metrics"][0]["metadata"]["push_target"] == "dataLayer"
-    assert result["metrics"][0]["events"][0]["datalayer_event_name"] == "cta_click"
-    contract = _phone_contract()
-    goals = generate_goal_tree_from_contracts([contract])
+    assert result["metrics"][0]["events"][0]["datalayer_event_name"] == ""
+    # Heal deploy validation requires a real site event name on the contract.
+    site_contract = infer_contract_from_push(
+        {
+            "event": "clickInteraction",
+            "clickInteraction": {"label": "Call Us", "category": "Click to phone"},
+        },
+        interaction_filter_key="click_phone",
+        scenario_id="click_to_phone_tracking",
+        platform="adobe_launch",
+        prefer_observed_event=True,
+    )
+    goals = generate_goal_tree_from_contracts([site_contract])
     message = validate_heal_deploy_project_data(
         {"goals": goals},
         heal_context={
@@ -126,6 +137,6 @@ def test_generate_form_and_scroll_contracts():
     )
     form_result = generate_from_contract_dicts([form_contract.to_api_dict()])
     scroll_result = generate_from_contract_dicts([scroll_contract.to_api_dict()])
-    assert form_result["metrics"][0]["events"][0]["datalayer_event_name"] == "formStart"
-    assert scroll_result["metrics"][0]["events"][0]["datalayer_event_name"] == "scroll"
+    assert form_result["metrics"][0]["events"][0]["datalayer_event_name"] == ""
+    assert scroll_result["metrics"][0]["events"][0]["datalayer_event_name"] == ""
     assert scroll_result["metrics"][0]["metadata"]["push_target"] == "dataLayer"

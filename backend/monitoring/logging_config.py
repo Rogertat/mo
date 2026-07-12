@@ -6,14 +6,38 @@ from datetime import datetime
 import json
 
 # Set ENABLE_LOGS=true to emit logs to console and a per-run text file (default: false).
+# Set INTERACTION_LOG=true (with ENABLE_LOGS) to emit crawl/heal .txt run files (default: false).
 _ENABLE_LOGS_VALUES = frozenset({"true", "1", "yes"})
+INTERACTION_LOG_ENV = "INTERACTION_LOG"
 
 _current_run_log_path: Path | None = None
+
+# Per-platform crawl logs and auto-heal logs live under logs/main/<folder>/.
+CRAWL_LOG_FOLDERS = {
+    "launch": "adobe_crawl",
+    "adobe_launch": "adobe_crawl",
+    "gtm": "gtm_crawl",
+    "aep_websdk": "aep_crawl",
+}
+AUTO_HEAL_LOG_FOLDER = "auto_heal"
 
 
 def is_logs_enabled() -> bool:
     """Return True when ENABLE_LOGS is set to a truthy value."""
     return os.getenv("ENABLE_LOGS", "false").strip().lower() in _ENABLE_LOGS_VALUES
+
+
+def is_interaction_log_enabled() -> bool:
+    """Return True when INTERACTION_LOG is set to a truthy value (default: false)."""
+    return os.getenv(INTERACTION_LOG_ENV, "false").strip().lower() in _ENABLE_LOGS_VALUES
+
+
+def is_detail_file_logging_enabled() -> bool:
+    """True only when both ENABLE_LOGS and INTERACTION_LOG are true (default: false).
+
+    Gates creation of adobe/gtm/aep crawl and auto-heal .txt run files under logs/main/.
+    """
+    return is_logs_enabled() and is_interaction_log_enabled()
 
 
 def get_current_run_log_path() -> Path | None:
@@ -28,6 +52,47 @@ def get_main_logs_dir(base_logs_dir: Path | None = None) -> Path:
     main_dir = logs_dir / "main"
     main_dir.mkdir(exist_ok=True)
     return main_dir
+
+
+def crawl_log_folder_for_audit_type(audit_type: str | None) -> str:
+    """Map audit_type to a logs/main/<folder> name (adobe_crawl / gtm_crawl / aep_crawl)."""
+    key = str(audit_type or "launch").strip().lower()
+    return CRAWL_LOG_FOLDERS.get(key, "adobe_crawl")
+
+
+def get_crawl_logs_dir(
+    audit_type: str | None = None,
+    *,
+    base_dir: Path | None = None,
+) -> Path:
+    """Return logs/main/<adobe|gtm|aep>_crawl/ (or base_dir/<folder>/ when overridden)."""
+    folder = crawl_log_folder_for_audit_type(audit_type)
+    root = Path(base_dir) if base_dir is not None else get_main_logs_dir()
+    path = root / folder
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def get_auto_heal_logs_dir(
+    kind: str = "deploy",
+    *,
+    base_dir: Path | None = None,
+) -> Path:
+    """Return logs/main/auto_heal/<deploy|rollback>/ (or base_dir/auto_heal/<kind>/)."""
+    heal_kind = "rollback" if str(kind).strip().lower() == "rollback" else "deploy"
+    root = Path(base_dir) if base_dir is not None else get_main_logs_dir()
+    path = root / AUTO_HEAL_LOG_FOLDER / heal_kind
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def get_adobe_aep_logs_dir(base_logs_dir: Path | None = None) -> Path:
+    """Return the directory used for Adobe AEP integration run logs (logs/adobe_aep_integration/)."""
+    logs_dir = base_logs_dir or Path("logs")
+    logs_dir.mkdir(exist_ok=True)
+    adobe_dir = logs_dir / "adobe_aep_integration"
+    adobe_dir.mkdir(exist_ok=True)
+    return adobe_dir
 
 
 def _generate_run_log_path(logs_dir: Path, prefix: str = "application") -> Path:
@@ -235,7 +300,7 @@ def setup_response_logging():
     """Setup enhanced logging configuration with response logging."""
     logs_dir = Path("logs")
     logs_dir.mkdir(exist_ok=True)
-    main_logs_dir = get_main_logs_dir(logs_dir)
+    adobe_logs_dir = get_adobe_aep_logs_dir(logs_dir)
 
     responses_dir = logs_dir / "responses"
     responses_dir.mkdir(exist_ok=True)
@@ -244,7 +309,7 @@ def setup_response_logging():
     today_dir = responses_dir / today
     today_dir.mkdir(exist_ok=True)
 
-    _configure_root_logging(logs_dir=main_logs_dir, log_prefix="adobe_aep_integration")
+    _configure_root_logging(logs_dir=adobe_logs_dir, log_prefix="adobe_aep_integration")
 
     if not is_logs_enabled():
         return
@@ -254,7 +319,7 @@ def setup_response_logging():
     logger.info("=" * 80)
     logger.info("ADOBE AEP INTEGRATION SERVICE - LOGGING INITIALIZED")
     logger.info("=" * 80)
-    logger.info("Log directory: %s", main_logs_dir.absolute())
+    logger.info("Log directory: %s", adobe_logs_dir.absolute())
     if run_log_path:
         logger.info("Run log file: %s", run_log_path.absolute())
     logger.info("Response logs: %s", responses_dir.absolute())

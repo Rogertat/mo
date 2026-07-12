@@ -78,6 +78,7 @@ def candidates_to_discoveries(
             "role",
             "input_type",
             "parent_container",
+            "aria_haspopup",
         ):
             value = element.get(key)
             if value is not None and str(value).strip() and not enriched_meta.get(key):

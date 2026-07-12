@@ -17,7 +17,12 @@ def scenario_issue_types_map() -> Dict[str, List[str]]:
 
 
 def launch_infrastructure_scenario_ids() -> Set[str]:
-    return _mappings().launch_infrastructure_scenario_ids
+    """Infrastructure / page-load scenario ids from heal mappings + static audit list."""
+    from core.audit.infrastructure_scenarios import INFRASTRUCTURE_SCENARIO_IDS
+
+    return set(_mappings().launch_infrastructure_scenario_ids) | {
+        str(sid).strip().lower() for sid in INFRASTRUCTURE_SCENARIO_IDS if str(sid).strip()
+    }
 
 
 def interaction_types_requiring_rules() -> Set[str]:
@@ -196,7 +201,13 @@ def derive_interaction_type(row: Dict[str, Any]) -> str:
 
 
 def heal_rows_from_context(heal_context: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Build heal row objects from explicit rows, row_keys, or scenario_ids."""
+    """Build heal row objects from explicit rows, row_keys, or scenario_ids.
+
+    When scenario_ids / row_keys are present they are the authoritative selection.
+    Explicit heal_rows may carry contracts/evidence for those rows, but must not
+    broaden the heal beyond what the user selected (e.g. CTA/Hover rows must not
+    leak into a page_load-only infrastructure heal).
+    """
     from core.heal.launch.core.contract_bridge import normalize_heal_row
 
     explicit_rows = heal_context.get("heal_rows") or heal_context.get("rows") or []
@@ -206,6 +217,10 @@ def heal_rows_from_context(heal_context: Dict[str, Any]) -> List[Dict[str, Any]]
             continue
         normalized = normalize_heal_row(item)
         if normalized:
+            # Preserve selection keys used to intersect with row_keys.
+            for key in ("row_key", "storage_key", "interaction_filter_key", "category"):
+                if key in item and key not in normalized and item.get(key) is not None:
+                    normalized[key] = item.get(key)
             rows.append(normalized)
             continue
         scenario_id = str(item.get("scenario_id") or "").strip()
@@ -216,8 +231,38 @@ def heal_rows_from_context(heal_context: Dict[str, Any]) -> List[Dict[str, Any]]
                 "scenario_id": scenario_id,
                 "category": str(item.get("category") or "").strip(),
                 "scenario_title": str(item.get("scenario_title") or "").strip(),
+                "row_key": str(item.get("row_key") or "").strip(),
+                "storage_key": str(item.get("storage_key") or "").strip(),
+                "interaction_filter_key": str(item.get("interaction_filter_key") or "").strip(),
             }
         )
+
+    selected_scenarios = {
+        str(s).strip().lower()
+        for s in (heal_context.get("scenario_ids") or [])
+        if str(s).strip()
+    }
+    selected_row_keys = {
+        str(k).strip() for k in (heal_context.get("row_keys") or []) if str(k).strip()
+    }
+    for row_key in selected_row_keys:
+        parsed = parse_heal_storage_key(row_key)
+        sid = str(parsed.get("scenario_id") or "").strip().lower()
+        if sid:
+            selected_scenarios.add(sid)
+
+    if rows and (selected_scenarios or selected_row_keys):
+        filtered: List[Dict[str, Any]] = []
+        for row in rows:
+            sid = str(row.get("scenario_id") or "").strip().lower()
+            row_key = str(row.get("row_key") or row.get("storage_key") or "").strip()
+            if selected_row_keys and row_key and row_key in selected_row_keys:
+                filtered.append(row)
+            elif selected_scenarios and sid in selected_scenarios:
+                filtered.append(row)
+        if filtered:
+            return filtered
+        rows = []
 
     if rows:
         return rows

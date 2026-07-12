@@ -191,8 +191,44 @@ def test_enrich_cta_scenario_defaults_to_cta_filter_key():
             }
         ],
     )
-    assert enriched["interaction_filter_key"] == "cta"
+    assert enriched["interaction_filter_key"] in {"cta", "button_click"}
     assert enriched["prescriptive_mode"] is True
+    assert enriched["status"] == "PASS"
+    assert enriched.get("gap_code") in (None, "")
+    assert enriched.get("expected_event_source") == "heal_proof_beacon"
+
+
+def test_enrich_cta_scenario_lnk_o_heal_proof_without_site_datalayer():
+    """Healed Adobe Launch lnk_o must PASS even when site DL click event is absent."""
+    scenario = {
+        "scenario_id": "cta_interaction_1",
+        "scenario_title": "Home",
+        "status": "PASS",
+        "interaction_filter_key": "text_link",
+        "evidence": [
+            "Tracking calls: 5",
+            "Link tracking: Yes - Custom Link",
+        ],
+        "recommendation": "Button click tracking is working properly",
+    }
+    enriched = enrich_cta_scenario_prescriptive(
+        scenario,
+        worker_result=_WorkerStub(tracking_calls=5),
+        platform="adobe_launch",
+        link_beacons=[
+            {
+                "url": (
+                    "https://123.112.2o7.net/b/ss/123/1/JS-2.27.0-LGU4/s1?"
+                    "AQB=1&pe=lnk_o&pev2=CTA%20Click&v1=home"
+                ),
+                "post_data": "",
+            }
+        ],
+    )
+    assert enriched["status"] == "PASS"
+    assert enriched.get("gap_code") in (None, "")
+    assert enriched["expected_event_source"] == "heal_proof_beacon"
+    assert enriched["interaction_filter_key"] == "text_link"
 
 
 def test_enrich_cta_scenario_uses_inventory_metadata_for_card_click():

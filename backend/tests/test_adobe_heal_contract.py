@@ -20,23 +20,23 @@ def _phone_contract_dict() -> dict:
     return {
         "interaction_filter_key": "click_phone",
         "platform": "adobe_launch",
-        "datalayer_event_name": "internalcampaignClick",
-        "datalayer_root": "internalCampaign",
+        "datalayer_event_name": "clickInteraction",
+        "datalayer_root": "clickInteraction",
         "event_trigger_type": "click",
         "beacon_type": "link",
-        "required_field_paths": ["internalCampaign.ctatext", "internalCampaign.category"],
+        "required_field_paths": ["clickInteraction.label", "clickInteraction.category"],
         "dimension_mappings": [
-            {"name": "CTA Text", "data_layer_path": "internalCampaign.ctatext"},
-            {"name": "Category", "data_layer_path": "internalCampaign.category"},
+            {"name": "CTA Text", "data_layer_path": "clickInteraction.label"},
+            {"name": "Category", "data_layer_path": "clickInteraction.category"},
         ],
         "scenario_id": "click_to_phone_tracking",
         "coarse_interaction": "Click",
         "issue_types": ["Button / CTA"],
         "expected_datalayer_push": {
-            "event": "internalcampaignClick",
-            "internalCampaign": {
-                "category": "Phone Click",
-                "ctatext": "Call Us",
+            "event": "clickInteraction",
+            "clickInteraction": {
+                "category": "Click to phone",
+                "label": "Call Us",
             },
         },
     }
@@ -76,7 +76,7 @@ def test_normalize_heal_row_preserves_contract_fields():
         }
     )
     assert row is not None
-    assert row["expected_contract"]["datalayer_event_name"] == "internalcampaignClick"
+    assert row["expected_contract"]["datalayer_event_name"] == "clickInteraction"
     assert row["element_context"]["href"] == "tel:+123"
 
 
@@ -87,7 +87,7 @@ def test_resolve_launch_beacon_intent_phone_link():
         contract,
         {"tag_name": "a", "href": "tel:+123"},
     )
-    assert intent == {"beacon_type": "link", "link_type": "lnk_o"}
+    assert intent == {"beacon_type": "link", "link_type": "o"}
 
 
 def test_resolve_launch_beacon_intent_scroll_other():
@@ -122,9 +122,9 @@ def test_merge_contract_goals_produces_deployable_metrics():
 
     metric = goals[0]["kpi_categories"][0]["kpis"][0]["metrics"][0]
     event = metric["events"][0]
-    assert event["datalayer_event_name"] == "internalcampaignClick"
+    assert event["datalayer_event_name"] == "clickInteraction"
     assert event["beacon_type"] == "link"
-    assert event["launch_link_type"] == "lnk_o"
+    assert event["launch_link_type"] == "o"
 
 
 def test_merge_contract_goals_stamps_phone_rule_scope():
@@ -141,10 +141,108 @@ def test_merge_contract_goals_stamps_phone_rule_scope():
     scoped = merge_contract_goals_into_scoped_data({"goals": []}, heal_rows)
     metric = scoped["goals"][0]["kpi_categories"][0]["kpis"][0]["metrics"][0]
     meta = metric["metadata"]
-    assert meta["element_selector"] == "a.header-phone"
-    assert "phone click" in meta["heal_condition_source"].lower()
+    assert meta["element_selector"] == 'a[href^="tel:"]'
+    assert "click to phone" in meta["heal_condition_source"].lower()
     assert "adobeDataLayer.push" in meta["heal_datalayer_push_source"]
-    assert "internalcampaignClick" in meta["heal_datalayer_push_source"]
+    assert "clickInteraction" in meta["heal_datalayer_push_source"]
+
+
+def test_scope_phone_whatsapp_does_not_deploy_cta_clicks_metric():
+    """Regression: phone/WhatsApp heal must not create the global CTA Clicks rule."""
+    from core.heal.launch.core.deploy_plan import scope_project_data_for_heal
+
+    project_data = {
+        "goals": [
+            {
+                "goal_name": "Engagement Tracking",
+                "kpi_categories": [
+                    {
+                        "kpi_category_name": "Button / CTA",
+                        "kpis": [
+                            {
+                                "kpi_name": "Internal Campaign Click",
+                                "metrics": [
+                                    {
+                                        "metric_id": 99,
+                                        "metric_name": "CTA Clicks",
+                                        "events": [
+                                            {
+                                                "event_name": "CTA Clicks",
+                                                "datalayer_event_name": "internalcampaignClick",
+                                                "datalayer_path": ["internalCampaign.ctatext"],
+                                                "event_trigger_type": "Click",
+                                            }
+                                        ],
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+    heal_context = {
+        "scenario_ids": ["click_to_phone_tracking", "click_to_whatsapp_tracking"],
+        "issue_types": ["Button / CTA"],
+        "heal_rows": [
+            {
+                "scenario_id": "click_to_phone_tracking",
+                "interaction_filter_key": "click_phone",
+                "gap_code": "wrong_event",
+                "element_context": {
+                    "tag": "a",
+                    "href": "tel:+9118001234567",
+                    "selector": "a.header-phone",
+                },
+                "observed_contract": {
+                    "datalayer_pushes": [
+                        {
+                            "event": "clickInteraction",
+                            "label": "+91 1800 123 4567",
+                            "category": "Click to phone",
+                        }
+                    ]
+                },
+            },
+            {
+                "scenario_id": "click_to_whatsapp_tracking",
+                "interaction_filter_key": "click_whatsapp",
+                "gap_code": "wrong_event",
+                "element_context": {
+                    "tag": "a",
+                    "href": "https://wa.me/911800123456",
+                    "selector": "a.whatsapp-float",
+                },
+                "observed_contract": {
+                    "datalayer_pushes": [
+                        {
+                            "event": "clickInteraction",
+                            "label": "Chat on WhatsApp",
+                            "category": "Click to WhatsApp",
+                        }
+                    ]
+                },
+            },
+        ],
+    }
+    scoped = scope_project_data_for_heal(project_data, heal_context)
+    metric_names = []
+    selectors = []
+    for goal in scoped.get("goals") or []:
+        for category in goal.get("kpi_categories") or []:
+            for kpi in category.get("kpis") or []:
+                for metric in kpi.get("metrics") or []:
+                    metric_names.append(str(metric.get("metric_name") or ""))
+                    meta = metric.get("metadata") or {}
+                    if meta.get("element_selector"):
+                        selectors.append(meta["element_selector"])
+
+    assert "CTA Clicks" not in metric_names
+    assert any("Phone" in name for name in metric_names)
+    assert any("WhatsApp" in name for name in metric_names)
+    assert any("tel:" in sel for sel in selectors)
+    assert any("wa.me" in sel or "whatsapp" in sel for sel in selectors)
 
 
 def test_scope_project_data_enriches_from_heal_rows():
@@ -273,10 +371,60 @@ def test_merge_observed_goals_upserts_into_existing_goal_instead_of_appending():
     assert count_deployable_rules(goals) == 1
     metric = goals[0]["kpi_categories"][0]["kpis"][0]["metrics"][0]
     assert metric["metadata"]["source"] == SOURCE_BLUEPRINT_GENERATED
+    # Existing blueprint metric is preserved (upsert), including its event name.
     assert metric["events"][0]["datalayer_event_name"] == "internalcampaignClick"
 
 
-def test_enrich_scoped_project_data_skips_observed_when_expected_contract_present():
+def test_enrich_scoped_project_data_prefers_observed_over_expected_contract():
+    """Site push event name wins over a stale blueprint expected_contract."""
+    heal_rows = [
+        {
+            "scenario_id": "button_click_tracking",
+            "category": "Button / CTA",
+            "interaction_filter_key": "button_click",
+            "expected_contract": {
+                "interaction_filter_key": "button_click",
+                "platform": "adobe_launch",
+                "datalayer_event_name": "internalcampaignClick",
+                "datalayer_root": "internalCampaign",
+                "event_trigger_type": "click",
+                "beacon_type": "link",
+                "required_field_paths": ["internalCampaign.ctatext"],
+                "expected_datalayer_push": {
+                    "event": "internalcampaignClick",
+                    "internalCampaign": {"ctatext": "Subscribe"},
+                },
+            },
+            "observed_contract": {
+                "datalayer_pushes": [
+                    {
+                        "event": "clickInteraction",
+                        "clickInteraction": {
+                            "label": "Subscribe",
+                            "category": "Button click",
+                        },
+                    }
+                ],
+            },
+        }
+    ]
+    scoped = enrich_scoped_project_data_with_contracts({"goals": []}, {"heal_rows": heal_rows})
+    goals = scoped.get("goals") or []
+    assert goals
+    event_names = set()
+    for goal in goals:
+        for category in goal.get("kpi_categories") or []:
+            for kpi in category.get("kpis") or []:
+                for metric in kpi.get("metrics") or []:
+                    for event in metric.get("events") or []:
+                        name = str(event.get("datalayer_event_name") or "").strip()
+                        if name:
+                            event_names.add(name)
+    assert "clickInteraction" in event_names
+    assert "internalcampaignClick" not in event_names
+
+
+def test_build_adobe_deploy_plan_from_site_aligned_contracts():
     from core.heal.launch.core.deploy_plan import build_adobe_deploy_plan
     from core.heal.launch.core.metrics_matcher import (
         count_deployable_rules,
@@ -291,14 +439,7 @@ def test_enrich_scoped_project_data_skips_observed_when_expected_contract_presen
             "interaction_filter_key": "click_phone",
             "gap_code": GAP_MISSING_FIELD,
             "expected_contract": _phone_contract_dict(),
-            "observed_contract": {
-                "datalayer_pushes": [
-                    {
-                        "event": "click_to_phone",
-                        "href": "tel:+9118001234567",
-                    }
-                ],
-            },
+            "element_context": {"tag_name": "a", "href": "tel:+123"},
         },
         {
             "scenario_id": "click_to_whatsapp_tracking",
@@ -310,16 +451,14 @@ def test_enrich_scoped_project_data_skips_observed_when_expected_contract_presen
                 "interaction_filter_key": "click_whatsapp",
                 "scenario_id": "click_to_whatsapp_tracking",
                 "expected_datalayer_push": {
-                    "event": "internalcampaignClick",
-                    "internalCampaign": {
-                        "category": "WhatsApp Click",
-                        "ctatext": "Chat on WhatsApp",
+                    "event": "clickInteraction",
+                    "clickInteraction": {
+                        "category": "Click to WhatsApp",
+                        "label": "Chat on WhatsApp",
                     },
                 },
             },
-            "observed_contract": {
-                "datalayer_pushes": [{"event": "click_to_whatsapp"}],
-            },
+            "element_context": {"tag_name": "a", "href": "https://wa.me/1"},
         },
         {
             "scenario_id": "click_to_top_tracking",
@@ -331,15 +470,12 @@ def test_enrich_scoped_project_data_skips_observed_when_expected_contract_presen
                 "interaction_filter_key": "click_to_top",
                 "scenario_id": "click_to_top_tracking",
                 "expected_datalayer_push": {
-                    "event": "internalcampaignClick",
-                    "internalCampaign": {
-                        "category": "Back to Top",
-                        "ctatext": "Scroll to top",
+                    "event": "clickInteraction",
+                    "clickInteraction": {
+                        "category": "Click to top",
+                        "label": "Scroll to top",
                     },
                 },
-            },
-            "observed_contract": {
-                "datalayer_pushes": [{"event": "click_to_top"}],
             },
         },
     ]
@@ -355,7 +491,7 @@ def test_enrich_scoped_project_data_skips_observed_when_expected_contract_presen
     specs = list_metric_specs_from_goals(scoped.get("goals") or [])
 
     assert count_deployable_rules(scoped.get("goals") or []) == 3
-    assert {spec["event_name"] for spec in specs} == {"internalcampaignClick"}
+    assert {spec["event_name"] for spec in specs} == {"clickInteraction"}
 
     data_element_action = next(
         action
@@ -366,4 +502,4 @@ def test_enrich_scoped_project_data_skips_observed_when_expected_contract_presen
         item["path"]
         for item in data_element_action.get("payload", {}).get("data_elements") or []
     ]
-    assert paths == ["internalCampaign.ctatext", "internalCampaign.category"]
+    assert paths == ["clickInteraction.label", "clickInteraction.category"]

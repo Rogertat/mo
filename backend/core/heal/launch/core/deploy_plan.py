@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import copy
-from typing import Any, Dict, List, Optional
+import logging
+from typing import Any, Dict, List, Optional, Set
 
 from core.heal.launch.core.metrics_matcher import (
     collect_allowed_metric_keys,
@@ -19,8 +20,10 @@ from core.heal.launch.core.metrics_matcher import (
 )
 from core.heal.launch.core.scenario_registry import (
     collect_heal_issue_types,
+    derive_interaction_type,
     heal_rows_from_context,
     heal_selection_requires_tracking_rules,
+    interaction_filter_key_for_scenario,
     launch_infrastructure_scenario_ids,
     parse_form_tracking_scenario,
     scenario_to_issue_types,
@@ -35,6 +38,8 @@ from core.platform.launch.trigger_types import (
     validate_goals_event_trigger_types,
 )
 
+logger = logging.getLogger(__name__)
+
 # Re-export registry helpers used by tests and routes.
 __all__ = [
     "apply_scoped_goals_to_xdr_config",
@@ -43,6 +48,9 @@ __all__ = [
     "count_deployable_rules",
     "count_heal_ready_rules",
     "count_metrics_in_goals",
+    "enforce_goals_match_heal_selection",
+    "filter_rules_for_heal_selection",
+    "heal_selection_is_infrastructure_only",
     "heal_selection_requires_tracking_rules",
     "infrastructure_heal_requires_pageload_metric",
     "parse_form_tracking_scenario",
@@ -143,7 +151,223 @@ def scope_project_data_for_heal(
             scoped.get("goals") or [],
             deploy_all_goals=False,
         )
+        # Final enforcement: enrich/collapse must never broaden past the heal selection
+        # (e.g. observed datalayer merges re-adding CTA/Hover during a page_load-only heal).
+        scoped["goals"] = enforce_goals_match_heal_selection(
+            scoped.get("goals") or [],
+            project_data.get("goals") or [],
+            heal_context,
+        )
     return scoped
+
+
+def heal_selection_is_infrastructure_only(
+    heal_context: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """True when every selected scenario is an infrastructure / page_load audit row.
+
+    Prefer explicit scenario_ids from the heal request over heal_rows, because
+    heal_rows may still carry extra interaction evidence rows from the client.
+    """
+    heal_context = heal_context or {}
+    infrastructure = launch_infrastructure_scenario_ids()
+    scenario_ids = [
+        str(s).strip().lower()
+        for s in (heal_context.get("scenario_ids") or [])
+        if str(s).strip()
+    ]
+    if not scenario_ids:
+        rows = heal_rows_from_context(heal_context)
+        scenario_ids = [
+            str(row.get("scenario_id") or "").strip().lower()
+            for row in rows
+            if str(row.get("scenario_id") or "").strip()
+        ]
+    if not scenario_ids:
+        return False
+    return all(scenario_id in infrastructure for scenario_id in scenario_ids)
+
+
+def _blueprint_metric_selection_keys(
+    scoped_goals: List[Any],
+    heal_rows: List[Dict[str, Any]],
+) -> Set[str]:
+    """Keep blueprint/prescriptive metrics produced for the current heal rows."""
+    from core.contract.goal_generator import SOURCE_BLUEPRINT_GENERATED
+    from core.heal.launch.core.metrics_matcher import _metric_selection_key
+
+    heal_filter_keys = {
+        str(
+            row.get("interaction_filter_key")
+            or interaction_filter_key_for_scenario(str(row.get("scenario_id") or ""))
+            or ""
+        )
+        .strip()
+        .lower()
+        for row in heal_rows
+        if isinstance(row, dict)
+    }
+    heal_filter_keys.discard("")
+
+    keys: Set[str] = set()
+    for goal in scoped_goals or []:
+        if not isinstance(goal, dict):
+            continue
+        for category in goal.get("kpi_categories") or []:
+            if not isinstance(category, dict):
+                continue
+            for kpi in category.get("kpis") or []:
+                if not isinstance(kpi, dict):
+                    continue
+                kpi_name = str(kpi.get("kpi_name") or kpi.get("name") or "")
+                for metric in kpi.get("metrics") or []:
+                    if not isinstance(metric, dict):
+                        continue
+                    meta = metric.get("metadata") if isinstance(metric.get("metadata"), dict) else {}
+                    filter_key = str(meta.get("interaction_filter_key") or "").strip().lower()
+                    source = str(meta.get("source") or "").strip().lower()
+                    stamped = bool(
+                        meta.get("element_selector") or meta.get("heal_datalayer_push_source")
+                    )
+                    if (
+                        source == SOURCE_BLUEPRINT_GENERATED
+                        or stamped
+                        or (filter_key and filter_key in heal_filter_keys)
+                    ):
+                        keys.add(_metric_selection_key(metric, kpi_name))
+    return keys
+
+
+def enforce_goals_match_heal_selection(
+    scoped_goals: List[Any],
+    source_goals: List[Any],
+    heal_context: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Keep only metrics that belong to the current heal selection.
+
+    Uses selection keys from the original project goals so enrich/collapse cannot
+    reintroduce out-of-scope interactions (CTA, hover, etc.) into a page_load heal.
+    Blueprint metrics stamped for phone/WhatsApp/etc. are preserved even when
+    Define Goals only had a catch-all CTA Clicks metric.
+    """
+    heal_context = heal_context or {}
+    if heal_context.get("deploy_all_goals"):
+        return scoped_goals if isinstance(scoped_goals, list) else []
+
+    goals_for_keys = source_goals if isinstance(source_goals, list) and source_goals else scoped_goals
+    heal_rows = heal_rows_from_context(heal_context)
+    allowed_keys = collect_allowed_metric_keys(
+        goals_for_keys,
+        heal_rows,
+        deploy_all_goals=False,
+    )
+    allowed_keys |= _blueprint_metric_selection_keys(scoped_goals, heal_rows)
+    if heal_selection_is_infrastructure_only(heal_context):
+        pageload_keys = collect_pageload_metric_selection_keys(goals_for_keys)
+        if not pageload_keys:
+            pageload_keys = collect_pageload_metric_selection_keys(scoped_goals)
+        allowed_keys = pageload_keys if pageload_keys else allowed_keys
+    elif not allowed_keys and infrastructure_heal_requires_pageload_metric(heal_context):
+        allowed_keys = collect_pageload_metric_selection_keys(goals_for_keys)
+
+    if not allowed_keys:
+        return []
+    return prune_goals_to_selection_keys(scoped_goals, allowed_keys)
+
+
+def _allowed_triggers_for_heal_selection(
+    heal_context: Optional[Dict[str, Any]] = None,
+) -> Set[str]:
+    """Canonical Launch trigger types allowed for the current heal selection."""
+    heal_context = heal_context or {}
+    if heal_selection_is_infrastructure_only(heal_context):
+        return {"pageload"}
+
+    allowed_triggers: Set[str] = set()
+    for row in heal_rows_from_context(heal_context):
+        filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
+        if filter_key in {"page_load", "page load", "pageload"}:
+            allowed_triggers.add("pageload")
+        elif filter_key in {
+            "button_click",
+            "text_link",
+            "logo_home",
+            "cta",
+            "card_click",
+            "hero_banner",
+            "popup",
+            "click_phone",
+            "click_whatsapp",
+            "click_to_top",
+            "dropdown",
+            "location",
+        }:
+            allowed_triggers.add("click")
+        elif filter_key in {
+            "hover",
+            "hover_dropdown",
+            "hover_tooltip",
+            "hover_zoom",
+            "hover_animation",
+        }:
+            allowed_triggers.add("mouseover")
+        elif filter_key in {"form", "form_tracking"} or filter_key.startswith("form"):
+            allowed_triggers.update({"focus", "submit", "blur", "change"})
+        elif filter_key in {"scroll", "scroll_depth"}:
+            allowed_triggers.add("scroll")
+
+        interaction = derive_interaction_type(row)
+        if interaction == "Page Load":
+            allowed_triggers.add("pageload")
+        elif interaction == "Click":
+            allowed_triggers.add("click")
+        elif interaction == "Hover":
+            allowed_triggers.add("mouseover")
+        elif interaction == "Form":
+            allowed_triggers.update({"focus", "submit", "blur", "change"})
+        elif interaction == "Scroll":
+            allowed_triggers.add("scroll")
+
+    return allowed_triggers
+
+
+def filter_rules_for_heal_selection(
+    rules: List[Dict[str, Any]],
+    heal_context: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    """Drop extracted Launch rules that are outside the selected heal interactions."""
+    heal_context = heal_context or {}
+    if heal_context.get("deploy_all_goals") or not rules:
+        return rules
+
+    from core.platform.launch.trigger_types import (
+        canonicalize_trigger_type,
+        is_pageload_trigger,
+    )
+
+    allowed_triggers = _allowed_triggers_for_heal_selection(heal_context)
+    if not allowed_triggers:
+        return rules
+
+    filtered = []
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        trigger = str(rule.get("trigger_type") or "").strip().lower()
+        canonical = canonicalize_trigger_type(trigger) or trigger
+        if canonical in allowed_triggers or (
+            "pageload" in allowed_triggers and is_pageload_trigger(trigger)
+        ):
+            filtered.append(rule)
+    if len(filtered) != len(rules):
+        logger.info(
+            "Heal rule filter: kept %s of %s rules for triggers=%s",
+            len(filtered),
+            len(rules),
+            sorted(allowed_triggers),
+        )
+    return filtered
 
 
 def infrastructure_heal_requires_pageload_metric(
@@ -289,10 +513,23 @@ def apply_scoped_goals_to_xdr_config(
     if isinstance(scoped_goals, list):
         result["goals"] = copy.deepcopy(scoped_goals)
     if isinstance(result.get("details"), dict):
-        result["details"] = {**result["details"], **scoped_data}
+        # Force details.goals to the scoped list. Nested autotag project_details often
+        # still holds the full Define Goals tree; _get_config_data prefers details.goals.
+        details = {**result["details"]}
+        for key, value in scoped_data.items():
+            if key == "details":
+                continue
+            details[key] = copy.deepcopy(value) if key == "goals" else value
+        if isinstance(scoped_goals, list):
+            details["goals"] = copy.deepcopy(scoped_goals)
+        result["details"] = details
     else:
         for key, value in scoped_data.items():
+            if key == "details":
+                continue
             result[key] = value
+        if isinstance(scoped_goals, list):
+            result["goals"] = copy.deepcopy(scoped_goals)
     return result
 
 

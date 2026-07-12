@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from core.platform.launch.trigger_types import PATH_ROOT_DEFAULT_TRIGGER_LABEL, canonicalize_trigger_type
@@ -17,7 +18,46 @@ from core.contract.payload_path_resolver import (
 from core.contract.comparator import _observed_event_names
 from core.contract.generator import TrackingContract
 
+logger = logging.getLogger(__name__)
+
 SOURCE_OBSERVED_DATALAYER = "observed_datalayer"
+SOURCE_SITE_CRAWLED = "site_crawled"
+SOURCE_BLUEPRINT_FALLBACK = "blueprint_fallback"  # kept for logs/compat; fallback path disabled
+SOURCE_NO_SITE_EVENT = "no_site_event"
+
+# Always skip pure GTM container noise (not a site interaction contract).
+_GTM_NOISE_EVENTS = frozenset(
+    {
+        "gtm.js",
+        "gtm.dom",
+        "gtm.load",
+        "gtm.scrollDepth",
+        "gtm.click",
+    }
+)
+
+# Family-tagged events — skipped only when selecting a *different* interaction family.
+_PAGE_FAMILY_EVENTS = frozenset({"pageload", "pageview", "page_view"})
+_SCROLL_FAMILY_EVENTS = frozenset(
+    {"scrollinteraction", "scrolldepth", "scroll", "scroll_depth"}
+)
+_HOVER_FAMILY_EVENTS = frozenset({"hover", "hoverinteraction"})
+_FORM_FAMILY_EVENTS = frozenset(
+    {
+        "formstart",
+        "form_start",
+        "formload",
+        "form_load",
+        "formsubmit",
+        "form_submit",
+        "formcomplete",
+        "form_complete",
+    }
+)
+_SEARCH_FAMILY_EVENTS = frozenset({"search", "site_search", "internal_search"})
+_CLICK_FAMILY_EVENTS = frozenset(
+    {"clickinteraction", "internalcampaignclick", "cta_click", "click"}
+)
 
 # Scenario id prefixes → interaction_filter_key when row lacks one.
 _SCENARIO_FILTER_HINTS: Tuple[Tuple[str, str], ...] = (
@@ -77,6 +117,315 @@ def _infer_interaction_filter_key(row: Dict[str, Any]) -> str:
 def _event_name_from_push(push: Dict[str, Any]) -> str:
     names = _observed_event_names([push])
     return names[0] if names else ""
+
+
+def _interaction_family(interaction_filter_key: str) -> str:
+    """Map filter key → family used for site-event selection (all interaction types)."""
+    key = str(interaction_filter_key or "").strip().lower()
+    if not key:
+        return "click"
+    if key in {"page_load", "pageload"} or key.startswith("page_"):
+        return "page_load"
+    if key == "scroll" or key.startswith("scroll") or "scroll" in key:
+        return "scroll"
+    if key == "hover" or key.startswith("hover"):
+        return "hover"
+    if key == "form" or key.startswith("form") or key in {
+        "text_input",
+        "checkbox_selection",
+        "radio_selection",
+        "dropdown_selection",
+        "file_upload",
+        "date_picker",
+        "social_login",
+    }:
+        return "form"
+    if key == "search" or "search" in key:
+        return "search"
+    return "click"
+
+
+def _is_skipped_site_event(
+    event_name: str,
+    interaction_filter_key: str = "",
+) -> bool:
+    """Skip GTM noise and cross-family events; allow each family's real site events."""
+    name = str(event_name or "").strip()
+    if not name:
+        return True
+    lowered = name.lower()
+    if lowered.startswith("gtm.") or lowered in _GTM_NOISE_EVENTS:
+        return True
+
+    family = _interaction_family(interaction_filter_key)
+
+    # Allow this family's events; skip clear other-family events so a click
+    # does not pick up scrollDepth/pageLoad, etc.
+    if family == "scroll":
+        return lowered in (
+            _PAGE_FAMILY_EVENTS
+            | _HOVER_FAMILY_EVENTS
+            | _FORM_FAMILY_EVENTS
+            | _SEARCH_FAMILY_EVENTS
+            | _CLICK_FAMILY_EVENTS
+        )
+    if family == "hover":
+        return lowered in (
+            _PAGE_FAMILY_EVENTS
+            | _SCROLL_FAMILY_EVENTS
+            | _FORM_FAMILY_EVENTS
+            | _SEARCH_FAMILY_EVENTS
+            | _CLICK_FAMILY_EVENTS
+        )
+    if family == "form":
+        return lowered in (
+            _PAGE_FAMILY_EVENTS
+            | _SCROLL_FAMILY_EVENTS
+            | _HOVER_FAMILY_EVENTS
+            | _SEARCH_FAMILY_EVENTS
+            | _CLICK_FAMILY_EVENTS
+        )
+    if family == "search":
+        return lowered in (
+            _PAGE_FAMILY_EVENTS
+            | _SCROLL_FAMILY_EVENTS
+            | _HOVER_FAMILY_EVENTS
+            | _FORM_FAMILY_EVENTS
+            | _CLICK_FAMILY_EVENTS
+        )
+    if family == "page_load":
+        return lowered in (
+            _SCROLL_FAMILY_EVENTS
+            | _HOVER_FAMILY_EVENTS
+            | _FORM_FAMILY_EVENTS
+            | _SEARCH_FAMILY_EVENTS
+            | _CLICK_FAMILY_EVENTS
+        )
+    # click / cta / phone / etc.
+    return lowered in (
+        _PAGE_FAMILY_EVENTS
+        | _SCROLL_FAMILY_EVENTS
+        | _HOVER_FAMILY_EVENTS
+        | _FORM_FAMILY_EVENTS
+        | _SEARCH_FAMILY_EVENTS
+    )
+
+
+def select_site_interaction_push(
+    pushes: List[Dict[str, Any]],
+    interaction_filter_key: str = "",
+) -> Optional[Dict[str, Any]]:
+    """Pick the most recent site interaction push for this interaction family."""
+    if not pushes:
+        return None
+    for push in reversed(list(pushes)):
+        if not isinstance(push, dict):
+            continue
+        event_name = _event_name_from_push(push)
+        if _is_skipped_site_event(event_name, interaction_filter_key):
+            continue
+        return dict(push)
+    return None
+
+
+def prefer_site_contract(
+    blueprint_contract: Optional[TrackingContract],
+    pushes: List[Dict[str, Any]],
+    *,
+    interaction_filter_key: str = "",
+    scenario_id: Optional[str] = None,
+    platform: str = "adobe_launch",
+    audit_logger: Any = None,
+) -> Optional[TrackingContract]:
+    """Build expected contract from the website's observed push only (all interactions).
+
+    Works for click, form, scroll, hover, search, and page_load. Hardcoded blueprint
+    event names are not used — see commented fallback blocks below.
+    """
+    filter_key = str(
+        interaction_filter_key
+        or (blueprint_contract.interaction_filter_key if blueprint_contract else "")
+        or "cta"
+    ).strip()
+    sid = scenario_id or (blueprint_contract.scenario_id if blueprint_contract else None)
+    blueprint_event = str(
+        (blueprint_contract.datalayer_event_name if blueprint_contract else "") or ""
+    ).strip()
+
+    push = select_site_interaction_push(pushes, interaction_filter_key=filter_key)
+    if push is None:
+        _log_expected_event_source(
+            source=SOURCE_NO_SITE_EVENT,
+            event_name="(none)",
+            blueprint_event=blueprint_event,
+            filter_key=filter_key,
+            scenario_id=sid,
+            audit_logger=audit_logger,
+        )
+        # Blueprint fallback disabled — do not use hardcoded contract when site
+        # did not fire a usable interaction push.
+        # return blueprint_contract
+        return None
+
+    plat = str(
+        (blueprint_contract.platform if blueprint_contract else None) or platform
+    ).strip() or "adobe_launch"
+
+    site_contract = infer_contract_from_push(
+        push,
+        interaction_filter_key=filter_key,
+        scenario_id=sid,
+        platform=plat,
+        coarse_interaction=(
+            blueprint_contract.coarse_interaction if blueprint_contract else None
+        ),
+        issue_types=list(blueprint_contract.issue_types or []) if blueprint_contract else [],
+        prefer_observed_event=True,
+    )
+    if site_contract is None:
+        _log_expected_event_source(
+            source=SOURCE_NO_SITE_EVENT,
+            event_name="(none)",
+            blueprint_event=blueprint_event,
+            filter_key=filter_key,
+            scenario_id=sid,
+            audit_logger=audit_logger,
+        )
+        # Blueprint fallback disabled.
+        # return blueprint_contract
+        return None
+
+    site_event = str(site_contract.datalayer_event_name or "").strip()
+    _log_expected_event_source(
+        source=SOURCE_SITE_CRAWLED,
+        event_name=site_event,
+        blueprint_event=blueprint_event,
+        filter_key=filter_key,
+        scenario_id=sid,
+        audit_logger=audit_logger,
+    )
+    return site_contract
+
+
+def _print_to_main_logs(message: str, payload: Optional[Dict[str, Any]] = None) -> None:
+    """Always print site-event contract lines into logs/main/ (application run log)."""
+    from datetime import datetime
+
+    from monitoring.logging_config import get_current_run_log_path, get_main_logs_dir
+
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    line = f"{stamp} - site_event_contract - INFO - {message}"
+    if payload:
+        try:
+            import json
+
+            line = f"{line} | Data: {json.dumps(payload, default=str)}"
+        except Exception:
+            line = f"{line} | Data: {payload}"
+
+    # Console (and any process capture of stdout)
+    print(line, flush=True)
+
+    target = get_current_run_log_path()
+    if target is None:
+        main_dir = get_main_logs_dir()
+        target = main_dir / f"site_event_contract_{datetime.now().strftime('%Y%m%d')}.log"
+
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with open(target, "a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
+    except Exception as exc:
+        logger.debug("Failed writing site-event log to %s: %s", target, exc)
+
+
+def _log_expected_event_source(
+    *,
+    source: str,
+    event_name: str,
+    blueprint_event: str = "",
+    filter_key: str = "",
+    scenario_id: Optional[str] = None,
+    audit_logger: Any = None,
+) -> None:
+    """Record whether expected event came from the live site crawl (no blueprint fallback)."""
+    payload = {
+        "expected_event_source": source,
+        "expected_event_name": event_name,
+        "blueprint_fallback_event": blueprint_event or None,
+        "interaction_filter_key": filter_key or None,
+        "scenario_id": scenario_id,
+        "site_event_crawled": source == SOURCE_SITE_CRAWLED,
+        "blueprint_fallback_disabled": True,
+    }
+    if source == SOURCE_SITE_CRAWLED:
+        message = (
+            f"Expected event crawled from site: '{event_name}'"
+            + (f" (ignored blueprint '{blueprint_event}')" if blueprint_event else "")
+            + (f" | filter={filter_key}" if filter_key else "")
+            + (f" | scenario={scenario_id}" if scenario_id else "")
+        )
+    else:
+        message = (
+            f"No usable site interaction event crawled"
+            + " (blueprint fallback disabled)"
+            + (f" | ignored_blueprint='{blueprint_event}'" if blueprint_event else "")
+            + (f" | filter={filter_key}" if filter_key else "")
+            + (f" | scenario={scenario_id}" if scenario_id else "")
+        )
+
+    # Always land in logs/main/ (current application_*.log when ENABLE_LOGS is on).
+    _print_to_main_logs(message, payload)
+
+    if audit_logger is not None:
+        try:
+            audit_logger.info(message, payload)
+        except TypeError:
+            audit_logger.info("%s", message)
+    else:
+        logger.info("%s", message)
+
+
+def apply_site_observed_to_heal_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Overwrite expected_contract from observed site pushes when present.
+
+    Blueprint fallback is disabled: if the site did not fire a usable interaction
+    push, do not keep/invent a hardcoded expected_contract for heal.
+    """
+    if not isinstance(row, dict):
+        return row
+    pushes = _read_observed_pushes(row)
+    if not pushes:
+        return row
+
+    from core.contract.goal_generator import contract_from_dict
+
+    existing_raw = row.get("expected_contract")
+    existing = (
+        contract_from_dict(existing_raw)
+        if isinstance(existing_raw, dict)
+        else None
+    )
+    filter_key = _infer_interaction_filter_key(row)
+    preferred = prefer_site_contract(
+        existing,
+        pushes,
+        interaction_filter_key=filter_key,
+        scenario_id=str(row.get("scenario_id") or "").strip() or None,
+        audit_logger=None,
+    )
+    if preferred is None:
+        # Blueprint fallback disabled — drop hardcoded expected_contract.
+        # return row
+        enriched = dict(row)
+        enriched.pop("expected_contract", None)
+        if filter_key:
+            enriched["interaction_filter_key"] = filter_key
+        return enriched
+    enriched = dict(row)
+    enriched["interaction_filter_key"] = filter_key or preferred.interaction_filter_key
+    enriched["expected_contract"] = preferred.to_api_dict()
+    return enriched
 
 
 def _trigger_type_for_root(root: str, interaction_filter_key: str) -> str:
