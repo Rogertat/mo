@@ -4,11 +4,15 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { clearAuthSession } from '@/lib/auth';
+import { clearDeployCredentialsSession } from '@/lib/api/approvals-api';
 
 const Logout: React.FC = () => {
   const navigate = useNavigate();
 
   const handleLogout = () => {
+    // Approval gate (D4): drop the server-side session credentials with the
+    // login. Fire-and-forget — the token is still valid at this instant.
+    void clearDeployCredentialsSession();
     clearAuthSession();
     navigate('/login');
   };

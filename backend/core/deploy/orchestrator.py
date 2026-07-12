@@ -6382,9 +6382,22 @@ class AutotagService:
                     response,
                 ),
             )
-        return await self.revise_launch_resource(
+        # ``meta.action=revise`` commits the disable into a NEW revision and the
+        # PATCH response returns it — that revision id is library-ready. Do NOT
+        # route through revise_launch_resource here: after the revise the head
+        # is clean again, which that helper misreads as "no unpublished changes
+        # to include in a library" (live 400 on the AEP rollback, 2026-07-12).
+        try:
+            patched_data = (response.json() or {}).get("data") or {}
+        except ValueError:
+            patched_data = {}
+        patched_id = str(patched_data.get("id") or "").strip()
+        if patched_id and patched_id != head_id:
+            return patched_id
+        revisions = await self.list_launch_resource_revisions(
             access_token, credentials, resource_type, head_id
         )
+        return select_latest_launch_revision_id(revisions) or head_id
 
     async def prepare_launch_rollback_resources(
         self,
@@ -7896,7 +7909,14 @@ async def execute_implementation(
                     scenario_ids=list(heal_context.get("scenario_ids") or []),
                     row_keys=list(heal_context.get("row_keys") or []),
                     property_id=str(request.existing_property_id or "").strip() or None,
+                    # Actor + run id: without these every other browser renders
+                    # AEP heals as "Unknown user" (live viewer pass, 2026-07-12),
+                    # and the UI falls back to the config's LATEST stamp — which
+                    # can belong to a killed run that never deployed.
+                    healed_by_email=str(request.healed_by_email or "").strip() or None,
+                    healed_by_user_id=request.healed_by_user_id,
                 )
+                aep_manifest["implementation_id"] = implementation_id
                 # Notebook, not sticky note: seed the fresh manifest with the previous
                 # heal's entries, otherwise a second Auto Heal Now erases the record of
                 # the first — its rule keeps firing but can never be rolled back

@@ -1,0 +1,130 @@
+"""Per-login, in-memory Adobe deploy credentials (roles & manager-approval gate).
+
+The admin types Adobe credentials once per login; they live in backend process
+memory only and vanish at logout (DELETE route) or backend restart. The heal
+and rollback paths resolve credentials EXCLUSIVELY from this store — when the
+admin's entry is absent they fail with HTTP 428 and the UI reopens the
+credentials dialog. The heal flow never writes credentials to the database.
+
+Safe as process state: the backend runs single-process (uvicorn without
+workers) and entries are guarded by a lock because heal/rollback work executes
+on background threads. TTL matches the JWT lifetime (24 h,
+``middleware.jwt_auth.create_access_token``), so a stale entry can never
+outlive the login that created it.
+"""
+
+from __future__ import annotations
+
+import threading
+from datetime import datetime, timedelta
+from typing import Any, Dict, Optional
+
+from fastapi import HTTPException
+
+from core.deploy.orchestrator import (
+    AdobeCredentials,
+    resolve_adobe_credentials_from_storage,
+)
+from models.base import utc_now
+
+SESSION_CREDENTIALS_TTL = timedelta(hours=24)
+
+CREDENTIALS_REQUIRED_DETAIL = (
+    "Adobe credentials required — enter them for this session to run heals or rollbacks"
+)
+
+# Fields that must be non-empty for a session entry to be storable.
+_REQUIRED_FIELD_LABELS = (
+    ("client_secret", "Client secret"),
+    ("api_key", "Client ID (API key)"),
+    ("ims_org", "Organization ID"),
+)
+
+_store: Dict[int, Dict[str, Any]] = {}
+_guard = threading.Lock()
+
+
+def _entry_expired(entry: Dict[str, Any]) -> bool:
+    saved_at = entry.get("saved_at")
+    return not isinstance(saved_at, datetime) or (
+        utc_now() - saved_at > SESSION_CREDENTIALS_TTL
+    )
+
+
+def store_deploy_credentials(user_id: int, raw_credentials: Dict[str, Any]) -> datetime:
+    """Validate and store an admin's session credentials; returns ``saved_at``.
+
+    Accepts the same flexible key vocabulary as the stored-schema resolver
+    (client_id/api_key, ims_org/organization_id, …). 422 when the secret
+    material is incomplete. ``company_id`` is optional here — the run-time
+    resolver backfills it from the target config's saved schema.
+    """
+    credentials = resolve_adobe_credentials_from_storage(
+        raw_credentials if isinstance(raw_credentials, dict) else {}
+    )
+    missing = [
+        label
+        for field, label in _REQUIRED_FIELD_LABELS
+        if not str(getattr(credentials, field, "") or "").strip()
+    ]
+    if missing:
+        raise HTTPException(
+            status_code=422,
+            detail="Missing credential fields: " + ", ".join(missing),
+        )
+    saved_at = utc_now()
+    with _guard:
+        _store[int(user_id)] = {"credentials": credentials, "saved_at": saved_at}
+    return saved_at
+
+
+def deploy_credentials_status(user_id: int) -> Dict[str, Any]:
+    """``{present, saved_at}`` — never echoes secret values."""
+    with _guard:
+        entry = _store.get(int(user_id))
+        if entry and _entry_expired(entry):
+            _store.pop(int(user_id), None)
+            entry = None
+    if not entry:
+        return {"present": False, "saved_at": None}
+    return {"present": True, "saved_at": entry["saved_at"].isoformat()}
+
+
+def clear_deploy_credentials(user_id: int) -> bool:
+    """Drop the user's entry (logout hook). True when something was cleared."""
+    with _guard:
+        return _store.pop(int(user_id), None) is not None
+
+
+def resolve_deploy_credentials(
+    user: Any, schema_details: Optional[Dict[str, Any]] = None
+) -> AdobeCredentials:
+    """Session-store-only credential resolution for heal/rollback runs (428).
+
+    Stored-schema credentials are deliberately NOT consulted for the secret
+    material — decision D4 is real, not decorative. The one merged field is
+    ``company_id``: it is deployment context rather than a secret, so when the
+    session entry lacks it the target config's saved schema may supply it.
+    """
+    user_id = getattr(user, "id", None)
+    entry = None
+    if user_id is not None:
+        with _guard:
+            entry = _store.get(int(user_id))
+            if entry and _entry_expired(entry):
+                _store.pop(int(user_id), None)
+                entry = None
+    if not entry:
+        raise HTTPException(status_code=428, detail=CREDENTIALS_REQUIRED_DETAIL)
+
+    credentials: AdobeCredentials = entry["credentials"]
+    if not credentials.company_id and isinstance(schema_details, dict):
+        schema_company = str(schema_details.get("company_id") or "").strip()
+        if schema_company:
+            credentials = credentials.model_copy(update={"company_id": schema_company})
+    return credentials
+
+
+def reset_deploy_credentials_store_for_tests() -> None:
+    with _guard:
+        _store.clear()

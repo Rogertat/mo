@@ -138,6 +138,7 @@ adobe_aep_routes = _import_controller("adobe_aep_controller")
 audit_interaction_filter_routes = _import_controller("audit_interaction_filter_controller")
 autotag_routes = _import_controller("autotag_controller")
 base_routes = _import_controller("base_controller")
+deploy_credentials_routes = _import_controller("deploy_credentials_controller")
 deploy_request_routes = _import_controller("deploy_request_controller")
 diagnosis_routes = _import_controller("diagnosis_controller")
 heal_interaction_routes = _import_controller("heal_interaction_controller")
@@ -715,6 +716,18 @@ async def startup_scheduler_event():
         try:
             # Always run schema bootstrap on service startup (including additive column fixes).
             create_db_and_tables()
+            from db.migration.add_deploy_request_governance_columns import (
+                ensure_deploy_request_governance_columns,
+            )
+
+            ensure_deploy_request_governance_columns(engine)
+            from core.governance.deploy_run_reconciliation import (
+                run_startup_deploy_reconciliation,
+            )
+
+            # A fresh process has no live background heals: anything still
+            # 'implementing'/'running' is dead and must surface as failed (P4).
+            run_startup_deploy_reconciliation()
             from core.heal.interaction_config import bootstrap_heal_interaction_mappings
             from core.audit.interaction_filter_service import bootstrap_audit_interaction_filters
             from core.contract.blueprint.registry import bootstrap_tracking_blueprint_registry
@@ -933,6 +946,7 @@ if routers_available:
         audit_interaction_filter_routes,
         tracking_blueprint_routes,
         diagnosis_routes,
+        deploy_credentials_routes,
         deploy_request_routes,
     ):
         if _routes is not None:

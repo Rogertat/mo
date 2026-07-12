@@ -64,6 +64,7 @@ import {
   anySourceIndicatesAepWebSdk,
   appendAepWebSdkToLabel,
 } from "@/lib/quick-scan-detected-tools"
+import { getStoredUserRole, isViewerRole } from "@/lib/user-roles"
 
 /** Project list item shape used by audit dashboard (includes latest_status, latest_health_score from API). */
 interface AuditProjectItem {
@@ -96,6 +97,8 @@ interface AuditDashboardProps {
 export function AuditDashboard({ onStartAudit, projectId, projectName, projects = [], isLoading = false, onProjectRefresh }: AuditDashboardProps) {
   const navigate = useNavigate()
   const { toast } = useToast()
+  // Approval gate: viewers observe everything read-only — no run/schedule/cancel.
+  const isViewerUser = isViewerRole(getStoredUserRole())
   // Commented out - summary feature not currently used (referenced in commented-out UI sections)
   // const [summary, setSummary] = useState<AnalyticsPresenceAuditSummary | null>(null)
   // const [loadingSummary, setLoadingSummary] = useState(true)
@@ -1310,6 +1313,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           {renderAuditResultButton(project)}
         </TableCell>
         <TableCell className="sticky right-0 z-10 overflow-visible bg-inherit px-5 py-3.5 text-center">
+          {isViewerUser ? (
+            <span className="block text-center text-gray-400">—</span>
+          ) : (
           <div
             className={cn(
               "mx-auto inline-flex w-max flex-nowrap items-center justify-center",
@@ -1393,6 +1399,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               </Button>
             )}
           </div>
+          )}
         </TableCell>
       </TableRow>
     )

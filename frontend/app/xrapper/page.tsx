@@ -39,6 +39,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { StatCardValue } from "@/components/stat-card-value"
 import { cn } from "@/lib/utils"
+import { getStoredUserRole, isViewerRole } from "@/lib/user-roles"
 
 
 const getStatusIcon = (status: string) => {
@@ -1029,6 +1030,9 @@ export default function XrapperPage() {
                       )}
                     </TableCell>
                     <TableCell className="px-5 py-3.5 text-center">
+                      {isViewerRole(getStoredUserRole()) ? (
+                        <span className="text-sm text-muted-foreground">--</span>
+                      ) : (
                       <Button
                         size="sm"
                         variant="outline"
@@ -1064,6 +1068,7 @@ export default function XrapperPage() {
                         <Play className="mr-1 h-4 w-4" aria-hidden />
                         Validate
                       </Button>
+                      )}
                     </TableCell>
                   </TableRow>
                 ))

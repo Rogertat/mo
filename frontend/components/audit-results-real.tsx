@@ -118,10 +118,13 @@ import {
 import { AutoTagConfigureForm } from "@/components/auto-tag-configure-form"
 import { disconnectGtmByProject, getAutotagByProject } from "@/lib/api/autotag-api"
 import {
+  isDirectDeployAllowed,
   rollbackAdobeAutoHealDeploy,
   rollbackAepAutoHealDeploy,
   rollbackGtmAutoHealDeploy,
   runAuditAutoHealDeploy,
+  submitAuditAutoHealRequest,
+  submitAuditRollbackRequest,
   persistAdobeHealVerification,
   logAdobeHealValidationToBackend,
 } from "@/lib/audit-auto-heal-service"
@@ -149,6 +152,7 @@ import {
   isAlreadyRolledBackMessage,
   isImplementationNotFoundMessage,
   mergeAdobeHealRecordsFromBackend,
+  mergeAepHealRecordsFromBackend,
   mergeHealRecordsFromBackend,
   readHealRecords,
   getRecordScenarioId,
@@ -188,7 +192,11 @@ import {
   canDownloadAuditReport,
   getStoredUserRole,
   isAdminRole,
+  isViewerRole,
 } from "@/lib/user-roles"
+import { listDeployRequests, type DeployRequest } from "@/lib/api/approvals-api"
+import { describeDeployRequest, isTerminalRunState } from "@/lib/approvals-status"
+import { useVisibleInterval } from "@/hooks/use-visible-interval"
 import {
   clearGtmSessionData,
   GTM_CONNECT_RESUME_PARAM,
@@ -841,6 +849,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       getAutotagByProject(effectiveProjectId)
         .then((res) =>
           setHealRecords(mergeAdobeHealRecordsFromBackend(effectiveProjectId, res))
+        )
+        .catch(() => setHealRecords(readHealRecords(effectiveProjectId)))
+      return
+    }
+    if (deployPlatform === "aep_websdk") {
+      // AEP heals live in completion_details.aep_heal_manifest — merging them
+      // is what lets editor/viewer browsers show heals an admin ran elsewhere.
+      getAutotagByProject(effectiveProjectId)
+        .then((res) =>
+          setHealRecords(mergeAepHealRecordsFromBackend(effectiveProjectId, res))
         )
         .catch(() => setHealRecords(readHealRecords(effectiveProjectId)))
       return
@@ -1819,6 +1837,49 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const userRole = getStoredUserRole()
   const isNonAdminUser = userRole.length > 0 && !isAdminRole(userRole)
   const isAdminUser = isAdminRole(userRole)
+  const isViewerUser = isViewerRole(userRole)
+  const isEditorUser = isNonAdminUser && !isViewerUser
+
+  // Deploy-request state for this project (editor chips + viewer visibility).
+  // Admins act directly, so they skip the fetch; editors and viewers refresh
+  // every ~30 s (paused while the tab is hidden).
+  const [deployRequests, setDeployRequests] = React.useState<DeployRequest[]>([])
+  const [requestNotice, setRequestNotice] = React.useState<string | null>(null)
+  const refreshDeployRequests = React.useCallback(async () => {
+    const pid = effectiveProjectId ?? projectId
+    if (!pid || isAdminUser) return
+    try {
+      setDeployRequests(await listDeployRequests({ projectId: pid }))
+    } catch {
+      // Chips are best-effort; the next tick retries.
+    }
+  }, [effectiveProjectId, projectId, isAdminUser])
+  useVisibleInterval(refreshDeployRequests, 30_000)
+
+  const requestChipToneClasses: Record<string, string> = {
+    pending: "border-amber-200 bg-amber-50 text-amber-800",
+    running: "border-indigo-200 bg-indigo-50 text-indigo-700",
+    success: "border-emerald-200 bg-emerald-50 text-emerald-800",
+    failure: "border-red-200 bg-red-50 text-red-700",
+    muted: "border-gray-200 bg-gray-50 text-gray-600",
+  }
+
+  // Newest request per audited row (requests carry payload.row_keys).
+  const deployRequestByStorageKey = React.useMemo(() => {
+    const map: Record<string, DeployRequest> = {}
+    for (const request of deployRequests) {
+      const payload = (request.payload || {}) as { row_keys?: unknown }
+      const keys = Array.isArray(payload.row_keys) ? payload.row_keys : []
+      for (const rawKey of keys) {
+        const key = String(rawKey)
+        const existing = map[key]
+        if (!existing || (request.created_at || "") > (existing.created_at || "")) {
+          map[key] = request
+        }
+      }
+    }
+    return map
+  }, [deployRequests])
   const canDownloadReport = canDownloadAuditReport(userRole)
   // Preserve null/undefined for cancelled audits - don't default to 0
   // If health_score is null/undefined, it means there was no previous score (should show "--" equivalent)
@@ -2924,6 +2985,34 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     setHealDeploying(true)
     setHealDeployError(null)
     try {
+      if (!isDirectDeployAllowed()) {
+        // Editor: file a request — nothing deploys (and no goals are saved)
+        // until an admin approves and runs it.
+        await submitAuditAutoHealRequest(
+          healProjectId,
+          pendingHeal.categories,
+          pendingHeal.deployAllGoals ? [] : pendingHeal.issueTypes || [],
+          deployPlatform,
+          {
+            deployAllGoals: pendingHeal.deployAllGoals === true,
+            rowKeys: pendingHeal.rowKeys,
+            scenarioIds: pendingHeal.scenarioIds || [],
+            rows: pendingHeal.rows || [],
+            healUrl: pendingHeal.url !== "__all__" ? pendingHeal.url : undefined,
+            publishEnvironment: healPublishEnvironment,
+            originalAuditId: auditData?.id,
+          }
+        )
+        setHealConfirmOpen(false)
+        setPendingHeal(null)
+        setHealTechnicalFixSnippets([])
+        setShowHealTechnicalFix(false)
+        setRequestNotice(
+          "Auto Heal request sent for approval. An admin will review and run it — track the status on your My Requests page."
+        )
+        void refreshDeployRequests()
+        return
+      }
       const healSnapshot = {
         ...pendingHeal,
         beforeSnapshots:
@@ -2982,7 +3071,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     } finally {
       setHealDeploying(false)
     }
-  }, [deployPlatform, effectiveProjectId, projectId, pendingHeal, healDeploying])
+  }, [deployPlatform, effectiveProjectId, projectId, pendingHeal, healDeploying, refreshDeployRequests])
 
   const handleDeployConfigurationSaved = React.useCallback(() => {
     setDeployConfigured(true)
@@ -3318,6 +3407,43 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     setRollingBackRowKey(storageKeys[0])
     setRollbackError(null)
 
+    if (!isDirectDeployAllowed()) {
+      // Editor: file a rollback request per heal deploy — nothing is removed
+      // until an admin approves and runs it. row_keys ride along so the audit
+      // rows show the "Request sent" chip; heal_url gives the reviewer the
+      // target site.
+      try {
+        for (const [implementationId, group] of implGroups) {
+          await submitAuditRollbackRequest(
+            deployPlatform,
+            pid,
+            group.configId,
+            implementationId,
+            {
+              includeBase: group.includeBase,
+              rowKeys: group.storageKeys,
+              healUrl: String(group.storageKeys[0] || "").split("::")[0] || undefined,
+            }
+          )
+        }
+        setRollbackConfirmOpen(false)
+        setPendingBulkRollbackKeys(null)
+        setPendingRollbackKey(null)
+        setPendingRollback(null)
+        setRequestNotice(
+          "Rollback request sent for approval. An admin will review and run it — track the status on your My Requests page."
+        )
+        void refreshDeployRequests()
+      } catch (err) {
+        setRollbackError(
+          err instanceof Error ? err.message : "Failed to send the rollback request."
+        )
+      } finally {
+        setRollingBackRowKey(null)
+      }
+      return
+    }
+
     if (deployPlatform === "adobe_launch") {
       const warnings: string[] = []
       let hadError = false
@@ -3533,6 +3659,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     pendingBulkRollbackKeys,
     pendingRollbackKey,
     projectId,
+    refreshDeployRequests,
     rollingBackRowKey,
   ])
 
@@ -4054,10 +4181,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       >
         <AlertDialogContent className="w-[92vw] max-w-[900px] max-h-[85vh] overflow-hidden">
           <AlertDialogHeader>
-            <AlertDialogTitle>Roll back Auto Heal</AlertDialogTitle>
+            <AlertDialogTitle>
+              {isEditorUser ? "Request Rollback" : "Roll back Auto Heal"}
+            </AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="text-sm text-muted-foreground">
                 <div className="max-h-[58vh] overflow-y-auto pr-2">
+                  {isEditorUser ? (
+                    <div className="mb-2 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-indigo-900">
+                      This files a rollback request — an admin reviews, approves and
+                      runs it. Nothing is removed until then.
+                    </div>
+                  ) : null}
                   {pendingBulkRollbackKeys && pendingBulkRollbackKeys.length > 1 ? (
                     <div className="mb-2">
                       You selected{" "}
@@ -4086,11 +4221,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                   </div>
                   )}
                   <div>
-                    {deployPlatform === "adobe_launch"
-                      ? `We will remove the Adobe Launch rules and data elements created by Auto Heal for this issue, then build and publish an updated ${launchPublishEnvironmentLabel(healPublishEnvironment).toLowerCase()} library.`
-                      : deployPlatform === "aep_websdk"
-                        ? "We will remove the Web SDK send-event rule(s) created for the selected issue(s) and republish the library — other healed issues stay active. The shared XDM data element is removed only when the last healed issue is rolled back."
-                        : "We will remove the GTM tags, triggers, and variables created by Auto Heal for this issue and publish an updated container version."}
+                    {(() => {
+                      const lead = isEditorUser
+                        ? "Once an admin approves and runs this request, we will"
+                        : "We will"
+                      return deployPlatform === "adobe_launch"
+                        ? `${lead} remove the Adobe Launch rules and data elements created by Auto Heal for this issue, then build and publish an updated ${launchPublishEnvironmentLabel(healPublishEnvironment).toLowerCase()} library.`
+                        : deployPlatform === "aep_websdk"
+                          ? `${lead} remove the Web SDK send-event rule(s) created for the selected issue(s) and republish the library — other healed issues stay active. The shared XDM data element is removed only when the last healed issue is rolled back.`
+                          : `${lead} remove the GTM tags, triggers, and variables created by Auto Heal for this issue and publish an updated container version.`
+                    })()}
                   </div>
                   {pendingRollback?.scenarioTitle ? (
                     <div className="mt-2 text-foreground">
@@ -4137,14 +4277,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               Cancel
             </AlertDialogCancel>
             <AlertDialogAction
-              className="bg-red-600 hover:bg-red-700"
+              className={isEditorUser ? undefined : "bg-red-600 hover:bg-red-700"}
               disabled={Boolean(rollingBackRowKey)}
               onClick={(e) => {
                 e.preventDefault()
                 void handleRollbackProceed()
               }}
             >
-              {rollingBackRowKey ? "Rolling back…" : "Roll Back"}
+              {rollingBackRowKey
+                ? isEditorUser
+                  ? "Sending…"
+                  : "Rolling back…"
+                : isEditorUser
+                  ? "Send request"
+                  : "Roll Back"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -4192,10 +4338,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       >
         <AlertDialogContent className="w-[92vw] max-w-[900px] max-h-[85vh] overflow-hidden">
           <AlertDialogHeader>
-            <AlertDialogTitle>Auto Heal selected issues</AlertDialogTitle>
+            <AlertDialogTitle>
+              {isEditorUser ? "Request Auto Heal" : "Auto Heal selected issues"}
+            </AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="text-sm text-muted-foreground">
                 <div className="max-h-[58vh] overflow-y-auto pr-2">
+                  {isEditorUser ? (
+                    <div className="mb-2 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-indigo-900">
+                      This files an Auto Heal request — an admin reviews, approves and
+                      runs the deploy. Nothing changes on the site until then.
+                    </div>
+                  ) : null}
                   <div className="mb-2">
                     {pendingHeal?.issueTypes?.length ? (
                       <>
@@ -4210,17 +4364,26 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                     )}
                   </div>
                   <div>
-                    {deployPlatform === "gtm"
-                      ? pendingHeal?.deployAllGoals
-                        ? "We will deploy all goals and KPIs mapped to your selected issues, then start the full GTM deploy."
-                        : "We will auto-select the related goals and start GTM deploy for the selected issue."
-                      : pendingHeal?.deployAllGoals
-                        ? "We will deploy Adobe Launch rules and data elements mapped to your selected issues."
+                    {(() => {
+                      const lead = isEditorUser
+                        ? "Once an admin approves and runs this request, we will"
+                        : "We will"
+                      if (deployPlatform === "gtm") {
+                        return pendingHeal?.deployAllGoals
+                          ? `${lead} deploy all goals and KPIs mapped to your selected issues, then start the full GTM deploy.`
+                          : `${lead} auto-select the related goals and start GTM deploy for the selected issue.`
+                      }
+                      if (deployPlatform === "aep_websdk") {
+                        return `${lead} deploy Web SDK send-event rule(s) and the shared XDM data element for the selected issue(s), then republish the library.`
+                      }
+                      return pendingHeal?.deployAllGoals
+                        ? `${lead} deploy Adobe Launch rules and data elements mapped to your selected issues.`
                         : healGoalsSource?.fromBlueprint
                           ? "Define Goals are not saved yet. Auto Heal will create metrics from the audit tracking contracts (blueprint-generated), save them to the project, then deploy Adobe Launch rules."
                           : healGoalsSource?.fromIndustry
-                            ? "We will auto-select industry KPI metrics for the selected issues, then deploy Adobe Launch configuration."
-                            : "We will auto-select related goals and deploy Adobe Launch configuration for the selected issue."}
+                            ? `${lead} auto-select industry KPI metrics for the selected issues, then deploy Adobe Launch configuration.`
+                            : `${lead} auto-select related goals and deploy Adobe Launch configuration for the selected issue.`
+                    })()}
                   </div>
                   {adobeHealValidation?.healScope?.warningMessage ? (
                     <div
@@ -4356,7 +4519,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                   void handleAutoHealProceed()
                 }}
               >
-                {healDeploying ? "Starting deploy…" : "Proceed"}
+                {healDeploying
+                  ? isEditorUser
+                    ? "Sending…"
+                    : "Starting deploy…"
+                  : isEditorUser
+                    ? "Send request"
+                    : "Proceed"}
               </AlertDialogAction>
             </div>
           </AlertDialogFooter>
@@ -4513,7 +4682,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 </DropdownMenuContent>
               </DropdownMenu>
             ) : null}
-            {isAdminUser && hasMultipleAudits && projectId ? (
+            {hasMultipleAudits && projectId ? (
                 <Button
                   size="sm"
                   variant="outline"
@@ -4650,47 +4819,67 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           </div>
         ) : null}
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 pb-3">
-          <div className="max-w-xl space-y-1">
-            <p className="text-xs text-gray-600">
-              {deployConnectBannerText(deployConfigured, deployPlatform)}
-            </p>
+        {requestNotice ? (
+          <div className="flex items-start justify-between gap-3 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2">
+            <p className="text-xs text-emerald-900">{requestNotice}</p>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 shrink-0 px-2 text-emerald-900 hover:bg-emerald-100"
+              onClick={() => setRequestNotice(null)}
+            >
+              Dismiss
+            </Button>
           </div>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className={
-              deployConfigured && deployPlatform === "gtm"
-                ? "shrink-0 gap-1.5 border-red-200 text-red-700 hover:bg-red-50"
-                : deployConfigured
-                  ? "shrink-0 gap-1.5 border-gray-200 text-gray-700 hover:bg-gray-50"
-                  : "shrink-0 gap-1.5 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
-            }
-            disabled={gtmDisconnecting}
-            title={
-              deployConfigured
-                ? deployPlatform === "gtm"
-                  ? "Remove saved GTM connection for this project"
-                  : `Update ${deployPlatformLabel(deployPlatform)} connection`
-                : healConnectDisabledTitle
-            }
-            onClick={() => {
-              if (deployConfigured && deployPlatform === "gtm") {
-                setGtmDisconnectOpen(true)
-                return
+        ) : null}
+
+        {isAdminUser ? (
+          // P2: platform connections (and their credentials) are admin work —
+          // editors file requests without ever seeing connect UI, viewers are
+          // read-only.
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 pb-3">
+            <div className="max-w-xl space-y-1">
+              <p className="text-xs text-gray-600">
+                {deployConnectBannerText(deployConfigured, deployPlatform)}
+              </p>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className={
+                deployConfigured && deployPlatform === "gtm"
+                  ? "shrink-0 gap-1.5 border-red-200 text-red-700 hover:bg-red-50"
+                  : deployConfigured
+                    ? "shrink-0 gap-1.5 border-gray-200 text-gray-700 hover:bg-gray-50"
+                    : "shrink-0 gap-1.5 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
               }
-              handleConnectDeploy()
-            }}
-          >
-            <Sparkles className="h-3.5 w-3.5" aria-hidden />
-            {deployConnectButtonLabel(
-              deployConfigured,
-              deployPlatform,
-              gtmDisconnecting
-            )}
-          </Button>
-        </div>
+              disabled={gtmDisconnecting}
+              title={
+                deployConfigured
+                  ? deployPlatform === "gtm"
+                    ? "Remove saved GTM connection for this project"
+                    : `Update ${deployPlatformLabel(deployPlatform)} connection`
+                  : healConnectDisabledTitle
+              }
+              onClick={() => {
+                if (deployConfigured && deployPlatform === "gtm") {
+                  setGtmDisconnectOpen(true)
+                  return
+                }
+                handleConnectDeploy()
+              }}
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden />
+              {deployConnectButtonLabel(
+                deployConfigured,
+                deployPlatform,
+                gtmDisconnecting
+              )}
+            </Button>
+          </div>
+        ) : null}
 
         <div className="grid gap-3 md:grid-cols-5">
               {([
@@ -4858,17 +5047,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                     : undefined
               }
               allRowsSelected={allHealableRowsSelected}
-              showRunActions={showRunActionsButton}
+              showRunActions={showRunActionsButton && !isViewerUser}
               selectedCount={selectedHealCount}
-              onAutoHealAll={() => {
-                if (!deployConfigured) {
-                  openConnectForHeal()
-                  return
-                }
-                handleToolbarHealNow()
-              }}
+              onAutoHealAll={
+                isViewerUser
+                  ? undefined
+                  : () => {
+                      if (!deployConfigured && !isEditorUser) {
+                        openConnectForHeal()
+                        return
+                      }
+                      handleToolbarHealNow()
+                    }
+              }
               onRunActions={() => {
-                if (!deployConfigured) {
+                if (!deployConfigured && !isEditorUser) {
                   openConnectForHeal()
                   return
                 }
@@ -4878,19 +5071,23 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               autoHealTitle={
                 !effectiveProjectId
                   ? "Project is required"
-                  : "Deploy all goals mapped to every selected issue"
+                  : isEditorUser
+                    ? "Request a heal for all goals mapped to every selected issue"
+                    : "Deploy all goals mapped to every selected issue"
               }
               runActionsDisabled={!effectiveProjectId}
               runActionsTitle={
                 !effectiveProjectId
                   ? "Project is required"
-                  : `Run auto heal for ${selectedHealCount} selected issues`
+                  : isEditorUser
+                    ? `Request auto heal for ${selectedHealCount} selected issues`
+                    : `Run auto heal for ${selectedHealCount} selected issues`
               }
               showAutoHealShimmer={deployConfigured && allHealableRowsSelected}
-              showRollBackActions={showRollBackActionsButton}
+              showRollBackActions={showRollBackActionsButton && !isViewerUser}
               rollbackSelectedCount={selectedRollbackCount}
               onRollBackActions={() => {
-                if (!deployConfigured) {
+                if (!deployConfigured && !isEditorUser) {
                   openConnectForHeal()
                   return
                 }
@@ -4900,23 +5097,35 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               rollBackActionsTitle={
                 !effectiveProjectId
                   ? "Project is required"
-                  : `Roll back ${selectedRollbackCount} selected issues`
+                  : isEditorUser
+                    ? `Request rollback for ${selectedRollbackCount} selected issues`
+                    : `Roll back ${selectedRollbackCount} selected issues`
               }
               allRollbackRowsSelected={allRollbackRowsSelected}
-              onRollBackAll={() => {
-                if (!deployConfigured) {
-                  openConnectForHeal()
-                  return
-                }
-                handleToolbarRollBack()
-              }}
+              onRollBackAll={
+                isViewerUser
+                  ? undefined
+                  : () => {
+                      if (!deployConfigured && !isEditorUser) {
+                        openConnectForHeal()
+                        return
+                      }
+                      handleToolbarRollBack()
+                    }
+              }
               rollBackAllDisabled={!effectiveProjectId}
               rollBackAllTitle={
                 !effectiveProjectId
                   ? "Project is required"
-                  : "Roll back all selected auto-healed issues"
+                  : isEditorUser
+                    ? "Request rollback for all selected auto-healed issues"
+                    : "Roll back all selected auto-healed issues"
               }
               showRollBackAllShimmer={deployConfigured && allRollbackRowsSelected}
+              runActionsLabel={isEditorUser ? "Request Auto Heal" : undefined}
+              rollBackActionsLabel={isEditorUser ? "Request Rollback" : undefined}
+              autoHealAllLabel={isEditorUser ? "Request Heal for All" : undefined}
+              rollBackAllLabel={isEditorUser ? "Request Rollback for All" : undefined}
             />
           ) : null}
 
@@ -5118,7 +5327,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                               const showHealNow =
                                 (status === "FAIL" || status === "WARN") &&
                                 row.heal_supported !== false
-                              const showSelectCheckbox = showHealNow
+                              const showSelectCheckbox = showHealNow && !isViewerUser
                               const issueTypeLabel = scenarioStatusDisplayLabel(row.status)
                               const enriched = enrichAuditRow(
                                 {
@@ -5294,7 +5503,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                         type="checkbox"
                                         className="h-4 w-4 rounded border-gray-300 text-green-600 focus:ring-green-500 disabled:cursor-not-allowed disabled:opacity-50"
                                         aria-label="Select issue"
-                                        disabled={!deployConfigured}
+                                        disabled={!deployConfigured && !isEditorUser}
                                         title={!deployConfigured ? healConnectDisabledTitle : undefined}
                                         checked={!!selectedIssuesByUrl[ug.url]?.[rowKey]}
                                         onChange={(e) => {
@@ -5335,13 +5544,32 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                     )}
                                   </td>
                                   <td className={AUDIT_TABLE_CELL_CLASS}>
-                                    {showHealNow ? (
+                                    {showHealNow && !isViewerUser ? (
                                       (() => {
                                         const healStorageKey = healRecordStorageKey(
                                           ug.url,
                                           rowKey
                                         )
                                         const healRecord = healRecords[healStorageKey]
+                                        // Live request state replaces the action button only
+                                        // while the request is in flight; terminal outcomes
+                                        // (healed/failed/rejected/…) fall through so the row
+                                        // always keeps a re-request path.
+                                        const rowRequest = deployRequestByStorageKey[healStorageKey]
+                                        if (rowRequest && !isTerminalRunState(rowRequest)) {
+                                          const description = describeDeployRequest(rowRequest)
+                                          return (
+                                            <span
+                                              className={`inline-flex max-w-[160px] items-center rounded border px-2 py-0.5 text-[0.6rem] leading-tight ${
+                                                requestChipToneClasses[description.tone] ||
+                                                requestChipToneClasses.muted
+                                              }`}
+                                              title={description.comment || description.label}
+                                            >
+                                              {description.label}
+                                            </span>
+                                          )
+                                        }
                                         const showRollback =
                                           !!healRecord?.implementationId &&
                                           !healRecord.rolledBack &&
@@ -5392,15 +5620,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                   (deployConfigured && !effectiveProjectId)
                                                 }
                                                 title={
-                                                  !deployConfigured
-                                                    ? healConnectDisabledTitle
-                                                    : !effectiveProjectId
-                                                      ? "Project is required"
-                                                      : "Remove Adobe Launch rules and data elements created by Auto Heal for this issue"
+                                                  isEditorUser
+                                                    ? "Ask an admin to remove the Adobe Launch rules created by Auto Heal for this issue"
+                                                    : !deployConfigured
+                                                      ? healConnectDisabledTitle
+                                                      : !effectiveProjectId
+                                                        ? "Project is required"
+                                                        : "Remove Adobe Launch rules and data elements created by Auto Heal for this issue"
                                                 }
                                                 onClick={() => {
                                                   if (
-                                                    !deployConfigured ||
+                                                    (!deployConfigured && !isEditorUser) ||
                                                     !effectiveProjectId
                                                   ) {
                                                     return
@@ -5409,8 +5639,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 }}
                                               >
                                                 {rollingBackRowKey === healStorageKey
-                                                  ? "Rolling back…"
-                                                  : "Roll Back"}
+                                                  ? isEditorUser
+                                                    ? "Requesting…"
+                                                    : "Rolling back…"
+                                                  : isEditorUser
+                                                    ? "Request Rollback"
+                                                    : "Roll Back"}
                                               </Button>
                                             </div>
                                           )
@@ -5430,17 +5664,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 (deployConfigured && !effectiveProjectId)
                                               }
                                               title={
-                                                !deployConfigured
-                                                  ? healConnectDisabledTitle
-                                                  : !effectiveProjectId
-                                                    ? "Project is required"
-                                                    : deployPlatform === "aep_websdk"
-                                                      ? "Remove the Web SDK send-event rule and XDM data element created by Auto Heal for this issue"
-                                                      : "Remove GTM tags, triggers, and variables created by Auto Heal for this issue"
+                                                isEditorUser
+                                                  ? "Ask an admin to remove what Auto Heal created for this issue"
+                                                  : !deployConfigured
+                                                    ? healConnectDisabledTitle
+                                                    : !effectiveProjectId
+                                                      ? "Project is required"
+                                                      : deployPlatform === "aep_websdk"
+                                                        ? "Remove the Web SDK send-event rule and XDM data element created by Auto Heal for this issue"
+                                                        : "Remove GTM tags, triggers, and variables created by Auto Heal for this issue"
                                               }
                                               onClick={() => {
                                                 if (
-                                                  !deployConfigured ||
+                                                  (!deployConfigured && !isEditorUser) ||
                                                   !effectiveProjectId
                                                 ) {
                                                   return
@@ -5449,8 +5685,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                               }}
                                             >
                                               {rollingBackRowKey === healStorageKey
-                                                ? "Rolling back…"
-                                                : "Roll Back"}
+                                                ? isEditorUser
+                                                  ? "Requesting…"
+                                                  : "Rolling back…"
+                                                : isEditorUser
+                                                  ? "Request Rollback"
+                                                  : "Roll Back"}
                                             </Button>
                                           )
                                         }
@@ -5461,20 +5701,24 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                             size="sm"
                                             variant="outline"
                                             className={`${AUTO_HEAL_BUTTON_CLASS} whitespace-nowrap ${
-                                              !deployConfigured ? "cursor-not-allowed" : ""
+                                              !deployConfigured && !isEditorUser ? "cursor-not-allowed" : ""
                                             }`}
                                             disabled={
                                               deployConfigured && !effectiveProjectId
                                             }
                                             title={
-                                              !deployConfigured
-                                                ? healConnectDisabledTitle
-                                                : !effectiveProjectId
-                                                  ? "Project is required"
-                                                  : `Open goals for this issue category: ${row.category || "—"}`
+                                              isEditorUser
+                                                ? "File an Auto Heal request — an admin reviews, approves and runs it"
+                                                : !deployConfigured
+                                                  ? healConnectDisabledTitle
+                                                  : !effectiveProjectId
+                                                    ? "Project is required"
+                                                    : `Open goals for this issue category: ${row.category || "—"}`
                                             }
                                             onClick={() => {
-                                              if (!deployConfigured) {
+                                              if (!deployConfigured && !isEditorUser) {
+                                                // P2/P3: editors never see connect UI — their
+                                                // request files even on an unconnected project.
                                                 openConnectForHeal()
                                                 return
                                               }
@@ -5509,7 +5753,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                               )
                                             }}
                                           >
-                                            Auto Heal Now
+                                            {isEditorUser ? "Request Auto Heal" : "Auto Heal Now"}
                                           </Button>
                                         )
                                       })()

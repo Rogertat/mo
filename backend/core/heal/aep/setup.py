@@ -661,8 +661,13 @@ async def run_aep_heal_rollback(
     )
 
     errors = list(delete_result.get("errors") or [])
+    warnings: List[str] = []
     if disable_error:
-        errors.append(f"disable: {disable_error}")
+        # Disable is belt-and-braces (stop the rule firing while the strip is
+        # in flight). When the strip + delete below succeeded the healed rule
+        # is gone from the property regardless — a disable hiccup must surface
+        # as a warning, never fail an otherwise-complete rollback.
+        warnings.append(f"disable: {disable_error}")
     if publish_error:
         errors.append(f"republish: {publish_error}")
 
@@ -674,6 +679,7 @@ async def run_aep_heal_rollback(
         "disabled": (disable or {}).get("disabled"),
         "restored": restored,
         "errors": errors,
+        "warnings": warnings,
         "publish_status": publish.get("status"),
         "environment": environment,
         "partial": partial,
