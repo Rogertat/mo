@@ -2437,7 +2437,7 @@ class AdvancedAnalyticsAuditEngine:
 
         prescriptive_mode, platform = prescriptive_probe_context(
             getattr(self, "discovery_mode", "off") or "off",
-            "gtm",
+            self.audit_type or "launch",
         )
         cta_prescriptive_ctx: Dict[str, Any] = {
             "label": "",
@@ -4174,7 +4174,7 @@ class AdvancedAnalyticsAuditEngine:
 
         prescriptive_mode, platform = prescriptive_probe_context(
             getattr(self, "discovery_mode", "off") or "off",
-            self.audit_type or "gtm",
+            self.audit_type or "launch",
         )
         ga4_hits_before_forms = len(self.ga4_hits)
         page_label = self._page_label(url)

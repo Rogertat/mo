@@ -6,6 +6,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from core.interaction.probes.beacon_capture import capture_tracking_during
 from core.interaction.probes.probe_common import build_probe_scenario
+from core.contract.blueprint.defaults import PLATFORM_ADOBE_LAUNCH
 from core.contract.comparator import (
     GAP_MISSING_DATALAYER,
     GAP_MISSING_TRACKING,
@@ -19,6 +20,52 @@ from core.platform.aep_websdk.xdm_utils import aep_hits_have_link_click_evidence
 from core.contract.generator import TrackingContract, generate_contract
 
 ProbeAction = Callable[[], Awaitable[None]]
+
+
+def _is_adobe_launch_platform(platform: str) -> bool:
+    return str(platform or "").strip().lower() in {
+        PLATFORM_ADOBE_LAUNCH,
+        "launch",
+        "adobe",
+        "adobe_analytics",
+    }
+
+
+def _try_adobe_launch_beacon_heal_proof(
+    scenario: Dict[str, Any],
+    *,
+    expected: TrackingContract,
+    observed,
+    platform: str,
+    ui_context: Optional[Dict[str, Any]] = None,
+) -> Optional[Dict[str, Any]]:
+    """PASS Adobe Launch rows when lnk_o/lnk_d fired but no site DL event was crawled.
+
+    Blueprint DL fallback stays disabled; compare() with the blueprint contract
+    accepts custom/download link beacons as heal proof.
+    """
+    if not _is_adobe_launch_platform(platform) or expected is None:
+        return None
+    if not list(getattr(observed, "beacons", None) or []):
+        return None
+    result = compare(expected, observed)
+    if str(result.status or "").upper() not in {"PASS", "WARN"}:
+        return None
+    evidence = list(scenario.get("evidence") or [])
+    evidence.append(
+        "Heal proof: Adobe custom/download link beacon observed without site DL event"
+    )
+    scenario["evidence"] = evidence
+    scenario = apply_comparison_to_scenario(
+        scenario,
+        expected=expected,
+        result=result,
+        prescriptive_mode=True,
+        ui_context=ui_context,
+    )
+    scenario["expected_event_name"] = str(getattr(expected, "datalayer_event_name", "") or "")
+    scenario["expected_event_source"] = "heal_proof_beacon"
+    return scenario
 
 
 def _attach_element_metadata(
@@ -335,6 +382,44 @@ async def _evaluate_probe_interaction_core(
                 tracking_count=capture.tracking_count,
                 status="FAIL",
             )
+            healed = _try_adobe_launch_beacon_heal_proof(
+                scenario,
+                expected=expected,
+                observed=observed,
+                platform=platform,
+                ui_context={"control_label": control_label},
+            )
+            if healed is not None:
+                healed["interaction_filter_key"] = interaction_filter_key
+                if capture.datalayer_pushes or capture.beacons:
+                    healed["observed_contract"] = {
+                        "datalayer_pushes": list(capture.datalayer_pushes),
+                        "beacons": [
+                            {"url": b.url, "post_data": b.post_data} for b in capture.beacons
+                        ],
+                    }
+                if audit_logger:
+                    audit_logger.info(
+                        f"{scenario_title} prescriptive probe: {label} - "
+                        f"status={healed.get('status')} gap={healed.get('gap_code')} "
+                        f"event='' source=heal_proof_beacon",
+                        {
+                            "scenario_id": scenario_id,
+                            "expected_event_name": healed.get("expected_event_name") or "",
+                            "expected_event_source": "heal_proof_beacon",
+                            "blueprint_fallback_event": blueprint_event or None,
+                            "site_event_crawled": False,
+                            "blueprint_fallback_disabled": True,
+                            "heal_proof_beacon": True,
+                        },
+                    )
+                return _attach_element_metadata(
+                    healed,
+                    element=element,
+                    control_label=control_label,
+                    interaction_kind=interaction_kind,
+                    link_kind=link_kind,
+                )
             scenario["prescriptive_mode"] = True
             scenario["gap_code"] = GAP_MISSING_DATALAYER
             scenario["interaction_filter_key"] = interaction_filter_key
@@ -575,6 +660,18 @@ def enrich_gtm_cta_scenario_prescriptive(
     # Blueprint fallback disabled:
     # expected = site_expected or expected
     if site_expected is None:
+        healed = _try_adobe_launch_beacon_heal_proof(
+            scenario,
+            expected=expected,
+            observed=observed,
+            platform=platform,
+            ui_context={"control_label": label, "section_heading": section},
+        )
+        if healed is not None:
+            healed["interaction_filter_key"] = filter_key
+            if pushes or beacons:
+                healed["observed_contract"] = {"datalayer_pushes": pushes, "beacons": beacons}
+            return healed
         scenario["prescriptive_mode"] = True
         scenario["gap_code"] = GAP_MISSING_DATALAYER
         scenario["interaction_filter_key"] = filter_key
@@ -1093,6 +1190,22 @@ def enrich_cta_scenario_prescriptive(
     # Blueprint fallback disabled — do not reinject hardcoded contract.
     # expected = site_expected or expected
     if site_expected is None:
+        healed = _try_adobe_launch_beacon_heal_proof(
+            scenario,
+            expected=expected,
+            observed=observed,
+            platform=platform,
+            ui_context={"control_label": button_name, "section_heading": section},
+        )
+        if healed is not None:
+            healed["interaction_filter_key"] = filter_key
+            healed["element_metadata"] = element_metadata
+            if pushes or beacons:
+                healed["observed_contract"] = {
+                    "datalayer_pushes": pushes,
+                    "beacons": beacons,
+                }
+            return healed
         evidence = list(scenario.get("evidence") or [])
         evidence.append(
             "No usable site interaction event crawled; blueprint fallback disabled"

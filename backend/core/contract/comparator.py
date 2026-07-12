@@ -571,13 +571,9 @@ def _compare_adobe_launch(
                     matched=False,
                 )
 
-    # Heal proof: custom/download link beacon is enough even when GTM polluted dataLayer
-    # or the adobeDataLayer push was missed by the capture hook.
-    if (
-        expected_kind == BEACON_KIND_INTERACTION
-        and custom_link_beacons
-        and not matching_pushes
-    ):
+    # Heal proof: custom/download link beacon is enough even when GTM polluted
+    # dataLayer, the adobeDataLayer push was missed, or site DL fields are incomplete.
+    if expected_kind == BEACON_KIND_INTERACTION and custom_link_beacons:
         return ComparisonResult(
             status="PASS",
             gap_code=None,
