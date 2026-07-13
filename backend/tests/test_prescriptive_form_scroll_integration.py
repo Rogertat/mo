@@ -6,10 +6,50 @@ from core.interaction.probes.prescriptive_probe import (
     enrich_form_scenario_prescriptive,
     enrich_scroll_scenario_prescriptive,
 )
-from core.contract.comparator import GAP_MISSING_TRACKING
+from core.contract.comparator import GAP_MISSING_DATALAYER, GAP_MISSING_TRACKING
 
 
-def test_form_prescriptive_enrich_produces_healable_contract():
+def test_form_prescriptive_enrich_produces_healable_contract_from_site_push():
+    scenario = {
+        "scenario_id": "form_tracking_1_formStart",
+        "scenario_title": "Form 1 - Formstart",
+        "status": "FAIL",
+        "evidence": [],
+        "details": "No form start",
+        "recommendation": "Add tracking",
+    }
+    enriched = enrich_form_scenario_prescriptive(
+        scenario,
+        form_index=1,
+        phase="formStart",
+        hits=[],
+        datalayer_pushes=[
+            {
+                "event": "formStart",
+                "form": {"id": "contactForm", "name": "Contact", "category": "Contact Page"},
+            }
+        ],
+        platform="adobe_launch",
+    )
+    assert enriched["prescriptive_mode"] is True
+    assert enriched["expected_event_name"] == "formStart"
+    assert enriched.get("expected_contract") is not None
+    # Adobe link beacon still required for PASS; DL makes the row healable.
+    assert enriched["status"] == "FAIL"
+    assert enriched["gap_code"] == GAP_MISSING_TRACKING
+
+    goals = generate_from_contract_dicts([enriched["expected_contract"]])["goals"]
+    message = validate_heal_deploy_project_data(
+        {"goals": goals},
+        heal_context={
+            "scenario_ids": ["form_tracking_1_formStart"],
+            "requires_tracking_rules": True,
+        },
+    )
+    assert message is None
+
+
+def test_form_prescriptive_enrich_missing_site_push():
     scenario = {
         "scenario_id": "form_tracking_1_formStart",
         "scenario_title": "Form 1 - Formstart",
@@ -26,18 +66,8 @@ def test_form_prescriptive_enrich_produces_healable_contract():
         platform="adobe_launch",
     )
     assert enriched["prescriptive_mode"] is True
-    assert enriched["gap_code"] == GAP_MISSING_TRACKING
-    assert enriched.get("expected_contract") is not None
-
-    goals = generate_from_contract_dicts([enriched["expected_contract"]])["goals"]
-    message = validate_heal_deploy_project_data(
-        {"goals": goals},
-        heal_context={
-            "scenario_ids": ["form_tracking_1_formStart"],
-            "requires_tracking_rules": True,
-        },
-    )
-    assert message is None
+    assert enriched["gap_code"] == GAP_MISSING_DATALAYER
+    assert enriched.get("expected_contract") is None
 
 
 def test_scroll_prescriptive_enrich_gtm_contract():

@@ -722,6 +722,7 @@ def enrich_form_scenario_prescriptive(
     phase: str = "formStart",
     hits: Optional[List[Dict[str, Any]]] = None,
     ga4_events: Optional[List[Dict[str, Any]]] = None,
+    datalayer_pushes: Optional[List[Dict[str, Any]]] = None,
     platform: str = "adobe_launch",
     session=None,
     form_label: Optional[str] = None,
@@ -729,6 +730,8 @@ def enrich_form_scenario_prescriptive(
 ) -> Dict[str, Any]:
     """Apply site-crawled contract (site event only) to a form scenario row."""
     from core.platform.gtm.form_events import (
+        event_matches_gtm_form_phase,
+        filter_form_phase_pushes,
         find_form_phase_events,
         normalize_prescriptive_form_phase,
     )
@@ -775,6 +778,10 @@ def enrich_form_scenario_prescriptive(
         if hit_event:
             pushes.append({"event": hit_event})
 
+    for push in datalayer_pushes or []:
+        if isinstance(push, dict):
+            pushes.append(dict(push))
+
     if platform_norm == "gtm":
         # Hardcoded GTM phase event (form_start / form_submit) disabled — use site/GA4 only.
         # from core.platform.gtm.form_events import GTM_FORM_PHASE_CANONICAL_EVENT
@@ -799,10 +806,24 @@ def enrich_form_scenario_prescriptive(
             if collect_url:
                 beacons.append({"url": collect_url, "post_data": ""})
 
-    observed = build_observed_tracking(beacons=beacons, datalayer_pushes=pushes)
+    # Keep only pushes that match this form lifecycle phase (Adobe + GTM).
+    phase_pushes = filter_form_phase_pushes(pushes, phase_key)
+    if not phase_pushes:
+        # Fallback: keep pushes whose event string already matched via hit.event alias
+        phase_pushes = [
+            p
+            for p in pushes
+            if isinstance(p, dict)
+            and event_matches_gtm_form_phase(
+                str(p.get("event") or p.get("eventName") or ""),
+                phase_key,
+            )
+        ]
+
+    observed = build_observed_tracking(beacons=beacons, datalayer_pushes=phase_pushes or pushes)
     site_expected = prefer_site_contract(
         blueprint,
-        pushes,
+        phase_pushes,
         interaction_filter_key=filter_key,
         scenario_id=str(scenario.get("scenario_id") or "").strip() or None,
         platform=platform,
@@ -846,8 +867,11 @@ def enrich_form_scenario_prescriptive(
         element_metadata["nearest_heading"] = section
         element_metadata["form_heading"] = section
     scenario["element_metadata"] = element_metadata
-    if pushes:
-        scenario["observed_contract"] = {"datalayer_pushes": pushes, "beacons": beacons}
+    if phase_pushes or pushes:
+        scenario["observed_contract"] = {
+            "datalayer_pushes": phase_pushes or pushes,
+            "beacons": beacons,
+        }
     return scenario
 
 

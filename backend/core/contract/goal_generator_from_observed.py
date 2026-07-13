@@ -52,6 +52,14 @@ _FORM_FAMILY_EVENTS = frozenset(
         "form_submit",
         "formcomplete",
         "form_complete",
+        "formvalidationerror",
+        "form_validation_error",
+        "fielderror",
+        "field_error",
+        "formerror",
+        "form_error",
+        "validationerror",
+        "validation_error",
     }
 )
 _SEARCH_FAMILY_EVENTS = frozenset({"search", "site_search", "internal_search"})

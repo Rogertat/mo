@@ -180,6 +180,57 @@ def _snippet(url: str, payload: dict):
         # If payload cannot be serialized to JSON, return just the URL head
         return head
 
+
+async def _snapshot_heal_proof_pushes(page: Page) -> List[Dict[str, Any]]:
+    """Read adobeDataLayer/dataLayer pushes captured by the audit hook."""
+    try:
+        await page.evaluate(
+            "() => { if (typeof window.__healProofResyncLayers === 'function') "
+            "window.__healProofResyncLayers(); }"
+        )
+    except Exception:
+        pass
+    try:
+        pushes = await page.evaluate(
+            "() => Array.isArray(window.__healProofPushes) "
+            "? window.__healProofPushes.map((p) => p) : []"
+        )
+        if isinstance(pushes, list):
+            return [dict(item) for item in pushes if isinstance(item, dict)]
+    except Exception:
+        pass
+    return []
+
+
+def _datalayer_push_delta(
+    before: List[Dict[str, Any]],
+    after: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    if not after:
+        return []
+    start = len(before or [])
+    if start <= 0:
+        return list(after)
+    return list(after[start:])
+
+
+def _is_synthetic_form_trigger_push(push: Dict[str, Any]) -> bool:
+    """Ignore pushes invented by ``_trigger_adobe_events`` (_satellite.track)."""
+    if not isinstance(push, dict):
+        return False
+    return "formSelector" in push and "formId" in push
+
+
+def _phase_datalayer_pushes(
+    pushes: List[Dict[str, Any]],
+    phase: str,
+) -> List[Dict[str, Any]]:
+    from core.platform.gtm.form_events import filter_form_phase_pushes
+
+    real = [p for p in (pushes or []) if not _is_synthetic_form_trigger_push(p)]
+    return filter_form_phase_pushes(real, phase)
+
+
 async def _visible_forms(frame: Frame):
     return await frame.evaluate("""
         () => Array.from(document.querySelectorAll('form'))
@@ -592,6 +643,7 @@ async def run_form_tracking_analysis(
         form_index: int,
         phase: str,
         hits: List[Dict[str, Any]],
+        datalayer_pushes: Optional[List[Dict[str, Any]]] = None,
     ) -> None:
         if prescriptive_mode:
             from core.interaction.probes.prescriptive_probe import enrich_form_scenario_prescriptive
@@ -601,10 +653,11 @@ async def run_form_tracking_analysis(
                 form_index=form_index,
                 phase=phase,
                 hits=hits,
+                datalayer_pushes=datalayer_pushes,
                 platform=platform,
                 session=session,
             )
-        elif hits:
+        elif hits or datalayer_pushes:
             from core.interaction.tracking_evidence import attach_observed_tracking_evidence
 
             beacon_rows = [
@@ -612,8 +665,21 @@ async def run_form_tracking_analysis(
                 for hit in hits
                 if str(hit.get("url") or "").strip()
             ]
-            scenario = attach_observed_tracking_evidence(scenario, beacons=beacon_rows)
+            scenario = attach_observed_tracking_evidence(
+                scenario,
+                beacons=beacon_rows,
+                datalayer_pushes=list(datalayer_pushes or []),
+            )
         form_tracking_scenarios.append(scenario)
+
+    # Ensure adobeDataLayer/dataLayer push hook is active for this page.
+    try:
+        await page.evaluate(
+            "() => { if (typeof window.__healProofResyncLayers === 'function') "
+            "window.__healProofResyncLayers(); }"
+        )
+    except Exception:
+        pass
     
     for i, f in enumerate(forms, 1):
         sel = f["selector"]
@@ -633,49 +699,98 @@ async def run_form_tracking_analysis(
             )
             try:
                 t0 = time.time()
-                
-                # Execute the action
+                pushes_before = await _snapshot_heal_proof_pushes(page)
+
+                # Execute the action (site adobeDataLayer.push should fire here)
                 await action_fn(page.main_frame, sel)
-                
-                # Also try to manually trigger Adobe events
+
+                # Optional AA/Launch nudge — synthetic _satellite.track pushes are filtered out
                 await _trigger_adobe_events(page.main_frame, sel, phase)
                 
                 await asyncio.sleep(WINDOW_SECS)
                 t1 = time.time()
+
+                pushes_after = await _snapshot_heal_proof_pushes(page)
+                phase_pushes = _phase_datalayer_pushes(
+                    _datalayer_push_delta(pushes_before, pushes_after),
+                    phase,
+                )
                 
-                # Check for captured events
+                # Check for captured network beacons
                 hits = [b for b in beacons if t0 <= b["ts"] <= t1]
+                # Attach site data-layer pushes so prescriptive enrich can score Adobe forms
+                for push in phase_pushes:
+                    event_name = str(push.get("event") or push.get("eventName") or "").strip()
+                    hits.append(
+                        {
+                            "ts": t1,
+                            "platform": "DataLayer",
+                            "etype": phase,
+                            "snippet": event_name or phase,
+                            "method": "push",
+                            "url": "",
+                            "post_data": "",
+                            "datalayer_push": push,
+                            "event": event_name,
+                        }
+                    )
                 found = False
-                
+                # Prefer site adobeDataLayer proof over network classification.
+                matched_hit = None
                 for h in hits:
-                    if h["etype"] == phase:
-                        found = True
-                        attempt_outcome = "ok"
+                    if h.get("platform") == "DataLayer" and h.get("etype") == phase:
+                        matched_hit = h
+                        break
+                if matched_hit is None:
+                    for h in hits:
+                        if h.get("etype") == phase:
+                            matched_hit = h
+                            break
+
+                if matched_hit is not None:
+                    h = matched_hit
+                    found = True
+                    attempt_outcome = "ok"
+                    if h.get("platform") == "DataLayer":
+                        attempt_tracking = (
+                            f"1+ DataLayer push(es), phase={phase}"
+                            + (f", event={h.get('event')}" if h.get("event") else "")
+                        )
+                        evidence = [f"adobeDataLayer event={h.get('event') or phase}"]
+                        details = (
+                            f"Form {i} tracked {phase} via adobeDataLayer "
+                            f"event '{h.get('event') or phase}'"
+                        )
+                    else:
                         attempt_tracking = (
                             f"1+ {h['platform']} call(s), phase={phase}"
                         )
-                        result = {
-                            "form": i,
-                            "phase": phase,
-                            "status": "PASS",
-                            "platform": h["platform"]
-                        }
-                        scenario_results.append(result)
-                        _append_form_scenario(
-                            {
-                                "scenario_id": f"form_tracking_{i}_{phase}",
-                                "scenario_title": f"Form {i} - {phase_title}",
-                                "status": "PASS",
-                                "evidence": [h["url"][:100] + "..."],
-                                "details": f"Form {i} successfully tracked {phase} event via {h['platform']}",
-                                "recommendation": "Form tracking is working correctly",
-                                "interaction_filter_key": "form",
-                            },
-                            form_index=i,
-                            phase=phase,
-                            hits=hits,
+                        evidence = [((h.get("url") or "")[:100] + "...") if h.get("url") else phase]
+                        details = (
+                            f"Form {i} successfully tracked {phase} event via {h['platform']}"
                         )
-                        break  # Exit loop once match is found to avoid duplicates
+                    result = {
+                        "form": i,
+                        "phase": phase,
+                        "status": "PASS",
+                        "platform": h["platform"]
+                    }
+                    scenario_results.append(result)
+                    _append_form_scenario(
+                        {
+                            "scenario_id": f"form_tracking_{i}_{phase}",
+                            "scenario_title": f"Form {i} - {phase_title}",
+                            "status": "PASS",
+                            "evidence": evidence,
+                            "details": details,
+                            "recommendation": "Form tracking is working correctly",
+                            "interaction_filter_key": "form",
+                        },
+                        form_index=i,
+                        phase=phase,
+                        hits=hits,
+                        datalayer_pushes=phase_pushes,
+                    )
                 
                 if not found:
                     attempt_outcome = "failed"
@@ -700,6 +815,7 @@ async def run_form_tracking_analysis(
                         form_index=i,
                         phase=phase,
                         hits=hits,
+                        datalayer_pushes=phase_pushes,
                     )
             except Exception as e:
                 # CRITICAL: Always add FAIL scenario if exception occurs
