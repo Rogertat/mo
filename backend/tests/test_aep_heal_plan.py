@@ -11,7 +11,10 @@ from core.heal.aep.plan import (
 def test_reference_recipe_present():
     assert "aep_button_click_tracking" in AEP_HEAL_RECIPES
     recipe = AEP_HEAL_RECIPES["aep_button_click_tracking"]
-    assert recipe["xdm_path"] == "web.webInteraction.linkClicks"
+    # Conformant metric (2026-07-12): linkClicks carries a literal {"value": 1} via xdm_value —
+    # the CTA-strict verdict rejects a serialized %event% object in the measure slot.
+    assert recipe["xdm_path"] == "web.webInteraction.linkClicks.value"
+    assert recipe["xdm_value"] == 1
     assert recipe["trigger"] == "click"
 
 
@@ -27,7 +30,8 @@ def test_build_plan_button_click():
     assert len(plan["fixes"]) == 1
     fix = plan["fixes"][0]
     assert fix["scenario_id"] == "aep_button_click_tracking"
-    assert fix["xdm_path"] == "web.webInteraction.linkClicks"
+    assert fix["xdm_path"] == "web.webInteraction.linkClicks.value"
+    assert fix["xdm_value"] == 1
     assert fix["event_type"] == "web.webinteraction.linkClicks"
     assert fix["trigger"] == "click"
     assert plan["skipped_scenarios"] == []

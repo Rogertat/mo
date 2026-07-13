@@ -23,7 +23,7 @@ import {
   resolveProjectAnalyticsToolFromSelection,
 } from "@/lib/project-analytics-tool"
 import { resolveReAuditDialogTypesFromProject } from "@/lib/audit-reaudit-dialog-types"
-import { canAuditAnySite, canDownloadAuditReport, getStoredUserRole } from "@/lib/user-roles"
+import { canAuditAnySite, canDownloadAuditReport, getStoredUserRole, isViewerRole } from "@/lib/user-roles"
 import { useDuplicateProjectToolDialog } from "@/hooks/use-duplicate-project-tool-dialog"
 import type { AuditType } from "@/lib/audit-api"
 import { EditProjectUrlsDialog } from "@/components/edit-project-urls-dialog"
@@ -79,6 +79,8 @@ export default function EnvironmentDetailsPage() {
   const [healthSort, setHealthSort] = useState<"none" | "asc" | "desc">("none")
   const canDownloadReport = canDownloadAuditReport(getStoredUserRole())
   const canAuditAnySiteUser = canAuditAnySite(getStoredUserRole())
+  // Approval gate: viewers are read-only — no Edit URLs / Audit / Re-Audit.
+  const isViewerUser = isViewerRole(getStoredUserRole())
   const { handleConflict, dialog: duplicateProjectDialog } = useDuplicateProjectToolDialog()
 
   useEffect(() => {
@@ -504,7 +506,7 @@ export default function EnvironmentDetailsPage() {
               Manage and audit analytics implementation across Production, Development, and QA environments.
             </p>
           </div>
-          {project && (
+          {project && !isViewerUser && (
             <Button
               variant="outline"
               size="sm"
@@ -647,9 +649,10 @@ export default function EnvironmentDetailsPage() {
 
                             return (
                               <>
-                          <Button 
-                            size="sm" 
-                            variant="outline" 
+                          {!isViewerUser ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
                             className="w-[120px] justify-center"
                             onClick={() => handleStartAudit(env)}
                             // Enable button for Dev/QA even without URL (they can enter custom URLs)
@@ -660,6 +663,7 @@ export default function EnvironmentDetailsPage() {
                             <RefreshCw className="h-4 w-4 mr-1" />
                             {env.latest_status === 'Yet to start' ? 'Audit' : 'Re-Audit'}
                           </Button>
+                          ) : null}
                           {canDownloadReport ? (
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>

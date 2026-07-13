@@ -1,10 +1,13 @@
 """Fix 4 (2026-07-05): the /aep/rollback endpoint behind the Roll Back button.
 
 Covers the two bugs that made the button dead end-to-end:
-- live mode must build an AUTHENTICATED TagsClient from the stored deploy
-  credentials (a bare RealTagsClient(None) crashed on the first Reactor call);
+- live mode must build an AUTHENTICATED TagsClient from the admin's per-login
+  SESSION credentials (approval gate, D4 — stored-schema secrets are no longer
+  consulted; a bare RealTagsClient(None) crashed on the first Reactor call);
 - an already-rolled-back heal must 400 with the exact "already rolled back"
-  phrase the frontend treats as success.
+  phrase the frontend treats as success;
+- without a session entry the endpoint answers 428 so the UI reopens the
+  credentials dialog.
 
 Uses app.dependency_overrides (never patch() a Depends — see CLAUDE.md).
 """
@@ -17,6 +20,18 @@ from fastapi.testclient import TestClient
 from middleware.jwt_auth import create_access_token
 from main import app
 from models import UserDB
+from core.governance.deploy_credentials_session import (
+    CREDENTIALS_REQUIRED_DETAIL,
+    reset_deploy_credentials_store_for_tests,
+    store_deploy_credentials,
+)
+
+SESSION_CREDS = {
+    "client_id": "cid-sess",
+    "client_secret": "sec-sess",
+    "ims_org": "ORG@AdobeOrg",
+    "technical_account_id": "ta-sess@techacct.adobe.com",
+}
 
 
 def _manifest(rolled_back=False):
@@ -79,6 +94,9 @@ def rollback_harness(monkeypatch, tmp_path):
 
     fake_config = _FakeConfig(_completion())
     user = UserDB(id=1, email="rollback@test.com", name="RB", role="admin")
+    # D4: rollbacks resolve the admin's per-login session credentials.
+    reset_deploy_credentials_store_for_tests()
+    store_deploy_credentials(user.id, SESSION_CREDS)
 
     fake_db = Mock()
     fake_db.get = lambda model, cid: fake_config
@@ -102,6 +120,7 @@ def rollback_harness(monkeypatch, tmp_path):
     with TestClient(app, base_url="http://testserver") as client:
         yield client, fake_config
     app.dependency_overrides.clear()
+    reset_deploy_credentials_store_for_tests()
 
 
 def _post(client):
@@ -162,12 +181,27 @@ def test_rollback_always_builds_authenticated_tags_client(rollback_harness, monk
     resp = _post(client)
 
     assert resp.status_code == 200, resp.text
-    # Credentials came from the stored auto_tag_schema_details and the token was threaded.
+    # Credentials came from the SESSION store (D4) — never the stored schema —
+    # and the token was threaded. company_id (deploy context, not a secret) is
+    # backfilled from the schema when the session entry lacks it.
     kwargs = captured["client_kwargs"]
     assert kwargs["access_token"] == "tok-live-1"
-    assert kwargs["credentials"].api_key == "cid-123"
+    assert kwargs["credentials"].api_key == "cid-sess"
     assert kwargs["service"] is not None
-    assert captured["auth_credentials"].client_secret == "sec-123"
+    assert captured["auth_credentials"].client_secret == "sec-sess"
+    assert captured["auth_credentials"].company_id == "CO123"
+
+
+def test_rollback_without_session_credentials_is_428(rollback_harness):
+    client, config = rollback_harness
+    reset_deploy_credentials_store_for_tests()
+
+    resp = _post(client)
+
+    assert resp.status_code == 428
+    assert resp.json()["detail"] == CREDENTIALS_REQUIRED_DETAIL
+    # Nothing was rolled back.
+    assert config.completion_details["aep_heal_manifest"].get("rolled_back") is not True
 
 
 def test_already_rolled_back_400s_with_the_frontend_phrase(rollback_harness):

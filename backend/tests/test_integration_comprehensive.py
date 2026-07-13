@@ -117,14 +117,15 @@ class TestUserProjectWorkflow:
         user_data = {
             "name": "Integration User",
             "email": "integration@test.com",
-            "role": "user",
+            # Approval gate: role is honored and validated (admin|editor|viewer).
+            "role": "editor",
             "password": "integration123",
         }
         new_user = UserDB(
             id=2,
             name=user_data["name"],
             email=user_data["email"],
-            role="admin",  # endpoint forces role=admin
+            role="editor",  # endpoint honors the selected role
             hashed_password="hashed",
             is_active=True,
             created_date=datetime.now(),

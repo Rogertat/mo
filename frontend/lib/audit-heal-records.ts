@@ -826,3 +826,179 @@ export function mergeAdobeHealRecordsFromBackend(
     platform: "adobe_launch",
   })
 }
+
+/**
+ * Merge AEP Web SDK heal state from the backend (cross-browser truth).
+ *
+ * AEP heals live in ``completion_details.aep_heal_manifest`` on the config row
+ * (per-rule ``scenario_id`` + ``rolled_back`` flags accumulated across
+ * deploys), not in the schema heal histories the GTM/Adobe merge reads. This
+ * is what lets an editor's or viewer's browser show healed / rolled-back chips
+ * for heals an admin ran elsewhere.
+ *
+ * Correctness notes (each fixes a verified gap):
+ * - configs iterate oldest → newest so the NEWEST manifest wins per row key;
+ * - a row binds to a rule by STRICT equality on the storage key's scenario
+ *   segment (never substring matching over the whole key);
+ * - actor identity comes from ``healed_by_email`` / the rollback result, so
+ *   other browsers never show "Unknown user";
+ * - stale AEP-only local records whose implementation no backend manifest
+ *   carries are pruned (their rollback buttons would burn approvals).
+ */
+export function mergeAepHealRecordsFromBackend(
+  projectId: number,
+  autotagRes: unknown
+): Record<string, AuditHealRecord> {
+  const merged = { ...readHealRecords(projectId) }
+  const response = (autotagRes || {}) as { configurations?: unknown[] }
+  const configurations = Array.isArray(response.configurations)
+    ? (response.configurations as Array<Record<string, unknown>>)
+    : []
+  const ordered = [...configurations].sort(
+    (a, b) => (Number(a?.id) || 0) - (Number(b?.id) || 0)
+  )
+  const backendImplementationIds = new Set<string>()
+
+  for (const config of ordered) {
+    const completion = (config.completion_details || {}) as Record<string, unknown>
+    const manifest = completion.aep_heal_manifest as Record<string, unknown> | undefined
+    if (!manifest || typeof manifest !== "object") continue
+    const created = (manifest.created || {}) as Record<string, unknown>
+    const rules = Array.isArray(created.rules)
+      ? (created.rules as Array<Record<string, unknown>>)
+      : []
+    const healCtx = (manifest.heal_context || {}) as Record<string, unknown>
+    const rowKeys = (Array.isArray(healCtx.row_keys) ? healCtx.row_keys : [])
+      .map((key) => String(key || "").trim())
+      .filter(Boolean)
+    if (rules.length === 0 || rowKeys.length === 0) continue
+
+    // The manifest's own id is authoritative — the config's latest stamp can
+    // belong to a killed run that never deployed (live 2026-07-12).
+    const implId = String(
+      manifest.implementation_id || config.implementation_id || ""
+    ).trim()
+    if (implId) backendImplementationIds.add(implId)
+
+    const healedByEmail = String(manifest.healed_by_email || "").trim() || undefined
+    const healedAt =
+      String(
+        completion.implementation_completed_at || manifest.healed_at || ""
+      ).trim() || new Date().toISOString()
+    const rollbackResult = (completion.aep_rollback_result || {}) as Record<string, unknown>
+    const rolledBackAt =
+      String(rollbackResult.completed_at || manifest.rolled_back_at || "").trim() ||
+      undefined
+    const rolledBackByEmail =
+      String(
+        rollbackResult.rolled_back_by_email || manifest.rolled_back_by_email || ""
+      ).trim() || undefined
+
+    const activeScenarios = new Set<string>()
+    const rolledBackScenarios = new Set<string>()
+    for (const rule of rules) {
+      const scenarioId = String(rule?.scenario_id || "").trim()
+      if (!scenarioId) continue
+      if (rule?.rolled_back) rolledBackScenarios.add(scenarioId)
+      else activeScenarios.add(scenarioId)
+    }
+
+    const issueTypes = Array.isArray(healCtx.issue_types)
+      ? healCtx.issue_types.map((value) => String(value))
+      : []
+    const categories = Array.isArray(healCtx.categories)
+      ? healCtx.categories.map((value) => String(value))
+      : []
+
+    for (const key of [...new Set(rowKeys)]) {
+      // Storage keys are "<url>::<category>::<scenario>::<index>" — bind the
+      // row to its rule via the scenario SEGMENT, compared strictly.
+      const parts = key.split("::")
+      const scenarioSegment = parts.length >= 3 ? parts[parts.length - 2].trim() : ""
+      const isActive = !!scenarioSegment && activeScenarios.has(scenarioSegment)
+      const isRolledBack =
+        !isActive && !!scenarioSegment && rolledBackScenarios.has(scenarioSegment)
+      if (!isActive && !isRolledBack) continue
+
+      const prior = merged[key]
+      const { url, rowKey } = parseStorageKey(key, prior?.url || "")
+      const healedActor = isAdminActor({ email: healedByEmail })
+        ? { userName: ADMIN_DISPLAY_NAME, userRole: "admin" }
+        : { userEmail: healedByEmail }
+      // Drop stale AEP events whose deploy no backend manifest carries —
+      // earlier merges could mint them off a killed run's config stamp.
+      const priorHistory = (prior?.history || []).filter((event) => {
+        const eventImpl = String(event.implementationId || "")
+        if (!eventImpl.startsWith("aep_impl_")) return true
+        return eventImpl === implId || backendImplementationIds.has(eventImpl)
+      })
+      const events: HealStatusEvent[] = [
+        ...priorHistory,
+        {
+          action: "healed",
+          at: healedAt,
+          ...healedActor,
+          implementationId: implId || undefined,
+          scenarioId: scenarioSegment || undefined,
+        },
+      ]
+      if (isRolledBack) {
+        const rollbackActor = isAdminActor({ email: rolledBackByEmail })
+          ? { userName: ADMIN_DISPLAY_NAME, userRole: "admin" }
+          : { userEmail: rolledBackByEmail }
+        events.push({
+          action: "rolled_back",
+          at: rolledBackAt || healedAt,
+          ...rollbackActor,
+          implementationId: implId || undefined,
+        })
+      }
+
+      merged[key] = {
+        rowKey: prior?.rowKey || rowKey,
+        url: prior?.url || url,
+        issueTypes: prior?.issueTypes?.length ? prior.issueTypes : issueTypes,
+        categories: prior?.categories?.length ? prior.categories : categories,
+        scenarioIds: scenarioSegment ? [scenarioSegment] : prior?.scenarioIds || [],
+        platform: "aep_websdk",
+        configId: Number(config.id) || prior?.configId,
+        healedAt: prior?.healedAt || healedAt,
+        history: consolidateHealHistory(events),
+        category: prior?.category,
+        verificationStatus: prior?.verificationStatus,
+        beforeHealthScore: prior?.beforeHealthScore,
+        afterHealthScore: prior?.afterHealthScore,
+        scoreDelta: prior?.scoreDelta,
+        beforeCategoryScore: prior?.beforeCategoryScore,
+        afterCategoryScore: prior?.afterCategoryScore,
+        categoryScoreDelta: prior?.categoryScoreDelta,
+        verificationAuditId: prior?.verificationAuditId,
+        implementationId: isRolledBack ? undefined : implId || prior?.implementationId,
+        rolledBack: isRolledBack,
+        rolledBackAt: isRolledBack ? rolledBackAt : undefined,
+      }
+    }
+  }
+
+  // Prune stale AEP-only local records: an implementation no backend manifest
+  // carries cannot be rolled back — offering the button just burns approvals.
+  for (const key of Object.keys(merged)) {
+    const record = merged[key]
+    const localImplId = String(record?.implementationId || "").trim()
+    if (!localImplId || record.rolledBack) continue
+    const isAepRecord =
+      record.platform === "aep_websdk" || localImplId.startsWith("aep_impl_")
+    if (isAepRecord && !backendImplementationIds.has(localImplId)) {
+      delete merged[key]
+    }
+  }
+
+  Object.keys(merged).forEach((key) => {
+    merged[key] = normalizeHealRecord(merged[key])
+  })
+
+  if (projectId) {
+    writeHealRecords(projectId, merged)
+  }
+  return merged
+}

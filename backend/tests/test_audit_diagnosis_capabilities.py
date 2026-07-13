@@ -32,8 +32,9 @@ def test_get_diagnosis_capabilities_launch():
 def test_get_diagnosis_capabilities_accepts_adobe_launch_alias():
     caps = get_diagnosis_capabilities("adobe_launch")
     assert caps["audit_type"] == "launch"
-    assert "cta" in caps["supported_interaction_keys"]
-    assert "cta" in caps["supported_interaction_keys"]
+    # the legacy `cta` umbrella was retired (c4e7a745) — button_click is the generic click key
+    assert "cta" not in caps["supported_interaction_keys"]
+    assert "button_click" in caps["supported_interaction_keys"]
     assert "search" in caps["supported_interaction_keys"]
     assert any(row["key"] == "hover" and row["supported"] for row in caps["filter_keys"])
     search_row = next(row for row in caps["filter_keys"] if row["key"] == "search")

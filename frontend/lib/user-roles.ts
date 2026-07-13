@@ -30,9 +30,9 @@ export function canAuditAnySite(role: string): boolean {
   return isAdminRole(role) || isEditorRole(role)
 }
 
-/** Only editors may download audit reports (not admins). */
+/** Admins and editors may download audit reports; viewers are read-only. */
 export function canDownloadAuditReport(role: string): boolean {
-  return isEditorRole(role)
+  return isAdminRole(role) || isEditorRole(role)
 }
 
 export function getStoredUserRole(): string {

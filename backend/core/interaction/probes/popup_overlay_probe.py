@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
 
 from core.audit.interaction_scope import InteractionScopeRunner, scope_includes_key
@@ -16,6 +17,18 @@ from core.interaction.probes.probe_common import (
 logger = logging.getLogger(__name__)
 
 MAX_PROBES_PER_SUBTYPE = 2
+
+# Buttons/links whose label announces a fullscreen-overlay opener. Deliberately narrow:
+# "open …" verbs guard against matching the overlay's own Close/dismiss controls.
+_OVERLAY_TRIGGER_PATTERN = re.compile(
+    r"(open|show|view|launch)[^.]{0,40}(overlay|full.?screen)|"
+    r"(overlay|full.?screen)[^.]{0,40}(open|show|view|launch)",
+    re.IGNORECASE,
+)
+
+
+def _matches_overlay_trigger_text(text: str) -> bool:
+    return bool(_OVERLAY_TRIGGER_PATTERN.search(" ".join(str(text or "").split())))
 
 POPUP_OVERLAY_SUBTYPE_KEYS = frozenset(
     {
@@ -117,6 +130,9 @@ async def _run_selector_subtype(
             label = (await control.inner_text() or "").strip()
             aria = (await control.get_attribute("aria-label") or "").strip()
             control_label = label or aria or f"{tag} overlay"
+            # F7: bring the control into view BEFORE the capture window opens, so a
+            # site scroll beacon fired by this scroll can't contaminate the evidence
+            await scroll_control_into_view_if_needed(control, timeout=3000)
             interact = build_interact(control, tag)
             scenarios.append(
                 await _probe_control(
@@ -167,14 +183,12 @@ async def run_popup_overlay_probe(
 
     def _click_interact(target, _tag=""):
         async def _action() -> None:
-            await scroll_control_into_view_if_needed(target, timeout=3000)
             await target.click(timeout=3000)
 
         return _action
 
     def _modal_interact(target, _tag=""):
         async def _action() -> None:
-            await scroll_control_into_view_if_needed(target, timeout=3000)
             button = target.locator(
                 "button, [role='button'], a, input[type='button'], input[type='submit']"
             ).first
@@ -190,7 +204,6 @@ async def run_popup_overlay_probe(
 
     def _tooltip_interact(target, _tag=""):
         async def _action() -> None:
-            await scroll_control_into_view_if_needed(target, timeout=3000)
             await target.hover(timeout=3000)
             try:
                 await page.wait_for_timeout(300)
@@ -201,7 +214,6 @@ async def run_popup_overlay_probe(
 
     def _drawer_interact(target, tag=""):
         async def _action() -> None:
-            await scroll_control_into_view_if_needed(target, timeout=3000)
             expanded = await target.get_attribute("aria-expanded")
             if expanded == "false" or tag in {"button", "a"}:
                 await target.click(timeout=3000)
@@ -221,7 +233,6 @@ async def run_popup_overlay_probe(
 
     def _overlay_dismiss_interact(target, _tag=""):
         async def _action() -> None:
-            await scroll_control_into_view_if_needed(target, timeout=3000)
             close = target.locator(
                 "button[aria-label*='close' i], .close, [class*='close'], [class*='dismiss']"
             ).first
@@ -235,6 +246,47 @@ async def run_popup_overlay_probe(
                 await page.keyboard.press("Escape")
             except Exception:
                 await target.click(timeout=3000)
+
+        return _action
+
+    def _overlay_impression_interact(target, _tag=""):
+        """AEP impression capture: OPEN a fullscreen overlay inside the window, then dismiss.
+
+        Overlay tracking rules are impressions (enters-viewport, firstEntry PER ELEMENT). An
+        always-visible overlay sample consumes its own firstEntry during page-load settle —
+        before any capture window exists — so dismissing it can never earn a beacon (live
+        0-calls, 2026-07-13). A HIDDEN overlay's firstEntry is still unconsumed: clicking its
+        open trigger inside the window makes it enter the viewport right then, which is also
+        exactly the user journey the impression rule is meant to record."""
+
+        async def _action() -> None:
+            trigger = None
+            try:
+                candidates = page.locator("button, [role='button'], a")
+                count = min(await candidates.count(), 60)
+                for index in range(count):
+                    btn = candidates.nth(index)
+                    try:
+                        if not await btn.is_visible():
+                            continue
+                        text = " ".join([
+                            (await btn.inner_text() or ""),
+                            (await btn.get_attribute("aria-label") or ""),
+                        ])
+                        if _matches_overlay_trigger_text(text):
+                            trigger = btn
+                            break
+                    except Exception:
+                        continue
+            except Exception:
+                trigger = None
+            if trigger is not None:
+                await trigger.click(timeout=3000)
+                await page.wait_for_timeout(1500)  # overlay enters viewport; rule fires
+                await _overlay_dismiss_interact(target)()
+                return
+            # No opener on the page — fall back to the legacy dismiss behavior.
+            await _overlay_dismiss_interact(target)()
 
         return _action
 
@@ -287,7 +339,11 @@ async def run_popup_overlay_probe(
             platform=platform,
             session=session,
             audit_logger=audit_logger,
-            build_interact=_overlay_dismiss_interact,
+            build_interact=(
+                _overlay_impression_interact
+                if str(platform or "").strip().lower() == "aep_websdk"
+                else _overlay_dismiss_interact
+            ),
         ),
     }
 

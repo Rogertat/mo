@@ -14,6 +14,7 @@ import {
   scheduleAuditTypeSelectOptions,
 } from "@/lib/audit-reaudit-dialog-types"
 import { CalendarDays, Clock, XCircle, CheckCircle, ArrowLeft } from "lucide-react"
+import { getStoredUserRole, isViewerRole } from "@/lib/user-roles"
 
 type ScheduleFilter = "all" | "active" | "inactive"
 
@@ -145,7 +146,14 @@ export default function AuditControllerPage() {
     }
   }, [scheduleAuditTypeOptions, auditType])
 
-  const disableCreate = useMemo(() => noAnalytics || invalidProject || isSaving, [noAnalytics, invalidProject, isSaving])
+  // Approval gate: schedules mutate audit behavior — read-only viewers can
+  // look but never create/run/stop (the backend 403s anyway; this keeps the
+  // UI honest instead of surfacing "try again" errors).
+  const isViewerUser = isViewerRole(getStoredUserRole())
+  const disableCreate = useMemo(
+    () => isViewerUser || noAnalytics || invalidProject || isSaving,
+    [isViewerUser, noAnalytics, invalidProject, isSaving]
+  )
 
   const withUrlScheme = (value: string): string => {
     const trimmed = String(value || "").trim()
@@ -606,7 +614,14 @@ export default function AuditControllerPage() {
                       <TableCell className="text-xs">{formatStatusLabel(schedule)}</TableCell>
                       <TableCell>
                         <div className="flex justify-end gap-1">
-                          {isScheduleRunning ? (
+                          {isViewerUser ? (
+                            <span
+                              className="text-xs text-muted-foreground"
+                              title="Viewers have read-only access"
+                            >
+                              {isScheduleRunning ? "Running" : schedule.is_active ? "Active" : "Inactive"}
+                            </span>
+                          ) : isScheduleRunning ? (
                             <>
                               <Button size="sm" variant="outline" disabled>
                                 Running

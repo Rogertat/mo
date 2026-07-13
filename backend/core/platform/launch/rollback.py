@@ -399,6 +399,40 @@ def _validate_rollback_preconditions(
 
 
 
+def validate_adobe_rollback_request(
+
+    db: Session,
+
+    *,
+
+    implementation_id: str,
+
+    config_id: int,
+
+    project_id: int,
+
+) -> None:
+
+    """Pre-flight the rollback preconditions without touching Adobe.
+
+    Used by the approval gate to validate BEFORE consuming a one-shot approval
+    (not-found / mismatched / still-running / ineligible / already-rolled-back
+    must not burn it). ``execute_adobe_rollback`` re-runs the same checks
+    itself, so callers lose nothing by validating twice.
+    """
+
+    config = find_config_by_implementation_id(db, implementation_id, project_id=project_id)
+
+    _validate_rollback_preconditions(
+        config,
+        implementation_id=implementation_id,
+        config_id=config_id,
+        project_id=project_id,
+    )
+
+
+
+
 
 async def execute_adobe_rollback(
 
@@ -417,6 +451,8 @@ async def execute_adobe_rollback(
     rolled_back_by_email: Optional[str] = None,
 
     rolled_back_by_user_id: Optional[int] = None,
+
+    credentials_override: Optional[AdobeCredentials] = None,
 
 ) -> Dict[str, Any]:
 
@@ -500,7 +536,9 @@ async def execute_adobe_rollback(
 
 
 
-    credentials = _credentials_from_schema(schema)
+    # Approval-gate runs supply the admin's per-login session credentials;
+    # stored-schema credentials remain the fallback for legacy callers.
+    credentials = credentials_override or _credentials_from_schema(schema)
 
     if not credentials.client_secret or not credentials.api_key or not credentials.ims_org:
 

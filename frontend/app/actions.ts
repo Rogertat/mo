@@ -201,7 +201,9 @@ export async function getProjects(owner?: string): Promise<Project[]> {
         if (rawUser) {
           const parsed = JSON.parse(rawUser) as { role?: string; email?: string }
           const role = String(parsed?.role || "").toLowerCase()
-          if (role !== "admin" && parsed?.email) {
+          // Approval gate: viewers observe EVERY project (read-only) — only
+          // editors (and other non-admin roles) are owner-scoped.
+          if (role !== "admin" && role !== "viewer" && parsed?.email) {
             resolvedOwner = parsed.email
           }
         }
@@ -294,7 +296,9 @@ export async function addUser(userData: {
       body: JSON.stringify({
         name: userData.name.trim(),
         email: userData.email.trim().toLowerCase(),
-        role: "admin",
+        // Honor the dialog's Role select (admin | editor | viewer) — the
+        // backend validates and no longer forces admin.
+        role: String(userData.role || "admin").trim().toLowerCase(),
         password,
       }),
     });

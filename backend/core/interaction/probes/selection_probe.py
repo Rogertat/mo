@@ -120,6 +120,9 @@ async def _run_selector_subtype(
             label = (await control.inner_text() or "").strip()
             aria = (await control.get_attribute("aria-label") or "").strip()
             control_label = label or aria or f"{tag} control"
+            # F7: bring the control into view BEFORE the capture window opens, so a
+            # site scroll beacon fired by this scroll can't contaminate the evidence
+            await scroll_control_into_view_if_needed(control, timeout=3000)
             interact = build_interact(control, tag)
             scenarios.append(
                 await _probe_control(
@@ -170,14 +173,12 @@ async def run_selection_probe(
 
     def _click_interact(target, _tag=""):
         async def _action() -> None:
-            await scroll_control_into_view_if_needed(target, timeout=3000)
             await target.click(timeout=3000)
 
         return _action
 
     def _tab_interact(target, _tag=""):
         async def _action() -> None:
-            await scroll_control_into_view_if_needed(target, timeout=3000)
             selected = await target.get_attribute("aria-selected")
             if selected != "true":
                 await target.click(timeout=3000)
@@ -186,7 +187,6 @@ async def run_selection_probe(
 
     def _multi_select_interact(target, tag=""):
         async def _action() -> None:
-            await scroll_control_into_view_if_needed(target, timeout=3000)
             if tag == "select":
                 options = target.locator("option")
                 if await options.count() > 1:
@@ -200,7 +200,6 @@ async def run_selection_probe(
 
     def _sort_interact(target, tag=""):
         async def _action() -> None:
-            await scroll_control_into_view_if_needed(target, timeout=3000)
             if tag == "select":
                 options = target.locator("option")
                 if await options.count() > 1:

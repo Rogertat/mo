@@ -17,6 +17,13 @@ DROPDOWN_SELECTOR = (
     ".nav-dropdown-toggle, [class*='nav-dropdown'], [class*='dropdown-toggle']"
 )
 
+# A dropdown's MENU CONTAINER is not a control. Clicking a <ul role="menu"> lands the click on
+# whichever menu item sits at its center — an <a> — which alloy's automatic link collection
+# tracks as web.webinteraction.linkClicks. The probe then reported "Dropdown menus" as tracked
+# on a container with zero deployed rules (live-verified false PASS on the interactions bench,
+# 2026-07-12). Probe the trigger (toggle button / select / combobox), never the list itself.
+_CONTAINER_TAGS = frozenset({"ul", "ol", "menu", "nav", "dl"})
+
 
 async def run_dropdown_probe(
     page,
@@ -42,6 +49,9 @@ async def run_dropdown_probe(
             if not await control.is_visible():
                 continue
             tag = (await control.evaluate("el => (el.tagName || '').toLowerCase()") or "").strip()
+            if tag in _CONTAINER_TAGS:
+                logger.debug("dropdown probe: skipping menu container <%s>", tag)
+                continue
             label = (await control.inner_text() or "").strip()
             aria = (await control.get_attribute("aria-label") or "").strip()
             control_label = label or aria or f"{tag} control"

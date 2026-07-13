@@ -146,6 +146,9 @@ class _FakeHandle:
         # unique to each caller script, most specific first.
         if script == "el => !!(el.offsetWidth || el.offsetHeight)":
             return self._visible
+        if "section_heading" in script:
+            # the form-meta script returns {label, section_heading} since section headings landed
+            return {"label": self._label, "section_heading": ""}
         if "|| el.id ||" in script:
             return self._label
         return self._selector_result  # ELEMENT_SELECTOR_JS ladder

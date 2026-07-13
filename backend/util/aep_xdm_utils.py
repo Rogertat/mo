@@ -110,6 +110,28 @@ def has_web_interaction_link_click(pushes: List[Dict[str, Any]]) -> bool:
     return False
 
 
+def push_is_xdm_interaction(push: Dict[str, Any]) -> bool:
+    """True when a push represents ANY interaction XDM event.
+
+    Page-view spellings and ``decisioning.proposition*`` (auto-fired by Target/personalization
+    without any user action) never count. Unlike :func:`has_web_interaction_link_click` this
+    accepts every interaction subtype — scroll, formStart, custom eventTypes — so contracts
+    that expect a non-click event can see their own payloads as activity (ground truth
+    2026-07-12: a formStart/scroll contract could never PASS through the link-click-only gate).
+    """
+    event = _normalize_event_type(push.get("event"))
+    if _is_page_view_event_type(event):
+        return False
+    if event.startswith("decisioning.proposition"):
+        return False
+    if event:
+        return True
+    web = push.get("web")
+    if isinstance(web, dict) and isinstance(web.get("webInteraction"), dict):
+        return True
+    return isinstance(push.get("siteSearch"), dict)
+
+
 def aep_events_from_beacon(url: str, post_data: str = "") -> List[Dict[str, Any]]:
     if not is_aep_tracking_url(url):
         return []

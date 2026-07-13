@@ -65,6 +65,7 @@ from core.heal.launch.core.history import (
 from core.platform.launch.rollback import (
     AdobeRollbackDbSaveError,
     find_adobe_config_by_implementation_id,
+    validate_adobe_rollback_request,
 )
 from core.exceptions import AppError, ExternalServiceError, ValidationError
 from core.platform.gtm.rollback import (
@@ -88,6 +89,27 @@ from core.governance.activity_log import (
     log_activity,
     log_activity_for_actor,
     log_activity_fresh_session,
+)
+from core.governance.deploy_authz import (
+    ACTION_HEAL,
+    ACTION_ROLLBACK,
+    RUN_FAILED,
+    RUN_ROLLED_BACK,
+    consume_approved_request,
+    record_deploy_request_run_outcome,
+    release_consumed_request,
+    repoint_deploy_request_config,
+    require_admin,
+    require_admin_deployer,
+    run_deploy_request_bound_task,
+)
+from core.governance.deploy_credentials_session import resolve_deploy_credentials
+from core.deploy.credential_masking import mask_credentials_deep, preserve_masked_credentials
+
+# P2: platform connections (credentials, properties, containers) are admin work.
+CONNECT_ADMIN_ONLY_DETAIL = (
+    "Only admins manage platform connections. "
+    "Editors: request Auto Heal from the audit page — an admin connects and approves."
 )
 
 # Define dynamic implementation request model
@@ -321,8 +343,12 @@ async def adobe_oauth_proxy(oauth_data: OAuthRequest):
         raise HTTPException(status_code=500, detail=f"OAuth error: {str(e)}")
 
 @router.post("/property", response_model=Dict)
-async def adobe_property_proxy(property_data: PropertyCreateRequest):
+async def adobe_property_proxy(
+    property_data: PropertyCreateRequest,
+    current_user: UserDB = Depends(get_current_user),
+):
     """Proxy for Adobe property creation to avoid CORS issues"""
+    require_admin_deployer(current_user)
     try:
         # Adobe Reactor API URL
         property_url = f"https://reactor.adobe.io/companies/{property_data.company_id}/properties"
@@ -376,8 +402,13 @@ async def adobe_property_proxy(property_data: PropertyCreateRequest):
         raise HTTPException(status_code=500, detail=f"Property creation error: {str(e)}")
 
 @router.post("/extension", response_model=Dict)
-async def adobe_extension_proxy(extension_data: ExtensionCreateRequest, db: Session = Depends(get_db)):
+async def adobe_extension_proxy(
+    extension_data: ExtensionCreateRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Proxy for Adobe extension creation to avoid CORS issues"""
+    require_admin_deployer(current_user)
     try:
         # Adobe Reactor API URL for extensions
         extension_url = f"https://reactor.adobe.io/properties/{extension_data.property_id}/extensions"
@@ -714,36 +745,45 @@ def create_autotag_with_property_update(
         logger.error(f"❌ Error creating/updating autotag configuration: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error creating/updating autotag configuration: {str(e)}")
 
+def _masked_autotag(autotag: AutotagDB) -> Autotag:
+    """Serialize an AutotagDB row with its secrets masked (never echoed)."""
+    return Autotag(**mask_credentials_deep(Autotag.model_validate(autotag).model_dump()))
+
+
 @router.get("/", response_model=List[Autotag])
 def get_autotag_configs(
     project_id: Optional[int] = Query(None, description="Filter by project ID"),
     is_active: Optional[bool] = Query(True, description="Filter by active status"),
     skip: int = Query(0, ge=0, description="Number of records to skip"),
     limit: int = Query(100, ge=1, le=1000, description="Number of records to return"),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
 ):
     """Get autotag configurations with optional filtering"""
     try:
         statement = select(AutotagDB)
-        
+
         # Apply filters
         if project_id is not None:
             statement = statement.where(AutotagDB.project_id == project_id)
         if is_active is not None:
             statement = statement.where(AutotagDB.is_active == is_active)
-        
+
         # Apply pagination and ordering
         statement = statement.order_by(desc(AutotagDB.created_at)).offset(skip).limit(limit)
-        
+
         autotag_configs = db.exec(statement).all()
-        return autotag_configs
-        
+        return [_masked_autotag(a) for a in autotag_configs]
+
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error retrieving autotag configurations: {str(e)}")
 
 
 @router.get("/active-implementations", response_model=List[Dict[str, Any]])
-def get_active_implementations(db: Session = Depends(get_db)):
+def get_active_implementations(
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
+):
     """Configs with an in-flight deploy (GTM or Adobe). Used to resume the process page after navigation."""
     try:
         statement = (
@@ -775,12 +815,16 @@ def get_active_implementations(db: Session = Depends(get_db)):
 
 
 @router.get("/{autotag_id}", response_model=Autotag)
-def get_autotag_config(autotag_id: int, db: Session = Depends(get_db)):
+def get_autotag_config(
+    autotag_id: int,
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
+):
     """Get a specific autotag configuration by ID"""
     autotag = db.get(AutotagDB, autotag_id)
     if not autotag:
         raise HTTPException(status_code=404, detail="Autotag configuration not found")
-    return autotag
+    return _masked_autotag(autotag)
 
 @router.put("/{autotag_id}", response_model=Autotag)
 def update_autotag_config(
@@ -844,7 +888,8 @@ def delete_autotag_config(autotag_id: int, db: Session = Depends(get_db)):
 def get_autotag_configs_by_project(
     project_id: int,
     is_active: Optional[bool] = Query(True, description="Filter by active status"),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
 ):
     """Get all autotag configurations for a specific project"""
     try:
@@ -859,10 +904,10 @@ def get_autotag_configs_by_project(
             statement = statement.where(AutotagDB.is_active == is_active)
         
         statement = statement.order_by(desc(AutotagDB.created_at))
-        
+
         autotag_configs = db.exec(statement).all()
-        return autotag_configs 
-        
+        return [_masked_autotag(a) for a in autotag_configs]
+
     except HTTPException:
         raise
     except Exception as e:
@@ -903,7 +948,10 @@ def update_autotag_status(
         raise HTTPException(status_code=500, detail=f"Error updating autotag status: {str(e)}")
 
 @router.get("/stats/summary", response_model=Dict)
-def get_autotag_stats(db: Session = Depends(get_db)):
+def get_autotag_stats(
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
+):
     """Get summary statistics for autotag configurations"""
     try:
         total_statement = select(AutotagDB)
@@ -933,7 +981,11 @@ def get_autotag_stats(db: Session = Depends(get_db)):
         raise HTTPException(status_code=500, detail=f"Error retrieving autotag statistics: {str(e)}")
 
 @router.get("/{autotag_id}/adobe-config", response_model=Dict)
-def get_autotag_adobe_config(autotag_id: int, db: Session = Depends(get_db)):
+def get_autotag_adobe_config(
+    autotag_id: int,
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
+):
     """Get Adobe-specific configuration for an autotag setup"""
     try:
         autotag = db.get(AutotagDB, autotag_id)
@@ -976,7 +1028,8 @@ def get_autotag_adobe_config(autotag_id: int, db: Session = Depends(get_db)):
 @router.get("/{autotag_id}/process", response_model=Dict)
 def get_autotag_process_status(
     autotag_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
 ):
     """Get the current status of the auto-tag process for a specific configuration"""
     try:
@@ -1052,8 +1105,10 @@ async def start_autotag_process(
     autotag_id: int,
     process_data: AutotagProcess,
     background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
 ):
+    require_admin_deployer(current_user)
     # Get the autotag configuration
     autotag = db.query(AutotagDB).filter(AutotagDB.id == autotag_id).first()
     if not autotag:
@@ -1271,9 +1326,10 @@ def get_autotag_table_info(db: Session = Depends(get_db)):
 @router.get("/by-project/{project_id}", response_model=Dict)
 def get_autotag_by_project(
     project_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
 ):
-    """Get autotag configuration for a specific project"""
+    """Get autotag configuration for a specific project (secrets masked)."""
     try:
         # Check if project exists
         project = db.get(ProjectDB, project_id)
@@ -1318,9 +1374,14 @@ def get_autotag_by_project(
                     config_dict["auto_tag_project_details"] = json.loads(config.auto_tag_project_details)
                 except json.JSONDecodeError:
                     config_dict["auto_tag_project_details"] = {}
-            
-            configurations.append(config_dict)
-        
+
+            # Heal/rollback state (AEP manifest lives here) so every browser —
+            # editor and viewer included — can render healed/rolled-back chips.
+            if isinstance(config.completion_details, dict):
+                config_dict["completion_details"] = config.completion_details
+
+            configurations.append(mask_credentials_deep(config_dict))
+
         return {
             "project_id": project_id,
             "configurations": configurations,
@@ -1335,13 +1396,15 @@ def get_autotag_by_project(
 
 @router.post("/extensions/create-all", response_model=ComprehensiveExtensionResponse)
 async def create_all_extensions_comprehensive(
-    extension_data: ComprehensiveExtensionRequest, 
-    db: Session = Depends(get_db)
+    extension_data: ComprehensiveExtensionRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
 ):
     """
-    Create all three Adobe Launch extensions (Analytics, Plugins, Data Layer) 
+    Create all three Adobe Launch extensions (Analytics, Plugins, Data Layer)
     with comprehensive logging and database storage
     """
+    require_admin_deployer(current_user)
     logger.info("=" * 80)
     logger.info("🚀 STARTING COMPREHENSIVE EXTENSION CREATION PROCESS")
     logger.info("=" * 80)
@@ -1624,7 +1687,8 @@ async def create_single_extension(
 async def trigger_dynamic_autotag_implementation(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-    request: DynamicImplementationRequest = Body(..., 
+    current_user: UserDB = Depends(get_current_user),
+    request: DynamicImplementationRequest = Body(...,
         examples={
             "default": {
                 "summary": "Dynamic implementation request",
@@ -1656,6 +1720,7 @@ async def trigger_dynamic_autotag_implementation(
     Triggers a dynamic autotag implementation based on provided XDR config and credentials.
     This is the primary entry point for new, on-the-fly implementations.
     """
+    require_admin_deployer(current_user)
     try:
         logger.info("🚀 Received request for dynamic autotag implementation")
 
@@ -1714,10 +1779,12 @@ async def trigger_dynamic_autotag_implementation(
 async def create_extensions_background(
     extension_data: BackgroundExtensionRequest,
     background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
 ):
     """Start background extension creation process"""
-    
+    require_admin_deployer(current_user)
+
     # Generate unique task ID
     task_id = f"ext_{int(time.time())}_{extension_data.property_id[:8]}"
     
@@ -2521,9 +2588,12 @@ async def save_autotag_configuration(
             }
         }
     ),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
 ):
     """Save autotag configuration to database"""
+    # P2: platform connections are managed by admins only.
+    require_admin(current_user, CONNECT_ADMIN_ONLY_DETAIL)
     try:
         project_id = request.get("project_id")
         auto_tag_schema_details = request.get("auto_tag_schema_details", {})
@@ -2549,6 +2619,11 @@ async def save_autotag_configuration(
                 existing_schema_details = json.loads(existing_config.auto_tag_schema_details or "{}")
             except json.JSONDecodeError:
                 existing_schema_details = {}
+            # Config reads mask secrets ("***"); a round-tripped mask means
+            # "unchanged" and must never overwrite the stored value.
+            auto_tag_schema_details = preserve_masked_credentials(
+                auto_tag_schema_details, existing_schema_details
+            )
             from core.platform.aep_websdk.config import merge_aep_connect_persisted_fields
 
             auto_tag_schema_details = merge_aep_connect_persisted_fields(
@@ -2715,7 +2790,27 @@ async def save_autotag_configuration(
             db.refresh(autotag_config)
         
         logger.info(f" Autotag configuration saved for project {project_id} with ID {autotag_config.id}")
-        
+
+        # D4 ergonomics: heal/rollback resolve secrets from the per-login session
+        # store only, never the database. The admin saving this connect form is an
+        # explicit, this-session act with the full credential material in hand
+        # (masked round-trips were restored above), so seed the session store now —
+        # otherwise the first Auto Heal after configuring immediately re-asks for
+        # the same credentials in a second dialog. Best-effort: an incomplete
+        # schema (e.g. token-only connects) simply leaves the 428 flow in place.
+        try:
+            from core.governance.deploy_credentials_session import store_deploy_credentials
+
+            store_deploy_credentials(current_user.id, auto_tag_schema_details)
+            logger.info(
+                "Seeded deploy-credentials session for user %s from configure save",
+                current_user.id,
+            )
+        except HTTPException:
+            pass
+        except Exception:
+            logger.warning("Configure-save session seed skipped", exc_info=True)
+
         return {
             "id": autotag_config.id,
             "project_id": autotag_config.project_id,
@@ -2986,9 +3081,12 @@ async def gtm_list_clients(body: GtmListClientsRequest):
 @router.post("/gtm/configure", response_model=Dict[str, Any])
 async def save_gtm_configuration(
     request: GtmConfigureRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
 ):
     """Save GTM-only configuration and run a lightweight connectivity probe."""
+    # P2: platform connections are managed by admins only.
+    require_admin(current_user, CONNECT_ADMIN_ONLY_DETAIL)
     try:
         # Validate project existence
         project = db.get(ProjectDB, request.project_id)
@@ -2996,6 +3094,27 @@ async def save_gtm_configuration(
             raise HTTPException(status_code=404, detail=f"Project with ID {request.project_id} not found")
 
         schema = request.auto_tag_schema_details
+        # Config reads mask secrets ("***"); restore stored values BEFORE the
+        # Google OAuth validation below or a re-save would fail on the mask.
+        _existing_gtm_config = db.exec(
+            select(AutotagConfigureDB)
+            .where(AutotagConfigureDB.project_id == request.project_id)
+            .order_by(desc(AutotagConfigureDB.created_at))
+        ).first()
+        if _existing_gtm_config:
+            try:
+                _existing_gtm_schema = json.loads(_existing_gtm_config.auto_tag_schema_details or "{}")
+            except json.JSONDecodeError:
+                _existing_gtm_schema = {}
+            restored = preserve_masked_credentials(
+                {
+                    "gtm_client_secret": schema.gtm_client_secret,
+                    "gtm_refresh_token": schema.gtm_refresh_token,
+                },
+                _existing_gtm_schema,
+            )
+            schema.gtm_client_secret = str(restored.get("gtm_client_secret") or "")
+            schema.gtm_refresh_token = str(restored.get("gtm_refresh_token") or "")
         deploy_type = (schema.gtm_deploy_type or "client").strip().lower()
         if deploy_type not in ("client", "server"):
             raise HTTPException(status_code=400, detail="gtm_deploy_type must be either 'client' or 'server'")
@@ -3352,18 +3471,42 @@ async def save_gtm_configuration(
         if resolved_workspace_id:
             schema_dict["gtm_workspace_id"] = resolved_workspace_id
 
-        # Persist GTM configuration for this project
-        autotag_config = AutotagConfigureDB(
-            project_id=request.project_id,
-            auto_tag_schema_details=json.dumps(schema_dict),
-            auto_tag_project_details=json.dumps(request.auto_tag_project_details or {}),
-            auto_tag_status="configured",
-            created_at=datetime.now(timezone.utc),
-            updated_at=datetime.now(timezone.utc)
-        )
-        db.add(autotag_config)
-        db.commit()
-        db.refresh(autotag_config)
+        # Persist GTM configuration for this project. UPSERT the newest row
+        # (mirrors /configure): a re-save must fill/refresh the existing config —
+        # a placeholder created by an editor's request, in particular — instead
+        # of inserting a new row and stranding pending deploy requests on the
+        # old config_id.
+        existing_config = db.exec(
+            select(AutotagConfigureDB)
+            .where(AutotagConfigureDB.project_id == request.project_id)
+            .order_by(desc(AutotagConfigureDB.created_at))
+        ).first()
+        if existing_config:
+            try:
+                existing_schema = json.loads(existing_config.auto_tag_schema_details or "{}")
+            except json.JSONDecodeError:
+                existing_schema = {}
+            schema_dict = preserve_heal_histories_in_schema_update(existing_schema, schema_dict)
+            existing_config.auto_tag_schema_details = json.dumps(schema_dict)
+            existing_config.auto_tag_project_details = json.dumps(request.auto_tag_project_details or {})
+            existing_config.auto_tag_status = "configured"
+            existing_config.updated_at = datetime.now(timezone.utc)
+            db.add(existing_config)
+            db.commit()
+            db.refresh(existing_config)
+            autotag_config = existing_config
+        else:
+            autotag_config = AutotagConfigureDB(
+                project_id=request.project_id,
+                auto_tag_schema_details=json.dumps(schema_dict),
+                auto_tag_project_details=json.dumps(request.auto_tag_project_details or {}),
+                auto_tag_status="configured",
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc)
+            )
+            db.add(autotag_config)
+            db.commit()
+            db.refresh(autotag_config)
 
         return {
             "id": autotag_config.id,
@@ -3490,7 +3633,15 @@ async def trigger_gtm_implementation(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Trigger GTM deployment process and expose progress via implementation status APIs."""
+    require_admin_deployer(current_user)
+    consumed_run_id: Optional[str] = None
     try:
+        if request.deploy_request_id:
+            # Approval replay: a placeholder config may have been superseded by the
+            # admin's later Save Configuration — run against the connected row (P3).
+            request.config_id = repoint_deploy_request_config(
+                db, request.deploy_request_id, request.project_id, request.config_id
+            )
         config = db.get(AutotagConfigureDB, request.config_id)
         if not config:
             raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
@@ -3498,6 +3649,17 @@ async def trigger_gtm_implementation(
             raise HTTPException(status_code=400, detail="Config ID and Project ID mismatch")
 
         implementation_id = f"gtm_impl_{request.config_id}_{int(datetime.now(timezone.utc).timestamp())}"
+        if request.deploy_request_id:
+            # Consume-once AFTER validation so a rejected/duplicate approval never
+            # leaves the config stamped 'implementing'.
+            consume_approved_request(
+                db,
+                request.deploy_request_id,
+                config_id=request.config_id,
+                action=ACTION_HEAL,
+                implementation_id=implementation_id,
+            )
+            consumed_run_id = implementation_id
         config.implementation_id = implementation_id
         config.auto_tag_status = "implementing"
         config.updated_at = datetime.now(timezone.utc)
@@ -3551,8 +3713,7 @@ async def trigger_gtm_implementation(
             },
         )
 
-        background_tasks.add_task(
-            HealOrchestrator().start_heal,
+        start_heal_kwargs = dict(
             platform="gtm",
             heal_rows=list(request.heal_rows or []),
             config={
@@ -3566,6 +3727,16 @@ async def trigger_gtm_implementation(
                 "skip_publish_proof": True,
             },
         )
+        if request.deploy_request_id:
+            background_tasks.add_task(
+                run_deploy_request_bound_task,
+                request.deploy_request_id,
+                implementation_id,
+                request.config_id,
+                lambda: HealOrchestrator().start_heal(**start_heal_kwargs),
+            )
+        else:
+            background_tasks.add_task(HealOrchestrator().start_heal, **start_heal_kwargs)
 
         return {
             "implementation_id": implementation_id,
@@ -3575,8 +3746,13 @@ async def trigger_gtm_implementation(
             "message": "GTM implementation started successfully",
         }
     except HTTPException:
+        if consumed_run_id:
+            # Failed between consume and dispatch: give the approval back.
+            release_consumed_request(db, request.deploy_request_id, consumed_run_id)
         raise
     except Exception as e:
+        if consumed_run_id:
+            release_consumed_request(db, request.deploy_request_id, consumed_run_id)
         logger.error(f"Error triggering GTM implementation: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error triggering GTM implementation: {str(e)}")
 
@@ -3739,8 +3915,16 @@ async def trigger_adobe_implementation(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Trigger scoped Adobe Launch Auto-Heal deploy on the connected property."""
+    require_admin_deployer(current_user)
     actor_user_id, actor_email = actor_fields(current_user)
+    consumed_run_id: Optional[str] = None
     try:
+        if request.deploy_request_id:
+            # Approval replay: a placeholder config may have been superseded by the
+            # admin's later Save Configuration — run against the connected row (P3).
+            request.config_id = repoint_deploy_request_config(
+                db, request.deploy_request_id, request.project_id, request.config_id
+            )
         config = db.get(AutotagConfigureDB, request.config_id)
         if not config:
             raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
@@ -3794,7 +3978,9 @@ async def trigger_adobe_implementation(
         # Release the request DB connection before Adobe API calls that may take minutes.
         close_read_session(db, context="Adobe heal trigger verification")
 
-        launch_credentials = SimpleDataProcessor.normalize_credentials(schema_details)
+        # D4: heal runs use the admin's per-login session credentials only (428
+        # when absent) — stored-schema secrets are no longer consulted here.
+        launch_credentials = resolve_deploy_credentials(current_user, schema_details)
         access_token = await AutotagService().verify_launch_deploy_access(
             launch_credentials,
             property_id=property_id,
@@ -3880,6 +4066,18 @@ async def trigger_adobe_implementation(
 
         lock_held_by_trigger = True
         try:
+            if request.deploy_request_id:
+                # Consume-once AFTER the property lock: a lock conflict (409) must
+                # never burn the approval. The finally below gives it back if
+                # anything fails before dispatch.
+                consume_approved_request(
+                    db,
+                    request.deploy_request_id,
+                    config_id=request.config_id,
+                    action=ACTION_HEAL,
+                    implementation_id=implementation_id,
+                )
+                consumed_run_id = implementation_id
             heal_deploy_step_count = 7
 
             if request.original_audit_id:
@@ -3922,7 +4120,7 @@ async def trigger_adobe_implementation(
                 write_db.add(config)
 
             implementation_request = ImplementationRequest(
-                credentials=SimpleDataProcessor.normalize_credentials(schema_details),
+                credentials=launch_credentials,
                 xdr_config={
                     **(project_details if isinstance(project_details, dict) else {}),
                     **scoped_project_data,
@@ -3964,8 +4162,7 @@ async def trigger_adobe_implementation(
                     },
                 )
 
-            background_tasks.add_task(
-                HealOrchestrator().start_heal,
+            start_heal_kwargs = dict(
                 platform="launch",
                 heal_rows=list(heal_context.get("heal_rows") or []),
                 config={
@@ -3988,6 +4185,16 @@ async def trigger_adobe_implementation(
                     ),
                 },
             )
+            if request.deploy_request_id:
+                background_tasks.add_task(
+                    run_deploy_request_bound_task,
+                    request.deploy_request_id,
+                    implementation_id,
+                    request.config_id,
+                    lambda: HealOrchestrator().start_heal(**start_heal_kwargs),
+                )
+            else:
+                background_tasks.add_task(HealOrchestrator().start_heal, **start_heal_kwargs)
             lock_held_by_trigger = False
 
             return {
@@ -4005,6 +4212,9 @@ async def trigger_adobe_implementation(
         finally:
             if lock_held_by_trigger:
                 release_launch_property_deploy_lock(property_id, implementation_id)
+                if consumed_run_id:
+                    # Failed between consume and dispatch: give the approval back.
+                    release_consumed_request(db, request.deploy_request_id, consumed_run_id)
     except HTTPException:
         raise
     except Exception as e:
@@ -4265,8 +4475,16 @@ async def trigger_aep_implementation(
     scenarios with **empty report suites** + an **AEP marker** so ``execute_implementation``
     routes through the AEP heal branch. Always uses live Reactor writes via ``RealTagsClient``.
     """
+    require_admin_deployer(current_user)
     actor_user_id, actor_email = actor_fields(current_user)
+    consumed_run_id: Optional[str] = None
     try:
+        if request.deploy_request_id:
+            # Approval replay: a placeholder config may have been superseded by the
+            # admin's later Save Configuration — run against the connected row (P3).
+            request.config_id = repoint_deploy_request_config(
+                db, request.deploy_request_id, request.project_id, request.config_id
+            )
         config = db.get(AutotagConfigureDB, request.config_id)
         if not config:
             raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
@@ -4277,6 +4495,10 @@ async def trigger_aep_implementation(
             project_details = json.loads(config.auto_tag_project_details or "{}")
         except json.JSONDecodeError as e:
             raise HTTPException(status_code=400, detail=f"Invalid configuration data: {str(e)}")
+
+        # D4: heal runs use the admin's per-login session credentials only (428
+        # when absent) — resolved BEFORE any state is stamped or consumed.
+        deploy_credentials = resolve_deploy_credentials(current_user, schema_details)
 
         property_id = resolve_configured_launch_property_id(schema_details)
 
@@ -4310,6 +4532,18 @@ async def trigger_aep_implementation(
 
         implementation_id = f"aep_impl_{request.config_id}_{int(datetime.now(timezone.utc).timestamp())}"
 
+        if request.deploy_request_id:
+            # Consume-once AFTER validation so a rejected/duplicate approval never
+            # leaves the config stamped 'implementing'.
+            consume_approved_request(
+                db,
+                request.deploy_request_id,
+                config_id=request.config_id,
+                action=ACTION_HEAL,
+                implementation_id=implementation_id,
+            )
+            consumed_run_id = implementation_id
+
         with DatabaseSessionManager() as write_db:
             cfg = write_db.get(AutotagConfigureDB, request.config_id)
             if cfg:
@@ -4320,7 +4554,7 @@ async def trigger_aep_implementation(
                 write_db.add(cfg)
 
         implementation_request = ImplementationRequest(
-            credentials=SimpleDataProcessor.normalize_credentials(schema_details),
+            credentials=deploy_credentials,
             xdr_config={
                 **(project_details if isinstance(project_details, dict) else {}),
                 # AEP marker (a VALUE, not a key) so _is_aep_websdk_flow() selects the Web SDK path.
@@ -4352,8 +4586,7 @@ async def trigger_aep_implementation(
             },
         )
 
-        background_tasks.add_task(
-            HealOrchestrator().start_heal,
+        start_heal_kwargs = dict(
             platform="aep_websdk",
             heal_rows=list(heal_context.get("heal_rows") or []),
             config={
@@ -4375,6 +4608,16 @@ async def trigger_aep_implementation(
                 ),
             },
         )
+        if request.deploy_request_id:
+            background_tasks.add_task(
+                run_deploy_request_bound_task,
+                request.deploy_request_id,
+                implementation_id,
+                request.config_id,
+                lambda: HealOrchestrator().start_heal(**start_heal_kwargs),
+            )
+        else:
+            background_tasks.add_task(HealOrchestrator().start_heal, **start_heal_kwargs)
 
         return {
             "implementation_id": implementation_id,
@@ -4384,8 +4627,13 @@ async def trigger_aep_implementation(
             "message": "AEP Web SDK Auto-Heal started successfully",
         }
     except HTTPException:
+        if consumed_run_id:
+            # Failed between consume and dispatch: give the approval back.
+            release_consumed_request(db, request.deploy_request_id, consumed_run_id)
         raise
     except Exception as e:
+        if consumed_run_id:
+            release_consumed_request(db, request.deploy_request_id, consumed_run_id)
         logger.error(f"AEP heal trigger failed: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to start AEP Web SDK Auto-Heal: {str(e)}")
 
@@ -4431,6 +4679,29 @@ async def run_aep_heal_runtime_proof(
         raise HTTPException(status_code=500, detail=f"Error running AEP heal runtime proof: {str(e)}")
 
 
+def _rollback_run_id(config_id: int) -> str:
+    """Fresh run id for a rollback executed off an approval — never reuse the
+    heal's implementation id (a blank/duplicated id would defeat consume-once)."""
+    return f"rollback_{config_id}_{int(datetime.now(timezone.utc).timestamp())}"
+
+
+def _record_rollback_run_outcome(
+    deploy_request_id: Optional[int],
+    rollback_run_id: Optional[str],
+    *,
+    run_status: str,
+    error: Optional[str] = None,
+) -> None:
+    """Persist a rollback run's outcome when it was executed off an approval (P4)."""
+    if deploy_request_id and rollback_run_id:
+        record_deploy_request_run_outcome(
+            deploy_request_id,
+            run_status=run_status,
+            error=error,
+            implementation_id=rollback_run_id,
+        )
+
+
 @router.post("/aep/rollback", response_model=Dict[str, Any])
 async def rollback_aep_implementation(
     request: AepRollbackRequest,
@@ -4443,7 +4714,9 @@ async def rollback_aep_implementation(
     and runs the Web SDK rollback engine through the live ``RealTagsClient``. Mirrors
     ``/adobe/rollback`` for the Web SDK path.
     """
+    require_admin_deployer(current_user)
     actor_user_id, actor_email = actor_fields(current_user)
+    rollback_run_id: Optional[str] = None
     try:
         config = db.get(AutotagConfigureDB, request.config_id)
         if not config:
@@ -4526,7 +4799,9 @@ async def rollback_aep_implementation(
             stored_schema = json.loads(config.auto_tag_schema_details or "{}")
         except (json.JSONDecodeError, TypeError):
             stored_schema = {}
-        rollback_credentials = resolve_adobe_credentials_from_storage(stored_schema)
+        # D4: rollbacks use the admin's per-login session credentials only (428
+        # when absent) — raised BEFORE the approval is consumed.
+        rollback_credentials = resolve_deploy_credentials(current_user, stored_schema)
         rollback_service = AutotagService()
         rollback_token = await rollback_service.authenticate(rollback_credentials)
         raw_tags_client = get_tags_client(
@@ -4536,6 +4811,19 @@ async def rollback_aep_implementation(
         )
 
         tags_client = LoggingTagsClient(raw_tags_client, rollback_run_logger)
+
+        if request.deploy_request_id:
+            # Consume-once AFTER every precondition (manifest present, not already
+            # rolled back, credentials, authentication) so cheap failures never
+            # burn the approval. From here on a failure is a real run failure.
+            rollback_run_id = _rollback_run_id(request.config_id)
+            consume_approved_request(
+                db,
+                request.deploy_request_id,
+                config_id=request.config_id,
+                action=ACTION_ROLLBACK,
+                implementation_id=rollback_run_id,
+            )
 
         try:
             result = await RollbackOrchestrator().rollback_async(
@@ -4557,6 +4845,7 @@ async def rollback_aep_implementation(
         rollback_run_logger.finish(result, success=not (result.get("errors") or []))
 
         fully_rolled_back = bool(result.get("rolled_back"))
+        rollback_completed_at = datetime.now(timezone.utc)
         with DatabaseSessionManager() as write_db:
             cfg = write_db.get(AutotagConfigureDB, request.config_id)
             if cfg and isinstance(cfg.completion_details, dict):
@@ -4567,11 +4856,31 @@ async def rollback_aep_implementation(
                 cd["aep_rollback_result"] = {
                     k: v for k, v in result.items() if k != "manifest"
                 }
+                # The rollback's OWN completion time + actor (the heal's
+                # implementation_completed_at must never label a rollback).
+                cd["aep_rollback_result"]["completed_at"] = rollback_completed_at.isoformat()
+                cd["aep_rollback_result"]["rolled_back_by_email"] = actor_email
+                cd["aep_rollback_result"]["rolled_back_by_user_id"] = actor_user_id
                 cfg.completion_details = cd
                 if fully_rolled_back:
                     cfg.auto_tag_status = "rolled_back"
                 cfg.updated_at = datetime.now(timezone.utc)
                 write_db.add(cfg)
+
+        rollback_errors = [str(err) for err in (result.get("errors") or []) if str(err)]
+        if rollback_errors:
+            _record_rollback_run_outcome(
+                request.deploy_request_id,
+                rollback_run_id,
+                run_status=RUN_FAILED,
+                error="; ".join(rollback_errors)[:1000],
+            )
+        else:
+            _record_rollback_run_outcome(
+                request.deploy_request_id,
+                rollback_run_id,
+                run_status=RUN_ROLLED_BACK,
+            )
 
         log_activity_fresh_session(
             actor_user_id=actor_user_id,
@@ -4595,6 +4904,7 @@ async def rollback_aep_implementation(
             "aep_rollback_status": "completed",
             "deleted": result.get("deleted"),
             "errors": result.get("errors"),
+            "warnings": result.get("warnings"),
             "publish_status": result.get("publish_status"),
             "partial": bool(result.get("partial")),
             "remaining_active_rules": result.get("remaining_active_rules"),
@@ -4605,8 +4915,20 @@ async def rollback_aep_implementation(
             ),
         }
     except HTTPException:
+        _record_rollback_run_outcome(
+            request.deploy_request_id,
+            rollback_run_id,
+            run_status=RUN_FAILED,
+            error="rollback failed after the approval was used",
+        )
         raise
     except Exception as e:
+        _record_rollback_run_outcome(
+            request.deploy_request_id,
+            rollback_run_id,
+            run_status=RUN_FAILED,
+            error=str(e),
+        )
         logger.error(f"AEP rollback failed: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to roll back AEP Web SDK heal: {str(e)}")
 
@@ -4618,8 +4940,31 @@ async def rollback_adobe_implementation(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Remove Adobe Launch rules and data elements created by an Auto Heal deploy."""
+    require_admin_deployer(current_user)
     actor_user_id, actor_email = actor_fields(current_user)
+    rollback_run_id: Optional[str] = None
     try:
+        # Validate BEFORE consuming (mirrors /gtm/rollback): not-found, mismatched,
+        # still-deploying, ineligible and already-rolled-back must never burn a
+        # one-shot approval. execute_adobe_rollback re-runs the same checks.
+        validate_adobe_rollback_request(
+            db,
+            implementation_id=request.implementation_id,
+            config_id=request.config_id,
+            project_id=request.project_id,
+        )
+        # D4: rollbacks use the admin's per-login session credentials only (428
+        # when absent) — raised BEFORE the approval is consumed.
+        rollback_credentials = resolve_deploy_credentials(current_user)
+        if request.deploy_request_id:
+            rollback_run_id = _rollback_run_id(request.config_id)
+            consume_approved_request(
+                db,
+                request.deploy_request_id,
+                config_id=request.config_id,
+                action=ACTION_ROLLBACK,
+                implementation_id=rollback_run_id,
+            )
         result = await RollbackOrchestrator().rollback_async(
             platform="launch",
             manifest={},
@@ -4631,6 +4976,7 @@ async def rollback_adobe_implementation(
                 "include_base": bool(request.include_base),
                 "rolled_back_by_email": actor_email,
                 "rolled_back_by_user_id": actor_user_id,
+                "credentials_override": rollback_credentials,
             },
         )
         log_activity_fresh_session(
@@ -4645,6 +4991,9 @@ async def rollback_adobe_implementation(
                 "implementation_id": request.implementation_id,
                 "platform": "adobe_launch",
             },
+        )
+        _record_rollback_run_outcome(
+            request.deploy_request_id, rollback_run_id, run_status=RUN_ROLLED_BACK
         )
         return result
     except AdobeRollbackDbSaveError as e:
@@ -4663,17 +5012,33 @@ async def rollback_adobe_implementation(
                 "db_save_status": "failed",
             },
         )
+        # The Launch changes themselves succeeded — the run outcome is rolled_back.
+        _record_rollback_run_outcome(
+            request.deploy_request_id, rollback_run_id, run_status=RUN_ROLLED_BACK
+        )
         return {
             **e.adobe_result,
             "db_save_status": "failed",
             "warning": str(e),
             "message": "Adobe Launch rollback completed, but saving status to the app failed.",
         }
-    except AppError:
+    except AppError as e:
+        _record_rollback_run_outcome(
+            request.deploy_request_id, rollback_run_id, run_status=RUN_FAILED, error=str(e)
+        )
         raise
     except HTTPException:
+        _record_rollback_run_outcome(
+            request.deploy_request_id,
+            rollback_run_id,
+            run_status=RUN_FAILED,
+            error="rollback failed after the approval was used",
+        )
         raise
     except Exception as e:
+        _record_rollback_run_outcome(
+            request.deploy_request_id, rollback_run_id, run_status=RUN_FAILED, error=str(e)
+        )
         logger.error("Error rolling back Adobe implementation: %s", e, exc_info=True)
         raise HTTPException(
             status_code=500,
@@ -4688,7 +5053,9 @@ async def rollback_gtm_implementation(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Remove GTM entities created by an Auto Heal deploy and publish a new container version."""
+    require_admin_deployer(current_user)
     actor_user_id, actor_email = actor_fields(current_user)
+    rollback_run_id: Optional[str] = None
     try:
         config = find_config_by_implementation_id(db, request.implementation_id)
         if not config:
@@ -4697,6 +5064,18 @@ async def rollback_gtm_implementation(
             raise HTTPException(status_code=400, detail="Config ID does not match implementation")
         if config.project_id != request.project_id:
             raise HTTPException(status_code=400, detail="Project ID does not match implementation")
+
+        if request.deploy_request_id:
+            # Consume-once AFTER the validations above (GTM rollback needs no
+            # session credentials — it runs off the stored refresh token).
+            rollback_run_id = _rollback_run_id(request.config_id)
+            consume_approved_request(
+                db,
+                request.deploy_request_id,
+                config_id=request.config_id,
+                action=ACTION_ROLLBACK,
+                implementation_id=rollback_run_id,
+            )
 
         result = RollbackOrchestrator().rollback(
             platform="gtm",
@@ -4725,6 +5104,9 @@ async def rollback_gtm_implementation(
                 "platform": "gtm",
             },
         )
+        _record_rollback_run_outcome(
+            request.deploy_request_id, rollback_run_id, run_status=RUN_ROLLED_BACK
+        )
         return result
     except GtmRollbackDbSaveError as e:
         logger.warning("GTM rollback DB save failed after successful GTM changes: %s", e)
@@ -4742,6 +5124,10 @@ async def rollback_gtm_implementation(
                 "db_save_status": "failed",
             },
         )
+        # The GTM changes themselves succeeded — the run outcome is rolled_back.
+        _record_rollback_run_outcome(
+            request.deploy_request_id, rollback_run_id, run_status=RUN_ROLLED_BACK
+        )
         return {
             **e.gtm_result,
             "db_save_status": "failed",
@@ -4750,14 +5136,32 @@ async def rollback_gtm_implementation(
             "warning": str(e),
         }
     except ValueError as e:
+        _record_rollback_run_outcome(
+            request.deploy_request_id, rollback_run_id, run_status=RUN_FAILED, error=str(e)
+        )
         raise ValidationError(str(e), client_message=str(e)) from e
     except RuntimeError as e:
+        _record_rollback_run_outcome(
+            request.deploy_request_id, rollback_run_id, run_status=RUN_FAILED, error=str(e)
+        )
         raise ExternalServiceError(str(e), client_message=str(e)) from e
-    except AppError:
+    except AppError as e:
+        _record_rollback_run_outcome(
+            request.deploy_request_id, rollback_run_id, run_status=RUN_FAILED, error=str(e)
+        )
         raise
     except HTTPException:
+        _record_rollback_run_outcome(
+            request.deploy_request_id,
+            rollback_run_id,
+            run_status=RUN_FAILED,
+            error="rollback failed after the approval was used",
+        )
         raise
     except Exception as e:
+        _record_rollback_run_outcome(
+            request.deploy_request_id, rollback_run_id, run_status=RUN_FAILED, error=str(e)
+        )
         logger.error("Error rolling back GTM implementation: %s", e, exc_info=True)
         raise HTTPException(
             status_code=500,
@@ -4782,6 +5186,7 @@ async def trigger_autotag_implementation(
     )
 ):
     """Trigger autotag implementation for a configuration"""
+    require_admin_deployer(current_user)
     try:
         config_id = request.get("config_id")
         project_id = request.get("project_id")
@@ -4876,7 +5281,8 @@ async def trigger_autotag_implementation(
 @router.get("/implementation-status/{implementation_id}", response_model=Dict[str, Any])
 async def get_implementation_status(
     implementation_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
 ):
     """Get the current status of an implementation"""
     try:
@@ -5158,7 +5564,8 @@ async def get_autotag_completion_status(
 @router.post("/poll-implementation-status/{implementation_id}", response_model=Dict[str, Any])
 async def poll_implementation_status_with_script_extraction(
     implementation_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
 ):
     """Poll implementation status and extract script data when completed"""
     try:

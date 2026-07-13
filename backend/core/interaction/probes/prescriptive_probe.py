@@ -141,6 +141,19 @@ def _no_blueprint_scenario(
     return scenario
 
 
+# AEP Edge beacons can leave the browser 2-3.5s after the click that caused them (alloy queues the
+# first events behind its identity/consent round trip — live-measured on the interactions bench,
+# 2026-07-12). A 1.5s settle closed the window before a probe's own beacon arrived, so it landed in
+# the NEXT probe's window instead: the true interaction under-reported and an unrelated one
+# false-passed. Attribution (expected_signals) catches the rest.
+AEP_SETTLE_SECONDS = 4.0
+
+
+def _is_aep(platform: str) -> bool:
+    """AEP beacons can lag their interaction (identity handshake) — drain before each window."""
+    return str(platform or "").strip().lower() == "aep_websdk"
+
+
 async def evaluate_probe_interaction(
     page,
     action: ProbeAction,
@@ -283,7 +296,10 @@ async def _evaluate_probe_interaction_core(
             # when tracking is absent so the missing contract stays visible. Other platforms keep
             # the hard-FAIL behaviour unchanged.
             if str(platform or "").strip().lower() == "aep_websdk":
-                capture = await capture_tracking_during(page, action)
+                capture = await capture_tracking_during(
+        page, action, quiesce=_is_aep(platform),
+        settle_seconds=AEP_SETTLE_SECONDS if _is_aep(platform) else 1.5,
+    )
                 tracking_count = capture.interaction_count
                 fallback_evidence = list(evidence)
                 fallback_evidence.append(f"Tracking calls after interaction: {tracking_count}")
@@ -333,7 +349,10 @@ async def _evaluate_probe_interaction_core(
                 link_kind=link_kind,
             )
 
-        capture = await capture_tracking_during(page, action)
+        capture = await capture_tracking_during(
+        page, action, quiesce=_is_aep(platform),
+        settle_seconds=AEP_SETTLE_SECONDS if _is_aep(platform) else 1.5,
+    )
         observed = build_observed_tracking(
             beacons=[{"url": b.url, "post_data": b.post_data} for b in capture.beacons],
             datalayer_pushes=capture.datalayer_pushes,
@@ -520,11 +539,28 @@ async def _evaluate_probe_interaction_core(
             link_kind=link_kind,
         )
 
-    capture = await capture_tracking_during(page, action)
+    capture = await capture_tracking_during(
+        page, action, quiesce=_is_aep(platform),
+        settle_seconds=AEP_SETTLE_SECONDS if _is_aep(platform) else 1.5,
+    )
     # interaction_count (not tracking_count) excludes AEP page-view-only beacons, so a click that
     # navigates can't be marked "tracked" merely because the destination page fired a page-view.
     tracking_count = capture.interaction_count
     evidence.append(f"Tracking calls after interaction: {tracking_count}")
+
+    # F8: for AEP keys whose real-world XDM shape the ground-truth call log pins down, assert
+    # THAT shape instead of accepting any interaction eventType — otherwise an unrelated beacon
+    # landing in the capture window (e.g. a scroll event during a carousel click) false-PASSes.
+    # Unconstrained keys and unreadable payloads keep the legacy verdict untouched.
+    signal_status: Optional[str] = None
+    if str(platform or "").strip().lower() == "aep_websdk":
+        from core.interaction.probes.expected_signals import aep_signal_verdict
+
+        verdict = aep_signal_verdict(interaction_filter_key, capture, control_label=control_label)
+        if verdict is not None:
+            signal_status, signal_detail = verdict
+            evidence.append(signal_detail)
+
     scenario = build_probe_scenario(
         scenario_id,
         scenario_title,
@@ -533,6 +569,7 @@ async def _evaluate_probe_interaction_core(
         control_label=control_label,
         evidence=evidence,
         tracking_count=tracking_count,
+        status=signal_status,
     )
     # Automatic AA exit-link (lnk_e) only → Mistracked, not Accurate.
     try:
