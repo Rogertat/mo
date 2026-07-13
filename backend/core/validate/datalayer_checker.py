@@ -480,3 +480,7 @@ class AsyncDataLayerService:
         final_output = {url: dict(grouped[url]) for url in grouped}
         return final_output
 
+
+# Step 2.8 — architecture §5 / Appendix F.3 preferred name
+DataLayerChecker = AsyncDataLayerService
+

@@ -1,7 +1,13 @@
 """Honest platform capability flags (architecture §1 / §11).
 
 Flags must match what production routes actually execute today.
-Update when Step 2.3–2.5 wrappers and Step 3.2–3.3 wiring land.
+
+``proof: True`` means a registry ``IProofDriver`` exists and can be invoked
+(opt-in via ``run_proof`` / ``auto_verify``, or a dedicated endpoint such as
+``/aep/heal-runtime-proof``). It does **not** mean heal routes run proof
+inline by default — propagation delay can false-FAIL a good deploy, so
+AEP/GTM/Launch trigger-implementation paths keep ``skip_proof=True`` unless
+the caller opts in.
 """
 
 from __future__ import annotations
@@ -39,14 +45,14 @@ _CAPABILITIES: Dict[str, PlatformCapabilities] = {
         "audit": True,
         "heal": True,
         "deploy": True,
-        "proof": True,  # Step 3.2 — GtmProofDriver.verify in heal loop
+        "proof": True,  # GtmProofDriver available; opt-in via run_proof/auto_verify
         "rollback": True,
     },
     PLATFORM_AEP_WEBSDK: {
         "audit": True,
         "heal": True,  # Step 3.3 — HealOrchestrator → AepHealExecutor
         "deploy": True,
-        "proof": True,  # AepProofDriver in registry + /aep/heal-runtime-proof
+        "proof": True,  # AepProofDriver available; default is /aep/heal-runtime-proof (not inline)
         "rollback": True,  # AepRollback + /aep/rollback
     },
 }

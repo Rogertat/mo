@@ -63,6 +63,52 @@ def test_plugin_exposes_all_interfaces():
     assert isinstance(plugin.rollback, IRollback)
 
 
+@pytest.mark.parametrize("platform_id", ["launch", "gtm", "aep_websdk"])
+def test_registry_audit_adapters_are_wired(platform_id):
+    from core.platform.registry import _NotImplementedAuditAdapter
+
+    plugin = PlatformRegistry.get(platform_id)
+    assert not isinstance(plugin.audit, _NotImplementedAuditAdapter)
+    assert hasattr(plugin.audit, "create_engine")
+    assert isinstance(plugin.audit, IAuditAdapter)
+    engine = plugin.audit.create_engine(None, None, None)
+    assert engine is not None
+    # Protocol surface accepts injected scenario_results without running Playwright
+    assert plugin.audit.run("https://example.com", None, {"scenario_results": [{"id": "x"}]}) == [
+        {"id": "x"}
+    ]
+
+
+def test_publish_slot_remains_option_b_stub():
+    """Option B: publish stays inside heal executors; registry publish is not production."""
+    from core.platform.registry import _NotImplementedPublishService
+
+    for pid in ("launch", "gtm", "aep_websdk"):
+        plugin = PlatformRegistry.get(pid)
+        assert isinstance(plugin.publish, _NotImplementedPublishService)
+        assert plugin.publish.publish({}, "staging")["status"] == "not_implemented"
+
+
+@pytest.mark.parametrize("platform_id", ["launch", "gtm", "aep_websdk"])
+def test_registry_deploy_and_scan_are_wired(platform_id):
+    from core.platform.registry import (
+        _NotImplementedDeployClient,
+        _NotImplementedScanDetector,
+    )
+
+    plugin = PlatformRegistry.get(platform_id)
+    assert not isinstance(plugin.deploy, _NotImplementedDeployClient)
+    assert not isinstance(plugin.scan, _NotImplementedScanDetector)
+    assert isinstance(plugin.deploy, IDeployClient)
+    assert isinstance(plugin.scan, IScanDetector)
+    configured = plugin.deploy.configure({"access_token": "tok", "bearer_token": "tok"})
+    assert configured["status"] == "configured"
+    assert configured["platform"] in {platform_id, "launch", "gtm", "aep_websdk"}
+    scanned = plugin.scan.detect({"detected": True, "hasSatellite": True, "hasDataLayer": True, "hasAlloy": True})
+    assert scanned["detected"] is True
+    assert scanned["platform"] == plugin.id
+
+
 def test_registry_caches_singleton_per_platform():
     a = PlatformRegistry.get("launch")
     b = PlatformRegistry.get("adobe_launch")

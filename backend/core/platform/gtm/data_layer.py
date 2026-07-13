@@ -517,3 +517,7 @@ class GtmDataLayerService:
                 % (url, bool(g.get("detected")), len(dl), len(ga4))
             )
         return {"pages": pages}
+
+
+# Step 2.8 — architecture §5 / Appendix F.3 preferred name
+GtmDataLayerReader = GtmDataLayerService

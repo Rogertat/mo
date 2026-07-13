@@ -6,16 +6,19 @@ from core.validate.common import (
     ValidationCancelledError,
 )
 from core.validate.contract_checker import (
+    ContractChecker,
     CustomLogHandler,
     ExactValidationService,
     log_capture,
 )
-from core.validate.datalayer_checker import AsyncDataLayerService
+from core.validate.datalayer_checker import AsyncDataLayerService, DataLayerChecker
 
 __all__ = [
     "AsyncDataLayerService",
     "AsyncXrapper",
+    "ContractChecker",
     "CustomLogHandler",
+    "DataLayerChecker",
     "ExactValidationService",
     "LogCapture",
     "TimestampFormatter",

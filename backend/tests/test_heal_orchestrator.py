@@ -101,3 +101,54 @@ def test_governance_blocks_pending_deploy_request():
     )
     assert result["status"] == "failed"
     assert result["step"] == "governance"
+
+
+def test_proof_defaults_to_off_unless_opt_in(monkeypatch):
+    """Step 2 P2 — proof is available but not inline after heal by default."""
+    PlatformRegistry.clear_cache()
+    proof_calls = []
+
+    class _FakeHeal:
+        def execute(self, heal_rows, config):
+            return {"status": "completed", "ok": True}
+
+    class _FakeProof:
+        async def verify(self, url, expected_contract):
+            proof_calls.append(url)
+            return {"status": "passed"}
+
+    plugin = PlatformRegistry.get("aep_websdk")
+    monkeypatch.setattr(plugin, "heal", _FakeHeal())
+    monkeypatch.setattr(plugin, "proof", _FakeProof())
+
+    # Default path (matches /aep/trigger-implementation): skip_proof stays True
+    result = HealOrchestrator().start_heal(
+        platform="aep_websdk",
+        heal_rows=[],
+        config={
+            "config_id": 1,
+            "project_id": 1,
+            "skip_activity_log": True,
+            "skip_publish_proof": True,
+            "skip_proof": True,
+        },
+    )
+    assert result["proof"] is None
+    assert proof_calls == []
+
+    # Opt-in via run_proof
+    result2 = HealOrchestrator().start_heal(
+        platform="aep_websdk",
+        heal_rows=[],
+        config={
+            "config_id": 1,
+            "project_id": 1,
+            "skip_activity_log": True,
+            "skip_publish_proof": True,
+            "run_proof": True,
+            "url": "https://example.com",
+        },
+    )
+    assert result2["proof"]["status"] == "passed"
+    assert proof_calls == ["https://example.com"]
+    PlatformRegistry.clear_cache()

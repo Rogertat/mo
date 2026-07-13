@@ -377,3 +377,7 @@ class GtmValidationService:
         page_total = len(page_keys) if page_keys else total_pages
         self._log("GTM summary page total=%s (crawl total was %s)" % (page_total, total_pages))
         return self._generate_summary(page_total, scanned_pages)
+
+
+# Step 2.8 — keep GtmValidationService for validation-run parity with ExactValidationService.
+# Registry / heal-loop proof uses GtmProofDriver in heal_proof_driver.py (preferred proof name).

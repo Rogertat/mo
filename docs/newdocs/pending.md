@@ -2,7 +2,7 @@
 
 > **Generated from codebase review vs** [Target-Logical-Architecture-Implementation-Plan.md](./Target-Logical-Architecture-Implementation-Plan.md)  
 > **Date:** 2026-07-13  
-> **Overall:** Step 1 ~**100%** · Step 2 ~**85%** · Step 3 planned stories ~**100%** (with known debt)
+> **Overall:** Step 1 ~**100%** · Step 2 ~**100%** · Step 3 planned stories ~**100%** (with known debt)
 
 Use the detailed checklists below to close remaining work. Check boxes in those files as you finish items.
 
@@ -13,7 +13,7 @@ Use the detailed checklists below to close remaining work. Check boxes in those 
 | File | What to finish |
 |------|----------------|
 | **[pending-step1.md](./pending-step1.md)** | **Done** — root cleanup, Goals persistence, job queue, `core/` shims, `db/query` entities |
-| **[pending-step2.md](./pending-step2.md)** | Validate/GTM renames, shim removal gate, registry `audit`/`publish`/`deploy`/`scan` stubs, deploy_client extract |
+| **[pending-step2.md](./pending-step2.md)** | **Done** — renames, shims, registry audit/deploy/scan, publish Option B, deploy_client, proof defaults |
 | **[pending-deferred.md](./pending-deferred.md)** | 27 pytest failures, fat controller thinning, deploy greenfield split, optional post-phase work |
 
 ---
@@ -30,10 +30,12 @@ Use the detailed checklists below to close remaining work. Check boxes in those 
 
 ### Step 2
 
-- [ ] Add aliases: `ContractChecker`, `DataLayerChecker`, `GtmDataLayerReader`
-- [ ] Meet shim-removal gate (only `database.py` allowed long-term)
-- [ ] Wire registry `audit` (and decide publish Option A vs B)
-- [ ] Finish Launch `deploy_client` extraction from `adobe_aep_controller.py`
+- [x] Add aliases: `ContractChecker`, `DataLayerChecker`, `GtmDataLayerReader`
+- [x] Meet shim-removal gate (only `database.py` allowed long-term)
+- [x] Wire registry `audit` (publish Option B — inside heal)
+- [x] Finish Launch `deploy_client` extraction from `adobe_aep_controller.py`
+- [x] Wire registry `deploy` / `scan` slots
+- [x] Proof defaults: opt-in / separate endpoint (not inline)
 
 ### Deferred
 

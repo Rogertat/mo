@@ -157,15 +157,15 @@ def _is_validation_run_active() -> bool:
         return _validation_run_active
 
 
-# Import core services
+# Import core services (Step 2.8 preferred names; legacy names still exported from orchestrator)
 from core.validate.orchestrator import (
-    AsyncDataLayerService,
-    ExactValidationService,
+    ContractChecker,
+    DataLayerChecker,
     ValidationCancelledError,
     log_capture,
 )
-from core.platform.gtm.data_layer import GTM_PROBE_AGGREGATE_KEY
-
+from core.platform.gtm.data_layer import GTM_PROBE_AGGREGATE_KEY, GtmDataLayerReader
+from core.platform.gtm.proof_driver import GtmValidationService
 
 def _raise_if_validation_cancelled() -> None:
     if _validation_cancel_event.is_set():
@@ -258,10 +258,20 @@ class LogsResponse(BaseModel):
 async def validation_health():
     """Health check for validation service"""
     try:
-        # Test if core services can be imported
-        from core.validate.orchestrator import AsyncDataLayerService, ExactValidationService, log_capture
-        from core.platform.gtm.data_layer import GtmDataLayerService
+        # Test if core services can be imported (preferred + legacy names)
+        from core.validate.orchestrator import (
+            AsyncDataLayerService,
+            ContractChecker,
+            DataLayerChecker,
+            ExactValidationService,
+            log_capture,
+        )
+        from core.platform.gtm.data_layer import GtmDataLayerReader, GtmDataLayerService
         from core.platform.gtm.proof_driver import GtmValidationService
+
+        assert ContractChecker is ExactValidationService
+        assert DataLayerChecker is AsyncDataLayerService
+        assert GtmDataLayerReader is GtmDataLayerService
 
         # Read-only: health runs while validate-sync may be active; never clear the live buffer.
         log_line_count = len(log_capture.get_logs())
@@ -274,7 +284,10 @@ async def validation_health():
             "services": {
                 "AsyncDataLayerService": "available",
                 "ExactValidationService": "available",
+                "ContractChecker": "available",
+                "DataLayerChecker": "available",
                 "GtmDataLayerService": "available",
+                "GtmDataLayerReader": "available",
                 "GtmValidationService": "available",
                 "log_capture": "working"
             },
@@ -318,12 +331,12 @@ async def _fetch_configuration_from_api() -> tuple[int, str]:
 async def _initialize_validation_services(headless_mode: bool, cancel_event: threading.Event) -> tuple:
     """Initialize Adobe validation services"""
     try:
-        data_layer_service = AsyncDataLayerService(
+        data_layer_service = DataLayerChecker(
             headless=headless_mode,
             log_capture=log_capture,
             cancel_event=cancel_event,
         )
-        validation_service = ExactValidationService(log_capture=log_capture)
+        validation_service = ContractChecker(log_capture=log_capture)
         return data_layer_service, validation_service
     except Exception as service_error:
         logger.error(f"Failed to initialize services: {str(service_error)}")
@@ -332,9 +345,7 @@ async def _initialize_validation_services(headless_mode: bool, cancel_event: thr
 async def _initialize_gtm_validation_services(headless_mode: bool, cancel_event: threading.Event) -> tuple:
     """Initialize GTM validation services"""
     try:
-        from core.platform.gtm.data_layer import GtmDataLayerService
-        from core.platform.gtm.proof_driver import GtmValidationService
-        data_layer_service = GtmDataLayerService(
+        data_layer_service = GtmDataLayerReader(
             headless=headless_mode,
             log_capture=log_capture,
             cancel_event=cancel_event,

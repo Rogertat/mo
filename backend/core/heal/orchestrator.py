@@ -116,7 +116,8 @@ class HealOrchestrator:
             if not isinstance(heal_result, dict):
                 heal_result = {"status": "completed", "result": heal_result}
 
-        # 5. Publish — skipped when executor already published (production paths).
+        # 5. Publish — Option B: production heals publish inside executors.
+        # plugin.publish is a stub until greenfield IPublishService split; default skip.
         publish_result = None
         skip_publish = cfg.get("skip_publish")
         if skip_publish is None:

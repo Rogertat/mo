@@ -1,9 +1,12 @@
 """PlatformRegistry — resolve plugin bundles by canonical platform id (Step 2.2).
 
-Concrete heal/proof/rollback wrappers land in Phases 2.3–2.5. Until then,
-slots use ``_NotImplemented*`` stubs that satisfy Protocols and return
-``status: not_implemented`` so callers can resolve plugins without changing
-behavior (audit/heal keep existing if/else fallbacks).
+Wired slots (Step 2.3–2.8): heal, proof, rollback, audit, deploy, scan.
+Publish (Option B — honest capabilities): production Launch/GTM/AEP heals
+publish inside their heal executors. ``plugin.publish`` remains
+``_NotImplementedPublishService`` until a greenfield split extracts
+``IPublishService``. ``HealOrchestrator`` defaults ``skip_publish=True`` so it
+does not double-publish via the registry slot. Do not treat
+``plugin.publish`` as production-ready.
 """
 
 from __future__ import annotations
@@ -50,6 +53,8 @@ class _NotImplementedHealExecutor:
 
 
 class _NotImplementedPublishService:
+    """Stub — publish stays inside heal executors (Option B). See module docstring."""
+
     def publish(self, manifest: dict, environment: str) -> dict:
         return {"status": "not_implemented", "environment": environment}
 
@@ -95,15 +100,18 @@ def _stub_plugin(platform_id: str) -> PlatformPlugin:
 
 
 def _load_launch_plugin() -> PlatformPlugin:
+    from core.platform.launch.audit_adapter import LaunchAuditAdapter
+    from core.platform.launch.deploy_client import LaunchDeployClient
     from core.platform.launch.heal_executor import LaunchHealExecutor
     from core.platform.launch.proof_driver import LaunchProofDriver
     from core.platform.launch.rollback_executor import LaunchRollback
+    from core.platform.launch.scan_detector import LaunchScanDetector
 
     return PlatformPlugin(
         id=PLATFORM_LAUNCH,
-        audit=_NotImplementedAuditAdapter(),
-        scan=_NotImplementedScanDetector(),
-        deploy=_NotImplementedDeployClient(),
+        audit=LaunchAuditAdapter(),
+        scan=LaunchScanDetector(),
+        deploy=LaunchDeployClient(),
         heal=LaunchHealExecutor(),
         publish=_NotImplementedPublishService(),
         proof=LaunchProofDriver(),
@@ -112,15 +120,18 @@ def _load_launch_plugin() -> PlatformPlugin:
 
 
 def _load_gtm_plugin() -> PlatformPlugin:
+    from core.platform.gtm.audit_adapter import GtmAuditAdapter
+    from core.platform.gtm.deploy_client import GtmDeployClient
     from core.platform.gtm.heal_executor import GtmHealExecutor
     from core.platform.gtm.heal_proof_driver import GtmProofDriver
     from core.platform.gtm.rollback_executor import GtmRollback
+    from core.platform.gtm.scan_detector import GtmScanDetector
 
     return PlatformPlugin(
         id=PLATFORM_GTM,
-        audit=_NotImplementedAuditAdapter(),
-        scan=_NotImplementedScanDetector(),
-        deploy=_NotImplementedDeployClient(),
+        audit=GtmAuditAdapter(),
+        scan=GtmScanDetector(),
+        deploy=GtmDeployClient(),
         heal=GtmHealExecutor(),
         publish=_NotImplementedPublishService(),
         proof=GtmProofDriver(),
@@ -129,15 +140,18 @@ def _load_gtm_plugin() -> PlatformPlugin:
 
 
 def _load_aep_plugin() -> PlatformPlugin:
+    from core.platform.aep_websdk.audit_adapter import AepAuditAdapter
+    from core.platform.aep_websdk.deploy_client import AepDeployClient
     from core.platform.aep_websdk.heal_proof_driver import AepProofDriver
     from core.platform.aep_websdk.plugin_heal_executor import AepHealExecutor
     from core.platform.aep_websdk.rollback_executor import AepRollback
+    from core.platform.aep_websdk.scan_detector import AepScanDetector
 
     return PlatformPlugin(
         id=PLATFORM_AEP_WEBSDK,
-        audit=_NotImplementedAuditAdapter(),
-        scan=_NotImplementedScanDetector(),
-        deploy=_NotImplementedDeployClient(),
+        audit=AepAuditAdapter(),
+        scan=AepScanDetector(),
+        deploy=AepDeployClient(),
         heal=AepHealExecutor(),
         publish=_NotImplementedPublishService(),
         proof=AepProofDriver(),
