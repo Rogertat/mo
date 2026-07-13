@@ -11,6 +11,86 @@
 | 3 — Fix plan | ✅ APPROVED 2026-07-12 | Scope P1–P5 (F9 gestures deferred, decision D3). D1: user deploys interactions.html to the live server themselves. D2: heal-rule deploys allowed, ask right before each |
 | 4 — Fix + test-until-green | ✅ CAMPAIGN COMPLETE 2026-07-13: **48/70 closed live, 22 marked with reasons, 0 unaccounted** (see the overnight section + final summary table below) | F1–F8 landed (F9 gestures deferred, D3). Backend suite is a GREEN GATE again (990 passed / 0 failed in the AEP sweep; the 19 stale `cta`-retirement assertions were refreshed). LIVE: two-sided bench sweep — 48 keys, 75 scenarios, **0 false passes AND 0 missed passes**; Luma sweep; Authentication 6/6; keepalive + Image click; D2 deploy→prove→rollback cycle |
 
+# BACKLOG-13 RECIPE CAMPAIGN 2026-07-13 (day) — the 13 no-recipe keys get their heals
+
+> Living section; updated per closure cycle. Prerequisite work same day: **Heal Preview**
+> (Phase 4 "Preview first") is live — every deploy below runs preview → fingerprint →
+> apply, and the harness asserts previewed == applied per cycle
+> (docs/aep/Heal-Preview-Implementation.md).
+
+**Scope (exact UI labels):** Text input, Date picker, OTP input, Alert popup, Tooltip,
+Image zoom, Lightbox interaction, Gallery interaction, Loading indicators, Progress bars,
+Toast notifications, Password toggle, OTP verification. Gestures stay out of scope.
+
+**Recipes built + unit-tested (39 new tests green, suites diff-clean):** three proven
+templates — fieldChange (text/date/OTP entry, name = `%this.name%`, values NEVER sent),
+linkClicks click (the 8 click keys, `%AEP Heal - Click Name%` resolver + linkClicks.value=1),
+statusMessage impressions (loading `web.statusMessage.loading` / progress
+`web.statusMessage.progress`, constant names, enters-viewport firstEntry).
+
+**Alignments shipped with the recipes:**
+- Tooltip probe now hover-then-CLICKS (tooltip contracts are click-shaped on every platform;
+  hover-only could never fire a click rule — the hover-shown variant stays on the Hover
+  tooltip key).
+- OTP-verification probe clicks the VERIFY control after the digit fill (verification IS the
+  submit step; focus phase preserved for Launch/GTM contracts; digits never leave the page).
+- Click-name resolver gained an own-`alt` branch (an `img[role=button]` control resolved
+  name='' before — zoom/lightbox images).
+- Old `password_toggle/otp_verification stay unmapped` test updated to the new user-directed
+  contract (mapped WITH hard PII guards — no value token may appear; asserted).
+
+**DB reshape re-run (Roger-approved in the moment):** the colleague insert-if-missing reseed
+had AGAIN resurrected the 4 observe-only feedback rows (error/success/loading/progress,
+click-shaped) — re-deleted via the ratified idempotent migration, backup
+`backend/db/migration/backups/reshape_aep_blueprint_contracts_pre_20260713-160314.json`.
+Error/Success un-regressed; Loading/Progress unblocked. Suhail flag still stands.
+
+**Live batches (pairwise-disjoint selectors, asserted by unit test; strict guards as ever —
+exact contract eventType + beacon attributed to the row's own control, ambiguous → solo
+re-run, rollback + CDN-clean + bench-silence gate between batches):**
+
+| Batch | Recipes | Status |
+|---|---|---|
+| `input_fields` | text_input, date_picker, otp_input | ✅ **ALL 3 CLOSED.** Batch cycle #2: Text input + Date picker PROVEN (control-name), 9/9 rows FAIL→PASS, rollback 3→0, bench silent. OTP input ambiguous in-batch → automatic solo: FAIL→PASS FLIPPED (2 rows, only the OTP rule live — unambiguous), rollback 1→0, CDN clean, bench silent. preview==applied verified on all three deploys. Cycle #1 = the merge regression below (rollback+silence held) |
+| `overlay_auth_tail` | alert_popup, tooltip, password_toggle, otp_verification | **Alert popup + Tooltip + Password toggle PROVEN (control-name)** — all four FLIPPED FAIL→PASS (tooltip on "Rates info ⓘ" via the new hover-then-click probe; password toggle on the eye button), preview==applied verified, rollback 4→0, bench silent. OTP verification flipped batch-ambiguous → solo: **FAIL→PASS FLIPPED** (only the verify rule live — "Verify OTP" beacon unambiguous), rollback 1→0, CDN clean, bench silent. ✅ **ALL 4 CLOSED** |
+| `media_tail` | image_zoom, lightbox, gallery | ✅ **ALL 3 CLOSED** (cycle #2): all FLIPPED + **PROVEN control-name** ("Zoomable promo image" / "Open image in lightbox" / "Show image N" — the resolver's own-alt branch and ancestor climb both proven live), rollback 3→0, bench silent; clean-sweep gallery solo spot-check FLIPPED (1→0, silent). Cycle #1 = the probe-label finding below (all flipped, attribution ambiguous; rollback+silence held) |
+| `feedback_tail` | toast, loading_indicators, progress_bars | ✅ **ALL 3 CLOSED.** Batch: **Toast PROVEN (control-name** — beacon named by the toast's own copy). Loading + Progress failed the batch on TWO stacked causes, both fixed: (1) the colleague reseed resurrected their click-shaped registry rows AGAIN (strikes #3 at 17:18 and #4 at 18:12 — reshape re-run each time, backups kept); (2) the at-load-visible demo-strip spinner consumed the firstEntry impression during the alloy identity handshake (beacon flushed after the window). Fixes: reshape re-runs + a **below-fold loading primer** on the bench (strip-style, text-bearing — the deep `.ix-spin` span is unreliable in the audit context per the bench's own primer note). **Progress solo: FAIL→PASS FLIPPED** (clean window, `no_blueprint` absence → legacy observe verdict PASS). **Loading solo #4: FAIL→PASS FLIPPED** (4 calls on "Loading your offers…"), rollback 1→0 + silent every cycle |
+
+**END-STATE VERIFY (2026-07-13 18:26): PASS** — CDN development library serves `rules:[]`,
+zero RL ids in the bundle, config-61 manifest carries 0 active rules / 0 active data elements
+(`final-property-clean-verify.json`). Every deploy this campaign previewed first, applied with
+the fingerprint, and passed the previewed==applied assertion (11 for 11).
+
+**⚠ RESEED CADENCE (Suhail, Monday — now urgent):** the insert-if-missing reseed resurrected
+the 4 observe-only feedback rows FOUR times on 2026-07-13 alone (≈02:02-undo, 11:48Z, 17:18,
+18:12 local). Each re-run of the ratified reshape migration cleans it (4 backups kept today),
+but until his branch carries the new catalog every colleague-backend restart regresses
+error/success re-audits and would have blocked loading/progress closure. Consider the
+reshape-instead-of-delete hardening (seed loading/progress with honest statusMessage rows —
+insert-if-missing can't overwrite present rows) as the permanent fix — team decision.
+
+**SECOND LIVE-FOUND PROBE GAP (media_tail cycle #1, fixed):** hero_media rows were labelled
+by `inner_text → aria-label → "img media control"` — text-free images all fell to the tag
+fallback, so a correctly-named beacon ("Zoomable promo image") could never be attributed to
+its row. Fix: the probe now derives `control_label` with the SAME climb the click-name
+resolver uses (nearest actionable ancestor, text → aria-label/title → own alt → child alt),
+so row labels and beacon names agree by construction (hero_media_probe.py; 8 existing
+hero/carousel tests green).
+
+**LIVE-FOUND MERGE REGRESSION (cycle #1, fixed in-tree, 4 new unit tests):** the develop
+refactor removed the blueprint fallback — a prescriptive row with no site-crawled datalayer
+event now hard-fails `missing_datalayer` BEFORE any beacon is compared ("Site must push a
+data-layer interaction event; blueprint fallback is disabled"). Cycle #1's deployed
+fieldChange rules demonstrably FIRED (2 captured Edge calls per row) yet all 3 keys failed
+with the beacons never judged. That rule encodes the Launch/GTM worldview; on the Web SDK
+path the Edge XDM beacon IS the tracking — and it would equally regress re-audits of the
+ALREADY-CLOSED prescriptive keys (checkbox/radio/file_upload, text_link…) on any
+no-datalayer site. Fix: platform-guarded at all four `prefer_site_contract` sites in
+`prescriptive_probe.py` — `aep_websdk` keeps the BLUEPRINT contract when no site event
+exists (source labelled `aep_blueprint_contract`); Launch/GTM behavior byte-identical
+(their 5 pre-existing prescriptive test failures unchanged). ⚠ Flag to Suhail/Jothi with
+the other merge items.
+
 # OVERNIGHT RUN 2026-07-13 (hands-free) — every interaction accounted for
 
 **TALLY: 48 of 70 closed (full deploy → prove → rollback → silence, strict attribution) —
@@ -146,14 +226,14 @@ rules, verified via Reactor AND the CDN.
 | Scroll Interactions | **Sticky scroll** | ✅ closed | `aep_scroll_depth` | FAIL→PASS after depth-leg fix (own pageview window) | Yes | Yes |  |
 | Scroll Interactions | **Scroll reveal animation** | ✅ closed | `aep_scroll_depth` | WARN→PASS after depth-leg fix | Yes | Yes |  |
 | Scroll Interactions | **Parallax scroll** | ✅ closed | `aep_scroll_depth` | WARN→PASS after depth-leg fix | Yes | Yes |  |
-| Input Interactions | **Text input** | 📝 marked | — | Absence proven (FAIL on bench). No AEP recipe exists (WBS 7.x backlog) | No | n/a |  |
+| Input Interactions | **Text input** | ✅ closed | `aep_text_input_tracking` | FAIL→PASS PROVEN (control-name, batch `input_fields` 2026-07-13); fieldChange named %this.name% — typed text never sent | Yes | Yes | Backlog-13 campaign. |
 | Input Interactions | **Search input** | ✅ closed | `aep_internal_search_classified` | FAIL→PASS: internalSearch beacons named 'Internal search'; bench got a search card (it had NO search element — earlier INFO was correct) | Yes | Yes |  |
 | Input Interactions | **Form** | 📝 marked | `aep_form_submit_classified` | RECIPE PROVEN live (trusted-click experiment: formSubmit beacon from the deployed rule + rollback+silence) but the audit row cannot flip: form_engine.py's submit simulation is synthetic in-page clicks that produce zero Edge requests | Rule fires (proven) | Yes | DECISION: fix belongs in colleague-owned form_engine.py (trusted clicks). |
 | Input Interactions | **Checkbox selection** | ✅ closed | `aep_checkbox_tracking` | FAIL→PASS ×2, fieldChange, control-name attribution | Yes | Yes |  |
 | Input Interactions | **Radio button selection** | ✅ closed | `aep_radio_tracking` | FAIL→PASS ×2, fieldChange named by clicked values | Yes | Yes |  |
-| Input Interactions | **Date picker** | 📝 marked | — | Absence proven. No AEP recipe exists (WBS 7.x backlog) | No | n/a |  |
+| Input Interactions | **Date picker** | ✅ closed | `aep_date_picker_tracking` | FAIL→PASS PROVEN (control-name, batch `input_fields`); fieldChange named ixDatePicker | Yes | Yes | Backlog-13 campaign. |
 | Input Interactions | **File upload** | ✅ closed | `aep_file_upload_tracking` | FAIL→PASS, fileUpload eventType, field-name only (no filename) | Yes | Yes |  |
-| Input Interactions | **OTP input** | 📝 marked | — | Absence proven. No AEP recipe exists (WBS 7.x backlog) | No | n/a |  |
+| Input Interactions | **OTP input** | ✅ closed | `aep_otp_input_tracking` | Batch-ambiguous → solo: FAIL→PASS FLIPPED ×2 rows (only the OTP rule live); fieldChange named by FIELD id — digits NEVER leave the page | Yes | Yes | Backlog-13 campaign; hard PII guard unit-asserted. |
 | Selection Interactions | **Dropdown menus** | ✅ closed | `aep_dropdown_tracking` | 3/4 rows FAIL→PASS with %this.@cleanText% names | Yes | Yes | 4th row = native <select> change-vs-click caveat (documented in plan.py). |
 | Selection Interactions | **Multi-select dropdown** | ✅ closed | `aep_multi_select_tracking` | FAIL→PASS in selection batch, control-name attribution | Yes | Yes |  |
 | Selection Interactions | **Tabs** | ✅ closed | `aep_tab_tracking` | FAIL→PASS in selection batch, control-name attribution | Yes | Yes |  |
@@ -163,8 +243,8 @@ rules, verified via Reactor AND the CDN.
 | Selection Interactions | **Location selection** | ✅ closed | — | auto-collected branch-finder button (bench card added 07-12) | n/a (already tracked) | n/a | New ground truth: auto-collection covers more than anchors/submits. |
 | Popup & Overlay Interactions | **Pop up interaction** | 📝 marked | `aep_button_click_tracking` | INFO on the scoped-CTA path in every run — the pop-up elements exist on the bench but the discovery classifier never maps them to this key (placement mapping covers 3/8 slots) | No | n/a | Blocked on the colleague-owned discovery placement-mapping decision (existing item). |
 | Popup & Overlay Interactions | **Modal interaction** | ✅ closed | `aep_modal_tracking` | FAIL→PASS (batch, control-name) + re-flips in 2 solos | Yes | Yes |  |
-| Popup & Overlay Interactions | **Alert popup** | 📝 marked | — | Absence proven. No AEP recipe exists (WBS 7.x backlog) | No | n/a |  |
-| Popup & Overlay Interactions | **Tooltip** | 📝 marked | — | Absence proven. No AEP recipe exists (WBS 7.x backlog) | No | n/a |  |
+| Popup & Overlay Interactions | **Alert popup** | ✅ closed | `aep_alert_popup_tracking` | FAIL→PASS PROVEN (control-name, batch `overlay_auth_tail`) — linkClicks on the alert's own button | Yes | Yes | Backlog-13 campaign. |
+| Popup & Overlay Interactions | **Tooltip** | ✅ closed | `aep_tooltip_tracking` | FAIL→PASS PROVEN (control-name) on "Rates info ⓘ" | Yes | Yes | Probe aligned hover-then-CLICK (tooltip contracts are click-shaped on every platform; hover-shown stays on the Hover tooltip key). |
 | Popup & Overlay Interactions | **Side drawer** | ✅ closed | `aep_side_drawer_tracking` | FAIL→PASS in overlay_nav batch, control-name attribution | Yes | Yes |  |
 | Popup & Overlay Interactions | **Full-screen overlay** | ✅ closed | `aep_overlay_impression_tracking` | FAIL→PASS; web.overlay.impression beacon captured when the overlay opened inside the probe window | Yes | Yes | Three stacked defects fixed: engine dismissal deleted the scoped sample; the probe only dismissed an already-consumed impression; the rule selector had no fullscreen rung. |
 | Navigation Interactions | **Menu navigation** | ✅ closed | — | Luma's own instrumentation, attributed | n/a (already tracked) | n/a |  |
@@ -181,23 +261,26 @@ rules, verified via Reactor AND the CDN.
 | Media Interactions | **Hero banner interaction** | 📝 marked | `aep_button_click_tracking` | INFO on the scoped-CTA path in every run — same discovery placement-mapping gap as Pop up interaction | No | n/a | Blocked on the colleague-owned discovery placement-mapping decision (existing item). |
 | Media Interactions | **Carousel/slider** | ✅ closed | `aep_carousel_tracking` | FAIL→PASS solo; beacons named by the arrows' own glyphs | Yes | Yes | Probe selector widened (container-scoped arrow rungs). |
 | Media Interactions | **Video play/pause** | ✅ closed | `aep_video_play_tracking` | FAIL→PASS solo; media-play delegate fires only on real playback | Yes | Yes | core::events::media-play validated live. |
-| Media Interactions | **Image zoom** | 📝 marked | — | Absence proven. No AEP recipe exists (WBS 7.x backlog) | No | n/a |  |
-| Media Interactions | **Lightbox interaction** | 📝 marked | — | Absence proven. No AEP recipe exists (WBS 7.x backlog) | No | n/a |  |
-| Media Interactions | **Gallery interaction** | 📝 marked | — | Absence proven. No AEP recipe exists (WBS 7.x backlog) | No | n/a |  |
-| Feedback Interactions | **Loading indicators** | 📝 marked | — | Absence proven (observe-only). No AEP recipe exists (WBS 7.x backlog) | No | n/a |  |
-| Feedback Interactions | **Progress bars** | 📝 marked | — | Absence proven (observe-only). No AEP recipe exists (WBS 7.x backlog) | No | n/a |  |
+| Media Interactions | **Image zoom** | ✅ closed | `aep_image_zoom_tracking` | FAIL→PASS PROVEN (control-name, batch `media_tail` #2) — beacon "Zoomable promo image" via the resolver's NEW own-alt branch | Yes | Yes | Backlog-13 campaign. |
+| Media Interactions | **Lightbox interaction** | ✅ closed | `aep_lightbox_tracking` | FAIL→PASS PROVEN (control-name) — beacon "Open image in lightbox" (own-alt) | Yes | Yes | Backlog-13 campaign. |
+| Media Interactions | **Gallery interaction** | ✅ closed | `aep_gallery_tracking` | FAIL→PASS PROVEN (control-name) — beacons "Show image N" (ancestor-climb) + clean-sweep solo spot-check FLIPPED | Yes | Yes | Backlog-13 campaign. |
+| Feedback Interactions | **Loading indicators** | ✅ closed | `aep_loading_indicator_tracking` | Solo #4: FAIL→PASS FLIPPED — web.statusMessage.loading impression on the below-fold primer "Loading your offers…" (4 calls in-window) | Yes | Yes | Needed reseed re-deletes ×2 + the below-fold primer (at-load impressions queue behind the identity handshake). |
+| Feedback Interactions | **Progress bars** | ✅ closed | `aep_progress_bar_tracking` | Solo: FAIL→PASS FLIPPED — web.statusMessage.progress impression on `progress#ixProgress` (2 calls in-window, clean registry window) | Yes | Yes | Backlog-13 campaign. |
 | Feedback Interactions | **Success messages** | ✅ closed | `aep_success_message_tracking` | FAIL→PASS solo (impression rule, banner enters view) | Yes | Yes | Needed the feedback-row re-delete (colleague reseed ×2). |
 | Feedback Interactions | **Error messages** | ✅ closed | `aep_error_message_tracking` | FAIL→PASS; statusMessage.error beacons named 'Error message' on the row's own banner | Yes | Yes | Needed the feedback-row re-delete (colleague reseed ×2). |
-| Feedback Interactions | **Toast notifications** | 📝 marked | — | Absence proven. No AEP recipe exists (WBS 7.x backlog) | No | n/a |  |
+| Feedback Interactions | **Toast notifications** | ✅ closed | `aep_toast_tracking` | FAIL→PASS PROVEN (control-name, batch `feedback_tail`) — linkClicks named by the toast's own copy | Yes | Yes | Backlog-13 campaign. |
 | Feedback Interactions | **Confirmation dialogs** | ✅ closed | `aep_modal_tracking` | FAIL→PASS; beacon linkClicks named 'Dismiss' = its own dialog button | Yes | Yes | Two live-found defects fixed: alertdialog selector + probe any-button rung. |
 | Authentication Interactions | **Login** | ✅ closed | `aep_login_tracking` | live PASS Luma + bench; auth batch verdicts proven | Yes | Yes |  |
 | Authentication Interactions | **Signup** | ✅ closed | `aep_signup_tracking` | live PASS Luma + bench ('Create account') | Yes | Yes |  |
-| Authentication Interactions | **Password toggle** | 📝 marked | — | Absence proven. No AEP recipe exists (WBS 7.x backlog) | No | n/a |  |
-| Authentication Interactions | **OTP verification** | 📝 marked | — | Absence proven. No AEP recipe exists (WBS 7.x backlog) | No | n/a |  |
+| Authentication Interactions | **Password toggle** | ✅ closed | `aep_password_toggle_tracking` | FAIL→PASS PROVEN (control-name, batch `overlay_auth_tail`) — beacon = the eye button's own UI copy, never the field | Yes | Yes | Hard PII guard unit-asserted (no value token). |
+| Authentication Interactions | **OTP verification** | ✅ closed | `aep_otp_verification_tracking` | Batch-ambiguous → solo: FAIL→PASS FLIPPED — linkClicks named "Verify OTP" (the verify button); digits never sent | Yes | Yes | Probe aligned: fill digit + CLICK the verify control (focus phase preserved for Launch/GTM). |
 | Authentication Interactions | **Forgot password** | ✅ closed | — | auto-collected, attributed | n/a (already tracked) | n/a |  |
 | Authentication Interactions | **Social login** | ✅ closed | `aep_social_login_tracking` | FAIL→PASS ×2 ('Continue with Google/Facebook') | Yes | Yes |  |
 
-**Tally:** {'closed': 48, 'marked': 22}
+**Tally:** {'closed': 61, 'marked': 9} — backlog-13 campaign (2026-07-13 day) closed all 13
+no-recipe keys; the 9 remaining marked rows are: Form (form_engine trusted-clicks decision),
+Pop up + Hero banner (discovery placement-mapping decision), Horizontal scroll (needs its own
+signal), and the 5 gestures (out of scope — no Core touch delegates).
 
 > The per-category tables further down are the 2026-07-12 working ledgers; where they disagree with this table, THIS table is the end state.
 

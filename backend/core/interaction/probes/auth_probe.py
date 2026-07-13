@@ -315,6 +315,21 @@ async def run_auth_probe(
                 await page.wait_for_timeout(300)
             except Exception:
                 pass
+            # OTP VERIFICATION is the submit step, not the typing: after entering a digit,
+            # click the verify control so click-shaped contracts (and click rules) can
+            # fire. focus/fill stays first — Launch/GTM contracts assert the focus phase.
+            # Only the button is clicked; digits never leave the page (2026-07-13
+            # backlog-13 alignment).
+            try:
+                verify = page.locator(
+                    "button[id*='verify' i], button[class*='verify' i], "
+                    "button[id*='otp' i], [class*='otp' i] button, "
+                    "form[id*='otp' i] [type='submit']"
+                ).first
+                if await verify.is_visible():
+                    await verify.click(timeout=3000)
+            except Exception:
+                pass
 
         return _action
 

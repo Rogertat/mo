@@ -8316,7 +8316,18 @@ async def execute_implementation(
                 from core.heal.gap_resolver import new_correlation_id
 
                 heal_config_data = autotag_service._get_config_data(request.xdr_config)
-                aep_heal_plan = build_aep_heal_plan(heal_config_data, heal_context)
+                # Phase 4 preview-then-apply: when the trigger verified a preview fingerprint it
+                # threads the verified plan object here — apply THAT verbatim (the plan shown IS
+                # the plan run). Without a preview the plan is built exactly as before.
+                _preview_plan = (
+                    heal_context.pop("preview_plan", None)
+                    if isinstance(heal_context, dict)
+                    else None
+                )
+                if isinstance(_preview_plan, dict) and _preview_plan.get("fixes") is not None:
+                    aep_heal_plan = _preview_plan
+                else:
+                    aep_heal_plan = build_aep_heal_plan(heal_config_data, heal_context)
                 # Mint a heal correlation id (stamped into the deployed XDM via run_aep_heal_fix)
                 # and remember the target URL, so a later read-only /aep/heal-runtime-proof (and the
                 # scheduled re-check) can prove THIS heal fired. Both are persisted below.

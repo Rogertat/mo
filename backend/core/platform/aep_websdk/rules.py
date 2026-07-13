@@ -55,6 +55,11 @@ def click_name_resolver_source() -> str:
         "if (!t && el.getAttribute) {\n"
         "  t = el.getAttribute('aria-label') || el.getAttribute('title') || '';\n"
         "}\n"
+        "if (!t && el.tagName === 'IMG' && el.getAttribute) {\n"
+        "  // The control IS the image (e.g. a zoomable img with role=button): its own alt\n"
+        "  // is the human name — the child-img branch below can't see it.\n"
+        "  t = el.getAttribute('alt') || '';\n"
+        "}\n"
         "if (!t && el.querySelector) {\n"
         "  var img = el.querySelector('img[alt]');\n"
         "  if (img) t = img.getAttribute('alt') || '';\n"
@@ -344,6 +349,22 @@ TRIGGER_EVENT_DELEGATES = {
     "fileupload": CORE_CHANGE_EVENT_DELEGATE,
     "popupimpression": CORE_ENTERS_VIEWPORT_EVENT_DELEGATE,
     "overlayimpression": CORE_ENTERS_VIEWPORT_EVENT_DELEGATE,
+    # Backlog 13 (2026-07-13). Input entry is a native `change`; the click tail rides the
+    # live-proven click delegate on control-scoped selectors; loading/progress are
+    # impressions (enters-viewport, like the statusMessage family).
+    "textinput": CORE_CHANGE_EVENT_DELEGATE,
+    "datechange": CORE_CHANGE_EVENT_DELEGATE,
+    "otpchange": CORE_CHANGE_EVENT_DELEGATE,
+    "alertpopupclick": CORE_CLICK_EVENT_DELEGATE,
+    "tooltipclick": CORE_CLICK_EVENT_DELEGATE,
+    "imagezoomclick": CORE_CLICK_EVENT_DELEGATE,
+    "lightboxclick": CORE_CLICK_EVENT_DELEGATE,
+    "galleryclick": CORE_CLICK_EVENT_DELEGATE,
+    "toastclick": CORE_CLICK_EVENT_DELEGATE,
+    "passwordtoggleclick": CORE_CLICK_EVENT_DELEGATE,
+    "otpverifyclick": CORE_CLICK_EVENT_DELEGATE,
+    "loadingimpression": CORE_ENTERS_VIEWPORT_EVENT_DELEGATE,
+    "progressimpression": CORE_ENTERS_VIEWPORT_EVENT_DELEGATE,
 }
 
 
@@ -605,6 +626,120 @@ def default_event_settings(trigger: str) -> Dict[str, Any]:
         return {
             "elementSelector": '[class*="overlay" i], [class*="takeover" i], '
                                '[class*="interstitial" i], [class*="fullscreen" i]',
+            "frequency": "firstEntry",
+        }
+    if t == "textinput":
+        # Free-text entry. Mirrors input_probe's text selector but EXCLUDES OTP-shaped
+        # boxes (they are type=text too — the OTP recipe owns them; exclusions keep the
+        # input_fields batch selectors pairwise disjoint).
+        return {
+            "elementSelector": 'input[type="text"]:not([role="searchbox"])'
+                               ':not([name*="otp" i]):not([id*="otp" i])'
+                               ':not([inputmode="numeric"][maxlength="1"]), '
+                               'textarea',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "datechange":
+        return {
+            "elementSelector": 'input[type="date"], input[type="datetime-local"], '
+                               '.datepicker, [class*="datepicker" i]',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "otpchange":
+        # Mirrors input_probe's OTP selector. The payload carries only %this.name% —
+        # digits are credentials and never leave the page.
+        return {
+            "elementSelector": 'input[autocomplete="one-time-code"], '
+                               'input[inputmode="numeric"][maxlength="1"], '
+                               'input[name*="otp" i], input[id*="otp" i], '
+                               'input[aria-label*="otp" i]',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "alertpopupclick":
+        # Buttons inside alert surfaces (alertdialog/alert roles + the common class
+        # conventions). Esc/backdrop dismissals are invisible to a click rule (same
+        # documented undercount as modalclick).
+        return {
+            "elementSelector": '[role="alertdialog"] button, .alert-dialog button, '
+                               '[class*="alert-modal" i] button, '
+                               '[class*="alert-card" i] button, [role="alert"] button',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "tooltipclick":
+        # Click/tap-to-show tooltip triggers. Hover-shown tooltips belong to the hover
+        # recipe (mouseover trigger) — this covers the tap/ⓘ-icon interaction.
+        return {
+            "elementSelector": '[data-tooltip], [data-bs-toggle="tooltip"], '
+                               '[role="tooltip"], [class*="tooltip-trigger" i]',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "imagezoomclick":
+        return {
+            "elementSelector": '.zoom-trigger, [data-zoom], button[aria-label*="zoom" i], '
+                               '[class*="zoom" i]:not([class*="zoom-on-hover" i])',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "lightboxclick":
+        return {
+            "elementSelector": '[data-lightbox], .lightbox, a[rel="lightbox"], '
+                               '[class*="photoswipe" i], [class*="featherlight" i]',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "galleryclick":
+        return {
+            "elementSelector": '[data-gallery] a, [data-gallery] img, [data-gallery] button, '
+                               '.gallery a, .gallery img, [class*="masonry" i] a',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "toastclick":
+        # Clicks ON a toast/snackbar (dismiss or action). Mirrors feedback_probe's toast
+        # selector; [role="status"][aria-live] is the accessibility contract for toasts.
+        return {
+            "elementSelector": '.toast, [class*="toast" i], [class*="snackbar" i], '
+                               '[role="status"][aria-live]',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "passwordtoggleclick":
+        # The show/hide-password eye control. The rule captures the BUTTON's UI copy via
+        # the click-name resolver — never the password field or its value.
+        return {
+            "elementSelector": 'button[aria-label*="password" i], '
+                               '[class*="password-toggle" i], [class*="show-password" i], '
+                               '[class*="hide-password" i]',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "otpverifyclick":
+        # The verify/submit step of an OTP flow — a click on the verify control, never
+        # the digit boxes (those belong to otpchange, and their values never leave).
+        return {
+            "elementSelector": 'button[id*="verify" i], button[class*="verify" i], '
+                               'button[id*="otp" i], [class*="otp" i] button, '
+                               'form[id*="otp" i] [type="submit"]',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "loadingimpression":
+        # Loading-state impression. Spinner/loading conventions + aria-busy; deliberately
+        # NO [role="progressbar"] rung — that surface belongs to progressimpression (keeps
+        # the feedback batch selectors disjoint).
+        return {
+            "elementSelector": '.spinner, .loading, [class*="spinner" i], [aria-busy="true"]',
+            "frequency": "firstEntry",
+        }
+    if t == "progressimpression":
+        return {
+            "elementSelector": 'progress, [role="progressbar"], .progress-bar, '
+                               '[class*="progress-bar" i]',
             "frequency": "firstEntry",
         }
     if t == "errormessage":
