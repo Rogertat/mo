@@ -35,8 +35,9 @@ except Exception:
     MYSQL_CONFIG = None  # type: ignore[assignment]
     get_db = None  # type: ignore[assignment]
 
-from middleware.jwt_auth import get_optional_current_user
+from middleware.jwt_auth import get_current_user, get_optional_current_user
 from models import UserDB
+from core.governance.deploy_authz import deny_viewer_write
 from core.governance.activity_log import log_activity
 
 _VALIDATION_REDIS_KEY = "xdr:validate_sync:lock"
@@ -662,8 +663,11 @@ def _build_validation_response(
 
 
 @router.post("/abort")
-async def validation_abort_request():
+async def validation_abort_request(
+    current_user: UserDB = Depends(get_current_user),
+):
     """Cooperative cancel: active validate-sync stops between Playwright pages or after link crawl."""
+    deny_viewer_write(current_user)
     active = _is_validation_run_active()
     if active:
         _validation_cancel_event.set()
@@ -678,11 +682,14 @@ async def validation_abort_request():
 async def validate_synchronous(
     request: ValidationRequest,
     db=Depends(get_db),
-    current_user: Optional[UserDB] = Depends(get_optional_current_user),
+    current_user: UserDB = Depends(get_current_user),
 ):
     """
     Synchronous validation that replicates exact main.py behavior
     """
+    # Read-only viewers must not launch live browser runs or take the
+    # single-flight validation lock (all validate-* endpoints funnel here).
+    deny_viewer_write(current_user)
     if not _begin_redis_validation_lock():
         logger.warning("validate-sync rejected: validation already in progress (Redis)")
         raise HTTPException(
@@ -1159,7 +1166,7 @@ async def validate_custom_config(
     headless: bool = False,
     validation_type: str = "adobe",
     db=Depends(get_db),
-    current_user: Optional[UserDB] = Depends(get_optional_current_user),
+    current_user: UserDB = Depends(get_current_user),
 ):
     """
     Custom validation with specific parameters.
@@ -1178,7 +1185,7 @@ async def validate_custom_config(
 async def validate_gtm(
     request: ValidationRequest,
     db=Depends(get_db),
-    current_user: Optional[UserDB] = Depends(get_optional_current_user),
+    current_user: UserDB = Depends(get_current_user),
 ):
     """GTM/GA4 validation; same JSON body as validate-sync (client sends POST body, not query)."""
     url = normalize_website_url(request.website_url) if request.website_url else None
@@ -1274,7 +1281,7 @@ async def validate_batch(
     headless: bool = False,
     validation_type: str = "adobe",
     db=Depends(get_db),
-    current_user: Optional[UserDB] = Depends(get_optional_current_user),
+    current_user: UserDB = Depends(get_current_user),
 ):
     """
     Batch validation for multiple URLs.

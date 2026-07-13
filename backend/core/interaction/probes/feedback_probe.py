@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
 
@@ -16,6 +17,16 @@ from core.interaction.probes.probe_common import (
 logger = logging.getLogger(__name__)
 
 MAX_PROBES_PER_SUBTYPE = 2
+
+# Observe-only keys where the IMPRESSION is the interaction: seeing the message IS the event a
+# deployed enters-viewport rule tracks. For these, F7's pre-window scroll is self-defeating on
+# AEP — it fires (and, with frequency=firstEntry, CONSUMES) the impression before the capture
+# window opens (live 2026-07-12: error/success rules deployed + firing, 0 calls in-window). In
+# aep mode these probes get a fresh navigation and scroll the message into view INSIDE the
+# window instead.
+_IMPRESSION_OBSERVE_KEYS = frozenset(
+    {"loading_indicators", "progress_bars", "success_messages", "error_messages"}
+)
 
 FEEDBACK_SUBTYPE_KEYS = frozenset(
     {
@@ -62,6 +73,47 @@ _SCENARIO_IDS = {
 }
 
 InteractBuilder = Callable[[Any, str], Callable[[], Awaitable[None]]]
+
+
+def _dialog_interact_builder(target, _tag=""):
+    """Answer a confirmation dialog the way a user would: through one of its buttons.
+
+    Preference order: an explicit Confirm/OK/Yes, then Cancel/No, then ANY visible button,
+    and only then the dialog container itself. The any-button rung exists because click
+    rules match `… button` selectors — a click on the dialog DIV can never fire them
+    (live 0-calls, 2026-07-13: a dialog whose only button said "Dismiss" fell through
+    both text heuristics and the probe clicked the container three runs straight)."""
+
+    async def _action() -> None:
+        confirm = target.locator(
+            "button:has-text('Confirm'), button:has-text('OK'), "
+            "button:has-text('Yes'), [class*='confirm']"
+        ).first
+        cancel = target.locator(
+            "button:has-text('Cancel'), button:has-text('No'), [class*='cancel']"
+        ).first
+        try:
+            if await confirm.is_visible():
+                await confirm.click(timeout=3000)
+                return
+        except Exception:
+            pass
+        try:
+            if await cancel.is_visible():
+                await cancel.click(timeout=3000)
+                return
+        except Exception:
+            pass
+        try:
+            any_button = target.locator("button, [role='button']").first
+            if await any_button.is_visible():
+                await any_button.click(timeout=3000)
+                return
+        except Exception:
+            pass
+        await target.click(timeout=3000)
+
+    return _action
 
 
 async def _probe_control(
@@ -114,10 +166,26 @@ async def _run_selector_subtype(
     locator = page.locator(selector)
     total = await locator.count()
     tested = 0
+    impression_mode = (
+        str(platform or "").strip().lower() == "aep_websdk"
+        and subtype_key in _IMPRESSION_OBSERVE_KEYS
+    )
 
     for index in range(total):
         if tested >= MAX_PROBES_PER_SUBTYPE:
             break
+        if impression_mode:
+            # Fresh navigation: resets the deployed rule's firstEntry state AND the scroll
+            # position, so THIS probe's in-window scroll can earn the impression beacon
+            # (element handles from before the reload are stale — re-locate).
+            try:
+                await page.goto(page.url.split("#")[0], wait_until="domcontentloaded",
+                                timeout=45000)
+                await asyncio.sleep(2.0)
+            except Exception as nav_exc:
+                logger.debug("feedback %s: pre-probe reload failed (%s); continuing",
+                             subtype_key, nav_exc)
+            locator = page.locator(selector)
         control = locator.nth(index)
         try:
             if not await control.is_visible():
@@ -126,7 +194,21 @@ async def _run_selector_subtype(
             label = (await control.inner_text() or "").strip()
             aria = (await control.get_attribute("aria-label") or "").strip()
             control_label = label or aria or f"{tag} feedback"
-            interact = build_interact(control, tag)
+            if impression_mode:
+                # The impression IS the interaction — the scroll happens INSIDE the capture
+                # window (wrapping the observe action); no pre-window scroll.
+                base_interact = build_interact(control, tag)
+
+                async def _scroll_then_observe(control=control, base=base_interact) -> None:
+                    await scroll_control_into_view_if_needed(control, timeout=3000)
+                    await base()
+
+                interact = _scroll_then_observe
+            else:
+                # F7: bring the control into view BEFORE the capture window opens, so a
+                # site scroll beacon fired by this scroll can't contaminate the evidence
+                await scroll_control_into_view_if_needed(control, timeout=3000)
+                interact = build_interact(control, tag)
             scenarios.append(
                 await _probe_control(
                     page,
@@ -177,7 +259,6 @@ async def run_feedback_probe(
 
     def _observe_interact(target, _tag=""):
         async def _action() -> None:
-            await scroll_control_into_view_if_needed(target, timeout=3000)
             try:
                 await page.wait_for_timeout(800)
             except Exception:
@@ -187,7 +268,6 @@ async def run_feedback_probe(
 
     def _click_interact(target, _tag=""):
         async def _action() -> None:
-            await scroll_control_into_view_if_needed(target, timeout=3000)
             await target.click(timeout=3000)
             try:
                 await page.wait_for_timeout(400)
@@ -196,31 +276,7 @@ async def run_feedback_probe(
 
         return _action
 
-    def _dialog_interact(target, _tag=""):
-        async def _action() -> None:
-            await scroll_control_into_view_if_needed(target, timeout=3000)
-            confirm = target.locator(
-                "button:has-text('Confirm'), button:has-text('OK'), "
-                "button:has-text('Yes'), [class*='confirm']"
-            ).first
-            cancel = target.locator(
-                "button:has-text('Cancel'), button:has-text('No'), [class*='cancel']"
-            ).first
-            try:
-                if await confirm.is_visible():
-                    await confirm.click(timeout=3000)
-                    return
-            except Exception:
-                pass
-            try:
-                if await cancel.is_visible():
-                    await cancel.click(timeout=3000)
-                    return
-            except Exception:
-                pass
-            await target.click(timeout=3000)
-
-        return _action
+    _dialog_interact = _dialog_interact_builder
 
     subtype_runners = {
         "loading_indicators": lambda: _run_selector_subtype(

@@ -43,15 +43,15 @@ def test_any_interaction_audit_enabled_scoped_hover_only(monkeypatch):
     from core.audit.interaction_scope import any_interaction_audit_enabled
 
     monkeypatch.setattr(
-        "core.audit_interaction_scope._probe_scope_keys",
+        "core.audit.interaction_scope._probe_scope_keys",
         lambda session=None: frozenset({"hover", "click_phone"}),
     )
     monkeypatch.setattr(
-        "core.audit_interaction_scope._heavy_cta_scope_keys",
+        "core.audit.interaction_scope._heavy_cta_scope_keys",
         lambda session=None: frozenset({"cta"}),
     )
     monkeypatch.setattr(
-        "core.audit_interaction_scope._scope_keys_for_gate",
+        "core.audit.interaction_scope._scope_keys_for_gate",
         lambda gate, session=None: frozenset(),
     )
 
@@ -66,15 +66,15 @@ def test_any_interaction_audit_enabled_scoped_empty_gates(monkeypatch):
     from core.audit.interaction_scope import any_interaction_audit_enabled
 
     monkeypatch.setattr(
-        "core.audit_interaction_scope._probe_scope_keys",
+        "core.audit.interaction_scope._probe_scope_keys",
         lambda session=None: frozenset({"hover"}),
     )
     monkeypatch.setattr(
-        "core.audit_interaction_scope._heavy_cta_scope_keys",
+        "core.audit.interaction_scope._heavy_cta_scope_keys",
         lambda session=None: frozenset({"cta"}),
     )
     monkeypatch.setattr(
-        "core.audit_interaction_scope._scope_keys_for_gate",
+        "core.audit.interaction_scope._scope_keys_for_gate",
         lambda gate, session=None: frozenset(),
     )
 

@@ -664,7 +664,8 @@ class TestIntegration:
         user_data = {
             "name": "Integration Test User",
             "email": "integration@test.com",
-            "role": "user",
+            # Approval gate: role is honored and validated (admin|editor|viewer).
+            "role": "editor",
             "password": "integration123"
         }
 

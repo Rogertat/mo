@@ -67,6 +67,21 @@ def test_hero_media_subtype_keys_for_scope_filters_to_selected():
     assert keys == {"carousel_slider"}
 
 
+def test_carousel_probe_selector_reaches_realistic_arrows():
+    """Live INFO 2026-07-13: arrows labeled aria-label="Next slide" with an "…-arrow" class
+    inside a carousel container matched none of the original rungs — the probe reported the
+    carousel absent on a page that had one. The added rungs stay container-scoped so
+    pagination's "Next page" buttons remain out of reach."""
+    from core.interaction.probes.hero_media_probe import _SUBTYPE_SELECTORS
+
+    selector = _SUBTYPE_SELECTORS["carousel_slider"]
+    assert "[class*='carousel' i] button[aria-label*='next' i]" in selector
+    assert "[class*='slider' i] button[aria-label*='next' i]" in selector
+    assert "[class*='carousel' i] button[class*='arrow' i]" in selector
+    # the pre-existing rungs must survive the widening
+    assert ".swiper-button-next" in selector and ".slick-next" in selector
+
+
 def test_feedback_subtype_keys_for_scope_unrestricted():
     runner = InteractionScopeRunner(interaction_scope=None)
     keys = feedback_subtype_keys_for_scope(runner)

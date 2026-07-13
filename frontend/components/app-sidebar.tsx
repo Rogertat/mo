@@ -1,8 +1,11 @@
 "use client"
 
-import { Settings, Home, Menu, FileSearch } from "lucide-react"
+import { Settings, Home, Menu, FileSearch, ClipboardCheck } from "lucide-react"
 import { Link, useLocation } from "react-router-dom"
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback } from "react"
+
+import { listDeployRequests } from "@/lib/api/approvals-api"
+import { useVisibleInterval } from "@/hooks/use-visible-interval"
 
 import {
   Sidebar,
@@ -69,12 +72,30 @@ export function AppSidebar() {
   }, [pathname])
 
   // Define menu items
+  const normalizedRole = String(user?.role || "").trim().toLowerCase()
   const roleDisplayName = (() => {
-    const role = String(user?.role || "").trim().toLowerCase()
-    if (role === "viewer") return "Analyst"
-    if (!role) return "Employee"
-    return user?.role
+    if (normalizedRole === "admin") return "Admin"
+    if (normalizedRole === "editor") return "Editor"
+    if (normalizedRole === "viewer") return "Viewer"
+    return user?.role || "User"
   })()
+
+  // Approval gate: admins review the queue, editors track their own requests,
+  // viewers are read-only observers (no queue page — chips show on audit rows).
+  const isAdmin = normalizedRole === "admin"
+  const showApprovals = isAdmin || normalizedRole === "editor"
+  const [pendingApprovals, setPendingApprovals] = useState(0)
+  const refreshPendingApprovals = useCallback(async () => {
+    if (!isAdmin) return
+    try {
+      const rows = await listDeployRequests({ status: "pending" })
+      setPendingApprovals(rows.length)
+    } catch {
+      // Badge is best-effort; the next tick retries.
+    }
+  }, [isAdmin])
+  useVisibleInterval(refreshPendingApprovals, 30_000)
+
   const menuItems = [
     {
       title: "Dashboard",
@@ -88,6 +109,17 @@ export function AppSidebar() {
       icon: FileSearch,
       matchPaths: ["/audit"] // Match audit pages
     },
+    ...(showApprovals
+      ? [
+          {
+            title: isAdmin ? "Approvals" : "My Requests",
+            url: "/approvals",
+            icon: ClipboardCheck,
+            matchPaths: ["/approvals"],
+            badgeCount: isAdmin ? pendingApprovals : 0,
+          },
+        ]
+      : []),
   ]
 
   // Settings menu item – external admin URL (demoadmin)
@@ -174,6 +206,11 @@ export function AppSidebar() {
                         <item.icon className={`h-4 w-4 ${iconAlignmentClasses[item.title] || ""} ${isMenuItemActive(item) ? 'text-green-600' : ''}`} />
                       </span>
                       <span className={`text-sm font-medium ${isMenuItemActive(item) ? 'text-green-600' : ''}`}>{item.title}</span>
+                      {"badgeCount" in item && (item.badgeCount ?? 0) > 0 ? (
+                        <span className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-amber-500 px-1.5 text-[0.65rem] font-semibold text-white">
+                          {item.badgeCount}
+                        </span>
+                      ) : null}
                     </Link>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
@@ -210,14 +247,14 @@ export function AppSidebar() {
             <div className={`flex items-center ${collapsed ? 'justify-center' : 'gap-3'}`}>
               <div className={`${collapsed ? 'w-6 h-6' : 'w-8 h-8'} rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0 border border-primary/20`}>
                 <span className={`text-primary font-semibold ${collapsed ? 'text-xs' : 'text-sm'}`}>
-                  {user?.name ? user.name.charAt(0).toUpperCase() : 'A'}
+                  {(user?.name || user?.email || 'U').charAt(0).toUpperCase()}
                 </span>
               </div>
               {!collapsed && (
                 <>
                   <div className="flex-1 min-w-0">
                     <div className="text-sm font-medium text-foreground truncate">
-                      {user?.name || 'Admin'}
+                      {user?.name || user?.email || 'User'}
                     </div>
                     <div className="text-xs text-muted-foreground truncate">
                       {roleDisplayName}

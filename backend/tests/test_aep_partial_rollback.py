@@ -46,7 +46,10 @@ async def _deploy_three():
     client = MockTagsClient(property_id="PRtest123")
     await run_aep_heal_fix(client, heal_plan=plan, manifest=manifest, property_id="PRtest123")
     assert len(manifest["created"]["rules"]) == 3
-    assert len(manifest["created"]["data_elements"]) == 1
+    # Shared XDM DE + the shared click-name resolver (2026-07-12).
+    assert {d["name"] for d in manifest["created"]["data_elements"]} == {
+        "AEP Heal - Click Name", "AEP Heal - Link Clicks XDM",
+    }
     return client, manifest
 
 
@@ -93,8 +96,27 @@ async def test_rolling_back_the_rest_deletes_the_de_and_completes():
     )
     assert result["partial"] is False  # nothing active remains
     assert len(result["deleted"]["rules"]) == 2
-    assert len(result["deleted"]["data_elements"]) == 1  # last rules gone -> DE goes too
+    # Last rules gone -> BOTH shared DEs (XDM + click-name resolver) go too.
+    assert len(result["deleted"]["data_elements"]) == 2
     assert manifest["rolled_back"] is True
+
+
+async def test_disable_failure_is_warning_not_error_when_strip_and_delete_succeed():
+    """The disable step is belt-and-braces: a hiccup there (live 2026-07-12:
+    Reactor 400 'no unpublished changes') must not fail an otherwise-complete
+    rollback — the strip + delete removed the rule from the property."""
+    client, manifest = await _deploy_three()
+
+    async def _boom(property_id, resource_ids):
+        raise RuntimeError("simulated Reactor 400 on disable")
+
+    client.disable_resources_for_rollback = _boom
+    result = await run_aep_heal_rollback(client, manifest=manifest, property_id="PRtest123")
+
+    assert result["errors"] == []  # run is a success
+    assert any("disable" in w for w in result["warnings"])
+    assert manifest["rolled_back"] is True
+    assert len(result["deleted"]["rules"]) == 3
 
 
 async def test_full_rollback_still_takes_the_recorded_rows_path():
@@ -144,7 +166,18 @@ def test_service_remove_rows_by_origin_strips_matching_rows_only(adobe_http_mock
             if url.endswith(f"/rules/{rev_id}"):
                 return httpx.Response(200, json={"data": {"relationships": {"origin": {"data": {"id": origin}}}}})
         if "/builds" in url:
-            return httpx.Response(201, json={"data": {"id": "BLD1", "attributes": {"status": "succeeded"}}})
+            # POST creates the build (201); the publish sub-steps walker then POLLS it (GET, 200)
+            status = 201 if method == "POST" else 200
+            return httpx.Response(status, json={"data": {"id": "BLD1", "attributes": {"status": "succeeded"}}})
+        if url.endswith("/environments") and method == "GET":
+            # environment pinning (publish sub-steps split, 2026-07-09) lists envs before building
+            return httpx.Response(200, json={"data": [{"id": "EN123", "type": "environments",
+                                                       "attributes": {"name": "Development", "stage": "development"}}]})
+        if "/libraries/LBshared" in url and method == "GET":
+            # the AEP-rollback-disable-step work (2026-07-12) looks the library up before mutating it
+            return httpx.Response(200, json={"data": {"id": "LBshared", "type": "libraries",
+                                                       "attributes": {"name": "Shared Library", "state": "development"},
+                                                       "relationships": {}}})
         return httpx.Response(404, json={"unmatched": url})
 
     adobe_http_mock(handler)
@@ -221,6 +254,17 @@ def partial_harness(monkeypatch, tmp_path):
 
     fake_config = _FakeConfig()
     user = UserDB(id=1, email="p4@test.com", name="P4", role="admin")
+    # D4: rollbacks resolve the admin's per-login session credentials.
+    from core.governance.deploy_credentials_session import (
+        reset_deploy_credentials_store_for_tests,
+        store_deploy_credentials,
+    )
+
+    reset_deploy_credentials_store_for_tests()
+    store_deploy_credentials(
+        user.id,
+        {"client_id": "cid-sess", "client_secret": "sec-sess", "ims_org": "ORG@AdobeOrg"},
+    )
     fake_db = Mock()
     fake_db.get = lambda model, cid: fake_config
 
@@ -242,6 +286,7 @@ def partial_harness(monkeypatch, tmp_path):
     with TestClient(app, base_url="http://testserver") as client:
         yield client, fake_config
     app.dependency_overrides.clear()
+    reset_deploy_credentials_store_for_tests()
 
 
 def _post(client, scenario_ids=None):

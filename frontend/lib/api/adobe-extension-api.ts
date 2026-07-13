@@ -1,4 +1,4 @@
-import { API_CONFIG } from '../api-config';
+import { API_CONFIG, getAuthRequestHeaders } from '../api-config';
 
 // Types for extension responses
 export interface ExtensionResponse {
@@ -268,9 +268,9 @@ export async function createAllExtensionsComprehensive(
 
     const response = await fetch('/api/autotag/extensions/create-all', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      // Our backend proxy is admin-gated — the app JWT rides here; the Adobe
+      // access token travels in the body.
+      headers: getAuthRequestHeaders(),
       body: JSON.stringify(requestData),
     });
 
@@ -444,9 +444,9 @@ export async function startBackgroundExtensionCreation(
     
     const response = await fetch(`${API_CONFIG.BASE_URL}/api/autotag/extensions/create-background`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      // Our backend proxy is admin-gated — the app JWT rides here; the Adobe
+      // access token travels in the body.
+      headers: getAuthRequestHeaders(),
       body: JSON.stringify(requestData),
       signal: AbortSignal.timeout(30000) // 30 second timeout
     });

@@ -212,6 +212,23 @@ def _gtm_form_row(key: str, label: str, scenario_id: str, issue_types: List[str]
     }
 
 
+# Ground truth 2026-07-12 (docs/aep-interaction-call-log/): real auth tracking arrives as
+# web.webinteraction.linkClicks on the submit/toggle CLICK (Luma login: name='SIGN IN',
+# linkClicks.value=1); web.webinteraction.formStart never occurs in the wild, so a formStart
+# contract can never PASS. These form-template keys therefore get the click-shaped AEP row.
+_AEP_CLICK_CONTRACT_FORM_KEYS = frozenset(
+    {"login", "signup", "password_toggle", "otp_verification", "forgot_password", "social_login"}
+)
+
+# Observe-only feedback probes never click (scroll-into-view + wait), so a click contract can
+# only false-FAIL them. With no AEP blueprint row the prescriptive probe falls back to the
+# legacy observed-tracking verdict (prescriptive_probe.py AEP no-blueprint special case),
+# which asserts exactly the honest semantic: was any interaction XDM observed?
+_AEP_NO_CONTRACT_KEYS = frozenset(
+    {"loading_indicators", "progress_bars", "success_messages", "error_messages"}
+)
+
+
 def _rows_for_subtype(
     key: str,
     scenario_id: str,
@@ -232,16 +249,21 @@ def _rows_for_subtype(
                 event_name="",  # site must supply — was "hover"
                 issue_types=issue_types,
             ),
+            # Same re-shape as the base hover key (defaults.py): the hover recipe sends its
+            # own eventType so hovers never count as clicks — a linkClicks hover contract can
+            # only be satisfied by that pollution (proven live 2026-07-12).
             _aep_interaction_row(
                 interaction_filter_key=key,
                 label=label,
                 scenario_id=scenario_id,
                 sort_order=sort_order,
-                event_type="web.webinteraction.linkClicks",
+                event_type="web.webinteraction.hover",
                 root="web.webInteraction",
                 required_fields=["name"],
-                field_bindings=_aep_click_bindings(),
-                dimension_mappings=_aep_click_dimensions(),
+                field_bindings={"name": "literal:<Hover Element>", "type": "literal:other"},
+                dimension_mappings=[
+                    {"name": "Hover Element", "data_layer_path": "web.webInteraction.name"},
+                ],
                 coarse_interaction="Hover",
                 event_trigger_type="mouseover",
                 issue_types=issue_types,
@@ -269,29 +291,55 @@ def _rows_for_subtype(
             ),
         ]
     if template == "form":
-        return [
-            _launch_form_row(key, label, scenario_id, issue_types, sort_order),
-            _gtm_form_row(key, label, scenario_id, issue_types, sort_order),
-            _aep_interaction_row(
+        if key in _AEP_CLICK_CONTRACT_FORM_KEYS:
+            aep_row = _aep_interaction_row(
                 interaction_filter_key=key,
                 label=label,
                 scenario_id=scenario_id,
                 sort_order=sort_order,
-                event_type="web.webinteraction.formStart",
+                event_type="web.webinteraction.linkClicks",
                 root="web.webInteraction",
                 required_fields=["name"],
-                field_bindings={"name": "literal:<Form Name>", "type": "literal:other"},
+                field_bindings=_aep_click_bindings(),
+                dimension_mappings=_aep_click_dimensions(),
+                coarse_interaction="Form",
+                event_trigger_type="click",
+                issue_types=issue_types,
+            )
+        else:
+            # Input-family re-shape (2026-07-12): formStart never occurs in the wild (Phase-2
+            # ground truth), so these contracts assert the honest field-interaction eventTypes
+            # the WBS 9.3/9.5 recipes deploy — fieldChange for value changes, fileUpload for
+            # file inputs. Native `change` is the trigger for both.
+            event_type = (
+                "web.webinteraction.fileUpload"
+                if key == "file_upload"
+                else "web.webinteraction.fieldChange"
+            )
+            aep_row = _aep_interaction_row(
+                interaction_filter_key=key,
+                label=label,
+                scenario_id=scenario_id,
+                sort_order=sort_order,
+                event_type=event_type,
+                root="web.webInteraction",
+                required_fields=["name"],
+                field_bindings={"name": "literal:<Field Name>", "type": "literal:other"},
                 dimension_mappings=[
-                    {"name": "Form Name", "data_layer_path": "web.webInteraction.name"},
+                    {"name": "Field Name", "data_layer_path": "web.webInteraction.name"},
                 ],
                 coarse_interaction="Form",
-                event_trigger_type="focus",
+                event_trigger_type="change",
                 issue_types=issue_types,
-            ),
+            )
+        return [
+            _launch_form_row(key, label, scenario_id, issue_types, sort_order),
+            _gtm_form_row(key, label, scenario_id, issue_types, sort_order),
+            aep_row,
         ]
     # click / interaction default — category literals match site CLICK_SUBTYPES
     category = site_click_category_literal(key, label)
-    return [
+    rows = [
         _internal_campaign_row(
             interaction_filter_key=key,
             label=label,
@@ -306,19 +354,45 @@ def _rows_for_subtype(
             sort_order=sort_order,
             issue_types=issue_types,
         ),
-        _aep_interaction_row(
-            interaction_filter_key=key,
-            label=label,
-            scenario_id=scenario_id,
-            sort_order=sort_order,
-            event_type="web.webinteraction.linkClicks",
-            root="web.webInteraction",
-            required_fields=["name"],
-            field_bindings=_aep_click_bindings(),
-            dimension_mappings=_aep_click_dimensions(),
-            issue_types=issue_types,
-        ),
     ]
+    if key == "fullscreen_overlay":
+        # The impression IS the product for full-screen takeovers (CTR denominator) and the
+        # WBS 9.5 recipe deploys an enters-viewport impression rule — a click contract here
+        # would demand a click that dismisses the takeover before it can be measured.
+        rows.append(
+            _aep_interaction_row(
+                interaction_filter_key=key,
+                label=label,
+                scenario_id=scenario_id,
+                sort_order=sort_order,
+                event_type="web.overlay.impression",
+                root="web.webInteraction",
+                required_fields=["name"],
+                field_bindings={"name": "literal:<Overlay>", "type": "literal:other"},
+                dimension_mappings=[
+                    {"name": "Overlay", "data_layer_path": "web.webInteraction.name"},
+                ],
+                coarse_interaction="Popup",
+                event_trigger_type="viewport",
+                issue_types=issue_types,
+            )
+        )
+    elif key not in _AEP_NO_CONTRACT_KEYS:
+        rows.append(
+            _aep_interaction_row(
+                interaction_filter_key=key,
+                label=label,
+                scenario_id=scenario_id,
+                sort_order=sort_order,
+                event_type="web.webinteraction.linkClicks",
+                root="web.webInteraction",
+                required_fields=["name"],
+                field_bindings=_aep_click_bindings(),
+                dimension_mappings=_aep_click_dimensions(),
+                issue_types=issue_types,
+            )
+        )
+    return rows
 
 
 def extended_tracking_blueprint_rows() -> List[Dict[str, Any]]:

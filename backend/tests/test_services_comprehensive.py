@@ -332,11 +332,14 @@ class TestServiceEdgeCases:
 
     @pytest.mark.unit
     def test_service_with_empty_url(self):
-        """Empty URLs are normalized without raising (scheme-only placeholder)."""
+        """Empty URLs are rejected loudly rather than coerced into a scheme-only placeholder.
+
+        ``ensure_url_with_protocol`` raises on an empty value (util/url_protocol.py), and callers
+        guard with ``if raw else ""`` — a bare "https://" placeholder would have audited nothing.
+        """
         service = ComprehensiveAuditService()
-        normalized = service._normalize_url("")
-        assert isinstance(normalized, str)
-        assert normalized.startswith("https://")
+        with pytest.raises(ValueError):
+            service._normalize_url("")
 
     @pytest.mark.unit
     def test_service_with_none_url(self):

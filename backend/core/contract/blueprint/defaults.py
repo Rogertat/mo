@@ -582,7 +582,6 @@ def _aep_tracking_blueprint_rows() -> List[Dict[str, Any]]:
         ("popup", "Pop-up Open", "button_click_tracking", 7),
         ("dropdown", "Dropdown Menu", "dropdown_menu_tracking", 8),
         ("location", "Location Click", "location_interaction_tracking", 9),
-        ("hover", "Hover", "hover_interaction_tracking", 13),
     ]
     rows = [
         _aep_interaction_row(
@@ -595,20 +594,41 @@ def _aep_tracking_blueprint_rows() -> List[Dict[str, Any]]:
             required_fields=["name"],
             field_bindings=click_bindings,
             dimension_mappings=click_dims,
-            issue_types=["Hover"] if key == "hover" else None,
-            event_trigger_type="mouseover" if key == "hover" else "click",
-            coarse_interaction="Hover" if key == "hover" else "Click",
         )
         for key, label, scenario_id, sort_order in click_keys
     ]
+    # Hover is NOT a click: the heal recipe deliberately sends its own eventType
+    # (web.webinteraction.hover + type "other") so hovers never inflate click reporting, and a
+    # linkClicks-shaped hover contract could only be satisfied by exactly that pollution
+    # (proven live 2026-07-12: the deployed hover rule vs the old linkClicks contract).
+    rows.append(
+        _aep_interaction_row(
+            interaction_filter_key="hover",
+            label="Hover",
+            scenario_id="hover_interaction_tracking",
+            sort_order=13,
+            event_type="web.webinteraction.hover",
+            root=click_root,
+            required_fields=["name"],
+            field_bindings={"name": "literal:<Hover Element>", "type": "literal:other"},
+            dimension_mappings=[
+                {"name": "Hover Element", "data_layer_path": "web.webInteraction.name"},
+            ],
+            issue_types=["Hover"],
+            event_trigger_type="mouseover",
+            coarse_interaction="Hover",
+        )
+    )
     rows.extend(
         [
+            # formStart never occurs in the wild (Phase-2 ground truth, incl. Luma) — the form
+            # contract asserts the SUBMIT event the heal recipe actually deploys.
             _aep_interaction_row(
                 interaction_filter_key="form",
                 label="Form Interaction",
                 scenario_id="form_tracking",
                 sort_order=10,
-                event_type="web.webinteraction.formStart",
+                event_type="web.webinteraction.formSubmit",
                 root="web.webInteraction",
                 required_fields=["name"],
                 field_bindings={"name": "literal:<Form Name>", "type": "literal:other"},
@@ -616,20 +636,24 @@ def _aep_tracking_blueprint_rows() -> List[Dict[str, Any]]:
                     {"name": "Form Name", "data_layer_path": "web.webInteraction.name"},
                 ],
                 coarse_interaction="Form",
-                event_trigger_type="focus",
+                event_trigger_type="submit",
                 issue_types=["Form"],
             ),
+            # The old literal eventType "search" + required siteSearch.term was a shape no
+            # deployable rule produces (siteSearch is a data type needing a schema field-group
+            # mount; term capture needs a value data element — both deferred like the shipped
+            # recipe defers them). Assert what the recipe sends: internalSearch + named control.
             _aep_interaction_row(
                 interaction_filter_key="search",
                 label="Site Search",
                 scenario_id="internal_search_tracking",
                 sort_order=11,
-                event_type="search",
-                root="siteSearch",
-                required_fields=["term"],
-                field_bindings={"term": "literal:<Search Keyword>"},
+                event_type="web.webinteraction.internalSearch",
+                root="web.webInteraction",
+                required_fields=["name"],
+                field_bindings={"name": "literal:<Search Term>", "type": "literal:other"},
                 dimension_mappings=[
-                    {"name": "Search Term", "data_layer_path": "siteSearch.term"},
+                    {"name": "Search Interaction", "data_layer_path": "web.webInteraction.name"},
                 ],
                 coarse_interaction="Search",
                 event_trigger_type="submit",

@@ -288,7 +288,9 @@ export default function Dashboard() {
             const role = getStoredUserRole() || String(parsed?.role || "").toLowerCase();
             setUserRole(role);
             setIsAdminUser(isAdminRole(role));
-            if (!isAdminRole(role) && parsed?.email) {
+            // Approval gate: viewers observe EVERY project read-only; editors
+            // stay scoped to their own.
+            if (!isAdminRole(role) && !isViewerRole(role) && parsed?.email) {
               ownerFilter = parsed.email;
             }
           } catch {
@@ -1386,20 +1388,22 @@ export default function Dashboard() {
           </Card>
         )}
 
-        {/* Delete Button */}
-        <div className="flex justify-end gap-4">
-          <Button
-            variant="destructive"
-            onClick={() => handleDeleteProject(selectedProject.id)}
-          >
-            Delete Project
-          </Button>
-        </div>
+        {/* Delete Button — hidden for read-only viewers */}
+        {!isViewerRole(userRole) ? (
+          <div className="flex justify-end gap-4">
+            <Button
+              variant="destructive"
+              onClick={() => handleDeleteProject(selectedProject.id)}
+            >
+              Delete Project
+            </Button>
+          </div>
+        ) : null}
       </div>
       );
     }
     return null;
-  }, [loadingDetails, detailsError, selectedProject, handleDeleteProject]);
+  }, [loadingDetails, detailsError, selectedProject, handleDeleteProject, userRole]);
 
   const userFirstName = getStoredUserFirstName();
 
@@ -1420,13 +1424,21 @@ export default function Dashboard() {
                   Welcome back, {userFirstName}
                 </p>
                 <h1 className="text-[26px] font-bold leading-snug tracking-tight text-[#202124] sm:text-[30px] lg:text-[34px] lg:whitespace-nowrap">
-                  What site should we{" "}
-                  <span className="text-primary">diagnose</span>?
+                  {isViewerRole(userRole) ? (
+                    <>Website diagnostics overview</>
+                  ) : (
+                    <>
+                      What site should we{" "}
+                      <span className="text-primary">diagnose</span>?
+                    </>
+                  )}
                 </h1>
               </div>
             )}
           </div>
 
+          {/* Viewers are read-only: no Diagnose bar (starting a scan mutates). */}
+          {!isViewerRole(userRole) ? (
           <div className="w-full md:min-w-[360px] md:max-w-[520px] md:flex-1 md:flex md:justify-end">
             <div className="flex h-12 w-full items-center gap-2 rounded-full border border-[#E8ECEF] bg-white py-1 pl-4 pr-1 shadow-sm">
               <Globe className="h-5 w-5 shrink-0 text-[#9AA0A6]" strokeWidth={1.5} />
@@ -1459,6 +1471,7 @@ export default function Dashboard() {
               </Button>
             </div>
           </div>
+          ) : null}
         </header>
 
         {/* Website list — show from projects even if dashboard-counts is slow or fails */}

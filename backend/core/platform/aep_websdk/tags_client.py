@@ -52,8 +52,12 @@ class TagsClient(ABC):
         correlation_id: str = "", tenant: str = "",
         web_interaction_type: str = "", web_interaction_name: str = "",
         schema_id: str = "", schema_version: str = "1.0", sandbox_name: str = "",
+        xdm_value: Any = None,
     ) -> Dict[str, Any]:
         """Create an XDM data element (WBS 2.2). Returns ``{data_element_id, ...}``.
+        ``xdm_value`` (optional) places a literal at ``xdm_path`` instead of the ``%event%``
+        token — required for XDM measures (linkClicks must be ``{"value": 1}``, live-found
+        2026-07-12).
 
         ``event_type`` (optional) stamps the XDM root ``eventType`` field for AEP classification.
         ``web_interaction_type``/``web_interaction_name`` (optional) stamp the standard
@@ -64,6 +68,13 @@ class TagsClient(ABC):
         data element to a real XDM schema — REQUIRED live (Reactor 409s an empty schema block,
         live-verified 2026-07-04); pass the sandbox's Web Events schema id.
         """
+
+    @abstractmethod
+    async def create_click_name_data_element(self, property_id: str) -> Dict[str, Any]:
+        """Create the shared click-name resolver data element (Core custom-code).
+
+        Click recipes reference it as %AEP Heal - Click Name% because %this.@cleanText%
+        resolves empty for image-wrapped controls (live-found 2026-07-12)."""
 
     @abstractmethod
     async def create_websdk_rule(
@@ -189,6 +200,7 @@ class MockTagsClient(TagsClient):
         correlation_id: str = "", tenant: str = "",
         web_interaction_type: str = "", web_interaction_name: str = "",
         schema_id: str = "", schema_version: str = "1.0", sandbox_name: str = "",
+        xdm_value: Any = None,
     ) -> Dict[str, Any]:
         return {
             "data_element_id": f"DE{_stable_hex(f'de:{property_id}:{name}')}",
@@ -199,6 +211,16 @@ class MockTagsClient(TagsClient):
             "correlation_id": correlation_id,
             "schema_id": schema_id,
             "sandbox_name": sandbox_name,
+            "xdm_value": xdm_value,
+            "mock": True,
+        }
+
+    async def create_click_name_data_element(self, property_id: str) -> Dict[str, Any]:
+        from core.platform.aep_websdk.rules import CLICK_NAME_DATA_ELEMENT
+
+        return {
+            "data_element_id": f"DE{_stable_hex(f'de:{property_id}:{CLICK_NAME_DATA_ELEMENT}')}",
+            "name": CLICK_NAME_DATA_ELEMENT,
             "mock": True,
         }
 
@@ -336,11 +358,24 @@ class RealTagsClient(TagsClient):
         correlation_id: str = "", tenant: str = "",
         web_interaction_type: str = "", web_interaction_name: str = "",
         schema_id: str = "", schema_version: str = "1.0", sandbox_name: str = "",
+        xdm_value: Any = None,
     ) -> Dict[str, Any]:
         return await self._service.create_xdm_data_element(
             self._token, self._credentials, property_id, self._extension_id, name, xdm_path,
             event_type, correlation_id, tenant, web_interaction_type, web_interaction_name,
             schema_id=schema_id, schema_version=schema_version, sandbox_name=sandbox_name,
+            xdm_value=xdm_value,
+        )
+
+    async def create_click_name_data_element(self, property_id: str) -> Dict[str, Any]:
+        from core.platform.aep_websdk.rules import (
+            CLICK_NAME_DATA_ELEMENT,
+            click_name_resolver_source,
+        )
+
+        return await self._service.create_custom_code_data_element(
+            self._token, self._credentials, property_id,
+            CLICK_NAME_DATA_ELEMENT, click_name_resolver_source(),
         )
 
     async def create_websdk_rule(
