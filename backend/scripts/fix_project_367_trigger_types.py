@@ -16,7 +16,7 @@ from sqlmodel import select
 
 from database import DatabaseSessionManager
 from models import ProjectCompleteDetailsDB
-from services.adobe_trigger_types import normalize_goals_missing_event_trigger_types
+from core.platform.launch.trigger_types import normalize_goals_missing_event_trigger_types
 
 
 def main() -> int:

@@ -1,0 +1,362 @@
+"""Scroll subtype audit scans (non-vertical scroll patterns)."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from typing import Any, Dict, List, Optional, Set
+
+logger = logging.getLogger(__name__)
+
+_SCROLL_SUBTYPE_KEYS = frozenset(
+    {
+        "horizontal_scroll",
+        "infinite_scroll",
+        "sticky_scroll",
+        "scroll_reveal_animation",
+        "parallax_scroll",
+    }
+)
+
+_SCENARIO_IDS = {
+    "horizontal_scroll": "horizontal_scroll_tracking",
+    "infinite_scroll": "infinite_scroll_tracking",
+    "sticky_scroll": "sticky_scroll_tracking",
+    "scroll_reveal_animation": "scroll_reveal_animation_tracking",
+    "parallax_scroll": "parallax_scroll_tracking",
+}
+
+
+def _build_scenario(
+    subtype_key: str,
+    *,
+    status: str,
+    details: str,
+    evidence: List[str],
+    debug: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    return {
+        "scenario_id": _SCENARIO_IDS.get(subtype_key, f"{subtype_key}_tracking"),
+        "scenario_title": subtype_key.replace("_", " ").title() + " Tracking",
+        "status": status,
+        "details": details,
+        "evidence": evidence,
+        "recommendation": "Verify scroll/interaction analytics fire for this pattern.",
+        "interaction_filter_key": subtype_key,
+        "debug": debug or {},
+    }
+
+
+async def _finish_with_depth_scroll(page) -> None:
+    """Complete the pattern's user journey to the page bottom INSIDE the capture window.
+
+    Sticky/reveal/parallax are vertical-scroll patterns; their tracking story is the page's
+    scroll-depth rule, and depth rules use near-bottom sentinels (footer enters-viewport,
+    firstEntry per pageview). The pattern checks stop mid-page, so without this final leg
+    the sentinel can never enter the viewport and a LIVE depth rule reads as missing
+    tracking (no-flip ×3, 2026-07-13 scroll re-run — the per-subtype reloads alone were
+    not enough). Horizontal scroll deliberately does NOT get this leg: a vertical depth
+    beacon says nothing about horizontal engagement, and flipping it that way would be a
+    false pass."""
+    try:
+        await page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
+        await asyncio.sleep(2.0)
+    except Exception:
+        pass
+
+
+async def _audit_horizontal_scroll(page) -> Dict[str, Any]:
+    result = await page.evaluate(
+        """async () => {
+          const nodes = Array.from(document.querySelectorAll('*')).filter((el) => {
+            try {
+              const st = window.getComputedStyle(el);
+              const ox = st.overflowX || st.overflow;
+              return (ox === 'auto' || ox === 'scroll') && el.scrollWidth > el.clientWidth + 8;
+            } catch (e) { return false; }
+          }).slice(0, 3);
+          let scrolled = 0;
+          for (const el of nodes) {
+            const before = el.scrollLeft;
+            el.scrollLeft = Math.min(el.scrollWidth, el.scrollLeft + 200);
+            if (el.scrollLeft !== before) scrolled += 1;
+          }
+          return { containers: nodes.length, scrolled };
+        }"""
+    )
+    containers = int((result or {}).get("containers") or 0)
+    scrolled = int((result or {}).get("scrolled") or 0)
+    status = "PASS" if scrolled > 0 else ("WARN" if containers else "FAIL")
+    return _build_scenario(
+        "horizontal_scroll",
+        status=status,
+        details=f"Horizontal scroll containers={containers}, scrolled={scrolled}",
+        evidence=[f"containers={containers}", f"scrolled={scrolled}"],
+        debug=result,
+    )
+
+
+async def _audit_infinite_scroll(page) -> Dict[str, Any]:
+    before = await page.evaluate("() => document.body.scrollHeight")
+    await page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
+    await asyncio.sleep(2)
+    await page.evaluate("() => window.scrollBy(0, window.innerHeight)")
+    await asyncio.sleep(2)
+    after = await page.evaluate("() => document.body.scrollHeight")
+    grew = int(after or 0) > int(before or 0) + 50
+    status = "PASS" if grew else "WARN"
+    return _build_scenario(
+        "infinite_scroll",
+        status=status,
+        details=f"Page height before={before}, after={after}",
+        evidence=[f"height_growth={after - before}"],
+        debug={"before": before, "after": after},
+    )
+
+
+async def _audit_sticky_scroll(page) -> Dict[str, Any]:
+    result = await page.evaluate(
+        """async () => {
+          const sticky = Array.from(document.querySelectorAll('header, nav, [class*="sticky"], [class*="fixed"]')).slice(0, 2);
+          const before = sticky.map((el) => {
+            const r = el.getBoundingClientRect();
+            return { top: r.top, visible: r.height > 0 };
+          });
+          window.scrollBy(0, 600);
+          await new Promise((r) => setTimeout(r, 400));
+          const after = sticky.map((el) => {
+            const r = el.getBoundingClientRect();
+            return { top: r.top, visible: r.height > 0 };
+          });
+          return { count: sticky.length, before, after };
+        }"""
+    )
+    count = int((result or {}).get("count") or 0)
+    status = "PASS" if count else "WARN"
+    await _finish_with_depth_scroll(page)
+    return _build_scenario(
+        "sticky_scroll",
+        status=status,
+        details=f"Sticky/fixed candidates={count}",
+        evidence=[f"sticky_candidates={count}"],
+        debug=result,
+    )
+
+
+async def _audit_scroll_reveal(page) -> Dict[str, Any]:
+    result = await page.evaluate(
+        """async () => {
+          const nodes = Array.from(document.querySelectorAll('[data-aos], [class*="reveal"], [class*="fade-in"], [class*="scroll-reveal"]')).slice(0, 3);
+          let revealed = 0;
+          for (const el of nodes) {
+            el.scrollIntoView({ block: 'center' });
+            await new Promise((r) => setTimeout(r, 300));
+            const cls = String(el.className || '');
+            if (/show|visible|in-view|aos-animate/i.test(cls)) revealed += 1;
+          }
+          return { candidates: nodes.length, revealed };
+        }"""
+    )
+    candidates = int((result or {}).get("candidates") or 0)
+    revealed = int((result or {}).get("revealed") or 0)
+    status = "PASS" if revealed else ("WARN" if candidates else "FAIL")
+    await _finish_with_depth_scroll(page)
+    return _build_scenario(
+        "scroll_reveal_animation",
+        status=status,
+        details=f"Reveal candidates={candidates}, revealed={revealed}",
+        evidence=[f"candidates={candidates}", f"revealed={revealed}"],
+        debug=result,
+    )
+
+
+async def _audit_parallax_scroll(page) -> Dict[str, Any]:
+    result = await page.evaluate(
+        """async () => {
+          const nodes = Array.from(document.querySelectorAll('[class*="parallax"], [data-parallax]')).slice(0, 2);
+          const samples = [];
+          for (const el of nodes) {
+            const before = window.getComputedStyle(el).transform;
+            window.scrollBy(0, 300);
+            await new Promise((r) => setTimeout(r, 200));
+            const after = window.getComputedStyle(el).transform;
+            samples.push({ before, after, changed: before !== after });
+          }
+          return { candidates: nodes.length, samples };
+        }"""
+    )
+    candidates = int((result or {}).get("candidates") or 0)
+    changed = sum(1 for row in (result or {}).get("samples") or [] if row.get("changed"))
+    status = "PASS" if changed else ("WARN" if candidates else "FAIL")
+    await _finish_with_depth_scroll(page)
+    return _build_scenario(
+        "parallax_scroll",
+        status=status,
+        details=f"Parallax candidates={candidates}, transform_changed={changed}",
+        evidence=[f"candidates={candidates}", f"changed={changed}"],
+        debug=result,
+    )
+
+
+_AUDIT_BY_KEY = {
+    "horizontal_scroll": _audit_horizontal_scroll,
+    "infinite_scroll": _audit_infinite_scroll,
+    "sticky_scroll": _audit_sticky_scroll,
+    "scroll_reveal_animation": _audit_scroll_reveal,
+    "parallax_scroll": _audit_parallax_scroll,
+}
+
+
+def _apply_aep_tracking_verdict(scenario: Dict[str, Any], capture) -> Dict[str, Any]:
+    """Rebase a scroll-subtype verdict on captured AEP tracking evidence (fix plan F4).
+
+    The DOM behavior scan stays the TRIGGER (is the pattern present and exercisable?), but the
+    verdict becomes a tracking-detection verdict like every other interaction row: PASS means
+    'the pattern fired AEP interaction tracking', not merely 'the pattern exists'. Behavior-
+    absent rows (WARN/FAIL with no candidates) keep their status — the scoped-missing machinery
+    reports those as score-neutral INFO rows.
+    """
+    behavior_status = str(scenario.get("status") or "")
+    tracked = int(getattr(capture, "interaction_count", 0) or 0)
+    evidence = list(scenario.get("evidence") or [])
+    evidence.append(f"AEP interaction tracking calls during pattern: {tracked}")
+    scenario["evidence"] = evidence
+    scenario["tracking_count"] = tracked
+    if tracked > 0:
+        scenario["status"] = "PASS"
+        scenario["details"] = (
+            f"{scenario.get('details', '')} — AEP interaction tracking captured "
+            f"({tracked} call(s)) while exercising the pattern"
+        ).strip(" —")
+    elif behavior_status == "PASS":
+        scenario["status"] = "FAIL"
+        scenario["details"] = (
+            f"{scenario.get('details', '')} — pattern present and exercised but NO AEP "
+            "interaction tracking fired"
+        ).strip(" —")
+        scenario["recommendation"] = (
+            "Deploy AEP scroll/interaction tracking for this pattern "
+            "(no /ee interaction XDM was captured while it ran)."
+        )
+    return scenario
+
+
+async def run_scroll_subtype_audits(
+    page,
+    *,
+    url: str,
+    audit_logger=None,
+    subtype_keys: Optional[Set[str]] = None,
+    audit_mode: str = "",
+) -> List[Dict[str, Any]]:
+    if page is None:
+        return []
+
+    keys = subtype_keys or set(_SCROLL_SUBTYPE_KEYS)
+    scenarios: List[Dict[str, Any]] = []
+    aep_mode = str(audit_mode or "").strip().lower() == "aep_websdk"
+
+    for subtype_key in sorted(keys):
+        key = str(subtype_key or "").strip().lower()
+        audit_fn = _AUDIT_BY_KEY.get(key)
+        if not audit_fn:
+            continue
+        attempt_started = time.time()
+        try:
+            if aep_mode:
+                from core.interaction.probes.beacon_capture import capture_tracking_during
+
+                # Per-subtype page reload (live-found, 2026-07-12 scroll closure run):
+                # deployed scroll rules fire once per pageview (enters-viewport
+                # frequency=firstEntry), so five subtype probes sharing one page load can
+                # feed at most ONE capture window — every later subtype false-FAILs. A fresh
+                # navigation resets the rule's frequency state (and the scroll position) so
+                # each subtype's own scrolling can earn its own beacon. The settle keeps
+                # load-time beacons OUT of the capture window.
+                try:
+                    await page.goto(url, wait_until="domcontentloaded", timeout=45000)
+                    await asyncio.sleep(2.0)
+                except Exception as nav_exc:
+                    logger.debug(
+                        "scroll subtype %s: pre-probe reload failed (%s); continuing on the "
+                        "current page state", key, nav_exc,
+                    )
+
+                holder: Dict[str, Any] = {}
+
+                async def _action(fn=audit_fn) -> None:
+                    holder["scenario"] = await fn(page)
+
+                capture = await capture_tracking_during(page, _action)
+                scenario = holder.get("scenario") or _build_scenario(
+                    key, status="FAIL", details="subtype audit produced no scenario", evidence=[]
+                )
+                scenario = _apply_aep_tracking_verdict(scenario, capture)
+            else:
+                scenario = await audit_fn(page)
+            scenarios.append(scenario)
+            if audit_logger:
+                from core.interaction.crawl_logging import log_probe_crawl
+                from core.interaction.detection_logger import log_interaction_attempt
+
+                log_probe_crawl(
+                    audit_logger,
+                    url=url,
+                    stage="scroll_depth",
+                    subtype_key=key,
+                    method="scroll_subtype_scan",
+                    matched_count=1,
+                    probed_count=1,
+                    extra={"status": scenario.get("status")},
+                )
+                status = str(scenario.get("status") or "").upper()
+                log_interaction_attempt(
+                    audit_logger,
+                    url=url,
+                    stage="scroll_depth",
+                    action="scroll",
+                    label=str(scenario.get("scenario_title") or key),
+                    outcome=(
+                        "ok"
+                        if status == "PASS"
+                        else "warn"
+                        if status == "WARN"
+                        else "failed"
+                    ),
+                    duration_s=max(0.0, time.time() - attempt_started),
+                    tracking=str(scenario.get("details") or status or None),
+                    interaction_type=key,
+                )
+        except Exception as exc:
+            logger.debug("scroll subtype %s failed: %s", key, exc)
+            scenarios.append(
+                _build_scenario(
+                    key,
+                    status="FAIL",
+                    details=str(exc),
+                    evidence=[str(exc)],
+                )
+            )
+            if audit_logger:
+                from core.interaction.detection_logger import log_interaction_attempt
+
+                log_interaction_attempt(
+                    audit_logger,
+                    url=url,
+                    stage="scroll_depth",
+                    action="scroll",
+                    label=key,
+                    outcome="failed",
+                    duration_s=max(0.0, time.time() - attempt_started),
+                    tracking=None,
+                    note=str(exc),
+                    interaction_type=key,
+                )
+    return scenarios
+
+
+def scroll_subtype_keys_for_scope(scope_keys: Optional[Set[str]]) -> Set[str]:
+    if not scope_keys:
+        return set(_SCROLL_SUBTYPE_KEYS)
+    return {k for k in scope_keys if k in _SCROLL_SUBTYPE_KEYS}

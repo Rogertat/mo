@@ -1,0 +1,1437 @@
+"""
+Comprehensive Audit Service for storing real audit data
+Based on the audit results screenshot provided by the user
+"""
+
+import asyncio
+import logging
+from datetime import datetime
+from typing import Dict, List, Any, Optional
+from sqlalchemy.orm import Session
+from sqlalchemy.exc import OperationalError, DisconnectionError
+from sqlalchemy import text
+from core.audit.interaction_taxonomy import apply_interaction_filter_key
+from models import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB, ProjectDB
+import uuid
+import time
+from core.audit.logger import AuditLogger
+from core.realtime.websocket_manager import websocket_manager
+from database import get_db_session, DatabaseSessionManager, engine
+# AdvancedAnalyticsAuditEngine is the only audit engine now
+from core.audit.crawler import crawl_page  # Import the URL crawler
+
+logger = logging.getLogger(__name__)
+
+class ComprehensiveAuditService:
+    """Service for managing comprehensive audit data based on real audit results"""
+    
+    # Configuration for parallel processing
+    MAX_CONCURRENT_AUDITS = 10  # Default to 10 parallel audits
+    
+    def __init__(self, db: Session):
+        self.db = db
+    
+    def _execute_with_retry(self, operation_func, max_retries: int = 3, retry_delay: float = 1.0):
+        """
+        Execute database operations with retry logic for MySQL connection issues
+        
+        Args:
+            operation_func: Function that performs database operations
+            max_retries: Maximum number of retry attempts
+            retry_delay: Initial delay between retries (exponential backoff)
+        
+        Returns:
+            Result of the operation
+        """
+        last_exception = None
+        
+        for attempt in range(max_retries + 1):
+            try:
+                # Create a fresh connection for each attempt
+                with DatabaseSessionManager() as db:
+                    return operation_func(db)
+                    
+            except (OperationalError, DisconnectionError) as e:
+                last_exception = e
+                if attempt < max_retries:
+                    wait_time = retry_delay * (2 ** attempt)  # Exponential backoff
+                    logger.warning(f"Database connection lost (attempt {attempt + 1}/{max_retries + 1}). "
+                                 f"Retrying in {wait_time:.1f} seconds... Error: {str(e)}")
+                    time.sleep(wait_time)
+                else:
+                    logger.error(f"All database retry attempts failed. Last error: {str(e)}")
+                    
+            except Exception as e:
+                logger.error(f"Non-retryable database error: {str(e)}")
+                raise
+        
+        # If we get here, all retries failed
+        raise last_exception
+    
+    async def create_comprehensive_audit(self, project_id: int, url: str, audit_depth: str = "single", audit_session_id: str = None, audit_id: int = None) -> Dict[str, Any]:
+        """
+        Create a comprehensive audit using real audit engine with real-time monitoring
+        Uses retry logic to handle MySQL connection issues during long-running operations
+        
+        Supports multi-URL audits when audit_depth is not "single"
+        """
+        # Use provided session ID or generate new one
+        if not audit_session_id:
+            audit_session_id = str(uuid.uuid4())
+        audit_logger = AuditLogger(audit_session_id, project_id)
+        
+        try:
+            # Get the URL limit based on audit depth
+            url_limit = self._convert_audit_depth_to_limit(audit_depth)
+            
+            # Discover URLs if multi-URL audit
+            urls_to_process = [url]  # Start with the single URL
+            if audit_depth != "single":
+                audit_logger.info(f"Multi-URL audit requested (depth: {audit_depth}, limit: {url_limit})")
+                await websocket_manager.send_audit_status_update(audit_session_id, {
+                    "status": "RUNNING",
+                    "progress_percentage": 0,
+                    "current_activity": "Discovering URLs...",
+                    "url": url
+                })
+                
+                try:
+                    # Ensure URL has protocol for crawling
+                    crawl_url = url if url.startswith(("http://", "https://")) else f"https://{url}"
+                    audit_logger.info(f"Crawling {crawl_url} to discover URLs...")
+                    discovered_urls = await crawl_page(crawl_url)
+                    audit_logger.info(f"Discovered {len(discovered_urls)} URLs")
+                    
+                    # Limit to the requested depth
+                    if len(discovered_urls) > url_limit:
+                        urls_to_process = discovered_urls[:url_limit]
+                        audit_logger.info(f"Limited to {url_limit} URLs as per audit depth")
+                    else:
+                        urls_to_process = discovered_urls
+                    
+                    # Add the original URL if it's not in the list
+                    if url not in urls_to_process:
+                        urls_to_process.insert(0, url)
+                    
+                    audit_logger.info(f"Will process {len(urls_to_process)} URLs: {[u[:50] + '...' if len(u) > 50 else u for u in urls_to_process[:5]]}")
+                    
+                    # Update progress
+                    await websocket_manager.send_audit_status_update(audit_session_id, {
+                        "status": "RUNNING",
+                        "progress_percentage": 5,
+                        "current_activity": f"Discovered {len(urls_to_process)} URLs, starting audit...",
+                        "url": url,
+                        "total_urls": len(urls_to_process)
+                    })
+                except Exception as crawl_error:
+                    audit_logger.error(f"URL crawling failed: {str(crawl_error)}. Proceeding with single URL.")
+                    urls_to_process = [url]  # Fall back to single URL
+            
+            # Send initial WebSocket status update
+            await websocket_manager.send_audit_status_update(audit_session_id, {
+                "status": "RUNNING",
+                "progress_percentage": 10 if audit_depth != "single" else 0,
+                "current_activity": f"Starting audit engine... ({len(urls_to_process)} URL{'s' if len(urls_to_process) > 1 else ''} to process)",
+                "url": url
+            })
+            
+            # Use advanced analytics audit engine for actual website analysis
+            try:
+                from core.audit.engines.launch import AdvancedAnalyticsAuditEngine
+                
+                all_scenario_results = []
+                all_technical_details = []
+                failed_urls = []
+                
+                # Process URLs in parallel batches
+                total_urls = len(urls_to_process)
+                completed_count = 0
+                
+                for batch_start in range(0, total_urls, self.MAX_CONCURRENT_AUDITS):
+                    batch_end = min(batch_start + self.MAX_CONCURRENT_AUDITS, total_urls)
+                    batch_urls = urls_to_process[batch_start:batch_end]
+                    
+                    audit_logger.info(f"Starting batch {batch_start//self.MAX_CONCURRENT_AUDITS + 1}: processing {len(batch_urls)} URLs")
+                    
+                    # Create tasks for this batch
+                    tasks = [
+                        self._process_url_batch(
+                            url=target_url,
+                            url_index=batch_start + i + 1,
+                            total_urls=total_urls,
+                            project_id=project_id,
+                            audit_logger=audit_logger,
+                            audit_session_id=audit_session_id
+                        )
+                        for i, target_url in enumerate(batch_urls)
+                    ]
+                    
+                    # Run batch in parallel
+                    batch_results = await asyncio.gather(*tasks, return_exceptions=True)
+                    
+                    # Process results and update progress
+                    for i, result in enumerate(batch_results):
+                        completed_count += 1
+                        target_url = batch_urls[i]
+                        
+                        if isinstance(result, Exception):
+                            # Handle unexpected exceptions
+                            error_msg = f"Unexpected error processing URL {batch_start + i + 1}/{total_urls} ({target_url}): {str(result)}"
+                            audit_logger.error(error_msg)
+                            failed_urls.append({
+                                'url': target_url,
+                                'url_index': batch_start + i + 1,
+                                'error': str(result),
+                                'error_type': type(result).__name__
+                            })
+                        elif result.get('success', False):
+                            # Collect successful results
+                            all_scenario_results.extend(result.get('scenario_results', []))
+                            all_technical_details.append({
+                                'url': target_url,
+                                'details': result.get("technical_details", {})
+                            })
+                            
+                            # Send WebSocket updates for scenarios
+                            for scenario in result.get('scenario_results', []):
+                                await websocket_manager.send_scenario_update(audit_session_id, scenario)
+                        else:
+                            # Handle expected failures
+                            failed_urls.append({
+                                'url': target_url,
+                                'url_index': batch_start + i + 1,
+                                'error': result.get('error', 'Unknown error'),
+                                'error_type': result.get('error_type', 'Unknown')
+                            })
+                        
+                        # Send aggregated progress update
+                        progress = 10 + int((completed_count / total_urls) * 80)
+                        await websocket_manager.send_audit_status_update(audit_session_id, {
+                            "status": "RUNNING",
+                            "progress_percentage": progress,
+                            "current_activity": f"Completed {completed_count}/{total_urls} URLs...",
+                            "url": target_url,
+                            "current_url_index": batch_start + i + 1,
+                            "total_urls": total_urls
+                        })
+                    
+                    audit_logger.info(f" Completed batch: {len(batch_urls)} URLs processed")
+                
+                # Aggregate results from all URLs
+                audit_logger.info(f"Aggregating results from {total_urls} URL(s)")
+                audit_data = self._aggregate_multi_url_results(
+                    all_scenario_results, all_technical_details, total_urls, audit_session_id, failed_urls
+                )
+                
+                audit_logger.info(" All analysis complete")
+                audit_logger.info(f"Audit data session ID: {audit_data.get('audit_session_id', 'N/A')}")
+                audit_logger.info(f"Total scenario results: {len(audit_data.get('scenario_results', []))}")
+                
+                # Get technical details
+                technical_details = audit_data.get("technical_details", {})
+                evidence_summary = audit_data.get("evidence_summary", {})
+                
+                logger.info(f"Technical details extracted: {len(technical_details)} keys")
+                logger.info(f"Evidence summary extracted: {evidence_summary}")
+            
+            except Exception as engine_error:
+                logger.error(f"Advanced analytics engine failed: {engine_error}")
+                raise
+            
+            # Use retry mechanism for database operations
+            def _save_audit_data(audit_db):
+                """Save audit data to database with retry logic"""
+                # Find existing audit record by audit_id (preferred) or audit_session_id
+                from sqlmodel import select
+                audit = None
+                
+                if audit_id:
+                    statement = select(AnalyticsPresenceAuditDB).where(
+                        AnalyticsPresenceAuditDB.id == audit_id
+                    )
+                    audit = audit_db.exec(statement).first()
+                
+                if not audit and audit_session_id:
+                    statement = select(AnalyticsPresenceAuditDB).where(
+                        AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                    )
+                    audit = audit_db.exec(statement).first()
+                
+                if audit:
+                    # Update existing record
+                    audit.overall_status = audit_data.get("overall_status", "UNKNOWN")
+                    audit.health_score = audit_data.get("health_score", 0)
+                    audit.total_scenarios = audit_data.get("total_scenarios", 0)
+                    audit.passed_scenarios = audit_data.get("passed_scenarios", 0)
+                    audit.failed_scenarios = audit_data.get("failed_scenarios", 0)
+                    audit.warning_scenarios = audit_data.get("warning_scenarios", 0)
+                    audit.evidence_summary = evidence_summary
+                    audit.recommendations = audit_data.get("recommendations", [])
+                    audit.technical_details = technical_details
+                else:
+                    # Create new record if not found
+                    audit = AnalyticsPresenceAuditDB(
+                        project_id=project_id,
+                        audit_session_id=audit_session_id,
+                        url=url,
+                        overall_status=audit_data.get("overall_status", "UNKNOWN"),
+                        health_score=audit_data.get("health_score", 0),
+                        total_scenarios=audit_data.get("total_scenarios", 0),
+                        passed_scenarios=audit_data.get("passed_scenarios", 0),
+                        failed_scenarios=audit_data.get("failed_scenarios", 0),
+                        warning_scenarios=audit_data.get("warning_scenarios", 0),
+                        evidence_summary=evidence_summary,
+                        recommendations=audit_data.get("recommendations", []),
+                        technical_details=technical_details
+                    )
+                    audit_db.add(audit)
+                
+                audit_db.flush()  # Get the audit ID
+                
+                # Delete existing scenarios for this audit to replace data instead of creating new entries
+                audit_db.query(AnalyticsPresenceScenarioDB).filter(
+                    AnalyticsPresenceScenarioDB.audit_id == audit.id
+                ).delete()
+                audit_db.commit()
+                
+                # Create scenario results
+                logger.info(f"Audit data keys: {list(audit_data.keys())}")
+                logger.info(f"Scenario results count: {len(audit_data.get('scenario_results', []))}")
+                logger.info(f"Scenario results type: {type(audit_data.get('scenario_results'))}")
+                
+                scenario_results = audit_data.get("scenario_results", [])
+                if not scenario_results:
+                    logger.warning("No scenario results found in audit_data!")
+                    logger.info(f"Available keys: {list(audit_data.keys())}")
+                
+                for scenario_data in scenario_results:
+                    apply_interaction_filter_key(scenario_data, audit_db)
+                    # Truncate fields to fit database constraints
+                    details = scenario_data.get("details", "")
+                    recommendation = scenario_data.get("recommendation", "")
+                    evidence = scenario_data.get("evidence", [])
+                    ui_details = scenario_data.get("ui_details")
+                    
+                    # Truncate details and recommendation to 1000 characters
+                    if len(details) > 1000:
+                        details = details[:997] + "..."
+                    if len(recommendation) > 1000:
+                        recommendation = recommendation[:997] + "..."
+                    if isinstance(ui_details, str) and len(ui_details) > 4000:
+                        ui_details = ui_details[:3997] + "..."
+                    
+                    # Truncate evidence items if they're too long
+                    truncated_evidence = []
+                    for item in evidence:
+                        if isinstance(item, str) and len(item) > 2000:
+                            truncated_evidence.append(item[:1997] + "...")
+                        else:
+                            truncated_evidence.append(item)
+                    
+                    element_metadata = scenario_data.get("element_metadata")
+                    if element_metadata is not None and not isinstance(element_metadata, dict):
+                        element_metadata = None
+                    
+                    scenario = AnalyticsPresenceScenarioDB(
+                        audit_id=audit.id,
+                        scenario_id=scenario_data["scenario_id"],
+                        scenario_title=scenario_data["scenario_title"],
+                        status=scenario_data["status"],
+                        evidence=truncated_evidence,
+                        details=details,
+                        recommendation=recommendation,
+                        source_url=scenario_data.get("source_url"),
+                        interaction_filter_key=scenario_data.get("interaction_filter_key"),
+                        category=scenario_data.get("category"),
+                        ui_details=ui_details if isinstance(ui_details, str) else None,
+                        element_metadata=element_metadata,
+                    )
+                    audit_db.add(scenario)
+                
+                audit_db.commit()
+                
+                # Set audit status to COMPLETED
+                audit.overall_status = "COMPLETED"
+                audit_db.commit()
+                
+                return audit
+            
+            # Execute database operations with retry logic
+            audit = self._execute_with_retry(_save_audit_data)
+            
+            audit_logger.audit_complete(
+                health_score=audit_data.get("health_score", 0),
+                total_scenarios=audit_data.get("total_scenarios", 0),
+                passed=audit_data.get("passed_scenarios", 0),
+                failed=audit_data.get("failed_scenarios", 0),
+                warnings=audit_data.get("warning_scenarios", 0)
+            )
+            
+            # Mark audit as completed in monitor (using retry for this too)
+            def _complete_monitor(audit_db):
+                from .real_time_monitor import get_audit_monitor
+                monitor = get_audit_monitor(audit_db)
+                
+                final_results = {
+                    "audit_id": audit.id,
+                    "health_score": audit.health_score,
+                    "overall_status": audit.overall_status,
+                    "total_scenarios": audit.total_scenarios,
+                    "passed_scenarios": audit.passed_scenarios,
+                    "failed_scenarios": audit.failed_scenarios,
+                    "warning_scenarios": audit.warning_scenarios
+                }
+                monitor.complete_audit(audit_session_id, final_results)
+                return final_results
+            
+            final_results = self._execute_with_retry(_complete_monitor)
+            
+            # Send final 100% completion update
+            await websocket_manager.send_audit_status_update(audit_session_id, {
+                "status": "COMPLETED",
+                "progress_percentage": 100,
+                "current_activity": "Audit completed successfully - results saved",
+                "url": url,
+                "final_results": {
+                    "overall_status": audit_data.get('overall_status', 'UNKNOWN'),
+                    "health_score": audit_data.get('health_score', 0),
+                    "total_scenarios": audit_data.get('total_scenarios', 0),
+                    "passed_scenarios": audit_data.get('passed_scenarios', 0),
+                    "failed_scenarios": audit_data.get('failed_scenarios', 0),
+                    "warning_scenarios": audit_data.get('warning_scenarios', 0)
+                }
+            })
+            
+            # Final summary logging
+            audit_logger.info("Audit completed successfully!")
+            audit_logger.info("Final Results Summary:")
+            audit_logger.info(f"   URL processed: {url}")
+            audit_logger.info(f"   Overall status: {audit_data.get('overall_status', 'UNKNOWN')}")
+            audit_logger.info(f"   Health score: {audit_data.get('health_score', 0)}%")
+            audit_logger.info(f"   Passed scenarios: {audit_data.get('passed_scenarios', 0)}")
+            audit_logger.info(f"   Failed scenarios: {audit_data.get('failed_scenarios', 0)}")
+            audit_logger.info(f"   Warning scenarios: {audit_data.get('warning_scenarios', 0)}")
+            
+            return audit_data
+            
+        except Exception as e:
+            # Improved error handling with MySQL connection retry
+            logger.error(f"Error creating comprehensive audit: {e}")
+            logger.error(f"Error type: {type(e)}")
+            
+            # Send WebSocket error update
+            await websocket_manager.send_audit_status_update(audit_session_id, {
+                "status": "ERROR",
+                "progress_percentage": 0,
+                "current_activity": f"Audit failed: {str(e)}"
+            })
+            
+            raise
+    
+    async def _process_single_url(self, project_id: int, url: str, audit_session_id: str, audit_logger: AuditLogger, url_index: int = 1, total_urls: int = 1) -> Dict[str, Any]:
+        """
+        Process a single URL through the audit engine
+        """
+        audit_logger.info(f"Starting analysis for URL {url_index}/{total_urls}: {url}")
+        
+        # Initialize real-time monitoring
+        from .real_time_monitor import get_audit_monitor
+        monitor = get_audit_monitor(self.db)
+        monitor.start_monitoring(audit_session_id, project_id, url)
+        
+        # Update monitor with initial status
+        monitor.update_progress(audit_session_id, {
+            "status": "RUNNING",
+            "progress_percentage": 0,
+            "current_activity": f"Starting audit engine for URL {url_index}/{total_urls}..."
+        })
+        
+        # Send initial WebSocket status update
+        await websocket_manager.send_audit_status_update(audit_session_id, {
+            "status": "RUNNING",
+            "progress_percentage": 0,
+            "current_activity": f"Starting audit engine for URL {url_index}/{total_urls}...",
+            "url": url,
+            "url_index": url_index,
+            "total_urls": total_urls
+        })
+        
+        # Use advanced analytics audit engine for actual website analysis
+        try:
+            audit_logger.info(f"Initializing advanced analytics audit engine for URL {url_index}/{total_urls}")
+            from core.audit.engines.launch import AdvancedAnalyticsAuditEngine
+            advanced_engine = AdvancedAnalyticsAuditEngine(self.db)
+            audit_logger.info("Advanced analytics audit engine initialized successfully")
+            audit_logger.info(f"Processing URL {url_index}/{total_urls}: {url}")
+            
+            audit_data = await advanced_engine.run_comprehensive_audit(url, audit_logger)
+            
+            audit_logger.info(f"Advanced analytics audit engine completed for URL {url_index}/{total_urls}")
+            audit_logger.info(f"Results for URL {url_index}/{total_urls}:")
+            audit_logger.info(f"   Audit data session ID: {audit_data.get('audit_session_id', 'N/A')}")
+            audit_logger.info(f"   Scenario results count: {len(audit_data.get('scenario_results', []))}")
+            audit_logger.info(f"   Health score: {audit_data.get('health_score', 0)}%")
+            audit_logger.info(f"   Overall status: {audit_data.get('overall_status', 'UNKNOWN')}")
+            
+            # Send WebSocket updates during audit
+            for scenario in audit_data.get('scenario_results', []):
+                await websocket_manager.send_scenario_update(audit_session_id, scenario)
+            
+            audit_logger.info(f"Successfully completed analysis for URL {url_index}/{total_urls}")
+            return audit_data
+            
+        except Exception as e:
+            audit_logger.error(f"Advanced analytics audit engine failed for URL {url_index}/{total_urls}: {e}")
+            audit_logger.info(f"Falling back to mock Adobe Analytics data for URL {url_index}/{total_urls}")
+            
+            # Send WebSocket error update
+            await websocket_manager.send_audit_status_update(audit_session_id, {
+                "status": "ERROR",
+                "progress_percentage": 0,
+                "current_activity": f"Adobe Analytics audit failed for URL {url_index}/{total_urls}: {str(e)}",
+                "url": url,
+                "url_index": url_index,
+                "total_urls": total_urls
+            })
+            
+            # Use mock data for Adobe Analytics
+            audit_data = self._get_comprehensive_audit_data(url)
+            audit_logger.info(f"Mock data generated for URL {url_index}/{total_urls}")
+            return audit_data
+    
+    async def _process_url_batch(
+        self, 
+        url: str, 
+        url_index: int, 
+        total_urls: int, 
+        project_id: int, 
+        audit_logger: AuditLogger,
+        audit_session_id: str
+    ) -> Dict[str, Any]:
+        """
+        Process a single URL and return results or error for parallel processing
+        
+        Args:
+            url: URL to process
+            url_index: Index of this URL (1-based)
+            total_urls: Total number of URLs being processed
+            project_id: Project ID
+            audit_logger: Logger instance
+            audit_session_id: Session ID for WebSocket updates
+            
+        Returns:
+            Dict containing either success results or error information
+        """
+        try:
+            audit_logger.info(f"Processing URL {url_index}/{total_urls}: {url}")
+
+            # Create a fresh database session for this parallel task
+            with DatabaseSessionManager() as audit_db:
+                # Initialize advanced analytics audit engine
+                from core.audit.engines.launch import AdvancedAnalyticsAuditEngine
+                advanced_engine = AdvancedAnalyticsAuditEngine(audit_db)
+                
+                # Run comprehensive audit for this URL
+                audit_data = await advanced_engine.run_comprehensive_audit(
+                    url, audit_logger
+                )
+                
+                audit_logger.info(f" Successfully completed URL {url_index}/{total_urls}")
+                
+                return {
+                    "success": True,
+                    "url": url,
+                    "url_index": url_index,
+                    "audit_data": audit_data,
+                    "scenario_results": audit_data.get('scenario_results', []),
+                    "technical_details": audit_data.get("technical_details", {})
+                }
+                
+        except Exception as e:
+            error_msg = f"Failed to process URL {url_index}/{total_urls} ({url}): {str(e)}"
+            audit_logger.error(error_msg)
+            logger.error(f"URL processing error: {str(e)}")
+            
+            return {
+                "success": False,
+                "url": url,
+                "url_index": url_index,
+                "error": str(e),
+                "error_type": type(e).__name__,
+                "scenario_results": [],
+                "technical_details": {}
+            }
+    
+    def _get_enhanced_audit_data(self, url: str, audit_logger: AuditLogger, audit_depth: str = "single") -> Dict[str, Any]:
+        """
+        Get enhanced audit data that's more realistic and dynamic
+        """
+        audit_logger.info("Generating enhanced audit data")
+        
+        # Load scenarios from CSV
+        scenarios = self._load_scenarios_from_csv()
+        total_scenarios = len(scenarios)
+        
+        # Generate realistic results based on URL and scenarios
+        import random
+        random.seed(hash(url))  # Make results consistent for same URL
+        
+        # Calculate realistic scenario results
+        passed_scenarios = int(total_scenarios * random.uniform(0.3, 0.7))
+        failed_scenarios = int(total_scenarios * random.uniform(0.2, 0.4))
+        warning_scenarios = total_scenarios - passed_scenarios - failed_scenarios
+        
+        # Calculate health score
+        health_score = int((passed_scenarios / total_scenarios) * 100) if total_scenarios > 0 else 0
+        
+        # Determine overall status
+        if health_score >= 80:
+            overall_status = "PASS"
+        elif health_score >= 60:
+            overall_status = "WARN"
+        else:
+            overall_status = "FAIL"
+        
+        # Calculate pages scanned based on audit depth using centralized conversion
+        pages_scanned = self._convert_audit_depth_to_limit(audit_depth)
+        
+        # Generate evidence summary
+        evidence_summary = {
+            "total_pages_scanned": pages_scanned,
+            "scanning_time": f"{random.randint(30, 180)}s",
+            "total_issues_found": failed_scenarios + warning_scenarios,
+            "tags_detected": random.randint(5, 25),
+            "active_tags": passed_scenarios,
+            "failed_tags": failed_scenarios,
+            "coverage_rate": health_score,
+            "last_audit": datetime.now().strftime("%b %d, %Y"),
+            "data_quality": health_score,
+            "tag_load_speed": round(random.uniform(1.5, 4.0), 1),
+            "error_rate": round((failed_scenarios / total_scenarios * 100) if total_scenarios > 0 else 0, 1),
+            "total_events_tracked": random.randint(1000, 50000),
+            "missing_parameters": random.randint(0, 10),
+            "analytics_tool": "Adobe Analytics",
+            "tracking_id": "N/A",
+            "data_layer_configured": random.choice([True, False]),
+            "custom_events": random.randint(5, 20),
+            "tag_manager": random.choice(["Adobe Launch", "Adobe DTM", "Direct Implementation"])
+        }
+        
+        # Generate recommendations based on results
+        recommendations = []
+        if failed_scenarios > 0:
+            recommendations.append("Address failed scenarios to improve analytics implementation")
+        if warning_scenarios > 0:
+            recommendations.append("Review warning scenarios for optimization opportunities")
+        if health_score < 80:
+            recommendations.append("Overall analytics health needs improvement")
+        if evidence_summary["error_rate"] > 10:
+            recommendations.append("High error rate detected - investigate tag implementation")
+        if not evidence_summary["data_layer_configured"]:
+            recommendations.append("Implement data layer for better tag management")
+        
+        # Add more specific recommendations
+        recommendations.extend([
+            "Optimize tag loading performance",
+            "Implement proper error handling for analytics",
+            "Add consent management for GDPR compliance",
+            "Regular monitoring and maintenance of analytics setup"
+        ])
+        
+        # Generate technical details
+        technical_details = {
+            "issues_by_category": {
+                "Analytics Code": random.randint(0, 5),
+                "Form Tracking": random.randint(0, 3),
+                "Button Tracking": random.randint(0, 4),
+                "Scroll Tracking": random.randint(0, 2),
+                "Video Tracking": random.randint(0, 2),
+                "Download Tracking": random.randint(0, 3),
+                "Link Tracking": random.randint(0, 4),
+                "Calculator Tracking": random.randint(0, 2)
+            },
+            "tag_performance": {
+                "Adobe Analytics": {"status": random.choice(["Excellent", "Good", "Fair", "Poor"]), "score": random.randint(70, 100)},
+                "Adobe Launch": {"status": random.choice(["Excellent", "Good", "Fair", "Poor"]), "score": random.randint(70, 100)},
+                "Adobe DTM": {"status": random.choice(["Excellent", "Good", "Fair", "Poor"]), "score": random.randint(60, 90)}
+            },
+            "key_issues": [
+                "Missing analytics tracking on key pages",
+                "Inconsistent event tracking implementation",
+                "Performance impact from analytics scripts",
+                "Data quality issues in tracking parameters"
+            ][:random.randint(2, 4)]
+        }
+        
+        # Generate scenario results
+        scenario_results = []
+        for i, scenario in enumerate(scenarios):
+            # Determine status based on position and randomness
+            if i < passed_scenarios:
+                status = "PASS"
+            elif i < passed_scenarios + failed_scenarios:
+                status = "FAIL"
+            else:
+                status = "WARN"
+            
+            # Generate evidence and details based on status
+            if status == "PASS":
+                evidence = [f"Successfully detected {scenario['title'].lower()}"]
+                details = f"{scenario['title']} is properly implemented and functioning"
+                recommendation = "Continue monitoring for consistency"
+            elif status == "FAIL":
+                evidence = [f"Failed to detect {scenario['title'].lower()}"]
+                details = f"{scenario['title']} is missing or not functioning properly"
+                recommendation = f"Implement {scenario['title'].lower()}"
+            else:
+                evidence = [f"Partial detection of {scenario['title'].lower()}"]
+                details = f"{scenario['title']} needs review and optimization"
+                recommendation = f"Review and optimize {scenario['title'].lower()}"
+            
+            scenario_results.append({
+                "scenario_id": scenario['scenario_id'],
+                "scenario_title": scenario['title'],
+                "status": status,
+                "evidence": evidence,
+                "details": details,
+                "recommendation": recommendation
+            })
+        
+        audit_logger.info(f"Generated enhanced audit data: {total_scenarios} scenarios, {health_score}% health score")
+        
+        return {
+            "overall_status": overall_status,
+            "health_score": health_score,
+            "total_scenarios": total_scenarios,
+            "passed_scenarios": passed_scenarios,
+            "failed_scenarios": failed_scenarios,
+            "warning_scenarios": warning_scenarios,
+            "evidence_summary": evidence_summary,
+            "recommendations": recommendations,
+            "technical_details": technical_details,
+            "scenario_results": scenario_results
+        }
+    
+    def _load_scenarios_from_csv(self) -> List[Dict[str, Any]]:
+        """Load Adobe Analytics detection scenarios"""
+        # Return predefined Adobe Analytics scenarios instead of CSV
+        scenarios = [
+            {
+                'scenario_id': 'adobe_analytics_beacons',
+                'category': 'Adobe Analytics',
+                'title': 'Adobe Analytics Beacons Detection',
+                'implementation': 'Detect /b/ss/ API calls in network requests',
+                'detection_method': 'Monitor network requests for Adobe Analytics beacons'
+            },
+            {
+                'scenario_id': 'adobe_analytics_js',
+                'category': 'Adobe Analytics',
+                'title': 'Adobe Analytics JavaScript Objects',
+                'implementation': 'Check for window.s and AppMeasurement objects',
+                'detection_method': 'Evaluate JavaScript window object'
+            },
+            {
+                'scenario_id': 'adobe_launch',
+                'category': 'Adobe Analytics',
+                'title': 'Adobe Launch Container',
+                'implementation': 'Detect launch-*.min.js scripts and _satellite object',
+                'detection_method': 'Check network requests and JavaScript objects'
+            },
+            {
+                'scenario_id': 'adobe_dtm',
+                'category': 'Adobe Analytics',
+                'title': 'Adobe DTM (Legacy)',
+                'implementation': 'Detect satelliteLib-*.js scripts',
+                'detection_method': 'Check network requests for DTM scripts'
+            },
+            {
+                'scenario_id': 'multiple_server_calls',
+                'category': 'Adobe Analytics',
+                'title': 'Multiple Server Call Analysis',
+                'implementation': 'Analyze timing of multiple /b/ss/ calls',
+                'detection_method': 'Monitor beacon timing and frequency'
+            },
+            {
+                'scenario_id': 'rsid_detection',
+                'category': 'Adobe Analytics',
+                'title': 'RSID Detection and Validation',
+                'implementation': 'Extract RSID from beacon URLs',
+                'detection_method': 'Parse /b/ss/ URL parameters'
+            },
+            {
+                'scenario_id': 'pagename_detection',
+                'category': 'Adobe Analytics',
+                'title': 'PageName Detection and Validation',
+                'implementation': 'Extract pageName from beacon parameters',
+                'detection_method': 'Parse pageName and gn parameters'
+            },
+            {
+                'scenario_id': 'button_click_tracking',
+                'category': 'Button Click Tracking',
+                'title': 'Button Click Tracking',
+                'implementation': 'Analyze CTA interactions and tracking calls',
+                'detection_method': 'Monitor button clicks and Adobe Analytics tracking calls'
+            }
+        ]
+        
+        return scenarios
+
+    def _get_comprehensive_audit_data(self, url: str, audit_depth: str = "single") -> Dict[str, Any]:
+        """
+        Generate comprehensive audit data dynamically
+        """
+        # Load scenarios dynamically
+        scenarios = self._load_scenarios_from_csv()
+        total_scenarios = len(scenarios)
+        
+        # Simulate realistic scenario results based on URL
+        import random
+        random.seed(hash(url))  # Consistent results for same URL
+        
+        # Calculate realistic scenario results
+        passed_scenarios = int(total_scenarios * random.uniform(0.3, 0.7))
+        failed_scenarios = total_scenarios - passed_scenarios
+        warning_scenarios = 0  # Can be dynamically calculated if needed
+        
+        # Calculate health score
+        health_score = int((passed_scenarios / total_scenarios) * 100) if total_scenarios > 0 else 0
+        
+        # Determine overall status
+        if health_score >= 80:
+            overall_status = "PASS"
+        elif health_score >= 60:
+            overall_status = "WARN"
+        else:
+            overall_status = "FAIL"
+        
+        # Generate evidence summary with dynamic data
+        evidence_summary = {
+            "total_pages_scanned": self._convert_audit_depth_to_limit(audit_depth),
+            "scanning_time": f"{random.randint(30, 180)}s",
+            "total_issues_found": failed_scenarios,
+            "tags_detected": random.randint(5, 25),
+            "active_tags": passed_scenarios,
+            "failed_tags": failed_scenarios,
+            "coverage_rate": health_score,
+            "last_audit": datetime.now().strftime("%b %d, %Y"),
+            "data_quality": health_score,
+            "tag_load_speed": round(random.uniform(1.5, 4.0), 1),
+            "error_rate": round((failed_scenarios / total_scenarios * 100) if total_scenarios > 0 else 0, 1),
+            "total_events_tracked": random.randint(1000, 50000),
+            "missing_parameters": random.randint(0, 10),
+            "analytics_tool": "Adobe Analytics",
+            "tag_manager": random.choice(["Adobe Launch", "Adobe DTM", "Direct Implementation"])
+        }
+        
+        # Generate recommendations
+        recommendations = []
+        if failed_scenarios > 0:
+            recommendations.append("Address failed scenarios to improve analytics implementation")
+        if warning_scenarios > 0:
+            recommendations.append("Review warning scenarios for optimization opportunities")
+        if health_score < 80:
+            recommendations.append("Overall analytics health needs improvement")
+        
+        # Add more specific recommendations based on actual scenario results
+        recommendations.extend([
+            "Optimize tag loading performance",
+            "Implement proper error handling for analytics",
+            "Add consent management for GDPR compliance",
+            "Regular monitoring and maintenance of analytics setup"
+        ])
+        
+        # Technical details with dynamic categorization
+        technical_details = {
+            "issues_by_category": self._categorize_issues(scenarios, failed_scenarios),
+            "tag_performance": self._calculate_tag_performance(),
+            "key_issues": []  # Initialize empty key_issues
+        }
+        
+        return {
+            "overall_status": overall_status,
+            "health_score": health_score,
+            "total_scenarios": total_scenarios,
+            "passed_scenarios": passed_scenarios,
+            "failed_scenarios": failed_scenarios,
+            "warning_scenarios": warning_scenarios,
+            "evidence_summary": evidence_summary,
+            "recommendations": recommendations,
+            "technical_details": technical_details,
+            "scenario_results": self._generate_scenario_results(scenarios, passed_scenarios)
+        }
+    
+    def _categorize_issues(self, scenarios: List[Dict[str, Any]], failed_scenarios: int) -> Dict[str, int]:
+        """Categorize issues dynamically"""
+        categories = {}
+        for scenario in scenarios[:failed_scenarios]:
+            category = scenario.get('category', 'Other')
+            categories[category] = categories.get(category, 0) + 1
+        return categories
+    
+    def _calculate_tag_performance(self) -> Dict[str, Dict[str, Any]]:
+        """Calculate tag performance metrics dynamically"""
+        import random
+        
+        performance = {}
+        # GTM support removed; only include currently supported tools
+        tag_tools = ["Google Analytics", "Facebook Pixel", "Adobe Analytics"]
+        
+        for tool in tag_tools:
+            performance[tool] = {
+                "status": random.choice(["Excellent", "Good", "Fair", "Poor"]),
+                "score": random.randint(40, 100)
+            }
+        
+        return performance
+    
+    def _generate_scenario_results(self, scenarios: List[Dict[str, Any]], passed_scenarios: int) -> List[Dict[str, Any]]:
+        """Generate scenario results dynamically"""
+        scenario_results = []
+        
+        for i, scenario in enumerate(scenarios):
+            if i < passed_scenarios:
+                status = "PASS"
+                details = f"{scenario['title']} is properly implemented"
+                recommendation = "Continue monitoring for consistency"
+            else:
+                status = "FAIL"
+                details = f"{scenario['title']} is missing or not functioning properly"
+                recommendation = f"Implement {scenario['title'].lower()}"
+            
+            scenario_results.append({
+                "scenario_id": scenario['scenario_id'],
+                "scenario_title": scenario['title'],
+                "status": status,
+                "details": details,
+                "recommendation": recommendation,
+                "evidence": [f"Detection method: {scenario.get('detection_method', 'N/A')}"]
+            })
+        
+        return scenario_results
+    
+    def _convert_audit_depth_to_limit(self, audit_depth: str) -> int:
+        """Centralized conversion of audit_depth string to numeric limit"""
+        if audit_depth == "single":
+            return 1
+        elif audit_depth == "10":
+            return 10
+        elif audit_depth == "25":
+            return 25
+        elif audit_depth == "50":
+            return 50
+        elif audit_depth == "100":
+            return 100
+        elif audit_depth in ("all", "entire"):
+            return 1000  # Large number for "all"
+        else:
+            return 1  # Default fallback
+    
+    def _should_crawl_urls(self, audit_depth: str) -> bool:
+        """Determine if we should crawl URLs or process single URL"""
+        return audit_depth != "single"
+    
+    def _aggregate_multi_url_results(self, all_scenario_results: List[Dict], all_technical_details: List[Dict], total_urls: int, audit_session_id: str, failed_urls: List[Dict] = None) -> Dict[str, Any]:
+        """
+        Aggregate results from multiple URLs into a single comprehensive audit result
+        
+        Args:
+            all_scenario_results: List of all scenario results from all URLs
+            all_technical_details: List of technical details from all URLs
+            total_urls: Total number of URLs processed
+            audit_session_id: Session ID for the audit
+            failed_urls: List of failed URLs with error details (optional)
+            
+        Returns:
+            Aggregated audit data
+        """
+        from collections import Counter
+        
+        # Group scenarios by scenario_id to aggregate
+        scenario_groups = {}
+        for scenario in all_scenario_results:
+            scenario_id = scenario.get('scenario_id')
+            if scenario_id not in scenario_groups:
+                scenario_groups[scenario_id] = {
+                    'scenario_id': scenario_id,
+                    'scenario_title': scenario.get('scenario_title', ''),
+                    'statuses': [],
+                    'evidence': [],
+                    'details': []
+                }
+            
+            scenario_groups[scenario_id]['statuses'].append(scenario.get('status'))
+            scenario_groups[scenario_id]['evidence'].extend(scenario.get('evidence', []))
+            
+            # Add URL context to details
+            details_with_url = f"[URL {len(scenario_groups[scenario_id]['details']) + 1}] {scenario.get('details', '')}"
+            scenario_groups[scenario_id]['details'].append(details_with_url)
+        
+        # Determine overall status for each scenario group (worst status wins)
+        status_priority = {'FAIL': 3, 'WARN': 2, 'PASS': 1}
+        aggregated_scenarios = []
+        
+        for scenario_id, data in scenario_groups.items():
+            statuses = data['statuses']
+            # Get the worst status
+            overall_status = max(statuses, key=lambda s: status_priority.get(s, 0))
+            
+            # Aggregate details
+            aggregated_details = "\n".join(data['details'][:5])  # Limit to first 5 URLs
+            
+            # Deduplicate evidence
+            unique_evidence = list(set([str(e) for e in data['evidence']]))[:10]  # Limit to 10 unique items
+            
+            aggregated_scenarios.append({
+                'scenario_id': scenario_id,
+                'scenario_title': f"{data['scenario_title']} (across {len(statuses)} pages)",
+                'status': overall_status,
+                'evidence': unique_evidence,
+                'details': f"Aggregated from {len(statuses)} page(s). {aggregated_details}",
+                'recommendation': f"Review this scenario across all {len(statuses)} analyzed pages"
+            })
+        
+        # Count overall metrics
+        total_scenarios = len(aggregated_scenarios)
+        passed_scenarios = len([s for s in aggregated_scenarios if s['status'] == 'PASS'])
+        failed_scenarios = len([s for s in aggregated_scenarios if s['status'] == 'FAIL'])
+        warning_scenarios = len([s for s in aggregated_scenarios if s['status'] == 'WARN'])
+        
+        # Calculate health score
+        health_score = int((passed_scenarios / total_scenarios) * 100) if total_scenarios > 0 else 0
+        
+        # Determine overall status
+        if health_score >= 80:
+            overall_status = "PASS"
+        elif health_score >= 60:
+            overall_status = "WARN"
+        else:
+            overall_status = "FAIL"
+        
+        # Aggregate evidence summary
+        evidence_summary = {
+            "total_pages_scanned": total_urls,
+            "total_issues_found": failed_scenarios,
+            "total_scenarios": total_scenarios,
+            "passed_scenarios": passed_scenarios,
+            "failed_scenarios": failed_scenarios,
+            "warning_scenarios": warning_scenarios
+        }
+        
+        # Handle failed URLs
+        failed_url_count = len(failed_urls) if failed_urls else 0
+        successful_urls = total_urls - failed_url_count
+        
+        # Aggregate technical details
+        technical_details = {
+            "multi_url_analysis": True,
+            "total_urls_analyzed": total_urls,
+            "successful_urls": successful_urls,
+            "failed_urls": failed_url_count,
+            "per_url_details": all_technical_details
+        }
+        
+        # Add failed URL details if any
+        if failed_urls:
+            technical_details["failed_url_details"] = failed_urls
+        
+        # Generate recommendations
+        recommendations = []
+        if failed_scenarios > 0:
+            recommendations.append(f"Found {failed_scenarios} critical issues across {successful_urls} successfully analyzed pages")
+        if warning_scenarios > 0:
+            recommendations.append(f"Found {warning_scenarios} warnings across {successful_urls} successfully analyzed pages")
+        if health_score < 80:
+            recommendations.append(f"Overall health score is {health_score}% - needs improvement")
+        
+        # Add failed URL recommendations
+        if failed_urls:
+            recommendations.append(f"Failed to analyze {failed_url_count} URLs - check network connectivity and URL accessibility")
+            for failed_url in failed_urls[:3]:  # Show first 3 failed URLs
+                recommendations.append(f"Failed URL: {failed_url['url']} - {failed_url['error']}")
+        
+        recommendations.extend([
+            "Review analytics implementation consistency across all pages",
+            "Ensure Adobe Analytics is properly configured on all pages",
+            "Check for missing tags or tracking parameters"
+        ])
+        
+        return {
+            "audit_session_id": audit_session_id,
+            "overall_status": overall_status,
+            "health_score": health_score,
+            "total_scenarios": total_scenarios,
+            "passed_scenarios": passed_scenarios,
+            "failed_scenarios": failed_scenarios,
+            "warning_scenarios": warning_scenarios,
+            "evidence_summary": evidence_summary,
+            "recommendations": recommendations,
+            "technical_details": technical_details,
+            "scenario_results": aggregated_scenarios
+        }
+    
+    def _get_comprehensive_audit_data(self) -> Dict[str, Any]:
+        """
+        Get comprehensive audit data based on the screenshot
+        """
+        return {
+            "overall_status": "FAIL",
+            "health_score": 0,
+            "total_scenarios": 29,
+            "passed_scenarios": 0,
+            "failed_scenarios": 29,
+            "warning_scenarios": 0,
+            "evidence_summary": {
+                "total_pages_scanned": 47,
+                "scanning_time": "2m 15s",
+                "total_issues_found": 29,
+                "tags_detected": 18,
+                "active_tags": 16,
+                "failed_tags": 2,
+                "coverage_rate": 93.6,
+                "last_audit": "Oct 9, 2025",
+                "data_quality": 92,
+                "tag_load_speed": 2.3,
+                "error_rate": 0.8,
+                "total_events_tracked": 24567,
+                "missing_parameters": 3,
+                "analytics_tool": "Adobe Analytics",
+                "tracking_id": "N/A",
+                "data_layer_configured": True,
+                "custom_events": 12
+            },
+            "recommendations": [
+                "Optimize Tag Loading: Use async loading for non-critical tags",
+                "Add UTM Parameters: Implement campaign tracking on all landing pages",
+                "Remove Duplicate Tags: Consolidate duplicate tracking on checkout flow",
+                "Implement lazy loading for analytics scripts",
+                "Use async loading for third-party tags",
+                "Consolidate duplicate tracking codes",
+                "Implement error boundary for tag failures",
+                "Add consent management for GDPR compliance",
+                "Optimize data layer structure",
+                "Implement tag load timeout handling",
+                "Add performance monitoring for tags"
+            ],
+            "technical_details": {
+                "issues_by_category": {
+                    "Analytics Code": 5,
+                    "Form Tracking": 3,
+                    "Login Page": 1,
+                    "Technical Recommendation": 8,
+                    "Calculator Tracking": 2,
+                    "Internal Banners/Links": 4,
+                    "Page Interaction": 6
+                },
+                "tag_performance": {
+                    "Google Analytics": {"status": "Excellent", "score": 95},
+                    "Facebook Pixel": {"status": "Good", "score": 85},
+                    "Linkedin Insight": {"status": "Fair", "score": 60},
+                    "Hotjar": {"status": "Poor", "score": 25}
+                },
+                "key_issues": [
+                    {"issue": "Missing UTM Parameters", "count": 3, "description": "pages missing campaign tracking", "type": "warning"},
+                    {"issue": "Slow Tag Load Time", "count": 2.3, "description": "Average load time: 2.3s (recommended: <1s)", "type": "warning"},
+                    {"issue": "Duplicate Tags Detected", "count": 2, "description": "tags firing multiple times on checkout page", "type": "error"}
+                ]
+            },
+            "scenarios": [
+                # Analytics Code Issues
+                {
+                    "scenario_id": "analytics_code_001",
+                    "scenario_title": "Missing Adobe Analytics beacons",
+                    "status": "FAIL",
+                    "evidence": ["No /b/ss/ API calls found in network requests"],
+                    "details": "Adobe Analytics beacons are not firing on the page",
+                    "recommendation": "Implement Adobe Analytics beacon tracking"
+                },
+                {
+                    "scenario_id": "analytics_code_002",
+                    "scenario_title": "Multiple Adobe Analytics server calls",
+                    "status": "WARN",
+                    "evidence": ["Multiple /b/ss/ calls detected within 3 seconds"],
+                    "details": "Multiple Adobe Analytics beacons are firing on page load",
+                    "recommendation": "Review Adobe Launch rules to prevent duplicate s.t() calls"
+                },
+                {
+                    "scenario_id": "analytics_code_003",
+                    "scenario_title": "Adobe Launch container not loading",
+                    "status": "FAIL",
+                    "evidence": ["Launch scripts fail to load on mobile devices"],
+                    "details": "Adobe Launch container is not loading properly on mobile devices",
+                    "recommendation": "Fix Adobe Launch container loading issues on mobile"
+                },
+                {
+                    "scenario_id": "analytics_code_004",
+                    "scenario_title": "Adobe Analytics tracking ID mismatch",
+                    "status": "WARN",
+                    "evidence": ["/about page has incorrect tracking ID"],
+                    "details": "Adobe Analytics tracking ID does not match expected value",
+                    "recommendation": "Update Adobe Analytics tracking ID to correct value"
+                },
+                {
+                    "scenario_id": "analytics_code_005",
+                    "scenario_title": "Missing UTM parameters on landing pages",
+                    "status": "WARN",
+                    "evidence": ["/landing/* pages missing UTM parameters"],
+                    "details": "Landing pages are missing UTM parameter tracking",
+                    "recommendation": "Implement UTM parameter tracking on all landing pages"
+                },
+                
+                # Form Tracking Issues
+                {
+                    "scenario_id": "form_tracking_001",
+                    "scenario_title": "Contact form submission not tracked",
+                    "status": "FAIL",
+                    "evidence": ["/contact form submission not tracked"],
+                    "details": "Contact form submissions are not being tracked in analytics",
+                    "recommendation": "Add form submission tracking to contact form"
+                },
+                {
+                    "scenario_id": "form_tracking_002",
+                    "scenario_title": "Newsletter signup missing event tracking",
+                    "status": "WARN",
+                    "evidence": ["Newsletter signup form missing event tracking"],
+                    "details": "Newsletter signup events are not being tracked",
+                    "recommendation": "Implement newsletter signup event tracking"
+                },
+                {
+                    "scenario_id": "form_tracking_003",
+                    "scenario_title": "Form validation errors not logged",
+                    "status": "WARN",
+                    "evidence": ["/contact form validation errors not logged"],
+                    "details": "Form validation errors are not being logged for analysis",
+                    "recommendation": "Add form validation error tracking"
+                },
+                
+                # Calculator Tracking Issues
+                {
+                    "scenario_id": "calculator_tracking_001",
+                    "scenario_title": "Loan calculator interactions not tracked",
+                    "status": "WARN",
+                    "evidence": ["/calculator interactions not tracked"],
+                    "details": "Loan calculator user interactions are not being tracked",
+                    "recommendation": "Add interaction tracking to loan calculator"
+                },
+                {
+                    "scenario_id": "calculator_tracking_002",
+                    "scenario_title": "Result submission missing analytics event",
+                    "status": "WARN",
+                    "evidence": ["/calculator result submission not tracked"],
+                    "details": "Calculator result submissions are not being tracked",
+                    "recommendation": "Add result submission tracking to calculator"
+                },
+                
+                # Login Page Issues
+                {
+                    "scenario_id": "login_tracking_001",
+                    "scenario_title": "Login success/failure events not tracked",
+                    "status": "FAIL",
+                    "evidence": ["/login success/failure events not tracked"],
+                    "details": "Login success and failure events are not being tracked",
+                    "recommendation": "Implement login event tracking"
+                },
+                
+                # Internal Banners/Links Issues
+                {
+                    "scenario_id": "banner_tracking_001",
+                    "scenario_title": "Hero banner clicks not tracked",
+                    "status": "WARN",
+                    "evidence": ["Hero banner clicks not tracked"],
+                    "details": "Hero banner click interactions are not being tracked",
+                    "recommendation": "Add click tracking to hero banner"
+                },
+                {
+                    "scenario_id": "banner_tracking_002",
+                    "scenario_title": "Promotional banner missing click tracking",
+                    "status": "WARN",
+                    "evidence": ["/products promotional banner missing click tracking"],
+                    "details": "Promotional banner clicks are not being tracked",
+                    "recommendation": "Add click tracking to promotional banners"
+                },
+                {
+                    "scenario_id": "banner_tracking_003",
+                    "scenario_title": "Footer links not tracked",
+                    "status": "WARN",
+                    "evidence": ["/* footer links not tracked"],
+                    "details": "Footer link clicks are not being tracked",
+                    "recommendation": "Add click tracking to footer links"
+                },
+                {
+                    "scenario_id": "banner_tracking_004",
+                    "scenario_title": "CTA button clicks missing event data",
+                    "status": "WARN",
+                    "evidence": ["CTA button clicks missing event data"],
+                    "details": "Call-to-action button clicks are not being tracked",
+                    "recommendation": "Add click tracking to CTA buttons"
+                },
+                
+                # Page Interaction Issues
+                {
+                    "scenario_id": "interaction_tracking_001",
+                    "scenario_title": "Scroll depth not tracked",
+                    "status": "WARN",
+                    "evidence": ["Scroll depth not tracked"],
+                    "details": "Page scroll depth is not being tracked",
+                    "recommendation": "Implement scroll depth tracking"
+                },
+                {
+                    "scenario_id": "interaction_tracking_002",
+                    "scenario_title": "Video play/pause events missing",
+                    "status": "FAIL",
+                    "evidence": ["/about video play/pause events missing"],
+                    "details": "Video play and pause events are not being tracked",
+                    "recommendation": "Add video event tracking"
+                },
+                {
+                    "scenario_id": "interaction_tracking_003",
+                    "scenario_title": "Tab switching not tracked",
+                    "status": "WARN",
+                    "evidence": ["/products tab switching not tracked"],
+                    "details": "Tab switching interactions are not being tracked",
+                    "recommendation": "Add tab switching event tracking"
+                },
+                {
+                    "scenario_id": "interaction_tracking_004",
+                    "scenario_title": "Accordion expand/collapse not logged",
+                    "status": "WARN",
+                    "evidence": ["/faq accordion expand/collapse not logged"],
+                    "details": "Accordion expand and collapse events are not being logged",
+                    "recommendation": "Add accordion interaction tracking"
+                },
+                {
+                    "scenario_id": "interaction_tracking_005",
+                    "scenario_title": "Image carousel interactions missing",
+                    "status": "WARN",
+                    "evidence": ["Image carousel interactions missing"],
+                    "details": "Image carousel interactions are not being tracked",
+                    "recommendation": "Add carousel interaction tracking"
+                },
+                {
+                    "scenario_id": "interaction_tracking_006",
+                    "scenario_title": "Search functionality not tracked",
+                    "status": "FAIL",
+                    "evidence": ["/search functionality not tracked"],
+                    "details": "Search functionality usage is not being tracked",
+                    "recommendation": "Add search event tracking"
+                },
+                
+                # Technical Recommendation Issues
+                {
+                    "scenario_id": "technical_001",
+                    "scenario_title": "Implement lazy loading for analytics scripts",
+                    "status": "WARN",
+                    "evidence": ["Analytics scripts not using lazy loading"],
+                    "details": "Analytics scripts should use lazy loading for better performance",
+                    "recommendation": "Implement lazy loading for analytics scripts"
+                },
+                {
+                    "scenario_id": "technical_002",
+                    "scenario_title": "Use async loading for third-party tags",
+                    "status": "WARN",
+                    "evidence": ["Third-party tags not using async loading"],
+                    "details": "Third-party tags should use async loading",
+                    "recommendation": "Implement async loading for third-party tags"
+                },
+                {
+                    "scenario_id": "technical_003",
+                    "scenario_title": "Consolidate duplicate tracking codes",
+                    "status": "FAIL",
+                    "evidence": ["/checkout has duplicate tracking codes"],
+                    "details": "Duplicate tracking codes found on checkout page",
+                    "recommendation": "Consolidate duplicate tracking codes"
+                },
+                {
+                    "scenario_id": "technical_004",
+                    "scenario_title": "Implement error boundary for tag failures",
+                    "status": "WARN",
+                    "evidence": ["No error boundary for tag failures"],
+                    "details": "Error boundary should be implemented for tag failures",
+                    "recommendation": "Implement error boundary for tag failures"
+                },
+                {
+                    "scenario_id": "technical_005",
+                    "scenario_title": "Add consent management for GDPR compliance",
+                    "status": "FAIL",
+                    "evidence": ["/* pages missing GDPR consent management"],
+                    "details": "GDPR consent management is required for all pages",
+                    "recommendation": "Add consent management for GDPR compliance"
+                },
+                {
+                    "scenario_id": "technical_006",
+                    "scenario_title": "Optimize data layer structure",
+                    "status": "WARN",
+                    "evidence": ["/* pages need data layer optimization"],
+                    "details": "Data layer structure needs optimization",
+                    "recommendation": "Optimize data layer structure"
+                },
+                {
+                    "scenario_id": "technical_007",
+                    "scenario_title": "Implement tag load timeout handling",
+                    "status": "WARN",
+                    "evidence": ["No timeout handling for tag loading"],
+                    "details": "Tag load timeout handling should be implemented",
+                    "recommendation": "Implement tag load timeout handling"
+                },
+                {
+                    "scenario_id": "technical_008",
+                    "scenario_title": "Add performance monitoring for tags",
+                    "status": "WARN",
+                    "evidence": ["No performance monitoring for tags"],
+                    "details": "Performance monitoring should be added for tags",
+                    "recommendation": "Add performance monitoring for tags"
+                }
+            ]
+        }
+    
+    def get_audit_summary(self) -> Dict[str, Any]:
+        """
+        Get comprehensive audit summary
+        """
+        try:
+            # Get all audits using SQLModel select
+            from sqlmodel import select
+            statement = select(AnalyticsPresenceAuditDB)
+            audits = self.db.exec(statement).all()
+            
+            if not audits:
+                return {
+                    "total_audits": 0,
+                    "successful_audits": 0,
+                    "failed_audits": 0,
+                    "average_health_score": 0,
+                    "most_common_issues": [],
+                    "recent_audits": []
+                }
+            
+            # Calculate summary statistics
+            total_audits = len(audits)
+            successful_audits = len([a for a in audits if a.overall_status == "PASS"])
+            failed_audits = len([a for a in audits if a.overall_status == "FAIL"])
+            average_health_score = sum(a.health_score for a in audits) / total_audits if total_audits > 0 else 0
+            
+            # For now, return empty list to avoid serialization issues
+            recent_audits = []
+            
+            # Get most common issues
+            scenario_statement = select(AnalyticsPresenceScenarioDB)
+            all_scenarios = self.db.exec(scenario_statement).all()
+            issue_counts = {}
+            for scenario in all_scenarios:
+                if scenario.status == "FAIL":
+                    issue_counts[scenario.scenario_title] = issue_counts.get(scenario.scenario_title, 0) + 1
+            
+            most_common_issues = sorted(issue_counts.items(), key=lambda x: x[1], reverse=True)[:5]
+            most_common_issues = [issue[0] for issue in most_common_issues]
+            
+            return {
+                "total_audits": total_audits,
+                "successful_audits": successful_audits,
+                "failed_audits": failed_audits,
+                "average_health_score": round(average_health_score, 2),
+                "most_common_issues": most_common_issues,
+                "recent_audits": recent_audits
+            }
+            
+        except Exception as e:
+            logger.error(f"Error getting audit summary: {e}")
+            raise

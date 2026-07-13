@@ -6,7 +6,7 @@ from sqlalchemy.dialects import mysql
 from sqlmodel import select
 
 from models import AnalyticsPresenceAuditDB
-from services.analytics_presence_audit_queries import (
+from db.query.analytics_presence_queries import (
     GROUP_LOOKUP_ROW_LIMIT,
     analytics_presence_audit_group_lookup_options,
     audit_group_id_match_clause,

@@ -1,1 +1,0 @@
-from controllers.diagnosis_controller import router

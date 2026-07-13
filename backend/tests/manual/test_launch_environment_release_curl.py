@@ -22,7 +22,7 @@ except Exception:
 
 from sqlmodel import Session, select
 
-from autotag_main import (
+from core.deploy.orchestrator import (
     AutotagService,
     extract_reactor_data_resource_id,
     find_launch_environment_id,

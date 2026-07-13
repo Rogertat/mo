@@ -1,5 +1,5 @@
 """Tests for heal impact scoring on patched original audit scenarios."""
-from services.launch_auto_heal.core.impact import compute_heal_impact, patch_scenarios_for_heal
+from core.heal.launch.core.impact import compute_heal_impact, patch_scenarios_for_heal
 
 
 def _scenario(scenario_id: str, status: str, title: str = "", source_url: str = ""):
@@ -83,7 +83,7 @@ def test_compute_heal_impact_increases_when_critical_scenario_healed():
 
 
 def test_build_weighted_audit_snapshot_preserves_running_during_live_partial():
-    from services.audit_weighted_scoring import build_weighted_audit_snapshot
+    from core.audit.scoring import build_weighted_audit_snapshot
 
     class _Audit:
         health_score = 29
@@ -114,7 +114,7 @@ def test_build_weighted_audit_snapshot_preserves_running_during_live_partial():
 
 
 def test_build_weighted_audit_snapshot_from_scenarios():
-    from services.audit_weighted_scoring import build_weighted_audit_snapshot
+    from core.audit.scoring import build_weighted_audit_snapshot
 
     class _Audit:
         health_score = 10
@@ -146,7 +146,7 @@ def test_build_weighted_audit_snapshot_from_scenarios():
 
 
 def test_build_weighted_audit_snapshot_respects_interaction_scope():
-    from services.audit_weighted_scoring import build_weighted_audit_snapshot
+    from core.audit.scoring import build_weighted_audit_snapshot
 
     class _Audit:
         health_score = 25
@@ -227,7 +227,7 @@ def test_apply_heal_impact_to_audit_updates_scenario_statuses():
         def add(self, obj):
             self.added.append(obj)
 
-    from services.launch_auto_heal.core.impact import apply_heal_impact_to_audit
+    from core.heal.launch.core.impact import apply_heal_impact_to_audit
 
     audit = _Audit()
     scenarios = [

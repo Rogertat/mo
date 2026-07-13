@@ -7,7 +7,7 @@ data-testid / three identical "Read More" links disambiguated by href / class / 
 """
 import pytest
 
-from services.element_selector import _MAX_SELECTOR_LEN, build_element_selector
+from core.interaction.element_selector import _MAX_SELECTOR_LEN, build_element_selector
 
 
 class _Handle:

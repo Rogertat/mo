@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 
-from services.aep_edge_response import (
+from core.platform.aep_websdk.edge_response import (
     ACCEPTED,
     REJECTED,
     UNKNOWN,

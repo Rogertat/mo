@@ -13,7 +13,7 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, create_engine
 
 from database import get_db
-from jwt_auth import get_current_user
+from middleware.jwt_auth import get_current_user
 from models import (
     ActivityLogDB,
     DeployRequestDB,
@@ -21,9 +21,9 @@ from models import (
     ProjectDB,
     UserDB,
 )
-from routers import deploy_request_routes
-from routers.deploy_request_routes import get_scan_runner
-from services.deploy_recheck import (
+from controllers import deploy_request_controller as deploy_request_routes
+from controllers.deploy_request_controller import get_scan_runner
+from core.deploy.recheck import (
     ERROR,
     FAILED,
     PASSED,

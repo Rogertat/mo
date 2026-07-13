@@ -8,13 +8,13 @@ from typing import Any, Dict, List, Optional
 from sqlmodel import Session, select
 
 from models import AuditInteractionFilterKeyDB, AuditInteractionFilterMappingDB
-from core.audit_interaction_filter_defaults import (
+from core.audit.interaction_filter_defaults import (
     clear_interaction_registry_cache,
     default_audit_interaction_filter_mapping_rows,
     default_filter_keys,
     seed_filter_key_defaults_by_key,
 )
-from core.audit_interaction_filter_mappings import AuditInteractionFilters
+from core.audit.interaction_filter_mappings import AuditInteractionFilters
 
 # Legacy keys removed from audit_interaction_registry.json — deactivated on registry sync.
 _RETIRED_FILTER_KEYS = frozenset({"cta"})

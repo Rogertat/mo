@@ -1,6 +1,6 @@
 """Tests for scoped interaction coverage gap rows."""
 
-from services.audit_interaction_scope import (
+from core.audit.interaction_scope import (
     GAP_CODE_INTERACTION_NOT_ON_PAGE,
     InteractionScopeRunner,
     _audited_interaction_filter_keys_from_scenarios,
@@ -8,7 +8,7 @@ from services.audit_interaction_scope import (
     emit_scoped_interaction_coverage_gaps,
     emit_scoped_missing_interaction_rows,
 )
-from services.interaction_probes.inventory_utils import (
+from core.interaction.probes.inventory_utils import (
     inventory_card_context,
     inventory_disambiguation_snippets,
 )

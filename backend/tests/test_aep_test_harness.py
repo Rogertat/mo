@@ -7,7 +7,7 @@ registered (so live tests are deselected by default rather than erroring under
 
 import asyncio
 
-from services.adobe_preflight import run_preflight
+from core.platform.launch.preflight import run_preflight
 
 
 def test_adobe_http_mock_drives_preflight(adobe_http_mock, aep_credentials):

@@ -1,6 +1,6 @@
 """Tests for GTM form lifecycle GA4 event matching."""
 
-from services.gtm_form_events import (
+from core.platform.gtm.form_events import (
     GTM_FORM_PHASE_COMPLETE,
     GTM_FORM_PHASE_LOAD,
     GTM_FORM_PHASE_START,
@@ -38,6 +38,8 @@ def test_form_validation_error_matches_xerabank_style():
     assert event_matches_gtm_form_phase(
         "form_validation_error", GTM_FORM_PHASE_VALIDATION
     )
+    assert event_matches_gtm_form_phase("fieldError", GTM_FORM_PHASE_VALIDATION)
+    assert event_matches_gtm_form_phase("field_error", GTM_FORM_PHASE_VALIDATION)
 
 
 def test_form_complete_accepts_complete_and_submitted_variants():
@@ -73,4 +75,26 @@ def test_gtm_form_proof_event_names_for_complete_phase():
 def test_normalize_prescriptive_form_phase():
     assert normalize_prescriptive_form_phase("formLoad") == GTM_FORM_PHASE_LOAD
     assert normalize_prescriptive_form_phase("formValidationError") == GTM_FORM_PHASE_VALIDATION
+    assert normalize_prescriptive_form_phase("fieldError") == GTM_FORM_PHASE_VALIDATION
+    assert normalize_prescriptive_form_phase("formSubmit") == GTM_FORM_PHASE_COMPLETE
     assert normalize_prescriptive_form_phase("form_complete") == GTM_FORM_PHASE_COMPLETE
+
+
+def test_filter_form_phase_pushes_adobe_events():
+    from core.platform.gtm.form_events import filter_form_phase_pushes
+
+    pushes = [
+        {"event": "formStart", "form": {"id": "contactForm"}},
+        {"event": "fieldError", "form": {"id": "contactForm"}},
+        {"event": "formSubmit", "form": {"id": "contactForm"}},
+        {"event": "ctaClick"},
+    ]
+    assert [p["event"] for p in filter_form_phase_pushes(pushes, "formStart")] == [
+        "formStart"
+    ]
+    assert [p["event"] for p in filter_form_phase_pushes(pushes, "fieldError")] == [
+        "fieldError"
+    ]
+    assert [p["event"] for p in filter_form_phase_pushes(pushes, "formSubmit")] == [
+        "formSubmit"
+    ]

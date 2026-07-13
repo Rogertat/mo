@@ -30,10 +30,9 @@ class _HealMappingRow:
 @pytest.fixture(scope="session", autouse=True)
 def heal_interaction_mappings_cache():
     """Warm in-memory heal interaction mappings for unit tests without MySQL."""
-    from services.heal_interaction_defaults import default_heal_interaction_mapping_rows
-    from services.heal_interaction_mappings import HealInteractionMappings
-    import services.heal_interaction_config_service as heal_config_service
-
+    from core.heal.interaction_defaults import default_heal_interaction_mapping_rows
+    from core.heal.mappings import HealInteractionMappings
+    import core.heal.interaction_config as heal_config_service
     rows = [
         _HealMappingRow(row) for row in default_heal_interaction_mapping_rows()
     ]
@@ -275,7 +274,7 @@ def mock_response():
 @pytest.fixture
 def aep_credentials():
     """A valid-looking AdobeCredentials for AEP/Reactor tests."""
-    from autotag_main import AdobeCredentials
+    from core.deploy.orchestrator import AdobeCredentials
 
     return AdobeCredentials(
         client_secret="secret",
@@ -289,7 +288,7 @@ def aep_credentials():
 @pytest.fixture
 def mock_aep_client():
     """A ready-to-use MockAEPClient (canned IDs, no network)."""
-    from services.aep_client import MockAEPClient
+    from core.platform.aep_websdk.aep_client import MockAEPClient
 
     return MockAEPClient(tenant_id="_acme")
 
@@ -298,7 +297,7 @@ def mock_aep_client():
 def adobe_http_mock(monkeypatch):
     """Install an httpx.MockTransport routing Adobe IMS/Reactor/Platform calls.
 
-    Patches ``autotag_main.httpx.AsyncClient`` for the duration of the test so the
+    Patches ``core.deploy.orchestrator.httpx.AsyncClient`` for the duration of the test so the
     real ``AutotagService`` methods run against canned responses (no network).
 
     Usage::
@@ -313,7 +312,7 @@ def adobe_http_mock(monkeypatch):
     or pass a custom ``handler(request) -> httpx.Response``.
     """
     import httpx
-    import autotag_main
+    import core.deploy.orchestrator
 
     real_async_client = httpx.AsyncClient  # capture before patching (avoid recursion)
 
@@ -336,7 +335,7 @@ def adobe_http_mock(monkeypatch):
             kwargs.pop("transport", None)
             return real_async_client(transport=httpx.MockTransport(handler), **kwargs)
 
-        monkeypatch.setattr(autotag_main.httpx, "AsyncClient", make_client)
+        monkeypatch.setattr(core.deploy.orchestrator.httpx, "AsyncClient", make_client)
         return handler
 
     return _install

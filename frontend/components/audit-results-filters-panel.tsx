@@ -74,6 +74,11 @@ type AuditResultsFiltersPanelProps = {
   rollBackAllDisabled?: boolean
   rollBackAllTitle?: string
   showRollBackAllShimmer?: boolean
+  /** Role-aware verb overrides (approval gate: editors "Request …" instead of running). */
+  runActionsLabel?: string
+  rollBackActionsLabel?: string
+  autoHealAllLabel?: string
+  rollBackAllLabel?: string
 }
 
 const HEAL_STATUS_OPTIONS = [
@@ -169,6 +174,10 @@ export function AuditResultsFiltersPanel({
   rollBackAllDisabled = false,
   rollBackAllTitle,
   showRollBackAllShimmer = false,
+  runActionsLabel = "Run Actions",
+  rollBackActionsLabel = "Roll Back",
+  autoHealAllLabel = "Auto Heal All",
+  rollBackAllLabel = "Roll Back All",
 }: AuditResultsFiltersPanelProps) {
   const active = isRowFiltersActive(filters)
   const { healFrom, healTo } = normalizeHealDateRange(
@@ -242,7 +251,7 @@ export function AuditResultsFiltersPanel({
               title={runActionsTitle}
               onClick={onRunActions}
             >
-              Run Actions ({selectedCount})
+              {runActionsLabel} ({selectedCount})
             </Button>
           ) : null}
           {onSelectHealed ? (
@@ -267,7 +276,7 @@ export function AuditResultsFiltersPanel({
               title={rollBackActionsTitle}
               onClick={onRollBackActions}
             >
-              Roll Back ({rollbackSelectedCount})
+              {rollBackActionsLabel} ({rollbackSelectedCount})
             </Button>
           ) : null}
           {allRowsSelected && onAutoHealAll ? (
@@ -284,7 +293,7 @@ export function AuditResultsFiltersPanel({
                 title={autoHealTitle}
                 onClick={onAutoHealAll}
               >
-                Auto Heal All
+                {autoHealAllLabel}
               </Button>
               {showAutoHealShimmer ? (
                 <div className="pointer-events-none absolute inset-0 rounded-md bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer" />
@@ -305,7 +314,7 @@ export function AuditResultsFiltersPanel({
                 title={rollBackAllTitle}
                 onClick={onRollBackAll}
               >
-                Roll Back All
+                {rollBackAllLabel}
               </Button>
               {showRollBackAllShimmer ? (
                 <div className="pointer-events-none absolute inset-0 rounded-md bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer" />

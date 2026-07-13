@@ -1,6 +1,6 @@
 """Tests for interaction crawl structured logging helpers."""
 
-from services.interaction_crawl_logging import (
+from core.interaction.crawl_logging import (
     element_crawl_sample,
     log_cta_click_completion_crawls,
     log_discovery_crawl_summary,

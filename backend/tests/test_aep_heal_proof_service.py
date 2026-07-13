@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from services.aep_heal_proof_service import run_aep_heal_proof_for_config
+from core.heal.aep.proof_service import run_aep_heal_proof_for_config
 
 
 @asynccontextmanager

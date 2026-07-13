@@ -4,10 +4,10 @@ Drives the full apply pipeline end-to-end against MockTagsClient — proving the
 recipe (aep_button_click_tracking) produces an XDM data element + send-event rule, records
 them on the manifest for rollback, and publishes. No Adobe calls.
 """
-from services.adobe_deploy_manifest import new_adobe_deploy_manifest
-from services.aep_heal_plan import build_aep_heal_plan
-from services.aep_heal_setup import run_aep_heal_fix, run_aep_heal_rollback
-from services.tags_client import MockTagsClient
+from core.platform.launch.manifest import new_adobe_deploy_manifest
+from core.heal.aep.plan import build_aep_heal_plan
+from core.heal.aep.setup import run_aep_heal_fix, run_aep_heal_rollback
+from core.platform.aep_websdk.tags_client import MockTagsClient
 
 
 async def test_run_aep_heal_fix_button_click_end_to_end():
@@ -29,14 +29,18 @@ async def test_run_aep_heal_fix_button_click_end_to_end():
     assert applied["data_element_id"].startswith("DE")
     assert applied["rule_id"].startswith("RL")
     assert applied["event_component_id"].startswith("EC")  # B1: rule has a click trigger
-    assert applied["xdm_path"] == "web.webInteraction.linkClicks"
+    assert applied["xdm_path"] == "web.webInteraction.linkClicks.value"  # conformant {"value": 1} metric
     assert applied["trigger"] == "click"
 
     # Manifest records the created rule + data element with their scenario id (for rollback).
     assert len(manifest["created"]["rules"]) == 1
-    assert len(manifest["created"]["data_elements"]) == 1
+    # Two DEs: the shared click-name resolver + the recipe's XDM data element (2026-07-12:
+    # %this.@cleanText% resolves empty on image-wrapped controls).
+    des = manifest["created"]["data_elements"]
+    assert {d["name"] for d in des} == {"AEP Heal - Click Name", "AEP Heal - Link Clicks XDM"}
     assert manifest["created"]["rules"][0]["scenario_id"] == "aep_button_click_tracking"
-    assert manifest["created"]["data_elements"][0]["scenario_id"] == "aep_button_click_tracking"
+    xdm_de = [d for d in des if d["name"] == "AEP Heal - Link Clicks XDM"][0]
+    assert xdm_de["scenario_id"] == "aep_button_click_tracking"
 
     # Published because there was a change.
     assert result["publish_status"] == "succeeded"
@@ -44,7 +48,7 @@ async def test_run_aep_heal_fix_button_click_end_to_end():
 
 
 async def test_run_aep_heal_fix_binds_property_datastream_before_rules():
-    from services.aep_client import MockAEPClient
+    from core.platform.aep_websdk.aep_client import MockAEPClient
 
     plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_button_click_tracking"]})
     manifest = new_adobe_deploy_manifest(scenario_ids=["aep_button_click_tracking"])
@@ -122,10 +126,11 @@ async def test_publish_attaches_created_resources_and_records_library():
 
     applied = result["applied"][0]
     assert captured["environment_id"] == "ENdev1"
-    assert captured["resource_ids"] == {
-        "rules": [applied["rule_id"]],
-        "data_elements": [applied["data_element_id"]],
-    }
+    assert captured["resource_ids"]["rules"] == [applied["rule_id"]]
+    # The library also carries the shared click-name resolver DE.
+    attached_des = captured["resource_ids"]["data_elements"]
+    assert applied["data_element_id"] in attached_des
+    assert len(attached_des) == 2
     assert manifest["library_id"].startswith("LB")
     assert result["environment_id"] == "ENdev1"
 
@@ -281,7 +286,8 @@ async def test_run_aep_heal_fix_multiple_recipes():
     )
     assert len(result["applied"]) == 2
     assert len(manifest["created"]["rules"]) == 2
-    assert len(manifest["created"]["data_elements"]) == 2
+    # 2 recipe DEs + the shared click-name resolver (button is a click recipe).
+    assert len(manifest["created"]["data_elements"]) == 3
     assert {a["trigger"] for a in result["applied"]} == {"click", "pageload"}
 
 

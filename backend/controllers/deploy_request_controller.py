@@ -24,10 +24,11 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
+from sqlalchemy import func, or_, update
 from sqlmodel import Session, desc, select
 
 from database import get_db
-from jwt_auth import get_current_user
+from middleware.jwt_auth import get_current_user
 from models import (
     ActivityLogDB,
     AutotagConfigureDB,
@@ -36,20 +37,27 @@ from models import (
     ProjectDB,
     UserDB,
 )
-from services.activity_log_service import actor_fields, log_activity
-from services.deploy_bundle import build_deploy_bundle, bundle_to_zip_bytes
-from services.deploy_notifications import (
+from core.governance.activity_log import actor_fields, log_activity
+from core.deploy.bundle import build_deploy_bundle, bundle_to_zip_bytes
+from core.deploy.notifications import (
     EVENT_APPROVED,
     EVENT_REJECTED,
     EVENT_SUBMITTED,
     deliver_notifications,
     send_email_smtp,
 )
-from services.deploy_recheck_runner import NoDeployUrlError, run_recheck_for_request
-from services.deploy_request_queue import (
+from core.deploy.recheck_runner import NoDeployUrlError, run_recheck_for_request
+from core.governance.deploy_authz import (
+    DEPLOY_REQUEST_ACTIONS,
+    assert_project_read_access,
+    is_config_connected,
+    is_viewer,
+)
+from core.governance.deploy_request import (
     ACTION_TARGET,
     APPROVED,
     APPROVER_ROLES,
+    PENDING,
     InvalidTransition,
     apply_decision,
     available_actions,
@@ -58,7 +66,8 @@ from services.deploy_request_queue import (
     normalize_status,
     validate_transition,
 )
-from services.quick_scan.runner import run_quick_scan_in_thread
+from models.base import utc_now
+from core.quick_scan.runner import run_quick_scan_in_thread
 
 logger = logging.getLogger(__name__)
 
@@ -110,14 +119,60 @@ def _approver_emails(db: Session) -> List[str]:
 
 
 # --- Helpers -----------------------------------------------------------------
+def _iso_utc(value: Optional[datetime]) -> Optional[str]:
+    """ISO timestamp WITH a UTC offset.
+
+    The DB column is naive (MySQL DATETIME strips tzinfo) but every write is
+    UTC (``utc_now``). Serializing the naive value verbatim makes browsers
+    parse it as LOCAL time — re-attach UTC so clients convert correctly.
+    """
+    if not value:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.isoformat()
+
+
+def _payload_summary(action: Optional[str], payload: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Reviewer-facing digest of a request's payload (never the full blob)."""
+    if not action or not isinstance(payload, dict):
+        return None
+    row_keys = payload.get("row_keys") or []
+    heal_rows = payload.get("heal_rows") or []
+    return {
+        "heal_url": payload.get("heal_url"),
+        "publish_environment": payload.get("publish_environment"),
+        "categories": list(payload.get("categories") or []),
+        "scenario_ids": list(payload.get("scenario_ids") or []),
+        "row_keys": list(row_keys),
+        "row_count": len(row_keys or heal_rows),
+        "include_base": bool(payload.get("include_base", False)),
+        "implementation_id": payload.get("implementation_id"),  # rollback target
+    }
+
+
 def _serialize(req: DeployRequestDB) -> Dict[str, Any]:
-    """Plain-dict view of a deploy request (+ the actions valid from its state)."""
+    """Plain-dict view of a deploy request (+ the actions valid from its state).
+
+    ``run_status``/``run_completed_at``/``run_error`` come from the PERSISTED
+    columns written when a run finishes — never inferred from a live config
+    join, which breaks the moment a newer deploy moves the implementation id.
+    """
+    action = str(req.action or "").strip().lower() or None
     return {
         "id": req.id,
         "project_id": req.project_id,
         "config_id": req.config_id,
         "deployment_type": req.deployment_type,
         "status": req.status,
+        "action": action,
+        "payload": req.payload,
+        "payload_summary": _payload_summary(action, req.payload),
+        # Legacy pre-gate rows (action=None) have no reviewed payload to replay.
+        "runnable": action in DEPLOY_REQUEST_ACTIONS,
+        "run_status": req.run_status,
+        "run_completed_at": _iso_utc(req.run_completed_at),
+        "run_error": req.run_error,
         "requested_by_user_id": req.requested_by_user_id,
         "requested_by_email": req.requested_by_email,
         "requested_by_role": req.requested_by_role,
@@ -126,9 +181,43 @@ def _serialize(req: DeployRequestDB) -> Dict[str, Any]:
         "review_comment": req.review_comment,
         "implementation_id": req.implementation_id,
         "available_actions": list(available_actions(req.status)),
-        "created_at": req.created_at.isoformat() if req.created_at else None,
-        "updated_at": req.updated_at.isoformat() if req.updated_at else None,
+        "created_at": _iso_utc(req.created_at),
+        "updated_at": _iso_utc(req.updated_at),
     }
+
+
+def _serialize_enriched(db: Session, rows: List[DeployRequestDB]) -> List[Dict[str, Any]]:
+    """_serialize plus reviewer context: project title and whether the project
+    has a connected platform config (drives the Approve & Run grey-out)."""
+    project_ids = {r.project_id for r in rows if r.project_id is not None}
+    titles: Dict[int, Optional[str]] = {}
+    connected: Dict[int, bool] = {}
+    if project_ids:
+        try:
+            for project in db.exec(
+                select(ProjectDB).where(ProjectDB.id.in_(project_ids))
+            ).all():
+                titles[project.id] = project.title or project.project_name
+            for config in db.exec(
+                select(AutotagConfigureDB).where(
+                    AutotagConfigureDB.project_id.in_(project_ids)
+                )
+            ).all():
+                if is_config_connected(config):
+                    connected[config.project_id] = True
+        except Exception as exc:  # noqa: BLE001 - enrichment is display-only
+            logger.debug("[deploy-requests] enrichment lookup failed: %s", exc)
+            try:
+                db.rollback()
+            except Exception:
+                pass
+    out = []
+    for req in rows:
+        data = _serialize(req)
+        data["project_title"] = titles.get(req.project_id)
+        data["project_connected"] = bool(connected.get(req.project_id, False))
+        out.append(data)
+    return out
 
 
 def _serialize_recheck(rc: DeployRequestRecheckDB) -> Dict[str, Any]:
@@ -145,8 +234,8 @@ def _serialize_recheck(rc: DeployRequestRecheckDB) -> Dict[str, Any]:
         "detected": rc.detected,
         "summary": rc.summary,
         "scan_session_id": rc.scan_session_id,
-        "created_at": rc.created_at.isoformat() if rc.created_at else None,
-        "completed_at": rc.completed_at.isoformat() if rc.completed_at else None,
+        "created_at": _iso_utc(rc.created_at),
+        "completed_at": _iso_utc(rc.completed_at),
     }
 
 
@@ -199,6 +288,12 @@ def _decide(
     except InvalidTransition as exc:
         raise HTTPException(status_code=409, detail=str(exc))
 
+    # The requester's view depends on the reason — enforce it at the contract,
+    # not just in the reject dialog. (After the transition check so terminal
+    # rows keep answering 409, the more meaningful error.)
+    if action == "reject" and not str(comment or "").strip():
+        raise HTTPException(status_code=422, detail="A reason is required to reject a deploy request")
+
     actor_id, actor_email = actor_fields(current_user)
     updates = apply_decision(
         target=target,
@@ -206,11 +301,22 @@ def _decide(
         actor_email=actor_email,
         note=comment,
     )
-    for field, value in updates.items():
-        setattr(req, field, value)
-    req.updated_at = datetime.now(timezone.utc)
-    db.add(req)
+    # Conditional UPDATE: two concurrent reviewers cannot both decide — the
+    # second write finds the row no longer pending and 409s instead of
+    # silently overwriting a terminal decision.
+    result = db.execute(
+        update(DeployRequestDB)
+        .where(DeployRequestDB.id == req.id)
+        .where(DeployRequestDB.status == PENDING)
+        .values(**updates, updated_at=datetime.now(timezone.utc))
+    )
     db.commit()
+    if getattr(result, "rowcount", 0) == 0:
+        db.refresh(req)
+        raise HTTPException(
+            status_code=409,
+            detail=f"Request is already '{normalize_status(req.status)}' (decided concurrently)",
+        )
     db.refresh(req)
 
     log_activity(
@@ -243,15 +349,77 @@ def submit_deploy_request(
     current_user: UserDB = Depends(get_current_user),
     sender=Depends(get_notification_sender),
 ):
-    """Submit a new deploy request (status=pending)."""
+    """Submit a new deploy request (status=pending).
+
+    Approval-gate submits carry ``action`` ('heal' | 'rollback') plus the
+    verbatim trigger body as ``payload`` so Approve & Run replays exactly what
+    was reviewed. Action-less submits keep the pre-gate contract and produce
+    legacy rows that Approve & Run refuses to execute.
+    """
     if not can_submit_deploy(current_user):
         raise HTTPException(status_code=403, detail="You are not allowed to submit deploy requests")
+
+    action = str(payload.action or "").strip().lower() or None
+    if action is not None:
+        if action not in DEPLOY_REQUEST_ACTIONS:
+            raise HTTPException(
+                status_code=422,
+                detail=f"action must be one of {sorted(DEPLOY_REQUEST_ACTIONS)}",
+            )
+        if not isinstance(payload.payload, dict) or not payload.payload:
+            raise HTTPException(
+                status_code=422,
+                detail="payload (the trigger body to replay on approval) is required with action",
+            )
+
+    config_id = payload.config_id
+    if action is not None:
+        # Editors may only file requests against projects they can see — without
+        # this, small sequential ids let anyone queue runnable work on any
+        # tenant's site. (Legacy action-less rows are never runnable, so the
+        # pre-gate submit contract below stays untouched.)
+        project = db.get(ProjectDB, payload.project_id)
+        assert_project_read_access(project, current_user)
+
+        if config_id is not None:
+            config = db.get(AutotagConfigureDB, config_id)
+            if not config:
+                raise HTTPException(status_code=404, detail="Configuration not found")
+            if config.project_id != payload.project_id:
+                raise HTTPException(status_code=400, detail="Config ID and Project ID mismatch")
+        else:
+            # P3: a request must ALWAYS file, connected or not. Reuse the
+            # project's newest config; otherwise create a placeholder row the
+            # admin's later Save Configuration fills (run-time resolution
+            # re-points the run to the connected config).
+            newest = db.exec(
+                select(AutotagConfigureDB)
+                .where(AutotagConfigureDB.project_id == payload.project_id)
+                .order_by(desc(AutotagConfigureDB.created_at), desc(AutotagConfigureDB.id))
+            ).first()
+            if newest is not None:
+                config_id = newest.id
+            else:
+                placeholder = AutotagConfigureDB(
+                    project_id=payload.project_id,
+                    auto_tag_status="pending_connection",
+                )
+                db.add(placeholder)
+                db.commit()
+                db.refresh(placeholder)
+                config_id = placeholder.id
+    elif config_id is None:
+        # Legacy pre-gate contract: action-less submits must name their config.
+        raise HTTPException(status_code=422, detail="config_id is required")
+
     actor_id, actor_email = actor_fields(current_user)
     req = DeployRequestDB(
         project_id=payload.project_id,
-        config_id=payload.config_id,
+        config_id=config_id,
         deployment_type=(payload.deployment_type or "adobe").strip().lower(),
         status="pending",
+        action=action,
+        payload=payload.payload if action is not None else None,
         requested_by_user_id=actor_id,
         requested_by_email=actor_email,
         requested_by_role=str(getattr(current_user, "role", "") or "").strip().lower() or None,
@@ -289,21 +457,28 @@ def list_deploy_requests(
 ):
     """List deploy requests.
 
-    Approvers (admin today) see all; other users see only their own requests.
+    Approvers see all; viewers see all READ-ONLY (they observe the whole
+    system, so audit-row chips must render for them too); everyone else sees
+    only their own requests — matched by user id OR case-insensitive email, so
+    an email rename never strands a submitter's history.
     """
-    statement = select(DeployRequestDB)
-    if project_id is not None:
-        statement = statement.where(DeployRequestDB.project_id == project_id)
-    if status:
-        statement = statement.where(DeployRequestDB.status == status.strip().lower())
+    from db.query.deploy_request_queries import list_deploy_requests
 
-    if not can_approve_deploy(current_user):
-        email = str(getattr(current_user, "email", "") or "").strip()
-        statement = statement.where(DeployRequestDB.requested_by_email == email)
-
-    statement = statement.order_by(desc(DeployRequestDB.created_at))
-    rows = db.exec(statement).all()
-    return [_serialize(r) for r in rows]
+    if can_approve_deploy(current_user) or is_viewer(current_user):
+        rows = list_deploy_requests(
+            db, project_id=project_id, status=status
+        )
+    else:
+        email = str(getattr(current_user, "email", "") or "").strip().lower()
+        uid = getattr(current_user, "id", None)
+        rows = list_deploy_requests(
+            db,
+            project_id=project_id,
+            status=status,
+            requested_by_user_id=uid,
+            requested_by_email_ci=email,
+        )
+    return _serialize_enriched(db, rows)
 
 
 @router.get("/{request_id}", response_model=Dict[str, Any])
@@ -312,11 +487,15 @@ def get_deploy_request(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
-    """Fetch a single deploy request (approver or the submitter)."""
+    """Fetch a single deploy request (approver, the submitter, or a viewer read-only)."""
     req = _get_or_404(db, request_id)
-    if not (can_approve_deploy(current_user) or _owns(req, current_user)):
+    if not (
+        can_approve_deploy(current_user)
+        or is_viewer(current_user)
+        or _owns(req, current_user)
+    ):
         raise HTTPException(status_code=403, detail="You do not have access to this request")
-    return _serialize(req)
+    return _serialize_enriched(db, [req])[0]
 
 
 @router.post("/{request_id}/approve", response_model=Dict[str, Any])
@@ -410,11 +589,9 @@ def list_deploy_request_rechecks(
     req = _get_or_404(db, request_id)
     if not (can_approve_deploy(current_user) or _owns(req, current_user)):
         raise HTTPException(status_code=403, detail="You do not have access to this request")
-    rows = db.exec(
-        select(DeployRequestRecheckDB)
-        .where(DeployRequestRecheckDB.deploy_request_id == request_id)
-        .order_by(desc(DeployRequestRecheckDB.created_at))
-    ).all()
+    from db.query.deploy_request_queries import list_rechecks_for_request
+
+    rows = list_rechecks_for_request(db, request_id)
     return [_serialize_recheck(r) for r in rows]
 
 
@@ -426,12 +603,9 @@ def _collect_activity_log(db: Session, req: DeployRequestDB) -> List[Dict[str, A
     DB portability. Bounded by category + a generous cap (a download is rare and
     not a hot path).
     """
-    rows = db.exec(
-        select(ActivityLogDB)
-        .where(ActivityLogDB.category.in_(["deploy", "audit"]))
-        .order_by(ActivityLogDB.created_at)
-        .limit(5000)
-    ).all()
+    from db.query.activity_queries import list_activity_by_categories
+
+    rows = list_activity_by_categories(db, ["deploy", "audit"], limit=5000)
     out: List[Dict[str, Any]] = []
     for r in rows:
         details = r.details if isinstance(r.details, dict) else {}

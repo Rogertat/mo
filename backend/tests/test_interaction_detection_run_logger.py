@@ -4,8 +4,8 @@ import uuid
 
 import pytest
 
-from services.audit_logger import AuditLogger
-from services.interaction_detection_logger import (
+from core.audit.logger import AuditLogger
+from core.interaction.detection_logger import (
     InteractionDetectionRunLogger,
     end_interaction_detection_run,
     get_interaction_detection_run,
@@ -18,6 +18,7 @@ from services.interaction_detection_logger import (
 
 @pytest.fixture(autouse=True)
 def enable_interaction_log(monkeypatch):
+    monkeypatch.setenv("ENABLE_LOGS", "true")
     monkeypatch.setenv("INTERACTION_LOG", "true")
 
 
@@ -26,11 +27,15 @@ def _new_session_id() -> str:
 
 
 def _summary_files(tmp_path):
-    return [f for f in tmp_path.glob("*.txt") if not f.name.endswith("_details.txt")]
+    return [
+        f
+        for f in tmp_path.rglob("*.txt")
+        if f.is_file() and not f.name.endswith("_details.txt")
+    ]
 
 
 def _detail_files(tmp_path):
-    return list(tmp_path.glob("*_details.txt"))
+    return [f for f in tmp_path.rglob("*_details.txt") if f.is_file()]
 
 
 def _read_summary(tmp_path) -> str:
@@ -191,6 +196,28 @@ def test_disabled_when_interaction_log_env_false(monkeypatch, tmp_path):
     assert end_interaction_detection_run(sid, overall_status="PASS") is None
 
 
+def test_disabled_when_enable_logs_env_false(monkeypatch, tmp_path):
+    monkeypatch.setenv("ENABLE_LOGS", "false")
+    monkeypatch.setenv("INTERACTION_LOG", "true")
+
+    sid = _new_session_id()
+    run = start_interaction_detection_run(sid, "launch", base_dir=tmp_path)
+    assert run is None
+    assert _summary_files(tmp_path) == []
+
+
+def test_writes_under_platform_crawl_folder(tmp_path):
+    sid = _new_session_id()
+    run = start_interaction_detection_run(sid, "gtm", base_dir=tmp_path)
+    try:
+        assert run is not None
+        assert run.file_path is not None
+        assert run.file_path.parent.name == "gtm_crawl"
+        assert (tmp_path / "gtm_crawl").is_dir()
+    finally:
+        end_interaction_detection_run(sid)
+
+
 def test_unwritable_dir_disables_logging_without_raising(tmp_path):
     blocker = tmp_path / "not_a_dir"
     blocker.write_text("occupied", encoding="utf-8")
@@ -285,6 +312,7 @@ def test_interaction_attempt_written_to_detail(tmp_path):
             duration_s=3.24,
             selector="a.btn-primary",
             note="click_failed: Locator.click: Timeout 3000ms",
+            interaction_type="button_click",
         )
         run.interaction_attempt(
             url="https://truist.com/",
@@ -295,14 +323,18 @@ def test_interaction_attempt_written_to_detail(tmp_path):
             outcome="ok",
             duration_s=2.0,
             tracking="1 AEP call(s), eventType=web.webinteraction.linkClicks -> verdict PASS",
+            interaction_type="text_link",
         )
         content = _read_detail(tmp_path)
         assert "INTERACTION DETAIL LOG" in content
-        assert 'ATTEMPT cta_tracking #3 click "Open an account" -> FAILED in 3.2s' in content
+        assert (
+            'ATTEMPT cta_tracking #3 [button_click] click "Open an account" '
+            "-> FAILED in 3.2s"
+        ) in content
         assert "selector: a.btn-primary" in content
         assert "note: click_failed: Locator.click: Timeout 3000ms" in content
         assert "tracking: NONE" in content
-        assert 'ATTEMPT cta_tracking #4 click "Sign in" -> OK in 2.0s' in content
+        assert 'ATTEMPT cta_tracking #4 [text_link] click "Sign in" -> OK in 2.0s' in content
         assert "eventType=web.webinteraction.linkClicks -> verdict PASS" in content
     finally:
         end_interaction_detection_run(sid)

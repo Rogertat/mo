@@ -13,10 +13,10 @@ All mock-only; no Adobe calls.
 import json
 from types import SimpleNamespace
 
-from services.adobe_deploy_manifest import new_adobe_deploy_manifest
-from services.aep_heal_plan import build_aep_heal_plan
-from services.aep_heal_setup import run_aep_heal_fix
-from services.tags_client import MockTagsClient
+from core.platform.launch.manifest import new_adobe_deploy_manifest
+from core.heal.aep.plan import build_aep_heal_plan
+from core.heal.aep.setup import run_aep_heal_fix
+from core.platform.aep_websdk.tags_client import MockTagsClient
 
 
 async def _run_with_recorder(plan, manifest):
@@ -40,9 +40,14 @@ async def test_run_aep_heal_fix_reports_every_heal_step():
 
     # The publish row is split into sub-steps; MockTagsClient emits the same phase
     # sequence the live publish reports, so every sub-step advances running -> completed.
+    # Click-riding heals create TWO data elements: the XDM payload DE and the click-name
+    # resolver DE (2026-07-13 fix — adopt-by-name was serving stale payloads and image-only
+    # links sent an empty beacon name), hence the data_element step appears twice.
     assert [(sid, status) for sid, status, _ in events] == [
         ("extension", "running"),
         ("extension", "completed"),
+        ("data_element", "running"),
+        ("data_element", "completed"),
         ("data_element", "running"),
         ("data_element", "completed"),
         ("rule", "running"),
@@ -107,10 +112,11 @@ class _FakeDb:
 
 
 async def test_execute_implementation_heal_branch_uses_short_steps_and_finalizes(monkeypatch, tmp_path):
-    import autotag_main
-    import services.aep_heal_run_logger as run_logger_module
-    import services.tags_client as tags_client_module
-    from services.tags_client import MockTagsClient
+    import core.deploy.orchestrator  # noqa: F401 - binds the core package for the setattr targets below
+    import core.deploy.orchestrator as autotag_main
+    import core.heal.aep.run_logger as run_logger_module
+    import core.platform.aep_websdk.tags_client as tags_client_module
+    from core.platform.aep_websdk.tags_client import MockTagsClient
 
     # Factory is live-only; unit tests inject MockTagsClient directly.
     monkeypatch.setattr(
@@ -119,6 +125,8 @@ async def test_execute_implementation_heal_branch_uses_short_steps_and_finalizes
         lambda **kwargs: MockTagsClient(property_id="PRtest123"),
     )
     # Keep test log output out of the real backend/logs/ folders.
+    monkeypatch.setenv("ENABLE_LOGS", "true")
+    monkeypatch.setenv("INTERACTION_LOG", "true")
     monkeypatch.setattr(run_logger_module, "LOGS_ROOT", tmp_path)
 
     recorded = {"initial_steps": None, "updates": []}
@@ -144,18 +152,18 @@ async def test_execute_implementation_heal_branch_uses_short_steps_and_finalizes
             return False
 
     monkeypatch.setattr(autotag_main, "update_step_status", fake_update_step_status)
-    monkeypatch.setattr(autotag_main.AutotagService, "authenticate", fake_authenticate)
+    monkeypatch.setattr(core.deploy.orchestrator.AutotagService, "authenticate", fake_authenticate)
     monkeypatch.setattr(
-        autotag_main.AutotagService, "_get_config_data", lambda self, cfg: {"project_domain_url": "https://site.example"}
+        core.deploy.orchestrator.AutotagService, "_get_config_data", lambda self, cfg: {"project_domain_url": "https://site.example"}
     )
     monkeypatch.setattr(autotag_main, "DatabaseSessionManager", _FakeSessionManager)
 
-    from services.aep_client import MockAEPClient
+    from core.platform.aep_websdk.aep_client import MockAEPClient
 
     async def fake_resolve_aep_client(*args, **kwargs):
         return MockAEPClient(datastream_id="c015ad57-f769-4bbc-9583-073cc37a05a4")
 
-    monkeypatch.setattr("services.aep_client.resolve_aep_client", fake_resolve_aep_client)
+    monkeypatch.setattr("core.platform.aep_websdk.aep_client.resolve_aep_client", fake_resolve_aep_client)
 
     request = SimpleNamespace(
         xdr_config={"aep_websdk_heal": "aep web sdk heal"},
@@ -174,9 +182,12 @@ async def test_execute_implementation_heal_branch_uses_short_steps_and_finalizes
         report_suite_prod="",
         credentials=SimpleNamespace(api_key="k", client_secret="s", ims_org="org@AdobeOrg"),
         existing_property_id="PRtest123",
+        # the approval-gate work stamps the actor on every heal run
+        healed_by_email="tester@example.com",
+        healed_by_user_id=1,
     )
 
-    await autotag_main.execute_implementation("impl-test-1", request, config_id=7)
+    await core.deploy.orchestrator.execute_implementation("impl-test-1", request, config_id=7)
 
     # The heal shows its OWN short step list — not the 12-step from-scratch cloud list.
     # The publish row is split into prepare/revisions/attach/build sub-steps.
@@ -206,5 +217,10 @@ async def test_execute_implementation_heal_branch_uses_short_steps_and_finalizes
 
     # And the rollback contract still holds: the manifest is persisted for /aep/rollback.
     assert fake_config.completion_details["flow"] == "aep_websdk_heal"
-    assert fake_config.completion_details["aep_heal_manifest"]["created"]["rules"]
+    stored_manifest = fake_config.completion_details["aep_heal_manifest"]
+    created = stored_manifest["created"]
+    if isinstance(created, list):
+        assert any(str(item.get("type") or "") in ("rule", "rules") for item in created)
+    else:
+        assert created["rules"]
     assert fake_config.auto_tag_status == "completed"

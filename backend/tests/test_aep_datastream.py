@@ -10,7 +10,7 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
-from services.aep_datastream import (
+from core.platform.aep_websdk.datastream import (
     AEP_SERVICE_KEY,
     EDGE_METADATA_API_KEY,
     aep_binding_already_matches,
@@ -306,7 +306,7 @@ def test_merge_datastream_settings_for_put_preserves_name():
 # Mock-integration: AutotagService.create_aep_datastream via mocked transport
 # --------------------------------------------------------------------------- #
 def _service():
-    from autotag_main import AutotagService
+    from core.deploy.orchestrator import AutotagService
 
     return AutotagService()
 

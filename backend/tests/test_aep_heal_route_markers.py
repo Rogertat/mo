@@ -3,7 +3,7 @@ report suites) so execute_implementation routes the heal through the AEP Web SDK
 These tests pin that marker behaviour via _is_aep_websdk_flow."""
 from types import SimpleNamespace
 
-from autotag_main import _is_aep_websdk_flow
+from core.deploy.orchestrator import _is_aep_websdk_flow
 
 # The exact marker value the AEP trigger route injects.
 AEP_MARKER_CONFIG = {"aep_websdk_heal": "aep web sdk heal"}

@@ -1,12 +1,12 @@
 """Tests for observed data layer goal generation."""
 
-from services.goal_generator_from_observed import (
+from core.contract.goal_generator_from_observed import (
     SOURCE_OBSERVED_DATALAYER,
     generate_from_observed_heal_rows,
     heal_rows_have_observed_pushes,
     infer_contract_from_push,
 )
-from services.payload_path_resolver import extract_leaf_paths, infer_datalayer_root
+from core.contract.payload_path_resolver import extract_leaf_paths, infer_datalayer_root
 
 
 def test_extract_leaf_paths_nested_event_info():

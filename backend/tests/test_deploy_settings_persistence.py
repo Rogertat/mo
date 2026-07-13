@@ -16,13 +16,13 @@ import pytest
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, create_engine
 
-from autotag_main import (
+from core.deploy.orchestrator import (
     resolve_adobe_credentials_from_storage,
     resolve_configured_launch_property_id,
 )
 from models import AutotagConfigureDB
-from repositories.autotag_config_repository import persist_schema_details_on_session
-from services.aep_config import (
+from db.query.autotag_config_queries import persist_schema_details_on_session
+from core.platform.aep_websdk.config import (
     PLACEHOLDER_DATASTREAM_ID,
     has_real_datastream_id,
     resolve_datastream_id,

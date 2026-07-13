@@ -1,16 +1,25 @@
 """Fix 3 (2026-07-05): per-run AEP heal deploy/rollback logs.
 
-The run logger writes a summary + details file per deploy/rollback (mirroring
-logs/interaction_detection/), and LoggingTagsClient records every TagsClient
-call without changing engine behavior. A logging failure must never break a run.
+The run logger writes a summary + details file per deploy/rollback under
+logs/main/auto_heal/<kind>/ (or base_dir/auto_heal/<kind>/), and
+LoggingTagsClient records every TagsClient call without changing engine
+behavior. A logging failure must never break a run.
+
+Files are created only when ENABLE_LOGS and INTERACTION_LOG are both true.
 """
 import pytest
 
-from services.adobe_deploy_manifest import new_adobe_deploy_manifest
-from services.aep_heal_plan import build_aep_heal_plan
-from services.aep_heal_run_logger import AepHealRunLogger, LoggingTagsClient
-from services.aep_heal_setup import run_aep_heal_fix, run_aep_heal_rollback
-from services.tags_client import MockTagsClient
+from core.platform.launch.manifest import new_adobe_deploy_manifest
+from core.heal.aep.plan import build_aep_heal_plan
+from core.heal.aep.run_logger import AepHealRunLogger, LoggingTagsClient
+from core.heal.aep.setup import run_aep_heal_fix, run_aep_heal_rollback
+from core.platform.aep_websdk.tags_client import MockTagsClient
+
+
+@pytest.fixture(autouse=True)
+def enable_detail_file_logging(monkeypatch):
+    monkeypatch.setenv("ENABLE_LOGS", "true")
+    monkeypatch.setenv("INTERACTION_LOG", "true")
 
 
 def _new_logger(tmp_path, kind="deploy"):
@@ -28,18 +37,26 @@ def _new_logger(tmp_path, kind="deploy"):
 
 def test_logger_creates_both_files_in_the_kind_folder(tmp_path):
     logger_obj = _new_logger(tmp_path, "deploy")
-    assert logger_obj.summary_path.parent == tmp_path / "aep_heal_deploy"
+    assert logger_obj.summary_path.parent == tmp_path / "auto_heal" / "deploy"
     assert logger_obj.summary_path.exists()
     assert logger_obj.details_path.exists()
     assert logger_obj.details_path.name.endswith("_details.txt")
 
     rollback_logger = _new_logger(tmp_path, "rollback")
-    assert rollback_logger.summary_path.parent == tmp_path / "aep_heal_rollback"
+    assert rollback_logger.summary_path.parent == tmp_path / "auto_heal" / "rollback"
 
     header = logger_obj.summary_path.read_text(encoding="utf-8")
     assert "AEP HEAL DEPLOY" in header
     assert "PRtest123" in header
     assert "heal-abc123def456" in header
+
+
+def test_logger_disabled_when_env_flags_false(monkeypatch, tmp_path):
+    monkeypatch.setenv("ENABLE_LOGS", "false")
+    logger_obj = _new_logger(tmp_path, "deploy")
+    assert logger_obj._disabled is True
+    assert logger_obj.summary_path is None
+    assert list(tmp_path.rglob("*.txt")) == []
 
 
 def test_full_deploy_run_is_readable_from_the_log(tmp_path):

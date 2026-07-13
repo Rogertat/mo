@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from services.audit_interaction_taxonomy import apply_interaction_filter_keys
+from core.audit.interaction_taxonomy import apply_interaction_filter_keys
 
 
 @pytest.mark.parametrize(

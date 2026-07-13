@@ -1,0 +1,720 @@
+"""Adobe Launch Auto-Heal runtime proof — data layer, /b/ss/ beacon, payload mapping."""
+
+from __future__ import annotations
+
+import logging
+import re
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import parse_qs, urlparse
+
+from core.platform.launch.analytics_beacon import parse_ss_beacon as _parse_ss_beacon_full
+from core.heal.launch.core.metrics_matcher import find_matching_metric_for_row, list_metric_specs_from_goals
+from core.heal.launch.core.proof_drivers.registry import (
+    get_proof_driver_key_for_row,
+    perform_proof_interaction,
+)
+from core.heal.launch.core.scenario_registry import (
+    derive_interaction_type,
+    interaction_filter_key_for_scenario,
+)
+from core.heal.launch.interactions.registry import get_profile_for_row
+
+logger = logging.getLogger(__name__)
+
+SS_BEACON_PATH_RE = re.compile(r"/b/ss/", re.I)
+
+from core.audit.data_layer_hook import AUDIT_DATA_LAYER_HOOK_SCRIPT as DATA_LAYER_HOOK_SCRIPT
+from core.contract.datalayer_event_matcher import (
+    filter_pushes_matching_event_key,
+    infer_datalayer_root,
+    push_matches_event_key,
+)
+
+
+def normalize_heal_proof_url(raw: Any) -> str:
+    """Return a navigable URL or empty string (never bare ``https://``)."""
+    url = str(raw or "").strip()
+    if not url:
+        return ""
+    if not url.startswith(("http://", "https://")):
+        url = f"https://{url.lstrip('/')}"
+    if not urlparse(url).netloc:
+        return ""
+    return url
+
+
+def parse_source_url_from_heal_storage_key(storage_key: str) -> str:
+    key = str(storage_key or "").strip()
+    if "::" not in key:
+        return ""
+    return normalize_heal_proof_url(key.split("::", 1)[0])
+
+
+def resolve_heal_row_source_url(
+    row: Dict[str, Any],
+    *,
+    row_keys: Optional[List[str]] = None,
+    heal_url: Optional[str] = None,
+) -> str:
+    """Resolve the page URL for runtime proof from row fields, storage keys, or heal URL."""
+    for field in ("source_url", "url"):
+        candidate = normalize_heal_proof_url(row.get(field))
+        if candidate:
+            return candidate
+    for field in ("storage_key", "row_key"):
+        candidate = parse_source_url_from_heal_storage_key(str(row.get(field) or ""))
+        if candidate:
+            return candidate
+
+    scenario_id = str(row.get("scenario_id") or "").strip().lower()
+    keys = [str(key or "").strip() for key in (row_keys or []) if str(key or "").strip()]
+    if scenario_id:
+        for key in keys:
+            if scenario_id in key.lower():
+                candidate = parse_source_url_from_heal_storage_key(key)
+                if candidate:
+                    return candidate
+    for key in keys:
+        candidate = parse_source_url_from_heal_storage_key(key)
+        if candidate:
+            return candidate
+    return normalize_heal_proof_url(heal_url)
+
+
+def enrich_heal_rows_source_urls(
+    heal_rows: List[Dict[str, Any]],
+    *,
+    row_keys: Optional[List[str]] = None,
+    heal_url: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    enriched: List[Dict[str, Any]] = []
+    for item in heal_rows:
+        if not isinstance(item, dict):
+            continue
+        row = dict(item)
+        resolved = resolve_heal_row_source_url(
+            row,
+            row_keys=row_keys,
+            heal_url=heal_url,
+        )
+        if resolved:
+            row["source_url"] = resolved
+        enriched.append(row)
+    return enriched
+
+
+def _normalize_event_id(event_id: Any) -> str:
+    text = str(event_id or "").strip().lower()
+    if not text:
+        return ""
+    if text.startswith("event"):
+        return text
+    if text.isdigit():
+        return f"event{text}"
+    return text
+
+
+def parse_ss_beacon_url(url: str, post_data: Optional[str] = None) -> Dict[str, Any]:
+    """Parse Adobe Analytics /b/ss/ beacon query parameters."""
+    parsed = _parse_ss_beacon_full(url, post_data)
+    return {
+        "events": str(parsed.get("events") or ""),
+        "pe": str(parsed.get("pe") or ""),
+        "evars": dict(parsed.get("evars") or {}),
+        "raw_params": dict(parsed.get("raw_params") or {}),
+    }
+
+
+def beacon_has_event(events_param: str, event_id: Any) -> bool:
+    normalized = _normalize_event_id(event_id)
+    events_text = str(events_param or "").strip().lower()
+    if not normalized:
+        return bool(events_text)
+    return normalized in events_text or str(event_id or "").strip().lower() in events_text
+
+
+def evar_number_from_name(evar_name: str) -> str:
+    match = re.search(r"(\d+)", str(evar_name or ""))
+    return match.group(1) if match else ""
+
+
+def beacon_has_evar(beacon_evars: Dict[str, str], evar_name: str) -> bool:
+    number = evar_number_from_name(evar_name)
+    if not number:
+        return False
+    key = f"v{number}"
+    value = str(beacon_evars.get(key) or "").strip()
+    return bool(value)
+
+
+def resolve_data_layer_path(payload: Dict[str, Any], path: List[str]) -> Any:
+    current: Any = payload
+    for segment in path:
+        key = str(segment or "").strip()
+        if not key:
+            continue
+        if not isinstance(current, dict):
+            return None
+        current = current.get(key)
+    return current
+
+
+def validate_data_layer_runtime(
+    pushes: List[Dict[str, Any]],
+    *,
+    datalayer_event_name: str,
+    data_layer_paths: List[List[str]],
+    datalayer_root: Optional[str] = None,
+    interaction_filter_key: Optional[str] = None,
+) -> Tuple[bool, List[str]]:
+    """Module 5 + 7 — prove configured datalayer event and paths at interaction time."""
+    errors: List[str] = []
+    event_key = str(datalayer_event_name or "").strip()
+    if not event_key:
+        return False, ["datalayer_event_name is required for runtime validation"]
+
+    path_labels = [
+        ".".join(str(segment).strip() for segment in path if str(segment).strip())
+        for path in data_layer_paths
+        if path
+    ]
+    resolved_root = infer_datalayer_root(
+        datalayer_root=datalayer_root,
+        interaction_filter_key=interaction_filter_key,
+        event_paths=path_labels,
+        event_key=event_key,
+    )
+    matching_pushes = filter_pushes_matching_event_key(
+        pushes,
+        event_key,
+        datalayer_root=resolved_root,
+        interaction_filter_key=interaction_filter_key,
+        event_paths=path_labels,
+    )
+    if not matching_pushes:
+        return False, [f"Event '{event_key}' did not fire on the page during interaction"]
+
+    if not data_layer_paths:
+        return True, []
+
+    for path in data_layer_paths:
+        if not path:
+            continue
+        path_label = ".".join(str(segment) for segment in path)
+        found = False
+        for push in matching_pushes:
+            value = resolve_data_layer_path(push, path)
+            if value is not None and str(value).strip():
+                found = True
+                break
+        if not found:
+            errors.append(f"Data layer path '{path_label}' missing at push time")
+
+    return (not errors, errors)
+
+
+def validate_beacon_payload_mapping(
+    beacon_urls: List[str],
+    *,
+    event_id: Any,
+    associated_evars: List[Dict[str, Any]],
+    launch_link_type: Optional[str] = None,
+    link_name: Optional[str] = None,
+    max_beacons: int = 1,
+) -> Tuple[bool, bool, List[str]]:
+    """
+    Module 4 + 8 — return (beacon_present, payload_complete, errors).
+    """
+    ss_urls = [url for url in beacon_urls if SS_BEACON_PATH_RE.search(str(url or ""))]
+    if not ss_urls:
+        return False, False, ["No Adobe Analytics /b/ss/ beacon observed after interaction"]
+
+    errors: List[str] = []
+    payload_complete = True
+    parsed_rows = [parse_ss_beacon_url(url) for url in ss_urls]
+
+    if max_beacons > 0 and len(ss_urls) > max_beacons:
+        payload_complete = False
+        errors.append(
+            f"Multiple interaction beacons detected ({len(ss_urls)}); expected at most {max_beacons}"
+        )
+
+    # Launch stores linkType as o|d|e; AppMeasurement beacons use pe=lnk_o|lnk_d|lnk_e.
+    raw_link = str(launch_link_type or "").strip().lower()
+    if raw_link in {"o", "d", "e"}:
+        expected_pe = f"lnk_{raw_link}"
+    else:
+        expected_pe = raw_link
+    if expected_pe:
+        matching_pe = [row for row in parsed_rows if str(row.get("pe") or "") == expected_pe]
+        if not matching_pe:
+            payload_complete = False
+            observed = ", ".join(sorted({str(row.get("pe") or "") for row in parsed_rows}))
+            errors.append(f"Beacon pe mismatch: expected '{expected_pe}', observed [{observed}]")
+        else:
+            parsed_rows = matching_pe
+
+    if event_id:
+        if not any(beacon_has_event(row.get("events") or "", event_id) for row in parsed_rows):
+            payload_complete = False
+            errors.append(f"Beacon missing expected events= for {_normalize_event_id(event_id)}")
+
+    for evar_info in associated_evars:
+        if not isinstance(evar_info, dict):
+            continue
+        evar_name = str(evar_info.get("name") or "").strip()
+        path = evar_info.get("data_layer_path") or evar_info.get("datalayer_path") or []
+        if not evar_name or not (isinstance(path, list) and any(str(p).strip() for p in path)):
+            continue
+        if not any(beacon_has_evar(row.get("evars") or {}, evar_name) for row in parsed_rows):
+            payload_complete = False
+            errors.append(f"Beacon missing {evar_name} (v{evar_number_from_name(evar_name)}=)")
+
+    return True, payload_complete, errors
+
+
+def derive_analytics_proof_status(
+    *,
+    data_layer_pass: bool,
+    beacon_present: bool,
+    payload_complete: bool,
+    audit_improved: bool,
+    library_build_skipped: bool,
+    requires_data_layer: bool = True,
+) -> str:
+    """Module 13 — map proof layers to verification status."""
+    if library_build_skipped:
+        return "failed"
+    if audit_improved and not beacon_present:
+        return "failed"
+    # Adobe-only heal: site data layer pushes are optional; beacon must match mapping.
+    if not requires_data_layer:
+        if beacon_present and audit_improved and payload_complete:
+            return "verified"
+        if beacon_present and audit_improved:
+            return "partial"
+        if beacon_present:
+            return "partial"
+        return "failed"
+    if beacon_present and not payload_complete:
+        return "partial"
+    if data_layer_pass and beacon_present and payload_complete:
+        return "verified" if audit_improved else "partial"
+    if beacon_present and not data_layer_pass:
+        return "partial"
+    return "failed"
+
+
+def combine_heal_verification_status(
+    audit_status: str,
+    proof_status: str,
+) -> str:
+    """Prefer the stricter status when audit PASS alone is insufficient."""
+    rank = {"failed": 0, "partial": 1, "verified": 2, "pending": -1}
+    audit = str(audit_status or "partial").strip().lower()
+    proof = str(proof_status or "failed").strip().lower()
+    if rank.get(proof, 0) < rank.get(audit, 1):
+        return proof if proof in rank else "failed"
+    if proof == "verified" and audit == "verified":
+        return "verified"
+    if proof == "partial" or audit == "partial":
+        return "partial"
+    return audit if audit in rank else "partial"
+
+
+def _associated_evars_from_goals(
+    goals: List[Any],
+    matched_spec: Dict[str, Any],
+) -> List[Dict[str, Any]]:
+    metric_id = int(matched_spec.get("metric_id") or 0)
+    metric_name = str(matched_spec.get("metric_name") or "").strip()
+    kpi_name = str(matched_spec.get("kpi_name") or "").strip()
+    associated: List[Dict[str, Any]] = []
+
+    for goal in goals:
+        if not isinstance(goal, dict):
+            continue
+        for category in goal.get("kpi_categories") or []:
+            if not isinstance(category, dict):
+                continue
+            for kpi in category.get("kpis") or []:
+                if not isinstance(kpi, dict):
+                    continue
+                current_kpi_name = str(kpi.get("kpi_name") or kpi.get("name") or "").strip()
+                for metric in kpi.get("metrics") or []:
+                    if not isinstance(metric, dict):
+                        continue
+                    current_metric_id = int(metric.get("metric_id") or 0)
+                    current_metric_name = str(
+                        metric.get("metric_name") or metric.get("name") or ""
+                    ).strip()
+                    if metric_id > 0 and current_metric_id != metric_id:
+                        continue
+                    if metric_id <= 0 and (
+                        current_metric_name != metric_name or current_kpi_name != kpi_name
+                    ):
+                        continue
+
+                    for dimension in kpi.get("dimensions") or []:
+                        if not isinstance(dimension, dict):
+                            continue
+                        for evar in dimension.get("evars") or []:
+                            if not isinstance(evar, dict):
+                                continue
+                            associated.append(
+                                {
+                                    "name": str(evar.get("evar_name") or "").strip(),
+                                    "data_layer_path": evar.get("data_layer_path")
+                                    or evar.get("datalayer_path")
+                                    or [],
+                                }
+                            )
+                    return associated
+    return associated
+
+
+def build_runtime_proof_contracts(
+    project_data: Dict[str, Any],
+    heal_rows: List[Dict[str, Any]],
+    *,
+    row_keys: Optional[List[str]] = None,
+    heal_url: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Build per-row runtime proof contracts from contracts or Define Goals."""
+    from core.heal.launch.core.contract_bridge import (
+        contract_runtime_proof_row,
+        read_expected_contract,
+    )
+
+    rows = enrich_heal_rows_source_urls(
+        heal_rows,
+        row_keys=row_keys,
+        heal_url=heal_url,
+    )
+    goals = project_data.get("goals") or []
+    goal_list = goals if isinstance(goals, list) else []
+    specs = list_metric_specs_from_goals(goal_list)
+    contracts: List[Dict[str, Any]] = []
+
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        expected = read_expected_contract(row)
+        if expected is not None:
+            contracts.append(contract_runtime_proof_row(row, expected))
+            continue
+        matched = find_matching_metric_for_row(specs, row)
+        if not matched:
+            continue
+        metric = matched.get("metric") if isinstance(matched.get("metric"), dict) else {}
+        events = [event for event in (metric.get("events") or []) if isinstance(event, dict)]
+        event = events[0] if events else {}
+        datalayer_event_name = str(matched.get("event_name") or "").strip()
+        if not datalayer_event_name:
+            datalayer_event_name = str(
+                event.get("datalayer_event_name") or event.get("event_datalayer_event_name") or ""
+            ).strip()
+
+        profile = get_profile_for_row(row)
+        contracts.append(
+            {
+                "storage_key": str(row.get("storage_key") or row.get("row_key") or "").strip(),
+                "source_url": resolve_heal_row_source_url(
+                    row,
+                    row_keys=row_keys,
+                    heal_url=heal_url,
+                ),
+                "scenario_id": str(row.get("scenario_id") or "").strip(),
+                "category": str(row.get("category") or "").strip(),
+                "datalayer_event_name": datalayer_event_name,
+                "event_id": event.get("event_id"),
+                "associated_evars": _associated_evars_from_goals(goal_list, matched),
+                "interaction_type": derive_interaction_type(row),
+                "proof_driver_key": profile.proof_driver_key,
+                "proof_wait_ms": profile.proof_wait_ms,
+                "interaction_filter_key": str(
+                    row.get("interaction_filter_key")
+                    or ""
+                ).strip()
+                or interaction_filter_key_for_scenario(str(row.get("scenario_id") or "")),
+                # Adobe Launch heals deploy rules in Launch; site data layer pushes are optional.
+                "requires_data_layer_runtime": False,
+            }
+        )
+    return contracts
+
+
+def _data_layer_paths_from_contract(contract: Dict[str, Any]) -> List[List[str]]:
+    paths: List[List[str]] = []
+    for evar_info in contract.get("associated_evars") or []:
+        if not isinstance(evar_info, dict):
+            continue
+        raw_path = evar_info.get("data_layer_path") or evar_info.get("datalayer_path") or []
+        if isinstance(raw_path, list) and raw_path:
+            paths.append([str(segment).strip() for segment in raw_path if str(segment).strip()])
+    return paths
+
+
+async def _perform_interaction(page, contract: Dict[str, Any]) -> None:
+    """Delegate to per-bucket proof driver registry."""
+    driver_key = str(contract.get("proof_driver_key") or "").strip()
+    if not driver_key:
+        driver_key = get_proof_driver_key_for_row(contract)
+    await perform_proof_interaction(
+        page,
+        driver_key,
+        {
+            "source_url": contract.get("source_url"),
+            "scenario_id": contract.get("scenario_id"),
+            "element_context": contract.get("element_context") or {},
+            "interaction_filter_key": contract.get("interaction_filter_key"),
+            "datalayer_event_name": contract.get("datalayer_event_name"),
+        },
+    )
+
+
+async def run_runtime_proof_for_contract(
+    page,
+    contract: Dict[str, Any],
+    *,
+    interaction_wait_ms: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Execute one heal row proof session on an open Playwright page."""
+    url = normalize_heal_proof_url(contract.get("source_url"))
+    if not url:
+        return {
+            "storage_key": contract.get("storage_key"),
+            "scenario_id": contract.get("scenario_id"),
+            "source_url": "",
+            "layers": {
+                "data_layer_runtime": False,
+                "network_beacon": False,
+                "payload_mapping": False,
+            },
+            "proof_status": "failed",
+            "errors": [
+                "Runtime proof session failed: missing or invalid source_url for heal row"
+            ],
+            "beacon_urls": [],
+            "data_layer_pushes": [],
+        }
+
+    beacon_urls: List[str] = []
+
+    async def on_request(request) -> None:
+        req_url = str(request.url or "")
+        if SS_BEACON_PATH_RE.search(req_url) and req_url not in beacon_urls:
+            beacon_urls.append(req_url)
+
+    page.on("request", on_request)
+    await page.add_init_script(DATA_LAYER_HOOK_SCRIPT)
+
+    wait_ms = interaction_wait_ms
+    if wait_ms is None:
+        wait_ms = int(contract.get("proof_wait_ms") or 5000)
+
+    try:
+        await page.goto(url, wait_until="domcontentloaded", timeout=45000)
+        await page.wait_for_timeout(1500)
+        await _perform_interaction(page, contract)
+        await page.wait_for_timeout(wait_ms)
+    except Exception as exc:
+        return {
+            "storage_key": contract.get("storage_key"),
+            "scenario_id": contract.get("scenario_id"),
+            "source_url": url,
+            "layers": {
+                "data_layer_runtime": False,
+                "network_beacon": False,
+                "payload_mapping": False,
+            },
+            "proof_status": "failed",
+            "errors": [f"Runtime proof session failed: {exc}"],
+            "beacon_urls": [],
+            "data_layer_pushes": [],
+        }
+
+    pushes: List[Any] = []
+    try:
+        pushes = await page.evaluate("() => window.__healProofPushes || []")
+    except Exception as exc:
+        message = str(exc).lower()
+        if "execution context was destroyed" in message or "navigation" in message:
+            logger.warning(
+                "Runtime proof could not read data layer pushes after interaction (page navigated): %s",
+                exc,
+            )
+        else:
+            raise
+    if not isinstance(pushes, list):
+        pushes = []
+
+    data_layer_paths = _data_layer_paths_from_contract(contract)
+    requires_data_layer = bool(contract.get("requires_data_layer_runtime"))
+    if requires_data_layer:
+        data_layer_pass, dl_errors = validate_data_layer_runtime(
+            pushes,
+            datalayer_event_name=str(contract.get("datalayer_event_name") or ""),
+            data_layer_paths=data_layer_paths,
+            datalayer_root=str(contract.get("datalayer_root") or "") or None,
+            interaction_filter_key=str(contract.get("interaction_filter_key") or "") or None,
+        )
+    else:
+        data_layer_pass = True
+        dl_errors = []
+    beacon_present, payload_complete, beacon_errors = validate_beacon_payload_mapping(
+        beacon_urls,
+        event_id=contract.get("event_id"),
+        associated_evars=contract.get("associated_evars") or [],
+        launch_link_type=str(contract.get("launch_link_type") or "").strip() or None,
+        link_name=str(contract.get("metric_name") or "").strip() or None,
+        max_beacons=1,
+    )
+
+    errors = [*dl_errors, *beacon_errors]
+    proof_status = derive_analytics_proof_status(
+        data_layer_pass=data_layer_pass,
+        beacon_present=beacon_present,
+        payload_complete=payload_complete,
+        audit_improved=True,
+        library_build_skipped=False,
+        requires_data_layer=requires_data_layer,
+    )
+
+    return {
+        "storage_key": contract.get("storage_key"),
+        "scenario_id": contract.get("scenario_id"),
+        "source_url": url,
+        "layers": {
+            "data_layer_runtime": data_layer_pass,
+            "network_beacon": beacon_present,
+            "payload_mapping": payload_complete,
+        },
+        "proof_status": proof_status,
+        "errors": errors,
+        "beacon_urls": beacon_urls,
+        "data_layer_pushes": pushes[-5:],
+    }
+
+
+async def run_heal_runtime_proof(
+    project_data: Dict[str, Any],
+    heal_rows: List[Dict[str, Any]],
+    *,
+    library_build_skipped: bool = False,
+    row_keys: Optional[List[str]] = None,
+    heal_url: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Run runtime proof for all heal rows (Modules 4, 5, 7, 13)."""
+    if library_build_skipped:
+        return {
+            "skipped": True,
+            "reason": "library_build_skipped",
+            "row_results": {},
+        }
+
+    contracts = build_runtime_proof_contracts(
+        project_data,
+        heal_rows,
+        row_keys=row_keys,
+        heal_url=heal_url,
+    )
+    if not contracts:
+        return {
+            "skipped": True,
+            "reason": "no_contracts",
+            "row_results": {},
+        }
+
+    try:
+        from playwright.async_api import async_playwright
+    except ImportError:
+        return {
+            "skipped": True,
+            "reason": "playwright_unavailable",
+            "row_results": {},
+        }
+
+    row_results: Dict[str, Any] = {}
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(headless=True)
+        context = await browser.new_context(ignore_https_errors=True)
+        try:
+            for contract in contracts:
+                page = await context.new_page()
+                try:
+                    result = await run_runtime_proof_for_contract(page, contract)
+                finally:
+                    await page.close()
+                storage_key = str(result.get("storage_key") or "").strip()
+                if storage_key:
+                    row_results[storage_key] = result
+                else:
+                    fallback = f"{result.get('source_url')}::{result.get('scenario_id')}"
+                    row_results[fallback] = result
+        finally:
+            await context.close()
+            await browser.close()
+
+    return {
+        "skipped": False,
+        "row_results": row_results,
+    }
+
+
+async def run_post_heal_auto_verify(
+    project_data: Dict[str, Any],
+    heal_context: Dict[str, Any],
+    *,
+    library_build_skipped: bool = False,
+) -> Dict[str, Any]:
+    """Run runtime proof after heal deploy when auto_verify is enabled."""
+    from core.audit.step_tracker import log_verification_step, resolve_audit_logger_for_original_audit
+
+    heal_rows = [
+        row for row in (heal_context.get("heal_rows") or []) if isinstance(row, dict)
+    ]
+    result = await run_heal_runtime_proof(
+        project_data if isinstance(project_data, dict) else {},
+        heal_rows,
+        library_build_skipped=library_build_skipped,
+        row_keys=list(heal_context.get("row_keys") or []),
+        heal_url=str(heal_context.get("heal_url") or "").strip() or None,
+    )
+
+    verify_logger = resolve_audit_logger_for_original_audit(
+        heal_context.get("original_audit_id"),
+        project_id=heal_context.get("project_id"),
+    )
+    if verify_logger:
+        row_results = result.get("row_results") or {}
+        verified = sum(
+            1
+            for row in row_results.values()
+            if isinstance(row, dict)
+            and str(row.get("proof_status") or row.get("verification_status") or "").lower()
+            in {"verified", "pass", "passed"}
+        )
+        failed = sum(
+            1
+            for row in row_results.values()
+            if isinstance(row, dict)
+            and str(row.get("proof_status") or row.get("verification_status") or "").lower()
+            in {"failed", "fail"}
+        )
+        log_verification_step(
+            verify_logger,
+            success=not result.get("skipped") and failed == 0 and bool(row_results),
+            reason=str(result.get("reason") or "") or None,
+            payload_samples={
+                "skipped": bool(result.get("skipped")),
+                "row_count": len(row_results),
+                "verified_count": verified,
+                "failed_count": failed,
+                "auto_verify": True,
+            },
+            evidence={"sample_rows": list(row_results.values())[:3]},
+        )
+
+    return result
+

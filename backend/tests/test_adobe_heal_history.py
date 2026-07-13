@@ -1,6 +1,6 @@
 import json
 
-from services.launch_auto_heal.core.history import (
+from core.heal.launch.core.history import (
     append_adobe_heal_history,
     build_heal_manifest_from_completion,
     is_adobe_heal_rollback_eligible,
@@ -91,8 +91,12 @@ def test_build_heal_manifest_from_completion_uses_deploy_manifest_entities():
         healed_by_email="healer@example.com",
     )
     assert manifest["property_id"] == "PR123"
-    assert manifest["created"]["rules"][0]["id"] == "RL9"
+    assert any(item.get("id") == "RL9" for item in manifest["created"])
     assert manifest["healed_by_email"] == "healer@example.com"
+    assert isinstance(manifest["created"], list)
+    assert "status" in manifest
+    assert "publish" in manifest
+    assert "proof" in manifest
 
 
 def test_preserve_heal_histories_in_schema_update_keeps_existing_entries():
@@ -124,8 +128,9 @@ def test_materialize_adobe_heal_manifest_from_completion():
     manifest = materialize_adobe_heal_manifest_from_completion(config, "adobe_impl_3")
     assert manifest is not None
     assert manifest["property_id"] == "PR55"
-    assert manifest["created"]["rules"][0]["id"] == "RL3"
+    assert any(item.get("id") == "RL3" for item in manifest["created"])
     assert manifest["deploy_status"] == "completed"
+    assert isinstance(manifest["created"], list)
 
 
 def test_register_adobe_heal_deploy_started_marks_running_without_completed_at():

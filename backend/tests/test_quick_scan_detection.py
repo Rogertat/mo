@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from services.quick_scan.detection import AnalyticsDetectionState, compile_results
-from services.quick_scan.url_utils import format_duration, normalize_url
+from core.quick_scan.detection import AnalyticsDetectionState, compile_results
+from core.quick_scan.url_utils import format_duration, normalize_url
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures" / "quick_scan"
 

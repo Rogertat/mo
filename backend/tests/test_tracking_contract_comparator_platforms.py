@@ -2,9 +2,9 @@
 
 import json
 
-from services.tracking_blueprint_defaults import PLATFORM_AEP_WEBSDK, PLATFORM_GTM
-from services.tracking_blueprint_models import TrackingBlueprint
-from services.tracking_contract_comparator import (
+from core.contract.blueprint.defaults import PLATFORM_AEP_WEBSDK, PLATFORM_GTM
+from core.contract.blueprint.models import TrackingBlueprint
+from core.contract.comparator import (
     GAP_DUPLICATE_TRACKING,
     GAP_MISSING_FIELD,
     GAP_MISSING_TRACKING,
@@ -12,7 +12,7 @@ from services.tracking_contract_comparator import (
     build_observed_tracking,
     compare,
 )
-from services.tracking_contract_generator import generate_contract_from_blueprint
+from core.contract.generator import generate_contract_from_blueprint
 
 
 class _Row:
@@ -22,7 +22,7 @@ class _Row:
 
 
 def _blueprint_contract(platform: str, key: str):
-    from services.tracking_blueprint_defaults import default_tracking_blueprint_rows
+    from core.contract.blueprint.defaults import default_tracking_blueprint_rows
 
     rows = {
         (row["platform"], row["interaction_filter_key"]): row
@@ -64,6 +64,8 @@ def test_compare_gtm_pass_with_ga4_collect():
 
 def test_compare_gtm_wrong_event():
     contract = _blueprint_contract(PLATFORM_GTM, "button_click")
+    # Site-crawled contracts supply the expected event; blueprints leave it empty.
+    contract.datalayer_event_name = "cta_click"
     observed = build_observed_tracking(
         datalayer_pushes=[{"event": "page_view", "page_location": "https://example.com"}],
     )
@@ -128,7 +130,7 @@ def test_compare_gtm_missing_field():
 
 def test_compare_gtm_multiple_form_events_pass_not_duplicate():
     """Multiple formLoad/formStart hits (e.g. two forms on page) must stay Accurate."""
-    from services.tracking_contract_generator import TrackingContract
+    from core.contract.generator import TrackingContract
 
     contract = TrackingContract(
         interaction_filter_key="form",
@@ -151,7 +153,7 @@ def test_compare_gtm_multiple_form_events_pass_not_duplicate():
 
 
 def test_compare_gtm_multiple_page_view_events_warn_duplicate():
-    from services.tracking_contract_generator import TrackingContract
+    from core.contract.generator import TrackingContract
 
     contract = TrackingContract(
         interaction_filter_key="page_load",

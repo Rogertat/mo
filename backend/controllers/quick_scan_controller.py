@@ -11,10 +11,11 @@ from typing import Any, Dict
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlmodel import Session
 
-from database import get_db, get_db_session
-from jwt_auth import get_current_user
+from db.engine import get_db, get_db_session
+from middleware.jwt_auth import get_current_user
+from core.governance.deploy_authz import assert_viewer_url_allowed, deny_viewer_write
 from models import ProjectDB, UserDB
-from schemas import (
+from models.quick_scan_schemas import (
     QuickAnalyticsScanRequest,
     QuickAnalyticsScanResponse,
     QuickAnalyticsScanStartResponse,
@@ -22,13 +23,13 @@ from schemas import (
     QuickScanDurationStatsResponse,
     QuickScanTimingBreakdown,
 )
-from services.activity_log_service import log_activity, log_activity_for_actor
-from services.quick_scan.cache import result_cache
-from services.quick_scan.concurrency import scan_concurrency
-from services.quick_scan.runner import run_quick_scan_in_thread
-from services.url_protocol import ensure_url_with_protocol
-from services.quick_scan.stats import get_duration_stats
-from services.quick_scan.status_manager import scan_status_manager
+from core.governance.activity_log import log_activity, log_activity_for_actor
+from core.quick_scan.cache import result_cache
+from core.quick_scan.concurrency import scan_concurrency
+from core.quick_scan.runner import run_quick_scan_in_thread
+from util.url_protocol import ensure_url_with_protocol
+from core.quick_scan.stats import get_duration_stats
+from core.quick_scan.status_manager import scan_status_manager
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +100,7 @@ async def quick_analytics_scan(
 
     Returns scan_session_id immediately; poll /status for progress.
     """
+    assert_viewer_url_allowed(current_user, request.url)
     try:
         project = db.get(ProjectDB, request.project_id)
         if not project:

@@ -1,4 +1,4 @@
-from services.adobe_deploy_manifest import (
+from core.platform.launch.manifest import (
     compact_adobe_manifest_for_storage,
     filter_manifest_for_rollback,
     manifest_rollback_resource_ids,

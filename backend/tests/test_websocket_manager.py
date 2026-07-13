@@ -4,7 +4,7 @@ import sys
 import threading
 from unittest.mock import AsyncMock
 
-from websocket_manager import AuditWebSocketManager
+from core.realtime.websocket_manager import AuditWebSocketManager
 from starlette.websockets import WebSocketState
 
 

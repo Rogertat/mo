@@ -1,6 +1,6 @@
 """Tests for Launch CTA shared-page path helpers."""
 
-from services.cta_tracking_engine import (
+from core.interaction.cta_engine import (
     WorkerResult,
     _aggregate_launch_cta_worker_results,
     _build_launch_cta_analysis_response,

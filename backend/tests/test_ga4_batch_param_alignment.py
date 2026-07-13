@@ -1,4 +1,4 @@
-from services.advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+from core.audit.engines.gtm import GtmAuditEngine
 
 
 def test_ga4_batched_ep_params_do_not_smear_across_events():
@@ -6,7 +6,7 @@ def test_ga4_batched_ep_params_do_not_smear_across_events():
     GA4 can batch multiple en=... in one request while only including ep.* params
     for one of those events. We should not copy ep.* values onto other events.
     """
-    engine = AdvancedAnalyticsAuditEngine(db=None, shared_browser=None, shared_context=None, audit_type="gtm")
+    engine = GtmAuditEngine(db=None, shared_browser=None, shared_context=None)
     query = "v=2&tid=G-TEST&dl=https%3A%2F%2Fwww.example.com%2F&dt=Example"
     body = (
         "en=Banner_Click&en=Scroll&"
@@ -26,12 +26,12 @@ def test_ga4_batched_ep_params_do_not_smear_across_events():
 
 
 def test_ga4_collect_detection_accepts_google_host_g_collect():
-    engine = AdvancedAnalyticsAuditEngine(db=None, shared_browser=None, shared_context=None, audit_type="gtm")
+    engine = GtmAuditEngine(db=None, shared_browser=None, shared_context=None)
     assert engine._is_ga4_collect("www.google.com", "/g/collect") is True
 
 
 def test_ga4_collect_detection_rejects_google_ccm_collect_path():
-    engine = AdvancedAnalyticsAuditEngine(db=None, shared_browser=None, shared_context=None, audit_type="gtm")
+    engine = GtmAuditEngine(db=None, shared_browser=None, shared_context=None)
     assert engine._is_ga4_collect("www.google.com", "/ccm/collect") is False
 
 
@@ -41,7 +41,7 @@ def test_ga4_collect_post_body_en_does_not_duplicate_query_en():
     DevTools shows one request; we must not count two
     that as two page_view events.
     """
-    engine = AdvancedAnalyticsAuditEngine(db=None, shared_browser=None, shared_context=None, audit_type="gtm")
+    engine = GtmAuditEngine(db=None, shared_browser=None, shared_context=None)
     query = "v=2&tid=G-46FG1JQQ8K&dl=https%3A%2F%2Fwww.uob.com.sg%2F&en=page_view"
     body = "en=page_view&_et=1"
     events = engine._parse_ga4_collect_events(query=query, post_data=body, fallback_url="https://www.uob.com.sg/")
@@ -51,13 +51,13 @@ def test_ga4_collect_post_body_en_does_not_duplicate_query_en():
 
 def test_ga4_collect_ignores_ccm_collect_url_even_with_page_view_en():
     """Google Ads /ccm/collect sends en=page_view but must never be treated as GA4."""
-    engine = AdvancedAnalyticsAuditEngine(db=None, shared_browser=None, shared_context=None, audit_type="gtm")
+    engine = GtmAuditEngine(db=None, shared_browser=None, shared_context=None)
     assert engine._is_ga4_collect("www.google.com", "/ccm/collect") is False
 
 
 def test_duplicate_page_view_not_flagged_for_single_g_collect_request():
     """One /g/collect with page_view in query+body must not produce duplicate evidence."""
-    engine = AdvancedAnalyticsAuditEngine(db=None, shared_browser=None, shared_context=None, audit_type="gtm")
+    engine = GtmAuditEngine(db=None, shared_browser=None, shared_context=None)
     query = "v=2&tid=G-TEST&dl=https%3A%2F%2Fwww.uob.com.sg%2F&en=page_view"
     body = "en=page_view&_et=1"
     engine._append_ga4_collect_events(
@@ -73,7 +73,7 @@ def test_duplicate_page_view_not_flagged_for_single_g_collect_request():
 
 def test_duplicate_page_view_flagged_for_two_g_collect_requests():
     """Two distinct /g/collect page_view calls on the same page should be flagged."""
-    engine = AdvancedAnalyticsAuditEngine(db=None, shared_browser=None, shared_context=None, audit_type="gtm")
+    engine = GtmAuditEngine(db=None, shared_browser=None, shared_context=None)
     for _ in range(2):
         engine._append_ga4_collect_events(
             request_url="https://analytics.google.com/g/collect?v=2",
@@ -91,7 +91,7 @@ def test_duplicate_page_view_flagged_for_two_g_collect_requests():
 
 def test_batched_events_in_one_g_collect_request_are_not_duplicates():
     """page_view + user_engagement in one batched /g/collect is not a duplicate page_view."""
-    engine = AdvancedAnalyticsAuditEngine(db=None, shared_browser=None, shared_context=None, audit_type="gtm")
+    engine = GtmAuditEngine(db=None, shared_browser=None, shared_context=None)
     engine._append_ga4_collect_events(
         request_url="https://analytics.google.com/g/collect?v=2",
         query="v=2&tid=G-TEST&dl=https%3A%2F%2Fwww.example.com%2F",
@@ -105,7 +105,7 @@ def test_batched_events_in_one_g_collect_request_are_not_duplicates():
 
 def test_ga4_collect_normalizes_cr_lf_separated_event_batches():
     """GA4 sometimes joins batched events with \\r + space instead of '&' in the POST body."""
-    engine = AdvancedAnalyticsAuditEngine(db=None, shared_browser=None, shared_context=None, audit_type="gtm")
+    engine = GtmAuditEngine(db=None, shared_browser=None, shared_context=None)
     query = "v=2&tid=G-TEST&dl=https%3A%2F%2Fxerabank.xerago.com%2Fcontact.html"
     body = (
         "en=formLoad&ep.formName=Contact%20Us%20form&ep.formCategory=Load&_et=3\r "
@@ -120,7 +120,7 @@ def test_ga4_collect_normalizes_cr_lf_separated_event_batches():
 
 def test_ga4_collect_parses_formstart_camelcase_in_post_body():
     """GTM/GA4 often sends en=formStart (camelCase) in batched POST payloads (e.g. Xera Bank contact form)."""
-    engine = AdvancedAnalyticsAuditEngine(db=None, shared_browser=None, shared_context=None, audit_type="gtm")
+    engine = GtmAuditEngine(db=None, shared_browser=None, shared_context=None)
     query = "v=2&tid=G-TEST&dl=https%3A%2F%2Fxerabank.xerago.com%2Fcontact.html"
     body = (
         "en=formLoad&ep.formName=Contact%20Us%20form&ep.formCategory=Load&"

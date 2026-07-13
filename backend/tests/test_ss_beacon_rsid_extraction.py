@@ -1,4 +1,4 @@
-from services.advanced_analytics_audit_engine import (
+from core.audit.engines.launch import (
     _extract_pagenames_from_ss_beacon_url,
     _extract_rsids_from_ss_beacon_url,
 )

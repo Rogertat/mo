@@ -13,20 +13,20 @@ docs/Interaction-Auto-Heal-Subtype-Gap-Fix.md:
 
 from __future__ import annotations
 
-from services.audit_diagnosis_capabilities import get_diagnosis_capabilities
-from services.audit_interaction_filter_defaults import (
+from core.audit.diagnosis_capabilities import get_diagnosis_capabilities
+from core.audit.interaction_filter_defaults import (
     default_audit_interaction_filter_mapping_rows,
     default_filter_keys,
 )
-from services.audit_interaction_filter_service import (
+from core.audit.interaction_filter_service import (
     invalidate_audit_interaction_filters_cache,
     sync_registry_audit_interaction_filters,
 )
-from services.heal_interaction_config_service import (
+from core.heal.interaction_config import (
     get_heal_interaction_mappings,
     invalidate_heal_interaction_mappings_cache,
 )
-from services.heal_interaction_defaults import default_heal_interaction_mapping_rows
+from core.heal.interaction_defaults import default_heal_interaction_mapping_rows
 
 
 SCROLL_SUBTYPE_KEYS = (
@@ -158,12 +158,13 @@ def test_page_load_remains_heal_supported_with_partial_notes():
         assert row.get("notes"), f"page_load on {platform} missing Partial notes"
 
 
-def test_capability_heal_supported_keys_count_is_71_on_launch_and_gtm():
+def test_capability_heal_supported_keys_count_is_seventy_on_launch_and_gtm():
+    """70, not 71: the legacy `cta` filter key was retired from the registry (c4e7a745)."""
     _sync_registry()
     caps_launch = get_diagnosis_capabilities("launch")
     caps_gtm = get_diagnosis_capabilities("gtm")
-    assert len(caps_launch["heal_supported_interaction_keys"]) == 71
-    assert len(caps_gtm["heal_supported_interaction_keys"]) == 71
+    assert len(caps_launch["heal_supported_interaction_keys"]) == 70
+    assert len(caps_gtm["heal_supported_interaction_keys"]) == 70
 
     for key in UNFINISHED_KEYS:
         assert key in caps_launch["heal_supported_interaction_keys"], key

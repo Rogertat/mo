@@ -10,19 +10,19 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import AsyncMock, patch
 
-from services.launch_auto_heal.core.metrics_matcher import heal_row_matches_metric, list_metric_specs_from_goals
-from services.launch_auto_heal.core.deploy_plan import validate_heal_deploy_project_data
-from services.goal_generator import SOURCE_BLUEPRINT_GENERATED, generate_from_contract_dicts
-from services.interaction_probes.beacon_capture import CaptureResult, CapturedBeacon
-from services.interaction_probes.prescriptive_probe import evaluate_probe_interaction
-from services.prescriptive_audit_fields import enrich_scenario_api_dict, merge_prescriptive_element_metadata
-from services.tracking_contract_comparator import (
+from core.heal.launch.core.metrics_matcher import heal_row_matches_metric, list_metric_specs_from_goals
+from core.heal.launch.core.deploy_plan import validate_heal_deploy_project_data
+from core.contract.goal_generator import SOURCE_BLUEPRINT_GENERATED, generate_from_contract_dicts
+from core.interaction.probes.beacon_capture import CaptureResult, CapturedBeacon
+from core.interaction.probes.prescriptive_probe import evaluate_probe_interaction
+from core.audit.prescriptive_audit_fields import enrich_scenario_api_dict, merge_prescriptive_element_metadata
+from core.contract.comparator import (
     GAP_MISSING_TRACKING,
     apply_comparison_to_scenario,
     build_observed_tracking,
     compare,
 )
-from services.tracking_contract_generator import generate_contract
+from core.contract.generator import generate_contract
 
 
 def _phone_element() -> dict:
@@ -45,7 +45,7 @@ def _phone_heal_row(scenario: dict) -> dict:
 async def _run_missing_tracking_probe() -> dict:
     empty_capture = CaptureResult(beacons=[], datalayer_pushes=[])
     with patch(
-        "services.interaction_probes.prescriptive_probe.capture_tracking_during",
+        "core.interaction.probes.prescriptive_probe.capture_tracking_during",
         new_callable=AsyncMock,
         return_value=empty_capture,
     ):
@@ -65,44 +65,19 @@ async def _run_missing_tracking_probe() -> dict:
 
 
 def test_prescriptive_phone_probe_missing_tracking_e2e():
-    """Probe with no beacons → FAIL + contract → blueprint goals validate for heal."""
+    """Probe with no site DL push → FAIL missing_datalayer (no blueprint invent)."""
+    from core.contract.comparator import GAP_MISSING_DATALAYER
+    from core.contract.goal_generator_from_observed import SOURCE_NO_SITE_EVENT
+
     scenario = asyncio.run(_run_missing_tracking_probe())
 
     assert scenario["prescriptive_mode"] is True
     assert scenario["status"] == "FAIL"
-    assert scenario["gap_code"] == GAP_MISSING_TRACKING
+    assert scenario["gap_code"] == GAP_MISSING_DATALAYER
     assert scenario["interaction_filter_key"] == "click_phone"
-    assert scenario.get("expected_contract") is not None
-    assert scenario["expected_contract"]["datalayer_event_name"] == "internalcampaignClick"
-
-    persisted = merge_prescriptive_element_metadata(scenario)
-    api_row = enrich_scenario_api_dict(
-        {
-            "scenario_id": scenario["scenario_id"],
-            "element_metadata": persisted,
-        }
-    )
-    assert api_row["gap_code"] == GAP_MISSING_TRACKING
-    assert api_row["expected_contract"]["interaction_filter_key"] == "click_phone"
-
-    goal_payload = generate_from_contract_dicts([scenario["expected_contract"]])
-    goals = goal_payload["goals"]
-    assert goal_payload["metric_count"] == 1
-    assert goal_payload["metrics"][0]["metadata"]["source"] == SOURCE_BLUEPRINT_GENERATED
-
-    specs = list_metric_specs_from_goals(goals)
-    assert len(specs) == 1
-    assert heal_row_matches_metric(specs[0], _phone_heal_row(scenario))
-
-    message = validate_heal_deploy_project_data(
-        {"goals": goals},
-        heal_context={
-            "scenario_ids": ["click_to_phone_tracking"],
-            "requires_tracking_rules": True,
-        },
-    )
-    assert message is None
-
+    assert scenario.get("expected_event_source") == SOURCE_NO_SITE_EVENT
+    # Blueprint fallback disabled — no invented clickInteraction contract.
+    assert not scenario.get("expected_contract")
 
 async def _run_pass_probe() -> dict:
     link_url = (
@@ -113,17 +88,18 @@ async def _run_pass_probe() -> dict:
         beacons=[CapturedBeacon(url=link_url, post_data="")],
         datalayer_pushes=[
             {
-                "event": "internalcampaignClick",
-                "internalCampaign": {
-                    "ctatext": "Call Us",
-                    "category": "Phone Click",
-                    "title": "Call Us",
+                "event": "clickInteraction",
+                "clickInteraction": {
+                    "label": "Call Us",
+                    "category": "Click to phone",
+                    "subtype": "Click to phone",
+                    "placement": "header_nav",
                 },
             }
         ],
     )
     with patch(
-        "services.interaction_probes.prescriptive_probe.capture_tracking_during",
+        "core.interaction.probes.prescriptive_probe.capture_tracking_during",
         new_callable=AsyncMock,
         return_value=capture,
     ):
@@ -147,13 +123,28 @@ def test_prescriptive_phone_probe_pass_e2e():
 
     assert scenario["status"] == "PASS"
     assert scenario.get("gap_code") in (None, "")
-    assert scenario["expected_contract"]["datalayer_event_name"] == "internalcampaignClick"
+    assert scenario["expected_contract"]["datalayer_event_name"] == "clickInteraction"
 
 
 def test_prescriptive_phone_comparator_to_heal_without_async_probe():
-    """Direct comparator chain when probe capture is not exercised (CI smoke)."""
-    expected = generate_contract("click_phone", "adobe_launch", _phone_element())
+    """Direct comparator chain using a site-inferred contract (not blueprint event)."""
+    from core.contract.goal_generator_from_observed import infer_contract_from_push
+
+    expected = infer_contract_from_push(
+        {
+            "event": "clickInteraction",
+            "clickInteraction": {
+                "label": "Call Us",
+                "category": "Click to phone",
+            },
+        },
+        interaction_filter_key="click_phone",
+        scenario_id="click_to_phone_tracking",
+        platform="adobe_launch",
+        prefer_observed_event=True,
+    )
     assert expected is not None
+    assert expected.datalayer_event_name == "clickInteraction"
 
     result = compare(expected, build_observed_tracking())
     scenario = apply_comparison_to_scenario(

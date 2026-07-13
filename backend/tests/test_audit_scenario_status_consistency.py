@@ -1,4 +1,4 @@
-from services.audit_scenario_status_consistency import (
+from core.audit.scenario_status_consistency import (
     effective_scenario_status,
     pass_status_contradicts_details,
 )

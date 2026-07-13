@@ -17,11 +17,11 @@ import json
 
 import pytest
 
-from services.adobe_deploy_manifest import new_adobe_deploy_manifest
-from services.aep_heal_plan import build_aep_heal_plan
-from services.aep_heal_setup import run_aep_heal_fix, run_aep_heal_rollback
-from services.tags_client import MockTagsClient
-from services.websdk_publish import (
+from core.platform.launch.manifest import new_adobe_deploy_manifest
+from core.heal.aep.plan import build_aep_heal_plan
+from core.heal.aep.setup import run_aep_heal_fix, run_aep_heal_rollback
+from core.platform.aep_websdk.tags_client import MockTagsClient
+from core.platform.aep_websdk.publish import (
     extract_environment_library,
     extract_relationship_row_ids,
     extract_revision_origin_id,
@@ -29,7 +29,7 @@ from services.websdk_publish import (
 
 
 def _service():
-    from autotag_main import AutotagService
+    from core.deploy.orchestrator import AutotagService
 
     return AutotagService()
 
@@ -485,7 +485,7 @@ async def test_rollback_uses_surgical_rows_when_recorded():
 
 async def test_rollback_legacy_manifest_falls_back_to_resource_ids():
     manifest = new_adobe_deploy_manifest()
-    from services.adobe_deploy_manifest import record_created
+    from core.platform.launch.manifest import record_created
 
     record_created(manifest, "rules", "RL1", "Old Rule", scenario_id="s1")
     record_created(manifest, "data_elements", "DE1", "Old DE", scenario_id="s1")

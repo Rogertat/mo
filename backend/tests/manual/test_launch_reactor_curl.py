@@ -24,7 +24,7 @@ except Exception:
 import httpx
 from sqlmodel import Session, select
 
-from autotag_main import (
+from core.deploy.orchestrator import (
     AutotagService,
     format_reactor_api_error,
     resolve_adobe_credentials_from_storage,

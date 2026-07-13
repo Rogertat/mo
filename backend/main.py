@@ -15,7 +15,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 try:
-    from services.audit_scheduler_service import scheduler_loop
+    from core.audit.scheduler import scheduler_loop
     audit_scheduler_available = True
 except Exception as e:
     audit_scheduler_available = False
@@ -85,8 +85,8 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 from pydantic import BaseModel
 
-from jwt_auth import _jwt_secret
-from monitoring.exception_handlers import register_exception_handlers
+from middleware.jwt_auth import _jwt_secret
+from middleware.exception_handlers import register_exception_handlers
 from monitoring.logging_config import setup_application_logging
 
 setup_application_logging()
@@ -138,6 +138,7 @@ adobe_aep_routes = _import_controller("adobe_aep_controller")
 audit_interaction_filter_routes = _import_controller("audit_interaction_filter_controller")
 autotag_routes = _import_controller("autotag_controller")
 base_routes = _import_controller("base_controller")
+deploy_credentials_routes = _import_controller("deploy_credentials_controller")
 deploy_request_routes = _import_controller("deploy_request_controller")
 diagnosis_routes = _import_controller("diagnosis_controller")
 heal_interaction_routes = _import_controller("heal_interaction_controller")
@@ -172,10 +173,10 @@ except Exception:
 try:
     # Prefer package-relative import when running as `backend.main` (robust vs CWD/PYTHONPATH differences)
     try:
-        from .admin import setup_admin  # type: ignore
+        from .core.governance.admin import setup_admin  # type: ignore
     except Exception:
         # Fallback for running `uvicorn main:app` from within the backend directory
-        from admin import setup_admin  # type: ignore
+        from core.governance.admin import setup_admin  # type: ignore
 
     admin_available = True
     logger.info("SQLAdmin admin module imported successfully")
@@ -203,7 +204,7 @@ except ImportError:
 
 # Import XRapper Analytics Validation
 try:
-    from validation_endpoints import router as validation_router
+    from controllers.validation_controller import router as validation_router
     validation_available = True
     logger.info("XRapper Analytics Validation module imported successfully")
 except ImportError as e:
@@ -639,7 +640,7 @@ analytics_error = None
 
 try:
     # Try to import the updated analytics service first
-    from analytics_service import (
+    from core.audit.analytics_service import (
         AnalyticsTestRequest, start_analytics_test, get_job_status, 
         get_job_results, download_results, cleanup_job, 
         get_job_logs, stream_job_logs, job_status, job_results, job_logs
@@ -647,7 +648,7 @@ try:
     
     # Try to import enhanced features if available
     try:
-        from analytics_service import (
+        from core.audit.analytics_service import (
             EnhancedAnalyticsTestRequest,
             enhanced_analytics_test_with_validation_fix
         )
@@ -707,7 +708,7 @@ register_exception_handlers(app)
 @app.on_event("startup")
 async def startup_scheduler_event():
     """Start server-side audit scheduler loop."""
-    from websocket_manager import websocket_manager
+    from core.realtime.websocket_manager import websocket_manager
 
     websocket_manager.register_main_loop(asyncio.get_running_loop())
 
@@ -715,9 +716,21 @@ async def startup_scheduler_event():
         try:
             # Always run schema bootstrap on service startup (including additive column fixes).
             create_db_and_tables()
-            from services.heal_interaction_config_service import bootstrap_heal_interaction_mappings
-            from services.audit_interaction_filter_service import bootstrap_audit_interaction_filters
-            from services.tracking_blueprint_service import bootstrap_tracking_blueprint_registry
+            from db.migration.add_deploy_request_governance_columns import (
+                ensure_deploy_request_governance_columns,
+            )
+
+            ensure_deploy_request_governance_columns(engine)
+            from core.governance.deploy_run_reconciliation import (
+                run_startup_deploy_reconciliation,
+            )
+
+            # A fresh process has no live background heals: anything still
+            # 'implementing'/'running' is dead and must surface as failed (P4).
+            run_startup_deploy_reconciliation()
+            from core.heal.interaction_config import bootstrap_heal_interaction_mappings
+            from core.audit.interaction_filter_service import bootstrap_audit_interaction_filters
+            from core.contract.blueprint.registry import bootstrap_tracking_blueprint_registry
 
             inserted = bootstrap_heal_interaction_mappings()
             if inserted:
@@ -758,7 +771,7 @@ async def shutdown_scheduler_event():
         logger.warning(f"Audit scheduler shutdown warning: {e}")
 
     try:
-        from services.quick_scan.browser_pool import browser_pool
+        from core.quick_scan.browser_pool import browser_pool
 
         await browser_pool.shutdown()
     except Exception as e:
@@ -857,7 +870,7 @@ app.add_middleware(
     expose_headers=["Content-Type", "Authorization", "X-Request-ID"],
 )
 
-from monitoring.request_logging import ApiRequestLoggingMiddleware
+from middleware.request_logging import ApiRequestLoggingMiddleware
 
 app.add_middleware(ApiRequestLoggingMiddleware)
 
@@ -933,6 +946,7 @@ if routers_available:
         audit_interaction_filter_routes,
         tracking_blueprint_routes,
         diagnosis_routes,
+        deploy_credentials_routes,
         deploy_request_routes,
     ):
         if _routes is not None:
@@ -1013,7 +1027,7 @@ async def enhanced_analytics_test(request: EnhancedAnalyticsTestRequest, job_id:
             )
             
             # Import the background task functions
-            from analytics_service import run_analytics_test
+            from core.audit.analytics_service import run_analytics_test
             
             # Run the test with enhanced features if available
             await run_analytics_test(
@@ -1041,7 +1055,7 @@ async def debug_validation_test(request: EnhancedAnalyticsTestRequest, job_id: s
         if not analytics_available:
             return {"error": "Analytics service not available"}
             
-        from analytics_service import job_logs, job_status, job_results, add_job_log
+        from core.audit.analytics_service import job_logs, job_status, job_results, add_job_log
         
         job_status[job_id] = "running"
         

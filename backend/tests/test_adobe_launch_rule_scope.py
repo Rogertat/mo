@@ -1,8 +1,9 @@
 """Tests for scoped Adobe Launch heal rule components."""
 
-from services.adobe_launch_rule_components import (
+from core.platform.launch.rule_components import (
     build_rule_component_payloads,
     components_from_rule_payloads,
+    validate_rule_components_from_payloads,
 )
 
 
@@ -72,3 +73,11 @@ def test_build_rule_component_payloads_heal_click_trigger_pushes_datalayer_on_cl
     evars = set_vars["settings"]["trackerProperties"]["eVars"]
     assert evars[0]["value"] == "%01|Global|CTAText%"
     assert evars[1]["value"] == "%02|Global|Category%"
+    # condition_source is ignored for click-trigger heals; validation must match builder.
+    rule_with_condition = {**rule, "condition_source": "return true;"}
+    payloads_with_condition = build_rule_component_payloads(
+        rule_with_condition, "RL1", extension_ids, de_map
+    )
+    assert validate_rule_components_from_payloads(
+        payloads_with_condition, rule_with_condition
+    ) is None

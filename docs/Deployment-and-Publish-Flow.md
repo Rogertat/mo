@@ -133,7 +133,7 @@ flowchart LR
 | `VITE_API_URL` | Used when `API_URL` is unset |
 | `.env` in container web root | Loaded key-by-key; does not override existing process env |
 
-### Backend (`env.example`, `backend/start_backend.py`)
+### Backend (`env.example`, `backend/scripts/start_backend.py`)
 
 | Profile | `USE_SQLITE` | `DEBUG` | Database |
 |---------|--------------|---------|----------|
@@ -149,7 +149,7 @@ Additional production requirements: `SECRET_KEY`, `JWT_SECRET_KEY`, `CORS_ORIGIN
 
 ## 0.5 Backend handling
 
-- `backend/start_backend.py` — environment detection and uvicorn launch
+- `backend/scripts/start_backend.py` — environment detection and uvicorn launch
 - `backend/database.py` — connection pool sizing when `ENVIRONMENT=production`
 - `frontend/lib/api-config.ts` — all client-side URL resolution
 

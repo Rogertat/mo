@@ -1,5 +1,5 @@
-from services.launch_auto_heal.core.metrics_matcher import list_metric_specs_from_goals
-from services.audit_data_layer_logging import (
+from core.heal.launch.core.metrics_matcher import list_metric_specs_from_goals
+from core.audit.data_layer_logging import (
     format_data_layer_audit_log,
     resolve_goals_from_payload,
 )
@@ -44,6 +44,7 @@ def test_format_data_layer_audit_log_found():
         "scenario_id": "pagename_detection",
         "scenario_title": "PageName Detection and Validation",
         "status": "PASS",
+        "interaction_filter_key": "page_load",
     }
     pushes = [{"event": "pageLoad", "pageInfo": {"name": "Home"}}]
 
@@ -51,8 +52,7 @@ def test_format_data_layer_audit_log_found():
 
     assert lines[0] == "Data Layer Event Found:"
     assert "* Event Name: pageLoad" in lines
-    assert "* Trigger Type: Page Load" in lines
-    assert "* Data Layer Path: pageInfo.name" in lines
+    assert any("crawled from site" in line for line in lines)
     assert any(line.startswith("* Event Payload:") for line in lines)
 
 
@@ -63,14 +63,16 @@ def test_format_data_layer_audit_log_not_found():
         "scenario_id": "pagename_detection",
         "scenario_title": "PageName Detection and Validation",
         "status": "FAIL",
+        "interaction_filter_key": "page_load",
     }
 
     lines = format_data_layer_audit_log(scenario, pushes=[], metric_specs=specs)
 
     assert lines[0] == "Data Layer Event Not Found:"
-    assert "* Expected Event Name: pageLoad" in lines
+    # Define Goals pageLoad is no longer used as the expected event name.
+    assert "* Expected Event Name: (not configured)" in lines
     assert "* Reason:" in lines[2]
-    assert "No matching event was detected in the Data Layer during the audit." in lines[2]
+    assert "No site data-layer interaction event was captured" in lines[2]
 
 
 def test_format_data_layer_audit_log_unmapped_scenario():
@@ -84,7 +86,7 @@ def test_format_data_layer_audit_log_unmapped_scenario():
 
     assert lines[0] == "Data Layer Event Not Found:"
     assert "(not configured)" in lines[1]
-    assert "No Define Goals metric" in lines[2]
+    assert "No site data-layer interaction event was captured" in lines[2]
 
 
 def test_resolve_goals_from_payload_nested():

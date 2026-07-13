@@ -8,8 +8,8 @@ from typing import List, Optional
 from sqlmodel import Session, select
 
 from models import HealInteractionMappingDB
-from services.heal_interaction_defaults import default_heal_interaction_mapping_rows
-from services.heal_interaction_mappings import HealInteractionMappings
+from core.heal.interaction_defaults import default_heal_interaction_mapping_rows
+from core.heal.mappings import HealInteractionMappings
 
 
 def load_heal_interaction_mappings(session: Session) -> HealInteractionMappings:

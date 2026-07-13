@@ -1,4 +1,4 @@
-from services.launch_auto_heal.core.metrics_matcher import (
+from core.heal.launch.core.metrics_matcher import (
     count_deployable_rules,
     count_heal_ready_rules,
     find_matching_metric_for_row,
@@ -6,12 +6,12 @@ from services.launch_auto_heal.core.metrics_matcher import (
     list_metric_specs_from_goals,
     prune_goals_to_selection_keys,
 )
-from services.launch_auto_heal.core.deploy_plan import (
+from core.heal.launch.core.deploy_plan import (
     infrastructure_heal_requires_pageload_metric,
     scope_project_data_for_heal,
     validate_heal_deploy_project_data,
 )
-from services.launch_auto_heal.core.scenario_registry import heal_selection_requires_tracking_rules
+from core.heal.launch.core.scenario_registry import heal_selection_requires_tracking_rules
 
 
 def _sample_project_data():
@@ -356,7 +356,7 @@ def test_find_matching_metric_for_pagename_detection_prefers_page_over_form():
 
 
 def test_prune_goals_keeps_only_dimensions_referenced_by_selected_metric():
-    from services.launch_auto_heal.core.deploy_plan import scope_project_data_for_heal
+    from core.heal.launch.core.deploy_plan import scope_project_data_for_heal
 
     project_data = {
         "goals": [

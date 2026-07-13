@@ -7,8 +7,8 @@ Glassbox session-replay, and Adobe housekeeping (identity/consent), all of which
 match wrongly classified. Verified against URLs observed live across mlb/coca-cola/qualcomm/usbank/
 bankofamerica/panera/prudential (2026-06-30).
 """
-from services.aep_xdm_utils import is_aep_tracking_url
-from services.interaction_probes.beacon_capture import _is_aep_beacon, is_tracking_request
+from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
+from core.interaction.probes.beacon_capture import _is_aep_beacon, is_tracking_request
 
 REAL_AEP = [
     "https://adobedc.demdex.net/ee/v1/interact?configId=abc",

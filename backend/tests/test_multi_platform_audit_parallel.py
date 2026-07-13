@@ -12,15 +12,15 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from schemas import AnalyticsPresenceAuditRequest
-from services.audit_browser_pool import AuditBrowserPool
+from models import AnalyticsPresenceAuditRequest
+from core.browser.pool import AuditBrowserPool
 
 
 @pytest.fixture
 def isolated_audit_pool(monkeypatch):
     """Fresh per-loop browser pool for each test."""
     pool = AuditBrowserPool()
-    monkeypatch.setattr("services.audit_browser_pool.audit_browser_pool", pool, raising=False)
+    monkeypatch.setattr("core.browser.pool.audit_browser_pool", pool, raising=False)
     AuditBrowserPool._instance = pool
     return pool
 
@@ -39,8 +39,8 @@ async def _simulate_platform_audit(
     errors: Dict[str, BaseException],
 ) -> Dict[str, Any]:
     """Mirror create_comprehensive_audit browser checkout/use/checkin lifecycle."""
-    from services.audit_browser_pool import audit_browser_pool
-    from services.playwright_audit_browser import new_audit_browser_context
+    from core.browser.pool import audit_browser_pool
+    from core.browser.audit_browser import new_audit_browser_context
 
     lease = await audit_browser_pool.checkout()
     context = None
@@ -100,7 +100,7 @@ def test_parallel_launch_and_gtm_threads_both_complete(isolated_audit_pool, monk
     Reproduce multi-platform scheduling: Launch finishes first while GTM is still
     running; GTM must still complete (regression for global pool forced shutdown).
     """
-    from routers import base_routes
+    from controllers import base_controller as base_routes
 
     outcomes: Dict[str, str] = {}
     errors: Dict[str, BaseException] = {}
@@ -124,15 +124,15 @@ def test_parallel_launch_and_gtm_threads_both_complete(isolated_audit_pool, monk
         )
 
     monkeypatch.setattr(
-        "services.comprehensive_audit_service.ComprehensiveAuditService.is_audit_cancelled",
+        "core.audit.orchestrator.ComprehensiveAuditService.is_audit_cancelled",
         lambda _session_id: False,
     )
     monkeypatch.setattr(
-        "services.comprehensive_audit_service.ComprehensiveAuditService.create_comprehensive_audit",
+        "core.audit.orchestrator.ComprehensiveAuditService.create_comprehensive_audit",
         mock_create_comprehensive_audit,
     )
     monkeypatch.setattr("database.get_db_session", _noop_db_session)
-    monkeypatch.setattr("services.activity_log_service.log_activity_for_actor", lambda *a, **k: None)
+    monkeypatch.setattr("core.governance.activity_log.log_activity_for_actor", lambda *a, **k: None)
 
     launch_session = "audit_launch_parallel_test"
     gtm_session = "audit_gtm_parallel_test"
@@ -174,8 +174,8 @@ def test_old_global_shutdown_would_break_sibling_thread(isolated_audit_pool, mon
     Document the pre-fix failure mode: global shutdown on one loop kills another
     loop's checked-out browser (skipped when using fixed per-loop shutdown).
     """
-    from services.audit_browser_pool import audit_browser_pool
-    from services.comprehensive_audit_service import shutdown_audit_playwright_resources
+    from core.browser.pool import audit_browser_pool
+    from core.audit.orchestrator import shutdown_audit_playwright_resources
 
     sibling_error: Dict[str, BaseException] = {}
 

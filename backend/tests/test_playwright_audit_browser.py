@@ -2,7 +2,7 @@
 
 import os
 
-from services.playwright_audit_browser import (
+from core.browser.audit_browser import (
     get_chromium_launch_args,
     get_cta_audit_timing,
     is_playwright_stealth_enabled,

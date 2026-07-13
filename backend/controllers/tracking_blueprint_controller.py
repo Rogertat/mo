@@ -9,13 +9,13 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session
 
 from database import get_db
-from services.tracking_blueprint_service import (
+from core.contract.blueprint.registry import (
     TrackingBlueprintConfigError,
     get_tracking_blueprint,
     refresh_tracking_blueprint_registry,
     update_tracking_blueprint_registry,
 )
-from services.tracking_contract_generator import generate_contract
+from core.contract.generator import generate_contract
 
 from models.tracking_blueprint_api_schemas import BlueprintItemPayload, TrackingBlueprintsPayload, ContractPreviewPayload, GoalsGeneratePayload, ObservedGoalsGeneratePayload
 router = APIRouter(prefix="/api/tracking", tags=["Tracking Blueprints"])
@@ -119,7 +119,7 @@ def preview_tracking_contract(
 
 @router.post("/goals/generate", response_model=Dict[str, Any])
 def generate_tracking_goals(payload: GoalsGeneratePayload) -> Dict[str, Any]:
-    from services.goal_generator import generate_from_contract_dicts
+    from core.contract.goal_generator import generate_from_contract_dicts
 
     if not payload.contracts:
         raise HTTPException(status_code=422, detail="At least one contract is required")
@@ -136,7 +136,7 @@ def generate_tracking_goals(payload: GoalsGeneratePayload) -> Dict[str, Any]:
 def generate_tracking_goals_from_observed(
     payload: ObservedGoalsGeneratePayload,
 ) -> Dict[str, Any]:
-    from services.goal_generator_from_observed import generate_from_observed_heal_rows
+    from core.contract.goal_generator_from_observed import generate_from_observed_heal_rows
 
     if not payload.heal_rows:
         raise HTTPException(status_code=422, detail="At least one heal row is required")
@@ -154,7 +154,7 @@ def generate_tracking_goals_from_observed(
 
 
 def contract_to_snippet_safe(contract, platform: str) -> str:
-    from services.tracking_contract_generator import (
+    from core.contract.generator import (
         contract_to_adobe_snippet,
         contract_to_gtm_snippet,
     )

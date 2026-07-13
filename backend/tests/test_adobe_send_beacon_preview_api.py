@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import pytest
 from fastapi.testclient import TestClient
 
-from jwt_auth import create_access_token
+from middleware.jwt_auth import create_access_token
 from main import app
 from models import UserDB
 
@@ -13,7 +13,7 @@ from models import UserDB
 @pytest.fixture
 def api_client():
     from database import get_db
-    from jwt_auth import get_current_user
+    from middleware.jwt_auth import get_current_user
 
     test_user = UserDB(id=1, email="preview@test.com", name="Preview User", role="admin")
 

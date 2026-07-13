@@ -7,7 +7,7 @@ _BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..
 if _BACKEND_DIR not in sys.path:
     sys.path.insert(0, _BACKEND_DIR)
 
-from services.advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+from core.audit.engines.gtm import GtmAuditEngine
 
 
 class _PrintAuditLogger:
@@ -32,7 +32,7 @@ class _PrintAuditLogger:
 async def main() -> None:
     url = sys.argv[1] if len(sys.argv) > 1 else "https://www.embedur.ai/"
     logger = _PrintAuditLogger()
-    eng = AdvancedAnalyticsAuditEngine(None, audit_type="gtm")
+    eng = GtmAuditEngine(None)
     res = await eng.run_comprehensive_audit(url, logger, audit_session_id="local")
 
     print("\n--- All scenario results ---", flush=True)

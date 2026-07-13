@@ -2,7 +2,7 @@
 
 import logging
 
-from logging_config import _configure_api_access_logging
+from monitoring.logging_config import _configure_api_access_logging
 from middleware.request_logging import _should_log_path
 
 
