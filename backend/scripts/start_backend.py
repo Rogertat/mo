@@ -179,7 +179,8 @@ def main():
         logger.info("   Press Ctrl+C to stop")
         logger.info("=" * 60)
         
-        # Start the server using main.py
+        # Start the server using main.py from backend root
+        backend_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         cmd = [sys.executable, "main.py"]
         
         # Set environment variables for the subprocess
@@ -188,7 +189,7 @@ def main():
         env["PORT"] = str(port)
         env["HOST"] = args.host
         
-        subprocess.run(cmd, env=env, check=True)
+        subprocess.run(cmd, env=env, check=True, cwd=backend_root)
         
     except KeyboardInterrupt:
         logger.info("\n🛑 Server stopped by user")

@@ -37,7 +37,7 @@ DB_PERSIST_MAX_RETRIES = 3
 DB_PERSIST_RETRY_DELAY_SEC = 1.5
 
 
-from core.exceptions import GtmRollbackDbSaveError
+from middleware.exceptions import GtmRollbackDbSaveError
 def _is_transient_db_error(exc: BaseException) -> bool:
     message = str(exc).lower()
     if isinstance(exc, OperationalError):

@@ -11,7 +11,7 @@ def main() -> int:
     - Uses project-local pytest.ini and .coveragerc
     - Automatically detects and uses venv Python if available
     """
-    repo_root = os.path.dirname(os.path.abspath(__file__))
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     tests_dir = os.path.join(repo_root, "tests")
 
     # Ensure tests directory exists

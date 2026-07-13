@@ -1,45 +1,91 @@
-## Executive summary
+# Pending work — Index
 
-**Step 3 (fix, harden, wire, thin) is complete** for the planned phases **3.0–3.7** (2026-07-13). Steps 1–2 remain largely in place from earlier work; residual product gaps outside the Step 3 epic (fat deploy orchestrator, Goals stub, job queue not wired) are deferred.
+> **Generated from codebase review vs** [Target-Logical-Architecture-Implementation-Plan.md](./Target-Logical-Architecture-Implementation-Plan.md)  
+> **Date:** 2026-07-13  
+> **Overall:** Step 1 ~**95%** · Step 2 ~**85%** · Step 3 planned stories ~**100%** (with known debt)
 
-**Overall:** Step 1 ~**75%**, Step 2 ~**85%**, Step 3 ~**100%** of planned stories.
+Use the detailed checklists below to close remaining work. Check boxes in those files as you finish items.
 
 ---
 
-## STEP 3 — Fix, reduce, harden (Phases 3.0–3.7) — DONE
+## Documents to complete
+
+| File | What to finish |
+|------|----------------|
+| **[pending-step1.md](./pending-step1.md)** | Root cleanup, Goals platform persistence, job queue wiring, leftover `core/` shims, missing `db/query` modules |
+| **[pending-step2.md](./pending-step2.md)** | Validate/GTM renames, shim removal gate, registry `audit`/`publish`/`deploy`/`scan` stubs, deploy_client extract |
+| **[pending-deferred.md](./pending-deferred.md)** | 27 pytest failures, fat controller thinning, deploy greenfield split, optional post-phase work |
+
+---
+
+## Highest-priority checklist (quick view)
+
+### Step 1
+
+- [x] Move/merge root `admin.py`, `analytics_service.py`, `data_layer.py`
+- [x] Implement real `GoalsManager.save_platform_selection` (persists to `project_analytics_tool`)
+- [x] Wire `InMemoryJobQueue` to at least one production route (GTM heal)
+- [x] Delete leftover `core/*` re-export shims after import flip
+- [ ] Optional: extract remaining `db/query/*` modules when thinning controllers
+
+### Step 2
+
+- [ ] Add aliases: `ContractChecker`, `DataLayerChecker`, `GtmDataLayerReader`
+- [ ] Meet shim-removal gate (only `database.py` allowed long-term)
+- [ ] Wire registry `audit` (and decide publish Option A vs B)
+- [ ] Finish Launch `deploy_client` extraction from `adobe_aep_controller.py`
+
+### Deferred
+
+- [ ] Triage/fix **27** unrelated pytest failures
+- [ ] Thin fat controllers (`autotag`, `base`, `mapping`, `adobe_aep`)
+- [ ] Split `core/deploy/orchestrator.py` greenfield Launch/GTM/AEP
+
+---
+
+## STEP 3 — Done (reference)
+
+Planned phases **3.0–3.7** are complete for the Step 3 epic. Evidence:
 
 | Phase | Status | Evidence |
 |-------|--------|----------|
-| **3.0** Unified manifest | **Done** | `core/heal/manifest.py` (`build_manifest`, `finalize_manifest_for_storage`); keys `created` / `updated` / `publish` / `proof` |
-| **3.1** Rollback `updated` + `pre_snapshot` | **Done** | Launch/GTM prior state + restore; `test_rollback_updated_entities.py` |
-| **3.2** GTM proof in heal loop | **Done** | `GtmProofDriver`; capabilities `gtm.proof = True`; fail + rollback_on_fail |
-| **3.3** AEP production wiring | **Done** | `/aep/trigger-implementation` → `HealOrchestrator` → `AepHealExecutor`; capabilities heal/proof/rollback True |
-| **3.4** RBAC server enforcement | **Done** | Viewer URL lock, admin JWT on `/api/adobe/**`, `middleware/rbac.py`; `test_rbac_phase34.py` |
-| **3.5** Deduplicate audit engines | **Done** | `engines/gtm.py` + Launch/GTM/AEP adapters; orchestrator platform pick |
-| **3.6** Controller thinning + style | **Done** | `@instrument`/`@log_call`; `LaunchAuthClient`; send-beacon preview extracted |
-| **3.7** Full regression + doc sync | **Done** | See verification below |
+| **3.0** Unified manifest | **Done** | `core/heal/manifest.py` — `created` / `updated` / `publish` / `proof` |
+| **3.1** Rollback `updated` + `pre_snapshot` | **Done** | Launch/GTM restore; `test_rollback_updated_entities.py` |
+| **3.2** GTM proof in heal loop | **Done** | `GtmProofDriver`; `gtm.proof = True` |
+| **3.3** AEP production wiring | **Done** | `/aep/trigger-implementation` → `HealOrchestrator` → `AepHealExecutor` |
+| **3.4** RBAC server enforcement | **Done** | `middleware/rbac.py`; `test_rbac_phase34.py` |
+| **3.5** Deduplicate audit engines | **Done** | `engines/launch.py` + `gtm.py` + `aep.py` |
+| **3.6** Controller thinning + style | **Done*** | Hotspots only — more thinning in [pending-deferred.md](./pending-deferred.md) |
+| **3.7** Full regression + doc sync | **Done*** | 2796 passed / **27 failed** (unrelated) — see deferred |
 
-### Phase 3.7 verification
+\*Epic marked done; residual hardening tracked as deferred.
+
+### Phase 3.7 verification snapshot
 
 | Check | Result |
 |-------|--------|
 | Full `pytest tests/` | **2796 passed**, 10 skipped, **27 failed** |
-| Step 3 suites | **100 passed** (manifest, rollback, GTM proof, RBAC, engine split, instrument, auth client, registry/wrappers) |
+| Step 3 suites | **100 passed** |
 | App import smoke | `from main import app` OK — **308 routes** |
-| OpenAPI | **243 paths / 298 operations** (inventory at verify time; no prior committed snapshot in repo) |
-| `db/migration/` | **No Step 3 working-tree changes** (constraint held) |
-| 27 failures | Pre-existing / env: DB connection-string mock vs live creds; interaction classify rule; contract gap codes; heal metric match — **reproduce without Step 3 launch.py edits** |
-
-### Still deferred (out of Step 3 epic)
-
-- Thinning `core/deploy/orchestrator.py` / greenfield split
-- Wiring `InMemoryJobQueue` to routes
-- `GoalsManager.save_platform_selection` persistence
-- Aligning remaining fat controller bodies beyond hotspots touched in 3.6
-- Fixing the 27 unrelated pytest failures (separate backlog)
+| OpenAPI | **243 paths / 298 operations** |
+| `db/migration/` | No Step 3 schema changes |
 
 ---
 
-## Earlier steps (unchanged snapshot)
+## Suggested order of attack
 
-See git history / architecture plan for Step 1–2 detail. Notable residual: root cleanup (`admin.py`, `analytics_service.py`), validate class renames (2.8), registry audit/deploy stubs.
+```text
+1. pending-step1.md  → root cleanup + Goals persistence
+2. pending-step2.md  → renames + shim removal
+3. pending-step2.md  → registry audit/publish
+4. pending-deferred.md → pytest failures
+5. pending-deferred.md → controller thinning + deploy split
+```
+
+---
+
+## Related architecture docs
+
+- [Target-Logical-Architecture-Implementation-Plan.md](./Target-Logical-Architecture-Implementation-Plan.md)
+- [Target-Logical-Architecture.md](./Target-Logical-Architecture.md)
+- [TrueMeasure-Complete-Understanding.md](./TrueMeasure-Complete-Understanding.md)

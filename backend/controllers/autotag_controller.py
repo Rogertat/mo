@@ -67,7 +67,7 @@ from core.platform.launch.rollback import (
     find_adobe_config_by_implementation_id,
     validate_adobe_rollback_request,
 )
-from core.exceptions import AppError, ExternalServiceError, ValidationError
+from middleware.exceptions import AppError, ExternalServiceError, ValidationError
 from core.platform.gtm.rollback import (
     GtmRollbackDbSaveError,
     find_config_by_implementation_id,
@@ -2021,7 +2021,7 @@ async def update_config_file_endpoint(
             raise HTTPException(status_code=400, detail="XDR config data is required")
         
         # Read the current config file
-        config_file_path = os.path.join(os.path.dirname(__file__), "..", "config_example.py")
+        config_file_path = os.path.join(os.path.dirname(__file__), "..", "scripts", "config_example.py")
         
         if not os.path.exists(config_file_path):
             raise HTTPException(status_code=404, detail="config_example.py file not found")
@@ -2163,7 +2163,7 @@ SAMPLE_CREDENTIALS = {json.dumps(credentials, indent=4)}
 """
         
         # Get the path to the config file
-        config_file_path = os.path.join(os.path.dirname(__file__), "..", "config_example.py")
+        config_file_path = os.path.join(os.path.dirname(__file__), "..", "scripts", "config_example.py")
         
         # Write the file
         with open(config_file_path, 'w', encoding='utf-8') as file:
@@ -3768,16 +3768,27 @@ async def trigger_gtm_implementation(
                 "skip_publish_proof": True,
             },
         )
+        from core.jobs.types import JOB_HEAL
+        from core.jobs.worker import enqueue_and_dispatch
+
+        heal_payload: Dict[str, Any] = {
+            "platform": start_heal_kwargs["platform"],
+            "heal_rows": start_heal_kwargs["heal_rows"],
+            "config": start_heal_kwargs["config"],
+            "implementation_id": implementation_id,
+            "project_id": request.project_id,
+        }
         if request.deploy_request_id:
-            background_tasks.add_task(
-                run_deploy_request_bound_task,
-                request.deploy_request_id,
-                implementation_id,
-                request.config_id,
-                lambda: HealOrchestrator().start_heal(**start_heal_kwargs),
-            )
-        else:
-            background_tasks.add_task(HealOrchestrator().start_heal, **start_heal_kwargs)
+            heal_payload["deploy_request_bound"] = {
+                "deploy_request_id": request.deploy_request_id,
+                "implementation_id": implementation_id,
+                "config_id": request.config_id,
+            }
+        enqueue_and_dispatch(
+            JOB_HEAL,
+            heal_payload,
+            background_tasks=background_tasks,
+        )
 
         return {
             "implementation_id": implementation_id,

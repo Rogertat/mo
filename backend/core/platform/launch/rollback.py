@@ -24,21 +24,14 @@ from sqlmodel import Session
 
 from core.deploy.orchestrator import AdobeCredentials, autotag_service, resolve_adobe_credentials_from_storage
 
-from core.exceptions import (
-
+from middleware.exceptions import (
     AdobeRollbackDbSaveError,
-
     ConflictError,
-
     ExternalServiceError,
-
     NotFoundError,
-
     ValidationError,
-
 )
-
-from core.structured_logging import log_error, log_info, log_warning
+from monitoring.structured_logging import log_error, log_info, log_warning
 
 from db.query.autotag_config_queries import (
     close_read_session,

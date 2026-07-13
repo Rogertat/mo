@@ -1367,23 +1367,34 @@ def update_project(
 
     # Update fields using helper function
     update_project_fields(db_project, project_update)
-    
-    db.add(db_project)
-    db.commit()
-    db.refresh(db_project)
+
+    # Define Goals platform picker persists via GoalsManager (project_analytics_tool).
+    try:
+        update_payload = project_update.model_dump(exclude_unset=True)
+    except Exception:
+        update_payload = project_update.dict(exclude_unset=True)
+    if update_payload.get("project_analytics_tool") is not None:
+        from core.contract.goals import get_goals_manager, platforms_from_analytics_tool
+
+        inferred = platforms_from_analytics_tool(update_payload.get("project_analytics_tool"))
+        if inferred:
+            get_goals_manager().save_platform_selection(
+                db, project_id=project_id, platforms=inferred
+            )
+            db.refresh(db_project)
+        else:
+            db.add(db_project)
+            db.commit()
+            db.refresh(db_project)
+    else:
+        db.add(db_project)
+        db.commit()
+        db.refresh(db_project)
 
     changed_fields: List[str] = []
-    try:
-        for k, v in project_update.model_dump(exclude_unset=True).items():  # pydantic v2
-            if v is not None:
-                changed_fields.append(k)
-    except Exception:
-        try:
-            for k, v in project_update.dict(exclude_unset=True).items():  # pydantic v1 fallback
-                if v is not None:
-                    changed_fields.append(k)
-        except Exception:
-            changed_fields = []
+    for k, v in update_payload.items():
+        if v is not None:
+            changed_fields.append(k)
 
     log_activity(
         db,
@@ -1414,6 +1425,56 @@ def update_project(
         'project_detected_tools': db_project.project_detected_tools,
         'tag_management_type': db_project.tag_management_type
     }
+
+
+@router.get("/api/projects/{project_id}/platforms", response_model=Dict, tags=["Goals"])
+def get_project_platforms(
+    project_id: int,
+    db: Session = Depends(get_db_readonly),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Return Goals-stage platform selection for a project."""
+    from core.contract.goals import get_goals_manager
+
+    try:
+        return get_goals_manager().get_platform_selection(db, project_id=project_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.put("/api/projects/{project_id}/platforms", response_model=Dict, tags=["Goals"])
+def put_project_platforms(
+    project_id: int,
+    payload: Dict[str, Any] = Body(...),
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Persist Define Goals platform picker (launch / gtm / aep_websdk)."""
+    deny_viewer_write(current_user)
+    platforms = payload.get("platforms")
+    if not isinstance(platforms, list) or not platforms:
+        raise HTTPException(status_code=422, detail="platforms must be a non-empty list")
+
+    from core.contract.goals import get_goals_manager
+
+    try:
+        result = get_goals_manager().save_platform_selection(
+            db, project_id=project_id, platforms=platforms
+        )
+    except ValueError as exc:
+        detail = str(exc)
+        status = 404 if "not found" in detail.lower() else 422
+        raise HTTPException(status_code=status, detail=detail) from exc
+
+    log_activity(
+        db,
+        actor=current_user,
+        category="project",
+        action="PLATFORM_SELECTION_UPDATE",
+        description=f"Updated Goals platforms for project {project_id}",
+        details={"project_id": project_id, "platforms": result.get("platforms")},
+    )
+    return result
 
 @router.delete("/api/projects/{project_id}", response_model=Dict, tags=["Projects"])
 def delete_project(
@@ -3133,7 +3194,7 @@ SAMPLE_CREDENTIALS = {json.dumps(autotag_form, indent=4, default=str)}
 
 def write_config_file(config_content: str):
     """Write configuration content to file"""
-    config_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "config_example.py")
+    config_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "scripts", "config_example.py")
     logger.debug(f"Writing to config file at: {config_path}")
     with open(config_path, "w", encoding="utf-8") as f:
         f.write(config_content)
@@ -4086,18 +4147,32 @@ async def run_analytics_presence_audit(
     if request.audit_types:
         effective_platforms = list(request.audit_types)
     else:
-        single_platform = normalize_capabilities_audit_type(
-            getattr(request, "audit_type", "launch") or "launch"
-        )
-        if single_platform not in VALID_AUDIT_TYPES:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    f"Unsupported audit_type '{request.audit_type}'. "
-                    f"Expected one of: {', '.join(sorted(VALID_AUDIT_TYPES))}"
-                ),
+        # Prefer Goals-stage persisted platforms when the request omits audit_types.
+        from core.contract.goals import get_goals_manager
+
+        try:
+            stored = get_goals_manager().get_platform_selection(
+                db, project_id=request.project_id
             )
-        effective_platforms = [single_platform]
+            stored_platforms = list(stored.get("platforms") or [])
+        except ValueError:
+            stored_platforms = []
+
+        if stored_platforms:
+            effective_platforms = stored_platforms
+        else:
+            single_platform = normalize_capabilities_audit_type(
+                getattr(request, "audit_type", "launch") or "launch"
+            )
+            if single_platform not in VALID_AUDIT_TYPES:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"Unsupported audit_type '{request.audit_type}'. "
+                        f"Expected one of: {', '.join(sorted(VALID_AUDIT_TYPES))}"
+                    ),
+                )
+            effective_platforms = [single_platform]
 
     interaction_scope: Optional[List[str]] = None
     raw_scope = getattr(request, "interaction_scope", None)

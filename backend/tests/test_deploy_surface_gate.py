@@ -420,7 +420,7 @@ def _adobe_rollback(engine, config_id, deploy_request_id):
 
 
 def test_adobe_rollback_validation_failure_never_burns_the_approval(engine, monkeypatch):
-    from core.exceptions import NotFoundError
+    from middleware.exceptions import NotFoundError
 
     def _boom(db, **kwargs):
         raise NotFoundError("Implementation 'adobe_impl_1' was not found.")
