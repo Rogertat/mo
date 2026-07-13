@@ -40,9 +40,14 @@ async def test_run_aep_heal_fix_reports_every_heal_step():
 
     # The publish row is split into sub-steps; MockTagsClient emits the same phase
     # sequence the live publish reports, so every sub-step advances running -> completed.
+    # Click-riding heals create TWO data elements: the XDM payload DE and the click-name
+    # resolver DE (2026-07-13 fix — adopt-by-name was serving stale payloads and image-only
+    # links sent an empty beacon name), hence the data_element step appears twice.
     assert [(sid, status) for sid, status, _ in events] == [
         ("extension", "running"),
         ("extension", "completed"),
+        ("data_element", "running"),
+        ("data_element", "completed"),
         ("data_element", "running"),
         ("data_element", "completed"),
         ("rule", "running"),

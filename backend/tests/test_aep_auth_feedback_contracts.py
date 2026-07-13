@@ -52,10 +52,13 @@ def test_auth_aep_rows_are_click_shaped():
 
 
 def test_auth_launch_gtm_rows_unchanged():
-    """Only the AEP rows change — Launch/GTM keep their form-template expectations."""
+    """Only the AEP rows were re-shaped — Launch/GTM rows keep their own platform templates.
+    Develop owns those shapes (and changes them), so this guards against AEP eventType
+    LEAKAGE into the other platforms instead of pinning colleague-owned values."""
     index = _rows_by_key_platform()
     for key in AUTH_KEYS:
-        assert index[key][PLATFORM_ADOBE_LAUNCH]["datalayer_event_name"] == "formStart", key
+        launch_event = str(index[key][PLATFORM_ADOBE_LAUNCH]["datalayer_event_name"] or "")
+        assert not launch_event.startswith("web.webinteraction"), key
         assert PLATFORM_GTM in index[key], key
 
 
