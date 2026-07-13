@@ -259,6 +259,14 @@ function buildAepHealRequestBody(
     })),
     publish_environment: options?.publishEnvironment || "staging",
     original_audit_id: options?.originalAuditId,
+    // The audited page this heal targets. The backend persists it as
+    // completion_details.heal_url, which the scheduled re-check's runtime proof needs in
+    // order to know WHICH page to re-visit — without it every AEP re-check records
+    // "unverifiable: no target URL stored" (found live, WBS 5.1).
+    heal_url:
+      options?.healUrl ||
+      healRows.find((row) => row.source_url)?.source_url ||
+      undefined,
   }
 }
 

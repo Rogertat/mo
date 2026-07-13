@@ -4276,6 +4276,28 @@ def _build_aep_heal_context(request: Any, schema_details: Dict[str, Any], comple
     }
     if getattr(request, "original_audit_id", None):
         heal_context["original_audit_id"] = request.original_audit_id
+    # Target page for the heal. The orchestrator persists this as completion_details.heal_url,
+    # which the scheduled re-check's runtime proof needs to know WHICH page to re-visit.
+    # Derived defensively so an older client that sends no heal_url still yields a URL:
+    # explicit field -> a heal row's source_url -> the row key's own URL segment
+    # ("<url>::<category>::<scenario>::<idx>").
+    heal_url = str(getattr(request, "heal_url", "") or "").strip()
+    if not heal_url:
+        for row in heal_context["heal_rows"]:
+            if isinstance(row, dict):
+                candidate = str(row.get("source_url") or row.get("url") or "").strip()
+                if candidate:
+                    heal_url = candidate
+                    break
+    if not heal_url:
+        for row_key in heal_context["row_keys"]:
+            candidate = str(row_key or "").split("::")[0].strip()
+            if candidate.startswith("http"):
+                heal_url = candidate
+                break
+    if heal_url:
+        heal_context["url"] = heal_url
+        heal_context["heal_url"] = heal_url
     return heal_context
 
 

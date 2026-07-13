@@ -155,6 +155,11 @@ class AepTriggerImplementationRequest(BaseModel):
     heal_rows: List[Dict[str, Any]] = Field(default_factory=list)
     publish_environment: str = "staging"
     original_audit_id: Optional[int] = None
+    # The audited page this heal targets. Persisted as completion_details.heal_url and
+    # read by the scheduled re-check's runtime proof — without it every re-check of an
+    # AEP heal records "unverifiable: no target URL stored" (found live, WBS 5.1). The
+    # Adobe Launch trigger has always carried this; AEP's omission silently dropped it.
+    heal_url: Optional[str] = None
     deploy_request_id: Optional[int] = None  # approval being executed (consume-once)
     # Phase 4 preview-then-apply: fingerprint from /aep/heal-preview. When set, the trigger
     # verifies the recomputed plan matches (409 otherwise) and runs that exact plan.
