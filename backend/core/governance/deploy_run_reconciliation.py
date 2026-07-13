@@ -15,7 +15,6 @@ import json
 import logging
 from typing import Dict
 
-from sqlalchemy import or_
 from sqlmodel import Session, select
 
 from models import AutotagConfigureDB, DeployRequestDB
@@ -41,17 +40,9 @@ def reconcile_interrupted_deploy_runs(db: Session) -> Dict[str, int]:
         configs_failed += 1
 
     requests_failed = 0
-    for req in db.exec(
-        select(DeployRequestDB)
-        .where(DeployRequestDB.implementation_id.is_not(None))
-        .where(DeployRequestDB.implementation_id != "")
-        .where(
-            or_(
-                DeployRequestDB.run_status.is_(None),
-                DeployRequestDB.run_status == RUN_RUNNING,
-            )
-        )
-    ).all():
+    from db.query.deploy_request_queries import list_interrupted_running_requests
+
+    for req in list_interrupted_running_requests(db):
         req.run_status = RUN_FAILED
         req.run_error = _RESTART_NOTE
         req.run_completed_at = utc_now()

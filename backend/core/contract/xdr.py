@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from sqlmodel import Session, select
+from sqlmodel import Session
 
 from models import ProjectCompleteDetailsDB
 
@@ -24,14 +24,11 @@ class XdrManager:
         *,
         active_only: bool = False,
     ) -> Optional[ProjectCompleteDetailsDB]:
-        statement = select(ProjectCompleteDetailsDB).where(
-            ProjectCompleteDetailsDB.project_id == project_id
+        from db.query.project_queries import get_complete_details_by_project
+
+        return get_complete_details_by_project(
+            session, project_id, active_only=active_only
         )
-        if active_only:
-            statement = statement.where(
-                ProjectCompleteDetailsDB.is_active == True  # noqa: E712
-            ).order_by(ProjectCompleteDetailsDB.updated_date.desc())
-        return session.exec(statement).first()
 
     def save_complete_details(
         self,

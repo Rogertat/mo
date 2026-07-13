@@ -2,7 +2,7 @@
 
 > **Generated from codebase review vs** [Target-Logical-Architecture-Implementation-Plan.md](./Target-Logical-Architecture-Implementation-Plan.md)  
 > **Date:** 2026-07-13  
-> **Overall:** Step 1 ~**95%** · Step 2 ~**85%** · Step 3 planned stories ~**100%** (with known debt)
+> **Overall:** Step 1 ~**100%** · Step 2 ~**85%** · Step 3 planned stories ~**100%** (with known debt)
 
 Use the detailed checklists below to close remaining work. Check boxes in those files as you finish items.
 
@@ -12,7 +12,7 @@ Use the detailed checklists below to close remaining work. Check boxes in those 
 
 | File | What to finish |
 |------|----------------|
-| **[pending-step1.md](./pending-step1.md)** | Root cleanup, Goals platform persistence, job queue wiring, leftover `core/` shims, missing `db/query` modules |
+| **[pending-step1.md](./pending-step1.md)** | **Done** — root cleanup, Goals persistence, job queue, `core/` shims, `db/query` entities |
 | **[pending-step2.md](./pending-step2.md)** | Validate/GTM renames, shim removal gate, registry `audit`/`publish`/`deploy`/`scan` stubs, deploy_client extract |
 | **[pending-deferred.md](./pending-deferred.md)** | 27 pytest failures, fat controller thinning, deploy greenfield split, optional post-phase work |
 
@@ -26,7 +26,7 @@ Use the detailed checklists below to close remaining work. Check boxes in those 
 - [x] Implement real `GoalsManager.save_platform_selection` (persists to `project_analytics_tool`)
 - [x] Wire `InMemoryJobQueue` to at least one production route (GTM heal)
 - [x] Delete leftover `core/*` re-export shims after import flip
-- [ ] Optional: extract remaining `db/query/*` modules when thinning controllers
+- [x] Extract `db/query/{project,user,deploy_request,audit,activity}_queries.py`
 
 ### Step 2
 

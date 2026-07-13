@@ -1032,26 +1032,17 @@ def build_project_query(
     is_active: Optional[bool] = True
 ):
     """Build project query with optional filters"""
-    statement = select(ProjectDB)
-    
-    # Apply filters
-    if owner:
-        statement = statement.where(ProjectDB.owner == owner)
-    if project_type:
-        statement = statement.where(ProjectDB.project_type == project_type)
-    if industry:
-        statement = statement.where(ProjectDB.project_industry == industry)
-    if platform:
-        statement = statement.where(ProjectDB.project_platform == platform)
-    if environment:
-        statement = statement.where(ProjectDB.project_environment == environment)
-    if analytics_tool:
-        statement = statement.where(ProjectDB.project_analytics_tool == analytics_tool)
-    if is_active is not None:
-        statement = statement.where(ProjectDB.is_active == is_active)
+    from db.query.project_queries import build_project_filter_statement
 
-    # Sort by creation date descending
-    return statement.order_by(desc(ProjectDB.created_date))
+    return build_project_filter_statement(
+        owner=owner,
+        project_type=project_type,
+        industry=industry,
+        platform=platform,
+        environment=environment,
+        analytics_tool=analytics_tool,
+        is_active=is_active,
+    )
 
 
 def _is_admin_user(user: UserDB) -> bool:
@@ -1087,14 +1078,9 @@ def _assert_project_access(project: ProjectDB, current_user: UserDB) -> None:
 
 def get_industry_lookup(db: Session, projects: List[ProjectDB]) -> Dict[int, str]:
     """Get industry lookup dictionary for projects"""
-    industry_lookup = {}
-    if projects:
-        industry_ids = [p.project_industry_id for p in projects if p.project_industry_id]
-        if industry_ids:
-            industry_statement = select(Industry).where(Industry.id.in_(industry_ids))
-            industries = db.exec(industry_statement).all()
-            industry_lookup = {ind.id: ind.name for ind in industries}
-    return industry_lookup
+    from db.query.project_queries import get_industry_lookup as _get_industry_lookup
+
+    return _get_industry_lookup(db, projects)
 
 # Refactored get_projects function with reduced complexity
 @router.get("/api/projects", response_model=Dict, tags=["Projects"])
@@ -2238,20 +2224,26 @@ def get_activity_log(
         limit = 100
         skip = 0
 
-    stmt = select(ActivityLogDB)
+    stmt_actor_id = None
     if not _is_admin(current_user):
         actor_id = getattr(current_user, "id", None)
         if actor_id is None:
             return {"count": 0, "activities": []}
-        stmt = stmt.where(ActivityLogDB.actor_user_id == actor_id)
+        stmt_actor_id = actor_id
 
-    if category and category != "all":
-        stmt = stmt.where(ActivityLogDB.category == category)
-    stmt = stmt.order_by(desc(ActivityLogDB.created_at))
+    category_filter = category if category and category != "all" else None
 
     # Fetch a bounded window then filter in Python for details search.
     _ensure_activity_schema(db)
-    window = db.exec(stmt.offset(skip).limit(limit)).all()
+    from db.query.activity_queries import list_activity
+
+    window = list_activity(
+        db,
+        actor_user_id=stmt_actor_id,
+        category=category_filter,
+        skip=skip,
+        limit=limit,
+    )
 
     q = (search or "").strip().lower()
     if q:
@@ -3260,21 +3252,11 @@ def get_audits(
     db: Session = Depends(get_db)
 ):
     """Get all audits with optional filtering"""
-    statement = select(AuditDB)
-    
-    # Apply filters
-    if project_id:
-        statement = statement.where(AuditDB.project_id == project_id)
-    if status:
-        statement = statement.where(AuditDB.status == status)
-    
-    # Get total count first
-    total_audits = db.exec(statement).all()
-    total_count = len(total_audits)
-    
-    # Apply pagination and ordering
-    statement = statement.offset(skip).limit(limit).order_by(desc(AuditDB.created_date))
-    audits = db.exec(statement).all()
+    from db.query.audit_queries import list_audits
+
+    audits, total_count = list_audits(
+        db, project_id=project_id, status=status, skip=skip, limit=limit
+    )
     
     return {
         "count": total_count,
@@ -3576,16 +3558,21 @@ def list_project_audit_schedules(
     if page_size > 100:
         page_size = 100
 
-    statement = select(AuditScheduleDB).where(AuditScheduleDB.project_id == project_id)
+    from db.query.audit_queries import list_audit_schedules_for_project
+
     status_filter = (status or "all").lower()
     if status_filter == "active":
-        statement = statement.where(AuditScheduleDB.is_active == True)
+        active_flag: Optional[bool] = True
     elif status_filter == "inactive":
-        statement = statement.where(AuditScheduleDB.is_active == False)
+        active_flag = False
     elif not include_inactive:
-        statement = statement.where(AuditScheduleDB.is_active == True)
+        active_flag = True
+    else:
+        active_flag = None
 
-    all_schedules = db.exec(statement.order_by(desc(AuditScheduleDB.created_date))).all()
+    all_schedules = list_audit_schedules_for_project(
+        db, project_id, is_active=active_flag
+    )
     total_count = len(all_schedules)
     total_pages = max(1, (total_count + page_size - 1) // page_size)
     offset = (page - 1) * page_size
