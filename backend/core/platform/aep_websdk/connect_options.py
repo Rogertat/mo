@@ -12,7 +12,8 @@ The "Connect with AEP Web SDK" dialog auto-fetches, so the user selects instead 
     Data Collection UI. The property's alloy extension still exposes per-environment
     ``edgeConfigId`` values via ``parse_websdk_setup`` (legacy / deploy).
 
-Pure parsers only (unit-tested); the HTTP calls live in ``routers/adobe_aep_routes.py``.
+Pure parsers only (unit-tested); the HTTP calls live in
+``core.platform.aep_websdk.configure_client``.
 """
 
 from __future__ import annotations

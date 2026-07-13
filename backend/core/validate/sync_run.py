@@ -21,8 +21,9 @@ from core.governance.activity_log import log_activity
 from core.validate.common import ValidationCancelledError
 from core.validate.contract_checker import ContractChecker, log_capture
 from core.validate.datalayer_checker import DataLayerChecker
-from core.platform.gtm.data_layer import GTM_PROBE_AGGREGATE_KEY, GtmDataLayerReader
-from core.platform.gtm.proof_driver import GtmValidationService
+
+# Keep in sync with core.platform.gtm.data_layer (avoid circular import at load time).
+GTM_PROBE_AGGREGATE_KEY = "__gtm_probe_aggregate__"
 
 logger = logging.getLogger(__name__)
 
@@ -262,6 +263,9 @@ async def _initialize_validation_services(headless_mode: bool, cancel_event: thr
 
 async def _initialize_gtm_validation_services(headless_mode: bool, cancel_event: threading.Event) -> tuple:
     """Initialize GTM validation services"""
+    from core.platform.gtm.data_layer import GtmDataLayerReader
+    from core.platform.gtm.proof_driver import GtmValidationService
+
     try:
         data_layer_service = GtmDataLayerReader(
             headless=headless_mode,

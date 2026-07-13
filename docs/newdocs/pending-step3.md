@@ -52,7 +52,7 @@ Architecture §2 / §17: **Pydantic → single core call → DTO**. Hotspots wer
 | `autotag_controller.py` | ~5.2k | [ ] Extract remaining deploy/configure/OAuth helpers into `core/deploy/` / `core/platform/*` |
 | `base_controller.py` | ~4.9k | [ ] Extract audit start/results helpers into `core/audit/` / `core/governance/` |
 | `mapping_controller.py` | ~3.1k | [ ] Keep HTTP thin; push XDR/mapping logic to `core/contract/xdr.py` |
-| `adobe_aep_controller.py` | ~1.1k | [ ] Finish configure/extension thinning (services already partly in `deploy_client`) |
+| `adobe_aep_controller.py` | ~685 (was ~1.1k) | [x] Configure/extension helpers → `core/platform/launch/configure_client.py` + `core/platform/aep_websdk/configure_client.py` |
 | `validation_controller.py` | ~522 (was ~1.2k) | [x] Route through `ValidateOrchestrator` only (`core/validate/sync_run.py`) |
 
 ### Style pass (architecture §17) on touched files
