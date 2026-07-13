@@ -81,6 +81,21 @@ async def process_single_data_element(
                             element_id,
                             element_name,
                             is_global="|Global|" in element_name,
+                            prior_state={
+                                "attributes": {
+                                    key: existing_attrs.get(key)
+                                    for key in (
+                                        "delegate_descriptor_id",
+                                        "name",
+                                        "settings",
+                                        "enabled",
+                                        "storage_duration",
+                                        "force_lowercase",
+                                        "clean_text",
+                                    )
+                                    if key in existing_attrs
+                                }
+                            },
                         )
                     return {"data": existing}
                 logger.info(
@@ -119,6 +134,21 @@ async def process_single_data_element(
                         str(element_data.get("id") or element_id),
                         element_name,
                         is_global="|Global|" in element_name,
+                        prior_state={
+                            "attributes": {
+                                key: existing_attrs.get(key)
+                                for key in (
+                                    "delegate_descriptor_id",
+                                    "name",
+                                    "settings",
+                                    "enabled",
+                                    "storage_duration",
+                                    "force_lowercase",
+                                    "clean_text",
+                                )
+                                if key in existing_attrs
+                            }
+                        },
                     )
                 return patch_body
             logger.warning(

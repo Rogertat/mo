@@ -61,18 +61,15 @@ def find_due_recheck_requests(
     limit: int = 50,
 ) -> List[DeployRequestDB]:
     """Approved requests that are due for a re-check (capped at ``limit``)."""
-    approved = db.exec(
-        select(DeployRequestDB)
-        .where(DeployRequestDB.status == APPROVED)
-        .order_by(DeployRequestDB.updated_at)
-    ).all()
+    from db.query.deploy_request_queries import (
+        get_latest_recheck,
+        list_approved_deploy_requests,
+    )
+
+    approved = list_approved_deploy_requests(db)
     due: List[DeployRequestDB] = []
     for req in approved:
-        last = db.exec(
-            select(DeployRequestRecheckDB)
-            .where(DeployRequestRecheckDB.deploy_request_id == req.id)
-            .order_by(desc(DeployRequestRecheckDB.created_at))
-        ).first()
+        last = get_latest_recheck(db, req.id)
         last_at = last.created_at if last else None
         if is_recheck_due(
             status=req.status, last_recheck_at=last_at, now=now, interval_seconds=interval_seconds

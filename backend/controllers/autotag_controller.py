@@ -50,11 +50,7 @@ from core.platform.launch.rule_components import (
 )
 from core.heal.launch.core.scenario_registry import heal_selection_requires_tracking_rules
 from core.heal.launch.core.history import (
-    append_adobe_heal_history,
-    build_heal_manifest_from_completion,
-    load_adobe_manifest_from_config,
     load_adobe_heal_history_entry,
-    materialize_adobe_heal_manifest_from_completion,
     preserve_heal_histories_in_schema_update,
     register_adobe_heal_deploy_started,
     is_adobe_heal_rollback_eligible,
@@ -67,7 +63,7 @@ from core.platform.launch.rollback import (
     find_adobe_config_by_implementation_id,
     validate_adobe_rollback_request,
 )
-from core.exceptions import AppError, ExternalServiceError, ValidationError
+from middleware.exceptions import AppError, ExternalServiceError, ValidationError
 from core.platform.gtm.rollback import (
     GtmRollbackDbSaveError,
     find_config_by_implementation_id,
@@ -93,6 +89,7 @@ from core.governance.activity_log import (
 from core.governance.deploy_authz import (
     ACTION_HEAL,
     ACTION_ROLLBACK,
+    CONNECT_ADMIN_ONLY_DETAIL,
     RUN_FAILED,
     RUN_ROLLED_BACK,
     consume_approved_request,
@@ -105,12 +102,7 @@ from core.governance.deploy_authz import (
 )
 from core.governance.deploy_credentials_session import resolve_deploy_credentials
 from core.deploy.credential_masking import mask_credentials_deep, preserve_masked_credentials
-
-# P2: platform connections (credentials, properties, containers) are admin work.
-CONNECT_ADMIN_ONLY_DETAIL = (
-    "Only admins manage platform connections. "
-    "Editors: request Auto Heal from the audit page — an admin connects and approves."
-)
+from middleware.rbac import require_connect_admin_user
 
 # Define dynamic implementation request model
 
@@ -303,7 +295,10 @@ EXTENSION_CONFIGS = {
 }
 
 @router.post("/oauth", response_model=Dict)
-async def adobe_oauth_proxy(oauth_data: OAuthRequest):
+async def adobe_oauth_proxy(
+    oauth_data: OAuthRequest,
+    _: UserDB = Depends(require_connect_admin_user),
+):
     """Proxy for Adobe IMS OAuth authentication to avoid CORS issues"""
     try:
         # Adobe IMS OAuth URL
@@ -529,7 +524,11 @@ async def adobe_extension_proxy(
         raise HTTPException(status_code=500, detail=f"Extension creation error: {str(e)}")
 
 @router.post("/", response_model=Dict)
-async def create_autotag_config(autotag_data: Dict, db: Session = Depends(get_db)):
+async def create_autotag_config(
+    autotag_data: Dict,
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(require_connect_admin_user),
+):
     """Create a new autotag configuration for a project"""
     try:
         # Check if project exists
@@ -685,7 +684,8 @@ async def create_autotag_config(autotag_data: Dict, db: Session = Depends(get_db
 @router.post("/create-with-property", response_model=Autotag)
 def create_autotag_with_property_update(
     autotag_data: AutotagCreate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(require_connect_admin_user),
 ):
     """Create autotag configuration and ensure property_id is properly saved"""
     try:
@@ -830,7 +830,8 @@ def get_autotag_config(
 def update_autotag_config(
     autotag_id: int,
     autotag_data: AutotagUpdate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(require_connect_admin_user),
 ):
     """Update an existing autotag configuration"""
     try:
@@ -866,7 +867,11 @@ def update_autotag_config(
         raise HTTPException(status_code=500, detail=f"Error updating autotag configuration: {str(e)}")
 
 @router.delete("/{autotag_id}")
-def delete_autotag_config(autotag_id: int, db: Session = Depends(get_db)):
+def delete_autotag_config(
+    autotag_id: int,
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(require_connect_admin_user),
+):
     """Delete an autotag configuration"""
     try:
         autotag = db.get(AutotagDB, autotag_id)
@@ -917,7 +922,8 @@ def get_autotag_configs_by_project(
 def update_autotag_status(
     autotag_id: int,
     is_active: bool,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(require_connect_admin_user),
 ):
     """Update the active status of an autotag configuration"""
     try:
@@ -1136,7 +1142,8 @@ async def start_autotag_process(
 async def update_extension_ids(
     autotag_id: int,
     extension_data: AutotagProcess,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(require_connect_admin_user),
 ):
     autotag = db.query(AutotagDB).filter(AutotagDB.id == autotag_id).first()
     if not autotag:
@@ -1160,7 +1167,11 @@ async def update_extension_ids(
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.get("/autotag/{autotag_id}/status")
-async def get_process_status(autotag_id: int, db: Session = Depends(get_db)):
+async def get_process_status(
+    autotag_id: int,
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
+):
     autotag = db.query(AutotagDB).filter(AutotagDB.id == autotag_id).first()
     if not autotag:
         raise HTTPException(status_code=404, detail="Autotag configuration not found")
@@ -1816,7 +1827,10 @@ async def get_extension_progress(task_id: str):
     return ExtensionProgressUpdate(**progress_data)
 
 @router.post("/migrate/add-columns", response_model=Dict)
-async def run_autotag_migration(db: Session = Depends(get_db)):
+async def run_autotag_migration(
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(require_connect_admin_user),
+):
     """Run the autotag table migration to add missing columns"""
     try:
         logger.info("Starting autotag table migration...")
@@ -1987,7 +2001,8 @@ async def update_config_file_endpoint(
                 "project_platform": "web"
             }
         }
-    )
+    ),
+    _: UserDB = Depends(require_connect_admin_user),
 ):
     """Update config_example.py file with new credentials and XDR configuration"""
     try:
@@ -2002,7 +2017,7 @@ async def update_config_file_endpoint(
             raise HTTPException(status_code=400, detail="XDR config data is required")
         
         # Read the current config file
-        config_file_path = os.path.join(os.path.dirname(__file__), "..", "config_example.py")
+        config_file_path = os.path.join(os.path.dirname(__file__), "..", "scripts", "config_example.py")
         
         if not os.path.exists(config_file_path):
             raise HTTPException(status_code=404, detail="config_example.py file not found")
@@ -2117,7 +2132,8 @@ async def update_config_file_direct(
                 "project_platform": "web"
             }
         }
-    )
+    ),
+    _: UserDB = Depends(require_connect_admin_user),
 ):
     """Direct file writing approach for updating config_example.py"""
     try:
@@ -2143,7 +2159,7 @@ SAMPLE_CREDENTIALS = {json.dumps(credentials, indent=4)}
 """
         
         # Get the path to the config file
-        config_file_path = os.path.join(os.path.dirname(__file__), "..", "config_example.py")
+        config_file_path = os.path.join(os.path.dirname(__file__), "..", "scripts", "config_example.py")
         
         # Write the file
         with open(config_file_path, 'w', encoding='utf-8') as file:
@@ -2239,7 +2255,8 @@ async def oauth_endpoint(
             "client_secret": "your_client_secret",
             "scope": "AdobeID,openid,read_organizations"
         }
-    )
+    ),
+    _: UserDB = Depends(require_connect_admin_user),
 ):
     """OAuth endpoint for Adobe authentication"""
     try:
@@ -2277,7 +2294,8 @@ async def create_with_property_endpoint(
             "platform": "web"
         }
     ),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(require_connect_admin_user),
 ):
     """Create autotag configuration with property creation"""
     try:
@@ -2384,179 +2402,24 @@ async def execute_autotag_implementation_with_db_update(
     actor_email: Optional[str] = None,
     project_id: Optional[int] = None,
 ):
-    """Execute auto-tag implementation and update database with results."""
+    """Thin wrapper — production Launch heal lives in LaunchHealExecutor (Step 2.6)."""
+    from core.platform.launch.heal_executor import LaunchHealExecutor
+
     heal_context = implementation_request.heal_context or {}
-    original_audit_id = heal_context.get("original_audit_id")
-    launch_property_id = str(implementation_request.existing_property_id or "").strip()
-    try:
-        from core.deploy.orchestrator import execute_implementation
-
-        await execute_implementation(implementation_id, implementation_request, config_id)
-
-        if heal_context:
-            with DatabaseSessionManager() as db:
-                config = db.get(AutotagConfigureDB, config_id)
-                if config and not load_adobe_manifest_from_config(config, implementation_id):
-                    materialized = materialize_adobe_heal_manifest_from_completion(
-                        config, implementation_id
-                    )
-                    if materialized:
-                        append_adobe_heal_history(
-                            config,
-                            implementation_id,
-                            materialized,
-                            actor_email=actor_email,
-                            actor_user_id=actor_user_id,
-                        )
-                        db.add(config)
-                    else:
-                        raw_completion = config.completion_details
-                        if isinstance(raw_completion, dict):
-                            completion = raw_completion
-                        elif isinstance(raw_completion, str):
-                            try:
-                                completion = json.loads(raw_completion)
-                            except json.JSONDecodeError:
-                                completion = {}
-                        else:
-                            completion = {}
-                        if completion:
-                            heal_manifest = build_heal_manifest_from_completion(
-                                heal_context=heal_context,
-                                completion_details=completion,
-                                property_id=str(completion.get("property_id") or "").strip() or None,
-                                healed_by_email=actor_email,
-                                healed_by_user_id=actor_user_id,
-                            )
-                            append_adobe_heal_history(
-                                config,
-                                implementation_id,
-                                heal_manifest,
-                                actor_email=actor_email,
-                                actor_user_id=actor_user_id,
-                            )
-                            db.add(config)
-
-        logger.info(f" Implementation {implementation_id} completed successfully for config {config_id}")
-        with DatabaseSessionManager() as db:
-            log_activity_for_actor(
-                db,
-                actor_user_id=actor_user_id,
-                actor_email=actor_email,
-                category="deploy",
-                action="ADOBE_HEAL_COMPLETE" if heal_context else "ADOBE_DEPLOY_COMPLETE",
-                description=(
-                    f"Completed Adobe Launch Auto-Heal for project {project_id or config_id}"
-                    if heal_context
-                    else f"Completed Adobe deploy for project {project_id or config_id}"
-                ),
-                details={
-                    "project_id": project_id,
-                    "config_id": config_id,
-                    "implementation_id": implementation_id,
-                    "platform": "adobe_launch" if heal_context else "adobe",
-                },
-            )
-
-        if original_audit_id:
-            from core.audit.workflow_timing import complete_auto_heal_stage
-
-            complete_auto_heal_stage(
-                int(original_audit_id),
-                success=True,
-                implementation_id=implementation_id,
-            )
-
-        if heal_context.get("auto_verify"):
-            try:
-                from core.heal.launch.core.runtime_proof import run_post_heal_auto_verify
-
-                scoped_project_data = heal_context.get("scoped_project_data")
-                if not isinstance(scoped_project_data, dict):
-                    scoped_project_data = (
-                        implementation_request.xdr_config
-                        if isinstance(implementation_request.xdr_config, dict)
-                        else {}
-                    )
-                verify_context = {
-                    **heal_context,
-                    "project_id": project_id,
-                }
-                library_build_skipped = False
-                with DatabaseSessionManager() as db:
-                    config = db.get(AutotagConfigureDB, config_id)
-                    completion_details = getattr(config, "completion_details", None) if config else None
-                    if isinstance(completion_details, str):
-                        try:
-                            completion_details = json.loads(completion_details)
-                        except json.JSONDecodeError:
-                            completion_details = {}
-                    if isinstance(completion_details, dict):
-                        library_build = completion_details.get("library_build") or {}
-                        if isinstance(library_build, dict):
-                            library_build_skipped = bool(library_build.get("skipped"))
-                proof_result = await run_post_heal_auto_verify(
-                    scoped_project_data,
-                    verify_context,
-                    library_build_skipped=library_build_skipped,
-                )
-                logger.info(
-                    "Auto-verify after heal %s: skipped=%s rows=%s",
-                    implementation_id,
-                    proof_result.get("skipped"),
-                    len(proof_result.get("row_results") or {}),
-                )
-            except Exception as verify_error:
-                logger.warning(
-                    "Auto-verify after heal %s failed: %s",
-                    implementation_id,
-                    verify_error,
-                    exc_info=True,
-                )
-
-    except Exception as e:
-        if original_audit_id:
-            try:
-                from core.audit.workflow_timing import complete_auto_heal_stage
-
-                complete_auto_heal_stage(
-                    int(original_audit_id),
-                    success=False,
-                    implementation_id=implementation_id,
-                )
-            except Exception as timing_error:
-                logger.warning(
-                    "Failed to record Auto-Heal timing failure for audit_id=%s: %s",
-                    original_audit_id,
-                    timing_error,
-                )
-        with DatabaseSessionManager() as db:
-            log_activity_for_actor(
-                db,
-                actor_user_id=actor_user_id,
-                actor_email=actor_email,
-                category="deploy",
-                action="ADOBE_DEPLOY_FAILED",
-                description=f"Adobe deploy failed for project {project_id or config_id}",
-                details={
-                    "project_id": project_id,
-                    "config_id": config_id,
-                    "implementation_id": implementation_id,
-                    "platform": "adobe",
-                    "error": str(e),
-                },
-            )
-        logger.error(
-            "Adobe deploy failed for config %s: %s",
-            config_id,
-            e,
-            exc_info=True,
-        )
-    finally:
-        if launch_property_id:
-            from core.platform.launch.deploy_lock import release_launch_property_deploy_lock
-
-            release_launch_property_deploy_lock(launch_property_id, implementation_id)
+    return await LaunchHealExecutor().execute_async(
+        list(heal_context.get("heal_rows") or []),
+        {
+            "implementation_id": implementation_id,
+            "config_id": config_id,
+            "project_id": project_id,
+            "implementation_request": implementation_request,
+            "heal_context": heal_context,
+            "actor_user_id": actor_user_id,
+            "actor_email": actor_email,
+            "property_id": implementation_request.existing_property_id,
+            "existing_property_id": implementation_request.existing_property_id,
+        },
+    )
 
 @router.post("/configure", response_model=Dict[str, Any])
 async def save_autotag_configuration(
@@ -2841,7 +2704,10 @@ def _cleanup_expired_gtm_oauth_sessions() -> None:
 
 
 @router.post("/gtm/oauth/start", response_model=Dict[str, Any])
-async def gtm_oauth_start(request: GtmOAuthStartRequest):
+async def gtm_oauth_start(
+    request: GtmOAuthStartRequest,
+    _: UserDB = Depends(require_connect_admin_user),
+):
     """Create Google OAuth consent URL for GTM and store short-lived session state."""
     try:
         client_id = (request.client_id or "").strip()
@@ -2887,7 +2753,10 @@ async def gtm_oauth_start(request: GtmOAuthStartRequest):
 
 
 @router.post("/gtm/oauth/exchange", response_model=Dict[str, Any])
-async def gtm_oauth_exchange(request: GtmOAuthExchangeRequest):
+async def gtm_oauth_exchange(
+    request: GtmOAuthExchangeRequest,
+    _: UserDB = Depends(require_connect_admin_user),
+):
     """Exchange Google OAuth code for refresh token using previously stored state."""
     try:
         _cleanup_expired_gtm_oauth_sessions()
@@ -2939,7 +2808,10 @@ async def gtm_oauth_exchange(request: GtmOAuthExchangeRequest):
 
 
 @router.post("/gtm/list-accounts", response_model=Dict[str, Any])
-async def gtm_list_accounts(body: GtmApiCredentialsBody):
+async def gtm_list_accounts(
+    body: GtmApiCredentialsBody,
+    _: UserDB = Depends(require_connect_admin_user),
+):
     """List Tag Manager accounts (same API as Postman OAuth → tagmanager.googleapis.com)."""
     try:
         access_token = await _gtm_access_token_from_refresh(
@@ -2980,7 +2852,10 @@ async def gtm_list_accounts(body: GtmApiCredentialsBody):
 
 
 @router.post("/gtm/list-containers", response_model=Dict[str, Any])
-async def gtm_list_containers(body: GtmListContainersRequest):
+async def gtm_list_containers(
+    body: GtmListContainersRequest,
+    _: UserDB = Depends(require_connect_admin_user),
+):
     """List containers for a GTM account."""
     try:
         account_id = (body.account_id or "").strip()
@@ -3038,7 +2913,10 @@ async def gtm_list_containers(body: GtmListContainersRequest):
 
 
 @router.post("/gtm/list-clients", response_model=Dict[str, Any])
-async def gtm_list_clients(body: GtmListClientsRequest):
+async def gtm_list_clients(
+    body: GtmListClientsRequest,
+    _: UserDB = Depends(require_connect_admin_user),
+):
     """List GTM clients in a given account/container/workspace."""
     try:
         access_token = await _gtm_access_token_from_refresh(
@@ -3571,7 +3449,11 @@ def _clear_gtm_from_schema(schema: Dict[str, Any]) -> Dict[str, Any]:
 
 
 @router.delete("/gtm/disconnect/{project_id}", response_model=Dict[str, Any])
-def disconnect_gtm_configuration(project_id: int, db: Session = Depends(get_db)):
+def disconnect_gtm_configuration(
+    project_id: int,
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(require_connect_admin_user),
+):
     """Disconnect GTM for a project by clearing saved credentials (keeps config rows for FK integrity)."""
     try:
         project = db.get(ProjectDB, project_id)
@@ -3727,16 +3609,27 @@ async def trigger_gtm_implementation(
                 "skip_publish_proof": True,
             },
         )
+        from core.jobs.types import JOB_HEAL
+        from core.jobs.worker import enqueue_and_dispatch
+
+        heal_payload: Dict[str, Any] = {
+            "platform": start_heal_kwargs["platform"],
+            "heal_rows": start_heal_kwargs["heal_rows"],
+            "config": start_heal_kwargs["config"],
+            "implementation_id": implementation_id,
+            "project_id": request.project_id,
+        }
         if request.deploy_request_id:
-            background_tasks.add_task(
-                run_deploy_request_bound_task,
-                request.deploy_request_id,
-                implementation_id,
-                request.config_id,
-                lambda: HealOrchestrator().start_heal(**start_heal_kwargs),
-            )
-        else:
-            background_tasks.add_task(HealOrchestrator().start_heal, **start_heal_kwargs)
+            heal_payload["deploy_request_bound"] = {
+                "deploy_request_id": request.deploy_request_id,
+                "implementation_id": implementation_id,
+                "config_id": request.config_id,
+            }
+        enqueue_and_dispatch(
+            JOB_HEAL,
+            heal_payload,
+            background_tasks=background_tasks,
+        )
 
         return {
             "implementation_id": implementation_id,
@@ -3769,137 +3662,23 @@ async def preview_adobe_send_beacon_heal(
     Event → Set Variables → Send Beacon → Clear Variables chain before deploy.
     """
     try:
-        heal_context = {
-            "issue_types": list(request.issue_types or []),
-            "categories": list(request.categories or []),
-            "scenario_ids": list(request.scenario_ids or []),
-            "deploy_all_goals": bool(request.deploy_all_goals),
-            "row_keys": list(request.row_keys or []),
-            "heal_rows": list(request.heal_rows or []),
-            "scoped_project_data": request.scoped_project_data,
-        }
-        project_data = request.project_data if isinstance(request.project_data, dict) else {}
-        heal_plan = build_adobe_deploy_plan(project_data, heal_context)
-        scoped_project_data = heal_plan.get("scoped_project_data") or resolve_scoped_project_data_for_heal(
-            project_data,
-            heal_context,
+        from core.heal.launch.core.send_beacon_preview import (
+            preview_adobe_send_beacon_heal as build_preview,
         )
-        validation_error = validate_heal_deploy_project_data(scoped_project_data, heal_context)
-        deploy_xdr_config = {**scoped_project_data}
+
         service = AutotagService()
-        rules = service.extract_rules(deploy_xdr_config)
-        data_elements = service.extract_data_elements(deploy_xdr_config)
-        data_elements_map = {
-            str(item.get("evar_name") or "").strip(): str(item.get("name") or "").strip()
-            for item in data_elements
-            if str(item.get("evar_name") or "").strip() and str(item.get("name") or "").strip()
-        }
-        send_beacon_readiness_error = validate_rules_send_beacon_readiness(
-            rules,
-            global_page_beacon_exists=True,
+        return build_preview(
+            project_data=request.project_data if isinstance(request.project_data, dict) else {},
+            issue_types=list(request.issue_types or []),
+            categories=list(request.categories or []),
+            scenario_ids=list(request.scenario_ids or []),
+            deploy_all_goals=bool(request.deploy_all_goals),
+            row_keys=list(request.row_keys or []),
+            heal_rows=list(request.heal_rows or []),
+            scoped_project_data=request.scoped_project_data,
+            extract_rules=service.extract_rules,
+            extract_data_elements=service.extract_data_elements,
         )
-        de_dependency_error = validate_data_element_dependencies(
-            rules,
-            data_elements_map,
-            known_data_element_names={
-                str(item.get("name") or "").strip()
-                for item in data_elements
-                if str(item.get("name") or "").strip()
-            },
-        )
-        mapping_error = validate_analytics_mapping_completeness(
-            rules,
-            data_elements_map,
-            global_page_beacon_exists=True,
-        )
-        validation_errors = [
-            error
-            for error in (
-                validation_error,
-                send_beacon_readiness_error,
-                de_dependency_error,
-                mapping_error,
-            )
-            if error
-        ]
-        combined_validation_error = validation_errors[0] if validation_errors else None
-        preview_extension_ids = {
-            "client-data-layer": "EX_PREVIEW_CDL",
-            "adobe-analytics": "EX_PREVIEW_AA",
-            "common-analytics-plugins": "EX_PREVIEW_CAP",
-        }
-        rule_previews: List[Dict[str, Any]] = []
-        for rule in rules:
-            if not isinstance(rule, dict):
-                continue
-            component_payloads = build_rule_component_payloads(
-                rule,
-                "RL_PREVIEW",
-                preview_extension_ids,
-                data_elements_map,
-                global_page_beacon_exists=True,
-            )
-            components = []
-            send_beacon_settings: Dict[str, Any] = {}
-            for payload in component_payloads:
-                attrs = (payload.get("data") or {}).get("attributes") or {}
-                delegate_id = str(attrs.get("delegate_descriptor_id") or "")
-                settings_raw = attrs.get("settings")
-                try:
-                    settings = json.loads(settings_raw) if isinstance(settings_raw, str) else settings_raw
-                except json.JSONDecodeError:
-                    settings = {}
-                if not isinstance(settings, dict):
-                    settings = {}
-                components.append(
-                    {
-                        "delegate_descriptor_id": delegate_id,
-                        "name": attrs.get("name"),
-                        "order": attrs.get("order"),
-                        "settings": settings,
-                    }
-                )
-                if delegate_id.endswith("::actions::send-beacon"):
-                    send_beacon_settings = settings
-            rule_previews.append(
-                {
-                    "rule_name": rule.get("name"),
-                    "trigger_type": rule.get("trigger_type"),
-                    "beacon_type": rule.get("beacon_type"),
-                    "datalayer_event_name": rule.get("event_datalayer_name"),
-                    "requires_send_beacon": rule_requires_send_beacon(
-                        rule,
-                        global_page_beacon_exists=True,
-                    ),
-                    "send_beacon_settings": send_beacon_settings or (
-                        build_send_beacon_settings(rule)
-                        if rule_requires_send_beacon(
-                            rule,
-                            global_page_beacon_exists=True,
-                        )
-                        else {}
-                    ),
-                    "components": components,
-                }
-            )
-        ready = combined_validation_error is None
-        return {
-            "ready": ready,
-            "validation_error": combined_validation_error,
-            "send_beacon_readiness_error": send_beacon_readiness_error,
-            "data_element_dependency_error": de_dependency_error,
-            "analytics_mapping_error": mapping_error,
-            "send_beacon_plan": summarize_heal_send_beacon_plan(
-                rules,
-                global_page_beacon_exists=True,
-            ),
-            "heal_plan": {
-                "scenario_ids": heal_plan.get("scenario_ids"),
-                "form_contexts": heal_plan.get("form_contexts"),
-                "actions": heal_plan.get("actions"),
-            },
-            "rules": rule_previews,
-        }
     except HTTPException:
         raise
     except Exception as e:
@@ -4162,6 +3941,9 @@ async def trigger_adobe_implementation(
                     },
                 )
 
+            # Phase 2.6 — plugin path (LaunchHealExecutor), not controller legacy_execute.
+            # Deploy still uses execute_implementation for progress UI + DB; proof is
+            # available via auto_verify / LaunchProofDriver (inline proof off by default).
             start_heal_kwargs = dict(
                 platform="launch",
                 heal_rows=list(heal_context.get("heal_rows") or []),
@@ -4171,18 +3953,16 @@ async def trigger_adobe_implementation(
                     "project_id": request.project_id,
                     "heal_context": heal_context,
                     "heal_plan": heal_plan,
+                    "implementation_request": implementation_request,
+                    "credentials": launch_credentials,
+                    "xdr_config": implementation_request.xdr_config,
+                    "property_id": property_id,
+                    "existing_property_id": property_id,
                     "actor_user_id": actor_user_id,
                     "actor_email": actor_email,
                     "skip_activity_log": True,
                     "skip_publish_proof": True,
-                    "legacy_execute": lambda: execute_autotag_implementation_with_db_update(
-                        implementation_id,
-                        implementation_request,
-                        request.config_id,
-                        actor_user_id,
-                        actor_email,
-                        request.project_id,
-                    ),
+                    "skip_proof": True,
                 },
             )
             if request.deploy_request_id:
@@ -4586,6 +4366,16 @@ async def trigger_aep_implementation(
             },
         )
 
+        # Phase 3.3 — plugin path (AepHealExecutor), not controller legacy_execute.
+        # Deploy still uses execute_implementation for progress UI + DB; proof is
+        # available via AepProofDriver when run_proof/auto_verify is set (or
+        # /aep/heal-runtime-proof). Inline proof after deploy stays off by default.
+        heal_url = str(
+            (project_details if isinstance(project_details, dict) else {}).get("project_domain_url")
+            or (project_details if isinstance(project_details, dict) else {}).get("project_url")
+            or (project_details if isinstance(project_details, dict) else {}).get("project_domain")
+            or ""
+        ).strip()
         start_heal_kwargs = dict(
             platform="aep_websdk",
             heal_rows=list(heal_context.get("heal_rows") or []),
@@ -4594,18 +4384,26 @@ async def trigger_aep_implementation(
                 "config_id": request.config_id,
                 "project_id": request.project_id,
                 "heal_context": heal_context,
+                "implementation_request": implementation_request,
+                "credentials": deploy_credentials,
+                "xdr_config": implementation_request.xdr_config,
+                "property_id": property_id,
+                "existing_property_id": property_id,
+                "datastream_id": heal_context.get("datastream_id") or "",
+                "dataset_id": heal_context.get("aep_dataset_id") or "",
+                "schema_id": heal_context.get("aep_schema_id") or "",
+                "schema_version": heal_context.get("aep_schema_version") or "1.0",
+                "tenant": heal_context.get("aep_tenant") or "",
+                "sandbox_name": heal_context.get("aep_sandbox_name") or "",
+                "environment": heal_context.get("publish_environment") or "staging",
+                "environment_id": heal_context.get("publish_environment_id") or "",
+                "url": heal_url,
+                "heal_url": heal_url,
                 "actor_user_id": actor_user_id,
                 "actor_email": actor_email,
-                "skip_activity_log": True,
+                "skip_activity_log": False,
                 "skip_publish_proof": True,
-                "legacy_execute": lambda: execute_autotag_implementation_with_db_update(
-                    implementation_id,
-                    implementation_request,
-                    request.config_id,
-                    actor_user_id,
-                    actor_email,
-                    request.project_id,
-                ),
+                "skip_proof": True,
             },
         )
         if request.deploy_request_id:
@@ -4726,7 +4524,16 @@ async def rollback_aep_implementation(
 
         completion = config.completion_details if isinstance(config.completion_details, dict) else {}
         manifest = completion.get("aep_heal_manifest")
-        if not isinstance(manifest, dict) or not (manifest.get("created") or {}):
+        from core.heal.manifest import as_nested_buckets
+
+        created_nested = (
+            as_nested_buckets(manifest, field="created", platform="aep_websdk")
+            if isinstance(manifest, dict)
+            else {}
+        )
+        if not isinstance(manifest, dict) or not (
+            created_nested.get("rules") or created_nested.get("data_elements")
+        ):
             raise HTTPException(
                 status_code=400,
                 detail="No AEP Web SDK heal found for this configuration; nothing to roll back.",
@@ -4745,7 +4552,7 @@ async def rollback_aep_implementation(
         requested_scenarios = {
             str(s).strip() for s in (request.scenario_ids or []) if str(s).strip()
         }
-        manifest_rules = list((manifest.get("created") or {}).get("rules") or [])
+        manifest_rules = list(created_nested.get("rules") or [])
         manifest_rule_sids = {
             str(r.get("scenario_id") or "").strip() for r in manifest_rules
         }
@@ -5451,7 +5258,8 @@ async def extract_and_store_script_data(
             }
         }
     ),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(require_connect_admin_user),
 ):
     """Extract and store script data from Adobe environment response"""
     try:

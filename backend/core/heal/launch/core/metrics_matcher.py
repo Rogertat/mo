@@ -194,6 +194,11 @@ def heal_row_matches_metric(spec: Dict[str, Any], row: Dict[str, Any]) -> bool:
         return False
 
     if scenario_id in launch_infrastructure_scenario_ids():
+        # 404 infrastructure must not bind to CTA/campaign pageload metrics.
+        if scenario_id in {"page404_error_tagging", "404_tracking"}:
+            roots = _collect_path_roots_from_spec(spec)
+            if roots & {"internalcampaign", "clickinteraction", "form"}:
+                return False
         return bool(spec.get("has_pageload_trigger"))
 
     if is_form_tracking_scenario_id(scenario_id):

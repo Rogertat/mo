@@ -26,7 +26,10 @@ router = APIRouter(prefix="/api/heal", tags=["Heal Interaction Config"])
 
 
 @router.get("/interaction-mappings", response_model=Dict[str, Any])
-def read_heal_interaction_mappings(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def read_heal_interaction_mappings(
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
+) -> Dict[str, Any]:
     try:
         mappings = refresh_heal_interaction_mappings(db)
         return mappings.to_api_dict()

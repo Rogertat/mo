@@ -780,6 +780,16 @@ def _compare_gtm(
                 observed_contract=observed_contract,
                 matched=True,
             )
+        # Empty blueprint event + g/collect-only proof (mirrors Adobe lnk_o).
+        # Do not skip field checks when a site dataLayer push is present.
+        if not event_name and click_proofs and not has_dl_activity:
+            return ComparisonResult(
+                status="PASS",
+                gap_code=None,
+                gap_details=gap_details,
+                observed_contract=observed_contract,
+                matched=True,
+            )
 
     missing_fields = _missing_required_fields(
         matching_pushes,

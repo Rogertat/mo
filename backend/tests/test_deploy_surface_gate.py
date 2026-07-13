@@ -96,7 +96,12 @@ def gtm_completing_orchestrator(engine, monkeypatch):
                 s.commit()
             return {"status": "completed"}
 
+    # GTM trigger dispatches via the job worker, which imports HealOrchestrator
+    # from core.heal.orchestrator (not the controller module).
     monkeypatch.setattr(routes, "HealOrchestrator", _FakeHealOrchestrator)
+    monkeypatch.setattr(
+        "core.heal.orchestrator.HealOrchestrator", _FakeHealOrchestrator
+    )
     return _FakeHealOrchestrator
 
 
@@ -225,6 +230,9 @@ def test_gtm_swallowed_executor_failure_records_failed_not_completed(engine, mon
             return {"status": "completed", "legacy_result": None}
 
     monkeypatch.setattr(routes, "HealOrchestrator", _SwallowingOrchestrator)
+    monkeypatch.setattr(
+        "core.heal.orchestrator.HealOrchestrator", _SwallowingOrchestrator
+    )
     cfg = _config(engine, schema=GTM_SCHEMA)
     req = _request_row(engine, config_id=cfg.id)
 
@@ -420,7 +428,7 @@ def _adobe_rollback(engine, config_id, deploy_request_id):
 
 
 def test_adobe_rollback_validation_failure_never_burns_the_approval(engine, monkeypatch):
-    from core.exceptions import NotFoundError
+    from middleware.exceptions import NotFoundError
 
     def _boom(db, **kwargs):
         raise NotFoundError("Implementation 'adobe_impl_1' was not found.")

@@ -462,24 +462,22 @@ def list_deploy_requests(
     only their own requests — matched by user id OR case-insensitive email, so
     an email rename never strands a submitter's history.
     """
-    statement = select(DeployRequestDB)
-    if project_id is not None:
-        statement = statement.where(DeployRequestDB.project_id == project_id)
-    if status:
-        statement = statement.where(DeployRequestDB.status == status.strip().lower())
+    from db.query.deploy_request_queries import list_deploy_requests
 
-    if not (can_approve_deploy(current_user) or is_viewer(current_user)):
+    if can_approve_deploy(current_user) or is_viewer(current_user):
+        rows = list_deploy_requests(
+            db, project_id=project_id, status=status
+        )
+    else:
         email = str(getattr(current_user, "email", "") or "").strip().lower()
-        own_filters = [
-            func.lower(DeployRequestDB.requested_by_email) == email,
-        ]
         uid = getattr(current_user, "id", None)
-        if uid is not None:
-            own_filters.append(DeployRequestDB.requested_by_user_id == uid)
-        statement = statement.where(or_(*own_filters))
-
-    statement = statement.order_by(desc(DeployRequestDB.created_at))
-    rows = db.exec(statement).all()
+        rows = list_deploy_requests(
+            db,
+            project_id=project_id,
+            status=status,
+            requested_by_user_id=uid,
+            requested_by_email_ci=email,
+        )
     return _serialize_enriched(db, rows)
 
 
@@ -591,11 +589,9 @@ def list_deploy_request_rechecks(
     req = _get_or_404(db, request_id)
     if not (can_approve_deploy(current_user) or _owns(req, current_user)):
         raise HTTPException(status_code=403, detail="You do not have access to this request")
-    rows = db.exec(
-        select(DeployRequestRecheckDB)
-        .where(DeployRequestRecheckDB.deploy_request_id == request_id)
-        .order_by(desc(DeployRequestRecheckDB.created_at))
-    ).all()
+    from db.query.deploy_request_queries import list_rechecks_for_request
+
+    rows = list_rechecks_for_request(db, request_id)
     return [_serialize_recheck(r) for r in rows]
 
 
@@ -607,12 +603,9 @@ def _collect_activity_log(db: Session, req: DeployRequestDB) -> List[Dict[str, A
     DB portability. Bounded by category + a generous cap (a download is rare and
     not a hot path).
     """
-    rows = db.exec(
-        select(ActivityLogDB)
-        .where(ActivityLogDB.category.in_(["deploy", "audit"]))
-        .order_by(ActivityLogDB.created_at)
-        .limit(5000)
-    ).all()
+    from db.query.activity_queries import list_activity_by_categories
+
+    rows = list_activity_by_categories(db, ["deploy", "audit"], limit=5000)
     out: List[Dict[str, Any]] = []
     for r in rows:
         details = r.details if isinstance(r.details, dict) else {}

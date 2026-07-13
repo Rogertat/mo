@@ -755,3 +755,6 @@ logger.addHandler(custom_handler)
 
 # Ensure output directory exists
 os.makedirs('output', exist_ok=True)
+
+# Step 2.8 — architecture §5 / Appendix F.3 preferred name
+ContractChecker = ExactValidationService

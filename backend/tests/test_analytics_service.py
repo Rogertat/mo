@@ -1,5 +1,5 @@
 """
-Tests for analytics_service.py to improve coverage from 0% to 70%
+Tests for core.audit.analytics_service.py to improve coverage from 0% to 70%
 Focusing on utility functions, job management, and core classes
 """
 import pytest
@@ -10,7 +10,7 @@ import uuid
 import platform
 
 # Import functions and classes to test
-from analytics_service import (
+from core.audit.analytics_service import (
     add_job_log,
     validate_urls,
     get_browser_args,
@@ -110,7 +110,7 @@ class TestUtilityFunctions:
         assert "--start-maximized" in args
         assert "--enable-gpu" in args
     
-    @patch('analytics_service.subprocess.run')
+    @patch('core.audit.analytics_service.subprocess.run')
     def test_check_display_availability_success(self, mock_run):
         """Test checking display availability when available"""
         mock_run.return_value = Mock(returncode=0)
@@ -120,7 +120,7 @@ class TestUtilityFunctions:
         assert result is True
         mock_run.assert_called_once()
     
-    @patch('analytics_service.subprocess.run')
+    @patch('core.audit.analytics_service.subprocess.run')
     def test_check_display_availability_failure(self, mock_run):
         """Test checking display availability when not available"""
         mock_run.return_value = Mock(returncode=1)
@@ -129,7 +129,7 @@ class TestUtilityFunctions:
         
         assert result is False
     
-    @patch('analytics_service.subprocess.run')
+    @patch('core.audit.analytics_service.subprocess.run')
     def test_check_display_availability_timeout(self, mock_run):
         """Test checking display availability with timeout"""
         import subprocess
@@ -139,7 +139,7 @@ class TestUtilityFunctions:
         
         assert result is False
     
-    @patch('analytics_service.subprocess.run')
+    @patch('core.audit.analytics_service.subprocess.run')
     def test_check_display_availability_file_not_found(self, mock_run):
         """Test checking display availability when command not found"""
         mock_run.side_effect = FileNotFoundError()
@@ -148,8 +148,8 @@ class TestUtilityFunctions:
         
         assert result is False
     
-    @patch('analytics_service.asyncio.get_event_loop_policy')
-    @patch('analytics_service.asyncio.set_event_loop_policy')
+    @patch('core.audit.analytics_service.asyncio.get_event_loop_policy')
+    @patch('core.audit.analytics_service.asyncio.set_event_loop_policy')
     def test_setup_windows_event_loop_new_policy(self, mock_set, mock_get):
         """Test setting up Windows event loop with new policy"""
         if platform.system() == "Windows":
@@ -161,7 +161,7 @@ class TestUtilityFunctions:
             # May return True or False depending on implementation
             assert isinstance(result, bool)
     
-    @patch('analytics_service.asyncio.get_event_loop_policy')
+    @patch('core.audit.analytics_service.asyncio.get_event_loop_policy')
     def test_setup_windows_event_loop_already_set(self, mock_get):
         """Test setting up Windows event loop when already set"""
         if platform.system() == "Windows":
@@ -500,7 +500,7 @@ class TestBrowserManager:
     
     def test_browser_manager_initialization(self):
         """Test BrowserManager initialization"""
-        from analytics_service import BrowserManager
+        from core.audit.analytics_service import BrowserManager
         
         manager = BrowserManager(job_id="test-123", use_gui=False)
         
@@ -509,7 +509,7 @@ class TestBrowserManager:
     
     def test_browser_manager_initialization_defaults(self):
         """Test BrowserManager initialization with defaults"""
-        from analytics_service import BrowserManager
+        from core.audit.analytics_service import BrowserManager
         
         manager = BrowserManager()
         
@@ -517,10 +517,10 @@ class TestBrowserManager:
         assert manager.use_gui is False
     
     @pytest.mark.asyncio
-    @patch('analytics_service.PLAYWRIGHT_AVAILABLE', False)
+    @patch('core.audit.analytics_service.PLAYWRIGHT_AVAILABLE', False)
     async def test_create_browser_context_playwright_not_available(self):
         """Test creating browser context when Playwright not available"""
-        from analytics_service import BrowserManager
+        from core.audit.analytics_service import BrowserManager
         
         manager = BrowserManager()
         
@@ -528,12 +528,12 @@ class TestBrowserManager:
             await manager.create_browser_context()
     
     @pytest.mark.asyncio
-    @patch('analytics_service.PLAYWRIGHT_AVAILABLE', True)
-    @patch('analytics_service.async_playwright')
-    @patch('analytics_service.get_browser_args')
+    @patch('core.audit.analytics_service.PLAYWRIGHT_AVAILABLE', True)
+    @patch('core.audit.analytics_service.async_playwright')
+    @patch('core.audit.analytics_service.get_browser_args')
     async def test_create_browser_context_success(self, mock_get_args, mock_playwright):
         """Test creating browser context successfully"""
-        from analytics_service import BrowserManager
+        from core.audit.analytics_service import BrowserManager
         
         mock_get_args.return_value = ["--no-sandbox"]
         
@@ -570,17 +570,17 @@ class TestAnalyticsTestRunner:
     
     def test_analytics_test_runner_initialization(self):
         """Test AnalyticsTestRunner initialization"""
-        from analytics_service import AnalyticsTestRunner
+        from core.audit.analytics_service import AnalyticsTestRunner
         
         runner = AnalyticsTestRunner("test-123")
         
         assert runner.job_id == "test-123"
     
-    @patch('analytics_service.PLAYWRIGHT_AVAILABLE', True)
-    @patch('analytics_service.XRAPPER_AVAILABLE', True)
+    @patch('core.audit.analytics_service.PLAYWRIGHT_AVAILABLE', True)
+    @patch('core.audit.analytics_service.XRAPPER_AVAILABLE', True)
     def test_validate_dependencies_success(self):
         """Test validating dependencies successfully"""
-        from analytics_service import AnalyticsTestRunner
+        from core.audit.analytics_service import AnalyticsTestRunner
         
         self.setup_method()
         runner = AnalyticsTestRunner(self.test_job_id)
@@ -591,10 +591,10 @@ class TestAnalyticsTestRunner:
         # Check logs were added
         assert len(job_logs[self.test_job_id]) > 0
     
-    @patch('analytics_service.PLAYWRIGHT_AVAILABLE', False)
+    @patch('core.audit.analytics_service.PLAYWRIGHT_AVAILABLE', False)
     def test_validate_dependencies_playwright_missing(self):
         """Test validating dependencies when Playwright missing"""
-        from analytics_service import AnalyticsTestRunner
+        from core.audit.analytics_service import AnalyticsTestRunner
         
         self.setup_method()
         runner = AnalyticsTestRunner(self.test_job_id)
@@ -602,11 +602,11 @@ class TestAnalyticsTestRunner:
         with pytest.raises(PlaywrightNotAvailableError):
             runner._validate_dependencies()
     
-    @patch('analytics_service.PLAYWRIGHT_AVAILABLE', True)
-    @patch('analytics_service.XRAPPER_AVAILABLE', False)
+    @patch('core.audit.analytics_service.PLAYWRIGHT_AVAILABLE', True)
+    @patch('core.audit.analytics_service.XRAPPER_AVAILABLE', False)
     def test_validate_dependencies_xrapper_missing(self):
         """Test validating dependencies when XRapper missing"""
-        from analytics_service import AnalyticsTestRunner
+        from core.audit.analytics_service import AnalyticsTestRunner
         
         self.setup_method()
         runner = AnalyticsTestRunner(self.test_job_id)
@@ -618,11 +618,11 @@ class TestAnalyticsTestRunner:
         logs = list(job_logs[self.test_job_id])
         assert any("Xrapper module not available" in log for log in logs)
     
-    @patch('analytics_service.platform.system')
-    @patch('analytics_service.setup_windows_event_loop')
+    @patch('core.audit.analytics_service.platform.system')
+    @patch('core.audit.analytics_service.setup_windows_event_loop')
     def test_setup_windows_environment_windows(self, mock_setup, mock_platform):
         """Test setting up Windows environment"""
-        from analytics_service import AnalyticsTestRunner
+        from core.audit.analytics_service import AnalyticsTestRunner
         
         self.setup_method()
         mock_platform.return_value = "Windows"
@@ -634,10 +634,10 @@ class TestAnalyticsTestRunner:
         mock_setup.assert_called_once()
         assert len(job_logs[self.test_job_id]) > 0
     
-    @patch('analytics_service.platform.system')
+    @patch('core.audit.analytics_service.platform.system')
     def test_setup_windows_environment_non_windows(self, mock_platform):
         """Test setting up environment on non-Windows"""
-        from analytics_service import AnalyticsTestRunner
+        from core.audit.analytics_service import AnalyticsTestRunner
         
         self.setup_method()
         mock_platform.return_value = "Linux"
@@ -647,10 +647,10 @@ class TestAnalyticsTestRunner:
         
         # Should complete without error
     
-    @patch('analytics_service.async_playwright')
+    @patch('core.audit.analytics_service.async_playwright')
     def test_test_playwright_initialization_success(self, mock_playwright):
         """Test Playwright initialization check"""
-        from analytics_service import AnalyticsTestRunner
+        from core.audit.analytics_service import AnalyticsTestRunner
         
         self.setup_method()
         runner = AnalyticsTestRunner(self.test_job_id)
@@ -669,7 +669,7 @@ class TestAnalyticsTestRunner:
     
     def test_create_enhanced_request_none(self):
         """Test creating enhanced request when None"""
-        from analytics_service import AnalyticsTestRunner
+        from core.audit.analytics_service import AnalyticsTestRunner
         
         self.setup_method()
         runner = AnalyticsTestRunner(self.test_job_id)
@@ -681,7 +681,7 @@ class TestAnalyticsTestRunner:
     
     def test_create_enhanced_request_with_request(self):
         """Test creating enhanced request with request object"""
-        from analytics_service import AnalyticsTestRunner, EnhancedAnalyticsTestRequest
+        from core.audit.analytics_service import AnalyticsTestRunner, EnhancedAnalyticsTestRequest
         
         self.setup_method()
         runner = AnalyticsTestRunner(self.test_job_id)
@@ -700,7 +700,7 @@ class TestAnalyticsTestRunner:
     
     def test_create_enhanced_request_headless_false(self):
         """Test creating enhanced request with headless=False"""
-        from analytics_service import AnalyticsTestRunner, EnhancedAnalyticsTestRequest
+        from core.audit.analytics_service import AnalyticsTestRunner, EnhancedAnalyticsTestRequest
         
         self.setup_method()
         runner = AnalyticsTestRunner(self.test_job_id)

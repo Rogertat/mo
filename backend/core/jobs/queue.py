@@ -1,11 +1,11 @@
-"""In-memory job queue (Step 1 stub — no Redis)."""
+"""In-memory job queue (architecture §13.4 — no Redis)."""
 
 from __future__ import annotations
 
 import threading
 import uuid
 from dataclasses import dataclass, field
-from queue import Queue
+from queue import Empty, Queue
 from typing import Any, Dict, Optional
 
 
@@ -15,10 +15,12 @@ class Job:
     job_type: str
     payload: Dict[str, Any] = field(default_factory=dict)
     status: str = "queued"
+    error: Optional[str] = None
+    result: Any = None
 
 
 class InMemoryJobQueue:
-    """Thread-safe in-process queue. Step 1 does not replace existing thread runners."""
+    """Thread-safe in-process queue for long-running audit/heal/validate work."""
 
     def __init__(self) -> None:
         self._q: Queue[Job] = Queue()
@@ -36,16 +38,34 @@ class InMemoryJobQueue:
     def get(self, timeout: Optional[float] = None) -> Job:
         return self._q.get(timeout=timeout)
 
+    def try_get(self, timeout: Optional[float] = None) -> Optional[Job]:
+        try:
+            return self._q.get(timeout=timeout)
+        except Empty:
+            return None
+
     def get_job(self, job_id: str) -> Optional[Job]:
         with self._lock:
             return self._jobs.get(job_id)
 
-    def set_status(self, job_id: str, status: str) -> None:
+    def set_status(
+        self,
+        job_id: str,
+        status: str,
+        *,
+        error: Optional[str] = None,
+        result: Any = None,
+    ) -> None:
         with self._lock:
             job = self._jobs.get(job_id)
-            if job is not None:
-                job.status = status
+            if job is None:
+                return
+            job.status = status
+            if error is not None:
+                job.error = error
+            if result is not None:
+                job.result = result
 
 
-# Process-wide default queue (not wired to routes in Step 1).
+# Process-wide default queue.
 default_queue = InMemoryJobQueue()

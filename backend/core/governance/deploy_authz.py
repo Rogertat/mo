@@ -25,7 +25,7 @@ import logging
 from datetime import datetime
 from typing import Any, Optional, Tuple
 
-from fastapi import HTTPException
+from fastapi import Depends, HTTPException
 from sqlalchemy import or_, update
 from sqlmodel import Session, desc, select
 
@@ -45,6 +45,12 @@ DEPLOY_FORBIDDEN_DETAIL = (
 VIEWER_READONLY_DETAIL = (
     "Viewers have read-only access. This action requires an editor or admin account."
 )
+CONNECT_ADMIN_ONLY_DETAIL = (
+    "Only admins manage platform connections. "
+    "Editors: request Auto Heal from the audit page — an admin connects and approves."
+)
+NO_ALLOWED_DOMAIN_DETAIL = "No allowed domain configured for this user"
+
 
 # Queue-run action vocabulary (DeployRequestDB.action).
 ACTION_HEAL = "heal"
@@ -91,6 +97,44 @@ def deny_viewer_write(user: Any) -> None:
     """403 for viewers on any mutating endpoint (checked before ownership)."""
     if is_viewer(user):
         raise HTTPException(status_code=403, detail=VIEWER_READONLY_DETAIL)
+
+
+def normalize_domain_like_input(value: Optional[str]) -> Optional[str]:
+    """Normalize URL/host input to a bare domain (lowercase, no scheme/path)."""
+    if not value:
+        return None
+    text = str(value).strip().lower()
+    if not text:
+        return None
+    if text.startswith("http://"):
+        text = text[7:]
+    elif text.startswith("https://"):
+        text = text[8:]
+    if text.startswith("www."):
+        text = text[4:]
+    text = text.split("#")[0].split("?")[0].split("/")[0].strip()
+    return text or None
+
+
+def assert_viewer_url_allowed(user: Any, url: str) -> None:
+    """Architecture §14.1 — viewers may audit only URLs under ``allowed_domain``.
+
+    Editors and admins are unrestricted. Missing ``allowed_domain`` on a viewer
+    is a hard deny (same detail as project create).
+    """
+    if not is_viewer(user):
+        return
+    allowed = normalize_domain_like_input(getattr(user, "allowed_domain", None))
+    if not allowed:
+        raise HTTPException(status_code=403, detail=NO_ALLOWED_DOMAIN_DETAIL)
+    requested = normalize_domain_like_input(url)
+    if not requested or (
+        requested != allowed and not requested.endswith(f".{allowed}")
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Only domain '{allowed}' is allowed for your account",
+        )
 
 
 def assert_project_read_access(project: Optional[ProjectDB], user: UserDB) -> None:

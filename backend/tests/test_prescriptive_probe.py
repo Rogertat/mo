@@ -10,7 +10,7 @@ from core.interaction.probes.prescriptive_probe import (
     enrich_gtm_cta_scenario_prescriptive,
     enrich_scroll_scenario_prescriptive,
 )
-from core.contract.comparator import GAP_MISSING_TRACKING
+from core.contract.comparator import GAP_MISSING_DATALAYER, GAP_MISSING_TRACKING
 
 
 @dataclass
@@ -53,14 +53,15 @@ def test_enrich_cta_scenario_hero_banner_missing_tracking():
     assert enriched["prescriptive_mode"] is True
     assert enriched["interaction_filter_key"] == "hero_banner"
     assert enriched["status"] == "FAIL"
-    assert enriched["gap_code"] == GAP_MISSING_TRACKING
-    assert enriched.get("expected_contract") is not None
-    assert enriched.get("ui_details") == 'While clicking "Shop Now" in "Hero banner", no Adobe Analytics beacons were observed.'
+    assert enriched["gap_code"] == GAP_MISSING_DATALAYER
+    # No site-crawled event and blueprint fallback disabled → no expected contract.
+    assert enriched.get("expected_contract") is None
+    assert enriched.get("ui_details") == (
+        'While clicking "Shop Now" in "Hero banner", no data layer event was observed.'
+    )
 
 
 def test_enrich_gtm_cta_scenario_missing_tracking():
-    from core.contract.comparator import GAP_MISSING_TRACKING
-
     scenario = {
         "scenario_id": "gtm_cta_tracking_missing",
         "scenario_title": "GTM CTA tracking not configured",
@@ -77,7 +78,7 @@ def test_enrich_gtm_cta_scenario_missing_tracking():
         platform="gtm",
     )
     assert enriched["prescriptive_mode"] is True
-    assert enriched["gap_code"] == GAP_MISSING_TRACKING
+    assert enriched["gap_code"] == GAP_MISSING_DATALAYER
     # the legacy `cta` umbrella was retired (c4e7a745); unclassified CTAs resolve to button_click
     assert enriched["interaction_filter_key"] == "button_click"
 
@@ -264,6 +265,8 @@ def test_enrich_cta_scenario_uses_inventory_metadata_for_card_click():
 
 
 def test_enrich_form_scenario_missing_tracking():
+    from core.contract.comparator import GAP_MISSING_DATALAYER
+
     scenario = {
         "scenario_id": "form_tracking_1_formStart",
         "scenario_title": "Form 1 - Formstart",
@@ -281,10 +284,83 @@ def test_enrich_form_scenario_missing_tracking():
     )
     assert enriched["prescriptive_mode"] is True
     assert enriched["interaction_filter_key"] == "form"
-    assert enriched["gap_code"] == GAP_MISSING_TRACKING
+    assert enriched["gap_code"] == GAP_MISSING_DATALAYER
+    assert enriched.get("expected_event_source") == "no_site_event"
+
+
+def test_enrich_adobe_form_scenario_with_datalayer_push():
+    scenario = {
+        "scenario_id": "form_tracking_1_formStart",
+        "scenario_title": "Form 1 - Form Start",
+        "status": "FAIL",
+        "evidence": [],
+        "details": "No form start",
+        "recommendation": "Add tracking",
+    }
+    # Site DL alone is enough to crawl expected contract; Adobe still needs s.tl for PASS.
+    enriched = enrich_form_scenario_prescriptive(
+        scenario,
+        form_index=1,
+        phase="formStart",
+        hits=[],
+        datalayer_pushes=[
+            {
+                "event": "formStart",
+                "form": {
+                    "id": "contactForm",
+                    "name": "contactForm",
+                    "category": "Contact Page",
+                },
+            }
+        ],
+        platform="adobe_launch",
+    )
+    assert enriched["prescriptive_mode"] is True
+    assert enriched["expected_event_name"] == "formStart"
+    assert enriched["expected_event_source"] == "site_crawled"
     assert enriched.get("expected_contract") is not None
+    assert enriched.get("observed_contract", {}).get("datalayer_pushes")
+    assert enriched["status"] == "FAIL"
+    assert enriched["gap_code"] == GAP_MISSING_TRACKING
 
-
+    # DL + AA link beacon → PASS
+    passed = enrich_form_scenario_prescriptive(
+        {
+            "scenario_id": "form_tracking_1_formStart",
+            "scenario_title": "Form 1 - Form Start",
+            "status": "FAIL",
+            "evidence": [],
+            "details": "x",
+            "recommendation": "x",
+        },
+        form_index=1,
+        phase="formStart",
+        hits=[
+            {
+                "url": (
+                    "https://example.sc.omtrdc.net/b/ss/rsid/1/JS-2.0/s123"
+                    "?pe=lnk_o&pev2=formStart&events=event1"
+                ),
+                "post_data": "",
+                "etype": "formStart",
+                "platform": "AA",
+                "event": "formStart",
+            }
+        ],
+        datalayer_pushes=[
+            {
+                "event": "formStart",
+                "form": {
+                    "id": "contactForm",
+                    "name": "contactForm",
+                    "category": "Contact Page",
+                },
+            }
+        ],
+        platform="adobe_launch",
+    )
+    assert passed["status"] == "PASS"
+    assert passed["expected_event_name"] == "formStart"
 def test_enrich_gtm_form_scenario_with_ga4_hit():
     scenario = {
         "scenario_id": "gtm_form_start",
@@ -332,7 +408,7 @@ def test_enrich_scroll_scenario_gtm_missing_tracking():
     )
     assert enriched["prescriptive_mode"] is True
     assert enriched["interaction_filter_key"] == "scroll"
-    assert enriched["gap_code"] == GAP_MISSING_TRACKING
+    assert enriched["gap_code"] == GAP_MISSING_DATALAYER
 
 
 def test_enrich_scroll_scenario_gtm_pass_with_ga4():

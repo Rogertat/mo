@@ -151,6 +151,10 @@ async def heal_update_existing_rule(
             if isinstance(item, dict)
         ]
     existing_manifest = components_for_deploy_manifest(existing_components)
+    prior_state = {
+        "attributes": dict((existing_rule.get("attributes") or {})),
+        "components": list(existing_manifest),
+    }
     if rule_component_manifests_match(existing_manifest, desired_manifest):
         if launch_working_copy_is_dirty(existing_rule) or enabled_changed:
             if enabled_changed and not launch_working_copy_is_dirty(existing_rule):
@@ -168,7 +172,7 @@ async def heal_update_existing_rule(
                     rule_id,
                 )
             if record_rule is not None:
-                record_rule(existing_rule, updated=True)
+                record_rule(existing_rule, updated=True, prior_state=prior_state)
             if record_manifest_components is not None and launch_working_copy_is_dirty(
                 existing_rule
             ):
@@ -199,7 +203,7 @@ async def heal_update_existing_rule(
         existing_rule,
     )
     if record_rule is not None:
-        record_rule(existing_rule, updated=True)
+        record_rule(existing_rule, updated=True, prior_state=prior_state)
     if record_manifest_components is not None:
         await record_manifest_components(existing_rule, updated=True)
     return existing_rule
@@ -274,7 +278,12 @@ async def create_rules(
                 updated=updated,
             )
 
-        def _record_rule(rule_data: Dict[str, Any], *, updated: bool) -> None:
+        def _record_rule(
+            rule_data: Dict[str, Any],
+            *,
+            updated: bool,
+            prior_state: Optional[Dict[str, Any]] = None,
+        ) -> None:
             from core.platform.launch.pageload_baseline import rule_manifest_is_global_pageload
 
             attrs = (rule_data or {}).get("attributes") or {}
@@ -290,6 +299,7 @@ async def create_rules(
                     rule_id,
                     rule_name,
                     is_global=is_global,
+                    prior_state=prior_state,
                 )
             else:
                 record_adobe_created(

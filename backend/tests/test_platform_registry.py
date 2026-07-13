@@ -63,6 +63,70 @@ def test_plugin_exposes_all_interfaces():
     assert isinstance(plugin.rollback, IRollback)
 
 
+@pytest.mark.parametrize("platform_id", ["launch", "gtm", "aep_websdk"])
+def test_registry_audit_adapters_are_wired(platform_id):
+    from core.platform.registry import _NotImplementedAuditAdapter
+
+    plugin = PlatformRegistry.get(platform_id)
+    assert not isinstance(plugin.audit, _NotImplementedAuditAdapter)
+    assert hasattr(plugin.audit, "create_engine")
+    assert isinstance(plugin.audit, IAuditAdapter)
+    engine = plugin.audit.create_engine(None, None, None)
+    assert engine is not None
+    # Protocol surface accepts injected scenario_results without running Playwright
+    assert plugin.audit.run("https://example.com", None, {"scenario_results": [{"id": "x"}]}) == [
+        {"id": "x"}
+    ]
+
+
+def test_publish_services_are_wired_not_stubs():
+    """Step 2.6 P3 — real IPublishService wrappers (not Option B stub)."""
+    from core.platform.aep_websdk.publish import AepPublishService
+    from core.platform.gtm.publish import GtmPublishService
+    from core.platform.launch.publish import LaunchPublishService
+    from core.platform.registry import _NotImplementedPublishService
+
+    mapping = {
+        "launch": LaunchPublishService,
+        "gtm": GtmPublishService,
+        "aep_websdk": AepPublishService,
+    }
+    for pid, cls in mapping.items():
+        plugin = PlatformRegistry.get(pid)
+        assert not isinstance(plugin.publish, _NotImplementedPublishService)
+        assert isinstance(plugin.publish, cls)
+        assert isinstance(plugin.publish, IPublishService)
+        # Missing context → skipped (no crash); already-published → idempotent.
+        skipped = plugin.publish.publish({}, "staging")
+        assert skipped["status"] == "skipped"
+        assert skipped["reason"] == "missing_publish_context"
+        already = plugin.publish.publish(
+            {"publish": {"status": "published", "library_id": "LB1"}},
+            "staging",
+        )
+        assert already["status"] == "already_published"
+
+
+@pytest.mark.parametrize("platform_id", ["launch", "gtm", "aep_websdk"])
+def test_registry_deploy_and_scan_are_wired(platform_id):
+    from core.platform.registry import (
+        _NotImplementedDeployClient,
+        _NotImplementedScanDetector,
+    )
+
+    plugin = PlatformRegistry.get(platform_id)
+    assert not isinstance(plugin.deploy, _NotImplementedDeployClient)
+    assert not isinstance(plugin.scan, _NotImplementedScanDetector)
+    assert isinstance(plugin.deploy, IDeployClient)
+    assert isinstance(plugin.scan, IScanDetector)
+    configured = plugin.deploy.configure({"access_token": "tok", "bearer_token": "tok"})
+    assert configured["status"] == "configured"
+    assert configured["platform"] in {platform_id, "launch", "gtm", "aep_websdk"}
+    scanned = plugin.scan.detect({"detected": True, "hasSatellite": True, "hasDataLayer": True, "hasAlloy": True})
+    assert scanned["detected"] is True
+    assert scanned["platform"] == plugin.id
+
+
 def test_registry_caches_singleton_per_platform():
     a = PlatformRegistry.get("launch")
     b = PlatformRegistry.get("adobe_launch")
@@ -73,24 +137,28 @@ def test_honest_capabilities_launch():
     caps = get_capabilities("adobe_launch")
     assert caps["audit"] is True
     assert caps["heal"] is True
+    assert caps["publish"] is True
     assert caps["proof"] is True
     assert caps["rollback"] is True
 
 
-def test_honest_capabilities_gtm_proof_false():
+def test_honest_capabilities_gtm_proof_true():
     caps = get_capabilities("gtm")
     assert caps["audit"] is True
     assert caps["heal"] is True
-    assert caps["proof"] is False
-    assert supports("gtm", "proof") is False
+    assert caps["publish"] is True
+    assert caps["proof"] is True
+    assert supports("gtm", "proof") is True
 
 
-def test_honest_capabilities_aep_heal_false():
+def test_honest_capabilities_aep_heal_true():
     caps = get_capabilities("aep_websdk")
     assert caps["audit"] is True
-    assert caps["heal"] is False
-    assert caps["proof"] is False
-    assert caps["rollback"] is False
+    assert caps["heal"] is True
+    assert caps["proof"] is True
+    assert caps["rollback"] is True
+    assert supports("aep_websdk", "heal") is True
+    assert supports("aep", "proof") is True
 
 
 def test_plugin_capabilities_matches_matrix():
@@ -103,7 +171,20 @@ def test_all_capabilities_covers_three_platforms():
     assert set(matrix.keys()) == {PLATFORM_LAUNCH, PLATFORM_GTM, PLATFORM_AEP_WEBSDK}
 
 
-def test_stub_proof_returns_not_implemented():
+def test_gtm_proof_driver_runs_with_injected_page_data():
     plugin = PlatformRegistry.get("gtm")
-    result = asyncio.run(plugin.proof.verify("https://example.com", {}))
-    assert result["status"] == "not_implemented"
+    result = asyncio.run(
+        plugin.proof.verify(
+            "https://example.com",
+            {
+                "page_data": {
+                    "detected": True,
+                    "gtm_container_detected": True,
+                    "data_layer": [{"event": "page_view"}],
+                    "ga4_events": [{"event_name": "page_view"}],
+                    "formtype": [{"Form": "No"}],
+                }
+            },
+        )
+    )
+    assert result["status"] == "passed"

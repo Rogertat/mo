@@ -22,6 +22,7 @@ from core.governance.activity_log import log_activity_for_actor
 from core.heal.launch.core.deploy_plan import resolve_scoped_project_data_for_heal
 from core.platform.gtm.api_client import (
     create_container_workspace,
+    get_live_container_version_id,
     persist_workspace_on_config,
     resolve_or_create_deploy_workspace,
     workspace_api_base,
@@ -31,6 +32,7 @@ from core.platform.gtm.deploy_catalog import (
     build_gtm_event_definitions_from_project_data,
 )
 from core.platform.gtm.manifest import new_deploy_manifest, record_created, record_updated
+from core.heal.manifest import set_publish_pre_snapshot
 from core.platform.gtm.rollback import append_gtm_heal_history, finalize_deploy_workspace_after_publish
 from database import engine
 from models import AutotagConfigureDB, ProjectCompleteDetailsDB, ProjectDB
@@ -645,6 +647,26 @@ def _execute_gtm_implementation_with_db_update(
             logs.append(_gtm_log("SUCCESS", "Workspace verified successfully"))
             steps[1] = _gtm_step("verify_workspace", "Verify Workspace", "Validate GTM account/container/workspace access", "completed")
             _save_gtm_progress(db, config, status="running", current_step=2, total_steps=total_steps, steps=steps, logs=logs)
+
+            # Phase 3.1 — capture live container version before workspace mutations.
+            try:
+                live_version_id = get_live_container_version_id(
+                    client, headers, account_id, container_id
+                )
+                if live_version_id:
+                    set_publish_pre_snapshot(
+                        deploy_manifest,
+                        version_id=live_version_id,
+                        environment="live",
+                    )
+                    logs.append(
+                        _gtm_log(
+                            "INFO",
+                            f"GTM pre_snapshot captured (live version {live_version_id})",
+                        )
+                    )
+            except Exception:  # noqa: BLE001 — snapshot is best-effort
+                logger.debug("GTM pre_snapshot capture skipped", exc_info=True)
 
             if deploy_type == "server":
                 # Step 3: server container (verify + taggingServerUrls)
@@ -1310,6 +1332,7 @@ def _execute_gtm_implementation_with_db_update(
                         trigger_id,
                         trigger_name,
                         event_name=event_name,
+                        prior_state=dict(existing_trigger),
                     )
                     logs.append(_gtm_log("INFO", f"Trigger updated for event '{event_name}'"))
                     continue
@@ -1840,8 +1863,22 @@ class GtmHealExecutor:
             cfg.get("actor_email"),
             cfg.get("project_id"),
         )
+        from core.heal.manifest import finalize_manifest_for_storage
+
         return {
             "status": "completed",
             "implementation_id": implementation_id,
             "config_id": config_id,
+            "manifest": finalize_manifest_for_storage(
+                {
+                    "heal_context": heal_context,
+                    "healed_by_email": cfg.get("actor_email"),
+                    "healed_by_user_id": cfg.get("actor_user_id"),
+                },
+                platform="gtm",
+                heal_id=cfg.get("heal_id") or implementation_id,
+                project_id=cfg.get("project_id"),
+                actor_user_id=cfg.get("actor_user_id"),
+                status="verified",
+            ),
         }

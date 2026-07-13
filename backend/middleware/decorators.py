@@ -3,11 +3,60 @@ from __future__ import annotations
 import functools
 import inspect
 import logging
-from typing import Any, Callable, TypeVar
+from typing import Any, Callable, Optional, TypeVar
 
 from fastapi import HTTPException
 
 F = TypeVar("F", bound=Callable[..., Any])
+
+_instrument_log = logging.getLogger("middleware.instrument")
+
+
+def instrument(
+    operation: str,
+    logger: Optional[logging.Logger] = None,
+) -> Callable[[F], F]:
+    """Cross-cutting entry log for orchestrator public methods (architecture §17).
+
+    Prefer this over inline ``logger.info`` at heal/audit/deploy/rollback boundaries.
+    Does not swallow exceptions.
+    """
+    log = logger or _instrument_log
+
+    def decorator(func: F) -> F:
+        if inspect.iscoroutinefunction(func):
+
+            @functools.wraps(func)
+            async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
+                log.info("%s start", operation)
+                try:
+                    result = await func(*args, **kwargs)
+                except Exception:
+                    log.info("%s failed", operation)
+                    raise
+                log.info("%s done", operation)
+                return result
+
+            return async_wrapper  # type: ignore[return-value]
+
+        @functools.wraps(func)
+        def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
+            log.info("%s start", operation)
+            try:
+                result = func(*args, **kwargs)
+            except Exception:
+                log.info("%s failed", operation)
+                raise
+            log.info("%s done", operation)
+            return result
+
+        return sync_wrapper  # type: ignore[return-value]
+
+    return decorator
+
+
+# Architecture §15.1 / §17 — alias names used in docs.
+log_call = instrument
 
 
 def route_errors(detail_prefix: str = "") -> Callable[[F], F]:
@@ -42,28 +91,8 @@ def route_errors(detail_prefix: str = "") -> Callable[[F], F]:
 
 
 def log_operation(logger: logging.Logger, operation: str) -> Callable[[F], F]:
-    def decorator(func: F) -> F:
-        if inspect.iscoroutinefunction(func):
-
-            @functools.wraps(func)
-            async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
-                logger.info("%s start", operation)
-                result = await func(*args, **kwargs)
-                logger.info("%s done", operation)
-                return result
-
-            return async_wrapper  # type: ignore[return-value]
-
-        @functools.wraps(func)
-        def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
-            logger.info("%s start", operation)
-            result = func(*args, **kwargs)
-            logger.info("%s done", operation)
-            return result
-
-        return sync_wrapper  # type: ignore[return-value]
-
-    return decorator
+    """Legacy name — delegates to ``instrument``."""
+    return instrument(operation, logger=logger)
 
 # --- moved from middleware.decorators.py (Phase 1.3) ---
 import json

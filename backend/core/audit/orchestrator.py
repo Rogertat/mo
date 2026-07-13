@@ -21,7 +21,8 @@ import time
 from core.audit.logger import AuditLogger
 from core.realtime.websocket_manager import websocket_manager
 from database import get_db_session, DatabaseSessionManager, engine
-# AdvancedAnalyticsAuditEngine is the only audit engine now
+from middleware.decorators import instrument
+# Platform audit engines: LaunchAuditEngine, GtmAuditEngine, AepWebSdkAuditEngine
 try:
     from core.audit.crawler import crawl_page  # Import the URL crawler
 except ImportError:
@@ -515,6 +516,7 @@ class ComprehensiveAuditService:
         # If we get here, all retries failed
         raise last_exception
     
+    @instrument("audit.start")
     async def create_comprehensive_audit(
         self,
         project_id: int,
@@ -558,7 +560,7 @@ class ComprehensiveAuditService:
         try:
             # Wrap: alias adobe_launch/aep/… → canonical launch|gtm|aep_websdk (Step 2.0).
             audit_type_normalized = normalize_platform_id(audit_type)
-            # Step 2.2: resolve plugin first; keep existing engine if/else as fallback until 2.8.
+            # Step 2.8: registry audit adapters are the sole engine source (no if/else fallback).
             platform_plugin = PlatformRegistry.try_get(audit_type_normalized)
             if platform_plugin is not None:
                 audit_logger.info(
@@ -847,10 +849,8 @@ class ComprehensiveAuditService:
             browser_lease = None
             semaphore = None
             
-            # Use advanced analytics audit engine for actual website analysis
+            # Acquire shared browser; per-URL engine selected in _process_single_url_with_engine
             try:
-                from core.audit.engines.launch import AdvancedAnalyticsAuditEngine
-                
                 all_scenario_results = []
                 all_technical_details = []
                 all_discovered_interactions: List[Dict[str, Any]] = []
@@ -1947,11 +1947,11 @@ class ComprehensiveAuditService:
             audit_logger.info(f"Single URL processing cancelled before advanced engine: {audit_session_id}")
             return self._create_cancelled_result(url)
         
-        # Always use Adobe analytics audit engine (GTM path disabled)
+        # Single-URL path defaults to Launch; multi-platform flow uses GtmAuditEngine / AEP when selected
         try:
-            from core.audit.engines.launch import AdvancedAnalyticsAuditEngine
-            engine = AdvancedAnalyticsAuditEngine(None)
-            audit_logger.info("Advanced analytics audit engine initialized for single URL (GTM audits disabled)")
+            from core.audit.engines.launch import LaunchAuditEngine
+            engine = LaunchAuditEngine(None)
+            audit_logger.info("Launch audit engine initialized for single URL")
             audit_logger.info(f"Processing URL {url_index}/{total_urls}: {url}")
             
             # Check for cancellation before calling engine
@@ -2068,25 +2068,17 @@ class ComprehensiveAuditService:
                 audit_logger.info(f"Processing URL {url_index}/{total_urls}: {normalized_url} (audit_type={audit_type})")
 
                 # Playwright runs for minutes — do not checkout a DB connection for that duration.
+                # Step 2.8 — prefer registry audit adapter (create_engine); no if/else fallback.
                 audit_type_val = normalize_platform_id(audit_type)
-                if audit_type_val == "aep_websdk":
-                    from core.audit.engines.aep import AepWebSdkAuditEngine
-                    engine = AepWebSdkAuditEngine(None, shared_browser, shared_context)
-                    engine.interaction_scope_runner = interaction_scope_runner
-                    engine.discovery_mode = discovery_mode
-                    audit_logger.info("Using AEP Web SDK audit engine")
-                else:
-                    from core.audit.engines.launch import AdvancedAnalyticsAuditEngine
-                    engine = AdvancedAnalyticsAuditEngine(
-                        None, shared_browser, shared_context, audit_type=audit_type_val
-                    )
-                    engine.interaction_scope_runner = interaction_scope_runner
-                    engine.discovery_mode = discovery_mode
-                    audit_logger.info(
-                        "Using GTM audit engine (GA4-only mode)"
-                        if audit_type_val == "gtm"
-                        else "Using Adobe Launch audit engine"
-                    )
+                platform_plugin = PlatformRegistry.get(audit_type_val)
+                adapter = platform_plugin.audit
+                engine = adapter.create_engine(None, shared_browser, shared_context)
+                engine.interaction_scope_runner = interaction_scope_runner
+                engine.discovery_mode = discovery_mode
+                engine_label = getattr(
+                    adapter, "engine_label", adapter.__class__.__name__
+                )
+                audit_logger.info(f"Using {engine_label}")
 
                 detection_run = get_interaction_detection_run(audit_session_id)
                 if detection_run is not None:
@@ -2094,13 +2086,7 @@ class ComprehensiveAuditService:
                         normalized_url,
                         url_index=url_index,
                         total_urls=total_urls,
-                        engine_label=(
-                            "AEP Web SDK audit engine"
-                            if audit_type_val == "aep_websdk"
-                            else "GTM audit engine (GA4-only mode)"
-                            if audit_type_val == "gtm"
-                            else "Adobe Launch audit engine"
-                        ),
+                        engine_label=engine_label,
                     )
 
                 audit_data = await engine.run_comprehensive_audit(

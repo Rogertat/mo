@@ -65,17 +65,9 @@ def _start_scheduled_audit(session: Session, schedule: AuditScheduleDB) -> str:
 async def process_due_schedules_once() -> None:
     now = utc_now()
     with Session(engine) as session:
-        due_statement = (
-            select(AuditScheduleDB)
-            .where(
-                AuditScheduleDB.is_active == True,
-                AuditScheduleDB.next_run_at.is_not(None),
-                AuditScheduleDB.next_run_at <= now,
-            )
-            .order_by(AuditScheduleDB.next_run_at.asc())
-            .limit(50)
-        )
-        due_schedules = session.exec(due_statement).all()
+        from db.query.audit_queries import list_due_audit_schedules
+
+        due_schedules = list_due_audit_schedules(session, now, limit=50)
         if not due_schedules:
             return
 

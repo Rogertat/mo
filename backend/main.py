@@ -173,10 +173,10 @@ except Exception:
 try:
     # Prefer package-relative import when running as `backend.main` (robust vs CWD/PYTHONPATH differences)
     try:
-        from .admin import setup_admin  # type: ignore
+        from .core.governance.admin import setup_admin  # type: ignore
     except Exception:
         # Fallback for running `uvicorn main:app` from within the backend directory
-        from admin import setup_admin  # type: ignore
+        from core.governance.admin import setup_admin  # type: ignore
 
     admin_available = True
     logger.info("SQLAdmin admin module imported successfully")
@@ -640,7 +640,7 @@ analytics_error = None
 
 try:
     # Try to import the updated analytics service first
-    from analytics_service import (
+    from core.audit.analytics_service import (
         AnalyticsTestRequest, start_analytics_test, get_job_status, 
         get_job_results, download_results, cleanup_job, 
         get_job_logs, stream_job_logs, job_status, job_results, job_logs
@@ -648,7 +648,7 @@ try:
     
     # Try to import enhanced features if available
     try:
-        from analytics_service import (
+        from core.audit.analytics_service import (
             EnhancedAnalyticsTestRequest,
             enhanced_analytics_test_with_validation_fix
         )
@@ -1027,7 +1027,7 @@ async def enhanced_analytics_test(request: EnhancedAnalyticsTestRequest, job_id:
             )
             
             # Import the background task functions
-            from analytics_service import run_analytics_test
+            from core.audit.analytics_service import run_analytics_test
             
             # Run the test with enhanced features if available
             await run_analytics_test(
@@ -1055,7 +1055,7 @@ async def debug_validation_test(request: EnhancedAnalyticsTestRequest, job_id: s
         if not analytics_available:
             return {"error": "Analytics service not available"}
             
-        from analytics_service import job_logs, job_status, job_results, add_job_log
+        from core.audit.analytics_service import job_logs, job_status, job_results, add_job_log
         
         job_status[job_id] = "running"
         

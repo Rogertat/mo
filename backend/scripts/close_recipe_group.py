@@ -107,7 +107,11 @@ BATCHES: Dict[str, List[str]] = {
 
 
 def _labels() -> Dict[str, str]:
-    registry = json.loads((BACKEND_DIR / "data" / "audit_interaction_registry.json").read_text(encoding="utf-8"))
+    registry = json.loads(
+        (BACKEND_DIR / "core" / "constants" / "audit_interaction_registry.json").read_text(
+            encoding="utf-8"
+        )
+    )
     return {f["key"]: f["label"] for f in registry["filter_keys"]}
 
 

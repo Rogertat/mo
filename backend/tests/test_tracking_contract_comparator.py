@@ -26,10 +26,13 @@ def _phone_contract() -> "TrackingContract":
         if row["platform"] == PLATFORM_ADOBE_LAUNCH
     }
     blueprint = TrackingBlueprint.from_row(_Row(rows["click_phone"]))
-    return generate_contract_from_blueprint(
+    contract = generate_contract_from_blueprint(
         blueprint,
         {"text": "Call Us", "href": "tel:+18005551212"},
     )
+    # Site-crawled contracts supply the event name; blueprints leave it empty.
+    contract.datalayer_event_name = "clickInteraction"
+    return contract
 
 
 def test_compare_no_tracking_fails_missing_tracking():
@@ -127,12 +130,8 @@ def test_compare_exit_plus_custom_link_and_dl_is_accurate_not_duplicate():
 
 def test_compare_missing_required_field_fails():
     contract = _phone_contract()
-    link_url = (
-        "https://metrics.example.com/b/ss/rsid/1?"
-        "pe=lnk_o&pev2=Call+Us&events=event10"
-    )
+    # No lnk_o heal proof — incomplete DL alone must fail missing_field.
     observed = build_observed_tracking(
-        beacons=[link_url],
         datalayer_pushes=[
             {
                 "event": "clickInteraction",

@@ -421,11 +421,15 @@ def _passing_rows(result: HealJobResult) -> List[Dict[str, Any]]:
     return passing
 
 
+# Step 2.8 — optional architecture §5 alias
+LaunchHealOrchestrator = InteractionHealOrchestrator
+
 __all__ = [
     "HealRowRequest",
     "RowOutcome",
     "HealJobResult",
     "InteractionHealOrchestrator",
+    "LaunchHealOrchestrator",
     "GAP_MISSING_TRACKING",
     "GAP_NO_BLUEPRINT",
     "GAP_UNCLASSIFIED_ELEMENT",

@@ -3255,8 +3255,8 @@ class AepWebSdkAuditEngine:
 
     @staticmethod
     def _aep_score_interpretation(health_score: int) -> Dict[str, Any]:
-        """Health-score -> status/label/description, using the SAME bands + labels as the Adobe
-        engine's score_interpretation (advanced_analytics_audit_engine.py), so AEP emits the same
+        """Health-score -> status/label/description, using the SAME bands + labels as the
+        Launch engine (``core.audit.engines.launch``), so AEP emits the same
         'Critical/Poor/Fair/Good/Excellent' health label Adobe does."""
         if health_score >= 90:
             status, label, desc = "EXCELLENT", "Excellent", "All core Web SDK components implemented successfully"

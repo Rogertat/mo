@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from sqlalchemy import func
 from sqlmodel import Session
 
 from core.constants.messages import DATE_FORMAT
@@ -76,15 +75,14 @@ def find_conflicting_project(
     if not owner_norm:
         return None
 
-    query = db.query(ProjectDB).filter(
-        ProjectDB.project_domain_url == domain_url,
-        func.lower(func.trim(ProjectDB.owner)) == owner_norm,
-        ProjectDB.is_active == True,
-    )
-    if exclude_project_id is not None:
-        query = query.filter(ProjectDB.id != exclude_project_id)
+    from db.query.project_queries import list_active_projects_by_url_and_owner
 
-    for candidate in query.all():
+    for candidate in list_active_projects_by_url_and_owner(
+        db,
+        domain_url=domain_url,
+        owner_norm=owner_norm,
+        exclude_project_id=exclude_project_id,
+    ):
         if canonical_analytics_tool_key(candidate.project_analytics_tool) == tool_key:
             return candidate
     return None

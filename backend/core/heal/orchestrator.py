@@ -2,6 +2,13 @@
 
 Sequence matches architecture §13.1.5. Each step delegates to existing code
 paths / platform plugins; function bodies inside executors are not rewritten.
+
+Plan fidelity (Phase 2.6.1 — intentional):
+- Prerequisites check ``config_id`` / ``project_id`` (plus optional
+  ``prerequisites_error`` from the caller). Interaction/platform Goals checks
+  remain on the heal trigger routes before ``start_heal``.
+- ``_build_heal_plan`` assembles a context dict; gap resolution stays inside
+  platform executors (``gap_resolver`` is not invoked from this facade).
 """
 
 from __future__ import annotations
@@ -13,6 +20,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Union
 
 from core.platform.ids import normalize_platform_id, require_platform_id
 from core.platform.registry import PlatformPlugin, PlatformRegistry
+from middleware.decorators import instrument
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +67,7 @@ class HealOrchestrator:
             self.start_heal_async(platform=platform, heal_rows=heal_rows, config=config)
         )
 
+    @instrument("heal.start")
     async def start_heal_async(
         self,
         *,
@@ -114,7 +123,9 @@ class HealOrchestrator:
             if not isinstance(heal_result, dict):
                 heal_result = {"status": "completed", "result": heal_result}
 
-        # 5. Publish — skipped when executor already published (production paths).
+        # 5. Publish — production heals publish inside executors; registry
+        # IPublishService is wired (P3) but skip_publish defaults True to avoid
+        # double-publish. Opt-in with skip_publish=False + publish_context.
         publish_result = None
         skip_publish = cfg.get("skip_publish")
         if skip_publish is None:
@@ -135,6 +146,8 @@ class HealOrchestrator:
                 run_proof = True
         if run_proof:
             proof_result = await self._prove(plugin, heal_result, cfg)
+            if isinstance(proof_result, dict):
+                heal_result = {**heal_result, "proof": proof_result}
             proof_failed = self._proof_failed(proof_result)
             rollback_on_fail = cfg.get("rollback_on_fail")
             if rollback_on_fail is None:
@@ -266,8 +279,86 @@ class HealOrchestrator:
     async def _publish(
         self, plugin: PlatformPlugin, heal_result: dict, config: Dict[str, Any]
     ) -> Optional[dict]:
+        # Double-publish guard: executors may already have published (Option B path).
+        existing = heal_result.get("publish")
+        if isinstance(existing, dict):
+            status = str(existing.get("status") or "").strip().lower()
+            if status in {
+                "published",
+                "completed",
+                "succeeded",
+                "already_published",
+                "skipped",
+            } and status != "not_implemented":
+                return existing
+
+        # Phase 3.1 — allow callers / plugins to supply a pre_snapshot before publish.
         manifest = heal_result.get("manifest") or config.get("manifest") or heal_result
-        environment = str(config.get("environment") or config.get("publish_environment") or "staging")
+        if not isinstance(manifest, dict):
+            manifest = {}
+        else:
+            manifest = dict(manifest)
+
+        prior_publish = manifest.get("publish") if isinstance(manifest.get("publish"), dict) else {}
+        if str(prior_publish.get("status") or "").strip().lower() in {
+            "published",
+            "completed",
+            "succeeded",
+            "already_published",
+        } or (
+            prior_publish.get("library_id")
+            and (prior_publish.get("build_id") or prior_publish.get("version_id"))
+        ):
+            return {
+                "status": "already_published",
+                "platform": plugin.id,
+                "publish": prior_publish,
+            }
+
+        pre = config.get("pre_snapshot")
+        if isinstance(pre, dict) and pre:
+            from core.heal.manifest import set_publish_pre_snapshot
+
+            set_publish_pre_snapshot(manifest, extra=pre)
+            if isinstance(heal_result.get("manifest"), dict):
+                heal_result["manifest"] = manifest
+
+        # Merge publish_context from config so IPublishService can delegate.
+        ctx = dict(manifest.get("publish_context") or {})
+        if isinstance(config.get("publish_context"), dict):
+            ctx = {**config["publish_context"], **ctx}
+        for key in (
+            "access_token",
+            "credentials",
+            "property_id",
+            "existing_property_id",
+            "environments_result",
+            "service",
+            "autotag_service",
+            "tags_client",
+            "environment_id",
+            "client",
+            "http_client",
+            "headers",
+            "account_id",
+            "container_id",
+            "workspace_id",
+            "version_id",
+            "deploy_resource_ids",
+            "deploy_manifest",
+            "rule_ids",
+            "data_element_ids",
+            "resource_ids",
+            "library_name",
+        ):
+            if key in config and key not in ctx and config[key] is not None:
+                ctx[key] = config[key]
+        if ctx:
+            manifest["publish_context"] = ctx
+
+        environment = str(
+            config.get("environment") or config.get("publish_environment") or "staging"
+        )
         result = await _call_maybe_async(plugin.publish.publish, manifest, environment)
         return result if isinstance(result, dict) else {"result": result}
 
@@ -282,26 +373,64 @@ class HealOrchestrator:
             or ""
         )
         expected = config.get("expected_contract") or config.get("heal_plan") or heal_result
+        if isinstance(expected, dict):
+            merged = dict(expected)
+            for key in (
+                "page_data",
+                "web_data",
+                "expected_events",
+                "event_names",
+                "collector",
+                "rows",
+                "heal_rows",
+                "heal_context",
+                "manifest",
+                "deploy_manifest",
+                "completion_details",
+                "heal_plan",
+                "correlation_id",
+                "heal_url",
+                "flow",
+                "page_factory",
+            ):
+                if key in config and key not in merged:
+                    merged[key] = config[key]
+            # AEP production heal returns completion_details — preferred proof contract.
+            completion = heal_result.get("completion_details")
+            if isinstance(completion, dict) and completion:
+                for key, value in completion.items():
+                    merged.setdefault(key, value)
+            expected = merged
         result = await _call_maybe_async(plugin.proof.verify, url, expected)
         return result if isinstance(result, dict) else {"result": result}
 
     def _record_manifest(
         self, heal_result: dict, config: Dict[str, Any], platform_id: str
     ) -> Dict[str, Any]:
-        """Snapshot keys already present on heal_result; no new persistence schema."""
-        manifest = heal_result.get("manifest")
-        if isinstance(manifest, dict):
-            out = dict(manifest)
-        else:
-            out = {
-                "platform": platform_id,
+        """Build §13.5 manifest from heal result (existing columns only)."""
+        from core.heal.manifest import finalize_manifest_for_storage
+
+        manifest = heal_result.get("manifest") or heal_result.get("deploy_manifest")
+        if not isinstance(manifest, dict):
+            manifest = {
                 "implementation_id": config.get("implementation_id"),
                 "config_id": config.get("config_id"),
-                "project_id": config.get("project_id"),
-                "status": heal_result.get("status"),
             }
-        out.setdefault("platform", platform_id)
-        return out
+        publish = heal_result.get("publish") if isinstance(heal_result.get("publish"), dict) else None
+        proof = heal_result.get("proof") if isinstance(heal_result.get("proof"), dict) else None
+        if proof is None and isinstance(heal_result.get("proof_report"), dict):
+            proof = heal_result.get("proof_report")
+        return finalize_manifest_for_storage(
+            manifest,
+            platform=platform_id,
+            heal_id=config.get("heal_id") or heal_result.get("heal_id") or heal_result.get("job_id"),
+            project_id=config.get("project_id"),
+            audit_session_id=config.get("audit_session_id"),
+            actor_user_id=config.get("actor_user_id") or self.actor.get("user_id"),
+            publish=publish,
+            proof=proof,
+            status=str(heal_result.get("status") or manifest.get("status") or "verified"),
+        )
 
     def _score_delta(self, heal_result: dict, config: Dict[str, Any]) -> Optional[dict]:
         existing = heal_result.get("score_delta")

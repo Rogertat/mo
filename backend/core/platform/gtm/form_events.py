@@ -67,6 +67,13 @@ _GTM_FORM_PHASE_ALIASES: Dict[str, frozenset[str]] = {
             "form error",
             "formfielderror",
             "form_field_error",
+            # Adobe Launch / auditor phase names
+            "fielderror",
+            "field_error",
+            "field error",
+            "validationerror",
+            "validation_error",
+            "validation error",
         }
     ),
     GTM_FORM_PHASE_COMPLETE: frozenset(
@@ -208,11 +215,31 @@ def normalize_prescriptive_form_phase(phase: str) -> str:
         "formload": GTM_FORM_PHASE_LOAD,
         "formstart": GTM_FORM_PHASE_START,
         "formvalidationerror": GTM_FORM_PHASE_VALIDATION,
+        "fielderror": GTM_FORM_PHASE_VALIDATION,
+        "validationerror": GTM_FORM_PHASE_VALIDATION,
+        "formerror": GTM_FORM_PHASE_VALIDATION,
         "formcomplete": GTM_FORM_PHASE_COMPLETE,
         "formsubmitted": GTM_FORM_PHASE_COMPLETE,
+        "formsubmit": GTM_FORM_PHASE_COMPLETE,
     }
     if compact in mapping:
         return mapping[compact]
     if raw in GTM_FORM_PHASES:
         return raw
     return GTM_FORM_PHASE_START
+
+
+def filter_form_phase_pushes(
+    pushes: List[Dict[str, Any]],
+    phase: str,
+) -> List[Dict[str, Any]]:
+    """Keep adobeDataLayer/dataLayer pushes that match a form lifecycle phase."""
+    phase_key = normalize_prescriptive_form_phase(phase)
+    matched: List[Dict[str, Any]] = []
+    for push in pushes or []:
+        if not isinstance(push, dict):
+            continue
+        event_name = str(push.get("event") or push.get("eventName") or "").strip()
+        if event_name and event_matches_gtm_form_phase(event_name, phase_key):
+            matched.append(dict(push))
+    return matched

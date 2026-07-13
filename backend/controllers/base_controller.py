@@ -39,6 +39,7 @@ from middleware.jwt_auth import create_access_token, get_current_user
 from core.governance.activity_log import log_activity, log_activity_for_actor, safe_json_string
 from core.governance.deploy_authz import (
     assert_project_read_access,
+    assert_viewer_url_allowed,
     deny_viewer_write,
     require_admin,
 )
@@ -1031,26 +1032,17 @@ def build_project_query(
     is_active: Optional[bool] = True
 ):
     """Build project query with optional filters"""
-    statement = select(ProjectDB)
-    
-    # Apply filters
-    if owner:
-        statement = statement.where(ProjectDB.owner == owner)
-    if project_type:
-        statement = statement.where(ProjectDB.project_type == project_type)
-    if industry:
-        statement = statement.where(ProjectDB.project_industry == industry)
-    if platform:
-        statement = statement.where(ProjectDB.project_platform == platform)
-    if environment:
-        statement = statement.where(ProjectDB.project_environment == environment)
-    if analytics_tool:
-        statement = statement.where(ProjectDB.project_analytics_tool == analytics_tool)
-    if is_active is not None:
-        statement = statement.where(ProjectDB.is_active == is_active)
+    from db.query.project_queries import build_project_filter_statement
 
-    # Sort by creation date descending
-    return statement.order_by(desc(ProjectDB.created_date))
+    return build_project_filter_statement(
+        owner=owner,
+        project_type=project_type,
+        industry=industry,
+        platform=platform,
+        environment=environment,
+        analytics_tool=analytics_tool,
+        is_active=is_active,
+    )
 
 
 def _is_admin_user(user: UserDB) -> bool:
@@ -1086,14 +1078,9 @@ def _assert_project_access(project: ProjectDB, current_user: UserDB) -> None:
 
 def get_industry_lookup(db: Session, projects: List[ProjectDB]) -> Dict[int, str]:
     """Get industry lookup dictionary for projects"""
-    industry_lookup = {}
-    if projects:
-        industry_ids = [p.project_industry_id for p in projects if p.project_industry_id]
-        if industry_ids:
-            industry_statement = select(Industry).where(Industry.id.in_(industry_ids))
-            industries = db.exec(industry_statement).all()
-            industry_lookup = {ind.id: ind.name for ind in industries}
-    return industry_lookup
+    from db.query.project_queries import get_industry_lookup as _get_industry_lookup
+
+    return _get_industry_lookup(db, projects)
 
 # Refactored get_projects function with reduced complexity
 @router.get("/api/projects", response_model=Dict, tags=["Projects"])
@@ -1366,23 +1353,34 @@ def update_project(
 
     # Update fields using helper function
     update_project_fields(db_project, project_update)
-    
-    db.add(db_project)
-    db.commit()
-    db.refresh(db_project)
+
+    # Define Goals platform picker persists via GoalsManager (project_analytics_tool).
+    try:
+        update_payload = project_update.model_dump(exclude_unset=True)
+    except Exception:
+        update_payload = project_update.dict(exclude_unset=True)
+    if update_payload.get("project_analytics_tool") is not None:
+        from core.contract.goals import get_goals_manager, platforms_from_analytics_tool
+
+        inferred = platforms_from_analytics_tool(update_payload.get("project_analytics_tool"))
+        if inferred:
+            get_goals_manager().save_platform_selection(
+                db, project_id=project_id, platforms=inferred
+            )
+            db.refresh(db_project)
+        else:
+            db.add(db_project)
+            db.commit()
+            db.refresh(db_project)
+    else:
+        db.add(db_project)
+        db.commit()
+        db.refresh(db_project)
 
     changed_fields: List[str] = []
-    try:
-        for k, v in project_update.model_dump(exclude_unset=True).items():  # pydantic v2
-            if v is not None:
-                changed_fields.append(k)
-    except Exception:
-        try:
-            for k, v in project_update.dict(exclude_unset=True).items():  # pydantic v1 fallback
-                if v is not None:
-                    changed_fields.append(k)
-        except Exception:
-            changed_fields = []
+    for k, v in update_payload.items():
+        if v is not None:
+            changed_fields.append(k)
 
     log_activity(
         db,
@@ -1413,6 +1411,56 @@ def update_project(
         'project_detected_tools': db_project.project_detected_tools,
         'tag_management_type': db_project.tag_management_type
     }
+
+
+@router.get("/api/projects/{project_id}/platforms", response_model=Dict, tags=["Goals"])
+def get_project_platforms(
+    project_id: int,
+    db: Session = Depends(get_db_readonly),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Return Goals-stage platform selection for a project."""
+    from core.contract.goals import get_goals_manager
+
+    try:
+        return get_goals_manager().get_platform_selection(db, project_id=project_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.put("/api/projects/{project_id}/platforms", response_model=Dict, tags=["Goals"])
+def put_project_platforms(
+    project_id: int,
+    payload: Dict[str, Any] = Body(...),
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Persist Define Goals platform picker (launch / gtm / aep_websdk)."""
+    deny_viewer_write(current_user)
+    platforms = payload.get("platforms")
+    if not isinstance(platforms, list) or not platforms:
+        raise HTTPException(status_code=422, detail="platforms must be a non-empty list")
+
+    from core.contract.goals import get_goals_manager
+
+    try:
+        result = get_goals_manager().save_platform_selection(
+            db, project_id=project_id, platforms=platforms
+        )
+    except ValueError as exc:
+        detail = str(exc)
+        status = 404 if "not found" in detail.lower() else 422
+        raise HTTPException(status_code=status, detail=detail) from exc
+
+    log_activity(
+        db,
+        actor=current_user,
+        category="project",
+        action="PLATFORM_SELECTION_UPDATE",
+        description=f"Updated Goals platforms for project {project_id}",
+        details={"project_id": project_id, "platforms": result.get("platforms")},
+    )
+    return result
 
 @router.delete("/api/projects/{project_id}", response_model=Dict, tags=["Projects"])
 def delete_project(
@@ -2176,20 +2224,26 @@ def get_activity_log(
         limit = 100
         skip = 0
 
-    stmt = select(ActivityLogDB)
+    stmt_actor_id = None
     if not _is_admin(current_user):
         actor_id = getattr(current_user, "id", None)
         if actor_id is None:
             return {"count": 0, "activities": []}
-        stmt = stmt.where(ActivityLogDB.actor_user_id == actor_id)
+        stmt_actor_id = actor_id
 
-    if category and category != "all":
-        stmt = stmt.where(ActivityLogDB.category == category)
-    stmt = stmt.order_by(desc(ActivityLogDB.created_at))
+    category_filter = category if category and category != "all" else None
 
     # Fetch a bounded window then filter in Python for details search.
     _ensure_activity_schema(db)
-    window = db.exec(stmt.offset(skip).limit(limit)).all()
+    from db.query.activity_queries import list_activity
+
+    window = list_activity(
+        db,
+        actor_user_id=stmt_actor_id,
+        category=category_filter,
+        skip=skip,
+        limit=limit,
+    )
 
     q = (search or "").strip().lower()
     if q:
@@ -3132,7 +3186,7 @@ SAMPLE_CREDENTIALS = {json.dumps(autotag_form, indent=4, default=str)}
 
 def write_config_file(config_content: str):
     """Write configuration content to file"""
-    config_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "config_example.py")
+    config_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "scripts", "config_example.py")
     logger.debug(f"Writing to config file at: {config_path}")
     with open(config_path, "w", encoding="utf-8") as f:
         f.write(config_content)
@@ -3198,21 +3252,11 @@ def get_audits(
     db: Session = Depends(get_db)
 ):
     """Get all audits with optional filtering"""
-    statement = select(AuditDB)
-    
-    # Apply filters
-    if project_id:
-        statement = statement.where(AuditDB.project_id == project_id)
-    if status:
-        statement = statement.where(AuditDB.status == status)
-    
-    # Get total count first
-    total_audits = db.exec(statement).all()
-    total_count = len(total_audits)
-    
-    # Apply pagination and ordering
-    statement = statement.offset(skip).limit(limit).order_by(desc(AuditDB.created_date))
-    audits = db.exec(statement).all()
+    from db.query.audit_queries import list_audits
+
+    audits, total_count = list_audits(
+        db, project_id=project_id, status=status, skip=skip, limit=limit
+    )
     
     return {
         "count": total_count,
@@ -3514,16 +3558,21 @@ def list_project_audit_schedules(
     if page_size > 100:
         page_size = 100
 
-    statement = select(AuditScheduleDB).where(AuditScheduleDB.project_id == project_id)
+    from db.query.audit_queries import list_audit_schedules_for_project
+
     status_filter = (status or "all").lower()
     if status_filter == "active":
-        statement = statement.where(AuditScheduleDB.is_active == True)
+        active_flag: Optional[bool] = True
     elif status_filter == "inactive":
-        statement = statement.where(AuditScheduleDB.is_active == False)
+        active_flag = False
     elif not include_inactive:
-        statement = statement.where(AuditScheduleDB.is_active == True)
+        active_flag = True
+    else:
+        active_flag = None
 
-    all_schedules = db.exec(statement.order_by(desc(AuditScheduleDB.created_date))).all()
+    all_schedules = list_audit_schedules_for_project(
+        db, project_id, is_active=active_flag
+    )
     total_count = len(all_schedules)
     total_pages = max(1, (total_count + page_size - 1) // page_size)
     offset = (page - 1) * page_size
@@ -4037,7 +4086,7 @@ def detect_launchers_endpoint(
     """
     Detect whether the given URL has Adobe Launch.
     """
-    deny_viewer_write(current_user)
+    assert_viewer_url_allowed(current_user, request.url)
     try:
         result = _run_detect_launchers_sync(request.url)
         return DetectLaunchersResponse(
@@ -4067,7 +4116,7 @@ async def run_analytics_presence_audit(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Run advanced analytics presence audit with real-time logs."""
-    deny_viewer_write(current_user)
+    assert_viewer_url_allowed(current_user, request.url)
     # Verify project exists
     project = db.get(ProjectDB, request.project_id)
     if not project:
@@ -4085,18 +4134,32 @@ async def run_analytics_presence_audit(
     if request.audit_types:
         effective_platforms = list(request.audit_types)
     else:
-        single_platform = normalize_capabilities_audit_type(
-            getattr(request, "audit_type", "launch") or "launch"
-        )
-        if single_platform not in VALID_AUDIT_TYPES:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    f"Unsupported audit_type '{request.audit_type}'. "
-                    f"Expected one of: {', '.join(sorted(VALID_AUDIT_TYPES))}"
-                ),
+        # Prefer Goals-stage persisted platforms when the request omits audit_types.
+        from core.contract.goals import get_goals_manager
+
+        try:
+            stored = get_goals_manager().get_platform_selection(
+                db, project_id=request.project_id
             )
-        effective_platforms = [single_platform]
+            stored_platforms = list(stored.get("platforms") or [])
+        except ValueError:
+            stored_platforms = []
+
+        if stored_platforms:
+            effective_platforms = stored_platforms
+        else:
+            single_platform = normalize_capabilities_audit_type(
+                getattr(request, "audit_type", "launch") or "launch"
+            )
+            if single_platform not in VALID_AUDIT_TYPES:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"Unsupported audit_type '{request.audit_type}'. "
+                        f"Expected one of: {', '.join(sorted(VALID_AUDIT_TYPES))}"
+                    ),
+                )
+            effective_platforms = [single_platform]
 
     interaction_scope: Optional[List[str]] = None
     raw_scope = getattr(request, "interaction_scope", None)

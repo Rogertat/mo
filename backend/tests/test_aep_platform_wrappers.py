@@ -43,3 +43,65 @@ def test_aep_heal_executor_precomputed():
 def test_aep_proof_unverifiable_without_contract():
     result = asyncio.run(AepProofDriver().verify("https://example.com", None))
     assert result["status"] == "unverifiable"
+
+
+def test_aep_heal_executor_production_path_calls_implement(monkeypatch):
+    """Phase 3.3 — config_id + credentials routes through execute_implementation."""
+    from types import SimpleNamespace
+
+    calls = {}
+
+    async def _fake_impl(implementation_id, request, config_id):
+        calls["implementation_id"] = implementation_id
+        calls["config_id"] = config_id
+        calls["property_id"] = request.existing_property_id
+        calls["marker"] = (request.xdr_config or {}).get("aep_websdk_heal")
+
+    def _fake_completion(config_id):
+        return {
+            "flow": "aep_websdk_heal",
+            "heal_plan": {"fixes": [{"scenario_id": "aep_button_click_tracking"}]},
+            "aep_heal_manifest": {"created": [], "platform": "aep_websdk"},
+            "correlation_id": "c1",
+            "heal_url": "https://site.example",
+        }
+
+    monkeypatch.setattr(
+        "core.deploy.orchestrator.execute_implementation",
+        _fake_impl,
+    )
+    monkeypatch.setattr(
+        "core.platform.aep_websdk.plugin_heal_executor._load_completion_details",
+        _fake_completion,
+    )
+
+    impl_req = SimpleNamespace(
+        credentials=SimpleNamespace(),
+        xdr_config={"aep_websdk_heal": "aep web sdk heal"},
+        heal_context={"scenario_ids": ["aep_button_click_tracking"]},
+        existing_property_id="PR123",
+        healed_by_email=None,
+        healed_by_user_id=None,
+    )
+
+    result = asyncio.run(
+        AepHealExecutor().execute_async(
+            [],
+            {
+                "config_id": 42,
+                "implementation_id": "aep_impl_42",
+                "project_id": 7,
+                "implementation_request": impl_req,
+                "heal_context": {"scenario_ids": ["aep_button_click_tracking"]},
+                "skip_activity_log": True,
+                "skip_proof": True,
+            },
+        )
+    )
+    assert calls["implementation_id"] == "aep_impl_42"
+    assert calls["config_id"] == 42
+    assert calls["property_id"] == "PR123"
+    assert result["status"] == "completed"
+    assert result["platform"] == "aep_websdk"
+    assert result["flow"] == "aep_websdk_heal"
+    assert isinstance(result.get("manifest"), dict)

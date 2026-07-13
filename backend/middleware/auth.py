@@ -91,27 +91,21 @@ def authenticate_user(db: Session, email: str, password: str):
 
 def get_user_by_email(db: Session, email: str):
     """Get a user by email address."""
-    statement = select(UserDB).where(UserDB.email == email)
-    return db.exec(statement).first()
+    from db.query.user_queries import get_user_by_email as _get_user_by_email
+
+    return _get_user_by_email(db, email)
 
 def get_user_by_id(db: Session, user_id: int):
     """Get a user by ID."""
-    return db.get(UserDB, user_id)
+    from db.query.user_queries import get_user_by_id as _get_user_by_id
+
+    return _get_user_by_id(db, user_id)
 
 def get_users(db: Session, skip: int = 0, limit: int = 100, role: str = None):
     """Get users with optional filtering and pagination."""
-    statement = select(UserDB)
-    
-    # Add role filter if specified
-    if role:
-        statement = statement.where(UserDB.role == role)
-    
-    # Newest users first.
-    statement = statement.order_by(desc(UserDB.created_date)).offset(skip).limit(limit)
-    
-    # Execute and return results
-    users = db.exec(statement).all()
-    return users
+    from db.query.user_queries import list_users
+
+    return list_users(db, skip=skip, limit=limit, role=role)
 
 def update_user(db: Session, user_id: int, user_update):
     """Update an existing user."""
@@ -146,46 +140,34 @@ def delete_user(db: Session, user_id: int):
 
 def get_users_count(db: Session, role: str = None):
     """Get total count of users with optional role filter."""
-    statement = select(UserDB)
-    
-    if role:
-        statement = statement.where(UserDB.role == role)
-    
-    users = db.exec(statement).all()
-    return len(users)
+    from db.query.user_queries import count_users
+
+    return count_users(db, role=role)
 
 def is_email_taken(db: Session, email: str, exclude_user_id: int = None):
     """Check if an email is already taken by another user."""
-    statement = select(UserDB).where(UserDB.email == email)
-    
-    if exclude_user_id:
-        statement = statement.where(UserDB.id != exclude_user_id)
-    
-    user = db.exec(statement).first()
-    return user is not None
+    from db.query.user_queries import email_taken
+
+    return email_taken(db, email, exclude_user_id=exclude_user_id)
 
 # Enhanced user operations for better functionality
 def get_active_users(db: Session, skip: int = 0, limit: int = 100):
     """Get only active users (if you add is_active column later)."""
-    statement = select(UserDB).offset(skip).limit(limit)
-    # Uncomment this line if you add is_active column to UserDB
-    # statement = statement.where(UserDB.is_active == True)
-    
-    return db.exec(statement).all()
+    from db.query.user_queries import list_users
+
+    return list_users(db, skip=skip, limit=limit)
 
 def search_users(db: Session, search_term: str, skip: int = 0, limit: int = 100):
     """Search users by name or email."""
-    statement = select(UserDB).where(
-        (UserDB.name.contains(search_term)) | 
-        (UserDB.email.contains(search_term))
-    ).offset(skip).limit(limit)
-    
-    return db.exec(statement).all()
+    from db.query.user_queries import search_users as _search_users
+
+    return _search_users(db, search_term, skip=skip, limit=limit)
 
 def get_users_by_role(db: Session, role: str):
     """Get all users with a specific role."""
-    statement = select(UserDB).where(UserDB.role == role)
-    return db.exec(statement).all()
+    from db.query.user_queries import list_users_by_role
+
+    return list_users_by_role(db, role)
 
 # Password utilities
 def change_user_password(db: Session, user_id: int, old_password: str, new_password: str):

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """
-Advanced Analytics Audit Engine
-Adobe Analytics presence detection and validation using Playwright
+Launch (Adobe Analytics) audit engine + shared AdvancedAnalyticsAuditEngine base.
+
+GTM/GA4 entry point is ``core.audit.engines.gtm.GtmAuditEngine`` (Phase 3.5).
+Platform re-exports: ``core.platform.launch.audit_adapter``.
 """
 
 import asyncio
@@ -447,7 +449,11 @@ def _has_running_event_loop() -> bool:
         return False
 
 class AdvancedAnalyticsAuditEngine:
-    """Advanced analytics audit engine for Adobe Analytics detection."""
+    """Shared Launch/GTM audit implementation (Playwright + interaction pipeline).
+
+    Prefer ``LaunchAuditEngine`` or ``GtmAuditEngine`` at call sites. Passing
+    ``audit_type=\"gtm\"`` remains supported for backward compatibility.
+    """
     CTA_ANALYSIS_TIMEOUT_SECONDS = 300  # Capped at 300s (5min) to allow robust CTA clicks with safe timeouts
     
     def __init__(self, db: Optional[Session] = None, shared_browser=None, shared_context=None, audit_type: str = "launch"):
@@ -6721,3 +6727,17 @@ class AdvancedAnalyticsAuditEngine:
                 self.browser = None
         except Exception as e:
             logger.error(f"Error closing audit browser during cleanup: {e}")
+
+
+class LaunchAuditEngine(AdvancedAnalyticsAuditEngine):
+    """Adobe Launch / Analytics presence audit (``audit_type`` fixed to ``launch``)."""
+
+    def __init__(
+        self,
+        db: Optional[Session] = None,
+        shared_browser=None,
+        shared_context=None,
+        audit_type: str = "launch",
+    ):
+        del audit_type
+        super().__init__(db, shared_browser, shared_context, audit_type="launch")

@@ -25,7 +25,7 @@ class TestConnectionString:
         assert result == "sqlite:///./projects.db"
     
     @patch.dict('os.environ', {}, clear=True)
-    @patch('database.MYSQL_CONFIG', {
+    @patch('db.engine.MYSQL_CONFIG', {
         'host': 'localhost',
         'user': 'root',
         'password': 'testpass',
@@ -43,7 +43,7 @@ class TestConnectionString:
     
     def test_create_connection_string_with_special_characters(self):
         """Test MySQL connection string with special characters in password"""
-        with patch.dict('database.MYSQL_CONFIG', {
+        with patch.dict('db.engine.MYSQL_CONFIG', {
             'host': 'localhost',
             'user': 'root',
             'password': 'pass@word#123',
@@ -61,7 +61,7 @@ class TestDatabaseSessionManager:
     
     def test_enter_and_exit_without_exception(self):
         """Test context manager without exception"""
-        with patch('database.Session') as mock_session_class:
+        with patch('db.engine.Session') as mock_session_class:
             mock_session = Mock()
             mock_session_class.return_value = mock_session
             
@@ -76,7 +76,7 @@ class TestDatabaseSessionManager:
     
     def test_enter_and_exit_with_exception(self):
         """Test context manager with exception"""
-        with patch('database.Session') as mock_session_class:
+        with patch('db.engine.Session') as mock_session_class:
             mock_session = Mock()
             mock_session_class.return_value = mock_session
             
@@ -98,7 +98,7 @@ class TestDatabaseSessionManager:
         import pytest
         from sqlalchemy.exc import OperationalError
         
-        with patch('database.Session') as mock_session_class:
+        with patch('db.engine.Session') as mock_session_class:
             # First attempt raises error, second succeeds
             mock_session = Mock()
             mock_session_class.side_effect = [
@@ -120,7 +120,7 @@ class TestDatabaseSessionManager:
     
     def test_enter_with_all_retries_failed(self):
         """Test context manager when all retries fail"""
-        with patch('database.Session') as mock_session_class:
+        with patch('db.engine.Session') as mock_session_class:
             mock_session_class.side_effect = Exception("Connection error")
             
             manager = DatabaseSessionManager()
@@ -133,8 +133,8 @@ class TestDatabaseSessionManager:
 class TestDatabaseFunctions:
     """Test database utility functions"""
     
-    @patch('database.engine')
-    @patch('database.Session')
+    @patch('db.engine.engine')
+    @patch('db.engine.Session')
     def test_get_db_success(self, mock_session_class, mock_engine):
         """Test successful database session"""
         mock_session = Mock()
@@ -146,7 +146,7 @@ class TestDatabaseFunctions:
         
         # Mock the Session constructor to return our mock_session
         from unittest.mock import patch as mock_patch
-        with mock_patch('database.Session', return_value=mock_session):
+        with mock_patch('db.engine.Session', return_value=mock_session):
             gen = get_db()
             session = next(gen)
             
@@ -162,9 +162,9 @@ class TestDatabaseFunctions:
             mock_session.close.assert_called_once()
             mock_session.commit.assert_not_called()
     
-    @patch('database._invalidate_session_connection')
-    @patch('database.engine')
-    @patch('database.Session')
+    @patch('db.engine._invalidate_session_connection')
+    @patch('db.engine.engine')
+    @patch('db.engine.Session')
     def test_get_db_idle_rollback_operational_error(
         self, mock_session_class, mock_engine, mock_invalidate
     ):
@@ -182,7 +182,7 @@ class TestDatabaseFunctions:
         mock_session_class.return_value = mock_session
 
         from unittest.mock import patch as mock_patch
-        with mock_patch('database.Session', return_value=mock_session):
+        with mock_patch('db.engine.Session', return_value=mock_session):
             gen = get_db()
             session = next(gen)
             assert session == mock_session
@@ -196,8 +196,8 @@ class TestDatabaseFunctions:
         mock_session.close.assert_called_once()
         mock_session.commit.assert_not_called()
 
-    @patch('database.engine')
-    @patch('database.Session')
+    @patch('db.engine.engine')
+    @patch('db.engine.Session')
     def test_get_db_with_exception(self, mock_session_class, mock_engine):
         """Test database session with exception"""
         mock_session = Mock()
@@ -210,7 +210,7 @@ class TestDatabaseFunctions:
         
         # Mock the Session constructor to return our mock_session
         from unittest.mock import patch as mock_patch
-        with mock_patch('database.Session', return_value=mock_session):
+        with mock_patch('db.engine.Session', return_value=mock_session):
             gen = get_db()
             try:
                 # Get the session
@@ -256,10 +256,10 @@ class TestDatabaseFunctions:
 class TestDatabaseSetup:
     """Test database setup functions"""
     
-    @patch('database.engine')
-    @patch('database.logger')
-    @patch('database.SQLModel')
-    @patch('database.inspect')
+    @patch('db.engine.engine')
+    @patch('db.engine.logger')
+    @patch('db.engine.SQLModel')
+    @patch('db.engine.inspect')
     def test_create_db_and_tables_success(self, mock_inspect, mock_sqlmodel, mock_logger, mock_engine):
         """Test successful database table creation"""
         # Mock the engine.connect() context manager
@@ -295,17 +295,17 @@ class TestDatabaseSetup:
 
         assert result is True
     
-    @patch('database.engine')
+    @patch('db.engine.engine')
     def test_create_db_and_tables_with_error(self, mock_engine):
         """Test database table creation with error"""
         mock_engine.connect.side_effect = Exception("Connection refused")
         
-        with patch('database.logger') as mock_logger:
+        with patch('db.engine.logger') as mock_logger:
             result = create_db_and_tables()
             
             assert result is False
     
-    @patch('database.engine')
+    @patch('db.engine.engine')
     def test_test_connection_success(self, mock_engine):
         """Test successful connection test"""
         mock_connection = Mock()
@@ -315,17 +315,17 @@ class TestDatabaseSetup:
         mock_result.fetchone.return_value = ('8.0.33',)
         mock_connection.execute.return_value = mock_result
         
-        with patch('database.logger') as mock_logger:
+        with patch('db.engine.logger') as mock_logger:
             result = test_connection()
             
             assert result is True
     
-    @patch('database.engine')
+    @patch('db.engine.engine')
     def test_test_connection_failure(self, mock_engine):
         """Test connection test with failure"""
         mock_engine.connect.side_effect = Exception("Connection error")
         
-        with patch('database.logger') as mock_logger:
+        with patch('db.engine.logger') as mock_logger:
             result = test_connection()
             
             assert result is False
@@ -334,7 +334,7 @@ class TestDatabaseSetup:
 class TestPoolMonitoring:
     """Test connection pool monitoring functions"""
     
-    @patch('database.engine')
+    @patch('db.engine.engine')
     def test_monitor_pool_overflow_healthy(self, mock_engine):
         """Test pool monitoring when healthy"""
         mock_pool = Mock()
@@ -343,7 +343,7 @@ class TestPoolMonitoring:
         mock_pool.checkedout.return_value = 5
         mock_engine.pool = mock_pool
         
-        with patch('database.logger') as mock_logger:
+        with patch('db.engine.logger') as mock_logger:
             result = monitor_pool_overflow()
             
             assert result is not None
@@ -351,7 +351,7 @@ class TestPoolMonitoring:
             assert result['in_use'] == 5
             assert result['utilization_pct'] < 25
     
-    @patch('database.engine')
+    @patch('db.engine.engine')
     def test_monitor_pool_overflow_critical(self, mock_engine):
         """Test pool monitoring when critical"""
         mock_pool = Mock()
@@ -360,13 +360,13 @@ class TestPoolMonitoring:
         mock_pool.checkedout.return_value = 23  # 92% utilization
         mock_engine.pool = mock_pool
         
-        with patch('database.logger') as mock_logger:
+        with patch('db.engine.logger') as mock_logger:
             result = monitor_pool_overflow()
             
             assert result is not None
             assert result['utilization_pct'] > 90
     
-    @patch('database.engine')
+    @patch('db.engine.engine')
     def test_get_connection_pool_status(self, mock_engine):
         """Test getting connection pool status"""
         mock_pool = Mock()
@@ -375,7 +375,7 @@ class TestPoolMonitoring:
         mock_pool.checkedout.return_value = 5
         mock_engine.pool = mock_pool
         
-        with patch('database.os') as mock_os:
+        with patch('db.engine.os') as mock_os:
             mock_os.getenv.return_value = 'development'
             
             result = get_connection_pool_status()
@@ -387,12 +387,12 @@ class TestPoolMonitoring:
             assert result['checked_out'] == 5
             assert 'status' in result
     
-    @patch('database.engine')
+    @patch('db.engine.engine')
     def test_get_connection_pool_status_error(self, mock_engine):
         """Test getting connection pool status with error"""
         mock_engine.pool = None
         
-        with patch('database.logger') as mock_logger:
+        with patch('db.engine.logger') as mock_logger:
             result = get_connection_pool_status()
             
             assert result is not None
@@ -402,8 +402,8 @@ class TestPoolMonitoring:
 class TestHealthCheck:
     """Test health check function"""
     
-    @patch('database.engine')
-    @patch('database.Session')
+    @patch('db.engine.engine')
+    @patch('db.engine.Session')
     def test_health_check_healthy(self, mock_session_class, mock_engine):
         """Test healthy database check"""
         mock_session = Mock()
@@ -416,8 +416,8 @@ class TestHealthCheck:
         mock_pool.checkedout.return_value = 3
         mock_engine.pool = mock_pool
         
-        with patch('database.get_connection_pool_status', return_value={'status': 'healthy'}):
-            with patch('database.datetime') as mock_datetime:
+        with patch('db.engine.get_connection_pool_status', return_value={'status': 'healthy'}):
+            with patch('db.engine.datetime') as mock_datetime:
                 mock_datetime.now.return_value.isoformat.return_value = '2024-01-01T00:00:00'
                 
                 result = health_check()
@@ -426,15 +426,15 @@ class TestHealthCheck:
                 assert result['database'] == 'healthy'
                 assert result['connection_test'] == 'passed'
     
-    @patch('database.engine')
+    @patch('db.engine.engine')
     def test_health_check_unhealthy(self, mock_engine):
         """Test unhealthy database check"""
         mock_engine.pool = None
         
-        with patch('database.Session') as mock_session_class:
+        with patch('db.engine.Session') as mock_session_class:
             mock_session_class.side_effect = Exception("Connection error")
             
-            with patch('database.logger'):
+            with patch('db.engine.logger'):
                 result = health_check()
                 
                 assert result is not None
@@ -445,7 +445,7 @@ class TestHealthCheck:
 class TestEnvironmentVariables:
     """Test environment variable handling"""
     
-    @patch('database.os')
+    @patch('db.engine.os')
     def test_environment_detection(self, mock_os):
         """Test environment detection"""
         # Test production environment
