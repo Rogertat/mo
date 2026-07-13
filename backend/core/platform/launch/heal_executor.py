@@ -139,4 +139,20 @@ class LaunchHealExecutor:
             correlation_id=cfg.get("correlation_id"),
             proof_driver=cfg.get("proof_driver"),
         )
-        return _heal_job_result_to_dict(result)
+        out = _heal_job_result_to_dict(result)
+        from core.heal.manifest import finalize_manifest_for_storage
+
+        raw_manifest = out.get("manifest") or cfg.get("manifest") or {
+            "created": [],
+            "updated": [],
+        }
+        out["manifest"] = finalize_manifest_for_storage(
+            raw_manifest if isinstance(raw_manifest, dict) else {},
+            platform="launch",
+            heal_id=cfg.get("heal_id") or out.get("job_id"),
+            project_id=cfg.get("project_id"),
+            audit_session_id=cfg.get("audit_session_id"),
+            actor_user_id=cfg.get("actor_user_id"),
+            status=str(out.get("status") or "verified"),
+        )
+        return out

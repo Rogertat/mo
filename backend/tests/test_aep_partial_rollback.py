@@ -310,7 +310,13 @@ def test_endpoint_partial_rollback_flow(partial_harness):
     assert body["partial"] is True
     assert body["remaining_active_rules"] == 1
     m = config.completion_details["aep_heal_manifest"]
-    flags = {r["scenario_id"]: bool(r.get("rolled_back")) for r in m["created"]["rules"]}
+    created = m.get("created")
+    created_rules = (
+        [r for r in created if isinstance(r, dict) and str(r.get("type") or "rule") in ("rule", "rules")]
+        if isinstance(created, list)
+        else list((created or {}).get("rules") or [])
+    )
+    flags = {r["scenario_id"]: bool(r.get("rolled_back")) for r in created_rules}
     assert flags == {"aep_cta_1": False, "aep_cta_2": True}
     assert not m.get("rolled_back")
     assert config.auto_tag_status == "completed"  # deploy still active

@@ -47,7 +47,7 @@ from db.query.autotag_config_queries import (
 )
 
 from core.platform.launch.manifest import filter_manifest_for_rollback, manifest_rollback_resource_ids
-
+from core.heal.manifest import as_nested_buckets
 from core.heal.launch.core.history import (
 
     load_adobe_heal_history_entry,
@@ -132,6 +132,61 @@ def _not_found_message(implementation_id: str) -> str:
 
 
 
+
+
+async def _restore_updated_entities(
+    access_token: str,
+    credentials: AdobeCredentials,
+    updated: Dict[str, List[Dict[str, Any]]],
+) -> Tuple[Dict[str, List[Dict[str, str]]], List[str]]:
+    """Restore ``updated`` entities to ``prior_state`` before deleting ``created`` (§13.1.6)."""
+    restored: Dict[str, List[Dict[str, str]]] = {"rules": [], "data_elements": []}
+    errors: List[str] = []
+
+    for resource_type in ("rules", "data_elements"):
+        for item in updated.get(resource_type) or []:
+            if not isinstance(item, dict):
+                continue
+            resource_id = str(item.get("id") or "").strip()
+            resource_name = str(item.get("name") or "").strip()
+            prior_state = item.get("prior_state")
+            if not resource_id:
+                continue
+            if not isinstance(prior_state, dict) or not prior_state:
+                errors.append(
+                    f"{resource_type[:-1]} {resource_name or resource_id}: missing prior_state"
+                )
+                continue
+            attributes = prior_state.get("attributes")
+            if not isinstance(attributes, dict) or not attributes:
+                # Accept a bare attributes dict stored as prior_state itself.
+                attributes = {
+                    key: value
+                    for key, value in prior_state.items()
+                    if key not in {"components", "id", "type", "relationships"}
+                }
+            if not attributes:
+                errors.append(
+                    f"{resource_type[:-1]} {resource_name or resource_id}: empty prior_state attributes"
+                )
+                continue
+            try:
+                await autotag_service._patch_launch_resource_attributes(
+                    access_token,
+                    credentials,
+                    resource_type,
+                    resource_id,
+                    attributes,
+                    resource_name=resource_name,
+                )
+                restored[resource_type].append({"id": resource_id, "name": resource_name})
+            except Exception as exc:  # noqa: BLE001
+                errors.append(
+                    f"{resource_type[:-1]} {resource_name or resource_id}: restore failed ({exc})"
+                )
+            time.sleep(DELETE_PACE_SEC)
+
+    return restored, errors
 
 
 async def _delete_manifest_entities(
@@ -498,7 +553,8 @@ async def execute_adobe_rollback(
 
     )
 
-    created = scoped.get("created") or {}
+    created = as_nested_buckets(scoped, field="created", platform="launch")
+    updated = as_nested_buckets(scoped, field="updated", platform="launch")
 
 
 
@@ -563,6 +619,11 @@ async def execute_adobe_rollback(
 
 
     access_token = await autotag_service.authenticate(credentials)
+
+    # §13.1.6 step 1 — restore updated entities to prior_state before deleting created.
+    restored, restore_errors = await _restore_updated_entities(
+        access_token, credentials, updated
+    )
 
     rollback_resource_ids = manifest_rollback_resource_ids(created)
 
@@ -629,6 +690,7 @@ async def execute_adobe_rollback(
 
 
     deleted, errors = await _delete_manifest_entities(access_token, credentials, created)
+    errors = list(restore_errors) + list(errors)
 
 
 
@@ -648,7 +710,7 @@ async def execute_adobe_rollback(
 
         )
 
-    if errors and not any(deleted.values()) and not library_build.get("library_id"):
+    if errors and not any(deleted.values()) and not any(restored.values()) and not library_build.get("library_id"):
 
         raise ExternalServiceError(
 
@@ -663,6 +725,8 @@ async def execute_adobe_rollback(
     rollback_result = {
 
         "deleted": deleted,
+
+        "restored": restored,
 
         "errors": errors,
 
@@ -713,6 +777,8 @@ async def execute_adobe_rollback(
         "adobe_rollback_status": "completed",
 
         "deleted": deleted,
+
+        "restored": restored,
 
         "errors": errors,
 

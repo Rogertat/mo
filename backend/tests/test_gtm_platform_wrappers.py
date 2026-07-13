@@ -26,10 +26,23 @@ def test_registry_gtm_uses_concrete_wrappers():
     PlatformRegistry.clear_cache()
 
 
-def test_gtm_proof_driver_returns_not_implemented():
-    result = asyncio.run(GtmProofDriver().verify("https://example.com", {}))
-    assert result["status"] == "not_implemented"
-    assert result["reason"] == "GTM proof in heal loop lands in Step 3.2"
+def test_gtm_proof_driver_passes_with_injected_page_data():
+    result = asyncio.run(
+        GtmProofDriver().verify(
+            "https://example.com",
+            {
+                "page_data": {
+                    "detected": True,
+                    "gtm_container_detected": True,
+                    "data_layer": [{"event": "page_view"}],
+                    "ga4_events": [{"event_name": "page_view"}],
+                    "formtype": [{"Form": "No"}],
+                }
+            },
+        )
+    )
+    assert result["status"] == "passed"
+    assert result["reason"] == "g_collect_and_datalayer_ok"
 
 
 def test_gtm_rollback_missing_db_skips():

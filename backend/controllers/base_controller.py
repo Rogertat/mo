@@ -39,6 +39,7 @@ from middleware.jwt_auth import create_access_token, get_current_user
 from core.governance.activity_log import log_activity, log_activity_for_actor, safe_json_string
 from core.governance.deploy_authz import (
     assert_project_read_access,
+    assert_viewer_url_allowed,
     deny_viewer_write,
     require_admin,
 )
@@ -4037,7 +4038,7 @@ def detect_launchers_endpoint(
     """
     Detect whether the given URL has Adobe Launch.
     """
-    deny_viewer_write(current_user)
+    assert_viewer_url_allowed(current_user, request.url)
     try:
         result = _run_detect_launchers_sync(request.url)
         return DetectLaunchersResponse(
@@ -4067,7 +4068,7 @@ async def run_analytics_presence_audit(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Run advanced analytics presence audit with real-time logs."""
-    deny_viewer_write(current_user)
+    assert_viewer_url_allowed(current_user, request.url)
     # Verify project exists
     project = db.get(ProjectDB, request.project_id)
     if not project:

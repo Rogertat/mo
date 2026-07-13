@@ -15,6 +15,7 @@ from core.platform.gtm.rollback import execute_gtm_rollback
 from core.platform.ids import require_platform_id
 from core.platform.launch.rollback import execute_adobe_rollback
 from core.platform.registry import PlatformRegistry
+from middleware.decorators import instrument
 
 MaybeAsync = Union[Callable[..., Any], Callable[..., Awaitable[Any]]]
 
@@ -55,6 +56,7 @@ class RollbackOrchestrator:
             self.rollback_async(platform=platform, manifest=manifest, scope=scope)
         )
 
+    @instrument("rollback.start")
     async def rollback_async(
         self,
         *,

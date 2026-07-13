@@ -107,13 +107,11 @@ VIEWER_WRITE_CALLS = [
     ("post", "/api/audit-schedules/1/run-now", None),
     ("post", "/api/analytics-presence-audit/some-session/cancel", None),
     ("delete", "/api/analytics-presence-audit/1", None),
-    ("post", "/api/audit/detect-launchers", {"url": "https://example.com"}),
     ("put", "/api/settings/integrations/web-proxy", {"enabled": True}),
     ("put", "/api/settings/integrations/inactive-pixel-archive", {"enabled": True}),
     ("put", "/api/xrapper", {"project_id": 1}),
     ("post", "/api/validation/validate-sync", {"project_id": 1}),
     ("post", "/api/validation/abort", None),
-    ("post", "/api/quick-analytics-scan", {"project_id": 1, "url": "https://example.com"}),
 ]
 
 

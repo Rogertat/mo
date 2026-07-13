@@ -185,8 +185,10 @@ class AepHealRunLogger:
         self._details("HEAL PLAN\n" + _dump(plan) + "\n")
 
     def log_manifest(self, manifest: Optional[Dict[str, Any]], label: str = "manifest") -> None:
+        from core.heal.manifest import as_nested_buckets
+
         m = manifest or {}
-        created = m.get("created") or {}
+        created = as_nested_buckets(m, field="created", platform="aep_websdk")
         self._summary(
             f"{label}: rules={[x.get('id') for x in created.get('rules', [])]} "
             f"data_elements={[x.get('id') for x in created.get('data_elements', [])]} "

@@ -13,11 +13,16 @@ from pathlib import Path
 from database import get_db
 from models import AutotagDB, ProjectDB
 from models.autotag_schemas import Autotag
+from middleware.rbac import require_admin_user
 
 logger = logging.getLogger(__name__)
 
 from models.adobe_aep_schemas import AdobeOAuthTokenResponse, RuleAttributes, RuleRequest, RuleData, PropertyAttributes, PropertyRequest, PropertyData, PropertyResponseAttributes, PropertyResponse, CreatePropertyRequest, AdobeFormatPropertyRequest, DynamicPropertyParams, DynamicPropertyRequest, DynamicAdobeFormatPropertyRequest, PropertyWithExtensionsRequest, AdobeFormatWithExtensionsRequest, PropertyWithExtensionsResponse, ExtensionTemplate, ExtensionCreationResult, ExtensionBatchRequest, ExtensionBatchResponse, TokenRequestParams, ReactorListPropertiesBody, AepListSchemasBody, DataElementAttributes, DataElementRelationshipExtension, DataElementRelationships, DataElementRequest, DataElementData, SimpleDataElementRequest, DynamicDataElementRequest, BulkDataElementItem, BulkDataElementRequest, BulkDataElementDynamicRequest, DataElementCreationResult, BulkDataElementResponse, DataElementTemplate, RuleWithCredentialsRequest, LaunchSetupSummaryBody
-router = APIRouter(prefix="/api/adobe", tags=["Adobe AEP Integration"])
+router = APIRouter(
+    prefix="/api/adobe",
+    tags=["Adobe AEP Integration"],
+    dependencies=[Depends(require_admin_user)],
+)
 
 # ============================================================================
 # CONSTANTS - Addressing repeated literals issue
@@ -51,6 +56,7 @@ from core.constants.adobe_aep import (
     TOKEN_SUCCESS_MESSAGE,
 )
 from core.constants.messages import AUTOTAG_CONFIG_NOT_FOUND, DOMAIN_REGEX
+from core.platform.launch.auth_client import AdobeAuthService, token_storage
 
 # Comprehensive Pydantic Models for Adobe AEP API
 
@@ -77,134 +83,10 @@ from core.constants.messages import AUTOTAG_CONFIG_NOT_FOUND, DOMAIN_REGEX
 
 
 
-# In-memory token storage (in production, use Redis or database)
-token_storage: Dict[str, Any] = {}
-
 # Pydantic Models for Dynamic Token Request
 
 
 
-
-class AdobeAuthService:
-    @staticmethod
-    async def get_access_token(autotag_config: AutotagDB) -> str:
-        """Get access token using autotag configuration"""
-        if AdobeAuthService._is_token_valid(autotag_config.id):
-            return token_storage[f"token_{autotag_config.id}"]["access_token"]
-        
-        return await AdobeAuthService._fetch_new_token(autotag_config)
-    
-    @staticmethod
-    async def get_access_token_dynamic(token_params: TokenRequestParams) -> str:
-        """Get access token using dynamic parameters from client"""
-        token_key = f"dynamic_token_{token_params.api_key}"
-        
-        if AdobeAuthService._is_dynamic_token_valid(token_key):
-            return token_storage[token_key]["access_token"]
-        
-        return await AdobeAuthService._fetch_new_token_dynamic(token_params)
-    
-    @staticmethod
-    def _is_token_valid(config_id: int) -> bool:
-        """Check if stored token is still valid"""
-        token_key = f"token_{config_id}"
-        if token_key not in token_storage:
-            return False
-        
-        expires_at = token_storage[token_key].get("expires_at")
-        if not expires_at:
-            return False
-        
-        return datetime.now() < expires_at
-    
-    @staticmethod
-    def _is_dynamic_token_valid(token_key: str) -> bool:
-        """Check if stored dynamic token is still valid"""
-        if token_key not in token_storage:
-            return False
-        
-        expires_at = token_storage[token_key].get("expires_at")
-        if not expires_at:
-            return False
-        
-        return datetime.now() < expires_at
-    
-    @staticmethod
-    async def _fetch_new_token(autotag_config: AutotagDB) -> str:
-        """Fetch new token from Adobe IMS"""
-        params = {
-            "grant_type": "client_credentials",
-            "client_id": autotag_config.client_id,
-            "client_secret": autotag_config.client_secret,
-            "scope": autotag_config.scopes
-        }
-        
-        ims_url = "https://ims-na1.adobelogin.com/ims/token/v2"
-        
-        async with httpx.AsyncClient() as client:
-            response = await client.post(
-                ims_url,
-                params=params,
-                headers={"Content-Type": "application/x-www-form-urlencoded"}
-            )
-            
-            if response.status_code != 200:
-                raise HTTPException(
-                    status_code=401,
-                    detail=f"OAuth authentication failed: {response.text}"
-                )
-            
-            token_data = response.json()
-            
-            # Store token with expiration
-            expires_at = datetime.now() + timedelta(seconds=token_data["expires_in"] - 300)
-            token_key = f"token_{autotag_config.id}"
-            token_storage[token_key] = {
-                "access_token": token_data["access_token"],
-                "token_type": token_data["token_type"],
-                "expires_in": token_data["expires_in"],
-                "expires_at": expires_at
-            }
-            
-            return token_data["access_token"]
-    
-    @staticmethod
-    async def _fetch_new_token_dynamic(token_params: TokenRequestParams) -> str:
-        """Fetch new token from Adobe IMS using dynamic parameters (IMS token v3, form body per AEP Postman)."""
-        form_body = {
-            "grant_type": "client_credentials",
-            "client_id": token_params.api_key,
-            "client_secret": token_params.client_secret,
-            "scope": token_params.scopes,
-        }
-        ims_token_url = f"{token_params.ims}/ims/token/v3"
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            response = await client.post(
-                ims_token_url,
-                data=form_body,
-                headers={"Content-Type": "application/x-www-form-urlencoded"},
-            )
-            if response.status_code != 200:
-                raise HTTPException(
-                    status_code=401,
-                    detail=f"OAuth authentication failed: {response.text}",
-                )
-            
-            token_data = response.json()
-            
-            # Store token with expiration
-            expires_at = datetime.now() + timedelta(seconds=token_data["expires_in"] - 300)
-            token_key = f"dynamic_token_{token_params.api_key}"
-            token_storage[token_key] = {
-                "access_token": token_data["access_token"],
-                "token_type": token_data["token_type"],
-                "expires_in": token_data["expires_in"],
-                "expires_at": expires_at,
-                "client_id": token_params.api_key,
-                "ims": token_params.ims
-            }
-            
-            return token_data["access_token"]
 
 class AdobePropertyService:
     @staticmethod

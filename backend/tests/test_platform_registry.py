@@ -77,20 +77,22 @@ def test_honest_capabilities_launch():
     assert caps["rollback"] is True
 
 
-def test_honest_capabilities_gtm_proof_false():
+def test_honest_capabilities_gtm_proof_true():
     caps = get_capabilities("gtm")
     assert caps["audit"] is True
     assert caps["heal"] is True
-    assert caps["proof"] is False
-    assert supports("gtm", "proof") is False
+    assert caps["proof"] is True
+    assert supports("gtm", "proof") is True
 
 
-def test_honest_capabilities_aep_heal_false():
+def test_honest_capabilities_aep_heal_true():
     caps = get_capabilities("aep_websdk")
     assert caps["audit"] is True
-    assert caps["heal"] is False
-    assert caps["proof"] is False
-    assert caps["rollback"] is False
+    assert caps["heal"] is True
+    assert caps["proof"] is True
+    assert caps["rollback"] is True
+    assert supports("aep_websdk", "heal") is True
+    assert supports("aep", "proof") is True
 
 
 def test_plugin_capabilities_matches_matrix():
@@ -103,7 +105,20 @@ def test_all_capabilities_covers_three_platforms():
     assert set(matrix.keys()) == {PLATFORM_LAUNCH, PLATFORM_GTM, PLATFORM_AEP_WEBSDK}
 
 
-def test_stub_proof_returns_not_implemented():
+def test_gtm_proof_driver_runs_with_injected_page_data():
     plugin = PlatformRegistry.get("gtm")
-    result = asyncio.run(plugin.proof.verify("https://example.com", {}))
-    assert result["status"] == "not_implemented"
+    result = asyncio.run(
+        plugin.proof.verify(
+            "https://example.com",
+            {
+                "page_data": {
+                    "detected": True,
+                    "gtm_container_detected": True,
+                    "data_layer": [{"event": "page_view"}],
+                    "ga4_events": [{"event_name": "page_view"}],
+                    "formtype": [{"Form": "No"}],
+                }
+            },
+        )
+    )
+    assert result["status"] == "passed"

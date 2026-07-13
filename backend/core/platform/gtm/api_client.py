@@ -40,6 +40,79 @@ def container_api_base(account_id: str, container_id: str) -> str:
     )
 
 
+def get_live_container_version_id(
+    client: httpx.Client,
+    headers: Dict[str, str],
+    account_id: str,
+    container_id: str,
+) -> Optional[str]:
+    """Return the currently live/published container version id, if any."""
+    base = container_api_base(account_id, container_id)
+    live_resp = client.get(f"{base}/environments/live", headers=headers)
+    if live_resp.status_code == 200:
+        data = (
+            live_resp.json()
+            if live_resp.headers.get("content-type", "").startswith("application/json")
+            else {}
+        )
+        version_id = str(
+            data.get("containerVersionId")
+            or ((data.get("containerVersion") or {}).get("containerVersionId"))
+            or ""
+        ).strip()
+        if version_id:
+            return version_id
+
+    headers_resp = client.get(f"{base}/version_headers", headers=headers)
+    if headers_resp.status_code != 200:
+        return None
+    payload = (
+        headers_resp.json()
+        if headers_resp.headers.get("content-type", "").startswith("application/json")
+        else {}
+    )
+    best_id = None
+    best_num = -1
+    for item in payload.get("containerVersionHeader") or []:
+        if not isinstance(item, dict) or item.get("deleted"):
+            continue
+        version_id = str(item.get("containerVersionId") or "").strip()
+        if not version_id:
+            continue
+        try:
+            num = int(item.get("num") or 0)
+        except (TypeError, ValueError):
+            num = 0
+        if num >= best_num:
+            best_num = num
+            best_id = version_id
+    return best_id
+
+
+def republish_container_version(
+    client: httpx.Client,
+    headers: Dict[str, str],
+    account_id: str,
+    container_id: str,
+    version_id: str,
+) -> str:
+    """Republish an existing container version (Option B / pre_snapshot restore)."""
+    version_id = str(version_id or "").strip()
+    if not version_id:
+        raise RuntimeError("GTM pre_snapshot version_id is required to republish")
+    publish_path = f"accounts/{account_id}/containers/{container_id}/versions/{version_id}"
+    publish_resp = client.post(
+        f"https://tagmanager.googleapis.com/tagmanager/v2/{publish_path}:publish",
+        headers=headers,
+        json={},
+    )
+    if publish_resp.status_code not in (200, 201):
+        raise RuntimeError(
+            f"GTM version republish failed: {publish_resp.status_code} {publish_resp.text}"
+        )
+    return version_id
+
+
 def apply_workspace_to_schema(schema: Dict[str, Any], workspace_id: str) -> Dict[str, Any]:
     wid = str(workspace_id or "").strip()
     if wid:

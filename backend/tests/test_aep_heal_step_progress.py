@@ -217,5 +217,10 @@ async def test_execute_implementation_heal_branch_uses_short_steps_and_finalizes
 
     # And the rollback contract still holds: the manifest is persisted for /aep/rollback.
     assert fake_config.completion_details["flow"] == "aep_websdk_heal"
-    assert fake_config.completion_details["aep_heal_manifest"]["created"]["rules"]
+    stored_manifest = fake_config.completion_details["aep_heal_manifest"]
+    created = stored_manifest["created"]
+    if isinstance(created, list):
+        assert any(str(item.get("type") or "") in ("rule", "rules") for item in created)
+    else:
+        assert created["rules"]
     assert fake_config.auto_tag_status == "completed"

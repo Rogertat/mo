@@ -68,6 +68,7 @@ def record_updated(
     *,
     event_name: Optional[str] = None,
     is_base: bool = False,
+    prior_state: Optional[Dict[str, Any]] = None,
 ) -> None:
     entry: Dict[str, Any] = {
         "id": str(entity_id or "").strip(),
@@ -77,11 +78,18 @@ def record_updated(
         entry["event_name"] = str(event_name)
     if is_base:
         entry["is_base"] = True
+    if isinstance(prior_state, dict) and prior_state:
+        entry["prior_state"] = deepcopy(prior_state)
     if not entry["id"] or not entry["name"]:
         return
     bucket = manifest.setdefault("updated", {}).setdefault(entity_type, [])
-    if not any(item.get("id") == entry["id"] for item in bucket):
-        bucket.append(entry)
+    for index, item in enumerate(bucket):
+        if item.get("id") == entry["id"]:
+            if entry.get("prior_state") is None and item.get("prior_state") is not None:
+                entry["prior_state"] = deepcopy(item["prior_state"])
+            bucket[index] = {**item, **entry}
+            return
+    bucket.append(entry)
 
 
 def filter_manifest_for_rollback(
@@ -90,7 +98,7 @@ def filter_manifest_for_rollback(
     event_names: Optional[List[str]] = None,
     include_base: bool = False,
 ) -> Dict[str, Any]:
-    """Return a shallow copy of manifest limited to entities safe to delete."""
+    """Return a shallow copy of manifest limited to entities safe to delete/restore."""
     out = deepcopy(manifest)
     event_filter = {str(e).strip().lower() for e in (event_names or []) if str(e).strip()}
 
@@ -106,9 +114,35 @@ def filter_manifest_for_rollback(
             return True
         return False
 
-    for entity_type in ("tags", "triggers", "variables"):
-        created = out.get("created", {}).get(entity_type, [])
-        out.setdefault("created", {})[entity_type] = [
-            item for item in created if keep_entity(item)
-        ]
+    type_aliases = {
+        "tag": "tags",
+        "tags": "tags",
+        "trigger": "triggers",
+        "triggers": "triggers",
+        "variable": "variables",
+        "variables": "variables",
+    }
+
+    def _filter_bucket(field: str) -> None:
+        bucket = out.get(field)
+        if isinstance(bucket, list):
+            out[field] = [
+                item
+                for item in bucket
+                if isinstance(item, dict)
+                and keep_entity(item)
+                and type_aliases.get(str(item.get("type") or "").strip().lower())
+            ]
+            return
+        nested = out.setdefault(field, {})
+        if not isinstance(nested, dict):
+            out[field] = {"tags": [], "triggers": [], "variables": []}
+            return
+        for entity_type in ("tags", "triggers", "variables"):
+            nested[entity_type] = [
+                item for item in nested.get(entity_type, []) if keep_entity(item)
+            ]
+
+    _filter_bucket("created")
+    _filter_bucket("updated")
     return out

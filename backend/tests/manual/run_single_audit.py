@@ -40,9 +40,13 @@ def _build_engine(audit_type: str):
         from core.audit.engines.aep import AepWebSdkAuditEngine
 
         return AepWebSdkAuditEngine(db=None)
-    from core.audit.engines.launch import AdvancedAnalyticsAuditEngine
+    if audit_type == "gtm":
+        from core.audit.engines.gtm import GtmAuditEngine
 
-    return AdvancedAnalyticsAuditEngine(None, audit_type=audit_type)
+        return GtmAuditEngine(None)
+    from core.audit.engines.launch import LaunchAuditEngine
+
+    return LaunchAuditEngine(None)
 
 
 def _row_key(scenario: dict) -> str:

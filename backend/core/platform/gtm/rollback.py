@@ -15,11 +15,17 @@ from sqlmodel import Session, select
 from database import engine
 from models import AutotagConfigureDB
 from core.platform.gtm.manifest import filter_manifest_for_rollback
+from core.heal.manifest import (
+    as_nested_buckets,
+    finalize_manifest_for_storage,
+    get_publish_pre_snapshot,
+)
 from core.platform.gtm.api_client import (
     extract_post_publish_workspace_id,
     fetch_entities_by_name,
     persist_workspace_on_config,
     publish_workspace_version,
+    republish_container_version,
     resolve_or_create_deploy_workspace,
     resolve_entity_id_for_delete,
     workspace_api_base,
@@ -172,6 +178,63 @@ def _gtm_delete(
     return False, f"{resp.status_code} {resp.text}"
 
 
+def _restore_updated_entities(
+    client: httpx.Client,
+    headers: Dict[str, str],
+    base: str,
+    updated: Dict[str, List[Dict[str, Any]]],
+) -> Tuple[Dict[str, List[Dict[str, str]]], List[str]]:
+    """PUT ``prior_state`` payloads back onto updated workspace entities (§13.1.6)."""
+    restored: Dict[str, List[Dict[str, str]]] = {
+        "tags": [],
+        "triggers": [],
+        "variables": [],
+    }
+    errors: List[str] = []
+    for entity_type in ("tags", "triggers", "variables"):
+        for item in updated.get(entity_type) or []:
+            if not isinstance(item, dict):
+                continue
+            entity_id = str(item.get("id") or "").strip()
+            name = str(item.get("name") or "").strip()
+            prior_state = item.get("prior_state")
+            if not entity_id:
+                continue
+            if not isinstance(prior_state, dict) or not prior_state:
+                errors.append(f"{entity_type[:-1]} {name or entity_id}: missing prior_state")
+                continue
+            payload = dict(prior_state)
+            # Ensure id/name survive even if prior_state omitted them.
+            id_key = {"tags": "tagId", "triggers": "triggerId", "variables": "variableId"}[
+                entity_type
+            ]
+            payload.setdefault(id_key, entity_id)
+            if name:
+                payload.setdefault("name", name)
+            ok, err = _gtm_put(client, headers, f"{base}/{entity_type}/{entity_id}", payload)
+            if ok:
+                restored[entity_type].append({"id": entity_id, "name": name})
+            else:
+                errors.append(f"{entity_type[:-1]} {name or entity_id}: {err}")
+            time.sleep(2.1)
+    return restored, errors
+
+
+def _gtm_put(
+    client: httpx.Client,
+    headers: Dict[str, str],
+    url: str,
+    payload: Dict[str, Any],
+) -> Tuple[bool, str]:
+    try:
+        resp = client.put(url, headers=headers, json=payload)
+        if resp.status_code in (200, 201):
+            return True, ""
+        return False, f"{resp.status_code} {resp.text}"
+    except Exception as exc:  # noqa: BLE001
+        return False, str(exc)
+
+
 def _delete_manifest_entities(
     client: httpx.Client,
     headers: Dict[str, str],
@@ -238,7 +301,8 @@ def execute_gtm_rollback(
         event_names=event_names,
         include_base=include_base,
     )
-    created = scoped.get("created") or {}
+    created = as_nested_buckets(scoped, field="created", platform="gtm")
+    updated = as_nested_buckets(scoped, field="updated", platform="gtm")
 
     try:
         schema = json.loads(config.auto_tag_schema_details or "{}")
@@ -275,6 +339,8 @@ def execute_gtm_rollback(
     ]
 
     workspace_name = str(schema.get("gtm_workspace_name") or "").strip()
+    pre_snapshot = get_publish_pre_snapshot(manifest)
+    pre_version_id = str(pre_snapshot.get("version_id") or "").strip()
 
     with httpx.Client(timeout=30.0) as client:
         workspace_id, _ = resolve_or_create_deploy_workspace(
@@ -286,9 +352,16 @@ def execute_gtm_rollback(
             preferred_workspace_name=workspace_name or None,
         )
         base = workspace_api_base(account_id, container_id, workspace_id)
-        deleted, errors = _delete_manifest_entities(client, headers, base, created)
 
-        if errors and not any(deleted.values()):
+        # §13.1.6 step 1 — restore updated entities before deleting created.
+        restored, restore_errors = _restore_updated_entities(
+            client, headers, base, updated
+        )
+
+        deleted, errors = _delete_manifest_entities(client, headers, base, created)
+        errors = list(restore_errors) + list(errors)
+
+        if errors and not any(deleted.values()) and not any(restored.values()) and not pre_version_id:
             if any("workspace_submitted" in e for e in errors):
                 workspace_id, _ = resolve_or_create_deploy_workspace(
                     client,
@@ -298,19 +371,33 @@ def execute_gtm_rollback(
                     preferred_workspace_name=workspace_name or None,
                 )
                 base = workspace_api_base(account_id, container_id, workspace_id)
+                restored, restore_errors = _restore_updated_entities(
+                    client, headers, base, updated
+                )
                 deleted, errors = _delete_manifest_entities(client, headers, base, created)
+                errors = list(restore_errors) + list(errors)
 
-        if errors and not any(deleted.values()):
+        if errors and not any(deleted.values()) and not any(restored.values()) and not pre_version_id:
             raise RuntimeError("; ".join(errors[:8]))
 
-        published_version_id, new_workspace_id = publish_workspace_version(
-            client,
-            headers,
-            base,
-            account_id,
-            container_id,
-            version_label=f"Auto Analytics GTM Rollback {int(time.time())}",
-        )
+        new_workspace_id: Optional[str] = None
+        if pre_version_id:
+            published_version_id = republish_container_version(
+                client,
+                headers,
+                account_id,
+                container_id,
+                pre_version_id,
+            )
+        else:
+            published_version_id, new_workspace_id = publish_workspace_version(
+                client,
+                headers,
+                base,
+                account_id,
+                container_id,
+                version_label=f"Auto Analytics GTM Rollback {int(time.time())}",
+            )
 
     active_workspace = new_workspace_id or workspace_id
     if active_workspace:
@@ -329,10 +416,12 @@ def execute_gtm_rollback(
         "status": "completed",
         "gtm_rollback_status": "completed",
         "deleted": deleted,
+        "restored": restored,
         "errors": errors,
         "published_version_id": published_version_id,
         "workspace_id": workspace_id,
         "post_publish_workspace_id": new_workspace_id or workspace_id,
+        "pre_snapshot_restored": bool(pre_version_id),
     }
 
     db_payload = _prepare_rollback_db_payload(
@@ -416,16 +505,26 @@ def append_gtm_heal_history(
         for item in history
         if str((item or {}).get("implementation_id") or "") != str(implementation_id)
     ]
-    heal_context = deploy_manifest.get("heal_context") or {}
+    storage_manifest = finalize_manifest_for_storage(
+        deploy_manifest,
+        platform="gtm",
+        heal_id=deploy_manifest.get("heal_id") or implementation_id,
+        project_id=getattr(config, "project_id", None),
+        actor_user_id=actor_user_id or deploy_manifest.get("healed_by_user_id"),
+        status=str(deploy_manifest.get("status") or "verified"),
+    )
+    if actor_email and not storage_manifest.get("healed_by_email"):
+        storage_manifest["healed_by_email"] = actor_email
+    heal_context = storage_manifest.get("heal_context") or {}
     history.append(
         {
             "implementation_id": str(implementation_id),
             "config_id": config.id,
             "completed_at": datetime.now(timezone.utc).isoformat(),
-            "actor_email": actor_email or deploy_manifest.get("healed_by_email"),
-            "actor_user_id": actor_user_id or deploy_manifest.get("healed_by_user_id"),
+            "actor_email": actor_email or storage_manifest.get("healed_by_email"),
+            "actor_user_id": actor_user_id or storage_manifest.get("healed_by_user_id"),
             "row_keys": list(heal_context.get("row_keys") or []),
-            "deploy_manifest": deploy_manifest,
+            "deploy_manifest": storage_manifest,
         }
     )
     schema["gtm_heal_history"] = history[-30:]

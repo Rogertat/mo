@@ -23,6 +23,7 @@ from sqlmodel import Session
 from database import DatabaseSessionManager
 from models import AutotagConfigureDB
 from env_defaults import env_aep_sandbox_name
+from middleware.decorators import instrument
 from core.platform.gtm.deploy_catalog import coerce_first_path, _normalize_datalayer_path
 from core.platform.launch.trigger_types import (
     beacon_type_for_canonical_trigger,
@@ -8145,6 +8146,7 @@ def persist_implementation_failure(
             )
 
 
+@instrument("deploy.execute")
 async def execute_implementation(
     implementation_id: str,
     request: ImplementationRequest,
@@ -8366,8 +8368,14 @@ async def execute_implementation(
                     implementation_id=implementation_id,
                 )
                 heal_run_logger.log_plan(aep_heal_plan)
+                from core.heal.manifest import as_nested_buckets
+
                 carried_active_rules = [
-                    r for r in aep_manifest.get("created", {}).get("rules") or []
+                    r
+                    for r in as_nested_buckets(
+                        aep_manifest, field="created", platform="aep_websdk"
+                    ).get("rules")
+                    or []
                     if not r.get("rolled_back")
                 ]
                 if carried_active_rules:
@@ -8575,7 +8583,11 @@ async def execute_implementation(
                         config.auto_tag_status = StepStatus.COMPLETED.value
                         # Count only ACTIVE entries — the merged manifest also carries
                         # rolled-back history rows.
-                        _created_bucket = aep_manifest.get("created", {})
+                        from core.heal.manifest import as_nested_buckets, finalize_manifest_for_storage
+
+                        _created_bucket = as_nested_buckets(
+                            aep_manifest, field="created", platform="aep_websdk"
+                        )
                         config.rules_count = len([
                             r for r in _created_bucket.get("rules") or []
                             if not r.get("rolled_back")
@@ -8584,6 +8596,13 @@ async def execute_implementation(
                             d for d in _created_bucket.get("data_elements") or []
                             if not d.get("rolled_back")
                         ])
+                        aep_manifest = finalize_manifest_for_storage(
+                            aep_manifest,
+                            platform="aep_websdk",
+                            heal_id=aep_manifest.get("heal_id") or implementation_id,
+                            project_id=getattr(config, "project_id", None),
+                            status="verified",
+                        )
                         config.completion_details = {
                             "flow": "aep_websdk_heal",
                             "heal_plan": aep_heal_plan,
@@ -9218,6 +9237,7 @@ async def execute_implementation(
         raise
 
 @app.post("/implementations", response_model=Dict[str, str])
+@instrument("deploy.start")
 async def start_implementation(request: ImplementationRequest, background_tasks: BackgroundTasks):
     """Start the autotag implementation process"""
     implementation_id = str(uuid.uuid4())

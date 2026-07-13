@@ -26,8 +26,7 @@ class PlatformCapabilities(TypedDict):
     rollback: bool
 
 
-# Honest matrix — GTM proof false until Step 3.2; AEP heal/proof/rollback
-# false until production route wiring (Step 2.5 / 3.3).
+# Honest matrix — AEP heal/proof/rollback wired in Step 3.3 (plugin path).
 _CAPABILITIES: Dict[str, PlatformCapabilities] = {
     PLATFORM_LAUNCH: {
         "audit": True,
@@ -40,15 +39,15 @@ _CAPABILITIES: Dict[str, PlatformCapabilities] = {
         "audit": True,
         "heal": True,
         "deploy": True,
-        "proof": False,  # not in heal loop until Step 3.2
+        "proof": True,  # Step 3.2 — GtmProofDriver.verify in heal loop
         "rollback": True,
     },
     PLATFORM_AEP_WEBSDK: {
         "audit": True,
-        "heal": False,  # AepHealOrchestrator built, not production-wired
+        "heal": True,  # Step 3.3 — HealOrchestrator → AepHealExecutor
         "deploy": True,
-        "proof": False,  # built, not in unified heal loop yet
-        "rollback": False,
+        "proof": True,  # AepProofDriver in registry + /aep/heal-runtime-proof
+        "rollback": True,  # AepRollback + /aep/rollback
     },
 }
 

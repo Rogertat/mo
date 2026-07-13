@@ -18,6 +18,7 @@ from core.platform.launch.manifest import (
     record_created,
     record_updated,
 )
+from core.heal.manifest import as_nested_buckets, finalize_manifest_for_storage
 
 logger = logging.getLogger(__name__)
 
@@ -108,12 +109,15 @@ def merge_aep_heal_manifest(
         return fresh
 
     for bucket_name in ("created", "updated"):
-        prev_bucket = previous.get(bucket_name) or {}
-        fresh_bucket = fresh.setdefault(bucket_name, {})
+        prev_nested = as_nested_buckets(previous, field=bucket_name, platform="aep_websdk")
+        fresh_bucket = fresh.get(bucket_name)
+        if isinstance(fresh_bucket, list) or not isinstance(fresh_bucket, dict):
+            fresh[bucket_name] = as_nested_buckets(fresh, field=bucket_name, platform="aep_websdk")
+            fresh_bucket = fresh[bucket_name]
         for resource_type in ("rules", "data_elements"):
             carried: List[Dict[str, Any]] = [
                 dict(item)
-                for item in (prev_bucket.get(resource_type) or [])
+                for item in (prev_nested.get(resource_type) or [])
                 if isinstance(item, dict) and item.get("id")
             ]
             carried_ids = {str(item.get("id")) for item in carried}
@@ -173,7 +177,19 @@ def _reactivate_manifest_entry(
     principle recycle ids) would otherwise leave the live resource marked as
     rolled back — invisible to rollback, the exact orphan bug this module fixes.
     """
-    for item in (manifest.get("created", {}) or {}).get(resource_type) or []:
+    created = manifest.get("created")
+    if isinstance(created, list):
+        singular = "rule" if resource_type == "rules" else "data_element"
+        for item in created:
+            if not isinstance(item, dict):
+                continue
+            item_type = str(item.get("type") or "").strip().lower()
+            if item_type not in {resource_type, singular}:
+                continue
+            if str(item.get("id") or "") == str(resource_id) and item.get("rolled_back"):
+                item["rolled_back"] = False
+        return
+    for item in (created or {}).get(resource_type) or []:
         if str(item.get("id") or "") == str(resource_id) and item.get("rolled_back"):
             item["rolled_back"] = False
 
@@ -549,6 +565,13 @@ async def run_aep_heal_rollback(
         if on_step is not None:
             await on_step(step_id, status, result)
 
+    # Normalize §13.5 flat lists back to nested buckets for in-place rolled_back flags.
+    for field in ("created", "updated"):
+        if isinstance(manifest.get(field), list):
+            manifest[field] = as_nested_buckets(
+                manifest, field=field, platform="aep_websdk"
+            )
+
     # Phase 4 — per-row ("per-bulb") rollback. With scenario_ids given, roll back ONLY the
     # rules created for those scenarios; the shared XDM data element is deleted only when the
     # LAST remaining rule goes. NOTE: this selection is deliberately STRICT (item.scenario_id
@@ -722,5 +745,9 @@ async def run_aep_heal_rollback(
         "scenario_ids": sorted(scenario_filter),
         "remaining_active_rules": len(remaining_rules),
         "rolled_back": bool(manifest["rolled_back"]),
-        "manifest": manifest,
+        "manifest": finalize_manifest_for_storage(
+            manifest,
+            platform="aep_websdk",
+            status="rolled_back" if manifest.get("rolled_back") else "verified",
+        ),
     }
