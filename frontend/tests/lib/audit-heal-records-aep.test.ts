@@ -185,3 +185,152 @@ describe("mergeAepHealRecordsFromBackend", () => {
     expect(merged["https://other.example/::cat::scn::0"]).toBeDefined() // GTM record untouched
   })
 })
+
+// --- Heal history resource names (2026-07-13): the panel must show WHAT was
+// created/removed (manifest rule names, Preview-dialog wording), because the
+// implementation id can't be matched to anything in Adobe.
+import { healEventResourceSummary } from "@/lib/audit-heal-records"
+
+describe("heal history resource names from the manifest", () => {
+  const NAMED_RULES = [
+    {
+      id: "RL1",
+      scenario_id: "aep_page_view",
+      name: "AEP Heal - Page View sendEvent",
+    },
+    {
+      id: "RL2",
+      scenario_id: "aep_scroll_tracking",
+      name: "AEP Heal - Scroll Depth sendEvent",
+    },
+  ]
+
+  it("healed events carry the row's created rule names + data element count", () => {
+    const merged = mergeAepHealRecordsFromBackend(
+      PROJECT_ID,
+      backendResponse([
+        {
+          id: 52,
+          implementation_id: "aep_impl_52_1720000000",
+          completion_details: {
+            implementation_completed_at: "2026-07-11T10:00:00+00:00",
+            aep_heal_manifest: manifest({
+              created: {
+                rules: NAMED_RULES,
+                data_elements: [
+                  { id: "DE1", scenario_id: "aep_page_view", name: "AEP Heal - Page View XDM" },
+                ],
+              },
+            }),
+          },
+        },
+      ])
+    )
+
+    const healed = merged[KEY_PAGE_VIEW].history.find((e) => e.action === "healed")
+    expect(healed?.createdRuleNames).toEqual(["AEP Heal - Page View sendEvent"])
+    expect(healed?.createdDataElementCount).toBe(1)
+    // The scroll row gets ITS OWN rule, not the page-view one.
+    const scrollHealed = merged[KEY_SCROLL].history.find((e) => e.action === "healed")
+    expect(scrollHealed?.createdRuleNames).toEqual(["AEP Heal - Scroll Depth sendEvent"])
+    expect(scrollHealed?.createdDataElementCount).toBeUndefined()
+  })
+
+  it("rolled_back events carry the removed rule names", () => {
+    const merged = mergeAepHealRecordsFromBackend(
+      PROJECT_ID,
+      backendResponse([
+        {
+          id: 52,
+          implementation_id: "aep_impl_52_1720000000",
+          completion_details: {
+            implementation_completed_at: "2026-07-11T10:00:00+00:00",
+            aep_heal_manifest: manifest({
+              created: {
+                rules: [
+                  { ...NAMED_RULES[0], rolled_back: true },
+                  NAMED_RULES[1],
+                ],
+                data_elements: [],
+              },
+            }),
+            aep_rollback_result: { completed_at: "2026-07-11T12:34:00+00:00" },
+          },
+        },
+      ])
+    )
+
+    const rolledBack = merged[KEY_PAGE_VIEW].history.find(
+      (e) => e.action === "rolled_back"
+    )
+    expect(rolledBack?.removedRuleNames).toEqual(["AEP Heal - Page View sendEvent"])
+  })
+
+  it("names survive a re-merge (duplicate-event consolidation must not drop them)", () => {
+    const response = backendResponse([
+      {
+        id: 52,
+        implementation_id: "aep_impl_52_1720000000",
+        completion_details: {
+          implementation_completed_at: "2026-07-11T10:00:00+00:00",
+          aep_heal_manifest: manifest({
+            created: { rules: NAMED_RULES, data_elements: [] },
+          }),
+        },
+      },
+    ])
+    mergeAepHealRecordsFromBackend(PROJECT_ID, response)
+    // Second merge consolidates the prior stored event with the fresh one.
+    const merged = mergeAepHealRecordsFromBackend(PROJECT_ID, response)
+
+    const healed = merged[KEY_PAGE_VIEW].history.find((e) => e.action === "healed")
+    expect(healed?.createdRuleNames).toEqual(["AEP Heal - Page View sendEvent"])
+    expect(healed?.scenarioId).toBe("aep_page_view")
+    expect(merged[KEY_PAGE_VIEW].history.filter((e) => e.action === "healed")).toHaveLength(1)
+  })
+})
+
+describe("healEventResourceSummary wording (Preview-dialog family)", () => {
+  it("formats created rules with the data-element suffix", () => {
+    expect(
+      healEventResourceSummary({
+        action: "healed",
+        at: "2026-07-13T10:00:00+00:00",
+        createdRuleNames: ["AEP Heal - Click: Read More [a7ad9c]"],
+        createdDataElementCount: 1,
+      })
+    ).toBe("Created rule: AEP Heal - Click: Read More [a7ad9c] and 1 data element")
+    expect(
+      healEventResourceSummary({
+        action: "healed",
+        at: "2026-07-13T10:00:00+00:00",
+        createdRuleNames: ["Rule A", "Rule B"],
+        createdDataElementCount: 2,
+      })
+    ).toBe("Created rules: Rule A, Rule B and 2 data elements")
+    expect(
+      healEventResourceSummary({
+        action: "healed",
+        at: "2026-07-13T10:00:00+00:00",
+        createdRuleNames: ["Rule A"],
+      })
+    ).toBe("Created rule: Rule A")
+  })
+
+  it("formats removed rules and returns null when no names exist", () => {
+    expect(
+      healEventResourceSummary({
+        action: "rolled_back",
+        at: "2026-07-13T10:00:00+00:00",
+        removedRuleNames: ["AEP Heal - Click: Read More [a7ad9c]"],
+      })
+    ).toBe("Removed rule: AEP Heal - Click: Read More [a7ad9c]")
+    // Older local records without manifest names keep today's display.
+    expect(
+      healEventResourceSummary({ action: "healed", at: "2026-07-13T10:00:00+00:00" })
+    ).toBeNull()
+    expect(
+      healEventResourceSummary({ action: "rolled_back", at: "2026-07-13T10:00:00+00:00" })
+    ).toBeNull()
+  })
+})

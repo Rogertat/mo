@@ -83,6 +83,20 @@ GROUPS: Dict[str, List[str]] = {
     "aep_overlay_impression_tracking": ["fullscreen_overlay"],
     "aep_error_message_tracking": ["error_messages"],
     "aep_success_message_tracking": ["success_messages"],
+    # --- Backlog 13 (2026-07-13) — the last recipe-less detection keys.
+    "aep_text_input_tracking": ["text_input"],
+    "aep_date_picker_tracking": ["date_picker"],
+    "aep_otp_input_tracking": ["otp_input"],
+    "aep_alert_popup_tracking": ["alert_popup"],
+    "aep_tooltip_tracking": ["tooltip"],
+    "aep_image_zoom_tracking": ["image_zoom"],
+    "aep_lightbox_tracking": ["lightbox_interaction"],
+    "aep_gallery_tracking": ["gallery_interaction"],
+    "aep_toast_tracking": ["toast_notifications"],
+    "aep_password_toggle_tracking": ["password_toggle"],
+    "aep_otp_verification_tracking": ["otp_verification"],
+    "aep_loading_indicator_tracking": ["loading_indicators"],
+    "aep_progress_bar_tracking": ["progress_bars"],
 }
 
 # Batched proofs (user-approved 2026-07-12): compatible recipes deploy in ONE implementation —
@@ -103,6 +117,16 @@ BATCHES: Dict[str, List[str]] = {
     "input": ["aep_checkbox_tracking", "aep_radio_tracking", "aep_file_upload_tracking"],
     "impressions": ["aep_overlay_impression_tracking", "aep_error_message_tracking",
                     "aep_success_message_tracking"],
+    # Backlog 13 (2026-07-13) — pairwise-disjoint selectors asserted by
+    # tests/test_aep_recipe_families_7x.py::test_batch_selectors_are_pairwise_disjoint.
+    "input_fields": ["aep_text_input_tracking", "aep_date_picker_tracking",
+                     "aep_otp_input_tracking"],
+    "overlay_auth_tail": ["aep_alert_popup_tracking", "aep_tooltip_tracking",
+                          "aep_password_toggle_tracking", "aep_otp_verification_tracking"],
+    "media_tail": ["aep_image_zoom_tracking", "aep_lightbox_tracking",
+                   "aep_gallery_tracking"],
+    "feedback_tail": ["aep_toast_tracking", "aep_loading_indicator_tracking",
+                      "aep_progress_bar_tracking"],
 }
 
 
@@ -259,13 +283,65 @@ def _deploy(client: httpx.Client, token: str, recipes: List[str], out_dir: Path)
         "publish_environment": "development",
         "original_audit_id": None,
     }
+    # Phase 4 preview-then-apply (heal-preview live proof): preview first, deploy with the
+    # fingerprint, then assert the applied plan IS the previewed plan — every closure cycle
+    # re-proves the no-drift guarantee live.
+    pr = client.post(f"{API}/api/autotag/aep/heal-preview", headers=_headers(token),
+                     json=body, timeout=120)
+    pr.raise_for_status()
+    preview = pr.json()
+    (out_dir / "preview.json").write_text(
+        json.dumps(preview, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
+    fingerprint = str(preview.get("preview_fingerprint") or "")
+    assert fingerprint, "heal preview returned no fingerprint"
+    previewed_rules = [
+        str(item.get("name")) for item in preview.get("rules") or []
+        if item.get("action") == "create"
+    ]
+    print(f"  preview: {preview.get('headline')}", flush=True)
+    if preview.get("nothing_to_do"):
+        raise RuntimeError("preview says nothing_to_do — refusing a zero-fix deploy")
+
     r = client.post(f"{API}/api/autotag/aep/trigger-implementation", headers=_headers(token),
-                    json=body, timeout=120)
+                    json={**body, "preview_fingerprint": fingerprint}, timeout=120)
     r.raise_for_status()
     impl = r.json()["implementation_id"]
-    print(f"  deploy started: {impl}", flush=True)
+    print(f"  deploy started: {impl} (preview fingerprint {fingerprint[:12]}…)", flush=True)
     _wait_deploy(impl, out_dir)
+    _assert_previewed_plan_applied(fingerprint, previewed_rules, out_dir)
     return impl
+
+
+def _assert_previewed_plan_applied(fingerprint: str, previewed_rules: List[str],
+                                   out_dir: Path) -> None:
+    """The deploy's persisted plan must BE the previewed one (fingerprint + rule names)."""
+    completion = _read_config_column("completion_details", attempts=3)
+    completion = json.loads(completion) if isinstance(completion, str) else (completion or {})
+    heal_plan = completion.get("heal_plan") or {}
+    applied_fp = str(heal_plan.get("preview_fingerprint") or "")
+    if applied_fp != fingerprint:
+        raise RuntimeError(
+            f"plan drift: applied fingerprint {applied_fp[:12]}… != previewed {fingerprint[:12]}…"
+        )
+    manifest = completion.get("aep_heal_manifest") or {}
+    active_rules = {
+        str(r.get("name"))
+        for r in (manifest.get("created") or {}).get("rules") or []
+        if isinstance(r, dict) and not r.get("rolled_back")
+    }
+    missing = [name for name in previewed_rules if name not in active_rules]
+    if missing:
+        raise RuntimeError(f"previewed rules missing from the deployed manifest: {missing}")
+    (out_dir / "preview-applied-proof.json").write_text(
+        json.dumps({
+            "preview_fingerprint": fingerprint,
+            "applied_fingerprint": applied_fp,
+            "previewed_created_rules": previewed_rules,
+            "manifest_active_rules": sorted(active_rules),
+            "verified_at": datetime.now().isoformat(timespec="seconds"),
+        }, indent=1, ensure_ascii=False), encoding="utf-8")
+    print(f"  preview==applied VERIFIED: fingerprint match + {len(previewed_rules)} "
+          "previewed rule(s) present in the manifest", flush=True)
 
 
 def _wait_deploy(impl: str, out_dir: Path) -> None:

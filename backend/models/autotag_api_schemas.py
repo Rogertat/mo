@@ -156,6 +156,24 @@ class AepTriggerImplementationRequest(BaseModel):
     publish_environment: str = "staging"
     original_audit_id: Optional[int] = None
     deploy_request_id: Optional[int] = None  # approval being executed (consume-once)
+    # Phase 4 preview-then-apply: fingerprint from /aep/heal-preview. When set, the trigger
+    # verifies the recomputed plan matches (409 otherwise) and runs that exact plan.
+    preview_fingerprint: Optional[str] = None
+
+
+class AepHealPreviewRequest(BaseModel):
+    """Read-only preview of an AEP Auto-Heal — same selection shape as the trigger,
+    minus the approval fields (previews never consume approvals)."""
+
+    config_id: int
+    project_id: int
+    issue_types: List[str] = Field(default_factory=list)
+    categories: List[str] = Field(default_factory=list)
+    scenario_ids: List[str] = Field(default_factory=list)
+    row_keys: List[str] = Field(default_factory=list)
+    heal_rows: List[Dict[str, Any]] = Field(default_factory=list)
+    publish_environment: str = "staging"
+    original_audit_id: Optional[int] = None
 
 class AepHealRuntimeProofRequest(BaseModel):
     config_id: int
