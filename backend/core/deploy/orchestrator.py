@@ -2064,6 +2064,7 @@ class AutotagService:
         schema_id: str = "",
         schema_version: str = "1.0",
         sandbox_name: str = "",
+        xdm_value: Any = None,
     ) -> Dict[str, Any]:
         """Create an alloy XDM-object data element on a property (WBS 2.2).
 
@@ -2083,6 +2084,7 @@ class AutotagService:
             name, extension_id, xdm_path, event_type, correlation_id, tenant,
             web_interaction_type, web_interaction_name,
             schema_id=schema_id, schema_version=schema_version, sandbox_name=sandbox_name,
+            xdm_value=xdm_value,
         )
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.post(url, headers=headers, json=payload)
@@ -2092,6 +2094,39 @@ class AutotagService:
         raise HTTPException(
             status_code=response.status_code,
             detail=f"Failed to create XDM data element '{name}': {response.text}",
+        )
+
+    async def create_custom_code_data_element(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        name: str,
+        source: str,
+    ) -> Dict[str, Any]:
+        """Create a CORE custom-code data element (resolves the core extension itself).
+
+        First used by the click-name resolver (2026-07-12): %this.@cleanText% resolves empty
+        for image-wrapped controls, so click recipes name the control via this data element.
+        """
+        from core.platform.aep_websdk.rules import (
+            build_custom_code_data_element_payload,
+            extract_data_element_id,
+        )
+
+        core_extension = await self.get_core_extension(access_token, credentials, property_id)
+        core_extension_id = str((core_extension or {}).get("id") or "")
+        headers = self._reactor_request_headers(access_token, credentials, include_content_type=True)
+        url = f"{self.base_url}/properties/{property_id}/data_elements"
+        payload = build_custom_code_data_element_payload(name, core_extension_id, source)
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(url, headers=headers, json=payload)
+        if response.status_code in (200, 201):
+            data_element_id = extract_data_element_id(response.json() if response.text else {})
+            return {"data_element_id": data_element_id, "name": name}
+        raise HTTPException(
+            status_code=response.status_code,
+            detail=f"Failed to create custom-code data element '{name}': {response.text}",
         )
 
     async def create_websdk_rule(
@@ -6512,9 +6547,22 @@ class AutotagService:
                     response,
                 ),
             )
-        return await self.revise_launch_resource(
+        # ``meta.action=revise`` commits the disable into a NEW revision and the
+        # PATCH response returns it — that revision id is library-ready. Do NOT
+        # route through revise_launch_resource here: after the revise the head
+        # is clean again, which that helper misreads as "no unpublished changes
+        # to include in a library" (live 400 on the AEP rollback, 2026-07-12).
+        try:
+            patched_data = (response.json() or {}).get("data") or {}
+        except ValueError:
+            patched_data = {}
+        patched_id = str(patched_data.get("id") or "").strip()
+        if patched_id and patched_id != head_id:
+            return patched_id
+        revisions = await self.list_launch_resource_revisions(
             access_token, credentials, resource_type, head_id
         )
+        return select_latest_launch_revision_id(revisions) or head_id
 
     async def prepare_launch_rollback_resources(
         self,
@@ -8284,7 +8332,14 @@ async def execute_implementation(
                     scenario_ids=list(heal_context.get("scenario_ids") or []),
                     row_keys=list(heal_context.get("row_keys") or []),
                     property_id=str(request.existing_property_id or "").strip() or None,
+                    # Actor + run id: without these every other browser renders
+                    # AEP heals as "Unknown user" (live viewer pass, 2026-07-12),
+                    # and the UI falls back to the config's LATEST stamp — which
+                    # can belong to a killed run that never deployed.
+                    healed_by_email=str(request.healed_by_email or "").strip() or None,
+                    healed_by_user_id=request.healed_by_user_id,
                 )
+                aep_manifest["implementation_id"] = implementation_id
                 # Notebook, not sticky note: seed the fresh manifest with the previous
                 # heal's entries, otherwise a second Auto Heal Now erases the record of
                 # the first — its rule keeps firing but can never be rolled back

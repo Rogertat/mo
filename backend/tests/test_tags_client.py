@@ -128,9 +128,11 @@ def test_real_xdm_data_element_delegates_with_extension_id():
     client._extension_id = "EXalloy"  # captured from install
     res = _run(client.create_xdm_data_element("PR1", "Form XDM", "xdm.form"))
     assert res == {"data_element_id": "DE1"}
+    # xdm_value carries the click-metric literal ({"value": 1}); None here — this call passes
+    # no metric, and the CTA-strict verdict's linkClicks.value=1 is covered by the recipe tests.
     service.create_xdm_data_element.assert_awaited_once_with(
         "tok", _CREDS, "PR1", "EXalloy", "Form XDM", "xdm.form", "", "", "", "", "",
-        schema_id="", schema_version="1.0", sandbox_name="",
+        schema_id="", schema_version="1.0", sandbox_name="", xdm_value=None,
     )
 
 

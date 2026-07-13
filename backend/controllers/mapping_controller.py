@@ -9,8 +9,11 @@ import json
 import uuid
 import logging
 from db.engine import get_db
+from middleware.jwt_auth import get_current_user
+from core.governance.deploy_authz import deny_viewer_write
+from models import UserDB
 from models import (
-    MapGoalKpiDB, MapGoalKpiCategoryDB, MapKpiCategoryKpiDB, 
+    MapGoalKpiDB, MapGoalKpiCategoryDB, MapKpiCategoryKpiDB,
     MapKpiMetricDB, MapKpiDimensionDB, MapMetricEventDB,
     MapDimensionEvarDB, MapDimensionPropertyDB, KpiStructuredDetailsDB,  # Changed KpiDetailsDB to KpiStructuredDetailsDB
     GoalDB, KpiCategoryDB, KpiDB, MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB,ProjectDB,KpiCategoryRequest, ProjectCompleteDetailsDB, ProjectDB,  MapGoalIndustryDB, Industry 
@@ -2886,13 +2889,15 @@ def get_xrapper_data(db: Session = Depends(get_db)):
 @router.put("/xrapper", response_model=XrapperUpdateResponse, tags=["Xrapper"])
 def update_xrapper_data(
     request_data: XrapperUpdateRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
 ):
     """
     Update project with events array and project data
     Accepts validation sync response format with events array and project_title
     Dynamically processes form, search, and CTA events
     """
+    deny_viewer_write(current_user)
     try:
         # Find the project - use project_id if provided, otherwise find by project_title
         project = None

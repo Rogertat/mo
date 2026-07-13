@@ -1,4 +1,4 @@
-import { API_CONFIG } from "@/lib/api-config";
+import { API_CONFIG, getAuthRequestHeaders } from "@/lib/api-config";
 
 /**
  * Interface for autotag process status
@@ -101,10 +101,10 @@ export async function fetchActiveImplementations(): Promise<
     `${API_CONFIG.AUTOTAG_API_BASE}/active-implementations`,
     {
       method: "GET",
-      headers: {
+      headers: getAuthRequestHeaders({
         "Cache-Control": "no-cache",
         Pragma: "no-cache",
-      },
+      }),
     }
   );
   if (!response.ok) {
@@ -273,10 +273,10 @@ export async function getImplementationStatus(
       `${API_CONFIG.AUTOTAG_API_BASE}/implementation-status/${implementationId}`,
       {
         method: "GET",
-        headers: {
+        headers: getAuthRequestHeaders({
           "Cache-Control": "no-cache",
           Pragma: "no-cache",
-        },
+        }),
       }
     );
 
@@ -329,9 +329,9 @@ export async function triggerDynamicImplementation(request: {
 
     const response = await fetch(url, {
       method: "POST",
-      headers: {
+      headers: getAuthRequestHeaders({
         "Content-Type": "application/json",
-      },
+      }),
       body: JSON.stringify(request),
     });
 
@@ -371,9 +371,9 @@ export async function disconnectGtmByProject(projectId: number): Promise<{
     `${API_CONFIG.AUTOTAG_API_BASE}/gtm/disconnect/${projectId}`,
     {
       method: "DELETE",
-      headers: {
+      headers: getAuthRequestHeaders({
         "Content-Type": "application/json",
-      },
+      }),
     }
   )
 
@@ -394,9 +394,9 @@ export async function getAutotagByProject(projectId: number): Promise<any> {
       `${API_CONFIG.AUTOTAG_API_BASE}/by-project/${projectId}`,
       {
         method: "GET",
-        headers: {
+        headers: getAuthRequestHeaders({
           "Content-Type": "application/json",
-        },
+        }),
       }
     );
 
@@ -436,9 +436,9 @@ export async function updateConfigDirect(request: {
       `${API_CONFIG.AUTOTAG_API_BASE}/update-config-direct`,
       {
         method: "POST",
-        headers: {
+        headers: getAuthRequestHeaders({
           "Content-Type": "application/json",
-        },
+        }),
         body: JSON.stringify(request),
       }
     );
@@ -470,9 +470,9 @@ export async function saveAutotagConfiguration(request: {
   try {
     const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/configure`, {
       method: "POST",
-      headers: {
+      headers: getAuthRequestHeaders({
         "Content-Type": "application/json",
-      },
+      }),
       body: JSON.stringify(request),
     });
 
@@ -503,9 +503,9 @@ export async function getAutotagProcessStatus(
       `${API_CONFIG.AUTOTAG_API_BASE}/autotag/${autotagId}/status`,
       {
         method: "GET",
-        headers: {
+        headers: getAuthRequestHeaders({
           "Content-Type": "application/json",
-        },
+        }),
       }
     );
 
@@ -547,9 +547,9 @@ export async function startAutotagProcess(
       `${API_CONFIG.AUTOTAG_API_BASE}/${autotagId}/process`,
       {
         method: "POST",
-        headers: {
+        headers: getAuthRequestHeaders({
           "Content-Type": "application/json",
-        },
+        }),
         body: JSON.stringify(processData),
       }
     );
@@ -586,9 +586,9 @@ export async function prepareNewAutotagProject(
       `${API_CONFIG.AUTOTAG_API_BASE}/verify/${projectId}`,
       {
         method: "GET",
-        headers: {
+        headers: getAuthRequestHeaders({
           "Content-Type": "application/json",
-        },
+        }),
       }
     );
 
@@ -625,9 +625,9 @@ export async function getAutotagCompletionStatus(
       `${API_CONFIG.AUTOTAG_API_BASE}/completion-status/${autotagId}`,
       {
         method: "GET",
-        headers: {
+        headers: getAuthRequestHeaders({
           "Content-Type": "application/json",
-        },
+        }),
       }
     );
 
@@ -657,9 +657,9 @@ export async function pollImplementationStatus(
       `${API_CONFIG.AUTOTAG_API_BASE}/poll-implementation-status/${implementationId}`,
       {
         method: "POST",
-        headers: {
+        headers: getAuthRequestHeaders({
           "Content-Type": "application/json",
-        },
+        }),
       }
     );
 
@@ -691,9 +691,9 @@ export async function extractScriptData(
       `${API_CONFIG.AUTOTAG_API_BASE}/extract-script-data/${autotagId}`,
       {
         method: "POST",
-        headers: {
+        headers: getAuthRequestHeaders({
           "Content-Type": "application/json",
-        },
+        }),
         body: JSON.stringify(environmentData),
       }
     );

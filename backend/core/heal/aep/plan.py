@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
+from core.platform.aep_websdk.rules import CLICK_NAME_TOKEN
+
 # Recipe registry: detected scenario id -> the Web SDK fix to deploy.
 #   xdm_path           : the XDM field the data element targets.
 #   event_type         : the XDM eventType the sendEvent sets.
@@ -31,10 +33,21 @@ from typing import Any, Dict, List, Optional
 # (eventType is an extensible enum) — matching the existing blueprint. Field shapes + Core trigger
 # delegate ids are best-effort to spec and NOT yet live-validated (no test property).
 AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
+    # web_interaction_name resolves the clicked control's text at runtime — the 2026-07-12
+    # dropdown closure run proved every click-family contract REQUIRES web.webInteraction.name
+    # (required_fields in tracking_blueprint_registry) and a manual sendEvent rule, unlike
+    # alloy's automatic click collection, does not set it (gap missing_field, live). The name
+    # comes from the shared CLICK_NAME_TOKEN custom-code data element rather than
+    # %this.@cleanText%: the bare token resolves EMPTY when the click binds to a textless
+    # element (live: the logo anchor's beacon carried name='' because the click landed on the
+    # image inside it). The resolver climbs to the nearest actionable ancestor and falls back
+    # text → aria-label/title → img alt → href leaf (see rules.click_name_resolver_source).
     "aep_button_click_tracking": {
         "issue": "Button / CTA clicks not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks",
+        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_value": 1,
         "event_type": "web.webinteraction.linkClicks",
+        "web_interaction_name": CLICK_NAME_TOKEN,
         "trigger": "click",
         "data_element_name": "AEP Heal - Link Clicks XDM",
         "rule_name": "AEP Heal - Button Click sendEvent",
@@ -176,19 +189,280 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
     # CLICK with control-specific selectors (see websdk_rules.default_event_settings).
     "aep_dropdown_tracking": {
         "issue": "Dropdown / menu interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks",
+        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_value": 1,
         "event_type": "web.webinteraction.linkClicks",
+        # Required by the dropdown contract — see the aep_button_click_tracking comment
+        # (missing_field proven live on this exact recipe, 2026-07-12 closure run).
+        "web_interaction_name": CLICK_NAME_TOKEN,
         "trigger": "dropdown",
         "data_element_name": "AEP Heal - Dropdown XDM",
         "rule_name": "AEP Heal - Dropdown sendEvent",
     },
     "aep_location_tracking": {
         "issue": "Location / branch-finder interactions not sent to AEP",
-        "xdm_path": "web.webInteraction.linkClicks",
+        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_value": 1,
         "event_type": "web.webinteraction.linkClicks",
+        # Required by the location contract — same live-found gap as dropdown.
+        "web_interaction_name": CLICK_NAME_TOKEN,
         "trigger": "location",
         "data_element_name": "AEP Heal - Location XDM",
         "rule_name": "AEP Heal - Location sendEvent",
+    },
+    # --- Authentication family (WBS 9.2) — login / signup / forgot password / social login.
+    # Like dropdown/location these are DEDICATED CLICK recipes scoped to the auth controls.
+    # Deliberate divergence from the spec doc's userAccount.* eventTypes: the shipped auth
+    # contracts (tracking_blueprint_registry, F2-migrated) expect web.webinteraction.linkClicks
+    # and the comparator matches eventType by STRICT equality — a userAccount.login beacon
+    # would audit as wrong_event. That is also the honest shape: ground truth (Luma) shows
+    # real logins surfacing as linkClicks on the submit click, and a userAccount-strict
+    # contract would FAIL correctly-tracked auto-collection sites. Reporting still separates
+    # the flows: each recipe deploys its own named rule, and webInteraction.name carries the
+    # clicked control's text. Moving to userAccount.* is a contract redesign (catalog + DB
+    # migration + schema field-group mount for the loginThirdParty marker) — a team decision,
+    # not a recipe-side call.
+    "aep_login_tracking": {
+        "issue": "Login interactions not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_value": 1,
+        "event_type": "web.webinteraction.linkClicks",
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        "trigger": "login",
+        "data_element_name": "AEP Heal - Login XDM",
+        "rule_name": "AEP Heal - Login sendEvent",
+    },
+    "aep_signup_tracking": {
+        "issue": "Signup / registration interactions not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_value": 1,
+        "event_type": "web.webinteraction.linkClicks",
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        "trigger": "signup",
+        "data_element_name": "AEP Heal - Signup XDM",
+        "rule_name": "AEP Heal - Signup sendEvent",
+    },
+    "aep_forgot_password_tracking": {
+        "issue": "Forgot-password interactions not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_value": 1,
+        "event_type": "web.webinteraction.linkClicks",
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        "trigger": "forgotpassword",
+        "data_element_name": "AEP Heal - Forgot Password XDM",
+        "rule_name": "AEP Heal - Forgot Password sendEvent",
+    },
+    "aep_social_login_tracking": {
+        "issue": "Social / third-party login interactions not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_value": 1,
+        "event_type": "web.webinteraction.linkClicks",
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        "trigger": "sociallogin",
+        "data_element_name": "AEP Heal - Social Login XDM",
+        "rule_name": "AEP Heal - Social Login sendEvent",
+    },
+    # --- statusMessage family (WBS 9.1) — error / success messages shown to the user. These are
+    # IMPRESSIONS, not clicks: the trigger is enters-viewport on the message element (fires for
+    # both static banners scrolled into view and dynamically-inserted ones — Core's poller picks
+    # up new elements; a MutationObserver custom-code event would MISS static banners entirely,
+    # e.g. the bench's always-rendered save/payment banners). Two hard constraints:
+    #   * xdm_path is EMPTY on purpose: a non-web.webinteraction.* eventType that carried the
+    #     webInteraction.linkClicks metric would satisfy has_web_interaction_link_click() and
+    #     false-PASS click contracts (util/aep_xdm_utils.py:99-109). eventType alone makes the
+    #     payload count as interaction XDM (push_is_xdm_interaction).
+    #   * PII guard: the XDM payload is built ENTIRELY from constants at deploy time (eventType +
+    #     type/name) — message text, which interpolates emails/amounts/account numbers, never
+    #     leaves the page.
+    "aep_error_message_tracking": {
+        "issue": "Error messages shown to users are not sent to AEP",
+        "xdm_path": "",
+        "event_type": "web.statusMessage.error",
+        "web_interaction_type": "other",
+        "web_interaction_name": "Error message",
+        "trigger": "errormessage",
+        "data_element_name": "AEP Heal - Error Message XDM",
+        "rule_name": "AEP Heal - Error Message sendEvent",
+    },
+    "aep_success_message_tracking": {
+        "issue": "Success / confirmation messages not sent to AEP",
+        "xdm_path": "",
+        "event_type": "web.statusMessage.success",
+        "web_interaction_type": "other",
+        "web_interaction_name": "Success message",
+        "trigger": "successmessage",
+        # Doorman: [role="status"] is also the accessibility hook for loading spinners and
+        # progress indicators (two live on the bench alone) — a spinner scrolling into view must
+        # not count as a "success message". Element-shape check only; no text is read.
+        "condition_source": (
+            "var el = event && event.element; if (!el) return false; "
+            "if (el.getAttribute && el.getAttribute('aria-busy') === 'true') return false; "
+            "if (el.querySelector && el.querySelector('progress, .spinner, .loading')) return false; "
+            "var cls = String(el.className || ''); "
+            "return !/(^|[\\s-])(spinner|loading|progress)([\\s-]|$)/i.test(cls);"
+        ),
+        "data_element_name": "AEP Heal - Success Message XDM",
+        "rule_name": "AEP Heal - Success Message sendEvent",
+    },
+    # --- fieldChange + siteSearch family (WBS 9.3). Filters/sort are click-shaped per their
+    # shipped contracts (linkClicks + required name). Checkbox/radio emit the honest
+    # web.webinteraction.fieldChange — their shipped contracts still say formStart (the
+    # eventType ground truth proved never fires); closing those rows needs the contract
+    # re-shape decision, same bucket as hover/form/search. The standard siteSearch
+    # refinement*/sortType fields need a schema field-group mount (Platform-side) plus value
+    # data elements — deferred exactly like the shipped search recipe defers term capture.
+    "aep_filter_tracking": {
+        "issue": "Filter selections not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_value": 1,
+        "event_type": "web.webinteraction.linkClicks",
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        "trigger": "filterselect",
+        "data_element_name": "AEP Heal - Filter XDM",
+        "rule_name": "AEP Heal - Filter sendEvent",
+    },
+    "aep_sort_selection_tracking": {
+        "issue": "Sort selections not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_value": 1,
+        "event_type": "web.webinteraction.linkClicks",
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        "trigger": "sortselect",
+        "data_element_name": "AEP Heal - Sort XDM",
+        "rule_name": "AEP Heal - Sort sendEvent",
+    },
+    "aep_checkbox_tracking": {
+        "issue": "Checkbox selections not sent to AEP",
+        "xdm_path": "",
+        "event_type": "web.webinteraction.fieldChange",
+        "web_interaction_type": "other",
+        # PII guard: the FIELD's identifier, never its value/label ("codes only").
+        "web_interaction_name": "%this.name%",
+        "trigger": "checkboxchange",
+        "data_element_name": "AEP Heal - Checkbox XDM",
+        "rule_name": "AEP Heal - Checkbox sendEvent",
+    },
+    "aep_radio_tracking": {
+        "issue": "Radio-button selections not sent to AEP",
+        "xdm_path": "",
+        "event_type": "web.webinteraction.fieldChange",
+        "web_interaction_type": "other",
+        # Spec: the VALUE token (e.g. "monthly"), never the human label.
+        "web_interaction_name": "%this.value%",
+        "trigger": "radiochange",
+        "data_element_name": "AEP Heal - Radio XDM",
+        "rule_name": "AEP Heal - Radio sendEvent",
+    },
+    # --- linkClicks-reuse core family (WBS 9.4). All contract-shaped (linkClicks + dynamic
+    # name = the clicked control's text, which carries the modal phase Confirm/Cancel or the
+    # carousel control). Video rides the native media-play delegate so autoplay-free sites
+    # capture only user intent.
+    "aep_modal_tracking": {
+        "issue": "Modal / dialog interactions not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_value": 1,
+        "event_type": "web.webinteraction.linkClicks",
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        "trigger": "modalclick",
+        "data_element_name": "AEP Heal - Modal XDM",
+        "rule_name": "AEP Heal - Modal sendEvent",
+    },
+    "aep_carousel_tracking": {
+        "issue": "Carousel / slider interactions not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_value": 1,
+        "event_type": "web.webinteraction.linkClicks",
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        "trigger": "carouselclick",
+        "data_element_name": "AEP Heal - Carousel XDM",
+        "rule_name": "AEP Heal - Carousel sendEvent",
+    },
+    "aep_video_play_tracking": {
+        "issue": "Video play interactions not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_value": 1,
+        "event_type": "web.webinteraction.linkClicks",
+        # A <video> has no text — name the media element by its identifier.
+        "web_interaction_name": "%this.id%",
+        "trigger": "mediaplay",
+        "data_element_name": "AEP Heal - Video Play XDM",
+        "rule_name": "AEP Heal - Video Play sendEvent",
+    },
+    # --- Templated tail (WBS 9.5) — the shared click/change/impression templates.
+    "aep_tab_tracking": {
+        "issue": "Tab selections not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_value": 1,
+        "event_type": "web.webinteraction.linkClicks",
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        "trigger": "tabclick",
+        "data_element_name": "AEP Heal - Tab XDM",
+        "rule_name": "AEP Heal - Tab sendEvent",
+    },
+    "aep_multi_select_tracking": {
+        "issue": "Multi-select dropdown interactions not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_value": 1,
+        "event_type": "web.webinteraction.linkClicks",
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        "trigger": "multiselectchange",
+        "data_element_name": "AEP Heal - Multi-Select XDM",
+        "rule_name": "AEP Heal - Multi-Select sendEvent",
+    },
+    "aep_side_drawer_tracking": {
+        "issue": "Side-drawer interactions not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_value": 1,
+        "event_type": "web.webinteraction.linkClicks",
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        "trigger": "drawerclick",
+        "data_element_name": "AEP Heal - Side Drawer XDM",
+        "rule_name": "AEP Heal - Side Drawer sendEvent",
+    },
+    "aep_hamburger_menu_tracking": {
+        "issue": "Hamburger-menu interactions not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_value": 1,
+        "event_type": "web.webinteraction.linkClicks",
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        "trigger": "hamburgerclick",
+        "data_element_name": "AEP Heal - Hamburger Menu XDM",
+        "rule_name": "AEP Heal - Hamburger Menu sendEvent",
+    },
+    "aep_file_upload_tracking": {
+        "issue": "File-upload interactions not sent to AEP",
+        "xdm_path": "",
+        "event_type": "web.webinteraction.fileUpload",
+        "web_interaction_type": "other",
+        # PII guard: the FIELD's identifier — never the file name/path (%this.value% would
+        # leak C:\\fakepath\\<filename>).
+        "web_interaction_name": "%this.name%",
+        "trigger": "fileupload",
+        "data_element_name": "AEP Heal - File Upload XDM",
+        "rule_name": "AEP Heal - File Upload sendEvent",
+    },
+    # Impressions (denominators for CTR) — non-click eventTypes with NO linkClicks metric, so
+    # they can never satisfy a click contract's capture window (same isolation rule as the
+    # statusMessage family).
+    "aep_popup_impression_tracking": {
+        "issue": "Popup impressions not sent to AEP",
+        "xdm_path": "",
+        "event_type": "web.popup.impression",
+        "web_interaction_type": "other",
+        "web_interaction_name": "Popup impression",
+        "trigger": "popupimpression",
+        "data_element_name": "AEP Heal - Popup Impression XDM",
+        "rule_name": "AEP Heal - Popup Impression sendEvent",
+    },
+    "aep_overlay_impression_tracking": {
+        "issue": "Full-screen overlay impressions not sent to AEP",
+        "xdm_path": "",
+        "event_type": "web.overlay.impression",
+        "web_interaction_type": "other",
+        "web_interaction_name": "Overlay impression",
+        "trigger": "overlayimpression",
+        "data_element_name": "AEP Heal - Overlay Impression XDM",
+        "rule_name": "AEP Heal - Overlay Impression sendEvent",
     },
     # --- Tier-2: correct an EXISTING rule's firing (no new rule). fix_type="correct_firing" records
     # the corrected rule in the manifest's `updated` bucket; rollback restores it. NOTE: identifying
@@ -246,6 +520,32 @@ _AEP_KEYWORD_RECIPE = (
     (("form_load", "formload", "form_view", "formview", "form_impression"), "aep_form_load_tracking"),
     (("form_abandon", "formabandon"), "aep_form_abandon_tracking"),
     (("form_start", "formstart"), "aep_form_start_tracking"),
+    # statusMessage family — before the generic ("form",) so e.g. "form_error_message" variants
+    # route to the message recipe, not the submit recipe.
+    (("error_message", "errormessage"), "aep_error_message_tracking"),
+    (("success_message", "successmessage"), "aep_success_message_tracking"),
+    # Auth family — most-specific first ("social_login" contains "login"; the reset flow must
+    # not fall into the generic login match) and all before the generic ("form",) fallback.
+    (("social_login", "sociallogin", "third_party_login", "oauth"), "aep_social_login_tracking"),
+    (("forgot_password", "forgotpassword", "password_reset", "reset_password"), "aep_forgot_password_tracking"),
+    (("signup", "sign_up", "register", "create_profile", "createprofile"), "aep_signup_tracking"),
+    (("login", "signin", "sign_in"), "aep_login_tracking"),
+    # WBS 9.3–9.5 families. "filter" before the generic matches; "file_upload" before ("form",)
+    # (upload widgets usually live inside forms and must not route to the submit recipe).
+    (("filter",), "aep_filter_tracking"),
+    (("sort_selection", "sort_select", "sortselect", "sort_by", "sortby"), "aep_sort_selection_tracking"),
+    (("checkbox",), "aep_checkbox_tracking"),
+    (("radio",), "aep_radio_tracking"),
+    (("file_upload", "fileupload", "upload"), "aep_file_upload_tracking"),
+    (("confirmation_dialog", "modal", "dialog"), "aep_modal_tracking"),
+    (("carousel", "slider_interaction", "slideshow"), "aep_carousel_tracking"),
+    (("video",), "aep_video_play_tracking"),
+    (("multi_select", "multiselect"), "aep_multi_select_tracking"),
+    (("tab_selection", "tab_switch", "tab_click", "tabs_"), "aep_tab_tracking"),
+    (("side_drawer", "sidedrawer", "drawer"), "aep_side_drawer_tracking"),
+    (("hamburger",), "aep_hamburger_menu_tracking"),
+    (("fullscreen_overlay", "full_screen_overlay", "overlay_impression", "takeover"), "aep_overlay_impression_tracking"),
+    (("popup_impression", "popup_view"), "aep_popup_impression_tracking"),
     (("form",), "aep_form_submit_classified"),
     (("page_view", "pageview", "page_views"), "aep_page_view"),
     (("button", "cta", "click", "link"), "aep_button_click_tracking"),
@@ -286,6 +586,34 @@ _AEP_FILTER_KEY_RECIPE: Dict[str, str] = {
     "commerce": "aep_commerce_events_classified",
     "dropdown": "aep_dropdown_tracking",
     "location": "aep_location_tracking",
+    # Feedback family (WBS 9.1) — the audit's Feedback Interactions rows.
+    "error_messages": "aep_error_message_tracking",
+    "success_messages": "aep_success_message_tracking",
+    # Authentication family (WBS 9.2). password_toggle / otp_verification stay unmapped on
+    # purpose (spec: "probably not" / "on request" — OTP digits are credentials).
+    "login": "aep_login_tracking",
+    "signup": "aep_signup_tracking",
+    "forgot_password": "aep_forgot_password_tracking",
+    "social_login": "aep_social_login_tracking",
+    # fieldChange + siteSearch family (WBS 9.3).
+    "filters": "aep_filter_tracking",
+    "sort_selection": "aep_sort_selection_tracking",
+    "checkbox_selection": "aep_checkbox_tracking",
+    "radio_button_selection": "aep_radio_tracking",
+    # linkClicks-reuse core family (WBS 9.4). confirmation_dialogs rides the modal recipe
+    # (the spec's "confirmation-dialog extension" — same dialog-scoped click, the button text
+    # in webInteraction.name carries confirm/cancel).
+    "modal_interaction": "aep_modal_tracking",
+    "confirmation_dialogs": "aep_modal_tracking",
+    "carousel_slider": "aep_carousel_tracking",
+    "video_play_pause": "aep_video_play_tracking",
+    # Templated tail (WBS 9.5).
+    "tabs": "aep_tab_tracking",
+    "multi_select_dropdown": "aep_multi_select_tracking",
+    "side_drawer": "aep_side_drawer_tracking",
+    "hamburger_menu": "aep_hamburger_menu_tracking",
+    "file_upload": "aep_file_upload_tracking",
+    "fullscreen_overlay": "aep_overlay_impression_tracking",
 }
 
 # gap_code -> Tier-2 correct_firing recipe id (overrides the filter_key Tier-1 choice). Only

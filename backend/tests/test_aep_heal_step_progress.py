@@ -40,9 +40,14 @@ async def test_run_aep_heal_fix_reports_every_heal_step():
 
     # The publish row is split into sub-steps; MockTagsClient emits the same phase
     # sequence the live publish reports, so every sub-step advances running -> completed.
+    # Click-riding heals create TWO data elements: the XDM payload DE and the click-name
+    # resolver DE (2026-07-13 fix — adopt-by-name was serving stale payloads and image-only
+    # links sent an empty beacon name), hence the data_element step appears twice.
     assert [(sid, status) for sid, status, _ in events] == [
         ("extension", "running"),
         ("extension", "completed"),
+        ("data_element", "running"),
+        ("data_element", "completed"),
         ("data_element", "running"),
         ("data_element", "completed"),
         ("rule", "running"),
@@ -107,6 +112,7 @@ class _FakeDb:
 
 
 async def test_execute_implementation_heal_branch_uses_short_steps_and_finalizes(monkeypatch, tmp_path):
+    import core.deploy.orchestrator  # noqa: F401 - binds the core package for the setattr targets below
     import core.deploy.orchestrator as autotag_main
     import core.heal.aep.run_logger as run_logger_module
     import core.platform.aep_websdk.tags_client as tags_client_module
@@ -176,6 +182,9 @@ async def test_execute_implementation_heal_branch_uses_short_steps_and_finalizes
         report_suite_prod="",
         credentials=SimpleNamespace(api_key="k", client_secret="s", ims_org="org@AdobeOrg"),
         existing_property_id="PRtest123",
+        # the approval-gate work stamps the actor on every heal run
+        healed_by_email="tester@example.com",
+        healed_by_user_id=1,
     )
 
     await core.deploy.orchestrator.execute_implementation("impl-test-1", request, config_id=7)

@@ -37,6 +37,11 @@ from models.analytics_presence_schemas import (
 from middleware.auth import create_user, authenticate_user, get_users, get_password_hash, verify_password
 from middleware.jwt_auth import create_access_token, get_current_user
 from core.governance.activity_log import log_activity, log_activity_for_actor, safe_json_string
+from core.governance.deploy_authz import (
+    assert_project_read_access,
+    deny_viewer_write,
+    require_admin,
+)
 from core.audit.orchestrator import AuditOrchestrator, ComprehensiveAuditService
 import json
 import traceback
@@ -1057,10 +1062,14 @@ def _get_effective_owner_filter(requested_owner: Optional[str], current_user: Us
     """
     Resolve which owner filter should apply for project listing.
     - Admin: can use requested owner filter or view all when omitted.
-    - Non-admin: always restricted to their own email.
+    - Viewer: observes the WHOLE system read-only — never owner-filtered
+      (writes are blocked by deny_viewer_write on every mutating endpoint).
+    - Everyone else: always restricted to their own email.
     """
     if _is_admin_user(current_user):
         return requested_owner
+    if _is_viewer(current_user):
+        return None
     return str(getattr(current_user, "email", "") or "").strip() or None
 
 
@@ -1160,7 +1169,7 @@ def get_project(
     if project is None:
         raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
 
-    _assert_project_access(project, current_user)
+    assert_project_read_access(project, current_user)
 
     industry_lookup = get_industry_lookup(db, [project])
     industry_name = None
@@ -1176,6 +1185,7 @@ def create_project(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Create a new project"""
+    deny_viewer_write(current_user)
     # Debug logging
     logger.info("📝 Creating project - Received data:")
     logger.info(f"  project_domain_url (raw): {project.project_domain_url}")
@@ -1329,6 +1339,7 @@ def update_project(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Update an existing project"""
+    deny_viewer_write(current_user)
     db_project = db.get(ProjectDB, project_id)
     if db_project is None:
         raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
@@ -1410,6 +1421,7 @@ def delete_project(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Soft delete a project and clean up all project-linked workflow artifacts."""
+    deny_viewer_write(current_user)
     try:
         # Step 1: Check if project exists
         db_project = db.get(ProjectDB, project_id)
@@ -1525,6 +1537,7 @@ def update_project_status(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Update project status and stage based on completion milestones"""
+    deny_viewer_write(current_user)
     db_project = db.get(ProjectDB, project_id)
     if db_project is None:
         raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
@@ -1819,14 +1832,32 @@ def reject_signup_request(
     raise HTTPException(status_code=410, detail="Signup request admin flow has been decommissioned")
 
 
+_ASSIGNABLE_USER_ROLES = {"admin", "editor", "viewer"}
+
+
+def _normalized_assignable_role(requested: Optional[str]) -> str:
+    """Honor the selected role (admin/editor/viewer); omitted keeps the legacy
+    admin default so pre-gate callers are unaffected. 400 on anything else."""
+    role = str(requested or "").strip().lower()
+    if not role:
+        return "admin"
+    if role not in _ASSIGNABLE_USER_ROLES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"role must be one of {sorted(_ASSIGNABLE_USER_ROLES)}",
+        )
+    return role
+
+
 @router.post("/api/register", response_model=User, tags=["Users"])
 def register_user(
     user: UserCreate,
     db: Session = Depends(get_db),
-    _: UserDB = Depends(get_current_user),
+    current_user: UserDB = Depends(get_current_user),
 ):
-    """Admin-only: create a new user (legacy endpoint)."""
-    user.role = "admin"
+    """Admin-only: create a new user (legacy endpoint) honoring the selected role."""
+    require_admin(current_user)
+    user.role = _normalized_assignable_role(user.role)
     # Check if user with email already exists
     normalized_email = str(user.email).strip().lower()
     statement = select(UserDB).where(func.lower(UserDB.email) == normalized_email)
@@ -1834,7 +1865,7 @@ def register_user(
     if db_user:
         if getattr(db_user, "is_active", True) is False:
             db_user.name = user.name
-            db_user.role = "admin"
+            db_user.role = user.role
             db_user.hashed_password = get_password_hash(user.password)
             db_user.is_active = True
             db.add(db_user)
@@ -1965,6 +1996,7 @@ def update_web_proxy_integration_settings(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
+    deny_viewer_write(current_user)
     if "enabled" not in (payload or {}):
         raise HTTPException(status_code=400, detail="Field 'enabled' is required")
 
@@ -2062,6 +2094,7 @@ def update_inactive_pixel_archive_settings(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
+    deny_viewer_write(current_user)
     if "enabled" not in (payload or {}):
         raise HTTPException(status_code=400, detail="Field 'enabled' is required")
     enabled_val = payload.get("enabled")
@@ -2193,9 +2226,10 @@ def list_users(
     skip: int = 0,
     limit: int = 100,
     db: Session = Depends(get_db),
-    _: UserDB = Depends(get_current_user),
+    current_user: UserDB = Depends(get_current_user),
 ):
-    """List all registered users with optional filtering by role."""
+    """Admin-only: list registered users (feeds the admin-gated settings tab)."""
+    require_admin(current_user)
     # Ensure default admin exists so the first list always contains it.
     init_admin_user(db)
     return get_users(db, skip, limit, role)
@@ -2207,16 +2241,16 @@ def create_user_admin_only(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
-    """Admin-only: create a new user (always role=admin, active=true)."""
-    # Force admin-only role
-    payload.role = "admin"
+    """Admin-only: create a new user honoring the dialog's selected role."""
+    require_admin(current_user)
+    payload.role = _normalized_assignable_role(payload.role)
 
     normalized_email = str(payload.email).strip().lower()
     existing = db.exec(select(UserDB).where(func.lower(UserDB.email) == normalized_email)).first()
     if existing:
         if getattr(existing, "is_active", True) is False:
             existing.name = payload.name
-            existing.role = "admin"
+            existing.role = payload.role
             existing.hashed_password = get_password_hash(payload.password)
             existing.is_active = True
             db.add(existing)
@@ -2257,6 +2291,7 @@ def update_user_admin_only(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
+    require_admin(current_user)
     user = db.get(UserDB, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -2313,6 +2348,7 @@ def set_user_status_admin_only(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
+    require_admin(current_user)
     if current_user.id == user_id:
         raise HTTPException(status_code=400, detail="Cannot deactivate the currently logged-in admin")
 
@@ -2348,6 +2384,7 @@ def delete_user_admin_only(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
+    require_admin(current_user)
     if current_user.id == user_id:
         raise HTTPException(status_code=400, detail="Cannot delete the currently logged-in admin")
 
@@ -2380,6 +2417,7 @@ def bulk_delete_users_admin_only(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
+    require_admin(current_user)
     ids = set(payload.user_ids or [])
     if current_user.id in ids:
         raise HTTPException(status_code=400, detail="Cannot delete the currently logged-in admin")
@@ -3213,8 +3251,13 @@ def get_audit(audit_id: int, db: Session = Depends(get_db)):
     }
 
 @router.post("/api/audits", response_model=Dict, status_code=201, tags=["Audits"])
-def create_audit(audit: AuditCreate, db: Session = Depends(get_db)):
+def create_audit(
+    audit: AuditCreate,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Create a new audit"""
+    deny_viewer_write(current_user)
     # Verify project exists
     project = db.get(ProjectDB, audit.project_id)
     if project is None:
@@ -3251,8 +3294,14 @@ def create_audit(audit: AuditCreate, db: Session = Depends(get_db)):
     }
 
 @router.put("/api/audits/{audit_id}", response_model=Dict, tags=["Audits"])
-def update_audit(audit_id: int, audit_update: AuditUpdate, db: Session = Depends(get_db)):
+def update_audit(
+    audit_id: int,
+    audit_update: AuditUpdate,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Update an existing audit"""
+    deny_viewer_write(current_user)
     db_audit = db.get(AuditDB, audit_id)
     if db_audit is None:
         raise HTTPException(status_code=404, detail="Audit not found")
@@ -3299,8 +3348,13 @@ def update_audit(audit_id: int, audit_update: AuditUpdate, db: Session = Depends
     }
 
 @router.delete("/api/audits/{audit_id}", response_model=Dict, tags=["Audits"])
-def delete_audit(audit_id: int, db: Session = Depends(get_db)):
+def delete_audit(
+    audit_id: int,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Delete an audit"""
+    deny_viewer_write(current_user)
     db_audit = db.get(AuditDB, audit_id)
     if db_audit is None:
         raise HTTPException(status_code=404, detail="Audit not found")
@@ -3322,7 +3376,7 @@ def get_project_audits(
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    _assert_project_access(project, current_user)
+    assert_project_read_access(project, current_user)
 
     statement = select(AuditDB).where(AuditDB.project_id == project_id).order_by(desc(AuditDB.created_date))
     audits = db.exec(statement).all()
@@ -3356,6 +3410,7 @@ def create_audit_schedule(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
+    deny_viewer_write(current_user)
     _ensure_audit_schedule_schema(db)
 
     project = db.get(ProjectDB, payload.project_id)
@@ -3450,7 +3505,7 @@ def list_project_audit_schedules(
     project = db.get(ProjectDB, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
-    _assert_project_access(project, current_user)
+    assert_project_read_access(project, current_user)
 
     if page < 1:
         page = 1
@@ -3575,6 +3630,7 @@ def update_audit_schedule(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
+    deny_viewer_write(current_user)
     _ensure_audit_schedule_schema(db)
 
     schedule = db.get(AuditScheduleDB, schedule_id)
@@ -3703,6 +3759,7 @@ async def run_audit_schedule_now(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
+    deny_viewer_write(current_user)
     _ensure_audit_schedule_schema(db)
 
     schedule = db.get(AuditScheduleDB, schedule_id)
@@ -3808,8 +3865,13 @@ def get_audit_log(audit_log_id: int, db: Session = Depends(get_db)):
     }
 
 @router.post("/api/audit-logs", response_model=Dict, status_code=201, tags=["AuditLogs"])
-def create_audit_log(audit_log: AuditLogCreate, db: Session = Depends(get_db)):
+def create_audit_log(
+    audit_log: AuditLogCreate,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Create a new audit log"""
+    deny_viewer_write(current_user)
     # Verify project exists
     project = db.get(ProjectDB, audit_log.project_id)
     if project is None:
@@ -3889,8 +3951,13 @@ def update_audit_log(audit_log_id: int, audit_log_update: AuditLogUpdate, db: Se
     }
 
 @router.delete("/api/audit-logs/{audit_log_id}", response_model=Dict, tags=["AuditLogs"])
-def delete_audit_log(audit_log_id: int, db: Session = Depends(get_db)):
+def delete_audit_log(
+    audit_log_id: int,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Delete an audit log"""
+    deny_viewer_write(current_user)
     db_audit_log = db.get(AuditLogDB, audit_log_id)
     if db_audit_log is None:
         raise HTTPException(status_code=404, detail="Audit log not found")
@@ -3912,7 +3979,7 @@ def get_project_audit_logs(
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    _assert_project_access(project, current_user)
+    assert_project_read_access(project, current_user)
 
     statement = select(AuditLogDB).where(AuditLogDB.project_id == project_id).order_by(desc(AuditLogDB.created_date))
     audit_logs = db.exec(statement).all()
@@ -3963,10 +4030,14 @@ def _run_detect_launchers_sync(url: str):
 
 
 @router.post("/api/audit/detect-launchers", response_model=DetectLaunchersResponse, tags=["Audit"])
-def detect_launchers_endpoint(request: DetectLaunchersRequest):
+def detect_launchers_endpoint(
+    request: DetectLaunchersRequest,
+    current_user: UserDB = Depends(get_current_user),
+):
     """
     Detect whether the given URL has Adobe Launch.
     """
+    deny_viewer_write(current_user)
     try:
         result = _run_detect_launchers_sync(request.url)
         return DetectLaunchersResponse(
@@ -3996,6 +4067,7 @@ async def run_analytics_presence_audit(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Run advanced analytics presence audit with real-time logs."""
+    deny_viewer_write(current_user)
     # Verify project exists
     project = db.get(ProjectDB, request.project_id)
     if not project:
@@ -4928,8 +5000,13 @@ def export_audit_excel_by_session(audit_session_id: str, db: Session = Depends(g
 
 
 @router.delete("/api/analytics-presence-audit/{audit_id}", tags=["AnalyticsPresenceAudit"])
-def delete_analytics_presence_audit(audit_id: int, db: Session = Depends(get_db)):
+def delete_analytics_presence_audit(
+    audit_id: int,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Delete an analytics presence audit and all its scenarios"""
+    deny_viewer_write(current_user)
     from core.audit.presence import AuditPresence
     
     service = AuditPresence(db)
@@ -5212,8 +5289,13 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonl
         raise HTTPException(status_code=500, detail="Failed to retrieve audit status")
 
 @router.post("/api/analytics-presence-audit/{audit_session_id}/cancel", tags=["AnalyticsPresenceAudit"])
-def cancel_audit(audit_session_id: str, db: Session = Depends(get_db)):
+def cancel_audit(
+    audit_session_id: str,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Cancel a running audit by setting its status to CANCELLED"""
+    deny_viewer_write(current_user)
     try:
         from sqlmodel import select
         

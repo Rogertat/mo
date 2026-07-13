@@ -54,6 +54,7 @@ class GtmTriggerImplementationRequest(BaseModel):
     heal_rows: List[Dict[str, Any]] = Field(default_factory=list)
     scoped_project_data: Optional[Dict[str, Any]] = None
     original_audit_id: Optional[int] = None
+    deploy_request_id: Optional[int] = None  # approval being executed (consume-once)
 
 class AdobeTriggerImplementationRequest(BaseModel):
     config_id: int
@@ -70,6 +71,7 @@ class AdobeTriggerImplementationRequest(BaseModel):
     publish_environment: str = "staging"
     original_audit_id: Optional[int] = None
     heal_url: Optional[str] = None
+    deploy_request_id: Optional[int] = None  # approval being executed (consume-once)
 
 class AdobeHealImpactRequest(BaseModel):
     original_audit_id: int
@@ -134,12 +136,14 @@ class GtmRollbackRequest(BaseModel):
     project_id: int
     event_names: List[str] = Field(default_factory=list)
     include_base: bool = False
+    deploy_request_id: Optional[int] = None  # approval being executed (consume-once)
 
 class AdobeRollbackRequest(BaseModel):
     implementation_id: str
     config_id: int
     project_id: int
     include_base: bool = False
+    deploy_request_id: Optional[int] = None  # approval being executed (consume-once)
 
 class AepTriggerImplementationRequest(BaseModel):
     config_id: int
@@ -151,6 +155,7 @@ class AepTriggerImplementationRequest(BaseModel):
     heal_rows: List[Dict[str, Any]] = Field(default_factory=list)
     publish_environment: str = "staging"
     original_audit_id: Optional[int] = None
+    deploy_request_id: Optional[int] = None  # approval being executed (consume-once)
 
 class AepHealRuntimeProofRequest(BaseModel):
     config_id: int
@@ -163,6 +168,7 @@ class AepRollbackRequest(BaseModel):
     include_base: bool = False
     # Phase 4: roll back only these scenarios' rules (empty = whole deploy).
     scenario_ids: List[str] = Field(default_factory=list)
+    deploy_request_id: Optional[int] = None  # approval being executed (consume-once)
 
 class GtmOAuthStartRequest(BaseModel):
     client_id: str

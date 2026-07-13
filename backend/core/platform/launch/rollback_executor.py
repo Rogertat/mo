@@ -49,5 +49,6 @@ class LaunchRollback:
             include_base=bool(cfg.get("include_base", False)),
             rolled_back_by_email=cfg.get("rolled_back_by_email"),
             rolled_back_by_user_id=cfg.get("rolled_back_by_user_id"),
+            credentials_override=cfg.get("credentials_override"),
         )
         return dict(result) if isinstance(result, dict) else {"result": result}

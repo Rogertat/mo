@@ -11,6 +11,7 @@ from core.interaction.probes.inventory_utils import (
     resolve_locator_from_discovery,
 )
 from core.interaction.probes.prescriptive_probe import evaluate_probe_interaction
+from core.interaction.probes.probe_common import restore_page_if_navigated
 from core.interaction.discovery.collectors.image_link_collector import (
     IMAGE_LINK_SELECTOR,
 )
@@ -80,6 +81,7 @@ async def run_image_click_probe(
         async def _click(target=control) -> None:
             await target.click(timeout=4000)
 
+        url_before = page.url
         try:
             scenarios.append(
                 await evaluate_probe_interaction(
@@ -102,6 +104,10 @@ async def run_image_click_probe(
             tested += 1
         except Exception as exc:
             logger.debug("image_click probe failed: %s", exc)
+        finally:
+            # image links navigate in the common case — restore so the remaining
+            # candidates stay probeable (fix plan F5)
+            await restore_page_if_navigated(page, url_before)
 
     if audit_logger:
         from core.interaction.crawl_logging import log_probe_crawl
