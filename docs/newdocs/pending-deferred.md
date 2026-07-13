@@ -1,69 +1,34 @@
 # Pending — Deferred / Post–Step 3 backlog
 
 > **Source:** [pending.md](./pending.md), [Target-Logical-Architecture-Implementation-Plan.md](./Target-Logical-Architecture-Implementation-Plan.md)  
-> **Scope:** Work **outside** the completed Step 3 epic (3.0–3.7), plus residual hardening  
+> **Scope:** Work **outside** active Step 2/3 checklists (greenfield split, optional post-phase)  
 > **Index:** [pending.md](./pending.md)
 
-These items are real debt. Do them after Step 1–2 residuals, or in parallel if they do not conflict.
+Step 2 residuals → [pending-step2.md](./pending-step2.md).  
+Step 3 residuals (pytest, controller thinning, OpenAPI) → [pending-step3.md](./pending-step3.md).
+
+These items are real debt. Do them after Step 2–3 residuals, or in parallel if they do not conflict.
 
 ---
 
 ## Priority order
 
-1. Fix the **27 unrelated pytest failures** (CI confidence)  
-2. **Controller thinning** beyond Phase 3.6 hotspots  
-3. **Deploy orchestrator greenfield split**  
-4. Product wiring already listed in Step 1–2 docs (Goals, jobs) — track there  
+1. Step 2 Launch plugin path — [pending-step2.md](./pending-step2.md)  
+2. Step 3 pytest + thinning — [pending-step3.md](./pending-step3.md)  
+3. **Deploy orchestrator greenfield split** (this file D3)  
+4. Optional post-phase items (this file D5)  
 
 ---
 
-## D1 — Unrelated pytest failures (Phase 3.7 leftover)
+## D1 — Unrelated pytest failures (moved)
 
-**Observation (2026-07-13):** Full suite **2796 passed**, 10 skipped, **27 failed**.  
-Step 3–specific suites: **100 passed**. Failures are pre-existing / env drift.
-
-### Tasks
-
-- [ ] Capture failing node ids into a tracked list (do not commit `.pytest_cache`)
-- [ ] Triage categories:
-  - [ ] DB connection-string mock vs live credentials
-  - [ ] Interaction classify rule mismatches
-  - [ ] Contract gap codes
-  - [ ] Heal metric match
-- [ ] Fix or quarantine with clear skip reason + owner
-- [ ] Re-run `pytest tests/ -q` until green (or documented known skips only)
-
-### Acceptance
-
-- Full `pytest tests/` green **or** only intentional skips with tickets
-- No regressions in Step 3 suites
+Tracked in **[pending-step3.md](./pending-step3.md) P1**. Keep this file for optional/post-epic only.
 
 ---
 
-## D2 — Fat controllers (beyond Phase 3.6)
+## D2 — Fat controllers (moved)
 
-Architecture §2 / §17: **Pydantic → single core call → DTO**. Phase 3.6 only thinned hotspots.
-
-| Controller | Approx. lines | Task |
-|------------|---------------|------|
-| `autotag_controller.py` | ~5.3k | [ ] Extract remaining deploy/configure/OAuth helpers into `core/deploy/` / `core/platform/*` |
-| `base_controller.py` | ~4.9k | [ ] Extract audit start/results helpers into `core/audit/` / `core/governance/` |
-| `mapping_controller.py` | ~3.1k | [ ] Keep HTTP thin; push XDR/mapping logic to `core/contract/xdr.py` |
-| `adobe_aep_controller.py` | ~2.2k | [ ] Finish service extraction (`deploy_client`); thin configure/extension routes |
-| `validation_controller.py` | ~1.2k | [ ] Route through `ValidateOrchestrator` only |
-
-### Style pass (architecture §17) on touched files
-
-- [ ] Prefer `@middleware.decorators.instrument` / `@log_call` over inline logging
-- [ ] No new nested functions in core
-- [ ] No imports inside functions (except documented lazy cycles)
-- [ ] Controllers ideally &lt; ~30 lines of business logic per handler
-
-### Acceptance
-
-- Same routes / JSON shapes
-- Targeted pytest per controller domain green
-- Measurable line-count reduction without behavior change
+Tracked in **[pending-step3.md](./pending-step3.md) P2**.
 
 ---
 
@@ -99,29 +64,27 @@ core/deploy/
 
 ---
 
-## D4 — Items tracked primarily in Step 1–2 docs
-
-Keep a single source of truth; listed here so deferred board is complete:
+## D4 — Items tracked in Step 2–3 docs
 
 | Item | Track in |
 |------|----------|
-| Root cleanup (`admin.py`, `analytics_service.py`, …) | [pending-step1.md](./pending-step1.md) |
-| `GoalsManager.save_platform_selection` persistence | [pending-step1.md](./pending-step1.md) |
-| Wire `InMemoryJobQueue` to routes | [pending-step1.md](./pending-step1.md) |
-| Registry audit/publish stubs | [pending-step2.md](./pending-step2.md) |
-| Validate / GTM class renames + shim deletion | [pending-step2.md](./pending-step2.md) |
+| Launch `legacy_execute` → `LaunchHealExecutor` | [pending-step2.md](./pending-step2.md) — **Done** |
+| Publish Option B / `IPublishService` | [pending-step2.md](./pending-step2.md) — **Done** (wrappers registered; executor-inline publish + skip_publish default) |
+| 27 pytest failures | [pending-step3.md](./pending-step3.md) |
+| Controller thinning | [pending-step3.md](./pending-step3.md) |
+| OpenAPI snapshot + staging smoke | [pending-step3.md](./pending-step3.md) |
 
 ---
 
 ## D5 — Optional / post–Phases 1–3 (architecture appendix)
 
-Only if product asks — **not** required to close Steps 1–2:
+Only if product asks — **not** required to close Steps 2–3:
 
 - [ ] Celery / external worker tier (plan: post–Step 3 optional)
 - [ ] New `heal_manifests` DB table (**do not add** while Phases 1–3 constraints apply; JSON in existing columns is correct)
 - [ ] Frontend platform plugins (§14.4) — separate frontend plan
-- [ ] OpenAPI committed snapshot baseline for future diffs
-- [ ] Staging smoke §9.3 multi-platform heal/proof spot-check checklist sign-off
+- [ ] OpenAPI committed snapshot baseline — also listed in [pending-step3.md](./pending-step3.md) P1
+- [ ] Staging smoke §9.3 multi-platform heal/proof spot-check — also listed in [pending-step3.md](./pending-step3.md) P4
 
 ---
 
@@ -129,12 +92,10 @@ Only if product asks — **not** required to close Steps 1–2:
 
 | Wave | Focus | Docs |
 |------|-------|------|
-| **A** | Step 1 root + Goals persistence | pending-step1 |
-| **B** | Step 2.8 renames + shim removal | pending-step2 |
-| **C** | Registry audit/publish wiring | pending-step2 |
-| **D** | Pytest failure triage | this file D1 |
-| **E** | Controller thinning | this file D2 |
-| **F** | Deploy greenfield split | this file D3 |
+| **A** | Launch plugin heal path | pending-step2 |
+| **B** | Pytest failure triage | pending-step3 |
+| **C** | Controller thinning | pending-step3 |
+| **D** | Deploy greenfield split | this file D3 |
 
 ---
 
@@ -143,4 +104,5 @@ Only if product asks — **not** required to close Steps 1–2:
 - [pending.md](./pending.md) — overall status index  
 - [pending-step1.md](./pending-step1.md)  
 - [pending-step2.md](./pending-step2.md)  
+- [pending-step3.md](./pending-step3.md)  
 - [Target-Logical-Architecture-Implementation-Plan.md](./Target-Logical-Architecture-Implementation-Plan.md)  

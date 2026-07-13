@@ -50,11 +50,7 @@ from core.platform.launch.rule_components import (
 )
 from core.heal.launch.core.scenario_registry import heal_selection_requires_tracking_rules
 from core.heal.launch.core.history import (
-    append_adobe_heal_history,
-    build_heal_manifest_from_completion,
-    load_adobe_manifest_from_config,
     load_adobe_heal_history_entry,
-    materialize_adobe_heal_manifest_from_completion,
     preserve_heal_histories_in_schema_update,
     register_adobe_heal_deploy_started,
     is_adobe_heal_rollback_eligible,
@@ -2406,179 +2402,24 @@ async def execute_autotag_implementation_with_db_update(
     actor_email: Optional[str] = None,
     project_id: Optional[int] = None,
 ):
-    """Execute auto-tag implementation and update database with results."""
+    """Thin wrapper — production Launch heal lives in LaunchHealExecutor (Step 2.6)."""
+    from core.platform.launch.heal_executor import LaunchHealExecutor
+
     heal_context = implementation_request.heal_context or {}
-    original_audit_id = heal_context.get("original_audit_id")
-    launch_property_id = str(implementation_request.existing_property_id or "").strip()
-    try:
-        from core.deploy.orchestrator import execute_implementation
-
-        await execute_implementation(implementation_id, implementation_request, config_id)
-
-        if heal_context:
-            with DatabaseSessionManager() as db:
-                config = db.get(AutotagConfigureDB, config_id)
-                if config and not load_adobe_manifest_from_config(config, implementation_id):
-                    materialized = materialize_adobe_heal_manifest_from_completion(
-                        config, implementation_id
-                    )
-                    if materialized:
-                        append_adobe_heal_history(
-                            config,
-                            implementation_id,
-                            materialized,
-                            actor_email=actor_email,
-                            actor_user_id=actor_user_id,
-                        )
-                        db.add(config)
-                    else:
-                        raw_completion = config.completion_details
-                        if isinstance(raw_completion, dict):
-                            completion = raw_completion
-                        elif isinstance(raw_completion, str):
-                            try:
-                                completion = json.loads(raw_completion)
-                            except json.JSONDecodeError:
-                                completion = {}
-                        else:
-                            completion = {}
-                        if completion:
-                            heal_manifest = build_heal_manifest_from_completion(
-                                heal_context=heal_context,
-                                completion_details=completion,
-                                property_id=str(completion.get("property_id") or "").strip() or None,
-                                healed_by_email=actor_email,
-                                healed_by_user_id=actor_user_id,
-                            )
-                            append_adobe_heal_history(
-                                config,
-                                implementation_id,
-                                heal_manifest,
-                                actor_email=actor_email,
-                                actor_user_id=actor_user_id,
-                            )
-                            db.add(config)
-
-        logger.info(f" Implementation {implementation_id} completed successfully for config {config_id}")
-        with DatabaseSessionManager() as db:
-            log_activity_for_actor(
-                db,
-                actor_user_id=actor_user_id,
-                actor_email=actor_email,
-                category="deploy",
-                action="ADOBE_HEAL_COMPLETE" if heal_context else "ADOBE_DEPLOY_COMPLETE",
-                description=(
-                    f"Completed Adobe Launch Auto-Heal for project {project_id or config_id}"
-                    if heal_context
-                    else f"Completed Adobe deploy for project {project_id or config_id}"
-                ),
-                details={
-                    "project_id": project_id,
-                    "config_id": config_id,
-                    "implementation_id": implementation_id,
-                    "platform": "adobe_launch" if heal_context else "adobe",
-                },
-            )
-
-        if original_audit_id:
-            from core.audit.workflow_timing import complete_auto_heal_stage
-
-            complete_auto_heal_stage(
-                int(original_audit_id),
-                success=True,
-                implementation_id=implementation_id,
-            )
-
-        if heal_context.get("auto_verify"):
-            try:
-                from core.heal.launch.core.runtime_proof import run_post_heal_auto_verify
-
-                scoped_project_data = heal_context.get("scoped_project_data")
-                if not isinstance(scoped_project_data, dict):
-                    scoped_project_data = (
-                        implementation_request.xdr_config
-                        if isinstance(implementation_request.xdr_config, dict)
-                        else {}
-                    )
-                verify_context = {
-                    **heal_context,
-                    "project_id": project_id,
-                }
-                library_build_skipped = False
-                with DatabaseSessionManager() as db:
-                    config = db.get(AutotagConfigureDB, config_id)
-                    completion_details = getattr(config, "completion_details", None) if config else None
-                    if isinstance(completion_details, str):
-                        try:
-                            completion_details = json.loads(completion_details)
-                        except json.JSONDecodeError:
-                            completion_details = {}
-                    if isinstance(completion_details, dict):
-                        library_build = completion_details.get("library_build") or {}
-                        if isinstance(library_build, dict):
-                            library_build_skipped = bool(library_build.get("skipped"))
-                proof_result = await run_post_heal_auto_verify(
-                    scoped_project_data,
-                    verify_context,
-                    library_build_skipped=library_build_skipped,
-                )
-                logger.info(
-                    "Auto-verify after heal %s: skipped=%s rows=%s",
-                    implementation_id,
-                    proof_result.get("skipped"),
-                    len(proof_result.get("row_results") or {}),
-                )
-            except Exception as verify_error:
-                logger.warning(
-                    "Auto-verify after heal %s failed: %s",
-                    implementation_id,
-                    verify_error,
-                    exc_info=True,
-                )
-
-    except Exception as e:
-        if original_audit_id:
-            try:
-                from core.audit.workflow_timing import complete_auto_heal_stage
-
-                complete_auto_heal_stage(
-                    int(original_audit_id),
-                    success=False,
-                    implementation_id=implementation_id,
-                )
-            except Exception as timing_error:
-                logger.warning(
-                    "Failed to record Auto-Heal timing failure for audit_id=%s: %s",
-                    original_audit_id,
-                    timing_error,
-                )
-        with DatabaseSessionManager() as db:
-            log_activity_for_actor(
-                db,
-                actor_user_id=actor_user_id,
-                actor_email=actor_email,
-                category="deploy",
-                action="ADOBE_DEPLOY_FAILED",
-                description=f"Adobe deploy failed for project {project_id or config_id}",
-                details={
-                    "project_id": project_id,
-                    "config_id": config_id,
-                    "implementation_id": implementation_id,
-                    "platform": "adobe",
-                    "error": str(e),
-                },
-            )
-        logger.error(
-            "Adobe deploy failed for config %s: %s",
-            config_id,
-            e,
-            exc_info=True,
-        )
-    finally:
-        if launch_property_id:
-            from core.platform.launch.deploy_lock import release_launch_property_deploy_lock
-
-            release_launch_property_deploy_lock(launch_property_id, implementation_id)
+    return await LaunchHealExecutor().execute_async(
+        list(heal_context.get("heal_rows") or []),
+        {
+            "implementation_id": implementation_id,
+            "config_id": config_id,
+            "project_id": project_id,
+            "implementation_request": implementation_request,
+            "heal_context": heal_context,
+            "actor_user_id": actor_user_id,
+            "actor_email": actor_email,
+            "property_id": implementation_request.existing_property_id,
+            "existing_property_id": implementation_request.existing_property_id,
+        },
+    )
 
 @router.post("/configure", response_model=Dict[str, Any])
 async def save_autotag_configuration(
@@ -4100,6 +3941,9 @@ async def trigger_adobe_implementation(
                     },
                 )
 
+            # Phase 2.6 — plugin path (LaunchHealExecutor), not controller legacy_execute.
+            # Deploy still uses execute_implementation for progress UI + DB; proof is
+            # available via auto_verify / LaunchProofDriver (inline proof off by default).
             start_heal_kwargs = dict(
                 platform="launch",
                 heal_rows=list(heal_context.get("heal_rows") or []),
@@ -4109,18 +3953,16 @@ async def trigger_adobe_implementation(
                     "project_id": request.project_id,
                     "heal_context": heal_context,
                     "heal_plan": heal_plan,
+                    "implementation_request": implementation_request,
+                    "credentials": launch_credentials,
+                    "xdr_config": implementation_request.xdr_config,
+                    "property_id": property_id,
+                    "existing_property_id": property_id,
                     "actor_user_id": actor_user_id,
                     "actor_email": actor_email,
                     "skip_activity_log": True,
                     "skip_publish_proof": True,
-                    "legacy_execute": lambda: execute_autotag_implementation_with_db_update(
-                        implementation_id,
-                        implementation_request,
-                        request.config_id,
-                        actor_user_id,
-                        actor_email,
-                        request.project_id,
-                    ),
+                    "skip_proof": True,
                 },
             )
             if request.deploy_request_id:

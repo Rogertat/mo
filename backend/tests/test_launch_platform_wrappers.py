@@ -82,6 +82,111 @@ def test_launch_heal_executor_delegates():
     assert result["rows"][0]["status"] == "HEALED"
 
 
+def test_launch_heal_executor_production_path_calls_implement(monkeypatch):
+    """Phase 2.6 — config_id + implementation_request routes through execute_implementation."""
+    from types import SimpleNamespace
+
+    calls = {}
+
+    async def _fake_impl(implementation_id, request, config_id):
+        calls["implementation_id"] = implementation_id
+        calls["config_id"] = config_id
+        calls["property_id"] = request.existing_property_id
+
+    def _fake_completion(config_id):
+        return {"property_id": "PR99", "heal_plan": {"scenario_ids": ["s1"]}}
+
+    monkeypatch.setattr(
+        "core.deploy.orchestrator.execute_implementation",
+        _fake_impl,
+    )
+    monkeypatch.setattr(
+        "core.platform.launch.heal_executor._load_completion_details",
+        _fake_completion,
+    )
+    monkeypatch.setattr(
+        "core.heal.launch.core.history.load_adobe_manifest_from_config",
+        lambda *a, **k: {"created": [], "updated": []},
+    )
+
+    class _FakeDB:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, *args, **kwargs):
+            return None
+
+        def add(self, *args, **kwargs):
+            return None
+
+    import database as database_mod
+
+    monkeypatch.setattr(database_mod, "DatabaseSessionManager", _FakeDB)
+
+    lock_calls = []
+
+    def _release(property_id, implementation_id):
+        lock_calls.append((property_id, implementation_id))
+
+    monkeypatch.setattr(
+        "core.platform.launch.deploy_lock.release_launch_property_deploy_lock",
+        _release,
+    )
+
+    impl_req = SimpleNamespace(
+        credentials=SimpleNamespace(),
+        xdr_config={"goals": []},
+        heal_context={"scenario_ids": ["s1"], "heal_rows": [{"row_key": "r1"}]},
+        existing_property_id="PR99",
+        healed_by_email=None,
+        healed_by_user_id=None,
+    )
+
+    monkeypatch.setattr(
+        "core.governance.activity_log.log_activity_for_actor",
+        lambda *a, **k: None,
+    )
+
+    result = asyncio.run(
+        LaunchHealExecutor().execute_async(
+            [{"row_key": "r1"}],
+            {
+                "config_id": 42,
+                "implementation_id": "launch_impl_42",
+                "project_id": 7,
+                "implementation_request": impl_req,
+                "heal_context": {"scenario_ids": ["s1"]},
+                "skip_activity_log": True,
+                "skip_proof": True,
+            },
+        )
+    )
+    assert calls["implementation_id"] == "launch_impl_42"
+    assert calls["config_id"] == 42
+    assert calls["property_id"] == "PR99"
+    assert result["status"] == "completed"
+    assert result["platform"] == "launch"
+    assert result["flow"] == "adobe_launch_heal"
+    assert isinstance(result.get("manifest"), dict)
+    assert lock_calls == [("PR99", "launch_impl_42")]
+
+
+def test_launch_route_start_heal_kwargs_omit_legacy_execute():
+    """Production Launch route config must not inject legacy_execute (Step 2.6 P1)."""
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1].joinpath(
+        "controllers", "autotag_controller.py"
+    ).read_text(encoding="utf-8")
+    assert '"legacy_execute"' not in source
+    assert "plugin path (LaunchHealExecutor)" in source
+    assert '"implementation_request": implementation_request' in source
+
+
+
 def test_launch_rollback_missing_db_skips():
     result = LaunchRollback().revert({"property_id": "PR1"}, {})
     assert result["skipped"] is True

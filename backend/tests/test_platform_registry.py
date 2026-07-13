@@ -79,14 +79,32 @@ def test_registry_audit_adapters_are_wired(platform_id):
     ]
 
 
-def test_publish_slot_remains_option_b_stub():
-    """Option B: publish stays inside heal executors; registry publish is not production."""
+def test_publish_services_are_wired_not_stubs():
+    """Step 2.6 P3 — real IPublishService wrappers (not Option B stub)."""
+    from core.platform.aep_websdk.publish import AepPublishService
+    from core.platform.gtm.publish import GtmPublishService
+    from core.platform.launch.publish import LaunchPublishService
     from core.platform.registry import _NotImplementedPublishService
 
-    for pid in ("launch", "gtm", "aep_websdk"):
+    mapping = {
+        "launch": LaunchPublishService,
+        "gtm": GtmPublishService,
+        "aep_websdk": AepPublishService,
+    }
+    for pid, cls in mapping.items():
         plugin = PlatformRegistry.get(pid)
-        assert isinstance(plugin.publish, _NotImplementedPublishService)
-        assert plugin.publish.publish({}, "staging")["status"] == "not_implemented"
+        assert not isinstance(plugin.publish, _NotImplementedPublishService)
+        assert isinstance(plugin.publish, cls)
+        assert isinstance(plugin.publish, IPublishService)
+        # Missing context → skipped (no crash); already-published → idempotent.
+        skipped = plugin.publish.publish({}, "staging")
+        assert skipped["status"] == "skipped"
+        assert skipped["reason"] == "missing_publish_context"
+        already = plugin.publish.publish(
+            {"publish": {"status": "published", "library_id": "LB1"}},
+            "staging",
+        )
+        assert already["status"] == "already_published"
 
 
 @pytest.mark.parametrize("platform_id", ["launch", "gtm", "aep_websdk"])
@@ -119,6 +137,7 @@ def test_honest_capabilities_launch():
     caps = get_capabilities("adobe_launch")
     assert caps["audit"] is True
     assert caps["heal"] is True
+    assert caps["publish"] is True
     assert caps["proof"] is True
     assert caps["rollback"] is True
 
@@ -127,6 +146,7 @@ def test_honest_capabilities_gtm_proof_true():
     caps = get_capabilities("gtm")
     assert caps["audit"] is True
     assert caps["heal"] is True
+    assert caps["publish"] is True
     assert caps["proof"] is True
     assert supports("gtm", "proof") is True
 

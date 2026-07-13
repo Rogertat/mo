@@ -28,16 +28,20 @@ class PlatformCapabilities(TypedDict):
     audit: bool
     heal: bool
     deploy: bool
+    publish: bool
     proof: bool
     rollback: bool
 
 
 # Honest matrix — AEP heal/proof/rollback wired in Step 3.3 (plugin path).
+# publish=True means registry IPublishService is wired (Step 2.6 P3); production
+# heals still publish inside executors with HealOrchestrator skip_publish=True.
 _CAPABILITIES: Dict[str, PlatformCapabilities] = {
     PLATFORM_LAUNCH: {
         "audit": True,
         "heal": True,
         "deploy": True,
+        "publish": True,
         "proof": True,
         "rollback": True,
     },
@@ -45,6 +49,7 @@ _CAPABILITIES: Dict[str, PlatformCapabilities] = {
         "audit": True,
         "heal": True,
         "deploy": True,
+        "publish": True,
         "proof": True,  # GtmProofDriver available; opt-in via run_proof/auto_verify
         "rollback": True,
     },
@@ -52,6 +57,7 @@ _CAPABILITIES: Dict[str, PlatformCapabilities] = {
         "audit": True,
         "heal": True,  # Step 3.3 — HealOrchestrator → AepHealExecutor
         "deploy": True,
+        "publish": True,
         "proof": True,  # AepProofDriver available; default is /aep/heal-runtime-proof (not inline)
         "rollback": True,  # AepRollback + /aep/rollback
     },

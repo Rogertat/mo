@@ -2,6 +2,13 @@
 
 Sequence matches architecture §13.1.5. Each step delegates to existing code
 paths / platform plugins; function bodies inside executors are not rewritten.
+
+Plan fidelity (Phase 2.6.1 — intentional):
+- Prerequisites check ``config_id`` / ``project_id`` (plus optional
+  ``prerequisites_error`` from the caller). Interaction/platform Goals checks
+  remain on the heal trigger routes before ``start_heal``.
+- ``_build_heal_plan`` assembles a context dict; gap resolution stays inside
+  platform executors (``gap_resolver`` is not invoked from this facade).
 """
 
 from __future__ import annotations
@@ -116,8 +123,9 @@ class HealOrchestrator:
             if not isinstance(heal_result, dict):
                 heal_result = {"status": "completed", "result": heal_result}
 
-        # 5. Publish — Option B: production heals publish inside executors.
-        # plugin.publish is a stub until greenfield IPublishService split; default skip.
+        # 5. Publish — production heals publish inside executors; registry
+        # IPublishService is wired (P3) but skip_publish defaults True to avoid
+        # double-publish. Opt-in with skip_publish=False + publish_context.
         publish_result = None
         skip_publish = cfg.get("skip_publish")
         if skip_publish is None:
@@ -271,17 +279,86 @@ class HealOrchestrator:
     async def _publish(
         self, plugin: PlatformPlugin, heal_result: dict, config: Dict[str, Any]
     ) -> Optional[dict]:
+        # Double-publish guard: executors may already have published (Option B path).
+        existing = heal_result.get("publish")
+        if isinstance(existing, dict):
+            status = str(existing.get("status") or "").strip().lower()
+            if status in {
+                "published",
+                "completed",
+                "succeeded",
+                "already_published",
+                "skipped",
+            } and status != "not_implemented":
+                return existing
+
         # Phase 3.1 — allow callers / plugins to supply a pre_snapshot before publish.
         manifest = heal_result.get("manifest") or config.get("manifest") or heal_result
-        if isinstance(manifest, dict):
-            pre = config.get("pre_snapshot")
-            if isinstance(pre, dict) and pre:
-                from core.heal.manifest import set_publish_pre_snapshot
+        if not isinstance(manifest, dict):
+            manifest = {}
+        else:
+            manifest = dict(manifest)
 
-                set_publish_pre_snapshot(manifest, extra=pre)
-                if isinstance(heal_result.get("manifest"), dict):
-                    heal_result["manifest"] = manifest
-        environment = str(config.get("environment") or config.get("publish_environment") or "staging")
+        prior_publish = manifest.get("publish") if isinstance(manifest.get("publish"), dict) else {}
+        if str(prior_publish.get("status") or "").strip().lower() in {
+            "published",
+            "completed",
+            "succeeded",
+            "already_published",
+        } or (
+            prior_publish.get("library_id")
+            and (prior_publish.get("build_id") or prior_publish.get("version_id"))
+        ):
+            return {
+                "status": "already_published",
+                "platform": plugin.id,
+                "publish": prior_publish,
+            }
+
+        pre = config.get("pre_snapshot")
+        if isinstance(pre, dict) and pre:
+            from core.heal.manifest import set_publish_pre_snapshot
+
+            set_publish_pre_snapshot(manifest, extra=pre)
+            if isinstance(heal_result.get("manifest"), dict):
+                heal_result["manifest"] = manifest
+
+        # Merge publish_context from config so IPublishService can delegate.
+        ctx = dict(manifest.get("publish_context") or {})
+        if isinstance(config.get("publish_context"), dict):
+            ctx = {**config["publish_context"], **ctx}
+        for key in (
+            "access_token",
+            "credentials",
+            "property_id",
+            "existing_property_id",
+            "environments_result",
+            "service",
+            "autotag_service",
+            "tags_client",
+            "environment_id",
+            "client",
+            "http_client",
+            "headers",
+            "account_id",
+            "container_id",
+            "workspace_id",
+            "version_id",
+            "deploy_resource_ids",
+            "deploy_manifest",
+            "rule_ids",
+            "data_element_ids",
+            "resource_ids",
+            "library_name",
+        ):
+            if key in config and key not in ctx and config[key] is not None:
+                ctx[key] = config[key]
+        if ctx:
+            manifest["publish_context"] = ctx
+
+        environment = str(
+            config.get("environment") or config.get("publish_environment") or "staging"
+        )
         result = await _call_maybe_async(plugin.publish.publish, manifest, environment)
         return result if isinstance(result, dict) else {"result": result}
 

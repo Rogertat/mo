@@ -59,6 +59,12 @@ def test_launch_heal_orchestrator_alias():
     assert LaunchHealOrchestrator is InteractionHealOrchestrator
 
 
+def test_preflight_checker_alias():
+    from core.deploy.preflight import IPreflightChecker, PreflightService
+
+    assert IPreflightChecker is PreflightService
+
+
 def test_package_exports():
     from core import audit, deploy, quick_scan, validate
     from core.contract import blueprint
