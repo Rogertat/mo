@@ -64,6 +64,8 @@ def test_compare_gtm_pass_with_ga4_collect():
 
 def test_compare_gtm_wrong_event():
     contract = _blueprint_contract(PLATFORM_GTM, "button_click")
+    # Site-crawled contracts supply the expected event; blueprints leave it empty.
+    contract.datalayer_event_name = "cta_click"
     observed = build_observed_tracking(
         datalayer_pushes=[{"event": "page_view", "page_location": "https://example.com"}],
     )

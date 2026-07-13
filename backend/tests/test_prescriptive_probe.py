@@ -10,7 +10,7 @@ from core.interaction.probes.prescriptive_probe import (
     enrich_gtm_cta_scenario_prescriptive,
     enrich_scroll_scenario_prescriptive,
 )
-from core.contract.comparator import GAP_MISSING_TRACKING
+from core.contract.comparator import GAP_MISSING_DATALAYER, GAP_MISSING_TRACKING
 
 
 @dataclass
@@ -53,14 +53,15 @@ def test_enrich_cta_scenario_hero_banner_missing_tracking():
     assert enriched["prescriptive_mode"] is True
     assert enriched["interaction_filter_key"] == "hero_banner"
     assert enriched["status"] == "FAIL"
-    assert enriched["gap_code"] == GAP_MISSING_TRACKING
-    assert enriched.get("expected_contract") is not None
-    assert enriched.get("ui_details") == 'While clicking "Shop Now" in "Hero banner", no Adobe Analytics beacons were observed.'
+    assert enriched["gap_code"] == GAP_MISSING_DATALAYER
+    # No site-crawled event and blueprint fallback disabled → no expected contract.
+    assert enriched.get("expected_contract") is None
+    assert enriched.get("ui_details") == (
+        'While clicking "Shop Now" in "Hero banner", no data layer event was observed.'
+    )
 
 
 def test_enrich_gtm_cta_scenario_missing_tracking():
-    from core.contract.comparator import GAP_MISSING_TRACKING
-
     scenario = {
         "scenario_id": "gtm_cta_tracking_missing",
         "scenario_title": "GTM CTA tracking not configured",
@@ -77,7 +78,7 @@ def test_enrich_gtm_cta_scenario_missing_tracking():
         platform="gtm",
     )
     assert enriched["prescriptive_mode"] is True
-    assert enriched["gap_code"] == GAP_MISSING_TRACKING
+    assert enriched["gap_code"] == GAP_MISSING_DATALAYER
     # the legacy `cta` umbrella was retired (c4e7a745); unclassified CTAs resolve to button_click
     assert enriched["interaction_filter_key"] == "button_click"
 
@@ -407,7 +408,7 @@ def test_enrich_scroll_scenario_gtm_missing_tracking():
     )
     assert enriched["prescriptive_mode"] is True
     assert enriched["interaction_filter_key"] == "scroll"
-    assert enriched["gap_code"] == GAP_MISSING_TRACKING
+    assert enriched["gap_code"] == GAP_MISSING_DATALAYER
 
 
 def test_enrich_scroll_scenario_gtm_pass_with_ga4():

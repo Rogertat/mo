@@ -84,7 +84,7 @@ def get_latest_recheck(
 
 
 def list_interrupted_running_requests(db: Session) -> List[DeployRequestDB]:
-    from core.governance.deploy_request import RUN_RUNNING
+    from core.governance.deploy_authz import RUN_RUNNING
 
     return list(
         db.exec(
