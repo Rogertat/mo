@@ -900,13 +900,29 @@ export function mergeAepHealRecordsFromBackend(
     const completion = (config.completion_details || {}) as Record<string, unknown>
     const manifest = completion.aep_heal_manifest as Record<string, unknown> | undefined
     if (!manifest || typeof manifest !== "object") continue
-    const created = (manifest.created || {}) as Record<string, unknown>
-    const rules = Array.isArray(created.rules)
-      ? (created.rules as Array<Record<string, unknown>>)
-      : []
-    const dataElements = Array.isArray(created.data_elements)
-      ? (created.data_elements as Array<Record<string, unknown>>)
-      : []
+    // The backend's canonical manifest (develop step3 refactor, §13.5) stores ``created``
+    // as a FLAT LIST whose entries carry type: "rule" | "data_element"; older manifests
+    // used nested {rules: [...], data_elements: [...]}. Accept both — mirroring the
+    // backend's as_nested_buckets — or every AEP heal record silently vanishes from the UI.
+    const rawCreated = manifest.created
+    let rules: Array<Record<string, unknown>> = []
+    let dataElements: Array<Record<string, unknown>> = []
+    if (Array.isArray(rawCreated)) {
+      for (const item of rawCreated as Array<Record<string, unknown>>) {
+        if (!item || typeof item !== "object") continue
+        const kind = String(item.type || "").toLowerCase()
+        if (kind === "rule" || kind === "rules") rules.push(item)
+        else if (kind === "data_element" || kind === "data_elements") dataElements.push(item)
+      }
+    } else {
+      const created = (rawCreated || {}) as Record<string, unknown>
+      rules = Array.isArray(created.rules)
+        ? (created.rules as Array<Record<string, unknown>>)
+        : []
+      dataElements = Array.isArray(created.data_elements)
+        ? (created.data_elements as Array<Record<string, unknown>>)
+        : []
+    }
     const healCtx = (manifest.heal_context || {}) as Record<string, unknown>
     const rowKeys = (Array.isArray(healCtx.row_keys) ? healCtx.row_keys : [])
       .map((key) => String(key || "").trim())

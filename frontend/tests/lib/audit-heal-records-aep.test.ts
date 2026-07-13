@@ -334,3 +334,53 @@ describe("healEventResourceSummary wording (Preview-dialog family)", () => {
     ).toBeNull()
   })
 })
+
+describe("canonical flat-list manifests (develop step3 refactor, §13.5)", () => {
+  // finalize_manifest_for_storage persists created as a FLAT LIST whose entries carry
+  // type: "rule" | "data_element". A reader pinned to the legacy nested shape silently
+  // drops every AEP heal record (no Healed status, no rollback buttons cross-browser).
+  it("materializes records from a flat created list exactly like the nested shape", () => {
+    const merged = mergeAepHealRecordsFromBackend(
+      PROJECT_ID,
+      {
+        project_id: PROJECT_ID,
+        configurations: [
+          {
+            id: 61,
+            implementation_id: "aep_impl_61_1790000000",
+            completion_details: {
+              implementation_completed_at: "2026-07-13T18:00:00+00:00",
+              aep_heal_manifest: {
+                property_id: "PRtest123",
+                healed_by_email: "admin@example.com",
+                heal_context: {
+                  row_keys: [KEY_PAGE_VIEW],
+                  categories: ["Interaction Tracking Audit"],
+                  issue_types: ["FAIL"],
+                },
+                created: [
+                  {
+                    type: "rule",
+                    id: "RL9",
+                    name: "AEP Heal - Click: Read More [a7ad9c]",
+                    scenario_id: "aep_page_view",
+                  },
+                  { type: "data_element", id: "DE9", scenario_id: "aep_page_view" },
+                ],
+              },
+            },
+          },
+        ],
+      }
+    )
+
+    const record = merged[KEY_PAGE_VIEW]
+    expect(record).toBeDefined()
+    expect(record.implementationId).toBe("aep_impl_61_1790000000")
+    const healedEvent = record.history.find((event) => event.action === "healed")
+    expect(healedEvent?.createdRuleNames).toEqual([
+      "AEP Heal - Click: Read More [a7ad9c]",
+    ])
+    expect(healedEvent?.createdDataElementCount).toBe(1)
+  })
+})

@@ -328,9 +328,13 @@ def _assert_previewed_plan_applied(fingerprint: str, previewed_rules: List[str],
             f"plan drift: applied fingerprint {applied_fp[:12]}… != previewed {fingerprint[:12]}…"
         )
     manifest = completion.get("aep_heal_manifest") or {}
+    # Canonical §13.5 storage keeps ``created`` as a flat list — read via the
+    # normalizer so this proof survives both storage shapes.
+    from core.heal.manifest import as_nested_buckets
+
     active_rules = {
         str(r.get("name"))
-        for r in (manifest.get("created") or {}).get("rules") or []
+        for r in as_nested_buckets(manifest, field="created", platform="aep_websdk").get("rules") or []
         if isinstance(r, dict) and not r.get("rolled_back")
     }
     missing = [name for name in previewed_rules if name not in active_rules]

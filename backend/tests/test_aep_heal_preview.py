@@ -597,8 +597,15 @@ async def test_execute_implementation_applies_the_previewed_plan_verbatim(monkey
     assert plan_fingerprint(persisted_plan) == plan_fingerprint(previewed_plan)
     assert persisted_plan["fixes"] == previewed_plan["fixes"]
     # And the deploy executed exactly those fixes — the manifest's created rules carry the
-    # previewed rule names.
-    created_rules = fake_config.completion_details["aep_heal_manifest"]["created"]["rules"]
+    # previewed rule names. Storage is the canonical §13.5 shape (created = flat list since
+    # develop's step3 refactor), so read it the way every consumer must: via as_nested_buckets.
+    from core.heal.manifest import as_nested_buckets
+
+    created_rules = as_nested_buckets(
+        fake_config.completion_details["aep_heal_manifest"],
+        field="created",
+        platform="aep_websdk",
+    )["rules"]
     assert [r["name"] for r in created_rules] == [
         f["rule_name"] for f in previewed_plan["fixes"]
     ]
