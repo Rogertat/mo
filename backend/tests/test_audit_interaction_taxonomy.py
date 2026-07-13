@@ -39,7 +39,8 @@ def test_apply_resolver_wins_when_no_existing_key():
 def test_apply_resolver_wins_over_conflicting_existing_key():
     scenario = {
         "scenario_id": "image_click_tracking",
-        "interaction_filter_key": "cta",
+        # button_click is the post-retirement generic click key the resolver may override
+        "interaction_filter_key": "button_click",
         "element_metadata": {},
     }
     apply_interaction_filter_key(scenario, session=None)

@@ -137,6 +137,29 @@ async def scroll_control_into_view_if_needed(locator, *, timeout: float = 3000) 
     await locator.scroll_into_view_if_needed(timeout=timeout)
 
 
+async def restore_page_if_navigated(page, url_before: str, *, settle_ms: int = 1200) -> bool:
+    """Navigate back to ``url_before`` when a probed click left the page.
+
+    Probes that click real links (image links, gallery anchors, menu links) navigate away in
+    the common case; without a restore every later candidate's locator is stale and its
+    scenario silently drops (Phase-1 finding, fix plan F5 — mirrors the CTA engine's
+    ``_restore_page_after_cta_click``). Returns True when a restore navigation happened.
+    """
+    try:
+        if page.url == url_before:
+            return False
+    except Exception:
+        return False
+    try:
+        await page.goto(url_before, wait_until="domcontentloaded", timeout=30000)
+        await page.wait_for_timeout(settle_ms)
+        logger.debug("probe restore: navigated back to %s", url_before)
+        return True
+    except Exception as exc:
+        logger.debug("probe restore to %s failed: %s", url_before, exc)
+        return False
+
+
 def build_probe_scenario(
     scenario_id: str,
     scenario_title: str,

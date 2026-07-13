@@ -1,5 +1,7 @@
 
 config
+!backend/core/heal/launch/config/
+!backend/core/heal/launch/config/**
 backend/.env
 node_modules
 frontend/.env

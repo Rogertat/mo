@@ -128,6 +128,11 @@ import {
   persistAdobeHealVerification,
   logAdobeHealValidationToBackend,
 } from "@/lib/audit-auto-heal-service"
+import { DeployCredentialsDialog } from "@/components/deploy-credentials-dialog"
+import {
+  getDeployCredentialsSession,
+  isCredentialsRequiredError,
+} from "@/lib/api/approvals-api"
 import { AuditHealHistoryProvider, AuditHealStatusCell } from "@/components/audit-heal-status-cell"
 import { AuditResultsFiltersPanel } from "@/components/audit-results-filters-panel"
 import {
@@ -701,6 +706,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const [healFlowPreparing, setHealFlowPreparing] = useState(false)
   const [healFlowError, setHealFlowError] = useState<string | null>(null)
   const adobeHealBlockersProceedingRef = useRef(false)
+  // D4 session credentials: heal/rollback resolve Adobe secrets EXCLUSIVELY from
+  // the backend's per-login memory store, so a fresh login (or a backend restart)
+  // answers 428 until they are re-entered. The Approvals page owns this dialog for
+  // the approve-and-run path; the admin's direct-deploy path from these audit rows
+  // needs it too, or the 428 dead-ends with nowhere to type them.
+  const [credsDialogOpen, setCredsDialogOpen] = useState(false)
+  const credsRetryRef = useRef<(() => void) | null>(null)
   const [deployDialogOpen, setDeployDialogOpen] = useState(false)
   const [deployFailureMessage, setDeployFailureMessage] = useState<string | null>(null)
   const [activeImplementationId, setActiveImplementationId] = useState<string | null>(null)
@@ -2973,6 +2985,27 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     })
   }, [selectedIssuesByUrl, effectiveProjectId, openHealConfirm])
 
+  /**
+   * Route a 428 into the session-credentials dialog and remember what to retry.
+   * Returns true when the error was a credentials-required one (caller must not
+   * surface it as a plain failure — the dialog is the resolution).
+   */
+  const handleCredentialsRequired = React.useCallback(
+    (err: unknown, retry: () => void): boolean => {
+      if (!isCredentialsRequiredError(err)) return false
+      credsRetryRef.current = retry
+      setCredsDialogOpen(true)
+      return true
+    },
+    []
+  )
+
+  const handleCredentialsSaved = React.useCallback(() => {
+    const retry = credsRetryRef.current
+    credsRetryRef.current = null
+    retry?.()
+  }, [])
+
   const handleAutoHealProceed = React.useCallback(async () => {
     const healProjectId = effectiveProjectId ?? projectId
     if (!healProjectId || healDeploying) return
@@ -3012,6 +3045,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         )
         void refreshDeployRequests()
         return
+      }
+      // Admin direct deploy: pre-check the session store so the 428 never strands
+      // the run mid-flight (GTM heals run off their stored refresh token instead).
+      if (deployPlatform !== "gtm") {
+        try {
+          const session = await getDeployCredentialsSession()
+          if (!session.present) {
+            credsRetryRef.current = () => void handleAutoHealProceedRef.current?.()
+            setCredsDialogOpen(true)
+            return
+          }
+        } catch {
+          // Probe is best-effort; a real 428 from the deploy reopens the dialog.
+        }
       }
       const healSnapshot = {
         ...pendingHeal,
@@ -3065,13 +3112,31 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       setActiveImplementationId(result.implementationId)
       setDeployDialogOpen(true)
     } catch (err) {
+      // 428 → collect the session credentials, then resume this same deploy.
+      if (handleCredentialsRequired(err, () => void handleAutoHealProceedRef.current?.())) {
+        setHealDeployError(null)
+        return
+      }
       setHealDeployError(
         err instanceof Error ? err.message : "Failed to start Auto Heal deploy."
       )
     } finally {
       setHealDeploying(false)
     }
-  }, [deployPlatform, effectiveProjectId, projectId, pendingHeal, healDeploying, refreshDeployRequests])
+  }, [
+    deployPlatform,
+    effectiveProjectId,
+    projectId,
+    pendingHeal,
+    healDeploying,
+    refreshDeployRequests,
+    handleCredentialsRequired,
+  ])
+
+  // Stable handle so the credentials-dialog retry can re-enter the latest deploy
+  // callback without making handleAutoHealProceed depend on itself.
+  const handleAutoHealProceedRef = useRef<(() => Promise<void>) | null>(null)
+  handleAutoHealProceedRef.current = handleAutoHealProceed
 
   const handleDeployConfigurationSaved = React.useCallback(() => {
     setDeployConfigured(true)
@@ -3476,6 +3541,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           } catch (err) {
             const message =
               err instanceof Error ? err.message : "Failed to roll back Auto Heal."
+            if (
+              handleCredentialsRequired(err, () => void handleRollbackProceedRef.current?.())
+            ) {
+              hadError = true
+              setRollbackError(message)
+              break
+            }
             if (isAlreadyRolledBackMessage(message)) {
               finalizeRollbackBatchUi(pid, implementationId)
               continue
@@ -3566,6 +3638,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           } catch (err) {
             const message =
               err instanceof Error ? err.message : "Failed to roll back AEP Web SDK Auto Heal."
+            if (
+              handleCredentialsRequired(err, () => void handleRollbackProceedRef.current?.())
+            ) {
+              hadError = true
+              setRollbackProgressError(message)
+              break
+            }
             if (isAlreadyRolledBackMessage(message)) {
               finalizeRollbackBatchUi(pid, implementationId)
               continue
@@ -3655,6 +3734,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     effectiveProjectId,
     finalizePartialRollbackUi,
     finalizeRollbackBatchUi,
+    handleCredentialsRequired,
     healRecords,
     pendingBulkRollbackKeys,
     pendingRollbackKey,
@@ -3662,6 +3742,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     refreshDeployRequests,
     rollingBackRowKey,
   ])
+
+  // Stable handle for the credentials-dialog retry (see handleAutoHealProceedRef).
+  const handleRollbackProceedRef = useRef<(() => Promise<void>) | null>(null)
+  handleRollbackProceedRef.current = handleRollbackProceed
 
   const handleDisconnectGtm = React.useCallback(async () => {
     if (!projectId || gtmDisconnecting) return
@@ -4320,6 +4404,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           }
         }}
         onProceed={handleAdobeHealBlockersProceed}
+      />
+
+      <DeployCredentialsDialog
+        open={credsDialogOpen}
+        onOpenChange={(open) => {
+          setCredsDialogOpen(open)
+          if (!open) credsRetryRef.current = null
+        }}
+        onSaved={handleCredentialsSaved}
       />
 
       <AlertDialog

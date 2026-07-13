@@ -79,6 +79,46 @@ One row per plan item. An item is ✅ only when it is BOTH implemented AND teste
 3. Request lifecycle events inside the heal-history cell (audit [minor] — live chips + My Requests already carry the state).
 4. E2E dry run (editor→approve&run→chips→rollback→reject→viewer; restart mid-flow proves reconciliation) — needs user go for live/browser runs.
 
+## Live-found fix — admin direct heal was dead-ended by the D4 gate (2026-07-12, FIXED)
+
+**Symptom (found by the product owner clicking Auto Heal on an audit row as admin):** the confirm
+dialog showed "Adobe credentials required — enter them for this session to run heals or rollbacks"
+with **no way to enter them** — the direct-deploy path (P2: admins deploy without approval) was
+unusable after any login or backend restart. Saving via *Reconfigure AEP Web SDK* does not help, and
+must not: heal/rollback resolve secrets EXCLUSIVELY from the per-login session store, by design.
+
+**Two root causes, both fixed:**
+1. `DeployCredentialsDialog` was only wired into `app/approvals/page.tsx` — the audit-results page
+   had no way to collect session credentials. Now `components/audit-results-real.tsx` renders it,
+   with a `handleCredentialsRequired` helper that captures the 428, opens the dialog, and **retries
+   the very action that was blocked** (heal or rollback) once the credentials are accepted. A
+   pre-check probe (mirroring Approvals; skipped for GTM, which runs off its stored refresh token)
+   opens the dialog *before* a doomed attempt.
+2. `lib/audit-auto-heal-service.ts` raw-`fetch` helpers threw a bare `Error`, so `isCredentialsRequiredError`
+   (`err instanceof ApiError && err.status === 428`) could never match. The AEP + Adobe Launch deploy
+   triggers and both rollback helpers now throw `ApiError` carrying the HTTP status.
+
+**Follow-up UX fix (same session, product owner: "one time if configured it should be taken from
+there for the whole session"):** POST `/api/autotag/configure` now SEEDS the deploy-credentials
+session store on a successful admin save (`store_deploy_credentials(current_user.id, schema)`,
+best-effort — masked round-trips are restored first, an incomplete schema silently leaves the 428
+flow in place). So saving the connect/reconfigure form counts as this-login credential entry and the
+heal popup never re-asks; the dialog remains the fallback after a backend restart without a
+reconfigure. Tests: `tests/test_configure_seeds_credentials_session.py` (2 green; the 12 existing
+session-store tests untouched).
+
+**Tests:** `tests/lib/audit-heal-credentials-428.test.ts` (5 green) locks the contract — a 428 is
+recognisable, a 500 (e.g. the MySQL "Lost connection") is NOT routed into the credentials flow.
+`tsc -b` green. Full jest: **9 failing suites vs the clean tree's 10 — zero new failures, and the
+`^\.\./api-config$` moduleNameMapper added for this work repaired the pre-existing
+`project-analytics-tool` suite** (lib/api/*.ts reach api-config relatively; jest was loading the real
+Vite module and choking on `import.meta`).
+
+## Deferred follow-ups (product owner 2026-07-12: "note in docs, will do later")
+1. **"Unknown user" actor in viewer's Auto Heal history** — one heal event (`aep_impl_61_1783812896`) renders "Unknown user" instead of the actor's name (viewer pass, stop 3). Diagnose the manifest/merge actor resolution for that implementation and fix.
+2. **Viewer Settings write-denial check** — viewer pass stop 4 was skipped: verify a viewer cannot change anything under Settings (UI hides controls AND backend rejects writes).
+3. **In-place "Connect to <platform>" on the Approvals card** — admin approving a request on an unconnected project currently has to leave for the audit page to connect and come back; add the connect flow (D4-style dialog) directly on the Approvals card.
+
 ## Verification log
 - 2026-07-11/12: per-item tests recorded in the tables above. Backend targeted totals: Phase 1–3 slice 257/258 (1 = pre-existing baseline failure), viewer+user suites 56/56, config hardening 15/15, surface gate 33/33. Frontend: `tsc -b` + `vite build` green; jest 16 new tests green (11 approvals-status + 5 AEP merge); full jest = exactly the 10 pre-existing baseline suites.
 

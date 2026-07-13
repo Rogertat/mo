@@ -12,7 +12,11 @@ from core.platform.launch.analytics_beacon import (
 )
 from core.heal.launch.core.runtime_proof import resolve_data_layer_path
 from core.contract.datalayer_event_matcher import filter_pushes_matching_event_key
-from core.platform.aep_websdk.xdm_utils import aep_events_from_beacon, has_web_interaction_link_click
+from core.platform.aep_websdk.xdm_utils import (
+    aep_events_from_beacon,
+    has_web_interaction_link_click,
+    push_is_xdm_interaction,
+)
 from core.platform.gtm.ga4_collect_utils import (
     ga4_events_from_beacon,
     gtm_click_proof_event_names,
@@ -752,9 +756,14 @@ def _compare_aep(
     link_click_pushes = [
         push for push in merged_pushes if has_web_interaction_link_click([push])
     ]
+    # Activity = ANY interaction XDM push (page views / decisioning excluded), not only link
+    # clicks: a formStart or scroll contract must be able to see its own payload as activity,
+    # otherwise perfectly-tracking sites FAIL missing_tracking (Phase-2 ground truth 2026-07-12).
+    # Link-click pushes keep their dedicated role in the linkClicks event-match special case below.
+    interaction_pushes = [push for push in merged_pushes if push_is_xdm_interaction(push)]
     event_name = str(expected.datalayer_event_name or "").strip()
     matching_pushes = _matching_dl_pushes(merged_pushes, event_name, platform=PLATFORM_AEP_WEBSDK)
-    has_xdm_activity = bool(link_click_pushes)
+    has_xdm_activity = bool(interaction_pushes)
     observed_contract = observed.to_api_dict()
     if synthetic:
         observed_contract = dict(observed_contract)

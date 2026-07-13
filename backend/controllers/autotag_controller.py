@@ -2790,7 +2790,27 @@ async def save_autotag_configuration(
             db.refresh(autotag_config)
         
         logger.info(f" Autotag configuration saved for project {project_id} with ID {autotag_config.id}")
-        
+
+        # D4 ergonomics: heal/rollback resolve secrets from the per-login session
+        # store only, never the database. The admin saving this connect form is an
+        # explicit, this-session act with the full credential material in hand
+        # (masked round-trips were restored above), so seed the session store now —
+        # otherwise the first Auto Heal after configuring immediately re-asks for
+        # the same credentials in a second dialog. Best-effort: an incomplete
+        # schema (e.g. token-only connects) simply leaves the 428 flow in place.
+        try:
+            from core.governance.deploy_credentials_session import store_deploy_credentials
+
+            store_deploy_credentials(current_user.id, auto_tag_schema_details)
+            logger.info(
+                "Seeded deploy-credentials session for user %s from configure save",
+                current_user.id,
+            )
+        except HTTPException:
+            pass
+        except Exception:
+            logger.warning("Configure-save session seed skipped", exc_info=True)
+
         return {
             "id": autotag_config.id,
             "project_id": autotag_config.project_id,

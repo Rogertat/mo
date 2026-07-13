@@ -469,3 +469,29 @@ class TestAuditPageUrlsEquivalent:
             "https://www.ibm.com/search?lang=en&cc=in&q=test",
             "https://www.ibm.com/",
         )
+
+
+def test_subtype_key_card_shaped_fallback():
+    """Click Interactions → Card click (fix plan F6): an unclassified anchor inside a
+    card-shaped container resolves to card_click instead of text_link, so card-scoped
+    audits stop reporting 'not found on page' on real cards."""
+    assert _aep_cta_subtype_key(None, label="View plan", tag="a", card_shaped=True) == "card_click"
+    # explicit inventory classification still wins over the DOM card rung
+    assert (
+        _aep_cta_subtype_key(
+            {"interaction_filter_key": "hero_banner"}, tag="a", card_shaped=True
+        )
+        == "hero_banner"
+    )
+    # without the card signal the tag fallback is unchanged
+    assert _aep_cta_subtype_key(None, label="View plan", tag="a") == "text_link"
+
+
+def test_subtype_key_card_shaped_scoped_remap():
+    """A card_click-scoped audit keeps card-shaped elements in scope."""
+    assert (
+        _aep_cta_subtype_key(
+            None, label="View plan", tag="a", scoped_keys=["card_click"], card_shaped=True
+        )
+        == "card_click"
+    )

@@ -277,6 +277,40 @@ async def run_aep_heal_fix(
     # per run; a name collision means an earlier heal owns it, so adopt it by NAME (the rule
     # references data elements by name) without claiming it on this manifest.
     created_des: Dict[str, str] = {}
+
+    # Click-family fixes name the clicked control via the shared custom-code resolver data
+    # element (%AEP Heal - Click Name%) — %this.@cleanText% resolves EMPTY for image-wrapped
+    # controls (live 2026-07-12: the logo anchor's beacon carried name='' and failed the
+    # contract's required-name check). Ensure it exists once per run and ride it into the
+    # library attach (a build ships only what the library carries).
+    from core.platform.aep_websdk.rules import CLICK_NAME_DATA_ELEMENT, CLICK_NAME_TOKEN
+
+    click_name_de_id = ""
+    if any(str(f.get("web_interaction_name") or "") == CLICK_NAME_TOKEN for f in fixes):
+        await report("data_element", "running", {"name": CLICK_NAME_DATA_ELEMENT})
+        created_resolver = False
+        try:
+            resolver = await tags_client.create_click_name_data_element(property_id)
+            click_name_de_id = str((resolver or {}).get("data_element_id") or "")
+            created_resolver = True
+        except Exception as exc:
+            if "has already been taken" not in str(exc):
+                raise
+        if not click_name_de_id:
+            click_name_de_id = await _resolve_data_element_id_for_publish(
+                tags_client, property_id, CLICK_NAME_DATA_ELEMENT
+            )
+        if created_resolver and click_name_de_id:
+            record_created(
+                manifest, "data_elements", click_name_de_id, CLICK_NAME_DATA_ELEMENT
+            )
+            _reactivate_manifest_entry(manifest, "data_elements", click_name_de_id)
+        await report(
+            "data_element", "completed",
+            {"data_element_id": click_name_de_id, "adopted_existing": not created_resolver,
+             "name": CLICK_NAME_DATA_ELEMENT, "mock": is_mock},
+        )
+
     for fix in fixes:
         sid = fix.get("scenario_id")
 
@@ -332,6 +366,7 @@ async def run_aep_heal_fix(
                     web_interaction_type=fix.get("web_interaction_type", ""),
                     web_interaction_name=fix.get("web_interaction_name", ""),
                     schema_id=schema_id, schema_version=schema_version, sandbox_name=sandbox_name,
+                    xdm_value=fix.get("xdm_value"),
                 )
                 created_new_de = True
             except Exception as exc:
@@ -418,9 +453,10 @@ async def run_aep_heal_fix(
         created_resource_ids = {
             "rules": [str(a.get("rule_id") or "") for a in applied if a.get("rule_id")],
             "data_elements": list(dict.fromkeys(
-                str(a.get("data_element_id") or "").strip()
-                for a in applied
-                if str(a.get("data_element_id") or "").strip()
+                [str(a.get("data_element_id") or "").strip()
+                 for a in applied
+                 if str(a.get("data_element_id") or "").strip()]
+                + ([click_name_de_id] if click_name_de_id else [])
             )),
         }
         publish = await tags_client.build_and_publish(

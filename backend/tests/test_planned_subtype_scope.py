@@ -24,9 +24,10 @@ def test_planned_subtypes_are_diagnosis_supported():
 
 
 def test_scoped_cta_filter_keys_returns_cta_keys_only():
-    runner = InteractionScopeRunner(["cta", "scroll"])
+    # `cta` was retired from the registry (c4e7a745): scoping is by real click-family keys
+    runner = InteractionScopeRunner(["button_click", "scroll"])
     keys = scoped_cta_filter_keys(runner)
-    assert keys == ["cta"]
+    assert keys == ["button_click"]
 
 
 def test_scoped_hover_subtype_keys():

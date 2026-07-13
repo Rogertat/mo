@@ -208,7 +208,7 @@ def test_enrich_falls_back_to_generic_cta_contract(monkeypatch):
         aep_hits=[{"url": "https://edge.adobedc.net/ee/va6/v1/interact", "post_data": linkclick_body}],
         platform="aep_websdk",
     )
-    assert calls == ["card_click", "cta"]  # tried the subtype, then the generic click contract
+    assert calls == ["card_click", "button_click"]  # tried the subtype, then the generic click contract
 
 
 # --------------------------------------------------------------------------------------------- #
@@ -331,8 +331,9 @@ def test_scoped_text_link_picks_up_unclassified_anchors():
     assert ids == ["d2"]
 
 
-def test_scoped_cta_umbrella_picks_up_all_unclassified():
-    pairs = _collect([UNCLASSIFIED_BUTTON, UNCLASSIFIED_ANCHOR, CLASSIFIED_CARD], ["cta"])
+def test_scoped_click_family_picks_up_all_unclassified():
+    # the `cta` umbrella was retired (c4e7a745): the click family scope is button_click+text_link
+    pairs = _collect([UNCLASSIFIED_BUTTON, UNCLASSIFIED_ANCHOR, CLASSIFIED_CARD], ["button_click", "text_link"])
     ids = [p[1].get("discovery_id") for p in pairs]
     assert "d1" in ids and "d2" in ids and "d3" not in ids
 

@@ -27,6 +27,34 @@ from __future__ import annotations
 #     (body filled async for Blob payloads; t = Date.now() ms, used for per-click time-windowing)
 SENDBEACON_CAPTURE_GLOBAL = "__aepSendBeaconCapture"
 
+# alloy sends a NAVIGATING click's event via fetch(..., {keepalive: true}) instead of
+# sendBeacon. Chromium exposes no post_data to Playwright for those either (verified live on
+# xerabankaep.xerago.com 2026-07-12: /ee/ind1/v1/collect fired on nav-link clicks with
+# request.post_data None), so without this wrapper the XDM eventType of every navigating
+# click is invisible — same false-negative class the sendBeacon hook fixes. Entries share
+# the __aepSendBeaconCapture store so every existing drain site recovers them unchanged.
+FETCH_KEEPALIVE_CAPTURE_HOOK_SCRIPT = """
+(() => {
+  if (window.__aepFetchKeepalivePatched) return;
+  window.__aepFetchKeepalivePatched = true;
+  window.__aepSendBeaconCapture = window.__aepSendBeaconCapture || [];
+  try {
+    if (!window.fetch) return;
+    var origFetch = window.fetch.bind(window);
+    window.fetch = function(input, init) {
+      try {
+        var url = (typeof input === 'string') ? input : ((input && input.url) || '');
+        var body = init && init.body;
+        if (url.indexOf('/ee/') !== -1 && typeof body === 'string') {
+          window.__aepSendBeaconCapture.push({ url: String(url), body: body, t: Date.now() });
+        }
+      } catch (e) {}
+      return origFetch(input, init);
+    };
+  } catch (e) {}
+})();
+"""
+
 SENDBEACON_CAPTURE_HOOK_SCRIPT = """
 (() => {
   if (window.__aepSendBeaconPatched) return;

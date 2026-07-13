@@ -47,6 +47,24 @@ def _build_scenario(
     }
 
 
+async def _finish_with_depth_scroll(page) -> None:
+    """Complete the pattern's user journey to the page bottom INSIDE the capture window.
+
+    Sticky/reveal/parallax are vertical-scroll patterns; their tracking story is the page's
+    scroll-depth rule, and depth rules use near-bottom sentinels (footer enters-viewport,
+    firstEntry per pageview). The pattern checks stop mid-page, so without this final leg
+    the sentinel can never enter the viewport and a LIVE depth rule reads as missing
+    tracking (no-flip ×3, 2026-07-13 scroll re-run — the per-subtype reloads alone were
+    not enough). Horizontal scroll deliberately does NOT get this leg: a vertical depth
+    beacon says nothing about horizontal engagement, and flipping it that way would be a
+    false pass."""
+    try:
+        await page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
+        await asyncio.sleep(2.0)
+    except Exception:
+        pass
+
+
 async def _audit_horizontal_scroll(page) -> Dict[str, Any]:
     result = await page.evaluate(
         """async () => {
@@ -115,6 +133,7 @@ async def _audit_sticky_scroll(page) -> Dict[str, Any]:
     )
     count = int((result or {}).get("count") or 0)
     status = "PASS" if count else "WARN"
+    await _finish_with_depth_scroll(page)
     return _build_scenario(
         "sticky_scroll",
         status=status,
@@ -141,6 +160,7 @@ async def _audit_scroll_reveal(page) -> Dict[str, Any]:
     candidates = int((result or {}).get("candidates") or 0)
     revealed = int((result or {}).get("revealed") or 0)
     status = "PASS" if revealed else ("WARN" if candidates else "FAIL")
+    await _finish_with_depth_scroll(page)
     return _build_scenario(
         "scroll_reveal_animation",
         status=status,
@@ -168,6 +188,7 @@ async def _audit_parallax_scroll(page) -> Dict[str, Any]:
     candidates = int((result or {}).get("candidates") or 0)
     changed = sum(1 for row in (result or {}).get("samples") or [] if row.get("changed"))
     status = "PASS" if changed else ("WARN" if candidates else "FAIL")
+    await _finish_with_depth_scroll(page)
     return _build_scenario(
         "parallax_scroll",
         status=status,
@@ -186,18 +207,54 @@ _AUDIT_BY_KEY = {
 }
 
 
+def _apply_aep_tracking_verdict(scenario: Dict[str, Any], capture) -> Dict[str, Any]:
+    """Rebase a scroll-subtype verdict on captured AEP tracking evidence (fix plan F4).
+
+    The DOM behavior scan stays the TRIGGER (is the pattern present and exercisable?), but the
+    verdict becomes a tracking-detection verdict like every other interaction row: PASS means
+    'the pattern fired AEP interaction tracking', not merely 'the pattern exists'. Behavior-
+    absent rows (WARN/FAIL with no candidates) keep their status — the scoped-missing machinery
+    reports those as score-neutral INFO rows.
+    """
+    behavior_status = str(scenario.get("status") or "")
+    tracked = int(getattr(capture, "interaction_count", 0) or 0)
+    evidence = list(scenario.get("evidence") or [])
+    evidence.append(f"AEP interaction tracking calls during pattern: {tracked}")
+    scenario["evidence"] = evidence
+    scenario["tracking_count"] = tracked
+    if tracked > 0:
+        scenario["status"] = "PASS"
+        scenario["details"] = (
+            f"{scenario.get('details', '')} — AEP interaction tracking captured "
+            f"({tracked} call(s)) while exercising the pattern"
+        ).strip(" —")
+    elif behavior_status == "PASS":
+        scenario["status"] = "FAIL"
+        scenario["details"] = (
+            f"{scenario.get('details', '')} — pattern present and exercised but NO AEP "
+            "interaction tracking fired"
+        ).strip(" —")
+        scenario["recommendation"] = (
+            "Deploy AEP scroll/interaction tracking for this pattern "
+            "(no /ee interaction XDM was captured while it ran)."
+        )
+    return scenario
+
+
 async def run_scroll_subtype_audits(
     page,
     *,
     url: str,
     audit_logger=None,
     subtype_keys: Optional[Set[str]] = None,
+    audit_mode: str = "",
 ) -> List[Dict[str, Any]]:
     if page is None:
         return []
 
     keys = subtype_keys or set(_SCROLL_SUBTYPE_KEYS)
     scenarios: List[Dict[str, Any]] = []
+    aep_mode = str(audit_mode or "").strip().lower() == "aep_websdk"
 
     for subtype_key in sorted(keys):
         key = str(subtype_key or "").strip().lower()
@@ -205,7 +262,37 @@ async def run_scroll_subtype_audits(
         if not audit_fn:
             continue
         try:
-            scenario = await audit_fn(page)
+            if aep_mode:
+                from core.interaction.probes.beacon_capture import capture_tracking_during
+
+                # Per-subtype page reload (live-found, 2026-07-12 scroll closure run):
+                # deployed scroll rules fire once per pageview (enters-viewport
+                # frequency=firstEntry), so five subtype probes sharing one page load can
+                # feed at most ONE capture window — every later subtype false-FAILs. A fresh
+                # navigation resets the rule's frequency state (and the scroll position) so
+                # each subtype's own scrolling can earn its own beacon. The settle keeps
+                # load-time beacons OUT of the capture window.
+                try:
+                    await page.goto(url, wait_until="domcontentloaded", timeout=45000)
+                    await asyncio.sleep(2.0)
+                except Exception as nav_exc:
+                    logger.debug(
+                        "scroll subtype %s: pre-probe reload failed (%s); continuing on the "
+                        "current page state", key, nav_exc,
+                    )
+
+                holder: Dict[str, Any] = {}
+
+                async def _action(fn=audit_fn) -> None:
+                    holder["scenario"] = await fn(page)
+
+                capture = await capture_tracking_during(page, _action)
+                scenario = holder.get("scenario") or _build_scenario(
+                    key, status="FAIL", details="subtype audit produced no scenario", evidence=[]
+                )
+                scenario = _apply_aep_tracking_verdict(scenario, capture)
+            else:
+                scenario = await audit_fn(page)
             scenarios.append(scenario)
             if audit_logger:
                 from core.interaction.crawl_logging import log_probe_crawl

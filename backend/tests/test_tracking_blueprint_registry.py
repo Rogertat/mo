@@ -14,13 +14,26 @@ class _Row:
             setattr(self, key, value)
 
 
-def test_default_seed_has_seventy_one_keys_per_platform():
+def test_default_seed_platform_key_counts():
+    """Current seed shape after the `cta` retirement (c4e7a745) and fix F2 (2026-07-12).
+
+    - adobe_launch: 71 keys — the 70 registry keys plus a leftover legacy `cta` blueprint row
+      (dormant; candidate for a future cleanup).
+    - gtm: 68 unique keys over 71 rows (no gtm-specific rows for cta/hero_banner/popup).
+    - aep_websdk: 67 keys — 70 registry keys + legacy `cta`, minus the 4 observe-only feedback
+      keys whose AEP contract was removed on purpose (loading_indicators, progress_bars,
+      success_messages, error_messages → legacy observed-tracking verdict).
+    """
     rows = default_tracking_blueprint_rows()
-    for platform in (PLATFORM_ADOBE_LAUNCH, PLATFORM_GTM, PLATFORM_AEP_WEBSDK):
+    expected_keys = {PLATFORM_ADOBE_LAUNCH: 71, PLATFORM_GTM: 68, PLATFORM_AEP_WEBSDK: 67}
+    for platform, expected in expected_keys.items():
         platform_rows = [row for row in rows if row["platform"] == platform]
         keys = {row["interaction_filter_key"] for row in platform_rows}
-        assert len(keys) == 71, f"expected 71 keys for {platform}, got {len(keys)}"
-    assert len(rows) == 71 * 3
+        assert len(keys) == expected, f"expected {expected} keys for {platform}, got {len(keys)}"
+    aep_keys = {r["interaction_filter_key"] for r in rows if r["platform"] == PLATFORM_AEP_WEBSDK}
+    for key in ("loading_indicators", "progress_bars", "success_messages", "error_messages"):
+        assert key not in aep_keys, f"{key} must have no AEP contract (fix F2)"
+    assert len(rows) == 209
 
 
 def test_extended_catalog_covers_fifty_six_new_keys():

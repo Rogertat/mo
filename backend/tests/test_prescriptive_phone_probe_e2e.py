@@ -45,7 +45,7 @@ def _phone_heal_row(scenario: dict) -> dict:
 async def _run_missing_tracking_probe() -> dict:
     empty_capture = CaptureResult(beacons=[], datalayer_pushes=[])
     with patch(
-        "core.interaction_probes.prescriptive_probe.capture_tracking_during",
+        "core.interaction.probes.prescriptive_probe.capture_tracking_during",
         new_callable=AsyncMock,
         return_value=empty_capture,
     ):
@@ -123,7 +123,7 @@ async def _run_pass_probe() -> dict:
         ],
     )
     with patch(
-        "core.interaction_probes.prescriptive_probe.capture_tracking_during",
+        "core.interaction.probes.prescriptive_probe.capture_tracking_during",
         new_callable=AsyncMock,
         return_value=capture,
     ):

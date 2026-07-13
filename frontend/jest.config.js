@@ -15,6 +15,9 @@ module.exports = {
   },
   moduleNameMapper: {
     '^@/lib/api-config$': '<rootDir>/tests/__mocks__/api-config.ts',
+    // lib/api/*.ts reach api-config relatively; without this they pull the real
+    // module, whose Vite `import.meta.env` jest cannot parse.
+    '^\\.\\./api-config$': '<rootDir>/tests/__mocks__/api-config.ts',
     '^@/(.*)$': '<rootDir>/$1',
     '\\.(css|less|sass|scss)$': '<rootDir>/tests/__mocks__/styleMock.js',
   },

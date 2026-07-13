@@ -12,7 +12,7 @@ import { ensureProjectGoalsForAdobeHeal } from "@/lib/audit-heal-goals-resolver"
 import { getKpiRelationships } from "@/app/actions"
 import { KpiApi, type Kpi, type KpiCategory } from "@/lib/api/kpi-api"
 import { ProjectsApi } from "@/lib/api/projects-api"
-import { API_CONFIG, getAuthRequestHeaders } from "@/lib/api-config"
+import { API_CONFIG, ApiError, getAuthRequestHeaders } from "@/lib/api-config"
 import {
   getAutotagByProject,
   triggerDynamicImplementation,
@@ -309,9 +309,11 @@ export async function runAuditAutoHealDeploy(
 
     if (!triggerResp.ok) {
       const errorData = await triggerResp.json().catch(() => ({}))
-      throw new Error(
+      throw new ApiError(
         (errorData as { detail?: string }).detail ||
-          `Failed to start Adobe Launch Auto-Heal: ${triggerResp.status}`
+          `Failed to start Adobe Launch Auto-Heal: ${triggerResp.status}`,
+        triggerResp.status,
+        errorData
       )
     }
 
@@ -536,9 +538,14 @@ export async function runAuditAutoHealDeploy(
 
     if (!triggerResp.ok) {
       const errorData = await triggerResp.json().catch(() => ({}))
-      throw new Error(
+      // ApiError (not bare Error) so callers can act on the status — notably the
+      // 428 that means "enter the Adobe session credentials", which the audit
+      // page answers by opening the credentials dialog and retrying.
+      throw new ApiError(
         (errorData as { detail?: string }).detail ||
-          `Failed to start AEP Web SDK Auto-Heal: ${triggerResp.status}`
+          `Failed to start AEP Web SDK Auto-Heal: ${triggerResp.status}`,
+        triggerResp.status,
+        errorData
       )
     }
 
@@ -704,8 +711,10 @@ export async function rollbackAdobeAutoHealDeploy(
   }
 
   if (!response.ok) {
-    throw new Error(
-      data.detail || data.message || `Failed to roll back Adobe Launch deploy: ${response.status}`
+    throw new ApiError(
+      data.detail || data.message || `Failed to roll back Adobe Launch deploy: ${response.status}`,
+      response.status,
+      data
     )
   }
 
@@ -752,8 +761,10 @@ export async function rollbackAepAutoHealDeploy(
   }
 
   if (!response.ok) {
-    throw new Error(
-      data.detail || data.message || `Failed to roll back AEP Web SDK deploy: ${response.status}`
+    throw new ApiError(
+      data.detail || data.message || `Failed to roll back AEP Web SDK deploy: ${response.status}`,
+      response.status,
+      data
     )
   }
 

@@ -46,7 +46,10 @@ async def _deploy_three():
     client = MockTagsClient(property_id="PRtest123")
     await run_aep_heal_fix(client, heal_plan=plan, manifest=manifest, property_id="PRtest123")
     assert len(manifest["created"]["rules"]) == 3
-    assert len(manifest["created"]["data_elements"]) == 1
+    # Shared XDM DE + the shared click-name resolver (2026-07-12).
+    assert {d["name"] for d in manifest["created"]["data_elements"]} == {
+        "AEP Heal - Click Name", "AEP Heal - Link Clicks XDM",
+    }
     return client, manifest
 
 
@@ -93,7 +96,8 @@ async def test_rolling_back_the_rest_deletes_the_de_and_completes():
     )
     assert result["partial"] is False  # nothing active remains
     assert len(result["deleted"]["rules"]) == 2
-    assert len(result["deleted"]["data_elements"]) == 1  # last rules gone -> DE goes too
+    # Last rules gone -> BOTH shared DEs (XDM + click-name resolver) go too.
+    assert len(result["deleted"]["data_elements"]) == 2
     assert manifest["rolled_back"] is True
 
 
@@ -162,7 +166,18 @@ def test_service_remove_rows_by_origin_strips_matching_rows_only(adobe_http_mock
             if url.endswith(f"/rules/{rev_id}"):
                 return httpx.Response(200, json={"data": {"relationships": {"origin": {"data": {"id": origin}}}}})
         if "/builds" in url:
-            return httpx.Response(201, json={"data": {"id": "BLD1", "attributes": {"status": "succeeded"}}})
+            # POST creates the build (201); the publish sub-steps walker then POLLS it (GET, 200)
+            status = 201 if method == "POST" else 200
+            return httpx.Response(status, json={"data": {"id": "BLD1", "attributes": {"status": "succeeded"}}})
+        if url.endswith("/environments") and method == "GET":
+            # environment pinning (publish sub-steps split, 2026-07-09) lists envs before building
+            return httpx.Response(200, json={"data": [{"id": "EN123", "type": "environments",
+                                                       "attributes": {"name": "Development", "stage": "development"}}]})
+        if "/libraries/LBshared" in url and method == "GET":
+            # the AEP-rollback-disable-step work (2026-07-12) looks the library up before mutating it
+            return httpx.Response(200, json={"data": {"id": "LBshared", "type": "libraries",
+                                                       "attributes": {"name": "Shared Library", "state": "development"},
+                                                       "relationships": {}}})
         return httpx.Response(404, json={"unmatched": url})
 
     adobe_http_mock(handler)

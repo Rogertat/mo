@@ -55,7 +55,7 @@ def test_enrich_cta_scenario_hero_banner_missing_tracking():
     assert enriched["status"] == "FAIL"
     assert enriched["gap_code"] == GAP_MISSING_TRACKING
     assert enriched.get("expected_contract") is not None
-    assert enriched.get("ui_details") == 'No tracking fired when "Shop Now" in "Hero banner" was clicked.'
+    assert enriched.get("ui_details") == 'While clicking "Shop Now" in "Hero banner", no Adobe Analytics beacons were observed.'
 
 
 def test_enrich_gtm_cta_scenario_missing_tracking():
@@ -78,7 +78,8 @@ def test_enrich_gtm_cta_scenario_missing_tracking():
     )
     assert enriched["prescriptive_mode"] is True
     assert enriched["gap_code"] == GAP_MISSING_TRACKING
-    assert enriched["interaction_filter_key"] == "cta"
+    # the legacy `cta` umbrella was retired (c4e7a745); unclassified CTAs resolve to button_click
+    assert enriched["interaction_filter_key"] == "button_click"
 
 
 def test_enrich_aep_cta_pageview_only_legacy_pass_downgrades():
@@ -132,7 +133,8 @@ def test_enrich_aep_cta_scenario_pass():
     )
     assert enriched["prescriptive_mode"] is True
     assert enriched["status"] == "PASS"
-    assert enriched["interaction_filter_key"] == "cta"
+    # the legacy `cta` umbrella was retired (c4e7a745); unclassified CTAs resolve to button_click
+    assert enriched["interaction_filter_key"] == "button_click"
 
 
 def test_enrich_aep_cta_scenario_preserves_element_selector():
@@ -191,7 +193,8 @@ def test_enrich_cta_scenario_defaults_to_cta_filter_key():
             }
         ],
     )
-    assert enriched["interaction_filter_key"] == "cta"
+    # the legacy `cta` umbrella was retired (c4e7a745); unclassified CTAs resolve to button_click
+    assert enriched["interaction_filter_key"] == "button_click"
     assert enriched["prescriptive_mode"] is True
 
 

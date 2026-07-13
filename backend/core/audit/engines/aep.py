@@ -65,6 +65,29 @@ def _audit_page_urls_equivalent(current: str, original: str) -> bool:
     return _norm(current) == _norm(original)
 
 
+# Popup & Overlay subtypes whose PROBES target the overlay element itself. When an audit is
+# scoped to one of these, the nudge-phase overlay dismissal must not run: escape_popup's JS
+# removal deletes the very node the probe needs (fullscreen_overlay matched 0 elements on the
+# bench while bare Playwright matched 1 for the same selector).
+OVERLAY_PROBE_SCOPE_KEYS = frozenset(
+    {"fullscreen_overlay", "popup", "modal_interaction", "alert_popup", "side_drawer", "tooltip"}
+)
+
+
+def _overlay_dismissal_skipped(scope_runner: Any) -> bool:
+    """True only for an audit explicitly scoped to overlay-probe subtypes.
+
+    Unscoped audits (and scoped audits without overlay keys) keep the dismissal — it exists to
+    stop a nudge-opened modal from poisoning discovery/CTA, and that protection must not be
+    weakened for the general case.
+    """
+    if not scope_runner or not getattr(scope_runner, "is_scoped", False):
+        return False
+    from core.audit.interaction_scope import scope_includes_any_key
+
+    return scope_includes_any_key(scope_runner, OVERLAY_PROBE_SCOPE_KEYS)
+
+
 def _safe_json_loads(text: Optional[str]) -> Optional[Dict[str, Any]]:
     if not isinstance(text, str) or not text.strip():
         return None
@@ -1605,10 +1628,18 @@ class AepWebSdkAuditEngine:
             # Fix 2 (2026-07-03): a nudge click can open a modal (seen live: troweprice
             # country picker) that then poisons DISCOVERY and CTA - their "visible
             # elements" become the modal's links. Close any overlay before moving on.
+            # Exception (2026-07-13): an audit scoped TO overlay subtypes needs that very
+            # element alive — escape_popup's JS removal deletes the probe's target node
+            # (fullscreen_overlay matched 0 on the bench while bare Playwright matched 1).
             try:
                 from core.interaction.cta_engine import check_popup_exists, escape_popup
 
-                if await check_popup_exists(self.page):
+                if _overlay_dismissal_skipped(getattr(self, "interaction_scope_runner", None)):
+                    self.audit_logger.info(
+                        "AEP Web SDK: overlay dismissal skipped — the audit scope targets "
+                        "overlay subtypes whose probes need the overlay element intact"
+                    )
+                elif await check_popup_exists(self.page):
                     closed, method = await escape_popup(self.page)
                     if closed:
                         self.audit_logger.info(
@@ -2049,6 +2080,8 @@ class AepWebSdkAuditEngine:
                     url=url,
                     audit_logger=self.audit_logger,
                     subtype_keys=subtype_keys,
+                    # F4: verdict from captured AEP tracking evidence, not DOM behavior alone
+                    audit_mode="aep_websdk",
                 )
             return results
         except Exception as e:

@@ -2028,6 +2028,7 @@ class AutotagService:
         schema_id: str = "",
         schema_version: str = "1.0",
         sandbox_name: str = "",
+        xdm_value: Any = None,
     ) -> Dict[str, Any]:
         """Create an alloy XDM-object data element on a property (WBS 2.2).
 
@@ -2047,6 +2048,7 @@ class AutotagService:
             name, extension_id, xdm_path, event_type, correlation_id, tenant,
             web_interaction_type, web_interaction_name,
             schema_id=schema_id, schema_version=schema_version, sandbox_name=sandbox_name,
+            xdm_value=xdm_value,
         )
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.post(url, headers=headers, json=payload)
@@ -2056,6 +2058,39 @@ class AutotagService:
         raise HTTPException(
             status_code=response.status_code,
             detail=f"Failed to create XDM data element '{name}': {response.text}",
+        )
+
+    async def create_custom_code_data_element(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        name: str,
+        source: str,
+    ) -> Dict[str, Any]:
+        """Create a CORE custom-code data element (resolves the core extension itself).
+
+        First used by the click-name resolver (2026-07-12): %this.@cleanText% resolves empty
+        for image-wrapped controls, so click recipes name the control via this data element.
+        """
+        from core.platform.aep_websdk.rules import (
+            build_custom_code_data_element_payload,
+            extract_data_element_id,
+        )
+
+        core_extension = await self.get_core_extension(access_token, credentials, property_id)
+        core_extension_id = str((core_extension or {}).get("id") or "")
+        headers = self._reactor_request_headers(access_token, credentials, include_content_type=True)
+        url = f"{self.base_url}/properties/{property_id}/data_elements"
+        payload = build_custom_code_data_element_payload(name, core_extension_id, source)
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(url, headers=headers, json=payload)
+        if response.status_code in (200, 201):
+            data_element_id = extract_data_element_id(response.json() if response.text else {})
+            return {"data_element_id": data_element_id, "name": name}
+        raise HTTPException(
+            status_code=response.status_code,
+            detail=f"Failed to create custom-code data element '{name}': {response.text}",
         )
 
     async def create_websdk_rule(

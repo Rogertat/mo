@@ -231,6 +231,7 @@ def _aep_cta_subtype_key(
     tag: str = "",
     role: str = "",
     scoped_keys: Optional[List[str]] = None,
+    card_shaped: bool = False,
 ) -> str:
     """interaction_filter_key for one AEP CTA row.
 
@@ -286,6 +287,13 @@ def _aep_cta_subtype_key(
             resolved = "popup"
 
     element_tag = tag or str((item.get("element") or {}).get("tag") or "")
+    if not resolved and card_shaped:
+        # DOM card rung (fix plan F6): before this, card_click was reachable ONLY through
+        # discovery classification — a card_click-scoped audit on a page whose cards carry no
+        # discovery signals reported 'not found on page' despite real cards being present.
+        # card_shaped mirrors the classifier's own rules (card/tile class tokens on the element
+        # or a close ancestor, or an <article> container).
+        resolved = "card_click"
     if not resolved:
         resolved = _tag_based_click_key(element_tag, role) or "cta"
 
@@ -293,7 +301,9 @@ def _aep_cta_subtype_key(
         scoped = {str(k).strip().lower() for k in scoped_keys if str(k).strip()}
         if resolved not in scoped:
             tag_key = _tag_based_click_key(element_tag, role)
-            if tag_key and tag_key in scoped:
+            if card_shaped and "card_click" in scoped:
+                resolved = "card_click"
+            elif tag_key and tag_key in scoped:
                 resolved = tag_key
             elif "cta" in scoped and resolved in ("button_click", "text_link", "cta"):
                 resolved = "cta"
@@ -3217,8 +3227,20 @@ async def run_cta_tracking_analysis_with_page(
                 # refinement; the taxonomy merge preserves non-null keys.
                 try:
                     btn_tag_role = await btn.evaluate(
-                        "(el) => ({tag: (el.tagName || '').toLowerCase(),"
-                        " role: String((el.getAttribute && el.getAttribute('role')) || '')})"
+                        """(el) => {
+                            const cardRe = /(^|[\\s_-])(card|tile)(s)?($|[\\s_-])/i;
+                            let cardShaped = false;
+                            let node = el;
+                            for (let i = 0; node && i < 4; i++) {
+                                const tag = (node.tagName || '').toLowerCase();
+                                const cls = String(node.className || '');
+                                if (tag === 'article' || cardRe.test(cls)) { cardShaped = true; break; }
+                                node = node.parentElement;
+                            }
+                            return {tag: (el.tagName || '').toLowerCase(),
+                                    role: String((el.getAttribute && el.getAttribute('role')) || ''),
+                                    card: cardShaped};
+                        }"""
                     ) or {}
                 except Exception:
                     btn_tag_role = {}
@@ -3228,6 +3250,7 @@ async def run_cta_tracking_analysis_with_page(
                     tag=str(btn_tag_role.get("tag") or ""),
                     role=str(btn_tag_role.get("role") or ""),
                     scoped_keys=cta_filter_keys,
+                    card_shaped=bool(btn_tag_role.get("card")),
                 )
                 # Keep row metadata to NON-classifying fields: the taxonomy merge prefers its own
                 # resolver over the row key, so carrying placement_id/link_kind here would let it
