@@ -608,7 +608,7 @@ def build_adobe_deploy_plan(
         if event_name:
             phase_key = str(parsed["phase_key"])
             trigger = "focus" if phase_key == "formstart" else "click"
-            if phase_key == "formsubmit":
+            if phase_key in {"formsubmit", "fielderror"}:
                 trigger = "submit"
             actions.append(
                 {

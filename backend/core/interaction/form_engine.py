@@ -71,8 +71,8 @@ ADOBE_PATH_RE = re.compile(
 )
 EVENT_REGEX = {
     "formStart":  [r"\bform\s*(start|begin|interaction)\b", r"\bfirst\s*interact(ion)?\b"],
-    "fieldError": [r"\b(form|field)\s*error\b", r"\bvalidation\s*error\b", r"\brequired\b"],
-    "formSubmit": [r"\bform\s*submit\b", r"\bapplication\s*submit\b"],
+    "fieldError": [r"\b(form|field)\s*error\b", r"\bvalidation\s*error\b", r"\bform\s*validation\b", r"\brequired\b"],
+    "formSubmit": [r"\bform\s*(submit|complete|submitted)\b", r"\bapplication\s*submit\b"],
 }
 
 # ==================== HELPERS ====================
@@ -114,9 +114,9 @@ def _classify_aep_event(payload: dict) -> Optional[str]:
         et = (xdm.get("eventType") or "").strip().lower()
         if any(x in et for x in ["formstart", "form_start", "formbegin", "forminteract", "form_interact"]):
             return "formStart"
-        if any(x in et for x in ["formcomplete", "form_complete", "formsubmit", "form_submit"]):
+        if any(x in et for x in ["formcomplete", "form_complete", "formsubmit", "form_submit", "formsubmitted"]):
             return "formSubmit"
-        if any(x in et for x in ["fielderror", "field_error", "validationerror", "validation_error", "formvalidation"]):
+        if any(x in et for x in ["fielderror", "field_error", "validationerror", "validation_error", "formvalidation", "formerror"]):
             return "fieldError"
         return None
 
@@ -138,12 +138,16 @@ def _classify_event(payload_text: str):
     
     # Check for Adobe Analytics event parameters
     if '"events"' in t or "'events'" in t:
-        if any(x in t for x in ['formstart', 'form_start', 'formbegin']):
+        if any(x in t for x in ['formstart', 'form_start', 'formbegin', 'forminteract']):
             return "formStart"
-        elif any(x in t for x in ['formsubmit', 'form_submit', 'submit']):
-            return "formSubmit"
-        elif any(x in t for x in ['fielderror', 'field_error', 'validation']):
+        elif any(x in t for x in ['fielderror', 'field_error', 'formvalidation', 'validationerror', 'formerror']):
             return "fieldError"
+        elif any(x in t for x in ['formcomplete', 'form_complete', 'formsubmit', 'form_submit', 'formsubmitted']):
+            return "formSubmit"
+        elif any(x in t for x in ['validation']):
+            return "fieldError"
+        elif 'submit' in t and 'form' in t:
+            return "formSubmit"
     
     # Check for Adobe Analytics 'pe' parameter (link tracking)
     if '"pe"' in t or "'pe'" in t:
@@ -214,41 +218,49 @@ async def _simulate_start(frame: Frame, sel: str):
     """, sel)
 
 async def _simulate_error(frame: Frame, sel: str):
+    """Clear required fields and attempt an incomplete submit (validation-error phase)."""
     await frame.evaluate("""
         sel=>{
           const f=document.querySelector(sel); if(!f) return;
-          
-          // Find required fields or fields with validation
-          const requiredEls = f.querySelectorAll('input[required],textarea[required],select[required]');
-          if(requiredEls.length === 0) {
-            // Try to find any input field to trigger validation
-            const anyInput = f.querySelector('input:not([type="hidden"]),textarea,select');
-            if(!anyInput) return;
-            
-            anyInput.focus();
-            anyInput.value = '';
-            anyInput.dispatchEvent(new Event('input', {bubbles: true}));
-            anyInput.dispatchEvent(new Event('blur', {bubbles: true}));
-            
-            // Trigger validation events
-            f.dispatchEvent(new Event('fielderror', {bubbles: true}));
-            f.dispatchEvent(new Event('validationerror', {bubbles: true}));
-            return;
-          }
-          
-          // Clear required fields to trigger validation errors
-          requiredEls.forEach(el => {
+
+          const clearField = (el) => {
             el.focus();
-            el.value = '';
+            if (el.type === 'checkbox' || el.type === 'radio') {
+              try { el.checked = false; } catch (e) {}
+            } else {
+              el.value = '';
+            }
             el.dispatchEvent(new Event('input', {bubbles: true}));
+            el.dispatchEvent(new Event('change', {bubbles: true}));
             el.dispatchEvent(new Event('blur', {bubbles: true}));
             el.dispatchEvent(new Event('invalid', {bubbles: true}));
-          });
-          
-          // Trigger form-level validation events
+          };
+
+          const requiredEls = f.querySelectorAll(
+            'input[required],textarea[required],select[required]'
+          );
+          if (requiredEls.length === 0) {
+            const inputs = f.querySelectorAll(
+              'input:not([type="hidden"]):not([type="submit"]):not([type="button"]),textarea,select'
+            );
+            inputs.forEach(clearField);
+          } else {
+            requiredEls.forEach(clearField);
+          }
+
           f.dispatchEvent(new Event('fielderror', {bubbles: true}));
           f.dispatchEvent(new Event('validationerror', {bubbles: true}));
           f.dispatchEvent(new Event('formerror', {bubbles: true}));
+
+          // Incomplete submit — mirrors GTM formValidationError probe
+          const submitBtn = f.querySelector(
+            "button[type='submit'], input[type='submit'], button:not([type])"
+          );
+          try {
+            if (submitBtn) submitBtn.click();
+            else if (typeof f.requestSubmit === 'function') f.requestSubmit();
+            else f.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+          } catch (e) {}
         }
     """, sel)
 
@@ -550,9 +562,29 @@ async def run_form_tracking_analysis(
             "tracking_beacons_captured": 0,
         }
     
-    # Track results for summary; only Form Start is validated per requirement
+    # Per-form lifecycle: formStart → fieldError (incomplete submit) → formSubmit (filled submit)
     scenario_results = []
     form_tracking_scenarios = []
+
+    _PHASE_RECOMMENDATIONS = {
+        "formStart": (
+            "Configure Adobe Launch/AA to fire formStart on first field interaction "
+            "(focus/input/change)."
+        ),
+        "fieldError": (
+            "Configure Adobe Launch/AA to fire fieldError / formValidationError when "
+            "required fields fail validation on submit."
+        ),
+        "formSubmit": (
+            "Configure Adobe Launch/AA to fire formSubmit / formComplete after a "
+            "successful form submission."
+        ),
+    }
+    _PHASE_TITLES = {
+        "formStart": "Form Start",
+        "fieldError": "Form Validation Error",
+        "formSubmit": "Form Submit",
+    }
 
     def _append_form_scenario(
         scenario: Dict[str, Any],
@@ -588,11 +620,17 @@ async def run_form_tracking_analysis(
         
         for phase, action_fn in [
             ("formStart", _simulate_start),
+            ("fieldError", _simulate_error),
+            ("formSubmit", _simulate_submit),
         ]:
             attempt_started = time.time()
             attempt_outcome = "failed"
             attempt_tracking = None
             attempt_note = None
+            phase_title = _PHASE_TITLES.get(phase, phase.replace("_", " ").title())
+            fail_recommendation = _PHASE_RECOMMENDATIONS.get(
+                phase, "Add event tracking for form interactions"
+            )
             try:
                 t0 = time.time()
                 
@@ -626,11 +664,12 @@ async def run_form_tracking_analysis(
                         _append_form_scenario(
                             {
                                 "scenario_id": f"form_tracking_{i}_{phase}",
-                                "scenario_title": f"Form {i} - {phase.replace('_', ' ').title()}",
+                                "scenario_title": f"Form {i} - {phase_title}",
                                 "status": "PASS",
                                 "evidence": [h["url"][:100] + "..."],
                                 "details": f"Form {i} successfully tracked {phase} event via {h['platform']}",
                                 "recommendation": "Form tracking is working correctly",
+                                "interaction_filter_key": "form",
                             },
                             form_index=i,
                             phase=phase,
@@ -651,11 +690,12 @@ async def run_form_tracking_analysis(
                     _append_form_scenario(
                         {
                             "scenario_id": f"form_tracking_{i}_{phase}",
-                            "scenario_title": f"Form {i} - {phase.replace('_', ' ').title()}",
+                            "scenario_title": f"Form {i} - {phase_title}",
                             "status": "FAIL",
                             "evidence": [],
                             "details": f"Form {i} did not trigger {phase} tracking event",
-                            "recommendation": "Add event tracking for form interactions",
+                            "recommendation": fail_recommendation,
+                            "interaction_filter_key": "form",
                         },
                         form_index=i,
                         phase=phase,
@@ -680,11 +720,12 @@ async def run_form_tracking_analysis(
                 _append_form_scenario(
                     {
                         "scenario_id": f"form_tracking_{i}_{phase}",
-                        "scenario_title": f"Form {i} - {phase.replace('_', ' ').title()}",
+                        "scenario_title": f"Form {i} - {phase_title}",
                         "status": "FAIL",
                         "evidence": [f"Exception occurred: {str(e)[:100]}"],
                         "details": f"Form {i} {phase} tracking failed with exception: {str(e)}",
-                        "recommendation": "Add event tracking for form interactions and fix execution errors",
+                        "recommendation": fail_recommendation,
+                        "interaction_filter_key": "form",
                     },
                     form_index=i,
                     phase=phase,
