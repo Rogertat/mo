@@ -6601,6 +6601,28 @@ class AutotagService:
             target_environment=target_environment,
         )
 
+    async def republish_launch_pre_snapshot(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        environments_result: List[Dict[str, Any]],
+        *,
+        library_id: str,
+        target_environment: str = DEFAULT_LAUNCH_PUBLISH_ENVIRONMENT,
+        library_revision: str = "",
+    ) -> Dict[str, Any]:
+        from core.heal.launch.deploy.rollback import republish_launch_pre_snapshot as heal_republish
+
+        return await heal_republish(
+            self,
+            access_token,
+            credentials,
+            environments_result,
+            library_id=library_id,
+            target_environment=target_environment,
+            library_revision=library_revision,
+        )
+
     async def publish_launch_rollback_to_staging(
         self,
         access_token: str,

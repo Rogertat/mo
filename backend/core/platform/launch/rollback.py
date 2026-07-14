@@ -40,7 +40,7 @@ from db.query.autotag_config_queries import (
 )
 
 from core.platform.launch.manifest import filter_manifest_for_rollback, manifest_rollback_resource_ids
-from core.heal.manifest import as_nested_buckets
+from core.heal.manifest import as_nested_buckets, get_publish_pre_snapshot
 from core.heal.launch.core.history import (
 
     load_adobe_heal_history_entry,
@@ -643,163 +643,140 @@ async def execute_adobe_rollback(
 
     rollback_resource_ids = manifest_rollback_resource_ids(created)
 
-
+    pre_snapshot = get_publish_pre_snapshot(manifest)
+    pre_library_id = str(pre_snapshot.get("library_id") or "").strip()
+    pre_library_revision = str(pre_snapshot.get("library_revision") or "").strip()
+    # Prefer snapshot environment when heal_context omitted (forensics from publish step).
+    publish_environment = normalize_launch_publish_environment(
+        heal_context.get("publish_environment")
+        or pre_snapshot.get("environment")
+    )
 
     library_build: Dict[str, Any] = {}
-
     library_publish_error: Optional[str] = None
+    pre_snapshot_restored = False
 
     try:
-
         environments = await autotag_service.list_property_environments(
-
             access_token, credentials, property_id
-
         )
 
-        library_name = f"Auto Heal Rollback {datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
+        # §13.1.6 / GTM parity — Option B when a prior library was captured.
+        if pre_library_id:
+            try:
+                library_build = await autotag_service.republish_launch_pre_snapshot(
+                    access_token,
+                    credentials,
+                    environments,
+                    library_id=pre_library_id,
+                    target_environment=publish_environment,
+                    library_revision=pre_library_revision,
+                )
+                pre_snapshot_restored = bool(
+                    library_build.get("pre_snapshot_restored")
+                    or library_build.get("library_id")
+                )
+            except Exception as snap_exc:  # noqa: BLE001 — fall back to surgical Option A
+                log_warning(
+                    logger,
+                    "Adobe pre_snapshot library restore failed; falling back to surgical rollback",
+                    implementation_id=implementation_id,
+                    config_id=db_config_id,
+                    pre_library_id=pre_library_id,
+                    error=str(snap_exc),
+                    exc_info=True,
+                )
+                library_publish_error = str(snap_exc)
 
-        publish_environment = normalize_launch_publish_environment(
-
-            heal_context.get("publish_environment")
-
-        )
-
-        library_build = await autotag_service.publish_launch_rollback(
-
-            access_token,
-
-            credentials,
-
-            property_id,
-
-            environments,
-
-            library_name,
-
-            rollback_resource_ids,
-
-            target_environment=publish_environment,
-
-        )
-
+        if not pre_snapshot_restored:
+            library_name = (
+                f"Auto Heal Rollback {datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
+            )
+            library_build = await autotag_service.publish_launch_rollback(
+                access_token,
+                credentials,
+                property_id,
+                environments,
+                library_name,
+                rollback_resource_ids,
+                target_environment=publish_environment,
+            )
+            # Clear Option B failure only when surgical publish actually ran (or
+            # when there was never a prior library to restore).
+            if library_build.get("library_id"):
+                library_publish_error = None
+            elif library_build.get("skipped") and not pre_library_id:
+                library_publish_error = None
     except Exception as exc:
-
         library_publish_error = str(exc)
-
         log_warning(
-
             logger,
-
             "Adobe rollback library publish failed",
-
             implementation_id=implementation_id,
-
             config_id=db_config_id,
-
             error=library_publish_error,
-
             exc_info=True,
-
         )
-
-
 
     deleted, errors = await _delete_manifest_entities(access_token, credentials, created)
     errors = list(restore_errors) + list(errors)
 
-
-
     if library_publish_error and errors and not any(deleted.values()):
-
         raise ExternalServiceError(
-
             f"Rollback library publish failed: {library_publish_error}; " + "; ".join(errors[:8]),
-
             client_message=(
-
                 f"Rollback library publish failed: {library_publish_error}; "
-
                 + "; ".join(errors[:8])
-
             ),
-
         )
 
-    if errors and not any(deleted.values()) and not any(restored.values()) and not library_build.get("library_id"):
-
+    if (
+        errors
+        and not any(deleted.values())
+        and not any(restored.values())
+        and not library_build.get("library_id")
+        and not pre_snapshot_restored
+    ):
         raise ExternalServiceError(
-
             "; ".join(errors[:8]),
-
             client_message="; ".join(errors[:8]),
-
         )
-
-
 
     rollback_result = {
-
         "deleted": deleted,
-
         "restored": restored,
-
         "errors": errors,
-
         "library_build": library_build,
-
         "library_publish_error": library_publish_error,
-
         "property_id": property_id,
-
+        "pre_snapshot_restored": pre_snapshot_restored,
     }
 
-
-
     class _ConfigProxy:
-
         def __init__(self, schema_str: str):
-
             self.auto_tag_schema_details = schema_str
-
-
 
     config_proxy = _ConfigProxy(schema_snapshot)
 
     mark_adobe_manifest_rolled_back(
-
         config_proxy,
-
         implementation_id,
-
         rollback_result=rollback_result,
-
         rolled_back_by_email=rolled_back_by_email,
-
         rolled_back_by_user_id=rolled_back_by_user_id,
-
     )
 
     updated_schema = config_proxy.auto_tag_schema_details
 
-
-
     adobe_result = {
-
         "implementation_id": implementation_id,
-
         "status": "completed",
-
         "adobe_rollback_status": "completed",
-
         "deleted": deleted,
-
         "restored": restored,
-
         "errors": errors,
-
         "library_build": library_build,
-
+        "pre_snapshot_restored": pre_snapshot_restored,
     }
 
 

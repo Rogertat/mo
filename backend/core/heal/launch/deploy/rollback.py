@@ -213,3 +213,95 @@ async def publish_launch_rollback_to_staging(
         rollback_resource_ids,
         target_environment="staging",
     )
+
+
+async def republish_launch_pre_snapshot(
+    service: AutotagService,
+    access_token: str,
+    credentials: Any,
+    environments_result: List[Dict[str, Any]],
+    *,
+    library_id: str,
+    target_environment: str = DEFAULT_LAUNCH_PUBLISH_ENVIRONMENT,
+    library_revision: str = "",
+) -> Dict[str, Any]:
+    """Re-promote the pre-heal library onto the target environment (Option B / §13.1.6).
+
+    Mirrors GTM ``republish_container_version``: when heal captured
+    ``publish.pre_snapshot.library_id``, rollback restores that library live
+    instead of publishing a new surgical rollback library.
+    """
+    from core.deploy.orchestrator import (
+        extract_launch_build_artifact_url,
+        find_launch_environment_id,
+        validate_launch_publish_readiness,
+    )
+
+    prior_library_id = str(library_id or "").strip()
+    if not prior_library_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Launch pre_snapshot library_id is required to restore the prior library.",
+        )
+
+    target = normalize_launch_publish_environment(target_environment)
+    readiness_error = validate_launch_publish_readiness(
+        environments_result, target_environment=target
+    )
+    if readiness_error:
+        raise HTTPException(status_code=400, detail=readiness_error)
+
+    target_env_id = find_launch_environment_id(environments_result, target)
+    if not target_env_id:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Launch {target} environment was not found for pre_snapshot restore.",
+        )
+
+    # Free prerequisite + target stages so the prior library can be assigned
+    # (Adobe allows one active library per environment).
+    for stage in launch_publish_prerequisite_stages(target):
+        env_id = find_launch_environment_id(environments_result, stage)
+        if env_id:
+            await service.release_launch_environment(access_token, credentials, env_id)
+    await service.release_launch_environment(
+        access_token,
+        credentials,
+        target_env_id,
+        reserved_for_library_id=prior_library_id,
+    )
+
+    logger.info(
+        "Restoring Launch pre_snapshot library %s onto %s (%s)%s",
+        prior_library_id,
+        target,
+        target_env_id,
+        f" revision={library_revision}" if library_revision else "",
+    )
+
+    build_id, completed_build = await service._build_launch_library_in_environment(
+        access_token,
+        credentials,
+        prior_library_id,
+        target_env_id,
+        log_label=f"pre_snapshot:{target}",
+    )
+    library_url = extract_launch_build_artifact_url(completed_build)
+    if not library_url:
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                f"Pre-snapshot restore build {build_id} for library {prior_library_id} "
+                "succeeded but no artifact URL was returned."
+            ),
+        )
+
+    return {
+        "environment": target,
+        "library_id": prior_library_id,
+        "library_revision": str(library_revision or "").strip() or None,
+        "library_url": library_url,
+        "build_id": build_id,
+        "pre_snapshot_restored": True,
+        f"{target}_build_id": build_id,
+    }

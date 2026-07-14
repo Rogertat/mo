@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any, Dict, List, Tuple
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -154,6 +155,248 @@ def test_set_publish_pre_snapshot_nested_under_publish():
         "environment": "staging",
     }
     assert manifest["publish"]["library_id"] == "LB_OLD"
+
+
+@pytest.mark.asyncio
+async def test_republish_launch_pre_snapshot_assigns_and_builds():
+    from core.heal.launch.deploy.rollback import republish_launch_pre_snapshot
+
+    calls: List[str] = []
+
+    class _Service:
+        async def release_launch_environment(
+            self, *_args, reserved_for_library_id="", **_kwargs
+        ):
+            calls.append(f"release:{reserved_for_library_id or '-'}")
+
+        async def _build_launch_library_in_environment(
+            self, _token, _creds, library_id, environment_id, **kwargs
+        ):
+            calls.append(f"build:{library_id}:{environment_id}:{kwargs.get('log_label')}")
+            return "BLD1", {
+                "data": {"id": "BLD1", "meta": {"direct_artifact_url": "https://cdn/launch.js"}}
+            }
+
+    environments = [
+        {
+            "data": {
+                "id": "EN_DEV",
+                "attributes": {"stage": "development", "name": "Dev"},
+                "relationships": {"host": {"data": {"id": "HT1", "type": "hosts"}}},
+            }
+        },
+        {
+            "data": {
+                "id": "EN_STG",
+                "attributes": {"stage": "staging", "name": "Staging"},
+                "relationships": {"host": {"data": {"id": "HT2", "type": "hosts"}}},
+            }
+        },
+    ]
+    out = await republish_launch_pre_snapshot(
+        _Service(),
+        "token",
+        MagicMock(),
+        environments,
+        library_id="LB_PRIOR",
+        target_environment="staging",
+        library_revision="7",
+    )
+    assert out["pre_snapshot_restored"] is True
+    assert out["library_id"] == "LB_PRIOR"
+    assert out["library_url"] == "https://cdn/launch.js"
+    assert out["staging_build_id"] == "BLD1"
+    assert "release:-" in calls  # development prerequisite freed
+    assert "release:LB_PRIOR" in calls
+    assert "build:LB_PRIOR:EN_STG:pre_snapshot:staging" in calls
+
+
+@pytest.mark.asyncio
+async def test_execute_adobe_rollback_prefers_pre_snapshot(monkeypatch):
+    """When publish.pre_snapshot.library_id is present, restore that library (not surgical)."""
+    from core.platform.launch import rollback as launch_rollback
+
+    class _Config:
+        id = 9
+        auto_tag_schema_details = "{}"
+
+    manifest = {
+        "property_id": "PR1",
+        "heal_context": {"publish_environment": "staging", "scenario_ids": []},
+        "created": {"rules": [{"id": "RL_NEW", "name": "New"}], "data_elements": []},
+        "updated": {"rules": [], "data_elements": []},
+        "publish": {
+            "pre_snapshot": {
+                "library_id": "LB_PRIOR",
+                "library_revision": "2",
+                "environment": "staging",
+            }
+        },
+    }
+
+    monkeypatch.setattr(
+        launch_rollback,
+        "find_config_by_implementation_id",
+        lambda *_a, **_k: _Config(),
+    )
+    monkeypatch.setattr(
+        launch_rollback,
+        "_validate_rollback_preconditions",
+        lambda *_a, **_k: (manifest, {}),
+    )
+    monkeypatch.setattr(launch_rollback, "close_read_session", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        launch_rollback,
+        "persist_schema_details_fresh_session",
+        lambda *_a, **_k: None,
+    )
+    monkeypatch.setattr(
+        launch_rollback,
+        "mark_adobe_manifest_rolled_back",
+        lambda *_a, **_k: None,
+    )
+    monkeypatch.setattr(
+        launch_rollback,
+        "_credentials_from_schema",
+        lambda *_a, **_k: SimpleNamespace(
+            client_secret="s", api_key="k", ims_org="o", client_id="c"
+        ),
+    )
+
+    async def fake_auth(_creds):
+        return "token"
+
+    async def fake_restore(*_a, **_k):
+        return {"rules": [], "data_elements": []}, []
+
+    async def fake_delete(*_a, **_k):
+        return {"rules": [{"id": "RL_NEW", "name": "New"}], "data_elements": []}, []
+
+    async def fake_list_envs(*_a, **_k):
+        return [{"data": {"id": "EN_STG", "attributes": {"stage": "staging"}}}]
+
+    calls: List[str] = []
+
+    async def fake_pre_snapshot(*_a, **kwargs):
+        calls.append(f"pre_snapshot:{kwargs.get('library_id')}")
+        return {
+            "library_id": "LB_PRIOR",
+            "pre_snapshot_restored": True,
+            "library_url": "https://cdn/prior.js",
+        }
+
+    async def fake_surgical(*_a, **_k):
+        calls.append("surgical")
+        return {"library_id": "LB_NEW_RB"}
+
+    monkeypatch.setattr(launch_rollback.autotag_service, "authenticate", fake_auth)
+    monkeypatch.setattr(launch_rollback, "_restore_updated_entities", fake_restore)
+    monkeypatch.setattr(launch_rollback, "_delete_manifest_entities", fake_delete)
+    monkeypatch.setattr(
+        launch_rollback.autotag_service, "list_property_environments", fake_list_envs
+    )
+    monkeypatch.setattr(
+        launch_rollback.autotag_service, "republish_launch_pre_snapshot", fake_pre_snapshot
+    )
+    monkeypatch.setattr(
+        launch_rollback.autotag_service, "publish_launch_rollback", fake_surgical
+    )
+
+    result = await launch_rollback.execute_adobe_rollback(
+        MagicMock(),
+        implementation_id="impl_1",
+        config_id=9,
+        project_id=1,
+    )
+    assert result["pre_snapshot_restored"] is True
+    assert result["adobe_rollback_status"] == "completed"
+    assert calls == ["pre_snapshot:LB_PRIOR"]
+
+
+@pytest.mark.asyncio
+async def test_execute_adobe_rollback_falls_back_to_surgical(monkeypatch):
+    from core.platform.launch import rollback as launch_rollback
+
+    class _Config:
+        id = 9
+        auto_tag_schema_details = "{}"
+
+    manifest = {
+        "property_id": "PR1",
+        "heal_context": {"publish_environment": "staging", "scenario_ids": []},
+        "created": {"rules": [{"id": "RL_NEW", "name": "New"}], "data_elements": []},
+        "updated": {"rules": [], "data_elements": []},
+        "publish": {"pre_snapshot": {"library_id": "LB_PRIOR", "environment": "staging"}},
+    }
+
+    monkeypatch.setattr(
+        launch_rollback,
+        "find_config_by_implementation_id",
+        lambda *_a, **_k: _Config(),
+    )
+    monkeypatch.setattr(
+        launch_rollback,
+        "_validate_rollback_preconditions",
+        lambda *_a, **_k: (manifest, {}),
+    )
+    monkeypatch.setattr(launch_rollback, "close_read_session", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        launch_rollback,
+        "persist_schema_details_fresh_session",
+        lambda *_a, **_k: None,
+    )
+    monkeypatch.setattr(
+        launch_rollback,
+        "mark_adobe_manifest_rolled_back",
+        lambda *_a, **_k: None,
+    )
+    monkeypatch.setattr(
+        launch_rollback,
+        "_credentials_from_schema",
+        lambda *_a, **_k: SimpleNamespace(
+            client_secret="s", api_key="k", ims_org="o", client_id="c"
+        ),
+    )
+
+    async def fake_auth(_creds):
+        return "token"
+
+    async def fake_restore(*_a, **_k):
+        return {"rules": [], "data_elements": []}, []
+
+    async def fake_delete(*_a, **_k):
+        return {"rules": [{"id": "RL_NEW", "name": "New"}], "data_elements": []}, []
+
+    async def fake_list_envs(*_a, **_k):
+        return [{"data": {"id": "EN_STG", "attributes": {"stage": "staging"}}}]
+
+    async def fake_pre_snapshot(*_a, **_k):
+        raise RuntimeError("assign failed")
+
+    async def fake_surgical(*_a, **_k):
+        return {"library_id": "LB_SURGICAL", "environment": "staging"}
+
+    monkeypatch.setattr(launch_rollback.autotag_service, "authenticate", fake_auth)
+    monkeypatch.setattr(launch_rollback, "_restore_updated_entities", fake_restore)
+    monkeypatch.setattr(launch_rollback, "_delete_manifest_entities", fake_delete)
+    monkeypatch.setattr(
+        launch_rollback.autotag_service, "list_property_environments", fake_list_envs
+    )
+    monkeypatch.setattr(
+        launch_rollback.autotag_service, "republish_launch_pre_snapshot", fake_pre_snapshot
+    )
+    monkeypatch.setattr(
+        launch_rollback.autotag_service, "publish_launch_rollback", fake_surgical
+    )
+
+    result = await launch_rollback.execute_adobe_rollback(
+        MagicMock(),
+        implementation_id="impl_1",
+        config_id=9,
+        project_id=1,
+    )
+    assert result["pre_snapshot_restored"] is False
+    assert result["library_build"]["library_id"] == "LB_SURGICAL"
 
 
 def test_gtm_record_updated_stores_prior_state():
