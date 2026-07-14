@@ -322,6 +322,24 @@ def execute_gtm_rollback(
     if not all([account_id, container_id, client_id, client_secret, refresh_token]):
         raise ValueError("GTM credentials are incomplete")
 
+    rollback_run_logger = None
+    try:
+        from core.heal.run_logger import HealRunLogger
+
+        rollback_run_logger = HealRunLogger(
+            "rollback",
+            platform="gtm",
+            property_id=container_id,
+            correlation_id=implementation_id,
+            config_id=db_config_id,
+            implementation_id=implementation_id,
+        )
+        rollback_run_logger.log_manifest(manifest, label="manifest to roll back")
+        rollback_run_logger.note(f"container_id={container_id} account_id={account_id}")
+    except Exception as heal_log_exc:  # noqa: BLE001
+        logger.warning("GTM heal rollback run logger unavailable: %s", heal_log_exc)
+        rollback_run_logger = None
+
     # Release the request-scoped session before long GTM API work (prevents MySQL idle disconnect).
     try:
         db.rollback()
@@ -456,6 +474,14 @@ def execute_gtm_rollback(
             "Your GTM container was updated; refresh the audit page or retry Roll Back if the button still appears.",
             gtm_result,
         ) from exc
+
+    if rollback_run_logger is not None:
+        try:
+            if errors:
+                rollback_run_logger.log_error("; ".join(str(e) for e in errors[:5]))
+            rollback_run_logger.finish(gtm_result, success=not bool(errors))
+        except Exception:
+            pass
 
     logger.info(
         "GTM rollback completed implementation_id=%s workspace=%s deleted_tags=%s",

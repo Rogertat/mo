@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 // Import icons individually for better tree-shaking
-import { Trash2, Globe, Sparkles } from "lucide-react";
+import { Trash2, Globe, Sparkles, Square } from "lucide-react";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Label } from "@/components/ui/label";
 import {
@@ -209,6 +209,8 @@ export default function Dashboard() {
   const [currentActivity, setCurrentActivity] = useState("");
   const scanPollCancelledRef = useRef(false);
   const scanPollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeScanSessionIdRef = useRef<string | null>(null);
+  const [isStoppingScan, setIsStoppingScan] = useState(false);
   const [showAuditDepthDialog, setShowAuditDepthDialog] = useState(false);
   const [showUrlListAuditDialog, setShowUrlListAuditDialog] = useState(false);
   const [urlListFromWizard, setUrlListFromWizard] = useState(false);
@@ -374,11 +376,14 @@ export default function Dashboard() {
     setDepthDialogOpen,
     handleDuplicateAcknowledge,
     handleDepthDialogClose,
+    rollbackIfNeeded: rollbackDiagnoseProject,
   } = useDiagnoseProjectRollback({
     onRolledBack: async (projectId) => {
       clearScanPoll();
+      activeScanSessionIdRef.current = null;
       setIsScanning(false);
       setIsCreatingProject(false);
+      setIsStoppingScan(false);
       setShowAuditDepthDialog(false);
       setCreatedProject(null);
       setScanResults(null);
@@ -490,6 +495,39 @@ export default function Dashboard() {
   };
 
   // Handle Start Smart Scan button click (Step 1 -> Step 2, auto-creates project)
+  const handleStopQuickScan = async () => {
+    if (!isScanning && !isCreatingProject) return;
+    setIsStoppingScan(true);
+    clearScanPoll();
+    const sessionId = activeScanSessionIdRef.current;
+    try {
+      if (sessionId) {
+        const { AuditApiService } = await import("@/lib/audit-api");
+        await AuditApiService.cancelQuickScan(sessionId);
+      }
+    } catch (error) {
+      console.warn("Failed to cancel quick scan on server:", error);
+    } finally {
+      activeScanSessionIdRef.current = null;
+      setIsScanning(false);
+      setIsCreatingProject(false);
+      setScanProgress(0);
+      setCurrentActivity("");
+      setScanResults(null);
+      // Remove the orphan project created for this cancelled diagnose attempt.
+      const rolledBack = await rollbackDiagnoseProject();
+      if (!rolledBack) {
+        clearDiagnoseFlow();
+        setCreatedProject(null);
+      }
+      setIsStoppingScan(false);
+      toast({
+        title: "Quick Scan stopped",
+        description: "The diagnosis scan was cancelled before it completed.",
+      });
+    }
+  };
+
   const handleStartSmartScan = async () => {
     const url = domainUrl.trim();
     if (!url) {
@@ -577,6 +615,7 @@ export default function Dashboard() {
     try {
       clearScanPoll();
       scanPollCancelledRef.current = false;
+      activeScanSessionIdRef.current = null;
 
       const { AuditApiService } = await import("@/lib/audit-api");
       
@@ -591,6 +630,7 @@ export default function Dashboard() {
       if (!scanResponse.scan_session_id) {
         throw new Error("Failed to start scan: No session ID returned");
       }
+      activeScanSessionIdRef.current = scanResponse.scan_session_id;
 
       // Poll for progress
       const maxDuration = 5 * 60 * 1000; // 5 minutes
@@ -609,6 +649,15 @@ export default function Dashboard() {
 
           setScanProgress(status.progress_percentage || 0);
           setCurrentActivity(status.current_activity || "Scanning...");
+
+          if (status.status === "CANCELLED") {
+            setIsScanning(false);
+            setIsCreatingProject(false);
+            setIsStoppingScan(false);
+            activeScanSessionIdRef.current = null;
+            setCurrentActivity("Scan cancelled");
+            return;
+          }
 
           if (status.status === "COMPLETED") {
             if (scanPollCancelledRef.current) return;
@@ -856,13 +905,38 @@ export default function Dashboard() {
       };
 
       poll();
-    } catch (error: any) {
+    } catch (error: unknown) {
       setIsScanning(false);
       setIsCreatingProject(false);
+      activeScanSessionIdRef.current = null;
       console.error("Failed to start scan:", error);
+
+      const status = error instanceof ApiError ? error.status : 0;
+      const errorMessage =
+        error instanceof Error
+          ? error.message
+          : "Failed to start scan. Please try again.";
+
+      // Always roll back the orphan diagnose project when the scan never starts.
+      const rolledBack = await rollbackDiagnoseProject();
+      if (!rolledBack) {
+        clearDiagnoseFlow();
+        setCreatedProject(null);
+      }
+
+      if (status === 429) {
+        toast({
+          title: "Too many scans running",
+          description:
+            "Another Quick Scan is still finishing. Wait a few seconds, then try Diagnose again.",
+          variant: "destructive",
+        });
+        return;
+      }
+
       toast({
         title: "Error",
-        description: error?.message || "Failed to start scan. Please try again.",
+        description: errorMessage,
         variant: "destructive",
       });
     }
@@ -1461,15 +1535,34 @@ export default function Dashboard() {
                 }}
               />
               {isScanning && <CircularProgress progress={scanProgress} size={32} />}
+              {isScanning || isStoppingScan || isCreatingProject ? (
+                <Button
+                  type="button"
+                  onClick={() => void handleStopQuickScan()}
+                  disabled={isStoppingScan}
+                  variant="destructive"
+                  className="h-10 shrink-0 gap-1.5 rounded-full px-5 text-sm font-medium shadow-none"
+                  title="Stop Quick Scan"
+                >
+                  <Square className="h-3.5 w-3.5 fill-current" strokeWidth={1.5} />
+                  {isStoppingScan ? "Stopping..." : "Stop"}
+                </Button>
+              ) : (
               <Button
                 onClick={handleStartSmartScan}
-                disabled={!domainUrl.trim() || isCreatingProject || isScanning}
+                disabled={!domainUrl.trim()}
                 className="h-10 shrink-0 gap-1.5 rounded-full bg-primary px-5 text-sm font-medium text-white shadow-none hover:bg-primary-600 disabled:opacity-50"
               >
                 <Sparkles className="h-4 w-4" strokeWidth={1.5} />
-                {isCreatingProject ? "Diagnosing..." : isScanning ? "Scanning..." : "Diagnose"}
+                Diagnose
               </Button>
+              )}
             </div>
+            {isScanning && currentActivity ? (
+              <p className="mt-2 px-2 text-center text-xs text-[#5F6368] md:text-right">
+                {currentActivity}
+              </p>
+            ) : null}
           </div>
           ) : null}
         </header>

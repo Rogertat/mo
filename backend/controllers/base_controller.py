@@ -102,6 +102,51 @@ def _purge_deploy_requests_for_project(db: Session, project_id: int) -> None:
     )
     db.flush()
 
+
+_RUNNING_PRESENCE_AUDIT_STATUSES = (
+    "RUNNING",
+    "IN_PROGRESS",
+    "IN PROGRESS",
+    "QUEUED",
+    "STARTED",
+    "PENDING",
+)
+
+
+def _cancel_running_presence_audits_for_project(db: Session, project_id: int) -> int:
+    """Signal in-flight diagnosis runs to stop before project audit rows are removed.
+
+    Must run before hard-deleting AnalyticsPresenceAuditDB rows: the orchestrator
+    honors the in-memory cancel flag (and briefly a CANCELLED status). Deleting
+    without cancelling leaves Playwright work running with no durable stop signal.
+    """
+    running_audits = db.exec(
+        select(AnalyticsPresenceAuditDB).where(
+            AnalyticsPresenceAuditDB.project_id == project_id,
+            AnalyticsPresenceAuditDB.overall_status.in_(_RUNNING_PRESENCE_AUDIT_STATUSES),
+        )
+    ).all()
+    cancelled = 0
+    for audit in running_audits:
+        session_id = getattr(audit, "audit_session_id", None)
+        if session_id:
+            try:
+                AuditOrchestrator.cancel_audit(session_id)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to signal cancellation for audit_session_id=%s while deleting project_id=%s: %s",
+                    session_id,
+                    project_id,
+                    exc,
+                )
+        audit.overall_status = "CANCELLED"
+        audit.recommendations = ["Audit was cancelled because the project was deleted"]
+        db.add(audit)
+        cancelled += 1
+    if cancelled:
+        db.flush()
+    return cancelled
+
 DISALLOWED_FREE_EMAIL_DOMAINS = {
     "gmail.com",
     "yahoomail.com",
@@ -1478,6 +1523,25 @@ def delete_project(
 
         _assert_project_access(db_project, current_user)
 
+        # Stop any in-flight diagnosis before removing presence-audit rows.
+        cancelled_running_audits = _cancel_running_presence_audits_for_project(db, project_id)
+
+        # Stop quick/smart scans for this project and free concurrency slots.
+        cancelled_quick_scans = 0
+        try:
+            from core.quick_scan.concurrency import scan_concurrency
+            from core.quick_scan.status_manager import scan_status_manager
+
+            for sid in scan_status_manager.cancel_running_scans_for_project(project_id):
+                scan_concurrency.release(sid)
+                cancelled_quick_scans += 1
+        except Exception as qs_exc:
+            logger.warning(
+                "Failed to cancel quick scans while deleting project_id=%s: %s",
+                project_id,
+                qs_exc,
+            )
+
         # Step 2: Remove records that do not support soft delete
         db.exec(delete(KpiStructuredDetailsDB).where(KpiStructuredDetailsDB.project_id == project_id))
         _purge_deploy_requests_for_project(db, project_id)
@@ -1533,6 +1597,8 @@ def delete_project(
         purge_summary = {
             "project_id": project_id,
             "project_name": project_name,
+            "running_audits_cancelled": cancelled_running_audits,
+            "quick_scans_cancelled": cancelled_quick_scans,
             "analytics_audits_removed": len(analytics_audit_ids or []),
             "complete_details_soft_deleted": len(project_complete_details),
             "autotag_soft_deleted": len(autotag_configs),

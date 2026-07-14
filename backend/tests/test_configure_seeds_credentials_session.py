@@ -105,3 +105,34 @@ def test_configure_save_with_incomplete_schema_still_succeeds_without_seeding():
 
     assert resp.status_code == 200, resp.text
     assert deploy_credentials_status(ADMIN.id)["present"] is False
+
+
+def test_configure_save_does_not_seed_masked_secret():
+    """A remaining \"***\" mask must not overwrite an authenticated session."""
+    from core.governance.deploy_credentials_session import store_deploy_credentials
+
+    store_deploy_credentials(
+        ADMIN.id,
+        {
+            "client_id": "cid-existing",
+            "client_secret": "real-secret",
+            "organization_id": "ORG@AdobeOrg",
+        },
+    )
+    assert deploy_credentials_status(ADMIN.id)["present"] is True
+
+    resp = _post_configure(
+        _client(),
+        {
+            "client_id": "cid-existing",
+            "client_secret": "***",
+            "organization_id": "ORG@AdobeOrg",
+            "company_id": "COMP@AdobeOrg",
+            "property_name": "P",
+        },
+    )
+
+    assert resp.status_code == 200, resp.text
+    # Session remains present from the prior authenticated seed; masked configure
+    # must not clear or replace it with "***".
+    assert deploy_credentials_status(ADMIN.id)["present"] is True

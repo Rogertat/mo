@@ -609,7 +609,30 @@ async def execute_adobe_rollback(
 
     close_read_session(db, context="Adobe rollback")
 
+    rollback_run_logger = None
+    try:
+        from core.heal.run_logger import HealRunLogger
 
+        rollback_run_logger = HealRunLogger(
+            "rollback",
+            platform="launch",
+            property_id=property_id,
+            correlation_id=implementation_id,
+            environment=normalize_launch_publish_environment(
+                (heal_context or {}).get("publish_environment")
+            ),
+            environment_id=str((heal_context or {}).get("publish_environment_id") or "").strip(),
+            config_id=db_config_id,
+            implementation_id=implementation_id,
+        )
+        rollback_run_logger.log_manifest(manifest, label="manifest to roll back")
+    except Exception as heal_log_exc:  # noqa: BLE001
+        log_warning(
+            logger,
+            "Adobe heal rollback run logger unavailable",
+            error=str(heal_log_exc),
+        )
+        rollback_run_logger = None
 
     access_token = await autotag_service.authenticate(credentials)
 
@@ -830,6 +853,14 @@ async def execute_adobe_rollback(
         project_id=project_id,
 
     )
+
+    if rollback_run_logger is not None:
+        try:
+            if library_publish_error:
+                rollback_run_logger.log_error(f"library publish failed: {library_publish_error}")
+            rollback_run_logger.finish(adobe_result, success=not bool(library_publish_error))
+        except Exception:
+            pass
 
     return {
 

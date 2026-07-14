@@ -41,6 +41,15 @@ from core.quick_scan.url_utils import format_duration, normalize_url
 logger = logging.getLogger(__name__)
 
 
+class QuickScanCancelled(Exception):
+    """Raised when the user cancels an in-flight quick scan."""
+
+
+def _ensure_not_cancelled(scan_session_id: Optional[str]) -> None:
+    if scan_session_id and scan_status_manager.is_scan_cancelled(scan_session_id):
+        raise QuickScanCancelled("Scan cancelled by user")
+
+
 def _log_perf(url: str, results: Dict[str, Any]) -> None:
     """Structured production PERF line for ops dashboards."""
     if not QUICK_SCAN_PERF_LOGGING:
@@ -88,6 +97,7 @@ class QuickAnalyticsScanService:
         logger.info("Starting quick analytics scan for URL: %s", url)
 
         try:
+            _ensure_not_cancelled(scan_session_id)
             if scan_session_id:
                 scan_status_manager.update_progress(
                     scan_session_id, 5, "initializing", "Initializing browser..."
@@ -98,6 +108,7 @@ class QuickAnalyticsScanService:
             if url != original_url:
                 logger.info("Normalized URL: %s → %s", original_url, url)
 
+            _ensure_not_cancelled(scan_session_id)
             if scan_session_id:
                 scan_status_manager.update_progress(
                     scan_session_id, 10, "initializing", "Starting browser..."
@@ -112,6 +123,7 @@ class QuickAnalyticsScanService:
                 self._from_pool = False
             self._mark("browser_init_ms", t0)
 
+            _ensure_not_cancelled(scan_session_id)
             if scan_session_id:
                 scan_status_manager.update_progress(
                     scan_session_id, 15, "loading", "Browser ready, loading page..."
@@ -126,6 +138,7 @@ class QuickAnalyticsScanService:
             results = await self._detect_analytics(url, scan_session_id)
             self._mark("detection_ms", t1)
 
+            _ensure_not_cancelled(scan_session_id)
             if scan_session_id:
                 scan_status_manager.update_progress(
                     scan_session_id, 80, "analyzing", "Phase 3 complete: JavaScript analysis finished"
@@ -138,6 +151,7 @@ class QuickAnalyticsScanService:
             results["scan_end_time"] = datetime.now().isoformat()
             results["timing_breakdown"] = dict(self._timing)
 
+            _ensure_not_cancelled(scan_session_id)
             if scan_session_id:
                 scan_status_manager.update_progress(
                     scan_session_id, 90, "finalizing", "Finalizing results..."
@@ -149,6 +163,26 @@ class QuickAnalyticsScanService:
             )
             _log_perf(url, results)
             return results
+
+        except QuickScanCancelled:
+            duration_seconds = time.time() - start_time
+            logger.info(
+                "Quick scan cancelled for session %s after %.1fs",
+                scan_session_id,
+                duration_seconds,
+            )
+            return {
+                "success": False,
+                "cancelled": True,
+                "error": "Scan cancelled by user",
+                "url": url,
+                "scan_duration_seconds": round(duration_seconds, 2),
+                "scan_duration_formatted": format_duration(duration_seconds),
+                "scan_start_time": start_datetime.isoformat(),
+                "scan_end_time": datetime.now().isoformat(),
+                "timing_breakdown": dict(self._timing),
+                **empty_failure_result(url),
+            }
 
         except Exception as exc:
             duration_seconds = time.time() - start_time
@@ -202,7 +236,7 @@ class QuickAnalyticsScanService:
             self.page = self.context = self.browser = self.playwright = None
             self._from_pool = False
 
-            if scan_session_id:
+            if scan_session_id and not scan_status_manager.is_scan_cancelled(scan_session_id):
                 scan_status_manager.update_progress(
                     scan_session_id, 100, "completed", "Scan complete"
                 )
@@ -213,6 +247,7 @@ class QuickAnalyticsScanService:
         state = AnalyticsDetectionState()
         self.page.on("request", state.make_request_handler())
 
+        _ensure_not_cancelled(scan_session_id)
         if scan_session_id:
             scan_status_manager.update_progress(
                 scan_session_id, 30, "loading", "Page loaded, waiting for network..."
@@ -249,6 +284,7 @@ class QuickAnalyticsScanService:
             raise
         self._mark("navigation_ms", t_nav)
 
+        _ensure_not_cancelled(scan_session_id)
         if scan_session_id:
             scan_status_manager.update_progress(
                 scan_session_id, 40, "loading", "Network idle, handling cookies..."
@@ -267,6 +303,7 @@ class QuickAnalyticsScanService:
         else:
             await asyncio.sleep(POST_LOAD_SIGNAL_TIMEOUT_S)
 
+        _ensure_not_cancelled(scan_session_id)
         if scan_session_id:
             scan_status_manager.update_progress(
                 scan_session_id, 50, "loading", "Cookie consent handled, waiting for analytics..."
@@ -302,6 +339,7 @@ class QuickAnalyticsScanService:
         except Exception as dom_scan_error:
             logger.debug("DOM script fallback check failed: %s", dom_scan_error)
 
+        _ensure_not_cancelled(scan_session_id)
         if scan_session_id:
             scan_status_manager.update_progress(
                 scan_session_id, 60, "loading", "Checking for analytics scripts..."
