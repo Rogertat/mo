@@ -6,6 +6,7 @@ import {
   getAuditDetailDisplay,
   getMistrackedDetailDisplay,
   parseInteractionLabel,
+  toPlainDisplayLabel,
   buildClickMetadataSummary,
   buildAepMetadataSummary,
   buildScopedInteractionMetadataSummary,
@@ -30,6 +31,35 @@ describe("audit-interaction-utils", () => {
     expect(
       parseInteractionLabel('CTA "Talk to Us" was clicked but no GA4 collect hit was detected')
     ).toBe("Talk to Us")
+  })
+
+  it("strips HTML tags from Tracking Event / interaction labels", () => {
+    expect(toPlainDisplayLabel('<button> "Slide 2"')).toBe("Slide 2")
+    expect(toPlainDisplayLabel('<a> "View All Articles"')).toBe("View All Articles")
+    expect(toPlainDisplayLabel('<a> "Read More ?"')).toBe("Read More ?")
+    expect(toPlainDisplayLabel('<button> [aria-label="Subscribe"]')).toBe("Subscribe")
+    expect(toPlainDisplayLabel("<cta>")).toBe("cta")
+    expect(
+      parseInteractionLabel("", [], "Button Click Tracking", {
+        control_label: '<button> "Subscribe"',
+      })
+    ).toBe("Subscribe")
+    expect(
+      enrichAuditRow(
+        {
+          scenario_id: "cta_interaction_1",
+          scenario_title: "Button Click Tracking",
+          category: "Interaction Tracking",
+          status: "FAIL",
+          details: 'Target Element: <button> "Slide 2"',
+          element_metadata: { control_label: '<button> "Slide 2"' },
+        },
+        "https://example.com",
+        [],
+        "adobe_analytics",
+        "Missing"
+      ).interaction
+    ).toBe("Slide 2")
   })
 
   it("uses Scroll Depth Tracking as interaction label (not em dash)", () => {

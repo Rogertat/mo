@@ -283,11 +283,50 @@ export function readGapDetails(
   return []
 }
 
+/**
+ * Normalize probe labels like `<button> "Slide 2"` to plain text for UI columns.
+ * Keeps human-readable copy and strips HTML tags / telemetry wrappers.
+ */
+export function toPlainDisplayLabel(raw: string): string {
+  const input = String(raw || "").trim()
+  if (!input) return ""
+
+  // Prefer quoted text when present (CTA / Target Element format).
+  const quoted = input.match(/"([^"]+)"/)
+  if (quoted?.[1]?.trim()) {
+    return quoted[1].trim().slice(0, 120)
+  }
+
+  const attr = input.match(
+    /\[(?:aria-label|title|value|id|alt)="([^"]+)"\]/i
+  )
+  if (attr?.[1]?.trim()) {
+    return attr[1].trim().slice(0, 120)
+  }
+
+  let plain = input
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\[(?:section|placement)="[^"]*"\]/gi, " ")
+    .replace(/pos=\([^)]*\)/gi, " ")
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+
+  // Tag-only placeholders such as <cta>
+  if (!plain && /^<[^>]+>$/.test(input)) {
+    plain = input.slice(1, -1).trim()
+  }
+
+  return plain.slice(0, 120)
+}
+
 function parseCtaLabelFromScenarioTitle(scenarioTitle?: string): string | undefined {
   const match = String(scenarioTitle || "").match(
     /^(?:AEP|GTM)\s+Button\s+Click\s*-\s*(.+)$/i
   )
-  if (match?.[1]?.trim()) return match[1].trim().slice(0, 120)
+  if (match?.[1]?.trim()) {
+    return toPlainDisplayLabel(match[1].trim()).slice(0, 120) || undefined
+  }
   return undefined
 }
 
@@ -397,7 +436,7 @@ function resolveControlMetadataLabel(row: AuditRowContext): string {
       ? (row.element_metadata as Record<string, unknown>)
       : {}
   const fromAction = String(meta.action_label || "").trim()
-  if (fromAction) return fromAction.slice(0, 120)
+  if (fromAction) return toPlainDisplayLabel(fromAction).slice(0, 120)
 
   let label = String(meta.control_label || meta.text || "").trim()
   if (label.includes("|")) {
@@ -406,15 +445,15 @@ function resolveControlMetadataLabel(row: AuditRowContext): string {
       label = parts[0]
     }
   }
-  if (label) return label.slice(0, 120)
+  if (label) return toPlainDisplayLabel(label).slice(0, 120)
 
-  return (
+  const fallback =
     parseCtaLabelFromEvidence(row.evidence) ||
     parseCtaLabelFromScenarioTitle(row.scenario_title) ||
     parseCtaLabelFromRow(row) ||
     parseInteractionLabel(row.details, row.evidence, row.scenario_title, row.element_metadata) ||
     ""
-  )
+  return toPlainDisplayLabel(fallback).slice(0, 120)
 }
 
 function resolveFormMetadataLabel(row: AuditRowContext): string {
@@ -1000,38 +1039,43 @@ export function parseInteractionLabel(
   scenarioTitle?: string,
   elementMetadata?: Record<string, unknown> | null
 ): string {
-  const meta =
-    elementMetadata && typeof elementMetadata === "object" ? elementMetadata : null
-  const fromMeta = String(meta?.control_label || meta?.text || "").trim()
-  if (fromMeta) return fromMeta.slice(0, 120)
+  const resolve = (): string => {
+    const meta =
+      elementMetadata && typeof elementMetadata === "object" ? elementMetadata : null
+    const fromMeta = String(meta?.control_label || meta?.text || "").trim()
+    if (fromMeta) return fromMeta.slice(0, 120)
 
-  const sources = [
-    String(details || ""),
-    ...(evidence || []).map((e) => String(e)),
-  ]
-  for (const src of sources) {
-    // Probe telemetry ("Tracking calls after interaction: 0") must not be parsed as a label.
-    if (/tracking calls after interaction/i.test(src)) continue
-    const cta = src.match(/\bCTA\s+"([^"]+)"/i)
-    if (cta?.[1]?.trim()) return cta[1].trim()
-    // Probe rows carry their control label as a "Control: <label>" evidence line.
-    const control = src.match(/^Control:\s*(.+)$/im)
-    if (control?.[1]?.trim()) return control[1].trim().slice(0, 120)
-    const quoted = src.match(/(?:^|[\n•]\s*)Interaction:\s*(.+)$/im)
-    if (quoted?.[1]?.trim()) return quoted[1].trim().slice(0, 120)
-    const form = src.match(/\bform\s+"([^"]+)"/i)
-    if (form?.[1]?.trim()) return form[1].trim()
+    const sources = [
+      String(details || ""),
+      ...(evidence || []).map((e) => String(e)),
+    ]
+    for (const src of sources) {
+      // Probe telemetry ("Tracking calls after interaction: 0") must not be parsed as a label.
+      if (/tracking calls after interaction/i.test(src)) continue
+      const cta = src.match(/\bCTA\s+"([^"]+)"/i)
+      if (cta?.[1]?.trim()) return cta[1].trim()
+      // Probe rows carry their control label as a "Control: <label>" evidence line.
+      const control = src.match(/^Control:\s*(.+)$/im)
+      if (control?.[1]?.trim()) return control[1].trim().slice(0, 120)
+      const quoted = src.match(/(?:^|[\n•]\s*)Interaction:\s*(.+)$/im)
+      if (quoted?.[1]?.trim()) return quoted[1].trim().slice(0, 120)
+      const form = src.match(/\bform\s+"([^"]+)"/i)
+      if (form?.[1]?.trim()) return form[1].trim()
+    }
+
+    const det = String(details || "")
+    const bullet = det.match(/^•\s*Interaction:\s*(.+)$/im)
+    if (bullet?.[1]?.trim()) return bullet[1].trim().slice(0, 120)
+
+    const title = String(scenarioTitle || "").trim()
+    // Never render an em dash in the Interaction column; fall back to scenario title.
+    // (If we want to hide generic titles, do that in UI copy, not by blanking the label.)
+    if (title) return title.slice(0, 120)
+    return "Issue"
   }
 
-  const det = String(details || "")
-  const bullet = det.match(/^•\s*Interaction:\s*(.+)$/im)
-  if (bullet?.[1]?.trim()) return bullet[1].trim().slice(0, 120)
-
-  const title = String(scenarioTitle || "").trim()
-  // Never render an em dash in the Interaction column; fall back to scenario title.
-  // (If we want to hide generic titles, do that in UI copy, not by blanking the label.)
-  if (title) return title.slice(0, 120)
-  return "Issue"
+  const resolved = resolve()
+  return toPlainDisplayLabel(resolved) || resolved
 }
 
 function isPageLoadAudit(scenarioId: string, category: string): boolean {
@@ -1169,7 +1213,9 @@ export function buildClickMetadataSummary(row: AuditRowContext): string {
     const parts: string[] = []
     const placement = formatPlacementId(String(meta.placement_id || ""))
     const section = String(meta.section_heading || "").trim()
-    const label = String(meta.control_label || meta.text || "").trim()
+    const label = toPlainDisplayLabel(
+      String(meta.control_label || meta.text || "").trim()
+    )
     if (placement) parts.push(`Placement: ${placement}`)
     if (section) parts.push(`Section: "${section}"`)
     if (label) parts.push(`CTA: "${label}"`)
