@@ -2664,15 +2664,25 @@ async def save_autotag_configuration(
         # (masked round-trips were restored above), so seed the session store now —
         # otherwise the first Auto Heal after configuring immediately re-asks for
         # the same credentials in a second dialog. Best-effort: an incomplete
-        # schema (e.g. token-only connects) simply leaves the 428 flow in place.
+        # schema (e.g. token-only connects) or a still-masked secret simply leaves
+        # the 428 flow in place and never breaks the save — and never overwrites
+        # an already-authenticated session with "***".
         try:
+            from core.deploy.credential_masking import CREDENTIAL_MASK
             from core.governance.deploy_credentials_session import store_deploy_credentials
 
-            store_deploy_credentials(current_user.id, auto_tag_schema_details)
-            logger.info(
-                "Seeded deploy-credentials session for user %s from configure save",
-                current_user.id,
-            )
+            secret = str(auto_tag_schema_details.get("client_secret") or "").strip()
+            if secret and secret != CREDENTIAL_MASK:
+                store_deploy_credentials(current_user.id, auto_tag_schema_details)
+                logger.info(
+                    "Seeded deploy-credentials session for user %s from configure save",
+                    current_user.id,
+                )
+            else:
+                logger.info(
+                    "Configure-save session seed skipped for user %s (secret missing or masked)",
+                    current_user.id,
+                )
         except HTTPException:
             pass
         except Exception:

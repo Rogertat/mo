@@ -60,6 +60,7 @@ import {
 } from "@/lib/audit-reaudit-dialog-types"
 import { buildAuditResultsPageUrl } from "@/lib/audit-multi-platform"
 import type { AuditType } from "@/lib/audit-api"
+import { isRunningDbStatus } from "@/lib/audit-project-status"
 import {
   anySourceIndicatesAepWebSdk,
   appendAepWebSdkToLabel,
@@ -655,7 +656,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     setProjectToCancel(null)
   }
 
-  // Handle cancel audit confirmation
+  // Handle cancel audit confirmation — cancel every RUNNING session for the project
+  // (covers multi-platform diagnosis groups, not only latest_audit_session_id).
   const handleCancelAuditConfirm = async () => {
     if (!projectToCancel) {
       setShowCancelDialog(false)
@@ -664,66 +666,78 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
     const project = projectToCancel
     setShowCancelDialog(false)
-    
-    // Try to get audit_session_id from project, or fetch it if missing
-    let auditSessionId = project.latest_audit_session_id
-    
-    // If session ID is missing, try to fetch it from the project's audits
-    if (!auditSessionId && project.id) {
+
+    const sessionIds = new Set<string>()
+    if (project.latest_audit_session_id) {
+      sessionIds.add(String(project.latest_audit_session_id))
+    }
+
+    if (project.id) {
       try {
-        console.log('⚠️ Session ID not found, fetching project audits for project:', project.id)
         const projectAudits = await AuditApiService.getProjectAudits(project.id)
         const audits = Array.isArray(projectAudits?.audits) ? projectAudits.audits : []
-        
-        // Find the latest audit with RUNNING status
-        const runningAudit = audits.find((audit: any) => {
-          const status = audit.overall_status?.toUpperCase()
-          return (status === 'RUNNING' || status === 'IN PROGRESS') && audit.audit_session_id
-        })
-        
-        if (runningAudit?.audit_session_id) {
-          auditSessionId = runningAudit.audit_session_id
-          console.log('✅ Found audit session ID:', auditSessionId)
-        } else {
-          console.error('❌ No running audit found with session ID for project:', project.id, audits)
+        for (const audit of audits) {
+          if (
+            isRunningDbStatus(audit?.overall_status) &&
+            audit?.audit_session_id
+          ) {
+            sessionIds.add(String(audit.audit_session_id))
+          }
         }
       } catch (error) {
-        console.error('❌ Error fetching project audits:', error)
+        console.error("Error fetching project audits for cancel:", error)
       }
     }
-    
-    if (!auditSessionId) {
-      console.error('❌ No audit session ID found for project:', {
-        projectId: project.id,
-        projectName: project.title || project.project_name,
-        latestStatus: project.latest_status,
-        latestAuditSessionId: project.latest_audit_session_id
-      })
+
+    if (sessionIds.size === 0) {
       toast({
-        title: "Cannot cancel audit",
-        description: "Session ID not found. The audit may have already completed or been cancelled.",
+        title: "Cannot cancel diagnosis",
+        description: "No running audit session was found. It may have already finished.",
         variant: "destructive",
       })
       setProjectToCancel(null)
       return
     }
 
+    const primarySessionId = project.latest_audit_session_id
+      ? String(project.latest_audit_session_id)
+      : Array.from(sessionIds)[0]
+    const cancellingKey = project.id != null ? `project:${project.id}` : primarySessionId
+
     try {
-      setCancellingAudit(auditSessionId)
-      console.log('🛑 Cancelling audit with session ID:', auditSessionId)
-      
-      const cancelResponse = await AuditApiService.cancelAudit(auditSessionId)
-      console.log('✅ Cancel audit response:', cancelResponse)
-      
-      // Refresh projects to show updated status
+      setCancellingAudit(cancellingKey)
+      const results = await Promise.allSettled(
+        Array.from(sessionIds).map((id) => AuditApiService.cancelAudit(id))
+      )
+      const failed = results.filter((r) => r.status === "rejected")
+      if (failed.length === results.length) {
+        const first = failed[0] as PromiseRejectedResult
+        const errorMessage =
+          first.reason instanceof Error
+            ? first.reason.message
+            : "Failed to cancel diagnosis"
+        toast({
+          title: "Failed to cancel diagnosis",
+          description: String(errorMessage),
+          variant: "destructive",
+        })
+        return
+      }
+      toast({
+        title: "Diagnosis cancelled",
+        description:
+          sessionIds.size > 1
+            ? `Stopped ${sessionIds.size} running audit sessions.`
+            : "The diagnosis has been stopped.",
+      })
       if (onProjectRefresh) {
         onProjectRefresh()
       }
-    } catch (error: any) {
-      console.error('❌ Error cancelling audit:', error)
-      const errorMessage = error?.message || 'Failed to cancel audit'
+    } catch (error: unknown) {
+      const errorMessage =
+        error instanceof Error ? error.message : "Failed to cancel diagnosis"
       toast({
-        title: "Failed to cancel audit",
+        title: "Failed to cancel diagnosis",
         description: String(errorMessage),
         variant: "destructive",
       })
@@ -1275,7 +1289,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         : `At ${formatControllerDateTime(activeSchedules[0].next_run_at || activeSchedules[0].run_at)}`
       : null
     const projectStatus = getResolvedProjectStatus(project)
-    const showCancel = project.latest_status === "In Progress"
+    const showCancel =
+      projectStatus === "In Progress" || isRunningDbStatus(project.latest_status)
     return (
       <TableRow 
         key={project.audit_row_id || `${project.id || "project"}-${project.latest_audit_session_id || project.created_date || project.title}`}
@@ -1383,19 +1398,19 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             </Button>
             {showCancel && (
               <Button
-                size="icon-sm"
+                size="xsmall"
                 variant="destructive"
-                className="shrink-0 gap-0"
+                className="shrink-0 justify-center gap-1 px-2.5 whitespace-nowrap"
                 onClick={(e) => handleCancelAuditClick(project, e)}
-                disabled={cancellingAudit === project.latest_audit_session_id}
-                title="Cancel audit"
+                disabled={cancellingAudit === `project:${project.id}`}
+                title="Cancel diagnosis"
               >
-                {cancellingAudit === project.latest_audit_session_id ? (
-                  <RefreshCw className="animate-spin" aria-hidden />
+                {cancellingAudit === `project:${project.id}` ? (
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden />
                 ) : (
-                  <X aria-hidden />
+                  <X className="h-3.5 w-3.5" aria-hidden />
                 )}
-                <span className="sr-only">Cancel audit</span>
+                Cancel
               </Button>
             )}
           </div>
@@ -1854,20 +1869,24 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       <AlertDialog open={showCancelDialog} onOpenChange={setShowCancelDialog}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Stop Audit</AlertDialogTitle>
+            <AlertDialogTitle>Cancel Diagnosis</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to stop the audit for {projectToCancel ? (projectToCancel.title || projectToCancel.project_name) : 'this project'}? This action cannot be undone and any progress will be lost.
+              Are you sure you want to stop the diagnosis for{" "}
+              {projectToCancel
+                ? projectToCancel.title || projectToCancel.project_name
+                : "this project"}
+              ? Any in-progress platform audits for this project will be cancelled and progress will be lost.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel onClick={handleCancelDialogClose}>
-              Cancel
+              Keep running
             </AlertDialogCancel>
             <AlertDialogAction 
               onClick={handleCancelAuditConfirm}
               className="bg-red-600 hover:bg-red-700"
             >
-              Stop Audit
+              Cancel Diagnosis
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -6,16 +6,27 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { RefreshCw, ArrowLeft, FileDown, ChevronDown, ArrowUpDown, ArrowUp, ArrowDown, Edit } from "lucide-react"
+import { RefreshCw, ArrowLeft, FileDown, ChevronDown, ArrowUpDown, ArrowUp, ArrowDown, Edit, X } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { ProjectsApi, Project } from "@/lib/api/projects-api"
 import { AuditApiService, primaryAuditRunSlot, resolveDiscoveryModeForApi } from "@/lib/audit-api"
-import { enrichProjectFromAudits } from "@/lib/audit-project-status"
+import { enrichProjectFromAudits, isRunningDbStatus } from "@/lib/audit-project-status"
+import { useToast } from "@/components/ui/use-toast"
 import { saveActiveAuditSession } from "@/lib/active-audit-session"
 import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog"
 import {
@@ -64,6 +75,7 @@ export default function EnvironmentDetailsPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const projectIdParam = searchParams.get('projectId')
+  const { toast } = useToast()
   
   const [project, setProject] = useState<Project | null>(null)
   const [loading, setLoading] = useState(true)
@@ -71,6 +83,8 @@ export default function EnvironmentDetailsPage() {
   const [selectedEnvironment, setSelectedEnvironment] = useState<EnvironmentRow | null>(null)
   const [showDepthDialog, setShowDepthDialog] = useState(false)
   const [showEditUrlsDialog, setShowEditUrlsDialog] = useState(false)
+  const [envToCancel, setEnvToCancel] = useState<EnvironmentRow | null>(null)
+  const [cancellingDiagnosis, setCancellingDiagnosis] = useState(false)
   const [reAuditType, setReAuditType] = useState<AuditType>("adobe_launch")
   const [reAuditAllowedTypes, setReAuditAllowedTypes] = useState<AuditType[]>(["adobe_launch"])
   const [diagnosisInteractionScope, setDiagnosisInteractionScope] = useState<string[]>([])
@@ -281,6 +295,51 @@ export default function EnvironmentDetailsPage() {
     }
 
     setShowDepthDialog(true)
+  }
+
+  const handleCancelDiagnosisConfirm = async () => {
+    if (!envToCancel || !project) {
+      setEnvToCancel(null)
+      return
+    }
+    setCancellingDiagnosis(true)
+    try {
+      const projectAudits = await AuditApiService.getProjectAudits(project.id)
+      const audits = Array.isArray(projectAudits?.audits) ? projectAudits.audits : []
+      const sessionIds = audits
+        .filter(
+          (audit: { overall_status?: string; audit_session_id?: string }) =>
+            isRunningDbStatus(audit?.overall_status) && audit?.audit_session_id
+        )
+        .map((audit: { audit_session_id: string }) => String(audit.audit_session_id))
+
+      if (sessionIds.length === 0) {
+        toast({
+          title: "Cannot cancel diagnosis",
+          description: "No running audit session was found.",
+          variant: "destructive",
+        })
+        return
+      }
+
+      await Promise.allSettled(
+        sessionIds.map((id: string) => AuditApiService.cancelAudit(id))
+      )
+      toast({
+        title: "Diagnosis cancelled",
+        description: "The running diagnosis has been stopped.",
+      })
+      await loadEnvironmentsData()
+    } catch (error) {
+      toast({
+        title: "Failed to cancel diagnosis",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "destructive",
+      })
+    } finally {
+      setCancellingDiagnosis(false)
+      setEnvToCancel(null)
+    }
   }
 
   const handleDepthDialogClose = () => {
@@ -647,6 +706,10 @@ export default function EnvironmentDetailsPage() {
                               ? 'No analytics implementation detected for this site'
                               : undefined
 
+                            const showCancel =
+                              env.latest_status === "In Progress" ||
+                              isRunningDbStatus(env.latest_status)
+
                             return (
                               <>
                           {!isViewerUser ? (
@@ -657,11 +720,32 @@ export default function EnvironmentDetailsPage() {
                             onClick={() => handleStartAudit(env)}
                             // Enable button for Dev/QA even without URL (they can enter custom URLs)
                             // Disable only for Prod if no URL
-                            disabled={isAuditDisabled}
-                            title={auditTitle}
+                            disabled={isAuditDisabled || showCancel}
+                            title={
+                              showCancel
+                                ? "Diagnosis is already in progress"
+                                : auditTitle
+                            }
                           >
                             <RefreshCw className="h-4 w-4 mr-1" />
                             {env.latest_status === 'Yet to start' ? 'Audit' : 'Re-Audit'}
+                          </Button>
+                          ) : null}
+                          {!isViewerUser && showCancel ? (
+                          <Button
+                            size="sm"
+                            variant="destructive"
+                            className="w-[120px] justify-center"
+                            onClick={() => setEnvToCancel(env)}
+                            disabled={cancellingDiagnosis}
+                            title="Cancel diagnosis"
+                          >
+                            {cancellingDiagnosis && envToCancel?.id === env.id ? (
+                              <RefreshCw className="h-4 w-4 mr-1 animate-spin" />
+                            ) : (
+                              <X className="h-4 w-4 mr-1" />
+                            )}
+                            Cancel
                           </Button>
                           ) : null}
                           {canDownloadReport ? (
@@ -756,6 +840,37 @@ export default function EnvironmentDetailsPage() {
       )}
 
       {duplicateProjectDialog}
+
+      <AlertDialog
+        open={envToCancel != null}
+        onOpenChange={(open) => {
+          if (!open) setEnvToCancel(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Cancel Diagnosis</AlertDialogTitle>
+            <AlertDialogDescription>
+              Stop the running diagnosis for{" "}
+              {envToCancel?.projectName || "this project"}
+              {envToCancel?.name ? ` (${envToCancel.name})` : ""}? Progress will be lost.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={cancellingDiagnosis}>Keep running</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={cancellingDiagnosis}
+              className="bg-red-600 hover:bg-red-700"
+              onClick={(e) => {
+                e.preventDefault()
+                void handleCancelDiagnosisConfirm()
+              }}
+            >
+              Cancel Diagnosis
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }
