@@ -150,7 +150,7 @@ export default function ApprovalsPage() {
         // AEP uses the saved project connection — never open the session dialog.
         if (
           isCredentialsRequiredError(err) &&
-          normalizeDeployRequestPlatform(request.deployment_type) !== "aep_websdk"
+          normalizeDeployRequestPlatform(request.deployment_type) !== "aep"
         ) {
           pendingRunRef.current = request
           setCredsOpen(true)
@@ -176,7 +176,7 @@ export default function ApprovalsPage() {
         try {
           const session = await getDeployCredentialsSession()
           const platform = normalizeDeployRequestPlatform(request.deployment_type)
-          if (!session.present && platform === "adobe_launch") {
+          if (!session.present && platform === "adobe") {
             pendingRunRef.current = request
             setCredsOpen(true)
             return
