@@ -258,12 +258,24 @@ function initialTotalUrlsFromDepth(d: string): number {
   return Number.isFinite(n) && n > 0 ? n : 1
 }
 
-/** Linear progress from completed page count (0% until first page finishes). */
-function progressFromPageCounters(completed: number, total: number): number {
+/** Linear progress from completed page count; optional in-flight page credit avoids a flat 0% stall. */
+function progressFromPageCounters(
+  completed: number,
+  total: number,
+  inProgressPages = 0
+): number {
   if (!Number.isFinite(total) || total <= 0) return 0
   const safeCompleted = Math.max(0, Math.min(completed, total))
   if (safeCompleted >= total) return 99
-  return Math.round((safeCompleted / total) * 100)
+
+  const remaining = Math.max(0, total - safeCompleted)
+  const activePages = Math.max(
+    0,
+    Math.min(inProgressPages > 0 ? inProgressPages : remaining > 0 ? 1 : 0, remaining)
+  )
+  // Count in-flight pages as half-done so the bar keeps moving during long crawls.
+  const effectiveCompleted = safeCompleted + activePages * 0.5
+  return Math.min(95, Math.round((effectiveCompleted / total) * 100))
 }
 
 export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLiveResults }: AuditLoadingProps) {
@@ -309,6 +321,11 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
   const delayedLogTimersRef = useRef<ReturnType<typeof setTimeout>[]>([])
   const completionHandledRef = useRef(false)
   const analysisCompleteRef = useRef(false)
+  const lastProgressBumpTsRef = useRef(Date.now())
+  const creepIntervalRef = useRef<NodeJS.Timeout | null>(null)
+  const RUNNING_PROGRESS_CAP = 99
+  const CREEP_INTERVAL_MS = 1500
+  const CREEP_IDLE_MS = 2500
   const progressStorageKey = auditSessionId
     ? `xelera:audit-loading-progress:${auditSessionId}`
     : null
@@ -333,6 +350,30 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
       5
 
     return Math.min(targetProgress, current + Math.min(maxStep, Math.max(2, remainingGap)))
+  }
+
+  const bumpProgress = (next: number) => {
+    const capped = Math.min(RUNNING_PROGRESS_CAP, Math.max(0, Math.round(next)))
+    if (capped > currentProgressRef.current) {
+      currentProgressRef.current = capped
+      setProgress(capped)
+      lastProgressBumpTsRef.current = Date.now()
+      return capped
+    }
+    return currentProgressRef.current
+  }
+
+  const applyRunningProgressCreep = () => {
+    if (isCancelled || completionHandledRef.current) return
+    const current = currentProgressRef.current
+    if (current >= RUNNING_PROGRESS_CAP) return
+
+    const idleMs = Date.now() - lastProgressBumpTsRef.current
+    if (idleMs < CREEP_IDLE_MS) return
+
+    const gap = RUNNING_PROGRESS_CAP - current
+    const step = analysisCompleteRef.current ? 3 : gap > 20 ? 2 : 1
+    bumpProgress(current + step)
   }
 
   const handleCancelClick = () => {
@@ -425,6 +466,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
         if (!Number.isFinite(savedProgress)) return false
         const normalizedProgress = Math.max(0, Math.min(100, Math.round(savedProgress)))
         currentProgressRef.current = normalizedProgress
+        lastProgressBumpTsRef.current = Date.now()
         setProgress(normalizedProgress)
         setActivity(
           typeof saved.activity === "string" && saved.activity.trim()
@@ -579,8 +621,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
       
       if (newProgress > currentProgressRef.current) {
         const smoothedProgress = getSmoothedProgress(newProgress)
-        currentProgressRef.current = smoothedProgress
-        setProgress(smoothedProgress)
+        bumpProgress(smoothedProgress)
         return smoothedProgress
       }
       
@@ -768,9 +809,8 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
     // For single-page audits (no URL counts), use log growth itself to drive
     // a smooth progress curve instead of sitting at 5%.
     const safeLogCount = Math.max(0, logs.length)
-    // Start at 5 and grow by ~2% per log line, capped below 99 so that
-    // completion handling can still create a visible final jump.
-    const dynamicProgress = 5 + safeLogCount * 2
+    // Start at 5 and grow with log volume; cap below 99 so completion still shows a final jump.
+    const dynamicProgress = 5 + safeLogCount * 2.5
 
     return clampToWorkRange(Math.min(dynamicProgress, 95))
   }
@@ -802,20 +842,28 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
     const STEP_PATTERNS: RegExp[] = [
       // Adobe detection / beacon / overall engine phases
       /(adobe(\s+)?analytics)(\s+)?(detection|audit|presence|check|beacons|javascript|launch|rsids|pagenames)/i,
+      // AEP Web SDK phases
+      /(aep|websdk|web\s*sdk|alloy|xdm|datastream)/i,
       // CTA/button interaction phases
-      /(cta|button)(\s+)?(tracking|clicks|listeners?)(\s+)?(analysis)?/i,
+      /(cta|button)(\s+)?(tracking|clicks|listeners?|merge)(\s+)?(analysis)?/i,
       // Form tracking phases
       /form(\s+)?(tracking|listeners?|submission)(\s+)?(analysis)?/i,
       // Scroll depth phases
-      /scroll(\s+)?(tracking|listeners?|depth)(\s+)?(analysis)?/i,
+      /scroll(\s+)?(tracking|listeners?|depth|interaction)(\s+)?(analysis)?/i,
+      // Interaction crawl / probe phases (AEP, GTM, Adobe)
+      /(interaction|probe)(_|\s)?(crawl|run|merge|scope)/i,
+      /(starting|processing|running)\s+(analysis|audit|engine|scenario)/i,
+      /skipping\s+engine/i,
       // 404 error page tagging phases
       /404(\s+)?(tracking|tagging|error)(\s+)?(analysis)?/i,
       // GTM tag presence scenario phases
-      /(gtm|tag)(\s+)?(presence|snippet)(\s+)?(audit|analysis|check|validation)?/i,
+      /(gtm|tag)(\s+)?(presence|snippet|manager)(\s+)?(audit|analysis|check|validation)?/i,
       // GTM/analytics library validation scenario phases
       /(library|datalayer|ga4|gtm)(\s+)?(validation|validate|health|integrity|check)/i,
       // Error detection scenario phases
       /(error)(\s+)?(detection|console|javascript|tagging|analysis)/i,
+      // Generic scenario/engine progress lines
+      /(scenario|engine|beacon|presence)(\s+)?(audit|check|run|complete|result)/i,
     ]
 
     // Extract URL counts from various patterns
@@ -878,6 +926,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
     if (100 > currentProgressRef.current) {
       currentProgressRef.current = 100
       setProgress(100)
+      lastProgressBumpTsRef.current = Date.now()
       setActivity("Completed")
     }
     setPlannedTotalResolved(true)
@@ -901,14 +950,21 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
       tUrls > 0 &&
       Number.isFinite(cUrls) &&
       cUrls >= 0
+    const inProgressPages =
+      hasUrlCounters && cUrls < tUrls ? Math.max(1, tUrls - cUrls) : 0
 
     const normalizedBackend = Number.isFinite(backendProgress) && backendProgress >= 0
       ? (backendProgress >= 100 ? 100 : Math.min(99, Math.round(backendProgress)))
       : null
+    const logProgress = calculateProgressFromLogs(logsRef.current)
 
-    // Multi-page audits: progress is strictly completed_pages / total_pages.
+    // Multi-page audits: blend page counters with log/backend signals so intra-page work still moves the bar.
     if (hasUrlCounters && tUrls > 1) {
-      return progressFromPageCounters(cUrls, tUrls)
+      const counterProgress = progressFromPageCounters(cUrls, tUrls, inProgressPages)
+      const candidates = [counterProgress, logProgress, normalizedBackend].filter(
+        (value): value is number => value != null
+      )
+      return candidates.length > 0 ? Math.max(...candidates) : 0
     }
 
     // Single-page audits should follow audit-step tracking, not completed URL ratio.
@@ -926,18 +982,20 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
             )
           )
         : null
-      const logProgress = calculateProgressFromLogs(logsRef.current)
-      const candidates = [normalizedBackend, stepProgress, logProgress]
+      const counterProgress = progressFromPageCounters(cUrls, tUrls, inProgressPages)
+      const candidates = [normalizedBackend, stepProgress, logProgress, counterProgress]
         .filter((value): value is number => value != null)
       return candidates.length > 0 ? Math.max(...candidates) : 5
     }
 
     const counterProgress = hasUrlCounters
-      ? progressFromPageCounters(cUrls, tUrls)
+      ? progressFromPageCounters(cUrls, tUrls, inProgressPages)
       : null
 
-    if (counterProgress != null) return counterProgress
-    if (normalizedBackend != null) return normalizedBackend
+    if (counterProgress != null) {
+      return Math.max(counterProgress, logProgress, normalizedBackend ?? 0)
+    }
+    if (normalizedBackend != null) return Math.max(normalizedBackend, logProgress)
 
     const isValid = (
       Number.isFinite(tUrls) && tUrls > 0 &&
@@ -949,18 +1007,21 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
     const expectingMultiPage =
       hasManualMultiUrlInput || (!isSinglePageScope && depthKey !== "single")
     if (expectingMultiPage && !hasUrlCounters) {
-      return 0
+      return Math.max(logProgress, 0)
     }
 
     if (!isValid) {
-      return calculateProgressFromLogs(logsRef.current)
+      return logProgress
     }
 
     const perUrlShare = 100 / tUrls
     const intraUrlShare = perUrlShare / stepsPerUrl
     const base = Math.min(cUrls, tUrls) * perUrlShare
     const intra = Math.min(completedStepsCurrentUrl, stepsPerUrl) * intraUrlShare
-    return clampToWorkRange(Math.round(Math.min(100, Math.max(0, base + intra))))
+    return Math.max(
+      clampToWorkRange(Math.round(Math.min(100, Math.max(0, base + intra)))),
+      logProgress
+    )
   }
 
   // Helper: Update activity and progress
@@ -992,8 +1053,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
     const smoothedProgress = useDirect
       ? computedProgress
       : getSmoothedProgress(computedProgress)
-    currentProgressRef.current = smoothedProgress
-    setProgress(smoothedProgress)
+    bumpProgress(smoothedProgress)
 
     if (smoothedProgress >= 100) {
       setActivity("Finalizing results...")
@@ -1105,6 +1165,22 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
       }
     }
   }, [auditSessionId, depth])
+
+  // While the audit is still running, gently advance the bar if signals stall (interaction crawl, etc.).
+  useEffect(() => {
+    if (!auditSessionId || isCancelled) return
+
+    creepIntervalRef.current = setInterval(() => {
+      applyRunningProgressCreep()
+    }, CREEP_INTERVAL_MS)
+
+    return () => {
+      if (creepIntervalRef.current) {
+        clearInterval(creepIntervalRef.current)
+        creepIntervalRef.current = null
+      }
+    }
+  }, [auditSessionId, isCancelled])
 
   // Debug log before return
   console.log('Rendering AuditLoading. Current progress state:', progress, 'Activity:', activity)
