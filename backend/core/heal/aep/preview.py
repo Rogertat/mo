@@ -106,10 +106,20 @@ def _fires_when(fix: Dict[str, Any]) -> str:
 
 
 def _active_manifest_rule_names(manifest: Optional[Dict[str, Any]]) -> set:
-    """Rule names a previous heal created and never rolled back — run_aep_heal_fix skips these."""
+    """Rule names a previous heal created and never rolled back — run_aep_heal_fix skips these.
+
+    ``created`` is a FLAT LIST in the canonical manifest (§13.5, develop's step3 refactor);
+    older manifests nest it as ``{"rules": [...]}``. Reading it as a dict crashed the whole
+    preview with "'list' object has no attribute 'get'" on any config whose last heal was
+    written by the refactored backend (found live 2026-07-14) — so normalize, exactly as
+    run_aep_heal_fix and the rollback path do.
+    """
+    from core.heal.manifest import as_nested_buckets
+
+    rules = as_nested_buckets(manifest or {}, field="created", platform="aep_websdk").get("rules")
     names = {
         str(r.get("name") or "").strip()
-        for r in ((manifest or {}).get("created", {}) or {}).get("rules") or []
+        for r in (rules or [])
         if isinstance(r, dict) and not r.get("rolled_back")
     }
     names.discard("")
