@@ -3101,14 +3101,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const runHealPreviewRef = useRef<(() => Promise<void>) | null>(null)
   runHealPreviewRef.current = runHealPreview
 
-  // Fire the preview once per dialog-open for the AEP admin path.
-  React.useEffect(() => {
-    if (!healConfirmOpen || !pendingHeal) return
-    if (deployPlatform !== "aep_websdk" || !isDirectDeployAllowed()) return
-    if (healPreviewForRef.current === pendingHeal) return
-    healPreviewForRef.current = pendingHeal
-    void runHealPreview()
-  }, [healConfirmOpen, pendingHeal, deployPlatform, runHealPreview])
+  // Preview of changes hidden — re-enable when needed.
+  // React.useEffect(() => {
+  //   if (!healConfirmOpen || !pendingHeal) return
+  //   if (deployPlatform !== "aep_websdk" || !isDirectDeployAllowed()) return
+  //   if (healPreviewForRef.current === pendingHeal) return
+  //   healPreviewForRef.current = pendingHeal
+  //   void runHealPreview()
+  // }, [healConfirmOpen, pendingHeal, deployPlatform, runHealPreview])
 
   const handleAutoHealProceed = React.useCallback(async () => {
     const healProjectId = effectiveProjectId ?? projectId
@@ -3166,20 +3166,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       }
       // AEP preview-then-apply: nothing deploys without a reviewed plan, and the plan's
       // fingerprint rides into the trigger so the backend provably runs what was shown.
-      if (deployPlatform === "aep_websdk") {
-        if (!healPreview) {
-          setHealDeployError(
-            "The preview has not finished loading yet — review the plan, then confirm."
-          )
-          return
-        }
-        if (healPreview.nothing_to_do) {
-          setHealDeployError(
-            "There is nothing to deploy for this selection — every item is already healed or has no automatic fix."
-          )
-          return
-        }
-      }
+      // Preview of changes hidden — re-enable when needed.
+      // if (deployPlatform === "aep_websdk") {
+      //   if (!healPreview) {
+      //     setHealDeployError(
+      //       "The preview has not finished loading yet — review the plan, then confirm."
+      //     )
+      //     return
+      //   }
+      //   if (healPreview.nothing_to_do) {
+      //     setHealDeployError(
+      //       "There is nothing to deploy for this selection — every item is already healed or has no automatic fix."
+      //     )
+      //     return
+      //   }
+      // }
       const healSnapshot = {
         ...pendingHeal,
         beforeSnapshots:
@@ -4611,7 +4612,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                       if (deployPlatform === "aep_websdk") {
                         return isEditorUser
                           ? `${lead} deploy Web SDK send-event rule(s) and the shared XDM data element for the selected issue(s), then republish the library.`
-                          : "Review below exactly what this heal will change. Nothing is written to Adobe until you press Confirm & Apply — Cancel leaves everything untouched."
+                          : "Nothing is written to Adobe until you press Confirm & Apply — Cancel leaves everything untouched."
                       }
                       return pendingHeal?.deployAllGoals
                         ? `${lead} deploy Adobe Launch rules and data elements mapped to your selected issues.`
@@ -4622,6 +4623,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                             : `${lead} auto-select related goals and deploy Adobe Launch configuration for the selected issue.`
                     })()}
                   </div>
+                  {/* Preview of changes hidden — re-enable when needed.
                   {deployPlatform === "aep_websdk" && !isEditorUser ? (
                     <div className="mt-4 rounded-md border bg-background px-4 py-3">
                       <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-foreground">
@@ -4733,6 +4735,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                       ) : null}
                     </div>
                   ) : null}
+                  */}
                   {adobeHealValidation?.healScope?.warningMessage ? (
                     <div
                       className={`mt-3 rounded-md border px-3 py-2 text-sm ${
@@ -4862,12 +4865,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               <AlertDialogCancel className="mt-0">Cancel</AlertDialogCancel>
               <AlertDialogAction
                 disabled={
-                  healDeploying ||
-                  (deployPlatform === "aep_websdk" &&
-                    !isEditorUser &&
-                    (healPreviewLoading ||
-                      !healPreview ||
-                      healPreview.nothing_to_do === true))
+                  healDeploying
+                  // Preview of changes hidden — re-enable when needed.
+                  // || (deployPlatform === "aep_websdk" &&
+                  //   !isEditorUser &&
+                  //   (healPreviewLoading ||
+                  //     !healPreview ||
+                  //     healPreview.nothing_to_do === true))
                 }
                 onClick={(e) => {
                   e.preventDefault()
