@@ -105,11 +105,67 @@ async def _act_submit(page: Any, _payload: Dict[str, Any]) -> None:
     )
 
 
+async def _act_form_start(page: Any, payload: Dict[str, Any]) -> None:
+    """Type into the first form field so formStart custom-code (input) listeners fire."""
+    sel = str(
+        (payload or {}).get("element_selector")
+        or (payload or {}).get("selector")
+        or ""
+    ).strip()
+    await page.evaluate(
+        """
+        (sel) => {
+          let root = null;
+          if (sel) {
+            try { root = document.querySelector(sel); } catch (e) { root = null; }
+          }
+          const form = (root && root.tagName === 'FORM')
+            ? root
+            : ((root && root.closest) ? root.closest('form') : null) || document.querySelector('form');
+          if (!form) return;
+          const el = form.querySelector(
+            'input:not([type="hidden"]):not([type="submit"]):not([type="button"]),textarea,select'
+          );
+          if (!el) return;
+          el.focus();
+          const typ = (el.type || '').toLowerCase();
+          const tag = (el.tagName || '').toUpperCase();
+          if (tag === 'SELECT') {
+            if (el.options && el.options.length > 1) el.selectedIndex = 1;
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            return;
+          }
+          if (typ === 'checkbox' || typ === 'radio') {
+            el.checked = true;
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            return;
+          }
+          const text = typ === 'email' ? 'test@example.com' : 'test';
+          try { el.value = ''; } catch (e) {}
+          for (const ch of text) {
+            try { el.value = (el.value || '') + ch; } catch (e) {}
+            try {
+              el.dispatchEvent(new InputEvent('input', {
+                bubbles: true, data: ch, inputType: 'insertText'
+              }));
+            } catch (e) {
+              el.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+          }
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        """,
+        sel,
+    )
+
+
 _DEFAULT_ACTIONS: Dict[str, Action] = {
     "click": _act_click,
     "dropdown": _act_click,
     "location": _act_click,
-    "focus": _act_click,
+    "focus": _act_form_start,
+    "formstart": _act_form_start,
     "mouseover": _act_hover,
     "scroll": _act_scroll,
     "pageload": _act_pageload,

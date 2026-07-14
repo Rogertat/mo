@@ -486,6 +486,7 @@ def proof_rows_from_heal_plan(heal_plan: Dict[str, Any]) -> List[Dict[str, Any]]
                 "expected_event_type": event_type,
                 "xdm_path": fix.get("xdm_path"),
                 "trigger": fix.get("trigger"),
+                "element_selector": fix.get("element_selector") or "",
             }
         )
     return rows

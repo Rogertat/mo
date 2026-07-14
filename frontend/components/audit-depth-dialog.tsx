@@ -198,12 +198,20 @@ export function AuditDepthDialog({
   const isInteractionLastStep = isInteractionStep && step >= totalSteps
   const stepperPhase = getStepperPhase(step)
   const diagnosingDomain = formatDiagnosingDomain(baseUrl, projectName)
+  // Only seed wizard state when the dialog opens. detectedToolIds can change mid-flow
+  // (async detectLaunchers), and resetting step to 1 there sent users back to Tool after
+  // they had already reached Interactions.
+  const wasOpenRef = useRef(false)
 
   useEffect(() => {
     if (!open) {
-      setStep(startStep)
+      wasOpenRef.current = false
       return
     }
+    const justOpened = !wasOpenRef.current
+    wasOpenRef.current = true
+    if (!justOpened) return
+
     setStep(startStep)
     setInteractionScope(initialInteractionScope?.length ? [...initialInteractionScope] : [])
     const seededUrls = (initialManualUrls ?? [])
@@ -242,11 +250,14 @@ export function AuditDepthDialog({
     open,
     startStep,
     initialInteractionScope,
-    detectedToolIds,
     initialManualUrls,
     initialDepth,
     maxManualUrls,
     preselectDetectedTools,
+    defaultAuditType,
+    resolvedAllowedAuditTypes,
+    detectedToolsRaw,
+    projectAnalyticsTool,
   ])
 
   useEffect(() => {

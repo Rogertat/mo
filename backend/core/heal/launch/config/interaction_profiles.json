@@ -57,7 +57,7 @@
       "infrastructure_only": false,
       "proof_wait_ms": 600,
       "form_phase_triggers": {
-        "formstart": ["focus"],
+        "formstart": ["input", "change", "focus"],
         "formsubmit": ["submit"],
         "fielderror": ["click", "change"],
         "formload": ["pageload", "click"],
