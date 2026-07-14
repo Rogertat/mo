@@ -4895,9 +4895,18 @@ async def rollback_adobe_implementation(
             config_id=request.config_id,
             project_id=request.project_id,
         )
-        # D4: rollbacks use the admin's per-login session credentials only (428
-        # when absent) — raised BEFORE the approval is consumed.
-        rollback_credentials = resolve_deploy_credentials(current_user)
+        # Session credentials first, hydrated from this config's saved connection when the
+        # store is empty (a backend restart wipes it) — raised BEFORE the approval is consumed.
+        # Passing the stored schema is what lets the hydration happen; without it this endpoint
+        # alone kept re-prompting while every other heal/rollback path resolved silently.
+        rollback_config = db.get(AutotagConfigureDB, request.config_id)
+        try:
+            rollback_stored_schema = json.loads(
+                getattr(rollback_config, "auto_tag_schema_details", None) or "{}"
+            )
+        except (json.JSONDecodeError, TypeError):
+            rollback_stored_schema = {}
+        rollback_credentials = resolve_deploy_credentials(current_user, rollback_stored_schema)
         if request.deploy_request_id:
             rollback_run_id = _rollback_run_id(request.config_id)
             consume_approved_request(

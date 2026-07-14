@@ -375,9 +375,34 @@ def test_preview_endpoint_returns_plan_and_touches_nothing(preview_harness, monk
     assert json.dumps(config.completion_details, sort_keys=True, default=str) == completion_before
 
 
-def test_preview_endpoint_without_session_credentials_is_428(preview_harness):
+def test_preview_hydrates_the_session_from_the_saved_connection(preview_harness, monkeypatch):
+    """An empty session store must NOT re-prompt a project that is already connected.
+
+    The store lives in process memory, so every backend restart wiped it and the credentials
+    dialog reappeared even though the admin had already connected Adobe and those same secrets
+    sit in the config's saved schema (product owner, 2026-07-14). Heal/rollback are admin-only
+    and that admin can read the connection anyway, so re-typing bought nothing.
+    """
     client, config, _ = preview_harness
     reset_deploy_credentials_store_for_tests()
+    holder = {"client": _RecordingClient(existing_de_names=set())}
+    _patch_live_lookups(monkeypatch, holder)
+
+    resp = _post_preview(client)
+
+    assert resp.status_code == 200, resp.text
+    # ...and it ran with the SAVED connection's credentials, not a typed session entry.
+    assert holder["auth_credentials"].api_key == "cid-123"
+    assert holder["auth_credentials"].client_secret == "sec-123"
+
+
+def test_preview_without_session_or_saved_credentials_is_428(preview_harness):
+    """...but the 428 + dialog remain the fallback when nothing usable is saved either."""
+    client, config, _ = preview_harness
+    reset_deploy_credentials_store_for_tests()
+    config.auto_tag_schema_details = json.dumps(
+        {"company_id": "CO123", "property_id": "PRtest123"}  # no secret material
+    )
 
     resp = _post_preview(client)
 

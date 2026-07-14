@@ -19,6 +19,8 @@ import threading
 from datetime import datetime, timedelta
 from typing import Any, Dict, Optional
 
+import logging
+
 from fastapi import HTTPException
 
 from core.deploy.orchestrator import (
@@ -26,6 +28,8 @@ from core.deploy.orchestrator import (
     resolve_adobe_credentials_from_storage,
 )
 from models.base import utc_now
+
+logger = logging.getLogger(__name__)
 
 SESSION_CREDENTIALS_TTL = timedelta(hours=24)
 
@@ -99,12 +103,19 @@ def clear_deploy_credentials(user_id: int) -> bool:
 def resolve_deploy_credentials(
     user: Any, schema_details: Optional[Dict[str, Any]] = None
 ) -> AdobeCredentials:
-    """Session-store-only credential resolution for heal/rollback runs (428).
+    """Credential resolution for heal/rollback runs — session store first, saved connection second.
 
-    Stored-schema credentials are deliberately NOT consulted for the secret
-    material — decision D4 is real, not decorative. The one merged field is
-    ``company_id``: it is deployment context rather than a secret, so when the
-    session entry lacks it the target config's saved schema may supply it.
+    The session store stays the RUNTIME source (secrets live in process memory, never written to
+    the DB by the heal flow, cleared on logout). But when it is empty and the admin has already
+    connected this platform, the target config's saved connection hydrates it silently instead of
+    re-prompting: the backend's memory is wiped by every restart, and re-typing credentials that
+    the connect form already stored is friction with no security gain — every caller here is
+    admin-only, and that admin can read the same connection anyway (product owner's call,
+    2026-07-14, after the dialog reappeared on each restart).
+
+    The 428 + credentials dialog remain the fallback for a config whose saved connection carries
+    no usable secret material. ``company_id`` is still backfilled from the schema when the session
+    entry lacks it (deployment context, not a secret).
     """
     user_id = getattr(user, "id", None)
     entry = None
@@ -114,6 +125,18 @@ def resolve_deploy_credentials(
             if entry and _entry_expired(entry):
                 _store.pop(int(user_id), None)
                 entry = None
+    if not entry and user_id is not None and isinstance(schema_details, dict):
+        try:
+            store_deploy_credentials(int(user_id), schema_details)
+        except HTTPException:
+            pass  # saved connection has no usable secret material -> fall through to the dialog
+        else:
+            logger.info(
+                "Hydrated deploy-credentials session for user %s from the saved connection",
+                user_id,
+            )
+            with _guard:
+                entry = _store.get(int(user_id))
     if not entry:
         raise HTTPException(status_code=428, detail=CREDENTIALS_REQUIRED_DETAIL)
 

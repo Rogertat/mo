@@ -169,3 +169,54 @@ def test_post_with_incomplete_body_is_422_over_http():
     resp = _client(ADMIN).post(BASE, json={"client_id": "cid"})
     assert resp.status_code == 422
     assert "Missing credential fields" in resp.json()["detail"]
+
+
+# --------------------------------------------------------------------------- #
+# Hydration from the saved connection (product owner, 2026-07-14)
+# --------------------------------------------------------------------------- #
+# The session store lives in process memory, so EVERY backend restart wiped it and the
+# credentials dialog reappeared — even though the admin had already connected the platform and
+# those same secrets sit in the config's saved schema. Heal/rollback are admin-only and that
+# admin can read the connection anyway, so re-typing bought nothing. The store stays the runtime
+# source; an empty store now hydrates from the target config's saved connection, and the 428 +
+# dialog remain the fallback when that connection has no usable secret material.
+STORED_CONNECTION = {
+    "client_id": "stored-cid",
+    "client_secret": "stored-secret",
+    "organization_id": "STORED@AdobeOrg",
+    "technical_account_id": "ta@techacct.adobe.com",
+    "company_id": "COstored",
+}
+
+
+def test_empty_store_hydrates_from_the_saved_connection():
+    assert deploy_credentials_status(ADMIN.id)["present"] is False
+
+    creds = resolve_deploy_credentials(ADMIN, STORED_CONNECTION)
+
+    assert creds.api_key == "stored-cid"
+    assert creds.client_secret == "stored-secret"
+    assert creds.ims_org == "STORED@AdobeOrg"
+    # ...and the session is now seeded, so the next heal/rollback never prompts either.
+    assert deploy_credentials_status(ADMIN.id)["present"] is True
+
+
+def test_typed_session_credentials_still_win_over_the_saved_connection():
+    store_deploy_credentials(ADMIN.id, VALID_CREDS)
+    creds = resolve_deploy_credentials(ADMIN, STORED_CONNECTION)
+    assert creds.api_key == "cid"  # the session entry, not the stored one
+
+
+def test_incomplete_saved_connection_still_raises_428():
+    # A connection with no usable secret material must keep asking — the dialog is the fallback.
+    with pytest.raises(HTTPException) as exc:
+        resolve_deploy_credentials(ADMIN, {"company_id": "COonly", "property_name": "P"})
+    assert exc.value.status_code == 428
+    assert exc.value.detail == CREDENTIALS_REQUIRED_DETAIL
+    assert deploy_credentials_status(ADMIN.id)["present"] is False
+
+
+def test_hydration_is_per_user():
+    resolve_deploy_credentials(ADMIN, STORED_CONNECTION)
+    # Another admin's session is untouched — hydration seeds only the acting user.
+    assert deploy_credentials_status(_user(99, "admin").id)["present"] is False
