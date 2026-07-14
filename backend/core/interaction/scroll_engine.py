@@ -903,8 +903,13 @@ def _strip_protocol(url: str) -> str:
     """Remove protocol from URL for comparison"""
     return url.replace(HTTPS_PROTOCOL, '').replace(HTTP_PROTOCOL, '').rstrip('/')
 
-async def _ensure_navigation(page, url: str) -> None:
-    """Ensure page is navigated to the target URL"""
+async def _ensure_navigation(page, url: str, *, force_reload: bool = False) -> None:
+    """Ensure page is navigated to the target URL.
+
+    ``force_reload=True`` always re-navigates even when already on the same URL. Required for
+    AEP (and similar one-shot scroll tags): CTA/form probes scroll the tab first and fire
+    milestone beacons; without a fresh load the dedicated scroll stage sees WebSDK=0.
+    """
     try:
         current_url = page.url
     except Exception:
@@ -913,7 +918,11 @@ async def _ensure_navigation(page, url: str) -> None:
     normalized_current = _strip_protocol(current_url)
     normalized_target = _strip_protocol(url)
     
-    if normalized_current != normalized_target and not normalized_current.startswith(normalized_target):
+    needs_nav = force_reload or (
+        normalized_current != normalized_target
+        and not normalized_current.startswith(normalized_target)
+    )
+    if needs_nav:
         # Some sites never reach "networkidle" quickly due to long-polling/background requests.
         # Navigate on domcontentloaded, then best-effort wait for networkidle.
         await page.goto(url, wait_until="domcontentloaded", timeout=120000)
@@ -1260,8 +1269,11 @@ async def run_scroll_depth_analysis(
         if logger:
             logger.info(f"[ScrollDepth] Navigating to: {url}")
 
-        # Navigate if needed
-        await _ensure_navigation(page, url)
+        # AEP: always reload so one-shot scroll milestones can fire after CTA/form scrolled the tab.
+        force_reload = (audit_mode or "").strip().lower() == "aep_websdk"
+        if force_reload and logger:
+            logger.info("[ScrollDepth] Forcing fresh navigation before AEP scroll capture")
+        await _ensure_navigation(page, url, force_reload=force_reload)
 
         # attempt cookie consent before scroll so analytics can fire
         try:

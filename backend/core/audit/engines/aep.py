@@ -394,6 +394,8 @@ async def _element_navigates_document(el) -> bool:
 NUDGE_TIME_BUDGET_S = 25.0
 NUDGE_MAX_ATTEMPTS = 15
 NUDGE_MAX_CONSECUTIVE_FAILS = 5
+# Visible candidates only — avoid 2s Playwright timeouts on hidden/overlay CTAs.
+NUDGE_CLICK_TIMEOUT_MS = 5000
 
 
 def _nudge_stop_reason(
@@ -486,11 +488,26 @@ async def _try_click_interactions(page: Page, detection_run=None, url: str = "")
                     skipped_nav += 1
                     continue
 
+                # Bring into view via JS first; skip hidden candidates instead of burning
+                # Playwright scroll_into_view / click timeouts (seen live: multi-interaction AEP).
+                try:
+                    await el.evaluate(
+                        "el => el.scrollIntoView({block: 'center', inline: 'nearest'})"
+                    )
+                except Exception:
+                    pass
+                await asyncio.sleep(0.15)
+                try:
+                    if not await el.is_visible(timeout=800):
+                        continue
+                except Exception:
+                    continue
+
                 attempted += 1
                 t_click = _time.time()
-                await el.scroll_into_view_if_needed(timeout=2000)
+                await el.scroll_into_view_if_needed(timeout=NUDGE_CLICK_TIMEOUT_MS)
                 await asyncio.sleep(0.2)
-                await el.click(timeout=2000)
+                await el.click(timeout=NUDGE_CLICK_TIMEOUT_MS)
                 clicks_done += 1
                 consecutive_fails = 0
                 if detection_run is not None:
@@ -556,9 +573,9 @@ def _has_running_event_loop() -> bool:
 class AepWebSdkAuditEngine:
     """AEP Web SDK audit engine for Adobe Experience Platform detection."""
 
-    # Fix 2: hard time bound on the CTA stage, mirroring AdvancedAnalyticsAuditEngine so the AEP
-    # preset can wrap _run_cta_tracking_analysis in asyncio.wait_for (previously it ran unbounded).
-    CTA_ANALYSIS_TIMEOUT_SECONDS = 300  # 5 min; paired with the per-page AUDIT_MAX_AEP_CTA_CLICKS cap
+    # Hard time bound on the CTA stage. Multi-interaction AEP audits (~15–20 scopes) often
+    # need more than 5 minutes of real clicks; keep room for forms/scroll after.
+    CTA_ANALYSIS_TIMEOUT_SECONDS = 480  # 8 min; paired with the per-page AUDIT_MAX_AEP_CTA_CLICKS cap
 
     def __init__(self, db: Optional[Session] = None, shared_browser=None, shared_context=None):
         self.db = db
