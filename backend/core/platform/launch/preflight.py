@@ -128,7 +128,7 @@ async def run_preflight(
         service: Injectable probe service; defaults to a fresh ``AutotagService``.
     """
     if service is None:
-        from autotag_main import AutotagService  # lazy: autotag_main is heavy
+        from core.deploy.orchestrator import AutotagService  # lazy: autotag_main is heavy
 
         service = AutotagService()
 
@@ -200,7 +200,7 @@ def preflight_banner_payload(result: PreflightResult) -> Dict[str, Any]:
             "sandbox_name": result.sandbox_name,
         }
 
-    from core.adobe_error_messages import humanize_adobe_error
+    from core.platform.launch.error_messages import humanize_adobe_error
 
     check = result.checks.get("platform")
     status = check.status_code if check else None

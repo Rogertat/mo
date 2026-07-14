@@ -21,12 +21,12 @@ import json
 
 from main import app
 from database import get_db, get_db_readonly
-from jwt_auth import get_current_user
+from middleware.jwt_auth import get_current_user
 from models import (
     ProjectDB, UserDB, Industry, GoalDB, KpiCategoryDB, KpiDB,
     EventDB, PropertyDB, EvarDB, MetricDB, DimensionDB
 )
-from schemas import (
+from models import (
     ProjectCreate, ProjectUpdate, UserCreate, UserLogin,
     IndustryCreateRequest, EventCreate, EventUpdate
 )
@@ -664,7 +664,8 @@ class TestIntegration:
         user_data = {
             "name": "Integration Test User",
             "email": "integration@test.com",
-            "role": "user",
+            # Approval gate: role is honored and validated (admin|editor|viewer).
+            "role": "editor",
             "password": "integration123"
         }
 

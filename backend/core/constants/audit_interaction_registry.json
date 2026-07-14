@@ -1608,6 +1608,14 @@
     },
     {
       "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "search",
+      "target_key": "search",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
       "source_key": "carousel_slider",
       "target_key": "carousel_slider",
       "canonical_trigger": null,

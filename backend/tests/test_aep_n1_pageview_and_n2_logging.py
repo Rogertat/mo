@@ -61,7 +61,7 @@ def test_empty_or_malformed_payload_is_false():
 # --- N2: audit-logger UTF-8 handlers ----------------------------------------------------------
 
 def test_audit_logger_file_handler_is_utf8_and_writes_unicode():
-    from core.audit_logger import AuditLogger
+    from core.audit.logger import AuditLogger
 
     lg = AuditLogger(audit_session_id="n2-utf8-test")
     file_handlers = [h for h in lg.logger.handlers if isinstance(h, logging.FileHandler)]

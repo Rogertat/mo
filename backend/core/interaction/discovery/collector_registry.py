@@ -192,7 +192,7 @@ async def collect_all_candidates(
     audit_logger=None,
 ) -> List[RawInteractionCandidate]:
     """Run registered collectors and merge candidate lists."""
-    from core.interaction_crawl_logging import (
+    from core.interaction.crawl_logging import (
         element_crawl_sample,
         log_collector_crawl,
     )

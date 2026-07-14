@@ -1,4 +1,4 @@
-from core.launch_auto_heal.core.deploy_plan import (
+from core.heal.launch.core.deploy_plan import (
     build_adobe_deploy_plan,
     parse_form_tracking_scenario,
     scope_project_data_for_heal,
@@ -156,7 +156,7 @@ def test_scope_project_data_for_heal_selects_one_metric_for_beacon_infrastructur
 
 
 def test_resolve_scoped_project_data_reapplies_server_scope_over_client_payload():
-    from core.launch_auto_heal.core.deploy_plan import resolve_scoped_project_data_for_heal
+    from core.heal.launch.core.deploy_plan import resolve_scoped_project_data_for_heal
 
     project_data = _pageload_form_metrics_project_data()
     client_scoped = {
@@ -279,7 +279,7 @@ def test_scope_project_data_for_phone_whatsapp_excludes_cta_clicks_and_dedupes()
 
 
 def test_apply_scoped_goals_replaces_root_goals():
-    from core.launch_auto_heal.core.deploy_plan import apply_scoped_goals_to_xdr_config
+    from core.heal.launch.core.deploy_plan import apply_scoped_goals_to_xdr_config
 
     xdr = {
         "goals": [{"goal_name": "Full", "kpi_categories": []}],
@@ -291,6 +291,186 @@ def test_apply_scoped_goals_replaces_root_goals():
     }
     merged = apply_scoped_goals_to_xdr_config(xdr, scoped)
     assert merged["goals"][0]["goal_name"] == "Scoped"
+
+
+def test_apply_scoped_goals_overwrites_nested_details_goals():
+    from core.heal.launch.core.deploy_plan import apply_scoped_goals_to_xdr_config
+
+    xdr = {
+        "goals": [{"goal_name": "Root Full", "kpi_categories": []}],
+        "details": {
+            "goals": [
+                {"goal_name": "Details Full CTA", "kpi_categories": []},
+                {"goal_name": "Details Hover", "kpi_categories": []},
+            ],
+            "project_title": "XeraBank",
+        },
+    }
+    scoped = {
+        "goals": [{"goal_name": "Page Load Only", "kpi_categories": []}],
+        "project_domain": "xerabank.xerago.com",
+    }
+    merged = apply_scoped_goals_to_xdr_config(xdr, scoped)
+    assert merged["goals"][0]["goal_name"] == "Page Load Only"
+    assert len(merged["details"]["goals"]) == 1
+    assert merged["details"]["goals"][0]["goal_name"] == "Page Load Only"
+    assert merged["details"]["project_title"] == "XeraBank"
+
+
+def _cta_hover_pageload_project_data():
+    return {
+        "goals": [
+            {
+                "goal_name": "Engagement Tracking",
+                "kpi_categories": [
+                    {
+                        "kpi_category_name": "Engagement",
+                        "kpis": [
+                            {
+                                "kpi_name": "Internal Campaign Click",
+                                "metrics": [
+                                    {
+                                        "metric_id": 1,
+                                        "metric_name": "CTA Clicks",
+                                        "events": [
+                                            {
+                                                "event_name": "CTA Clicks",
+                                                "datalayer_event_name": "internalcampaignClick",
+                                                "datalayer_path": ["internalCampaign.ctatext"],
+                                                "event_trigger_type": "Click",
+                                            }
+                                        ],
+                                    }
+                                ],
+                                "dimensions": [],
+                            },
+                            {
+                                "kpi_name": "Hover Engagement",
+                                "metrics": [
+                                    {
+                                        "metric_id": 2,
+                                        "metric_name": "Hover Events",
+                                        "events": [
+                                            {
+                                                "event_name": "Hover Events",
+                                                "datalayer_event_name": "hoverInteraction",
+                                                "datalayer_path": ["hover.name"],
+                                                "event_trigger_type": "Mouseover",
+                                            }
+                                        ],
+                                    }
+                                ],
+                                "dimensions": [],
+                            },
+                        ],
+                    }
+                ],
+            },
+            {
+                "goal_name": "Audit Prescription",
+                "kpi_categories": [
+                    {
+                        "kpi_category_name": "Page",
+                        "kpis": [
+                            {
+                                "kpi_name": "Page Load",
+                                "metrics": [
+                                    {
+                                        "metric_id": 3,
+                                        "metric_name": "Page Load",
+                                        "events": [
+                                            {
+                                                "event_name": "Page Load",
+                                                "datalayer_event_name": "pageLoad",
+                                                "datalayer_path": ["pageInfo.name"],
+                                                "event_trigger_type": "Page Load",
+                                            }
+                                        ],
+                                    }
+                                ],
+                                "dimensions": [],
+                            }
+                        ],
+                    }
+                ],
+            },
+        ]
+    }
+
+
+def test_infrastructure_heal_scopes_out_cta_and_hover_metrics():
+    from core.heal.launch.core.deploy_plan import (
+        filter_rules_for_heal_selection,
+        scope_project_data_for_heal,
+    )
+
+    heal_context = {
+        "scenario_ids": [
+            "adobe_analytics_beacons",
+            "rsid_detection",
+            "pagename_detection",
+            "page404_error_tagging",
+        ],
+        "issue_types": ["Tag presence", "Library validation", "Error page"],
+        # Extra CTA/Hover rows must NOT broaden a page_load infrastructure selection.
+        "heal_rows": [
+            {
+                "scenario_id": "adobe_analytics_beacons",
+                "category": "Tag presence",
+            },
+            {
+                "scenario_id": "button_click_tracking",
+                "category": "Button / CTA",
+                "interaction_filter_key": "button_click",
+            },
+            {
+                "scenario_id": "hover_tracking",
+                "category": "Hover",
+                "interaction_filter_key": "hover",
+            },
+        ],
+    }
+    scoped = scope_project_data_for_heal(_cta_hover_pageload_project_data(), heal_context)
+    metric_names = []
+    for goal in scoped.get("goals") or []:
+        for category in goal.get("kpi_categories") or []:
+            for kpi in category.get("kpis") or []:
+                for metric in kpi.get("metrics") or []:
+                    metric_names.append(metric["metric_name"])
+    assert metric_names == ["Page Load"]
+
+    filtered = filter_rules_for_heal_selection(
+        [
+            {"rule_name": "CTA", "trigger_type": "click"},
+            {"rule_name": "Hover", "trigger_type": "mouseover"},
+            {"rule_name": "Page Load", "trigger_type": "Page Load"},
+        ],
+        heal_context,
+    )
+    assert [r["rule_name"] for r in filtered] == ["Page Load"]
+
+
+def test_click_heal_scopes_out_hover_and_pageload_rules():
+    from core.heal.launch.core.deploy_plan import filter_rules_for_heal_selection
+
+    filtered = filter_rules_for_heal_selection(
+        [
+            {"rule_name": "CTA", "trigger_type": "click"},
+            {"rule_name": "Hover", "trigger_type": "mouseover"},
+            {"rule_name": "Page Load", "trigger_type": "pageload"},
+        ],
+        {
+            "scenario_ids": ["button_click_tracking"],
+            "heal_rows": [
+                {
+                    "scenario_id": "button_click_tracking",
+                    "category": "Button / CTA",
+                    "interaction_filter_key": "button_click",
+                }
+            ],
+        },
+    )
+    assert [r["rule_name"] for r in filtered] == ["CTA"]
 
 
 def test_build_adobe_deploy_plan_includes_form_context():
@@ -314,7 +494,7 @@ def test_build_adobe_deploy_plan_includes_form_context():
 
 
 def test_scope_click_to_phone_collapses_multi_event_metric_to_one_rule():
-    from core.launch_auto_heal.core.metrics_matcher import count_deployable_rules
+    from core.heal.launch.core.metrics_matcher import count_deployable_rules
 
     phone_metric = {
         "metric_id": 10,
@@ -371,8 +551,8 @@ def test_scope_click_to_phone_collapses_multi_event_metric_to_one_rule():
 
 def test_scope_click_to_phone_collapses_duplicate_goals_to_one_rule():
     from core.contract.goal_generator import SOURCE_BLUEPRINT_GENERATED
-    from core.goal_generator_from_observed import SOURCE_OBSERVED_DATALAYER
-    from core.launch_auto_heal.core.metrics_matcher import count_deployable_rules
+    from core.contract.goal_generator_from_observed import SOURCE_OBSERVED_DATALAYER
+    from core.heal.launch.core.metrics_matcher import count_deployable_rules
 
     def _phone_goal(
         *,

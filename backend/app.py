@@ -396,7 +396,7 @@ class AdobePropertyService:
         logger.info(f"🏢 Company ID: {target_company_id}")
         
         # Clean domain before sending to Adobe API
-        from autotag_main import AutotagService
+        from core.deploy.orchestrator import AutotagService
         clean_domain = AutotagService.clean_domain(domain)
         
         property_data = {

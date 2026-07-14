@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterable, List, Optional
 
-from core.adobe_launch_rule_components import (
+from core.platform.launch.rule_components import (
     PAGE_BEACON_TYPE,
     inspect_rule_send_beacon_structure,
 )
@@ -70,18 +70,13 @@ def resolve_skip_global_rule_from_property_rules(
     Return True when the property already has a pageload baseline and heal deploy
     must not create another global page rule.
 
-    Baseline signals (any one is sufficient):
-      - Known global pageload rule name
-      - Any rule with Send Beacon action type=page
+    Baseline requires a real Adobe Analytics Send Beacon with type=page.
+    A known global rule *name* alone is not enough — empty/append-only rules
+    must not suppress creation of the page beacon.
     """
     for rule in rules:
         if not isinstance(rule, dict):
             continue
-        attrs = rule.get("attributes") if isinstance(rule.get("attributes"), dict) else {}
-        rule_name = str(attrs.get("name") or "").strip()
-        if rule_name_indicates_global_pageload(rule_name):
-            return True
-
         rule_id = str(rule.get("id") or "").strip()
         if not rule_id:
             continue

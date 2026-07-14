@@ -54,7 +54,7 @@ from pymysql.cursors import DictCursor
 backend_dir = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_dir))
 
-from core.audit_interaction_filter_defaults import (  # noqa: E402
+from core.audit.interaction_filter_defaults import (  # noqa: E402
     default_filter_keys,
     default_audit_interaction_filter_mapping_rows,
 )

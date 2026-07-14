@@ -1,4 +1,4 @@
-from core.launch_auto_heal.core.runtime_proof import (
+from core.heal.launch.core.runtime_proof import (
     beacon_has_evar,
     beacon_has_event,
     build_runtime_proof_contracts,
@@ -126,7 +126,7 @@ def test_validate_beacon_payload_mapping_rejects_exit_link_and_duplicates():
         [exit_beacon],
         event_id="event1",
         associated_evars=[],
-        launch_link_type="lnk_o",
+        launch_link_type="o",
         max_beacons=1,
     )
     assert complete_exit is False
@@ -136,7 +136,7 @@ def test_validate_beacon_payload_mapping_rejects_exit_link_and_duplicates():
         [exit_beacon, other_beacon],
         event_id="event1",
         associated_evars=[],
-        launch_link_type="lnk_o",
+        launch_link_type="o",
         max_beacons=1,
     )
     assert complete_dup is False

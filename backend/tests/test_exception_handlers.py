@@ -7,13 +7,13 @@ import pytest
 from fastapi import FastAPI, HTTPException, Request
 from unittest.mock import Mock
 
-from core.exception_handlers import (
+from middleware.exception_handlers import (
     app_error_handler,
     global_exception_handler,
     http_exception_handler,
     register_exception_handlers,
 )
-from core.exceptions import AppError, ValidationError
+from middleware.exceptions import AppError, ValidationError
 
 
 @pytest.fixture

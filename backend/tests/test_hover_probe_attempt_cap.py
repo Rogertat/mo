@@ -11,8 +11,8 @@ MAX_ATTEMPTS_PER_SUBTYPE so the phase stays bounded even when nothing hovers cle
 
 import asyncio
 
-import core.interaction_probes.hover_subtype_probes as hsp
-import core.interaction_probes.hover_probe as hp
+import core.interaction.probes.hover_subtype_probes as hsp
+import core.interaction.probes.hover_probe as hp
 class _FakeControl:
     async def is_visible(self):
         return True

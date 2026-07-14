@@ -25,7 +25,7 @@ def _is_websdk_scroll_url(u: str) -> bool:
     so FIRST-PARTY CNAME edges like sanalytics.verizon.com / edgedc.ibm.com count; the Adobe-host
     test below misses those, which made AEP scroll a guaranteed FAIL on first-party-edge sites),
     then the legacy Adobe-hosted substring test as a safety net."""
-    from core.aep_xdm_utils import is_aep_tracking_url
+    from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
 
     u = u or ""
     if is_aep_tracking_url(u):
@@ -1248,12 +1248,35 @@ async def run_scroll_depth_analysis(
 
         if logger:
             try:
-                from core.interaction_crawl_logging import log_scroll_depth_crawl
+                from core.interaction.crawl_logging import log_scroll_depth_crawl
+                from core.interaction.detection_logger import log_interaction_attempt
 
                 log_scroll_depth_crawl(
                     logger,
                     url=url,
                     scroll_result=result_dict,
+                )
+                status = str(result_dict.get("result") or "").upper()
+                log_interaction_attempt(
+                    logger,
+                    url=url,
+                    stage="scroll_depth",
+                    action="scroll",
+                    label="Scroll depth",
+                    outcome=(
+                        "ok"
+                        if status == "PASS"
+                        else "warn"
+                        if status == "WARN"
+                        else "failed"
+                    ),
+                    tracking=(
+                        f"AA={result_dict.get('adobe_analytics_scroll_count', 0)}, "
+                        f"WebSDK={result_dict.get('websdk_scroll_count', 0)}, "
+                        f"events={result_dict.get('scroll_events_count', 0)}, "
+                        f"verdict={status or 'N/A'}"
+                    ),
+                    interaction_type="scroll",
                 )
             except Exception:
                 pass

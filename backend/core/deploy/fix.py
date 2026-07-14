@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, Dict, List, Optional
 
-from core.adobe_deploy_manifest import (
+from core.platform.launch.manifest import (
     filter_manifest_for_rollback,
     manifest_rollback_resource_ids,
 )
@@ -33,7 +33,13 @@ class FixTargetError(ValueError):
 
 
 def _created_items(manifest: Dict[str, Any], entity_type: str) -> List[Dict[str, Any]]:
-    return list((manifest.get("created") or {}).get(entity_type) or [])
+    created = manifest.get("created")
+    if isinstance(created, list):
+        from core.heal.manifest import as_nested_buckets
+
+        nested = as_nested_buckets(manifest, field="created", platform="launch")
+        return list(nested.get(entity_type) or [])
+    return list((created or {}).get(entity_type) or [])
 
 
 # --------------------------------------------------------------------------- #

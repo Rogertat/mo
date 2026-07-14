@@ -1,6 +1,6 @@
 """Tests for bot/security block-page detection (services.block_detection)."""
 
-from core.block_detection import BlockResult, classify_block
+from core.interaction.block_detection import BlockResult, classify_block
 
 
 def test_akamai_access_denied_403():

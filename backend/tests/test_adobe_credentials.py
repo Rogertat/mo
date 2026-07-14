@@ -6,7 +6,7 @@ import pytest
 from fastapi import HTTPException
 
 from core.platform.launch.integrity import format_analytics_discovery_error
-from autotag_main import (
+from core.deploy.orchestrator import (
     AdobeCredentials,
     DEFAULT_ADOBE_OAUTH_SCOPES,
     REACTOR_NO_AVAILABLE_ORGS_DETAIL,

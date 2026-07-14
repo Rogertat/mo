@@ -32,11 +32,11 @@ backend_dir = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_dir))
 
 from database import create_db_and_tables
-from core.audit_interaction_filter_defaults import (
+from core.audit.interaction_filter_defaults import (
     clear_interaction_registry_cache,
     default_audit_interaction_filter_mapping_rows,
 )
-from core.audit_interaction_filter_service import (
+from core.audit.interaction_filter_service import (
     bootstrap_audit_interaction_filters,
     invalidate_audit_interaction_filters_cache,
     sync_registry_audit_interaction_filters,

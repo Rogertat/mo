@@ -7,14 +7,28 @@ from core.contract.blueprint.defaults import (
     PLATFORM_AEP_WEBSDK,
     PLATFORM_GTM,
 )
+from core.platform.ids import (
+    PLATFORM_AEP_WEBSDK as CANONICAL_AEP,
+    PLATFORM_GTM as CANONICAL_GTM,
+    PLATFORM_LAUNCH,
+    normalize_platform_id,
+)
 
 
 def audit_type_to_platform(audit_type: str) -> str:
-    normalized = str(audit_type or "launch").strip().lower()
-    if normalized in ("gtm",):
+    """Map audit_type / platform alias to blueprint storage platform key.
+
+    Blueprints still key Launch as ``adobe_launch`` (legacy). Canonical registry
+    ids use ``launch`` via ``normalize_platform_id``.
+    """
+    canonical = normalize_platform_id(audit_type or "launch")
+    if canonical == CANONICAL_GTM:
         return PLATFORM_GTM
-    if normalized in ("aep_websdk", "aep"):
+    if canonical == CANONICAL_AEP:
         return PLATFORM_AEP_WEBSDK
+    if canonical == PLATFORM_LAUNCH:
+        return PLATFORM_ADOBE_LAUNCH
+    # Unknown: preserve prior default (Launch blueprint key).
     return PLATFORM_ADOBE_LAUNCH
 
 

@@ -333,9 +333,10 @@ class AsyncDataLayerService:
             
         logs = await self._interaction_click(interaction_element, context)
         if logs:
-            if "internalcampaignclick" in str(logs).lower():
+            logs_blob = str(logs).lower()
+            if "clickinteraction" in logs_blob or "internalcampaignclick" in logs_blob:
                 for log in logs:
-                    if log.get("event") == "internalcampaignClick":
+                    if log.get("event") in ("clickInteraction", "internalcampaignClick"):
                         print(log)
                         data = {"url": self.url_url, "button_clicks": {"data": log, "href": href}}
                         self.console.append(data)
@@ -478,4 +479,8 @@ class AsyncDataLayerService:
         
         final_output = {url: dict(grouped[url]) for url in grouped}
         return final_output
+
+
+# Step 2.8 — architecture §5 / Appendix F.3 preferred name
+DataLayerChecker = AsyncDataLayerService
 

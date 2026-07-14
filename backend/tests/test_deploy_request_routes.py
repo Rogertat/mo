@@ -18,7 +18,7 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, create_engine
 
 from database import get_db
-from jwt_auth import get_current_user
+from middleware.jwt_auth import get_current_user
 from models import ActivityLogDB, DeployRequestDB, UserDB
 from controllers import deploy_request_controller as deploy_request_routes
 
@@ -206,11 +206,17 @@ def test_reviewer_cannot_review_own_request(engine):
 
 def test_admin_cannot_review_own_request(engine):
     req = _submit(engine, user=ADMIN)  # SoD binds admin too
-    own = _client(engine, ADMIN).post(f"{BASE}/{req['id']}/reject", json={})
+    own = _client(engine, ADMIN).post(f"{BASE}/{req['id']}/reject", json={"comment": "no"})
     assert own.status_code == 403
-    other = _client(engine, REVIEWER).post(f"{BASE}/{req['id']}/reject", json={})
+    # Approval gate: a reject must carry a reason (the requester sees it).
+    bare = _client(engine, REVIEWER).post(f"{BASE}/{req['id']}/reject", json={})
+    assert bare.status_code == 422
+    other = _client(engine, REVIEWER).post(
+        f"{BASE}/{req['id']}/reject", json={"comment": "not now"}
+    )
     assert other.status_code == 200, other.text
     assert other.json()["status"] == "rejected"
+    assert other.json()["review_comment"] == "not now"
 
 
 # --------------------------------------------------------------------------- #
@@ -268,4 +274,8 @@ def test_get_one_access_control(engine):
     assert _client(engine, AUDITOR).get(f"{BASE}/{req['id']}").status_code == 200   # owner
     assert _client(engine, ADMIN).get(f"{BASE}/{req['id']}").status_code == 200     # approver
     assert _client(engine, REVIEWER).get(f"{BASE}/{req['id']}").status_code == 200  # approver
-    assert _client(engine, VIEWER).get(f"{BASE}/{req['id']}").status_code == 403    # unrelated
+    # Viewers observe the whole system read-only (approval gate, product
+    # decision 2026-07-11) — they can read any request but never act on it.
+    assert _client(engine, VIEWER).get(f"{BASE}/{req['id']}").status_code == 200
+    others = _client(engine, PUBLISHER).get(f"{BASE}/{req['id']}")
+    assert others.status_code == 403  # non-approver, non-owner, non-viewer

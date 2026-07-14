@@ -14,10 +14,11 @@ from __future__ import annotations
 import logging
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
-from core.adobe_deploy_manifest import (
+from core.platform.launch.manifest import (
     record_created,
     record_updated,
 )
+from core.heal.manifest import as_nested_buckets, finalize_manifest_for_storage
 
 logger = logging.getLogger(__name__)
 
@@ -108,12 +109,15 @@ def merge_aep_heal_manifest(
         return fresh
 
     for bucket_name in ("created", "updated"):
-        prev_bucket = previous.get(bucket_name) or {}
-        fresh_bucket = fresh.setdefault(bucket_name, {})
+        prev_nested = as_nested_buckets(previous, field=bucket_name, platform="aep_websdk")
+        fresh_bucket = fresh.get(bucket_name)
+        if isinstance(fresh_bucket, list) or not isinstance(fresh_bucket, dict):
+            fresh[bucket_name] = as_nested_buckets(fresh, field=bucket_name, platform="aep_websdk")
+            fresh_bucket = fresh[bucket_name]
         for resource_type in ("rules", "data_elements"):
             carried: List[Dict[str, Any]] = [
                 dict(item)
-                for item in (prev_bucket.get(resource_type) or [])
+                for item in (prev_nested.get(resource_type) or [])
                 if isinstance(item, dict) and item.get("id")
             ]
             carried_ids = {str(item.get("id")) for item in carried}
@@ -173,7 +177,19 @@ def _reactivate_manifest_entry(
     principle recycle ids) would otherwise leave the live resource marked as
     rolled back — invisible to rollback, the exact orphan bug this module fixes.
     """
-    for item in (manifest.get("created", {}) or {}).get(resource_type) or []:
+    created = manifest.get("created")
+    if isinstance(created, list):
+        singular = "rule" if resource_type == "rules" else "data_element"
+        for item in created:
+            if not isinstance(item, dict):
+                continue
+            item_type = str(item.get("type") or "").strip().lower()
+            if item_type not in {resource_type, singular}:
+                continue
+            if str(item.get("id") or "") == str(resource_id) and item.get("rolled_back"):
+                item["rolled_back"] = False
+        return
+    for item in (created or {}).get(resource_type) or []:
         if str(item.get("id") or "") == str(resource_id) and item.get("rolled_back"):
             item["rolled_back"] = False
 
@@ -211,11 +227,22 @@ async def run_aep_heal_fix(
     is_mock = bool(getattr(tags_client, "is_mock", False))
     fixes: List[Dict[str, Any]] = list((heal_plan or {}).get("fixes") or [])
 
+    # Normalize §13.5 flat lists back to nested buckets before any read below (the rollback
+    # path does the same). Callers merge first, which already nests — but reading `created`
+    # as a dict when it is a list raises "'list' object has no attribute 'get'" and kills the
+    # whole run, and that exact bug shipped twice (frontend records, then the preview).
+    # as_nested_buckets is a no-op on an already-nested manifest, so this is free insurance.
+    for _field in ("created", "updated"):
+        if isinstance((manifest or {}).get(_field), list):
+            manifest[_field] = as_nested_buckets(
+                manifest, field=_field, platform="aep_websdk"
+            )
+
     async def report(step_id: str, status: str, result: Optional[Dict[str, Any]] = None) -> None:
         if on_step is not None:
             await on_step(step_id, status, result)
 
-    from core.aep_config import is_placeholder_datastream_id
+    from core.platform.aep_websdk.config import is_placeholder_datastream_id
 
     datastream_binding: Dict[str, Any] = {}
     needs_datastream_binding = (
@@ -233,7 +260,7 @@ async def run_aep_heal_fix(
                 "schema_id": schema_id,
             },
         )
-        from core.aep_cloud_setup import ensure_property_datastream_aep_binding
+        from core.platform.aep_websdk.cloud_setup import ensure_property_datastream_aep_binding
 
         try:
             datastream_binding = await ensure_property_datastream_aep_binding(
@@ -277,6 +304,40 @@ async def run_aep_heal_fix(
     # per run; a name collision means an earlier heal owns it, so adopt it by NAME (the rule
     # references data elements by name) without claiming it on this manifest.
     created_des: Dict[str, str] = {}
+
+    # Click-family fixes name the clicked control via the shared custom-code resolver data
+    # element (%AEP Heal - Click Name%) — %this.@cleanText% resolves EMPTY for image-wrapped
+    # controls (live 2026-07-12: the logo anchor's beacon carried name='' and failed the
+    # contract's required-name check). Ensure it exists once per run and ride it into the
+    # library attach (a build ships only what the library carries).
+    from core.platform.aep_websdk.rules import CLICK_NAME_DATA_ELEMENT, CLICK_NAME_TOKEN
+
+    click_name_de_id = ""
+    if any(str(f.get("web_interaction_name") or "") == CLICK_NAME_TOKEN for f in fixes):
+        await report("data_element", "running", {"name": CLICK_NAME_DATA_ELEMENT})
+        created_resolver = False
+        try:
+            resolver = await tags_client.create_click_name_data_element(property_id)
+            click_name_de_id = str((resolver or {}).get("data_element_id") or "")
+            created_resolver = True
+        except Exception as exc:
+            if "has already been taken" not in str(exc):
+                raise
+        if not click_name_de_id:
+            click_name_de_id = await _resolve_data_element_id_for_publish(
+                tags_client, property_id, CLICK_NAME_DATA_ELEMENT
+            )
+        if created_resolver and click_name_de_id:
+            record_created(
+                manifest, "data_elements", click_name_de_id, CLICK_NAME_DATA_ELEMENT
+            )
+            _reactivate_manifest_entry(manifest, "data_elements", click_name_de_id)
+        await report(
+            "data_element", "completed",
+            {"data_element_id": click_name_de_id, "adopted_existing": not created_resolver,
+             "name": CLICK_NAME_DATA_ELEMENT, "mock": is_mock},
+        )
+
     for fix in fixes:
         sid = fix.get("scenario_id")
 
@@ -332,6 +393,7 @@ async def run_aep_heal_fix(
                     web_interaction_type=fix.get("web_interaction_type", ""),
                     web_interaction_name=fix.get("web_interaction_name", ""),
                     schema_id=schema_id, schema_version=schema_version, sandbox_name=sandbox_name,
+                    xdm_value=fix.get("xdm_value"),
                 )
                 created_new_de = True
             except Exception as exc:
@@ -407,7 +469,7 @@ async def run_aep_heal_fix(
 
     publish: Dict[str, Any] = {}
     if applied:
-        from core.websdk_publish import make_library_publish_progress
+        from core.platform.aep_websdk.publish import make_library_publish_progress
 
         # The publish is minutes of sequential Reactor work; surface its internal
         # phases as separate progress steps instead of one silent library_build row.
@@ -418,9 +480,10 @@ async def run_aep_heal_fix(
         created_resource_ids = {
             "rules": [str(a.get("rule_id") or "") for a in applied if a.get("rule_id")],
             "data_elements": list(dict.fromkeys(
-                str(a.get("data_element_id") or "").strip()
-                for a in applied
-                if str(a.get("data_element_id") or "").strip()
+                [str(a.get("data_element_id") or "").strip()
+                 for a in applied
+                 if str(a.get("data_element_id") or "").strip()]
+                + ([click_name_de_id] if click_name_de_id else [])
             )),
         }
         publish = await tags_client.build_and_publish(
@@ -512,6 +575,13 @@ async def run_aep_heal_rollback(
     async def report(step_id: str, status: str, result: Optional[Dict[str, Any]] = None) -> None:
         if on_step is not None:
             await on_step(step_id, status, result)
+
+    # Normalize §13.5 flat lists back to nested buckets for in-place rolled_back flags.
+    for field in ("created", "updated"):
+        if isinstance(manifest.get(field), list):
+            manifest[field] = as_nested_buckets(
+                manifest, field=field, platform="aep_websdk"
+            )
 
     # Phase 4 — per-row ("per-bulb") rollback. With scenario_ids given, roll back ONLY the
     # rules created for those scenarios; the shared XDM data element is deleted only when the
@@ -661,8 +731,13 @@ async def run_aep_heal_rollback(
     )
 
     errors = list(delete_result.get("errors") or [])
+    warnings: List[str] = []
     if disable_error:
-        errors.append(f"disable: {disable_error}")
+        # Disable is belt-and-braces (stop the rule firing while the strip is
+        # in flight). When the strip + delete below succeeded the healed rule
+        # is gone from the property regardless — a disable hiccup must surface
+        # as a warning, never fail an otherwise-complete rollback.
+        warnings.append(f"disable: {disable_error}")
     if publish_error:
         errors.append(f"republish: {publish_error}")
 
@@ -674,11 +749,16 @@ async def run_aep_heal_rollback(
         "disabled": (disable or {}).get("disabled"),
         "restored": restored,
         "errors": errors,
+        "warnings": warnings,
         "publish_status": publish.get("status"),
         "environment": environment,
         "partial": partial,
         "scenario_ids": sorted(scenario_filter),
         "remaining_active_rules": len(remaining_rules),
         "rolled_back": bool(manifest["rolled_back"]),
-        "manifest": manifest,
+        "manifest": finalize_manifest_for_storage(
+            manifest,
+            platform="aep_websdk",
+            status="rolled_back" if manifest.get("rolled_back") else "verified",
+        ),
     }

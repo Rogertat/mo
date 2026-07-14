@@ -149,7 +149,7 @@ async def _probe_links_from_inventory(
             logger.debug("%s link probe failed (inventory): %s", link_kind, exc)
 
     if audit_logger:
-        from core.interaction_crawl_logging import inventory_samples, log_probe_crawl
+        from core.interaction.crawl_logging import inventory_samples, log_probe_crawl
 
         log_probe_crawl(
             audit_logger,
@@ -180,7 +180,7 @@ async def _probe_phone_from_dom(
         MAX_LINK_PROBES_PER_KIND,
     )
     if audit_logger:
-        from core.interaction_crawl_logging import log_probe_crawl
+        from core.interaction.crawl_logging import log_probe_crawl
 
         log_probe_crawl(
             audit_logger,
@@ -239,7 +239,7 @@ async def _probe_whatsapp_from_dom(
     )
     wa_links = await _visible_link_candidates(page, whatsapp_selector, MAX_LINK_PROBES_PER_KIND)
     if audit_logger:
-        from core.interaction_crawl_logging import log_probe_crawl
+        from core.interaction.crawl_logging import log_probe_crawl
 
         log_probe_crawl(
             audit_logger,
@@ -324,11 +324,12 @@ async def run_phone_whatsapp_probes(
     scenarios: List[Dict[str, Any]] = []
 
     if run_phone:
-        if inventory:
-            phone_scenarios = await _probe_links_from_inventory(
-                page,
-                inventory,
-                link_kind="tel",
+        phone_page, phone_scratch = await _clean_probe_page(page)
+        try:
+            await _run_phone_probes(
+                phone_page,
+                scenarios,
+                inventory=inventory,
                 whatsapp_hosts=whatsapp_hosts,
                 whatsapp_schemes=whatsapp_schemes,
                 prescriptive_mode=prescriptive_mode,
@@ -336,20 +337,91 @@ async def run_phone_whatsapp_probes(
                 session=session,
                 audit_logger=audit_logger,
             )
-            if phone_scenarios:
-                scenarios.extend(phone_scenarios)
-            else:
-                scenarios.extend(
-                    await _probe_phone_from_dom(
-                        page,
-                        whatsapp_hosts=whatsapp_hosts,
-                        whatsapp_schemes=whatsapp_schemes,
-                        prescriptive_mode=prescriptive_mode,
-                        platform=platform,
-                        session=session,
-                        audit_logger=audit_logger,
-                    )
-                )
+        finally:
+            await _close_scratch_page(phone_scratch)
+
+    if run_whatsapp:
+        whatsapp_page, whatsapp_scratch = await _clean_probe_page(page)
+        try:
+            await _run_whatsapp_probes(
+                whatsapp_page,
+                scenarios,
+                inventory=inventory,
+                whatsapp_hosts=whatsapp_hosts,
+                whatsapp_schemes=whatsapp_schemes,
+                prescriptive_mode=prescriptive_mode,
+                platform=platform,
+                session=session,
+                audit_logger=audit_logger,
+            )
+        finally:
+            await _close_scratch_page(whatsapp_scratch)
+
+    await asyncio.sleep(0)
+    return scenarios
+
+
+async def _clean_probe_page(page):
+    """A FRESH tab at the same URL for external-protocol link probing (returns (page, scratch)).
+
+    An external-protocol / exit-link click (``tel:``, ``wa.me`` with ``target=_blank``, …) POISONS
+    its tab: Chromium hands the click to an external protocol handler / popup, and every LATER
+    exit-link click on that same page emits no beacon at all. Live-verified on the interactions
+    bench (2026-07-12): the first such click's beacon fires, the next one silently does not, and
+    reloading the tab does NOT clear it — only a fresh tab does. Because these probes run after
+    the rest of the interaction sweep (which may itself have clicked an exit link), the shared page
+    can already be poisoned, so phone and WhatsApp each get their own clean tab.
+
+    Falls back to the original page when a scratch tab cannot be opened (headless edge cases), so
+    behaviour is never worse than before. Context-level init scripts (the sendBeacon and
+    fetch-keepalive capture hooks) are inherited by the new page.
+    """
+    try:
+        scratch = await page.context.new_page()
+        await scratch.goto(page.url, wait_until="domcontentloaded", timeout=30000)
+        await scratch.wait_for_timeout(2500)
+        return scratch, scratch
+    except Exception as exc:
+        logger.debug("clean probe page unavailable, reusing the probed page: %s", exc)
+        return page, None
+
+
+async def _close_scratch_page(scratch) -> None:
+    if scratch is None:
+        return
+    try:
+        await scratch.close()
+    except Exception:
+        pass
+
+
+async def _run_phone_probes(
+    page,
+    scenarios: List[Dict[str, Any]],
+    *,
+    inventory: List[Dict[str, Any]],
+    whatsapp_hosts: tuple,
+    whatsapp_schemes: tuple,
+    prescriptive_mode: bool,
+    platform: str,
+    session,
+    audit_logger,
+) -> None:
+    """Probe the page's tel: links (inventory-first, DOM fallback)."""
+    if inventory:
+        phone_scenarios = await _probe_links_from_inventory(
+            page,
+            inventory,
+            link_kind="tel",
+            whatsapp_hosts=whatsapp_hosts,
+            whatsapp_schemes=whatsapp_schemes,
+            prescriptive_mode=prescriptive_mode,
+            platform=platform,
+            session=session,
+            audit_logger=audit_logger,
+        )
+        if phone_scenarios:
+            scenarios.extend(phone_scenarios)
         else:
             scenarios.extend(
                 await _probe_phone_from_dom(
@@ -362,13 +434,10 @@ async def run_phone_whatsapp_probes(
                     audit_logger=audit_logger,
                 )
             )
-
-    if run_whatsapp:
-        if inventory:
-            wa_scenarios = await _probe_links_from_inventory(
+    else:
+        scenarios.extend(
+            await _probe_phone_from_dom(
                 page,
-                inventory,
-                link_kind="whatsapp",
                 whatsapp_hosts=whatsapp_hosts,
                 whatsapp_schemes=whatsapp_schemes,
                 prescriptive_mode=prescriptive_mode,
@@ -376,20 +445,36 @@ async def run_phone_whatsapp_probes(
                 session=session,
                 audit_logger=audit_logger,
             )
-            if wa_scenarios:
-                scenarios.extend(wa_scenarios)
-            else:
-                scenarios.extend(
-                    await _probe_whatsapp_from_dom(
-                        page,
-                        whatsapp_hosts=whatsapp_hosts,
-                        whatsapp_schemes=whatsapp_schemes,
-                        prescriptive_mode=prescriptive_mode,
-                        platform=platform,
-                        session=session,
-                        audit_logger=audit_logger,
-                    )
-                )
+        )
+
+
+async def _run_whatsapp_probes(
+    page,
+    scenarios: List[Dict[str, Any]],
+    *,
+    inventory: List[Dict[str, Any]],
+    whatsapp_hosts: tuple,
+    whatsapp_schemes: tuple,
+    prescriptive_mode: bool,
+    platform: str,
+    session,
+    audit_logger,
+    ) -> None:
+    """Probe the page's WhatsApp links (inventory-first, DOM fallback)."""
+    if inventory:
+        wa_scenarios = await _probe_links_from_inventory(
+            page,
+            inventory,
+            link_kind="whatsapp",
+            whatsapp_hosts=whatsapp_hosts,
+            whatsapp_schemes=whatsapp_schemes,
+            prescriptive_mode=prescriptive_mode,
+            platform=platform,
+            session=session,
+            audit_logger=audit_logger,
+        )
+        if wa_scenarios:
+            scenarios.extend(wa_scenarios)
         else:
             scenarios.extend(
                 await _probe_whatsapp_from_dom(
@@ -402,6 +487,15 @@ async def run_phone_whatsapp_probes(
                     audit_logger=audit_logger,
                 )
             )
-
-    await asyncio.sleep(0)
-    return scenarios
+    else:
+        scenarios.extend(
+            await _probe_whatsapp_from_dom(
+                page,
+                whatsapp_hosts=whatsapp_hosts,
+                whatsapp_schemes=whatsapp_schemes,
+                prescriptive_mode=prescriptive_mode,
+                platform=platform,
+                session=session,
+                audit_logger=audit_logger,
+            )
+        )

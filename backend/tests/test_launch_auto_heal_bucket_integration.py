@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from core.launch_auto_heal.core.gap_resolver import GapCode, Platform
-from core.launch_auto_heal.interactions.registry import get_profile_for_row
-from core.launch_auto_heal.orchestrator.interaction_heal_orchestrator import (
+from core.heal.launch.core.gap_resolver import GapCode, Platform
+from core.heal.launch.interactions.registry import get_profile_for_row
+from core.heal.launch.orchestrator.interaction_heal_orchestrator import (
     HealRowRequest,
     InteractionHealOrchestrator,
 )

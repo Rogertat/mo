@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, Optional, Tuple
 from urllib.parse import urlparse
 
-from core.legacy_click_filter_keys import normalize_legacy_click_filter_key
+from core.interaction.legacy_click_filter_keys import normalize_legacy_click_filter_key
 
 GTM_CLICK_FILTER_KEYS = frozenset(
     {
@@ -46,6 +47,82 @@ LOGO_CLASS_TOKENS = (
     "navbar-brand",
     "brand-logo",
 )
+
+# Extra known brand-mark classes that do not contain a logo_* / *-logo token.
+_LOGO_ALIAS_TOKENS = frozenset({"navbar-brand"})
+
+
+def class_has_token_pattern(
+    class_blob: str,
+    token: str,
+    *,
+    aliases: Optional[frozenset] = None,
+) -> bool:
+    """True when any CSS class matches ``token`` / ``token-*`` / ``token_*`` / ``*-token`` / ``*_token``.
+
+    Also matches compound tokens where a ``-`` / ``_`` segment equals ``token``
+    (e.g. ``custom-logo-link``, ``site-search-toggle``).
+    """
+    needle = str(token or "").strip().lower()
+    if not needle:
+        return False
+    raw = str(class_blob or "").strip().lower()
+    if not raw:
+        return False
+
+    alias_set = aliases or frozenset()
+    tokens = [t for t in re.split(r"[\s\"'./]+", raw) if t]
+    for tok in tokens:
+        if tok in alias_set:
+            return True
+        if tok == needle:
+            return True
+        if tok.startswith((f"{needle}-", f"{needle}_", f"{needle}__", f"{needle}--")):
+            return True
+        if tok.endswith((f"-{needle}", f"_{needle}")):
+            return True
+        if needle in tok and any(
+            part == needle for part in re.split(r"[-_]+", tok) if part
+        ):
+            return True
+    return False
+
+
+def class_has_logo_pattern(class_blob: str) -> bool:
+    """True when any CSS class matches logo brand-mark patterns.
+
+    Accepted shapes (case-insensitive):
+    - exact ``logo``
+    - ``logo-*`` / ``logo_*`` (and BEM ``logo__*`` / ``logo--*``)
+    - ``*-logo`` / ``*_logo``
+    - compound tokens where a ``-`` / ``_`` segment is exactly ``logo``
+      (e.g. ``custom-logo-link``)
+    """
+    return class_has_token_pattern(
+        class_blob,
+        "logo",
+        aliases=_LOGO_ALIAS_TOKENS,
+    )
+
+
+def class_has_search_pattern(class_blob: str) -> bool:
+    """True when any CSS class matches search control patterns.
+
+    Accepted shapes: ``search`` / ``search-*`` / ``search_*`` / ``*-search`` / ``*_search``
+    (e.g. ``search-toggle``, ``site-search``, ``search_panel``).
+    """
+    return class_has_token_pattern(class_blob, "search")
+
+
+def class_has_dropdown_pattern(class_blob: str) -> bool:
+    """True when any CSS class matches dropdown control patterns.
+
+    Accepted shapes: ``dropdown`` / ``dropdown-*`` / ``dropdown_*`` / ``*-dropdown`` /
+    ``*_dropdown`` / compound tokens with a ``dropdown`` segment
+    (e.g. ``nav-dropdown``, ``nav-dropdown-toggle``, ``dropdown-menu``).
+    """
+    return class_has_token_pattern(class_blob, "dropdown")
+
 
 PHONE_CLASS_TOKENS = ("phone", "contact-phone", "call-button", "tel-link")
 
@@ -170,6 +247,54 @@ def _looks_click_related(meta: Dict[str, Any]) -> bool:
     }
 
 
+DROPDOWN_TOGGLE_CLASS_TOKENS = (
+    "nav-dropdown-toggle",
+    "dropdown-toggle",
+    "dropdown-btn",
+    "menu-toggle",
+    "nav-toggle",
+)
+
+FOOTER_CLASS_TOKENS = (
+    "footer",
+    "site-footer",
+    "page-footer",
+    "footer-col",
+    "footer-nav",
+    "footer-link",
+)
+
+
+def _is_nav_dropdown_toggle(meta: Dict[str, Any], class_blob: str) -> bool:
+    """True for nav menu openers (not destination CTAs)."""
+    tag = _field(meta, "tag").lower()
+    role = _field(meta, "role").lower()
+    aria_haspopup = _field(meta, "aria_haspopup").lower() or _field(meta, "aria-haspopup").lower()
+    interaction_kind = normalize_legacy_click_filter_key(_field(meta, "interaction_kind"))
+    if interaction_kind in {"hover_dropdown", "dropdown"}:
+        return True
+    if aria_haspopup in {"true", "menu", "listbox"}:
+        return True
+    if class_has_dropdown_pattern(class_blob) or _matches(DROPDOWN_TOGGLE_CLASS_TOKENS, class_blob):
+        return True
+    if tag == "button" and class_has_dropdown_pattern(class_blob):
+        return True
+    if role == "button" and (
+        class_has_dropdown_pattern(class_blob) or _matches(DROPDOWN_TOGGLE_CLASS_TOKENS, class_blob)
+    ):
+        return True
+    return False
+
+
+def _is_footer_text_link(meta: Dict[str, Any], class_blob: str, placement: str, parent: str) -> bool:
+    tag = _field(meta, "tag").lower()
+    if tag != "a":
+        return False
+    if placement == "footer" or parent == "footer":
+        return True
+    return _matches(FOOTER_CLASS_TOKENS, class_blob)
+
+
 def classify_gtm_click_interaction(
     meta: Dict[str, Any],
 ) -> Tuple[Optional[str], float, Dict[str, Any]]:
@@ -209,6 +334,11 @@ def classify_gtm_click_interaction(
         signals["rule"] = "click_to_top"
         return "click_to_top", 0.96, signals
 
+    # Nav dropdown openers belong to hover/dropdown probes — never button_click CTAs.
+    if _is_nav_dropdown_toggle(meta, class_blob):
+        signals["rule"] = "hover_dropdown"
+        return "hover_dropdown", 0.95, signals
+
     if (
         link_kind == "image_click"
         or interaction_kind == "image_click"
@@ -221,14 +351,16 @@ def classify_gtm_click_interaction(
 
     if (
         nav_role == "logo_home"
-        or (
-            _matches(LOGO_CLASS_TOKENS, class_blob)
-            and _is_home_href(href_low)
-        )
-        or (placement == "header_nav" and _matches(LOGO_CLASS_TOKENS, class_blob))
+        or class_has_logo_pattern(class_blob)
+        or _matches(LOGO_CLASS_TOKENS, class_blob)
     ):
         signals["rule"] = "logo_home"
         return "logo_home", 0.93, signals
+
+    # Footer destination links are text links, not buttons.
+    if link_kind == "text_link" or _is_footer_text_link(meta, class_blob, placement, parent):
+        signals["rule"] = "text_link_footer" if placement == "footer" or parent == "footer" else "text_link"
+        return "text_link", 0.9, signals
 
     if (
         placement == "card_listing"
@@ -244,7 +376,7 @@ def classify_gtm_click_interaction(
         return "button_click", 0.88, signals
 
     if tag == "a":
-        if link_kind == "text_link" or _matches(TEXT_LINK_CLASS_TOKENS, class_blob):
+        if _matches(TEXT_LINK_CLASS_TOKENS, class_blob):
             signals["rule"] = "text_link"
             return "text_link", 0.86, signals
         if placement in {"header_nav", "footer", "sidebar"}:

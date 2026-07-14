@@ -5,12 +5,13 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List
 from urllib.parse import urlparse, parse_qs
 
-from core.aep_xdm_utils import is_aep_tracking_url
+from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
 
 GA4_HOST_SUFFIXES = ("google-analytics.com", "g.doubleclick.net", "google.com")
 GA4_PATHS = ("/collect", "/g/collect", "/mp/collect")
@@ -322,13 +323,62 @@ async def _read_sendbeacon_beacons(page, since: int) -> List[CapturedBeacon]:
     return out
 
 
+async def quiesce_tracking_traffic(
+    page,
+    *,
+    idle_seconds: float = 1.0,
+    timeout_seconds: float = 4.0,
+) -> int:
+    """Wait until no tracking request has fired for ``idle_seconds`` (capped by ``timeout_seconds``).
+
+    Why: a beacon does not necessarily leave the browser inside the window of the interaction that
+    caused it. On a cold page alloy queues the first events behind its identity/consent round trip,
+    so a link click's ``linkClicks`` beacon can land 2-3.5s later — AFTER its own probe's settle
+    window closed and INSIDE the NEXT probe's window (live-observed on the interactions bench,
+    2026-07-12: a hamburger-button probe PASSed on the beacon of an anchor clicked by the previous
+    probe — a false positive, while the anchor's own probe had already been scored).
+
+    Draining in-flight traffic before opening a capture window makes each probe's evidence its own.
+    Returns the number of tracking requests observed while draining (they are deliberately discarded).
+    """
+    drained = 0
+    last_seen = time.monotonic()
+
+    def on_request(request) -> None:
+        nonlocal drained, last_seen
+        if is_tracking_request(str(getattr(request, "url", "") or "")):
+            drained += 1
+            last_seen = time.monotonic()
+
+    page.on("request", on_request)
+    try:
+        deadline = time.monotonic() + max(0.0, timeout_seconds)
+        while time.monotonic() < deadline:
+            if time.monotonic() - last_seen >= idle_seconds:
+                break
+            await asyncio.sleep(0.1)
+    finally:
+        try:
+            page.remove_listener("request", on_request)
+        except Exception:
+            pass
+    return drained
+
+
 async def capture_tracking_during(
     page,
     action: Callable,
     *,
     settle_seconds: float = 1.5,
+    quiesce: bool = False,
 ) -> CaptureResult:
-    """Capture tracking beacons (incl. sendBeacon) and new data layer pushes during an interaction."""
+    """Capture tracking beacons (incl. sendBeacon) and new data layer pushes during an interaction.
+
+    ``quiesce`` drains beacons still in flight from a PREVIOUS interaction before opening this
+    window, so they cannot be misattributed to this one (see :func:`quiesce_tracking_traffic`).
+    """
+    if quiesce:
+        await quiesce_tracking_traffic(page)
     before_pushes = await _read_datalayer_pushes(page)
     before_count = len(before_pushes)
     sendbeacon_before = await _read_sendbeacon_count(page)
@@ -363,6 +413,18 @@ async def capture_tracking_during(
         if prev is None or status < prev:
             response_status_by_url[url] = status
 
+    last_tracking_seen = time.monotonic()
+    _orig_on_request = on_request
+
+    def on_request(request) -> None:  # noqa: F811 — wraps the collector to timestamp arrivals
+        nonlocal last_tracking_seen
+        _orig_on_request(request)
+        try:
+            if is_tracking_request(str(getattr(request, "url", "") or "")):
+                last_tracking_seen = time.monotonic()
+        except Exception:
+            pass
+
     page.on("request", on_request)
     try:
         page.on("response", on_response)
@@ -371,6 +433,18 @@ async def capture_tracking_during(
     try:
         await action()
         await asyncio.sleep(settle_seconds)
+        if quiesce:
+            # Adaptive drain (AEP): alloy QUEUES events behind its in-flight identity/consent
+            # request, so under back-to-back probes a click's beacon can flush AFTER a fixed
+            # settle — its own window reads empty (false FAIL) and the beacon surfaces in the
+            # next probe's window (blocked there by name attribution). Keep this window open
+            # until Edge traffic has been idle for 1s, capped at +6s (live-observed on the
+            # interactions bench, 2026-07-12).
+            drain_deadline = time.monotonic() + 6.0
+            while time.monotonic() < drain_deadline:
+                if time.monotonic() - last_tracking_seen >= 1.0:
+                    break
+                await asyncio.sleep(0.2)
     finally:
         try:
             page.remove_listener("request", on_request)

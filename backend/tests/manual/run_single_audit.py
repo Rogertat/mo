@@ -30,7 +30,7 @@ _BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..
 if _BACKEND_DIR not in sys.path:
     sys.path.insert(0, _BACKEND_DIR)
 
-from core.audit_logger import AuditLogger  # noqa: E402  (real, DB-free logger)
+from core.audit.logger import AuditLogger  # noqa: E402  (real, DB-free logger)
 
 _VALID_AUDIT_TYPES = ("aep_websdk", "launch", "gtm")
 
@@ -40,9 +40,13 @@ def _build_engine(audit_type: str):
         from core.audit.engines.aep import AepWebSdkAuditEngine
 
         return AepWebSdkAuditEngine(db=None)
-    from core.audit.engines.launch import AdvancedAnalyticsAuditEngine
+    if audit_type == "gtm":
+        from core.audit.engines.gtm import GtmAuditEngine
 
-    return AdvancedAnalyticsAuditEngine(None, audit_type=audit_type)
+        return GtmAuditEngine(None)
+    from core.audit.engines.launch import LaunchAuditEngine
+
+    return LaunchAuditEngine(None)
 
 
 def _row_key(scenario: dict) -> str:

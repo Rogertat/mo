@@ -6,7 +6,7 @@ from typing import Any, Dict, Optional, Sequence
 
 from core.audit.pipeline.models import AuditStageSpec, StageContext, StageResult
 from core.audit.stage_timing import AuditStageTimer
-from core.interaction_crawl_logging import log_pipeline_stage_crawl
+from core.interaction.crawl_logging import log_pipeline_stage_crawl
 
 
 class AuditPipeline:

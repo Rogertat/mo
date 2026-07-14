@@ -38,7 +38,7 @@ import logging
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional
 
-from core.adobe_deploy_manifest import new_adobe_deploy_manifest
+from core.platform.launch.manifest import new_adobe_deploy_manifest
 from core.heal.aep.runtime_proof import (
     FAIL,
     LOW_CONFIDENCE,
@@ -68,6 +68,14 @@ def _default_aep_tenant() -> str:
 def _manifest_has_created(manifest: Optional[Dict[str, Any]]) -> bool:
     """True when the deploy manifest recorded any created rule / data element to clean up."""
     created = (manifest or {}).get("created") if isinstance(manifest, dict) else None
+    if isinstance(created, list):
+        return any(
+            isinstance(item, dict)
+            and str(item.get("type") or "").strip().lower()
+            in {"rule", "rules", "data_element", "data_elements"}
+            and str(item.get("id") or "").strip()
+            for item in created
+        )
     if not isinstance(created, dict):
         return False
     return any(created.get(kind) for kind in ("rules", "data_elements"))
@@ -122,6 +130,7 @@ class AepHealJobResult:
         return self.status == "HEALED"
 
     def to_dict(self) -> Dict[str, Any]:
+        deploy = self.deploy_result or {}
         return {
             "job_id": self.job_id,
             "correlation_id": self.correlation_id,
@@ -132,10 +141,11 @@ class AepHealJobResult:
             "rolled_back": self.rolled_back,
             "note": self.note,
             "deploy": {
-                "applied": (self.deploy_result or {}).get("applied", []),
-                "publish_status": (self.deploy_result or {}).get("publish_status"),
-                "mock": (self.deploy_result or {}).get("mock"),
+                "applied": deploy.get("applied", []),
+                "publish_status": deploy.get("publish_status"),
+                "mock": deploy.get("mock"),
             },
+            "manifest": deploy.get("manifest"),
             "proof": self.proof_report.to_dict() if self.proof_report else None,
             "negative_control": self.negative_control.to_dict() if self.negative_control else None,
             "score_delta": self.score_delta.to_dict() if self.score_delta else None,
@@ -172,7 +182,7 @@ class AepHealOrchestrator:
         schema_id: str = "",
         schema_version: str = "1.0",
         sandbox_name: str = "",
-        proof_driver: Any,
+        proof_driver: Any = None,
         correlation_id: Optional[str] = None,
         rollback_on_fail: bool = True,
         max_attempts: Optional[int] = None,
@@ -258,6 +268,16 @@ class AepHealOrchestrator:
             result.note = (
                 "Deployed firing-correction(s) only; runtime event-presence proof not "
                 "applicable (needs a count-based proof)."
+            )
+            self._log(result)
+            return result
+
+        # Production may deploy without an inline proof driver (opt-in via HealOrchestrator
+        # run_proof / AepProofDriver, or pass proof_driver for the closed loop).
+        if proof_driver is None or not str(url or "").strip():
+            result.status = "DEPLOYED_UNVERIFIED"
+            result.note = (
+                "Deployed successfully; runtime proof skipped (no proof_driver or url)."
             )
             self._log(result)
             return result

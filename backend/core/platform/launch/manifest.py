@@ -96,6 +96,7 @@ def record_updated(
     *,
     is_global: bool = False,
     scenario_id: Optional[str] = None,
+    prior_state: Optional[Dict[str, Any]] = None,
 ) -> None:
     entry: Dict[str, Any] = {
         "id": str(entity_id or "").strip(),
@@ -105,11 +106,19 @@ def record_updated(
         entry["is_global"] = True
     if scenario_id:
         entry["scenario_id"] = str(scenario_id)
+    if isinstance(prior_state, dict) and prior_state:
+        entry["prior_state"] = deepcopy(prior_state)
     if not entry["id"] or not entry["name"]:
         return
     bucket = manifest.setdefault("updated", {}).setdefault(entity_type, [])
-    if not any(item.get("id") == entry["id"] for item in bucket):
-        bucket.append(entry)
+    for index, item in enumerate(bucket):
+        if item.get("id") == entry["id"]:
+            # Keep an earlier prior_state if this entity is touched again in the same heal.
+            if entry.get("prior_state") is None and item.get("prior_state") is not None:
+                entry["prior_state"] = deepcopy(item["prior_state"])
+            bucket[index] = {**item, **entry}
+            return
+    bucket.append(entry)
 
 
 def filter_manifest_for_rollback(
@@ -118,7 +127,7 @@ def filter_manifest_for_rollback(
     scenario_ids: Optional[List[str]] = None,
     include_base: bool = False,
 ) -> Dict[str, Any]:
-    """Return a shallow copy limited to entities safe to delete on rollback."""
+    """Return a shallow copy limited to entities safe to delete/restore on rollback."""
     out = deepcopy(manifest)
     scenario_filter = {str(s).strip().lower() for s in (scenario_ids or []) if str(s).strip()}
 
@@ -127,7 +136,7 @@ def filter_manifest_for_rollback(
             return True
         return "|Global|" in str(item.get("name") or "")
 
-    def keep_entity(item: Dict[str, Any]) -> bool:
+    def keep_created(item: Dict[str, Any]) -> bool:
         if is_global_entity(item) and not include_base:
             return False
         sid = str(item.get("scenario_id") or "").strip().lower()
@@ -137,11 +146,30 @@ def filter_manifest_for_rollback(
             return True
         return not is_global_entity(item)
 
-    created = out.setdefault("created", {})
-    created["rules"] = [item for item in created.get("rules", []) if keep_entity(item)]
-    created["data_elements"] = [
-        item for item in created.get("data_elements", []) if keep_entity(item)
-    ]
+    def keep_updated(item: Dict[str, Any]) -> bool:
+        """Strict scenario match for restore — only touch selected rows."""
+        if is_global_entity(item) and not include_base:
+            return False
+        sid = str(item.get("scenario_id") or "").strip().lower()
+        if not scenario_filter:
+            return True
+        return bool(sid and sid in scenario_filter)
+
+    def _filter_bucket(field: str, keep_fn) -> None:
+        bucket = out.get(field)
+        if isinstance(bucket, list):
+            out[field] = [item for item in bucket if isinstance(item, dict) and keep_fn(item)]
+            return
+        if not isinstance(bucket, dict):
+            out[field] = {"rules": [], "data_elements": []}
+            return
+        bucket["rules"] = [item for item in bucket.get("rules", []) if keep_fn(item)]
+        bucket["data_elements"] = [
+            item for item in bucket.get("data_elements", []) if keep_fn(item)
+        ]
+
+    _filter_bucket("created", keep_created)
+    _filter_bucket("updated", keep_updated)
     return out
 
 
@@ -152,6 +180,13 @@ def compact_adobe_manifest_for_storage(manifest: Optional[Dict[str, Any]]) -> Di
     out = deepcopy(manifest)
     for bucket_name in ("created", "updated"):
         bucket = out.get(bucket_name)
+        if isinstance(bucket, list):
+            out[bucket_name] = [
+                {key: value for key, value in item.items() if key != "components"}
+                for item in bucket
+                if isinstance(item, dict)
+            ]
+            continue
         if not isinstance(bucket, dict):
             continue
         rules = bucket.get("rules")
@@ -175,10 +210,31 @@ def compact_completion_details_for_storage(details: Optional[Dict[str, Any]]) ->
 
 
 def manifest_rollback_resource_ids(
-    created: Dict[str, List[Dict[str, str]]],
+    created: Any,
 ) -> Dict[str, List[str]]:
     """Convert manifest created entities into Launch resource id buckets."""
     out: Dict[str, List[str]] = {"rules": [], "data_elements": [], "extensions": []}
+    if isinstance(created, list):
+        type_to_bucket = {
+            "rule": "rules",
+            "rules": "rules",
+            "data_element": "data_elements",
+            "data_elements": "data_elements",
+            "extension": "extensions",
+            "extensions": "extensions",
+        }
+        for item in created:
+            if not isinstance(item, dict):
+                continue
+            resource_id = str(item.get("id") or "").strip()
+            if not resource_id:
+                continue
+            bucket = type_to_bucket.get(str(item.get("type") or "").strip().lower())
+            if bucket:
+                out[bucket].append(resource_id)
+        return out
+    if not isinstance(created, dict):
+        return out
     for resource_type in ("rules", "data_elements"):
         for item in created.get(resource_type) or []:
             resource_id = str(item.get("id") or "").strip()

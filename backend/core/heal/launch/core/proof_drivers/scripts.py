@@ -114,8 +114,53 @@ async def form_interaction(page, context: Dict[str, Any]) -> None:
             () => {
               const form = document.querySelector('form');
               if (!form) return;
+              const inputs = form.querySelectorAll(
+                'input:not([type="hidden"]):not([type="submit"]):not([type="button"]),textarea,select'
+              );
+              inputs.forEach((input) => {
+                if (input.type === 'email') input.value = 'test@example.com';
+                else if (input.type === 'tel') input.value = '1234567890';
+                else if (input.tagName === 'SELECT') {
+                  if (input.options && input.options.length > 1) input.selectedIndex = 1;
+                } else if (input.type === 'checkbox' || input.type === 'radio') {
+                  input.checked = true;
+                } else if (!input.value) {
+                  input.value = 'test value';
+                }
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+              });
               const submit = form.querySelector('[type="submit"], button:not([type="button"])');
               if (submit) submit.click();
+              else if (typeof form.requestSubmit === 'function') form.requestSubmit();
+            }
+            """
+        )
+        return
+    if phase in {"fielderror", "formvalidationerror", "validation"}:
+        await page.evaluate(
+            """
+            () => {
+              const form = document.querySelector('form');
+              if (!form) return;
+              const required = form.querySelectorAll(
+                'input[required],textarea[required],select[required]'
+              );
+              const targets = required.length
+                ? required
+                : form.querySelectorAll(
+                    'input:not([type="hidden"]):not([type="submit"]):not([type="button"]),textarea,select'
+                  );
+              targets.forEach((el) => {
+                if (el.type === 'checkbox' || el.type === 'radio') el.checked = false;
+                else el.value = '';
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+                el.dispatchEvent(new Event('change', { bubbles: true }));
+                el.dispatchEvent(new Event('invalid', { bubbles: true }));
+              });
+              const submit = form.querySelector('[type="submit"], button:not([type="button"])');
+              if (submit) submit.click();
+              else if (typeof form.requestSubmit === 'function') form.requestSubmit();
             }
             """
         )

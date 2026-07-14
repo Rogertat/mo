@@ -3,7 +3,7 @@ from sqlmodel import Session, select, desc, text
 from typing import List, Optional, Dict, Any
 from database import get_db, engine, DatabaseSessionManager
 from models import AutotagDB, ProjectDB, AutotagConfigureDB, ProjectCompleteDetailsDB, UserDB
-from jwt_auth import get_current_user
+from middleware.jwt_auth import get_current_user
 from models.autotag_schemas import AutotagCreate, AutotagUpdate, Autotag, AutotagCompletionResponse, AutotagScriptResponse
 import httpx
 import logging
@@ -17,8 +17,8 @@ import re
 import uuid
 import urllib.parse
 
-# Import from autotag_main for implementation
-from autotag_main import (
+# Import deploy helpers from canonical module (Step 2.8 — avoid autotag_main shim).
+from core.deploy.orchestrator import (
     AdobeCredentials,
     AutotagService,
     ImplementationRequest,
@@ -26,22 +26,18 @@ from autotag_main import (
     resolve_adobe_credentials_from_storage,
     resolve_configured_launch_property_id,
 )
-from core.platform.gtm.deploy_catalog import (
-    build_gtm_event_definitions_from_heal_rows,
-    build_gtm_event_definitions_from_project_data,
-)
 from core.platform.launch.integrity import normalize_launch_publish_environment
 from core.platform.aep_websdk.config import (
     resolve_aep_cloud_binding,
     resolve_aep_schema_binding,
     resolve_sandbox_name,
 )
-from core.launch_auto_heal.core.deploy_plan import (
+from core.heal.launch.core.deploy_plan import (
     build_adobe_deploy_plan,
     resolve_scoped_project_data_for_heal,
     validate_heal_deploy_project_data,
 )
-from core.launch_auto_heal.core.runtime_proof import enrich_heal_rows_source_urls
+from core.heal.launch.core.runtime_proof import enrich_heal_rows_source_urls
 from core.platform.launch.rule_components import (
     build_rule_component_payloads,
     build_send_beacon_settings,
@@ -52,13 +48,9 @@ from core.platform.launch.rule_components import (
     validate_data_element_dependencies,
     validate_rules_send_beacon_readiness,
 )
-from core.launch_auto_heal.core.scenario_registry import heal_selection_requires_tracking_rules
-from core.launch_auto_heal.core.history import (
-    append_adobe_heal_history,
-    build_heal_manifest_from_completion,
-    load_adobe_manifest_from_config,
+from core.heal.launch.core.scenario_registry import heal_selection_requires_tracking_rules
+from core.heal.launch.core.history import (
     load_adobe_heal_history_entry,
-    materialize_adobe_heal_manifest_from_completion,
     preserve_heal_histories_in_schema_update,
     register_adobe_heal_deploy_started,
     is_adobe_heal_rollback_eligible,
@@ -68,31 +60,49 @@ from core.launch_auto_heal.core.history import (
 )
 from core.platform.launch.rollback import (
     AdobeRollbackDbSaveError,
-    execute_adobe_rollback,
     find_adobe_config_by_implementation_id,
+    validate_adobe_rollback_request,
 )
-from core.exceptions import AppError, ExternalServiceError, ValidationError
-from core.platform.gtm.manifest import new_deploy_manifest, record_created, record_updated
+from middleware.exceptions import AppError, ExternalServiceError, ValidationError
 from core.platform.gtm.rollback import (
     GtmRollbackDbSaveError,
-    append_gtm_heal_history,
-    execute_gtm_rollback,
-    finalize_deploy_workspace_after_publish,
     find_config_by_implementation_id,
 )
-from db.query.autotag_config_queries import close_read_session
-from core.platform.gtm.api_client import (
-    create_container_workspace,
-    persist_workspace_on_config,
-    resolve_or_create_deploy_workspace,
-    workspace_api_base,
+from core.rollback.orchestrator import RollbackOrchestrator
+from core.platform.gtm.heal_executor import (
+    _async_put_container_tagging_server_urls,
+    _auto_server_gtm_client_name,
+    _build_project_key,
+    _gtm_log,
+    _parse_tagging_server_url_optional,
+    _require_gtm_web_public_id,
+    _server_gtm_client_parameters,
 )
+from core.heal.orchestrator import HealOrchestrator
+from db.query.autotag_config_queries import close_read_session
 from core.governance.activity_log import (
     actor_fields,
     log_activity,
     log_activity_for_actor,
     log_activity_fresh_session,
 )
+from core.governance.deploy_authz import (
+    ACTION_HEAL,
+    ACTION_ROLLBACK,
+    CONNECT_ADMIN_ONLY_DETAIL,
+    RUN_FAILED,
+    RUN_ROLLED_BACK,
+    consume_approved_request,
+    record_deploy_request_run_outcome,
+    release_consumed_request,
+    repoint_deploy_request_config,
+    require_admin,
+    require_admin_deployer,
+    run_deploy_request_bound_task,
+)
+from core.governance.deploy_credentials_session import resolve_deploy_credentials
+from core.deploy.credential_masking import mask_credentials_deep, preserve_masked_credentials
+from middleware.rbac import require_connect_admin_user
 
 # Define dynamic implementation request model
 
@@ -160,7 +170,7 @@ data_processor = SimpleDataProcessor()
 
 logger = logging.getLogger(__name__)
 
-from models.autotag_api_schemas import DynamicImplementationRequest, OAuthRequest, GtmSchemaDetails, GtmConfigureRequest, GtmTriggerImplementationRequest, AdobeTriggerImplementationRequest, AdobeHealImpactRequest, AdobeHealVerificationRequest, AdobeHealValidationLogRequest, AdobeHealRuntimeProofRequest, AdobeSendBeaconPreviewRequest, GtmRollbackRequest, AdobeRollbackRequest, AepTriggerImplementationRequest, AepHealRuntimeProofRequest, AepRollbackRequest, GtmOAuthStartRequest, GtmOAuthExchangeRequest, GtmApiCredentialsBody, GtmListContainersRequest, GtmListClientsRequest, PropertyCreateRequest, ExtensionCreateRequest, ReportSuites, AutotagProcess, ComprehensiveExtensionRequest, ExtensionResult, ComprehensiveExtensionResponse, BackgroundExtensionRequest, BackgroundExtensionResponse, ExtensionProgressUpdate
+from models.autotag_api_schemas import DynamicImplementationRequest, OAuthRequest, GtmSchemaDetails, GtmConfigureRequest, GtmTriggerImplementationRequest, AdobeTriggerImplementationRequest, AdobeHealImpactRequest, AdobeHealVerificationRequest, AdobeHealValidationLogRequest, AdobeHealRuntimeProofRequest, AdobeSendBeaconPreviewRequest, GtmRollbackRequest, AdobeRollbackRequest, AepTriggerImplementationRequest, AepHealPreviewRequest, AepHealRuntimeProofRequest, AepRollbackRequest, GtmOAuthStartRequest, GtmOAuthExchangeRequest, GtmApiCredentialsBody, GtmListContainersRequest, GtmListClientsRequest, PropertyCreateRequest, ExtensionCreateRequest, ReportSuites, AutotagProcess, ComprehensiveExtensionRequest, ExtensionResult, ComprehensiveExtensionResponse, BackgroundExtensionRequest, BackgroundExtensionResponse, ExtensionProgressUpdate
 router = APIRouter(prefix="/api/autotag", tags=["Autotag Configuration"])
 
 from core.constants.autotag import (
@@ -171,7 +181,6 @@ from core.constants.autotag import (
     GTM_TOKEN_URL,
 )
 gtm_oauth_sessions: Dict[str, Dict[str, Any]] = {}
-GTM_WEB_PUBLIC_ID_RE = re.compile(r"^GTM-[A-Za-z0-9]+$")
 
 # OAuth request model
 
@@ -286,7 +295,10 @@ EXTENSION_CONFIGS = {
 }
 
 @router.post("/oauth", response_model=Dict)
-async def adobe_oauth_proxy(oauth_data: OAuthRequest):
+async def adobe_oauth_proxy(
+    oauth_data: OAuthRequest,
+    _: UserDB = Depends(require_connect_admin_user),
+):
     """Proxy for Adobe IMS OAuth authentication to avoid CORS issues"""
     try:
         # Adobe IMS OAuth URL
@@ -326,8 +338,12 @@ async def adobe_oauth_proxy(oauth_data: OAuthRequest):
         raise HTTPException(status_code=500, detail=f"OAuth error: {str(e)}")
 
 @router.post("/property", response_model=Dict)
-async def adobe_property_proxy(property_data: PropertyCreateRequest):
+async def adobe_property_proxy(
+    property_data: PropertyCreateRequest,
+    current_user: UserDB = Depends(get_current_user),
+):
     """Proxy for Adobe property creation to avoid CORS issues"""
+    require_admin_deployer(current_user)
     try:
         # Adobe Reactor API URL
         property_url = f"https://reactor.adobe.io/companies/{property_data.company_id}/properties"
@@ -341,7 +357,7 @@ async def adobe_property_proxy(property_data: PropertyCreateRequest):
         }
         
         # Clean domains before sending to Adobe API
-        from autotag_main import AutotagService
+        from core.deploy.orchestrator import AutotagService
         cleaned_domains = [AutotagService.clean_domain(domain) for domain in property_data.domains]
         
         payload = {
@@ -381,8 +397,13 @@ async def adobe_property_proxy(property_data: PropertyCreateRequest):
         raise HTTPException(status_code=500, detail=f"Property creation error: {str(e)}")
 
 @router.post("/extension", response_model=Dict)
-async def adobe_extension_proxy(extension_data: ExtensionCreateRequest, db: Session = Depends(get_db)):
+async def adobe_extension_proxy(
+    extension_data: ExtensionCreateRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Proxy for Adobe extension creation to avoid CORS issues"""
+    require_admin_deployer(current_user)
     try:
         # Adobe Reactor API URL for extensions
         extension_url = f"https://reactor.adobe.io/properties/{extension_data.property_id}/extensions"
@@ -503,7 +524,11 @@ async def adobe_extension_proxy(extension_data: ExtensionCreateRequest, db: Sess
         raise HTTPException(status_code=500, detail=f"Extension creation error: {str(e)}")
 
 @router.post("/", response_model=Dict)
-async def create_autotag_config(autotag_data: Dict, db: Session = Depends(get_db)):
+async def create_autotag_config(
+    autotag_data: Dict,
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(require_connect_admin_user),
+):
     """Create a new autotag configuration for a project"""
     try:
         # Check if project exists
@@ -659,7 +684,8 @@ async def create_autotag_config(autotag_data: Dict, db: Session = Depends(get_db
 @router.post("/create-with-property", response_model=Autotag)
 def create_autotag_with_property_update(
     autotag_data: AutotagCreate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(require_connect_admin_user),
 ):
     """Create autotag configuration and ensure property_id is properly saved"""
     try:
@@ -719,36 +745,45 @@ def create_autotag_with_property_update(
         logger.error(f"❌ Error creating/updating autotag configuration: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error creating/updating autotag configuration: {str(e)}")
 
+def _masked_autotag(autotag: AutotagDB) -> Autotag:
+    """Serialize an AutotagDB row with its secrets masked (never echoed)."""
+    return Autotag(**mask_credentials_deep(Autotag.model_validate(autotag).model_dump()))
+
+
 @router.get("/", response_model=List[Autotag])
 def get_autotag_configs(
     project_id: Optional[int] = Query(None, description="Filter by project ID"),
     is_active: Optional[bool] = Query(True, description="Filter by active status"),
     skip: int = Query(0, ge=0, description="Number of records to skip"),
     limit: int = Query(100, ge=1, le=1000, description="Number of records to return"),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
 ):
     """Get autotag configurations with optional filtering"""
     try:
         statement = select(AutotagDB)
-        
+
         # Apply filters
         if project_id is not None:
             statement = statement.where(AutotagDB.project_id == project_id)
         if is_active is not None:
             statement = statement.where(AutotagDB.is_active == is_active)
-        
+
         # Apply pagination and ordering
         statement = statement.order_by(desc(AutotagDB.created_at)).offset(skip).limit(limit)
-        
+
         autotag_configs = db.exec(statement).all()
-        return autotag_configs
-        
+        return [_masked_autotag(a) for a in autotag_configs]
+
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error retrieving autotag configurations: {str(e)}")
 
 
 @router.get("/active-implementations", response_model=List[Dict[str, Any]])
-def get_active_implementations(db: Session = Depends(get_db)):
+def get_active_implementations(
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
+):
     """Configs with an in-flight deploy (GTM or Adobe). Used to resume the process page after navigation."""
     try:
         statement = (
@@ -780,18 +815,23 @@ def get_active_implementations(db: Session = Depends(get_db)):
 
 
 @router.get("/{autotag_id}", response_model=Autotag)
-def get_autotag_config(autotag_id: int, db: Session = Depends(get_db)):
+def get_autotag_config(
+    autotag_id: int,
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
+):
     """Get a specific autotag configuration by ID"""
     autotag = db.get(AutotagDB, autotag_id)
     if not autotag:
         raise HTTPException(status_code=404, detail="Autotag configuration not found")
-    return autotag
+    return _masked_autotag(autotag)
 
 @router.put("/{autotag_id}", response_model=Autotag)
 def update_autotag_config(
     autotag_id: int,
     autotag_data: AutotagUpdate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(require_connect_admin_user),
 ):
     """Update an existing autotag configuration"""
     try:
@@ -827,7 +867,11 @@ def update_autotag_config(
         raise HTTPException(status_code=500, detail=f"Error updating autotag configuration: {str(e)}")
 
 @router.delete("/{autotag_id}")
-def delete_autotag_config(autotag_id: int, db: Session = Depends(get_db)):
+def delete_autotag_config(
+    autotag_id: int,
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(require_connect_admin_user),
+):
     """Delete an autotag configuration"""
     try:
         autotag = db.get(AutotagDB, autotag_id)
@@ -849,7 +893,8 @@ def delete_autotag_config(autotag_id: int, db: Session = Depends(get_db)):
 def get_autotag_configs_by_project(
     project_id: int,
     is_active: Optional[bool] = Query(True, description="Filter by active status"),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
 ):
     """Get all autotag configurations for a specific project"""
     try:
@@ -864,10 +909,10 @@ def get_autotag_configs_by_project(
             statement = statement.where(AutotagDB.is_active == is_active)
         
         statement = statement.order_by(desc(AutotagDB.created_at))
-        
+
         autotag_configs = db.exec(statement).all()
-        return autotag_configs 
-        
+        return [_masked_autotag(a) for a in autotag_configs]
+
     except HTTPException:
         raise
     except Exception as e:
@@ -877,7 +922,8 @@ def get_autotag_configs_by_project(
 def update_autotag_status(
     autotag_id: int,
     is_active: bool,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(require_connect_admin_user),
 ):
     """Update the active status of an autotag configuration"""
     try:
@@ -908,7 +954,10 @@ def update_autotag_status(
         raise HTTPException(status_code=500, detail=f"Error updating autotag status: {str(e)}")
 
 @router.get("/stats/summary", response_model=Dict)
-def get_autotag_stats(db: Session = Depends(get_db)):
+def get_autotag_stats(
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
+):
     """Get summary statistics for autotag configurations"""
     try:
         total_statement = select(AutotagDB)
@@ -938,7 +987,11 @@ def get_autotag_stats(db: Session = Depends(get_db)):
         raise HTTPException(status_code=500, detail=f"Error retrieving autotag statistics: {str(e)}")
 
 @router.get("/{autotag_id}/adobe-config", response_model=Dict)
-def get_autotag_adobe_config(autotag_id: int, db: Session = Depends(get_db)):
+def get_autotag_adobe_config(
+    autotag_id: int,
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
+):
     """Get Adobe-specific configuration for an autotag setup"""
     try:
         autotag = db.get(AutotagDB, autotag_id)
@@ -981,7 +1034,8 @@ def get_autotag_adobe_config(autotag_id: int, db: Session = Depends(get_db)):
 @router.get("/{autotag_id}/process", response_model=Dict)
 def get_autotag_process_status(
     autotag_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
 ):
     """Get the current status of the auto-tag process for a specific configuration"""
     try:
@@ -1057,8 +1111,10 @@ async def start_autotag_process(
     autotag_id: int,
     process_data: AutotagProcess,
     background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
 ):
+    require_admin_deployer(current_user)
     # Get the autotag configuration
     autotag = db.query(AutotagDB).filter(AutotagDB.id == autotag_id).first()
     if not autotag:
@@ -1086,7 +1142,8 @@ async def start_autotag_process(
 async def update_extension_ids(
     autotag_id: int,
     extension_data: AutotagProcess,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(require_connect_admin_user),
 ):
     autotag = db.query(AutotagDB).filter(AutotagDB.id == autotag_id).first()
     if not autotag:
@@ -1110,7 +1167,11 @@ async def update_extension_ids(
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.get("/autotag/{autotag_id}/status")
-async def get_process_status(autotag_id: int, db: Session = Depends(get_db)):
+async def get_process_status(
+    autotag_id: int,
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
+):
     autotag = db.query(AutotagDB).filter(AutotagDB.id == autotag_id).first()
     if not autotag:
         raise HTTPException(status_code=404, detail="Autotag configuration not found")
@@ -1276,9 +1337,10 @@ def get_autotag_table_info(db: Session = Depends(get_db)):
 @router.get("/by-project/{project_id}", response_model=Dict)
 def get_autotag_by_project(
     project_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
 ):
-    """Get autotag configuration for a specific project"""
+    """Get autotag configuration for a specific project (secrets masked)."""
     try:
         # Check if project exists
         project = db.get(ProjectDB, project_id)
@@ -1323,9 +1385,14 @@ def get_autotag_by_project(
                     config_dict["auto_tag_project_details"] = json.loads(config.auto_tag_project_details)
                 except json.JSONDecodeError:
                     config_dict["auto_tag_project_details"] = {}
-            
-            configurations.append(config_dict)
-        
+
+            # Heal/rollback state (AEP manifest lives here) so every browser —
+            # editor and viewer included — can render healed/rolled-back chips.
+            if isinstance(config.completion_details, dict):
+                config_dict["completion_details"] = config.completion_details
+
+            configurations.append(mask_credentials_deep(config_dict))
+
         return {
             "project_id": project_id,
             "configurations": configurations,
@@ -1340,13 +1407,15 @@ def get_autotag_by_project(
 
 @router.post("/extensions/create-all", response_model=ComprehensiveExtensionResponse)
 async def create_all_extensions_comprehensive(
-    extension_data: ComprehensiveExtensionRequest, 
-    db: Session = Depends(get_db)
+    extension_data: ComprehensiveExtensionRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
 ):
     """
-    Create all three Adobe Launch extensions (Analytics, Plugins, Data Layer) 
+    Create all three Adobe Launch extensions (Analytics, Plugins, Data Layer)
     with comprehensive logging and database storage
     """
+    require_admin_deployer(current_user)
     logger.info("=" * 80)
     logger.info("🚀 STARTING COMPREHENSIVE EXTENSION CREATION PROCESS")
     logger.info("=" * 80)
@@ -1629,7 +1698,8 @@ async def create_single_extension(
 async def trigger_dynamic_autotag_implementation(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-    request: DynamicImplementationRequest = Body(..., 
+    current_user: UserDB = Depends(get_current_user),
+    request: DynamicImplementationRequest = Body(...,
         examples={
             "default": {
                 "summary": "Dynamic implementation request",
@@ -1661,6 +1731,7 @@ async def trigger_dynamic_autotag_implementation(
     Triggers a dynamic autotag implementation based on provided XDR config and credentials.
     This is the primary entry point for new, on-the-fly implementations.
     """
+    require_admin_deployer(current_user)
     try:
         logger.info("🚀 Received request for dynamic autotag implementation")
 
@@ -1719,10 +1790,12 @@ async def trigger_dynamic_autotag_implementation(
 async def create_extensions_background(
     extension_data: BackgroundExtensionRequest,
     background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
 ):
     """Start background extension creation process"""
-    
+    require_admin_deployer(current_user)
+
     # Generate unique task ID
     task_id = f"ext_{int(time.time())}_{extension_data.property_id[:8]}"
     
@@ -1754,7 +1827,10 @@ async def get_extension_progress(task_id: str):
     return ExtensionProgressUpdate(**progress_data)
 
 @router.post("/migrate/add-columns", response_model=Dict)
-async def run_autotag_migration(db: Session = Depends(get_db)):
+async def run_autotag_migration(
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(require_connect_admin_user),
+):
     """Run the autotag table migration to add missing columns"""
     try:
         logger.info("Starting autotag table migration...")
@@ -1925,7 +2001,8 @@ async def update_config_file_endpoint(
                 "project_platform": "web"
             }
         }
-    )
+    ),
+    _: UserDB = Depends(require_connect_admin_user),
 ):
     """Update config_example.py file with new credentials and XDR configuration"""
     try:
@@ -1940,7 +2017,7 @@ async def update_config_file_endpoint(
             raise HTTPException(status_code=400, detail="XDR config data is required")
         
         # Read the current config file
-        config_file_path = os.path.join(os.path.dirname(__file__), "..", "config_example.py")
+        config_file_path = os.path.join(os.path.dirname(__file__), "..", "scripts", "config_example.py")
         
         if not os.path.exists(config_file_path):
             raise HTTPException(status_code=404, detail="config_example.py file not found")
@@ -2055,7 +2132,8 @@ async def update_config_file_direct(
                 "project_platform": "web"
             }
         }
-    )
+    ),
+    _: UserDB = Depends(require_connect_admin_user),
 ):
     """Direct file writing approach for updating config_example.py"""
     try:
@@ -2081,7 +2159,7 @@ SAMPLE_CREDENTIALS = {json.dumps(credentials, indent=4)}
 """
         
         # Get the path to the config file
-        config_file_path = os.path.join(os.path.dirname(__file__), "..", "config_example.py")
+        config_file_path = os.path.join(os.path.dirname(__file__), "..", "scripts", "config_example.py")
         
         # Write the file
         with open(config_file_path, 'w', encoding='utf-8') as file:
@@ -2177,7 +2255,8 @@ async def oauth_endpoint(
             "client_secret": "your_client_secret",
             "scope": "AdobeID,openid,read_organizations"
         }
-    )
+    ),
+    _: UserDB = Depends(require_connect_admin_user),
 ):
     """OAuth endpoint for Adobe authentication"""
     try:
@@ -2215,7 +2294,8 @@ async def create_with_property_endpoint(
             "platform": "web"
         }
     ),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(require_connect_admin_user),
 ):
     """Create autotag configuration with property creation"""
     try:
@@ -2322,179 +2402,24 @@ async def execute_autotag_implementation_with_db_update(
     actor_email: Optional[str] = None,
     project_id: Optional[int] = None,
 ):
-    """Execute auto-tag implementation and update database with results."""
+    """Thin wrapper — production Launch heal lives in LaunchHealExecutor (Step 2.6)."""
+    from core.platform.launch.heal_executor import LaunchHealExecutor
+
     heal_context = implementation_request.heal_context or {}
-    original_audit_id = heal_context.get("original_audit_id")
-    launch_property_id = str(implementation_request.existing_property_id or "").strip()
-    try:
-        from autotag_main import execute_implementation
-
-        await execute_implementation(implementation_id, implementation_request, config_id)
-
-        if heal_context:
-            with DatabaseSessionManager() as db:
-                config = db.get(AutotagConfigureDB, config_id)
-                if config and not load_adobe_manifest_from_config(config, implementation_id):
-                    materialized = materialize_adobe_heal_manifest_from_completion(
-                        config, implementation_id
-                    )
-                    if materialized:
-                        append_adobe_heal_history(
-                            config,
-                            implementation_id,
-                            materialized,
-                            actor_email=actor_email,
-                            actor_user_id=actor_user_id,
-                        )
-                        db.add(config)
-                    else:
-                        raw_completion = config.completion_details
-                        if isinstance(raw_completion, dict):
-                            completion = raw_completion
-                        elif isinstance(raw_completion, str):
-                            try:
-                                completion = json.loads(raw_completion)
-                            except json.JSONDecodeError:
-                                completion = {}
-                        else:
-                            completion = {}
-                        if completion:
-                            heal_manifest = build_heal_manifest_from_completion(
-                                heal_context=heal_context,
-                                completion_details=completion,
-                                property_id=str(completion.get("property_id") or "").strip() or None,
-                                healed_by_email=actor_email,
-                                healed_by_user_id=actor_user_id,
-                            )
-                            append_adobe_heal_history(
-                                config,
-                                implementation_id,
-                                heal_manifest,
-                                actor_email=actor_email,
-                                actor_user_id=actor_user_id,
-                            )
-                            db.add(config)
-
-        logger.info(f" Implementation {implementation_id} completed successfully for config {config_id}")
-        with DatabaseSessionManager() as db:
-            log_activity_for_actor(
-                db,
-                actor_user_id=actor_user_id,
-                actor_email=actor_email,
-                category="deploy",
-                action="ADOBE_HEAL_COMPLETE" if heal_context else "ADOBE_DEPLOY_COMPLETE",
-                description=(
-                    f"Completed Adobe Launch Auto-Heal for project {project_id or config_id}"
-                    if heal_context
-                    else f"Completed Adobe deploy for project {project_id or config_id}"
-                ),
-                details={
-                    "project_id": project_id,
-                    "config_id": config_id,
-                    "implementation_id": implementation_id,
-                    "platform": "adobe_launch" if heal_context else "adobe",
-                },
-            )
-
-        if original_audit_id:
-            from core.audit_workflow_timing import complete_auto_heal_stage
-
-            complete_auto_heal_stage(
-                int(original_audit_id),
-                success=True,
-                implementation_id=implementation_id,
-            )
-
-        if heal_context.get("auto_verify"):
-            try:
-                from core.launch_auto_heal.core.runtime_proof import run_post_heal_auto_verify
-
-                scoped_project_data = heal_context.get("scoped_project_data")
-                if not isinstance(scoped_project_data, dict):
-                    scoped_project_data = (
-                        implementation_request.xdr_config
-                        if isinstance(implementation_request.xdr_config, dict)
-                        else {}
-                    )
-                verify_context = {
-                    **heal_context,
-                    "project_id": project_id,
-                }
-                library_build_skipped = False
-                with DatabaseSessionManager() as db:
-                    config = db.get(AutotagConfigureDB, config_id)
-                    completion_details = getattr(config, "completion_details", None) if config else None
-                    if isinstance(completion_details, str):
-                        try:
-                            completion_details = json.loads(completion_details)
-                        except json.JSONDecodeError:
-                            completion_details = {}
-                    if isinstance(completion_details, dict):
-                        library_build = completion_details.get("library_build") or {}
-                        if isinstance(library_build, dict):
-                            library_build_skipped = bool(library_build.get("skipped"))
-                proof_result = await run_post_heal_auto_verify(
-                    scoped_project_data,
-                    verify_context,
-                    library_build_skipped=library_build_skipped,
-                )
-                logger.info(
-                    "Auto-verify after heal %s: skipped=%s rows=%s",
-                    implementation_id,
-                    proof_result.get("skipped"),
-                    len(proof_result.get("row_results") or {}),
-                )
-            except Exception as verify_error:
-                logger.warning(
-                    "Auto-verify after heal %s failed: %s",
-                    implementation_id,
-                    verify_error,
-                    exc_info=True,
-                )
-
-    except Exception as e:
-        if original_audit_id:
-            try:
-                from core.audit_workflow_timing import complete_auto_heal_stage
-
-                complete_auto_heal_stage(
-                    int(original_audit_id),
-                    success=False,
-                    implementation_id=implementation_id,
-                )
-            except Exception as timing_error:
-                logger.warning(
-                    "Failed to record Auto-Heal timing failure for audit_id=%s: %s",
-                    original_audit_id,
-                    timing_error,
-                )
-        with DatabaseSessionManager() as db:
-            log_activity_for_actor(
-                db,
-                actor_user_id=actor_user_id,
-                actor_email=actor_email,
-                category="deploy",
-                action="ADOBE_DEPLOY_FAILED",
-                description=f"Adobe deploy failed for project {project_id or config_id}",
-                details={
-                    "project_id": project_id,
-                    "config_id": config_id,
-                    "implementation_id": implementation_id,
-                    "platform": "adobe",
-                    "error": str(e),
-                },
-            )
-        logger.error(
-            "Adobe deploy failed for config %s: %s",
-            config_id,
-            e,
-            exc_info=True,
-        )
-    finally:
-        if launch_property_id:
-            from core.platform.launch.deploy_lock import release_launch_property_deploy_lock
-
-            release_launch_property_deploy_lock(launch_property_id, implementation_id)
+    return await LaunchHealExecutor().execute_async(
+        list(heal_context.get("heal_rows") or []),
+        {
+            "implementation_id": implementation_id,
+            "config_id": config_id,
+            "project_id": project_id,
+            "implementation_request": implementation_request,
+            "heal_context": heal_context,
+            "actor_user_id": actor_user_id,
+            "actor_email": actor_email,
+            "property_id": implementation_request.existing_property_id,
+            "existing_property_id": implementation_request.existing_property_id,
+        },
+    )
 
 @router.post("/configure", response_model=Dict[str, Any])
 async def save_autotag_configuration(
@@ -2526,9 +2451,12 @@ async def save_autotag_configuration(
             }
         }
     ),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
 ):
     """Save autotag configuration to database"""
+    # P2: platform connections are managed by admins only.
+    require_admin(current_user, CONNECT_ADMIN_ONLY_DETAIL)
     try:
         project_id = request.get("project_id")
         auto_tag_schema_details = request.get("auto_tag_schema_details", {})
@@ -2554,6 +2482,11 @@ async def save_autotag_configuration(
                 existing_schema_details = json.loads(existing_config.auto_tag_schema_details or "{}")
             except json.JSONDecodeError:
                 existing_schema_details = {}
+            # Config reads mask secrets ("***"); a round-tripped mask means
+            # "unchanged" and must never overwrite the stored value.
+            auto_tag_schema_details = preserve_masked_credentials(
+                auto_tag_schema_details, existing_schema_details
+            )
             from core.platform.aep_websdk.config import merge_aep_connect_persisted_fields
 
             auto_tag_schema_details = merge_aep_connect_persisted_fields(
@@ -2582,7 +2515,7 @@ async def save_autotag_configuration(
                 or str(auto_tag_schema_details.get("datastream_id") or "").strip()
             )
             if is_aep_websdk_connect:
-                from autotag_main import _detect_aep_modules_from_goals
+                from core.deploy.orchestrator import _detect_aep_modules_from_goals
                 from core.platform.aep_websdk.aep_client import resolve_aep_client
                 from core.platform.aep_websdk.cloud_setup import ensure_aep_web_event_schema_for_connect
 
@@ -2720,7 +2653,27 @@ async def save_autotag_configuration(
             db.refresh(autotag_config)
         
         logger.info(f" Autotag configuration saved for project {project_id} with ID {autotag_config.id}")
-        
+
+        # D4 ergonomics: heal/rollback resolve secrets from the per-login session
+        # store only, never the database. The admin saving this connect form is an
+        # explicit, this-session act with the full credential material in hand
+        # (masked round-trips were restored above), so seed the session store now —
+        # otherwise the first Auto Heal after configuring immediately re-asks for
+        # the same credentials in a second dialog. Best-effort: an incomplete
+        # schema (e.g. token-only connects) simply leaves the 428 flow in place.
+        try:
+            from core.governance.deploy_credentials_session import store_deploy_credentials
+
+            store_deploy_credentials(current_user.id, auto_tag_schema_details)
+            logger.info(
+                "Seeded deploy-credentials session for user %s from configure save",
+                current_user.id,
+            )
+        except HTTPException:
+            pass
+        except Exception:
+            logger.warning("Configure-save session seed skipped", exc_info=True)
+
         return {
             "id": autotag_config.id,
             "project_id": autotag_config.project_id,
@@ -2751,7 +2704,10 @@ def _cleanup_expired_gtm_oauth_sessions() -> None:
 
 
 @router.post("/gtm/oauth/start", response_model=Dict[str, Any])
-async def gtm_oauth_start(request: GtmOAuthStartRequest):
+async def gtm_oauth_start(
+    request: GtmOAuthStartRequest,
+    _: UserDB = Depends(require_connect_admin_user),
+):
     """Create Google OAuth consent URL for GTM and store short-lived session state."""
     try:
         client_id = (request.client_id or "").strip()
@@ -2797,7 +2753,10 @@ async def gtm_oauth_start(request: GtmOAuthStartRequest):
 
 
 @router.post("/gtm/oauth/exchange", response_model=Dict[str, Any])
-async def gtm_oauth_exchange(request: GtmOAuthExchangeRequest):
+async def gtm_oauth_exchange(
+    request: GtmOAuthExchangeRequest,
+    _: UserDB = Depends(require_connect_admin_user),
+):
     """Exchange Google OAuth code for refresh token using previously stored state."""
     try:
         _cleanup_expired_gtm_oauth_sessions()
@@ -2849,7 +2808,10 @@ async def gtm_oauth_exchange(request: GtmOAuthExchangeRequest):
 
 
 @router.post("/gtm/list-accounts", response_model=Dict[str, Any])
-async def gtm_list_accounts(body: GtmApiCredentialsBody):
+async def gtm_list_accounts(
+    body: GtmApiCredentialsBody,
+    _: UserDB = Depends(require_connect_admin_user),
+):
     """List Tag Manager accounts (same API as Postman OAuth → tagmanager.googleapis.com)."""
     try:
         access_token = await _gtm_access_token_from_refresh(
@@ -2890,7 +2852,10 @@ async def gtm_list_accounts(body: GtmApiCredentialsBody):
 
 
 @router.post("/gtm/list-containers", response_model=Dict[str, Any])
-async def gtm_list_containers(body: GtmListContainersRequest):
+async def gtm_list_containers(
+    body: GtmListContainersRequest,
+    _: UserDB = Depends(require_connect_admin_user),
+):
     """List containers for a GTM account."""
     try:
         account_id = (body.account_id or "").strip()
@@ -2948,7 +2913,10 @@ async def gtm_list_containers(body: GtmListContainersRequest):
 
 
 @router.post("/gtm/list-clients", response_model=Dict[str, Any])
-async def gtm_list_clients(body: GtmListClientsRequest):
+async def gtm_list_clients(
+    body: GtmListClientsRequest,
+    _: UserDB = Depends(require_connect_admin_user),
+):
     """List GTM clients in a given account/container/workspace."""
     try:
         access_token = await _gtm_access_token_from_refresh(
@@ -2991,9 +2959,12 @@ async def gtm_list_clients(body: GtmListClientsRequest):
 @router.post("/gtm/configure", response_model=Dict[str, Any])
 async def save_gtm_configuration(
     request: GtmConfigureRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
 ):
     """Save GTM-only configuration and run a lightweight connectivity probe."""
+    # P2: platform connections are managed by admins only.
+    require_admin(current_user, CONNECT_ADMIN_ONLY_DETAIL)
     try:
         # Validate project existence
         project = db.get(ProjectDB, request.project_id)
@@ -3001,6 +2972,27 @@ async def save_gtm_configuration(
             raise HTTPException(status_code=404, detail=f"Project with ID {request.project_id} not found")
 
         schema = request.auto_tag_schema_details
+        # Config reads mask secrets ("***"); restore stored values BEFORE the
+        # Google OAuth validation below or a re-save would fail on the mask.
+        _existing_gtm_config = db.exec(
+            select(AutotagConfigureDB)
+            .where(AutotagConfigureDB.project_id == request.project_id)
+            .order_by(desc(AutotagConfigureDB.created_at))
+        ).first()
+        if _existing_gtm_config:
+            try:
+                _existing_gtm_schema = json.loads(_existing_gtm_config.auto_tag_schema_details or "{}")
+            except json.JSONDecodeError:
+                _existing_gtm_schema = {}
+            restored = preserve_masked_credentials(
+                {
+                    "gtm_client_secret": schema.gtm_client_secret,
+                    "gtm_refresh_token": schema.gtm_refresh_token,
+                },
+                _existing_gtm_schema,
+            )
+            schema.gtm_client_secret = str(restored.get("gtm_client_secret") or "")
+            schema.gtm_refresh_token = str(restored.get("gtm_refresh_token") or "")
         deploy_type = (schema.gtm_deploy_type or "client").strip().lower()
         if deploy_type not in ("client", "server"):
             raise HTTPException(status_code=400, detail="gtm_deploy_type must be either 'client' or 'server'")
@@ -3357,18 +3349,42 @@ async def save_gtm_configuration(
         if resolved_workspace_id:
             schema_dict["gtm_workspace_id"] = resolved_workspace_id
 
-        # Persist GTM configuration for this project
-        autotag_config = AutotagConfigureDB(
-            project_id=request.project_id,
-            auto_tag_schema_details=json.dumps(schema_dict),
-            auto_tag_project_details=json.dumps(request.auto_tag_project_details or {}),
-            auto_tag_status="configured",
-            created_at=datetime.now(timezone.utc),
-            updated_at=datetime.now(timezone.utc)
-        )
-        db.add(autotag_config)
-        db.commit()
-        db.refresh(autotag_config)
+        # Persist GTM configuration for this project. UPSERT the newest row
+        # (mirrors /configure): a re-save must fill/refresh the existing config —
+        # a placeholder created by an editor's request, in particular — instead
+        # of inserting a new row and stranding pending deploy requests on the
+        # old config_id.
+        existing_config = db.exec(
+            select(AutotagConfigureDB)
+            .where(AutotagConfigureDB.project_id == request.project_id)
+            .order_by(desc(AutotagConfigureDB.created_at))
+        ).first()
+        if existing_config:
+            try:
+                existing_schema = json.loads(existing_config.auto_tag_schema_details or "{}")
+            except json.JSONDecodeError:
+                existing_schema = {}
+            schema_dict = preserve_heal_histories_in_schema_update(existing_schema, schema_dict)
+            existing_config.auto_tag_schema_details = json.dumps(schema_dict)
+            existing_config.auto_tag_project_details = json.dumps(request.auto_tag_project_details or {})
+            existing_config.auto_tag_status = "configured"
+            existing_config.updated_at = datetime.now(timezone.utc)
+            db.add(existing_config)
+            db.commit()
+            db.refresh(existing_config)
+            autotag_config = existing_config
+        else:
+            autotag_config = AutotagConfigureDB(
+                project_id=request.project_id,
+                auto_tag_schema_details=json.dumps(schema_dict),
+                auto_tag_project_details=json.dumps(request.auto_tag_project_details or {}),
+                auto_tag_status="configured",
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc)
+            )
+            db.add(autotag_config)
+            db.commit()
+            db.refresh(autotag_config)
 
         return {
             "id": autotag_config.id,
@@ -3433,7 +3449,11 @@ def _clear_gtm_from_schema(schema: Dict[str, Any]) -> Dict[str, Any]:
 
 
 @router.delete("/gtm/disconnect/{project_id}", response_model=Dict[str, Any])
-def disconnect_gtm_configuration(project_id: int, db: Session = Depends(get_db)):
+def disconnect_gtm_configuration(
+    project_id: int,
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(require_connect_admin_user),
+):
     """Disconnect GTM for a project by clearing saved credentials (keeps config rows for FK integrity)."""
     try:
         project = db.get(ProjectDB, project_id)
@@ -3487,1789 +3507,6 @@ def disconnect_gtm_configuration(project_id: int, db: Session = Depends(get_db))
         db.rollback()
         logger.error("Error disconnecting GTM for project %s: %s", project_id, str(e))
         raise HTTPException(status_code=500, detail=f"Error disconnecting GTM: {str(e)}")
-
-
-def _gtm_step(step_id: str, name: str, description: str, status: str = "pending", result: Optional[Dict[str, Any]] = None, error: Optional[str] = None) -> Dict[str, Any]:
-    now_iso = datetime.now(timezone.utc).isoformat()
-    return {
-        "id": step_id,
-        "name": name,
-        "description": description,
-        "status": status,
-        "started_at": now_iso if status in ["running", "completed", "error"] else None,
-        "completed_at": now_iso if status in ["completed", "error"] else None,
-        "result": result or {},
-        "error": error,
-    }
-
-
-def _gtm_log(level: str, message: str) -> Dict[str, str]:
-    return {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "level": level,
-        "message": message
-    }
-
-
-def _save_gtm_progress(
-    db: Session,
-    config: AutotagConfigureDB,
-    *,
-    status: str,
-    current_step: int,
-    total_steps: int,
-    steps: List[Dict[str, Any]],
-    logs: List[Dict[str, Any]],
-    results: Optional[Dict[str, Any]] = None,
-    error: Optional[str] = None,
-) -> None:
-    payload = {
-        "implementation_id": str(config.implementation_id or ""),
-        "status": status,
-        "current_step": current_step,
-        "total_steps": total_steps,
-        "steps": steps,
-        "results": results or {},
-        "error": error,
-        "implementation_finalized": status == "completed",
-    }
-    config.auto_tag_status = "failed" if status == "error" else ("completed" if status == "completed" else "implementing")
-    config.implementation_results = json.dumps(payload)
-    config.implementation_logs = json.dumps(logs)
-    config.updated_at = datetime.now(timezone.utc)
-    db.add(config)
-    db.commit()
-    db.refresh(config)
-
-
-def _token_from_refresh(client_id: str, client_secret: str, refresh_token: str) -> str:
-    token_payload = {
-        "client_id": client_id,
-        "client_secret": client_secret,
-        "refresh_token": refresh_token,
-        "grant_type": "refresh_token",
-    }
-    with httpx.Client(timeout=20.0) as client:
-        resp = client.post(
-            "https://oauth2.googleapis.com/token",
-            data=token_payload,
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
-        )
-        data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
-        if resp.status_code != 200 or not data.get("access_token"):
-            raise RuntimeError(f"Failed to get access token: {data.get('error', resp.text)}")
-        return str(data["access_token"])
-
-
-def _gtm_request_with_retry(
-    client: httpx.Client,
-    method: str,
-    url: str,
-    *,
-    headers: Optional[Dict[str, str]] = None,
-    json_body: Optional[Dict[str, Any]] = None,
-    params: Optional[Dict[str, str]] = None,
-    max_retries: int = 5,
-    base_backoff_seconds: float = 2.0,
-    min_pacing_seconds: float = 2.1,
-) -> httpx.Response:
-    """Make GTM API request with rate-limit retry and pacing."""
-    last_response: Optional[httpx.Response] = None
-
-    for attempt in range(max_retries + 1):
-        response = client.request(
-            method,
-            url,
-            headers=headers,
-            json=json_body,
-            params=params,
-        )
-        last_response = response
-
-        if response.status_code != 429:
-            time.sleep(min_pacing_seconds)
-            return response
-
-        if attempt < max_retries:
-            sleep_seconds = base_backoff_seconds * (2 ** attempt)
-            retry_after = response.headers.get("Retry-After")
-            if retry_after:
-                try:
-                    sleep_seconds = max(sleep_seconds, float(retry_after))
-                except ValueError:
-                    pass
-            time.sleep(sleep_seconds)
-            continue
-
-        time.sleep(min_pacing_seconds)
-        return response
-
-    if last_response is None:
-        raise RuntimeError("No GTM response received")
-    return last_response
-
-
-def _gtm_normalize_container_version_rel_path(raw_path: str) -> Optional[str]:
-    p = (raw_path or "").strip()
-    if not p:
-        return None
-    pfx = "https://tagmanager.googleapis.com/tagmanager/v2/"
-    if p.startswith(pfx):
-        p = p[len(pfx) :].lstrip("/")
-    rel = p.rstrip("/")
-    if "/versions/" not in rel:
-        return None
-    return rel
-
-
-def _gtm_publish_rel_candidates(
-    container_version: Dict[str, Any],
-    fallback_account_id: str,
-    fallback_container_id: str,
-    version_id_display: str,
-) -> List[str]:
-    """
-    Ordered publish path candidates (accounts/.../versions/...). New containers may need
-    IDs from containerVersion rather than saved config; fingerprint-only 404s are handled separately.
-    """
-    seen: set = set()
-    out: List[str] = []
-
-    def add(rel: str) -> None:
-        r = rel.strip().rstrip("/")
-        if r and r not in seen:
-            seen.add(r)
-            out.append(r)
-
-    pr = _gtm_normalize_container_version_rel_path(str(container_version.get("path") or ""))
-    if pr:
-        add(pr)
-
-    acc_cv = str(container_version.get("accountId") or "").strip()
-    ctr_cv = str(container_version.get("containerId") or "").strip()
-    vid_cv = str(container_version.get("containerVersionId") or "").strip()
-    if acc_cv and ctr_cv and vid_cv:
-        add(f"accounts/{acc_cv}/containers/{ctr_cv}/versions/{vid_cv}")
-
-    fa = str(fallback_account_id or "").strip()
-    fc = str(fallback_container_id or "").strip()
-    vid_fb = str(version_id_display or "").strip()
-    if fa and fc and vid_fb:
-        add(f"accounts/{fa}/containers/{fc}/versions/{vid_fb}")
-
-    if not out:
-        raise RuntimeError(
-            "GTM create_version response missing path and containerVersionId; cannot build publish URL"
-        )
-    return out
-
-
-def _gtm_request_publish_container_version(
-    client: httpx.Client,
-    headers: Dict[str, str],
-    container_version: Dict[str, Any],
-    fallback_account_id: str,
-    fallback_container_id: str,
-    version_id_display: str,
-    rels: Optional[List[str]] = None,
-) -> httpx.Response:
-    """
-    POST :publish with fallbacks: try each rel path; without fingerprint first (avoids 404 on
-    some new containers), then with fingerprint if present.
-    """
-    rel_list = rels or _gtm_publish_rel_candidates(
-        container_version, fallback_account_id, fallback_container_id, version_id_display
-    )
-    fp_raw = container_version.get("fingerprint")
-    fp_val = str(fp_raw).strip() if fp_raw is not None and str(fp_raw).strip() else ""
-    fp_params: Optional[Dict[str, str]] = {"fingerprint": fp_val} if fp_val else None
-
-    last_resp: Optional[httpx.Response] = None
-    for rel in rel_list:
-        url = f"https://tagmanager.googleapis.com/tagmanager/v2/{rel}:publish"
-        for params in (None, fp_params) if fp_params else (None,):
-            label = "no_fingerprint" if params is None else "with_fingerprint"
-            logger.info("GTM publish attempt path=%s mode=%s", rel, label)
-            last_resp = _gtm_request_with_retry(
-                client, "POST", url, headers=headers, params=params
-            )
-            if last_resp.status_code in (200, 201):
-                return last_resp
-    if last_resp is None:
-        raise RuntimeError("GTM publish produced no response")
-    return last_resp
-
-
-def _sanitize_key(value: str) -> str:
-    sanitized = re.sub(r"[^a-z0-9]+", "_", (value or "").strip().lower())
-    sanitized = re.sub(r"_+", "_", sanitized).strip("_")
-    return sanitized or "na"
-
-
-def _sanitize_dlv_path(value: str) -> str:
-    """
-    Allow dot notation in DLV display names, sanitize other chars.
-
-    IMPORTANT: Preserve original casing because data layer keys are case-sensitive
-    and we want GTM variable names to match the documented paths (e.g. form.applicationStatus).
-    """
-    sanitized = re.sub(r"[^A-Za-z0-9.]+", "_", (value or "").strip())
-    sanitized = re.sub(r"_+", "_", sanitized).strip("_")
-    sanitized = re.sub(r"\.+", ".", sanitized).strip(".")
-    return sanitized or "na"
-
-
-def _gtm_trigger_event_name(value: str) -> str:
-    """
-    GTM Custom Event trigger matching is case-sensitive.
-    Preserve the canonical dataLayer casing (ex: formLoad) when creating triggers.
-    """
-    raw = str(value or "").strip()
-    lower = raw.lower()
-    # Canonical mappings used by our dataLayer/event documents.
-    mapping = {
-        "formload": "formLoad",
-        "formstart": "formStart",
-        "formcomplete": "formComplete",
-        "formstepscomplete": "formStepsComplete",
-        "formcompletiontime": "formCompletionTime",
-        "validationerrors": "validationErrors",
-        # Note: dataLayer doc uses lower 'c' in 'campaign' for this event name.
-        "internalcampaignclick": "internalcampaignClick",
-        "searcheswithresult": "searchesWithResult",
-        "searcheswithoutresult": "searchesWithoutResult",
-        "searchresultclick": "searchResultClick",
-        # "abandonment" is already canonical in lower-case.
-    }
-    return mapping.get(lower, raw)
-
-
-def _build_project_key(schema: Dict[str, Any], config_id: int, project: Optional[ProjectDB] = None) -> str:
-    # Preferred naming: project-based key for readability
-    # Example target: embedur_ai_web
-    if project:
-        raw_name = (
-            str(project.project_name or "").strip()
-            or str(project.title or "").strip()
-            or str(project.project_domain_url or "").strip()
-        )
-        platform = str(project.project_platform or "").strip()
-
-        name_key = _sanitize_key(raw_name)
-        platform_key = _sanitize_key(platform)
-
-        if name_key and platform_key and name_key != "na" and platform_key != "na":
-            return f"{name_key}_{platform_key}"
-        if name_key and name_key != "na":
-            return name_key
-
-    # Fallback to previous deterministic key if project info isn't available
-    account = _sanitize_key(str(schema.get("gtm_account_id", "")))
-    container = _sanitize_key(str(schema.get("gtm_container_id", "")))
-    return f"{account}_{container}_cfg{config_id}"
-
-
-def _auto_server_gtm_client_name(project_key: str) -> str:
-    # Suffix gtm so {{Client Name}} matches the server custom trigger (contains gtm).
-    return f"AA|CLI|{project_key}|gtm"
-
-
-def _require_gtm_web_public_id(raw: str) -> str:
-    v = (raw or "").strip()
-    if not v or not GTM_WEB_PUBLIC_ID_RE.match(v):
-        raise ValueError("Client-side container public ID must match GTM-XXXXX")
-    return v
-
-
-def _server_gtm_client_parameters(web_public_id: str, region_val: str) -> List[Dict[str, Any]]:
-    return [
-        {"type": "boolean", "key": "activateResponseCompression", "value": "true"},
-        {"type": "boolean", "key": "activateGeoResolution", "value": "true"},
-        {"type": "boolean", "key": "activateDependencyServing", "value": "true"},
-        {
-            "type": "list",
-            "key": "allowedContainerIds",
-            "list": [
-                {
-                    "type": "map",
-                    "map": [
-                        {"type": "template", "key": "containerId", "value": web_public_id},
-                    ],
-                }
-            ],
-        },
-        {"type": "template", "key": "region", "value": region_val},
-    ]
-
-
-def _client_googtag_base_parameters(measurement_id: str) -> List[Dict[str, Any]]:
-    # Web GTM googtag per Postman "Create Base Tag (Google Tag) for GA4"; tagId + send_page_view only for client-only deploy.
-    return [
-        {"type": "template", "key": "tagId", "value": measurement_id},
-        {
-            "type": "list",
-            "key": "configSettingsTable",
-            "list": [
-                {
-                    "type": "map",
-                    "map": [
-                        {"type": "template", "key": "parameter", "value": "send_page_view"},
-                        {"type": "template", "key": "parameterValue", "value": "true"},
-                    ],
-                },
-            ],
-        },
-    ]
-
-
-def _parse_tagging_server_url_optional(raw: Optional[str]) -> Optional[str]:
-    s = (raw or "").strip()
-    if not s:
-        return None
-    p = urllib.parse.urlparse(s)
-    if p.scheme not in ("http", "https") or not p.netloc:
-        raise ValueError(
-            "Server tagging URL must be http(s) with a host, e.g. https://sgtm.example.com"
-        )
-    return s
-
-
-def _build_container_put_tagging_server_urls_body(container_get: Dict[str, Any], urls: List[str]) -> Dict[str, Any]:
-    put_body: Dict[str, Any] = {
-        "name": container_get.get("name") or "Container",
-        "usageContext": container_get.get("usageContext") or ["server"],
-        "taggingServerUrls": urls,
-    }
-    fp = container_get.get("fingerprint")
-    if fp is not None:
-        put_body["fingerprint"] = fp
-    return put_body
-
-
-def _sync_put_container_tagging_server_urls(
-    http_client: httpx.Client,
-    headers: Dict[str, str],
-    account_id: str,
-    container_id: str,
-    urls: List[str],
-) -> None:
-    if not urls:
-        return
-    path = f"https://tagmanager.googleapis.com/tagmanager/v2/accounts/{account_id}/containers/{container_id}"
-    gr = http_client.get(path, headers=headers)
-    if gr.status_code != 200:
-        raise RuntimeError(f"Failed to load GTM container for taggingServerUrls: {gr.status_code} {gr.text}")
-    data = gr.json() if gr.headers.get("content-type", "").startswith("application/json") else {}
-    put_body = _build_container_put_tagging_server_urls_body(data, urls)
-    pr = http_client.put(path, headers=headers, json=put_body)
-    if pr.status_code not in (200, 201):
-        raise RuntimeError(f"Failed to set taggingServerUrls on container: {pr.status_code} {pr.text}")
-    logger.info("GTM taggingServerUrls applied container_id=%s urls=%s", container_id, urls)
-
-
-async def _async_put_container_tagging_server_urls(
-    http_client: httpx.AsyncClient,
-    access_token: str,
-    account_id: str,
-    container_id: str,
-    urls: List[str],
-) -> None:
-    if not urls:
-        return
-    path = f"https://tagmanager.googleapis.com/tagmanager/v2/accounts/{account_id}/containers/{container_id}"
-    h = {"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"}
-    gr = await http_client.get(path, headers=h)
-    if gr.status_code != 200:
-        raise RuntimeError(f"Failed to load GTM container for taggingServerUrls: {gr.status_code} {gr.text}")
-    data = gr.json() if gr.headers.get("content-type", "").startswith("application/json") else {}
-    put_body = _build_container_put_tagging_server_urls_body(data, urls)
-    pr = await http_client.put(path, headers=h, json=put_body)
-    if pr.status_code not in (200, 201):
-        raise RuntimeError(f"Failed to set taggingServerUrls on container: {pr.status_code} {pr.text}")
-    logger.info("GTM configure: taggingServerUrls applied container_id=%s urls=%s", container_id, urls)
-
-
-def _execute_gtm_implementation_with_db_update(
-    implementation_id: str,
-    config_id: int,
-    heal_context: Optional[Dict[str, Any]] = None,
-    actor_user_id: Optional[int] = None,
-    actor_email: Optional[str] = None,
-    project_id: Optional[int] = None,
-) -> None:
-    db = Session(engine)
-    logs: List[Dict[str, Any]] = []
-    total_steps = 8
-    steps = [
-        _gtm_step("validate_auth", "Validate Authentication", "Validate OAuth refresh-token flow"),
-        _gtm_step("verify_workspace", "Verify Workspace", "Validate GTM account/container/workspace access"),
-        _gtm_step("create_variable", "Create Data Layer Variables", "Create required data layer variables in GTM"),
-        _gtm_step("create_trigger", "Create Triggers", "Create custom event triggers in GTM"),
-        _gtm_step(
-            "create_base_googtag",
-            "Create Base Google Tag",
-            "Create Google Tag (googtag) for GA4 with All Pages trigger",
-        ),
-        _gtm_step("create_tag", "Create GA4 Tags", "Create GA4 event tags in GTM"),
-        _gtm_step("create_version", "Create Version", "Create GTM container version"),
-        _gtm_step("publish_version", "Publish Version", "Publish GTM container version"),
-    ]
-
-    try:
-        config = db.get(AutotagConfigureDB, config_id)
-        if not config:
-            return
-
-        schema = json.loads(config.auto_tag_schema_details or "{}")
-        project = db.get(ProjectDB, config.project_id) if config.project_id else None
-        account_id = str(schema.get("gtm_account_id", "")).strip()
-        container_id = str(schema.get("gtm_container_id", "")).strip()
-        workspace_id = str(schema.get("gtm_workspace_id", "")).strip()
-        client_id = str(schema.get("gtm_client_id", "")).strip()
-        client_secret = str(schema.get("gtm_client_secret", "")).strip()
-        refresh_token = str(schema.get("gtm_refresh_token", "")).strip()
-        measurement_id = str(schema.get("gtm_measurement_id", "")).strip()
-        deploy_type = str(schema.get("gtm_deploy_type", "client")).strip().lower()
-        if deploy_type not in ("client", "server"):
-            deploy_type = "client"
-        deploy_type_label = "Server Side GTM Deploy" if deploy_type == "server" else "Client Side GTM Deploy"
-        if deploy_type == "server":
-            total_steps = 9
-            steps = [
-                _gtm_step("validate_auth", "Validate Authentication", "Validate OAuth refresh-token flow"),
-                _gtm_step("verify_workspace", "Verify Workspace", "Validate GTM account/container/workspace access"),
-                _gtm_step(
-                    "configure_server_container",
-                    "Server Container",
-                    "Verify server GTM container and apply tagging server URL (taggingServerUrls)",
-                ),
-                _gtm_step("ensure_server_client", "Verify/Create Server Client", "Fetch server client list and create GTM client when missing"),
-                _gtm_step(
-                    "create_builtin_variable",
-                    "Create Built-in Variables",
-                    "Enable Client Name and Visitor Region built-in variables",
-                ),
-                _gtm_step("create_custom_trigger", "Create Custom Trigger", "Create Server GTM custom trigger"),
-                _gtm_step("create_server_ga4_tag", "Create GA4 Tags", "Create Server GTM GA4 tag (sgtmgaaw)"),
-                _gtm_step("create_version", "Create Version", "Create GTM container version"),
-                _gtm_step("publish_version", "Publish Version", "Publish GTM container version"),
-            ]
-        project_key = _build_project_key(schema, config_id, project)
-
-        if not workspace_id:
-            workspace_id = "1"
-
-        logs.append(_gtm_log("INFO", f"Starting {deploy_type_label} implementation"))
-        _save_gtm_progress(db, config, status="running", current_step=0, total_steps=total_steps, steps=steps, logs=logs)
-
-        # Step 1: auth
-        steps[0] = _gtm_step("validate_auth", "Validate Authentication", "Validate OAuth refresh-token flow", "running")
-        _save_gtm_progress(db, config, status="running", current_step=1, total_steps=total_steps, steps=steps, logs=logs)
-        access_token = _token_from_refresh(client_id, client_secret, refresh_token)
-        logs.append(_gtm_log("SUCCESS", "OAuth token generated successfully"))
-        steps[0] = _gtm_step("validate_auth", "Validate Authentication", "Validate OAuth refresh-token flow", "completed")
-        _save_gtm_progress(db, config, status="running", current_step=1, total_steps=total_steps, steps=steps, logs=logs)
-
-        headers = {
-            "Authorization": f"Bearer {access_token}",
-            "Content-Type": "application/json",
-        }
-        base = f"https://tagmanager.googleapis.com/tagmanager/v2/accounts/{account_id}/containers/{container_id}/workspaces/{workspace_id}"
-
-        with httpx.Client(timeout=30.0) as client:
-            # Server GTM: single trigger + single GA4 tag; no Define Goals catalog.
-            event_definitions: List[Dict[str, Any]] = []
-            if deploy_type != "server":
-                complete_details = (
-                    db.exec(
-                        select(ProjectCompleteDetailsDB).where(
-                            ProjectCompleteDetailsDB.project_id == config.project_id,
-                            ProjectCompleteDetailsDB.is_active == True,
-                        )
-                    ).first()
-                    if config.project_id
-                    else None
-                )
-                project_data = (
-                    complete_details.project_data
-                    if complete_details and isinstance(complete_details.project_data, dict)
-                    else {}
-                )
-                scoped_override = heal_context.get("scoped_project_data") if isinstance(heal_context, dict) else None
-                if isinstance(scoped_override, dict):
-                    effective_project_data = resolve_scoped_project_data_for_heal(
-                        scoped_override,
-                        heal_context or {},
-                    )
-                else:
-                    effective_project_data = resolve_scoped_project_data_for_heal(
-                        project_data,
-                        heal_context or {},
-                    )
-                event_definitions = build_gtm_event_definitions_from_project_data(effective_project_data)
-                if not event_definitions:
-                    event_definitions = build_gtm_event_definitions_from_heal_rows(
-                        list((heal_context or {}).get("heal_rows") or [])
-                    )
-                if not event_definitions:
-                    raise RuntimeError(
-                        "No deployable GTM events found from Define Goals. "
-                        "Please complete Define Goals and ensure events have datalayer_event_name and dimensions have data_layer_path."
-                    )
-
-            heal_ctx = heal_context or {}
-            deploy_manifest = new_deploy_manifest(
-                issue_types=heal_ctx.get("issue_types"),
-                categories=heal_ctx.get("categories"),
-                deploy_all_goals=bool(heal_ctx.get("deploy_all_goals")),
-                row_keys=heal_ctx.get("row_keys"),
-                healed_by_email=actor_email,
-                healed_by_user_id=actor_user_id,
-                event_names=[
-                    str(e.get("event_name", "")).strip()
-                    for e in event_definitions
-                    if str(e.get("event_name", "")).strip()
-                ],
-            )
-
-            # Step 2: workspace verification (auto-resolve or create when prior workspace was published/deleted)
-            steps[1] = _gtm_step("verify_workspace", "Verify Workspace", "Validate GTM account/container/workspace access", "running")
-            _save_gtm_progress(db, config, status="running", current_step=2, total_steps=total_steps, steps=steps, logs=logs)
-            original_workspace_id = workspace_id
-            workspace_name = str(schema.get("gtm_workspace_name") or "").strip()
-            workspace_id, created_workspace = resolve_or_create_deploy_workspace(
-                client,
-                headers,
-                account_id,
-                container_id,
-                preferred_workspace_id=workspace_id,
-                preferred_workspace_name=workspace_name or None,
-            )
-            base = workspace_api_base(account_id, container_id, workspace_id)
-            ws_resp = _gtm_request_with_retry(
-                client,
-                "GET",
-                base,
-                headers=headers,
-            )
-            if ws_resp.status_code != 200:
-                workspace_id = create_container_workspace(
-                    client,
-                    headers,
-                    account_id,
-                    container_id,
-                    name=workspace_name or None,
-                )
-                created_workspace = True
-                base = workspace_api_base(account_id, container_id, workspace_id)
-                ws_resp = _gtm_request_with_retry(
-                    client,
-                    "GET",
-                    base,
-                    headers=headers,
-                )
-                if ws_resp.status_code != 200:
-                    raise RuntimeError(
-                        f"Workspace verification failed: {ws_resp.status_code} {ws_resp.text}"
-                    )
-            if workspace_id != original_workspace_id or created_workspace:
-                persist_workspace_on_config(config, workspace_id)
-                schema["gtm_workspace_id"] = workspace_id
-                deploy_manifest["workspace_id_used"] = workspace_id
-                db.add(config)
-                db.commit()
-                if created_workspace:
-                    logs.append(
-                        _gtm_log(
-                            "INFO",
-                            f"Previous GTM workspace unavailable; created new workspace {workspace_id}",
-                        )
-                    )
-                else:
-                    logs.append(
-                        _gtm_log(
-                            "INFO",
-                            f"Previous GTM workspace unavailable; using workspace {workspace_id}",
-                        )
-                    )
-            logs.append(_gtm_log("SUCCESS", "Workspace verified successfully"))
-            steps[1] = _gtm_step("verify_workspace", "Verify Workspace", "Validate GTM account/container/workspace access", "completed")
-            _save_gtm_progress(db, config, status="running", current_step=2, total_steps=total_steps, steps=steps, logs=logs)
-
-            if deploy_type == "server":
-                # Step 3: server container (verify + taggingServerUrls)
-                steps[2] = _gtm_step(
-                    "configure_server_container",
-                    "Server Container",
-                    "Verify server GTM container and apply tagging server URL (taggingServerUrls)",
-                    "running",
-                )
-                _save_gtm_progress(db, config, status="running", current_step=3, total_steps=total_steps, steps=steps, logs=logs)
-                container_resource_url = (
-                    f"https://tagmanager.googleapis.com/tagmanager/v2/accounts/{account_id}/containers/{container_id}"
-                )
-                cverify = _gtm_request_with_retry(client, "GET", container_resource_url, headers=headers)
-                if cverify.status_code != 200:
-                    raise RuntimeError(
-                        f"Server GTM container verification failed: {cverify.status_code} {cverify.text}"
-                    )
-                logs.append(
-                    _gtm_log(
-                        "SUCCESS",
-                        f"Server GTM container verified (containerId={container_id})",
-                    )
-                )
-                try:
-                    tagging_impl = _parse_tagging_server_url_optional(str(schema.get("gtm_server_tagging_url") or ""))
-                except ValueError as ve:
-                    raise RuntimeError(str(ve)) from ve
-                tagging_urls_updated = False
-                if tagging_impl:
-                    _sync_put_container_tagging_server_urls(
-                        client, headers, account_id, container_id, [tagging_impl]
-                    )
-                    tagging_urls_updated = True
-                    logs.append(
-                        _gtm_log("SUCCESS", f"taggingServerUrls set on server container: {tagging_impl}")
-                    )
-                else:
-                    logs.append(_gtm_log("INFO", "No server tagging URL in config; taggingServerUrls unchanged"))
-                steps[2] = _gtm_step(
-                    "configure_server_container",
-                    "Server Container",
-                    "Verify server GTM container and apply tagging server URL (taggingServerUrls)",
-                    "completed",
-                    result={
-                        "container_id": container_id,
-                        "tagging_server_url": tagging_impl,
-                        "tagging_server_urls_updated": tagging_urls_updated,
-                    },
-                )
-                _save_gtm_progress(db, config, status="running", current_step=3, total_steps=total_steps, steps=steps, logs=logs)
-
-                try:
-                    web_pub_impl = _require_gtm_web_public_id(str(schema.get("gtm_web_container_public_id", "") or ""))
-                except ValueError as ve:
-                    raise RuntimeError(str(ve)) from ve
-                server_client_name = _auto_server_gtm_client_name(project_key)
-                region_val = (
-                    str(schema.get("gtm_server_client_region", "") or "").strip()
-                    or GTM_SERVER_CLIENT_REGION_DEFAULT
-                )
-                param_list_impl = _server_gtm_client_parameters(web_pub_impl, region_val)
-                logger.info(
-                    "GTM server implement: ensure server client name=%s allowed_web_public_id=%s",
-                    server_client_name,
-                    web_pub_impl,
-                )
-
-                # Step 4: list/create server GTM client
-                steps[3] = _gtm_step(
-                    "ensure_server_client",
-                    "Verify/Create Server Client",
-                    "Fetch server client list and create GTM client when missing",
-                    "running",
-                )
-                _save_gtm_progress(db, config, status="running", current_step=4, total_steps=total_steps, steps=steps, logs=logs)
-                clients_resp = _gtm_request_with_retry(client, "GET", f"{base}/clients", headers=headers)
-                if clients_resp.status_code != 200:
-                    raise RuntimeError(f"Failed to list server clients: {clients_resp.status_code} {clients_resp.text}")
-                existing_clients = clients_resp.json().get("client", []) or []
-                existing_client = next(
-                    (
-                        c
-                        for c in existing_clients
-                        if str(c.get("name", "")).strip().lower() == server_client_name.lower()
-                    ),
-                    None,
-                )
-                server_client_created = False
-                server_client_updated = False
-                server_client_id = str(existing_client.get("clientId", "")).strip() if existing_client else ""
-                if not existing_client:
-                    create_client_payload = {
-                        "name": server_client_name,
-                        "type": "gtm_client",
-                        "parameter": param_list_impl,
-                    }
-                    create_client_resp = _gtm_request_with_retry(
-                        client,
-                        "POST",
-                        f"{base}/clients",
-                        headers=headers,
-                        json_body=create_client_payload,
-                    )
-                    if create_client_resp.status_code not in [200, 201]:
-                        raise RuntimeError(
-                            f"Failed to create server GTM client: {create_client_resp.status_code} {create_client_resp.text}"
-                        )
-                    server_client_id = str(create_client_resp.json().get("clientId", "")).strip()
-                    server_client_created = True
-                else:
-                    if not server_client_id:
-                        raise RuntimeError("Existing server GTM client missing clientId in API response")
-                    put_payload_impl: Dict[str, Any] = {
-                        "name": server_client_name,
-                        "type": "gtm_client",
-                        "parameter": param_list_impl,
-                    }
-                    fp_impl = existing_client.get("fingerprint")
-                    if fp_impl is not None and str(fp_impl).strip():
-                        put_payload_impl["fingerprint"] = str(fp_impl)
-                    put_client_resp = _gtm_request_with_retry(
-                        client,
-                        "PUT",
-                        f"{base}/clients/{server_client_id}",
-                        headers=headers,
-                        json_body=put_payload_impl,
-                    )
-                    if put_client_resp.status_code not in [200, 201]:
-                        raise RuntimeError(
-                            f"Failed to update server GTM client: {put_client_resp.status_code} {put_client_resp.text}"
-                        )
-                    server_client_updated = True
-                logs.append(
-                    _gtm_log(
-                        "SUCCESS",
-                        f"Server client ready: {server_client_name} (created={server_client_created}, updated={server_client_updated}, web_public_id={web_pub_impl})",
-                    )
-                )
-                steps[3] = _gtm_step(
-                    "ensure_server_client",
-                    "Verify/Create Server Client",
-                    "Fetch server client list and create GTM client when missing",
-                    "completed",
-                    result={
-                        "client_name": server_client_name,
-                        "client_id": server_client_id,
-                        "created": server_client_created,
-                        "updated": server_client_updated,
-                        "web_container_public_id": web_pub_impl,
-                        "existing_count": len(existing_clients),
-                    },
-                )
-                _save_gtm_progress(db, config, status="running", current_step=4, total_steps=total_steps, steps=steps, logs=logs)
-
-                # Read existing triggers/tags once for upsert (single custom trigger + single GA4 tag).
-                existing_triggers_by_name: Dict[str, Dict[str, Any]] = {}
-                trigs_list_resp = _gtm_request_with_retry(client, "GET", f"{base}/triggers", headers=headers)
-                if trigs_list_resp.status_code == 200:
-                    for item in trigs_list_resp.json().get("trigger", []) or []:
-                        name = str(item.get("name", "")).strip()
-                        if name:
-                            existing_triggers_by_name[name] = item
-
-                existing_tags_by_name: Dict[str, Dict[str, Any]] = {}
-                tags_list_resp = _gtm_request_with_retry(client, "GET", f"{base}/tags", headers=headers)
-                if tags_list_resp.status_code == 200:
-                    for item in tags_list_resp.json().get("tag", []) or []:
-                        name = str(item.get("name", "")).strip()
-                        if name:
-                            existing_tags_by_name[name] = item
-
-                created_triggers = 0
-                updated_triggers = 0
-
-                # Step 5: enable built-ins used by server client (Client Name trigger + Visitor Region in client region field).
-                steps[4] = _gtm_step(
-                    "create_builtin_variable",
-                    "Create Built-in Variables",
-                    "Enable Client Name and Visitor Region built-in variables",
-                    "running",
-                )
-                _save_gtm_progress(db, config, status="running", current_step=5, total_steps=total_steps, steps=steps, logs=logs)
-                built_in_payload = {"type": "clientName", "name": "Client Name"}
-                built_in_resp = _gtm_request_with_retry(
-                    client,
-                    "POST",
-                    f"{base}/built_in_variables",
-                    headers=headers,
-                    json_body=built_in_payload,
-                )
-                built_in_created = built_in_resp.status_code in [200, 201]
-                if not built_in_created:
-                    built_in_error_text = (built_in_resp.text or "").lower()
-                    if "already" not in built_in_error_text:
-                        raise RuntimeError(
-                            f"Built-in variable creation failed: {built_in_resp.status_code} {built_in_resp.text}"
-                        )
-                logs.append(_gtm_log("SUCCESS", "Built-in variable 'Client Name' is ready"))
-                # Region field on the server client uses {{Visitor Region}}; enable that built-in or publish validation may fail.
-                built_in_region_payload = {"type": "visitorRegion", "name": "Visitor Region"}
-                built_in_region_resp = _gtm_request_with_retry(
-                    client,
-                    "POST",
-                    f"{base}/built_in_variables",
-                    headers=headers,
-                    json_body=built_in_region_payload,
-                )
-                built_in_region_ok = built_in_region_resp.status_code in [200, 201]
-                if not built_in_region_ok:
-                    region_err = (built_in_region_resp.text or "").lower()
-                    if "already" not in region_err:
-                        raise RuntimeError(
-                            f"Built-in variable Visitor Region failed: {built_in_region_resp.status_code} {built_in_region_resp.text}"
-                        )
-                logs.append(_gtm_log("SUCCESS", "Built-in variable 'Visitor Region' is ready"))
-                steps[4] = _gtm_step(
-                    "create_builtin_variable",
-                    "Create Built-in Variables",
-                    "Enable Client Name and Visitor Region built-in variables",
-                    "completed",
-                    result={"created": built_in_created, "visitor_region": built_in_region_ok},
-                )
-                _save_gtm_progress(db, config, status="running", current_step=5, total_steps=total_steps, steps=steps, logs=logs)
-
-                # Step 6: create custom trigger (single)
-                steps[5] = _gtm_step("create_custom_trigger", "Create Custom Trigger", "Create Server GTM custom trigger", "running")
-                _save_gtm_progress(db, config, status="running", current_step=6, total_steps=total_steps, steps=steps, logs=logs)
-                custom_trigger_name = f"AA|TRG|{project_key}|server_custom"
-                custom_trigger_payload = {
-                    "name": custom_trigger_name,
-                    "type": "always",
-                    "filter": [
-                        {
-                            "type": "contains",
-                            "parameter": [
-                                {"type": "template", "key": "arg0", "value": "{{Client Name}}"},
-                                {"type": "template", "key": "arg1", "value": "gtm"},
-                            ],
-                        }
-                    ],
-                }
-                existing_custom = existing_triggers_by_name.get(custom_trigger_name)
-                if existing_custom and existing_custom.get("triggerId"):
-                    custom_trigger_id = str(existing_custom.get("triggerId"))
-                    custom_resp = _gtm_request_with_retry(
-                        client,
-                        "PUT",
-                        f"{base}/triggers/{custom_trigger_id}",
-                        headers=headers,
-                        json_body=custom_trigger_payload,
-                    )
-                    if custom_resp.status_code not in [200, 201]:
-                        raise RuntimeError(f"Custom trigger update failed: {custom_resp.status_code} {custom_resp.text}")
-                    updated_triggers += 1
-                    custom_trigger_created = False
-                    record_updated(
-                        deploy_manifest,
-                        "triggers",
-                        custom_trigger_id,
-                        custom_trigger_name,
-                        event_name="server_custom",
-                    )
-                else:
-                    custom_resp = _gtm_request_with_retry(
-                        client,
-                        "POST",
-                        f"{base}/triggers",
-                        headers=headers,
-                        json_body=custom_trigger_payload,
-                    )
-                    if custom_resp.status_code not in [200, 201]:
-                        raise RuntimeError(f"Custom trigger creation failed: {custom_resp.status_code} {custom_resp.text}")
-                    custom_trigger_id = str(custom_resp.json().get("triggerId", ""))
-                    created_triggers += 1
-                    custom_trigger_created = True
-                    record_created(
-                        deploy_manifest,
-                        "triggers",
-                        custom_trigger_id,
-                        custom_trigger_name,
-                        event_name="server_custom",
-                    )
-                logs.append(_gtm_log("SUCCESS", "Server custom trigger is ready"))
-                steps[5] = _gtm_step(
-                    "create_custom_trigger",
-                    "Create Custom Trigger",
-                    "Create Server GTM custom trigger",
-                    "completed",
-                    result={"trigger_id": custom_trigger_id, "created": custom_trigger_created},
-                )
-                _save_gtm_progress(db, config, status="running", current_step=6, total_steps=total_steps, steps=steps, logs=logs)
-
-                # Step 7: single GA4 tag (sgtmgaaw) on custom trigger only
-                steps[6] = _gtm_step("create_server_ga4_tag", "Create GA4 Tags", "Create Server GTM GA4 tag (sgtmgaaw)", "running")
-                _save_gtm_progress(db, config, status="running", current_step=7, total_steps=total_steps, steps=steps, logs=logs)
-                created_tags = 0
-                updated_tags = 0
-                single_ga4_tag_name = f"AA|TAG|{project_key}|server_GA4"
-                tag_payload = {
-                    "name": single_ga4_tag_name,
-                    "type": "sgtmgaaw",
-                    "parameter": [
-                        {"type": "boolean", "key": "redactVisitorIp", "value": "false"},
-                        {"type": "template", "key": "epToIncludeDropdown", "value": "all"},
-                        {"type": "template", "key": "upToIncludeDropdown", "value": "all"},
-                        {"type": "template", "key": "measurementId", "value": measurement_id},
-                    ],
-                    "firingTriggerId": [custom_trigger_id] if custom_trigger_id else [],
-                    "tagFiringOption": "oncePerEvent",
-                }
-                existing_tag = existing_tags_by_name.get(single_ga4_tag_name)
-                if existing_tag and existing_tag.get("tagId"):
-                    tag_id = str(existing_tag.get("tagId"))
-                    tag_resp = _gtm_request_with_retry(
-                        client,
-                        "PUT",
-                        f"{base}/tags/{tag_id}",
-                        headers=headers,
-                        json_body=tag_payload,
-                    )
-                    if tag_resp.status_code not in [200, 201]:
-                        raise RuntimeError(f"Server GA4 tag update failed: {tag_resp.status_code} {tag_resp.text}")
-                    updated_tags += 1
-                    record_updated(
-                        deploy_manifest,
-                        "tags",
-                        tag_id,
-                        single_ga4_tag_name,
-                        event_name="server_ga4",
-                    )
-                else:
-                    tag_resp = _gtm_request_with_retry(
-                        client,
-                        "POST",
-                        f"{base}/tags",
-                        headers=headers,
-                        json_body=tag_payload,
-                    )
-                    if tag_resp.status_code not in [200, 201]:
-                        raise RuntimeError(f"Server GA4 tag creation failed: {tag_resp.status_code} {tag_resp.text}")
-                    new_server_tag_id = str(tag_resp.json().get("tagId", "")).strip()
-                    record_created(
-                        deploy_manifest,
-                        "tags",
-                        new_server_tag_id,
-                        single_ga4_tag_name,
-                        event_name="server_ga4",
-                    )
-                    created_tags += 1
-                logs.append(_gtm_log("SUCCESS", f"Server GA4 tag synced: created {created_tags}, updated {updated_tags}"))
-                steps[6] = _gtm_step(
-                    "create_server_ga4_tag",
-                    "Create GA4 Tags",
-                    "Create Server GTM GA4 tag (sgtmgaaw)",
-                    "completed",
-                    result={"tags_created": created_tags, "tags_updated": updated_tags, "tag_name": single_ga4_tag_name},
-                )
-                _save_gtm_progress(db, config, status="running", current_step=7, total_steps=total_steps, steps=steps, logs=logs)
-
-                # Step 8: create container version
-                steps[7] = _gtm_step("create_version", "Create Version", "Create GTM container version", "running")
-                _save_gtm_progress(db, config, status="running", current_step=8, total_steps=total_steps, steps=steps, logs=logs)
-                version_resp = _gtm_request_with_retry(
-                    client,
-                    "POST",
-                    f"{base}:create_version",
-                    headers=headers,
-                    json_body={"name": f"Auto Analytics Server GTM Deploy {int(time.time())}"},
-                )
-                if version_resp.status_code not in [200, 201]:
-                    raise RuntimeError(f"Version creation failed: {version_resp.status_code} {version_resp.text}")
-                version_data = version_resp.json() if version_resp.headers.get("content-type", "").startswith("application/json") else {}
-                if isinstance(version_data, dict) and version_data.get("compilerError") is True:
-                    logs.append(
-                        _gtm_log(
-                            "WARNING",
-                            "GTM create_version set compilerError=true; continuing to publish. If publish fails, open the container in Tag Manager and fix any workspace issues.",
-                        )
-                    )
-                container_version = version_data.get("containerVersion", {}) if isinstance(version_data, dict) else {}
-                if not isinstance(container_version, dict):
-                    container_version = {}
-                new_ws = (
-                    str(version_data.get("newWorkspacePath") or "").strip()
-                    if isinstance(version_data, dict)
-                    else ""
-                )
-                if new_ws:
-                    logs.append(
-                        _gtm_log(
-                            "INFO",
-                            f"GTM created a new default workspace after versioning: {new_ws}. Update workspace ID in config before the next deploy if needed.",
-                        )
-                    )
-                version_id = str(container_version.get("containerVersionId", "")).strip()
-                if not version_id:
-                    version_path = str(container_version.get("path", "")).strip()
-                    if version_path:
-                        version_id = version_path.split("/")[-1]
-                if not version_id:
-                    raise RuntimeError("Version creation succeeded but version id not found in response")
-                publish_paths = _gtm_publish_rel_candidates(
-                    container_version, account_id, container_id, version_id
-                )
-                logs.append(
-                    _gtm_log(
-                        "INFO",
-                        f"GTM publish candidate paths: {publish_paths}",
-                    )
-                )
-                logs.append(_gtm_log("SUCCESS", f"Container version created: {version_id}"))
-                steps[7] = _gtm_step(
-                    "create_version",
-                    "Create Version",
-                    "Create GTM container version",
-                    "completed",
-                    result={"version_id": version_id, "publish_paths": publish_paths},
-                )
-                _save_gtm_progress(db, config, status="running", current_step=8, total_steps=total_steps, steps=steps, logs=logs)
-
-                # Step 9: publish version (fallback paths + try without fingerprint before with)
-                steps[8] = _gtm_step("publish_version", "Publish Version", "Publish GTM container version", "running")
-                _save_gtm_progress(db, config, status="running", current_step=9, total_steps=total_steps, steps=steps, logs=logs)
-                publish_resp = _gtm_request_publish_container_version(
-                    client,
-                    headers,
-                    container_version,
-                    account_id,
-                    container_id,
-                    version_id,
-                    rels=publish_paths,
-                )
-                if publish_resp.status_code not in [200, 201]:
-                    raise RuntimeError(f"Publish failed: {publish_resp.status_code} {publish_resp.text}")
-                logs.append(_gtm_log("SUCCESS", f"Published container version: {version_id}"))
-                steps[8] = _gtm_step(
-                    "publish_version",
-                    "Publish Version",
-                    "Publish GTM container version",
-                    "completed",
-                    result={"published_version_id": version_id},
-                )
-                _save_gtm_progress(db, config, status="running", current_step=9, total_steps=total_steps, steps=steps, logs=logs)
-                finalize_deploy_workspace_after_publish(
-                    config,
-                    workspace_id_used=workspace_id,
-                    version_data=version_data if isinstance(version_data, dict) else {},
-                    deploy_manifest=deploy_manifest,
-                )
-                if deploy_manifest.get("post_publish_workspace_id"):
-                    logs.append(
-                        _gtm_log(
-                            "INFO",
-                            f"GTM active workspace saved as {deploy_manifest['post_publish_workspace_id']}",
-                        )
-                    )
-
-                results = {
-                    "deploy_type": deploy_type,
-                    "deploy_type_label": deploy_type_label,
-                    "property_name": "GTM Server Container",
-                    "property_id": container_id,
-                    "extensions_count": 0,
-                    "data_elements_count": 0,
-                    "rules_count": created_triggers,
-                    "environments_count": 1,
-                    "head_tag_scripts": {},
-                    "tags_count": created_tags,
-                    "tags_updated": updated_tags,
-                    "triggers_updated": updated_triggers,
-                    "variables_updated": 0,
-                    "events_covered": 0,
-                    "published_version_id": version_id,
-                    "server_client_name": server_client_name,
-                    "deploy_manifest": deploy_manifest,
-                }
-                logs.append(_gtm_log("SUCCESS", "Server Side GTM deploy implementation completed successfully"))
-                append_gtm_heal_history(
-                    config,
-                    implementation_id,
-                    deploy_manifest,
-                    actor_email=actor_email,
-                    actor_user_id=actor_user_id,
-                )
-                _save_gtm_progress(
-                    db,
-                    config,
-                    status="completed",
-                    current_step=total_steps,
-                    total_steps=total_steps,
-                    steps=steps,
-                    logs=logs,
-                    results=results,
-                )
-                return
-
-            # Step 3: create all required variables
-            steps[2] = _gtm_step("create_variable", "Create Data Layer Variables", "Create required data layer variables in GTM", "running")
-            _save_gtm_progress(db, config, status="running", current_step=3, total_steps=total_steps, steps=steps, logs=logs)
-
-            # path -> variable name
-            variable_map: Dict[str, str] = {}
-            variable_id_map: Dict[str, str] = {}
-            unique_paths = sorted(
-                {
-                    path
-                    for event_def in event_definitions
-                    for path in event_def["parameters"].values()
-                }
-            )
-
-            # Existing variables by name (for deterministic upsert)
-            existing_variables_by_name: Dict[str, Dict[str, Any]] = {}
-            vars_list_resp = _gtm_request_with_retry(
-                client,
-                "GET",
-                f"{base}/variables",
-                headers=headers,
-            )
-            if vars_list_resp.status_code == 200:
-                for item in vars_list_resp.json().get("variable", []) or []:
-                    name = str(item.get("name", "")).strip()
-                    if name:
-                        existing_variables_by_name[name] = item
-
-            created_variables = 0
-            updated_variables = 0
-            for path in unique_paths:
-                var_name = f"AA|DLV|{project_key}|{_sanitize_dlv_path(path)}"
-                if deploy_type == "server":
-                    variable_payload = {
-                        "name": var_name,
-                        "type": "ed",
-                        "parameter": [
-                            {"type": "boolean", "key": "setDefaultValue", "value": "false"},
-                            {"type": "template", "key": "keyPath", "value": path},
-                        ],
-                    }
-                else:
-                    variable_payload = {
-                        "name": var_name,
-                        "type": "v",
-                        "parameter": [
-                            {"type": "integer", "key": "dataLayerVersion", "value": "2"},
-                            {"type": "boolean", "key": "setDefaultValue", "value": "false"},
-                            {"type": "template", "key": "name", "value": path},
-                        ],
-                    }
-
-                existing_var = existing_variables_by_name.get(var_name)
-                if existing_var and existing_var.get("variableId"):
-                    variable_id = str(existing_var.get("variableId"))
-                    var_resp = _gtm_request_with_retry(
-                        client,
-                        "PUT",
-                        f"{base}/variables/{variable_id}",
-                        headers=headers,
-                        json_body=variable_payload,
-                    )
-                    if var_resp.status_code not in [200, 201]:
-                        raise RuntimeError(f"Variable update failed for {path}: {var_resp.status_code} {var_resp.text}")
-                    updated_variables += 1
-                    variable_map[path] = var_name
-                    variable_id_map[path] = variable_id
-                    record_updated(
-                        deploy_manifest,
-                        "variables",
-                        variable_id,
-                        var_name,
-                    )
-                    logs.append(_gtm_log("INFO", f"Variable updated for path '{path}'"))
-                    continue
-
-                var_resp = _gtm_request_with_retry(
-                    client,
-                    "POST",
-                    f"{base}/variables",
-                    headers=headers,
-                    json_body=variable_payload,
-                )
-                if var_resp.status_code not in [200, 201]:
-                    raise RuntimeError(f"Variable creation failed for {path}: {var_resp.status_code} {var_resp.text}")
-                new_variable_id = str(var_resp.json().get("variableId", ""))
-                variable_map[path] = var_name
-                variable_id_map[path] = new_variable_id
-                record_created(
-                    deploy_manifest,
-                    "variables",
-                    new_variable_id,
-                    var_name,
-                    datalayer_path=path,
-                )
-                created_variables += 1
-                logs.append(_gtm_log("INFO", f"Variable created for path '{path}'"))
-
-            logs.append(_gtm_log("SUCCESS", f"Variables synced: created {created_variables}, updated {updated_variables}"))
-            steps[2] = _gtm_step(
-                "create_variable",
-                "Create Data Layer Variables",
-                "Create required data layer variables in GTM",
-                "completed",
-                result={"variables_created": created_variables, "variables_updated": updated_variables},
-            )
-            _save_gtm_progress(db, config, status="running", current_step=3, total_steps=total_steps, steps=steps, logs=logs)
-
-            # Step 4: create triggers for all events
-            steps[3] = _gtm_step("create_trigger", "Create Triggers", "Create custom event triggers in GTM", "running")
-            _save_gtm_progress(db, config, status="running", current_step=4, total_steps=total_steps, steps=steps, logs=logs)
-            trigger_map: Dict[str, str] = {}
-
-            # Existing triggers by name (for deterministic upsert)
-            existing_triggers_by_name: Dict[str, Dict[str, Any]] = {}
-            trigs_list_resp = _gtm_request_with_retry(
-                client,
-                "GET",
-                f"{base}/triggers",
-                headers=headers,
-            )
-            if trigs_list_resp.status_code == 200:
-                for item in trigs_list_resp.json().get("trigger", []) or []:
-                    name = str(item.get("name", "")).strip()
-                    if name:
-                        existing_triggers_by_name[name] = item
-
-            created_triggers = 0
-            updated_triggers = 0
-            for event_def in event_definitions:
-                event_name = str(event_def["event_name"])
-                trigger_event_name = _gtm_trigger_event_name(event_name)
-                trigger_name = f"AA|TRG|{project_key}|{_sanitize_key(event_name)}"
-                trigger_payload = {
-                    "name": trigger_name,
-                    "type": "customEvent",
-                    "customEventFilter": [
-                        {
-                            "type": "equals",
-                            "parameter": [
-                                {"type": "template", "key": "arg0", "value": "{{_event}}"},
-                                {"type": "template", "key": "arg1", "value": trigger_event_name},
-                            ],
-                        }
-                    ],
-                }
-
-                existing_trigger = existing_triggers_by_name.get(trigger_name)
-                if existing_trigger and existing_trigger.get("triggerId"):
-                    trigger_id = str(existing_trigger.get("triggerId"))
-                    trig_resp = _gtm_request_with_retry(
-                        client,
-                        "PUT",
-                        f"{base}/triggers/{trigger_id}",
-                        headers=headers,
-                        json_body=trigger_payload,
-                    )
-                    if trig_resp.status_code not in [200, 201]:
-                        raise RuntimeError(f"Trigger update failed for {event_name}: {trig_resp.status_code} {trig_resp.text}")
-                    updated_triggers += 1
-                    trigger_map[event_name] = trigger_id
-                    record_updated(
-                        deploy_manifest,
-                        "triggers",
-                        trigger_id,
-                        trigger_name,
-                        event_name=event_name,
-                    )
-                    logs.append(_gtm_log("INFO", f"Trigger updated for event '{event_name}'"))
-                    continue
-
-                trig_resp = _gtm_request_with_retry(
-                    client,
-                    "POST",
-                    f"{base}/triggers",
-                    headers=headers,
-                    json_body=trigger_payload,
-                )
-                if trig_resp.status_code not in [200, 201]:
-                    raise RuntimeError(f"Trigger creation failed for {event_name}: {trig_resp.status_code} {trig_resp.text}")
-                trigger_id = str(trig_resp.json().get("triggerId", ""))
-                trigger_map[event_name] = trigger_id
-                record_created(
-                    deploy_manifest,
-                    "triggers",
-                    trigger_id,
-                    trigger_name,
-                    event_name=event_name,
-                )
-                created_triggers += 1
-                logs.append(_gtm_log("INFO", f"Trigger created for event '{event_name}'"))
-
-            pageview_trigger_name = f"AA|TRG|{project_key}|all_pages"
-            pageview_payload = {"name": pageview_trigger_name, "type": "pageview"}
-            pv_existing = existing_triggers_by_name.get(pageview_trigger_name)
-            pageview_trigger_id = ""
-            if pv_existing and pv_existing.get("triggerId"):
-                pageview_trigger_id = str(pv_existing.get("triggerId"))
-                pv_resp = _gtm_request_with_retry(
-                    client,
-                    "PUT",
-                    f"{base}/triggers/{pageview_trigger_id}",
-                    headers=headers,
-                    json_body=pageview_payload,
-                )
-                if pv_resp.status_code not in [200, 201]:
-                    raise RuntimeError(
-                        f"All Pages trigger update failed: {pv_resp.status_code} {pv_resp.text}"
-                    )
-                updated_triggers += 1
-                record_updated(
-                    deploy_manifest,
-                    "triggers",
-                    pageview_trigger_id,
-                    pageview_trigger_name,
-                    event_name="all_pages",
-                )
-                logs.append(_gtm_log("INFO", "All Pages trigger updated for Google Tag (googtag) base"))
-            else:
-                pv_resp = _gtm_request_with_retry(
-                    client,
-                    "POST",
-                    f"{base}/triggers",
-                    headers=headers,
-                    json_body=pageview_payload,
-                )
-                if pv_resp.status_code not in [200, 201]:
-                    raise RuntimeError(
-                        f"All Pages trigger creation failed: {pv_resp.status_code} {pv_resp.text}"
-                    )
-                pageview_trigger_id = str(pv_resp.json().get("triggerId", "")).strip()
-                if not pageview_trigger_id:
-                    raise RuntimeError("All Pages trigger created but triggerId missing in GTM response")
-                record_created(
-                    deploy_manifest,
-                    "triggers",
-                    pageview_trigger_id,
-                    pageview_trigger_name,
-                    event_name="all_pages",
-                )
-                created_triggers += 1
-                existing_triggers_by_name[pageview_trigger_name] = {
-                    "name": pageview_trigger_name,
-                    "triggerId": pageview_trigger_id,
-                }
-                logs.append(_gtm_log("INFO", "All Pages trigger created for Google Tag (googtag) base"))
-
-            logs.append(_gtm_log("SUCCESS", f"Triggers synced: created {created_triggers}, updated {updated_triggers}"))
-            steps[3] = _gtm_step(
-                "create_trigger",
-                "Create Triggers",
-                "Create custom event triggers in GTM",
-                "completed",
-                result={"triggers_created": created_triggers, "triggers_updated": updated_triggers},
-            )
-            _save_gtm_progress(db, config, status="running", current_step=4, total_steps=total_steps, steps=steps, logs=logs)
-
-            # Step 5: Google Tag (googtag) base on All Pages — same shape as Postman "Create Base Tag (Google Tag) for GA4 in Client GTM".
-            steps[4] = _gtm_step(
-                "create_base_googtag",
-                "Create Base Google Tag",
-                "Create Google Tag (googtag) for GA4 with All Pages trigger",
-                "running",
-            )
-            _save_gtm_progress(db, config, status="running", current_step=5, total_steps=total_steps, steps=steps, logs=logs)
-            if not re.match(r"^G-[A-Za-z0-9]+$", measurement_id):
-                raise RuntimeError(
-                    "Measurement ID is required and must be G-XXXXX format for client GTM Google Tag base"
-                )
-
-            existing_tags_by_name: Dict[str, Dict[str, Any]] = {}
-            tags_list_resp = _gtm_request_with_retry(
-                client,
-                "GET",
-                f"{base}/tags",
-                headers=headers,
-            )
-            if tags_list_resp.status_code == 200:
-                for item in tags_list_resp.json().get("tag", []) or []:
-                    name = str(item.get("name", "")).strip()
-                    if name:
-                        existing_tags_by_name[name] = item
-
-            base_tag_name = f"AA|TAG|{project_key}|google_tag_ga4"
-            googtag_payload: Dict[str, Any] = {
-                "name": base_tag_name,
-                "type": "googtag",
-                "parameter": _client_googtag_base_parameters(measurement_id),
-                "firingTriggerId": [pageview_trigger_id],
-            }
-            created_tags = 0
-            updated_tags = 0
-            existing_base = existing_tags_by_name.get(base_tag_name)
-            if existing_base and existing_base.get("tagId"):
-                base_tag_id = str(existing_base.get("tagId"))
-                base_resp = _gtm_request_with_retry(
-                    client,
-                    "PUT",
-                    f"{base}/tags/{base_tag_id}",
-                    headers=headers,
-                    json_body=googtag_payload,
-                )
-                if base_resp.status_code not in [200, 201]:
-                    raise RuntimeError(
-                        f"Google Tag base update failed: {base_resp.status_code} {base_resp.text}"
-                    )
-                updated_tags += 1
-                record_updated(
-                    deploy_manifest,
-                    "tags",
-                    base_tag_id,
-                    base_tag_name,
-                    is_base=True,
-                )
-                logs.append(_gtm_log("INFO", f"Google Tag (googtag) base updated: {base_tag_name}"))
-            else:
-                base_resp = _gtm_request_with_retry(
-                    client,
-                    "POST",
-                    f"{base}/tags",
-                    headers=headers,
-                    json_body=googtag_payload,
-                )
-                if base_resp.status_code not in [200, 201]:
-                    raise RuntimeError(
-                        f"Google Tag base creation failed: {base_resp.status_code} {base_resp.text}"
-                    )
-                new_base_id = str(base_resp.json().get("tagId", "")).strip()
-                if not new_base_id:
-                    raise RuntimeError("Google Tag base created but tagId missing in GTM response")
-                record_created(
-                    deploy_manifest,
-                    "tags",
-                    new_base_id,
-                    base_tag_name,
-                    is_base=True,
-                )
-                created_tags += 1
-                existing_tags_by_name[base_tag_name] = {"name": base_tag_name, "tagId": new_base_id}
-                logs.append(_gtm_log("INFO", f"Google Tag (googtag) base created: {base_tag_name}"))
-
-            logs.append(_gtm_log("SUCCESS", "Google Tag (googtag) base synced for GA4"))
-            steps[4] = _gtm_step(
-                "create_base_googtag",
-                "Create Base Google Tag",
-                "Create Google Tag (googtag) for GA4 with All Pages trigger",
-                "completed",
-                result={"base_googtag_name": base_tag_name, "all_pages_trigger_id": pageview_trigger_id},
-            )
-            _save_gtm_progress(db, config, status="running", current_step=5, total_steps=total_steps, steps=steps, logs=logs)
-
-            # Step 6: create GA4 event tags (gaawe) for all events
-            steps[5] = _gtm_step("create_tag", "Create GA4 Tags", "Create GA4 event tags in GTM", "running")
-            _save_gtm_progress(db, config, status="running", current_step=6, total_steps=total_steps, steps=steps, logs=logs)
-            for event_def in event_definitions:
-                event_name = str(event_def["event_name"])
-                tag_event_name = _gtm_trigger_event_name(event_name)
-                params: Dict[str, str] = event_def["parameters"]
-                event_settings_list = []
-                for param_name, dl_path in params.items():
-                    variable_name = variable_map.get(dl_path)
-                    if not variable_name:
-                        continue
-                    event_settings_list.append(
-                        {
-                            "type": "map",
-                            "map": [
-                                {"type": "template", "key": "parameter", "value": param_name},
-                                {"type": "template", "key": "parameterValue", "value": f"{{{{{variable_name}}}}}"},
-                            ],
-                        }
-                    )
-
-                tag_name = f"AA|TAG|{project_key}|{_sanitize_key(event_name)}|GA4"
-                if deploy_type == "server":
-                    tag_payload = {
-                        "name": tag_name,
-                        "type": "sgtmgaaw",
-                        "parameter": [
-                            {"type": "boolean", "key": "redactVisitorIp", "value": "false"},
-                            {"type": "template", "key": "epToIncludeDropdown", "value": "all"},
-                            {"type": "template", "key": "upToIncludeDropdown", "value": "all"},
-                            {"type": "template", "key": "measurementId", "value": measurement_id},
-                        ],
-                        "firingTriggerId": [trigger_map.get(event_name)] if trigger_map.get(event_name) else [],
-                        "tagFiringOption": "oncePerEvent",
-                    }
-                else:
-                    tag_payload = {
-                        "name": tag_name,
-                        "type": "gaawe",
-                        "parameter": [
-                            {"type": "boolean", "key": "sendEcommerceData", "value": "false"},
-                            {"type": "list", "key": "eventSettingsTable", "list": event_settings_list},
-                            {"type": "template", "key": "eventName", "value": tag_event_name},
-                            {"type": "template", "key": "measurementIdOverride", "value": measurement_id},
-                        ],
-                        "firingTriggerId": [trigger_map.get(event_name)] if trigger_map.get(event_name) else [],
-                        "tagFiringOption": "oncePerEvent",
-                    }
-
-                existing_tag = existing_tags_by_name.get(tag_name)
-                if existing_tag and existing_tag.get("tagId"):
-                    tag_id = str(existing_tag.get("tagId"))
-                    tag_resp = _gtm_request_with_retry(
-                        client,
-                        "PUT",
-                        f"{base}/tags/{tag_id}",
-                        headers=headers,
-                        json_body=tag_payload,
-                    )
-                    if tag_resp.status_code not in [200, 201]:
-                        raise RuntimeError(f"Tag update failed for {event_name}: {tag_resp.status_code} {tag_resp.text}")
-                    updated_tags += 1
-                    record_updated(
-                        deploy_manifest,
-                        "tags",
-                        tag_id,
-                        tag_name,
-                        event_name=event_name,
-                    )
-                    logs.append(_gtm_log("INFO", f"GA4 tag updated for event '{event_name}'"))
-                    continue
-
-                tag_resp = _gtm_request_with_retry(
-                    client,
-                    "POST",
-                    f"{base}/tags",
-                    headers=headers,
-                    json_body=tag_payload,
-                )
-                if tag_resp.status_code not in [200, 201]:
-                    raise RuntimeError(f"Tag creation failed for {event_name}: {tag_resp.status_code} {tag_resp.text}")
-                new_tag_id = str(tag_resp.json().get("tagId", "")).strip()
-                record_created(
-                    deploy_manifest,
-                    "tags",
-                    new_tag_id,
-                    tag_name,
-                    event_name=event_name,
-                )
-                created_tags += 1
-                logs.append(_gtm_log("INFO", f"GA4 tag created for event '{event_name}'"))
-
-            logs.append(_gtm_log("SUCCESS", f"Tags synced: created {created_tags}, updated {updated_tags}"))
-            steps[5] = _gtm_step(
-                "create_tag",
-                "Create GA4 Tags",
-                "Create GA4 event tags in GTM",
-                "completed",
-                result={"tags_created": created_tags, "tags_updated": updated_tags},
-            )
-            _save_gtm_progress(db, config, status="running", current_step=6, total_steps=total_steps, steps=steps, logs=logs)
-
-            # Step 7: create container version
-            steps[6] = _gtm_step("create_version", "Create Version", "Create GTM container version", "running")
-            _save_gtm_progress(db, config, status="running", current_step=7, total_steps=total_steps, steps=steps, logs=logs)
-            version_resp = _gtm_request_with_retry(
-                client,
-                "POST",
-                f"{base}:create_version",
-                headers=headers,
-                json_body={"name": f"Auto Analytics GTM Deploy {int(time.time())}"},
-            )
-            if version_resp.status_code not in [200, 201]:
-                raise RuntimeError(f"Version creation failed: {version_resp.status_code} {version_resp.text}")
-            version_data = version_resp.json() if version_resp.headers.get("content-type", "").startswith("application/json") else {}
-            if isinstance(version_data, dict) and version_data.get("compilerError") is True:
-                logs.append(
-                    _gtm_log(
-                        "WARNING",
-                        "GTM create_version set compilerError=true; continuing to publish. If publish fails, open the container in Tag Manager and fix any workspace issues.",
-                    )
-                )
-            container_version = version_data.get("containerVersion", {}) if isinstance(version_data, dict) else {}
-            if not isinstance(container_version, dict):
-                container_version = {}
-            new_ws = (
-                str(version_data.get("newWorkspacePath") or "").strip()
-                if isinstance(version_data, dict)
-                else ""
-            )
-            if new_ws:
-                logs.append(
-                    _gtm_log(
-                        "INFO",
-                        f"GTM created a new default workspace after versioning: {new_ws}. Update workspace ID in config before the next deploy if needed.",
-                    )
-                )
-            version_id = str(container_version.get("containerVersionId", "")).strip()
-            if not version_id:
-                version_path = str(container_version.get("path", "")).strip()
-                if version_path:
-                    version_id = version_path.split("/")[-1]
-            if not version_id:
-                raise RuntimeError("Version creation succeeded but version id not found in response")
-            publish_paths = _gtm_publish_rel_candidates(
-                container_version, account_id, container_id, version_id
-            )
-            logs.append(
-                _gtm_log(
-                    "INFO",
-                    f"GTM publish candidate paths: {publish_paths}",
-                )
-            )
-            logs.append(_gtm_log("SUCCESS", f"Container version created: {version_id}"))
-            steps[6] = _gtm_step(
-                "create_version",
-                "Create Version",
-                "Create GTM container version",
-                "completed",
-                result={"version_id": version_id, "publish_paths": publish_paths},
-            )
-            _save_gtm_progress(db, config, status="running", current_step=7, total_steps=total_steps, steps=steps, logs=logs)
-
-            # Step 8: publish version (fallback paths + try without fingerprint before with)
-            steps[7] = _gtm_step("publish_version", "Publish Version", "Publish GTM container version", "running")
-            _save_gtm_progress(db, config, status="running", current_step=8, total_steps=total_steps, steps=steps, logs=logs)
-            publish_resp = _gtm_request_publish_container_version(
-                client,
-                headers,
-                container_version,
-                account_id,
-                container_id,
-                version_id,
-                rels=publish_paths,
-            )
-            if publish_resp.status_code not in [200, 201]:
-                raise RuntimeError(f"Publish failed: {publish_resp.status_code} {publish_resp.text}")
-            logs.append(_gtm_log("SUCCESS", f"Published container version: {version_id}"))
-            steps[7] = _gtm_step(
-                "publish_version",
-                "Publish Version",
-                "Publish GTM container version",
-                "completed",
-                result={"published_version_id": version_id},
-            )
-            _save_gtm_progress(db, config, status="running", current_step=8, total_steps=total_steps, steps=steps, logs=logs)
-            finalize_deploy_workspace_after_publish(
-                config,
-                workspace_id_used=workspace_id,
-                version_data=version_data if isinstance(version_data, dict) else {},
-                deploy_manifest=deploy_manifest,
-            )
-            if deploy_manifest.get("post_publish_workspace_id"):
-                logs.append(
-                    _gtm_log(
-                        "INFO",
-                        f"GTM active workspace saved as {deploy_manifest['post_publish_workspace_id']}",
-                    )
-                )
-
-            results = {
-                "deploy_type": deploy_type,
-                "deploy_type_label": deploy_type_label,
-                "property_name": "GTM Container",
-                "property_id": container_id,
-                "extensions_count": 0,
-                "data_elements_count": created_variables,
-                "rules_count": created_triggers,
-                "environments_count": 1,
-                "head_tag_scripts": {},
-                "tags_count": created_tags,
-                "tags_updated": updated_tags,
-                "triggers_updated": updated_triggers,
-                "variables_updated": updated_variables,
-                "events_covered": len(event_definitions),
-                "published_version_id": version_id,
-                "deploy_manifest": deploy_manifest,
-            }
-            logs.append(_gtm_log("SUCCESS", "GTM deploy implementation completed successfully"))
-            append_gtm_heal_history(
-                config,
-                implementation_id,
-                deploy_manifest,
-                actor_email=actor_email,
-                actor_user_id=actor_user_id,
-            )
-            _save_gtm_progress(
-                db, config,
-                status="completed",
-                current_step=total_steps,
-                total_steps=total_steps,
-                steps=steps,
-                logs=logs,
-                results=results,
-            )
-            log_activity_for_actor(
-                db,
-                actor_user_id=actor_user_id,
-                actor_email=actor_email,
-                category="deploy",
-                action="GTM_DEPLOY_COMPLETE",
-                description=f"Completed GTM deploy for project {project_id or config.project_id}",
-                details={
-                    "project_id": project_id or config.project_id,
-                    "config_id": config_id,
-                    "implementation_id": implementation_id,
-                    "platform": "gtm",
-                    "deploy_type": deploy_type,
-                },
-            )
-            original_audit_id = (heal_context or {}).get("original_audit_id")
-            if original_audit_id:
-                from core.audit_workflow_timing import complete_auto_heal_stage
-
-                complete_auto_heal_stage(
-                    int(original_audit_id),
-                    success=True,
-                    implementation_id=implementation_id,
-                )
-    except Exception as e:
-        original_audit_id = (heal_context or {}).get("original_audit_id")
-        if original_audit_id:
-            try:
-                from core.audit_workflow_timing import complete_auto_heal_stage
-
-                complete_auto_heal_stage(
-                    int(original_audit_id),
-                    success=False,
-                    implementation_id=implementation_id,
-                )
-            except Exception as timing_error:
-                logger.warning(
-                    "Failed to record GTM Auto-Heal timing failure for audit_id=%s: %s",
-                    original_audit_id,
-                    timing_error,
-                )
-        try:
-            config = db.get(AutotagConfigureDB, config_id)
-            if config:
-                logs.append(_gtm_log("ERROR", f"GTM deployment failed: {str(e)}"))
-                _save_gtm_progress(
-                    db, config,
-                    status="error",
-                    current_step=0,
-                    total_steps=total_steps,
-                    steps=steps,
-                    logs=logs,
-                    error=str(e),
-                )
-                log_activity_for_actor(
-                    db,
-                    actor_user_id=actor_user_id,
-                    actor_email=actor_email,
-                    category="deploy",
-                    action="GTM_DEPLOY_FAILED",
-                    description=f"GTM deploy failed for project {project_id or config.project_id}",
-                    details={
-                        "project_id": project_id or config.project_id,
-                        "config_id": config_id,
-                        "implementation_id": implementation_id,
-                        "platform": "gtm",
-                        "error": str(e),
-                    },
-                )
-        except Exception as persist_error:
-            logger.error(
-                "Failed to persist GTM deploy failure state for config %s: %s",
-                config_id,
-                persist_error,
-                exc_info=True,
-                extra={"implementation_id": implementation_id},
-            )
-            try:
-                db.rollback()
-            except Exception as rollback_error:
-                logger.warning(
-                    "GTM deploy failure rollback failed for config %s: %s",
-                    config_id,
-                    rollback_error,
-                    exc_info=True,
-                )
-    finally:
-        db.close()
-
-
 @router.post("/gtm/trigger-implementation", response_model=Dict[str, Any])
 async def trigger_gtm_implementation(
     background_tasks: BackgroundTasks,
@@ -5278,7 +3515,15 @@ async def trigger_gtm_implementation(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Trigger GTM deployment process and expose progress via implementation status APIs."""
+    require_admin_deployer(current_user)
+    consumed_run_id: Optional[str] = None
     try:
+        if request.deploy_request_id:
+            # Approval replay: a placeholder config may have been superseded by the
+            # admin's later Save Configuration — run against the connected row (P3).
+            request.config_id = repoint_deploy_request_config(
+                db, request.deploy_request_id, request.project_id, request.config_id
+            )
         config = db.get(AutotagConfigureDB, request.config_id)
         if not config:
             raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
@@ -5286,6 +3531,17 @@ async def trigger_gtm_implementation(
             raise HTTPException(status_code=400, detail="Config ID and Project ID mismatch")
 
         implementation_id = f"gtm_impl_{request.config_id}_{int(datetime.now(timezone.utc).timestamp())}"
+        if request.deploy_request_id:
+            # Consume-once AFTER validation so a rejected/duplicate approval never
+            # leaves the config stamped 'implementing'.
+            consume_approved_request(
+                db,
+                request.deploy_request_id,
+                config_id=request.config_id,
+                action=ACTION_HEAL,
+                implementation_id=implementation_id,
+            )
+            consumed_run_id = implementation_id
         config.implementation_id = implementation_id
         config.auto_tag_status = "implementing"
         config.updated_at = datetime.now(timezone.utc)
@@ -5316,7 +3572,7 @@ async def trigger_gtm_implementation(
         }
         if request.original_audit_id:
             heal_context["original_audit_id"] = request.original_audit_id
-            from core.audit_workflow_timing import start_auto_heal_stage
+            from core.audit.workflow_timing import start_auto_heal_stage
 
             start_auto_heal_stage(
                 request.original_audit_id,
@@ -5339,14 +3595,40 @@ async def trigger_gtm_implementation(
             },
         )
 
-        background_tasks.add_task(
-            _execute_gtm_implementation_with_db_update,
-            implementation_id,
-            request.config_id,
-            heal_context,
-            actor_user_id,
-            actor_email,
-            request.project_id,
+        start_heal_kwargs = dict(
+            platform="gtm",
+            heal_rows=list(request.heal_rows or []),
+            config={
+                "implementation_id": implementation_id,
+                "config_id": request.config_id,
+                "heal_context": heal_context,
+                "actor_user_id": actor_user_id,
+                "actor_email": actor_email,
+                "project_id": request.project_id,
+                "skip_activity_log": True,
+                "skip_publish_proof": True,
+            },
+        )
+        from core.jobs.types import JOB_HEAL
+        from core.jobs.worker import enqueue_and_dispatch
+
+        heal_payload: Dict[str, Any] = {
+            "platform": start_heal_kwargs["platform"],
+            "heal_rows": start_heal_kwargs["heal_rows"],
+            "config": start_heal_kwargs["config"],
+            "implementation_id": implementation_id,
+            "project_id": request.project_id,
+        }
+        if request.deploy_request_id:
+            heal_payload["deploy_request_bound"] = {
+                "deploy_request_id": request.deploy_request_id,
+                "implementation_id": implementation_id,
+                "config_id": request.config_id,
+            }
+        enqueue_and_dispatch(
+            JOB_HEAL,
+            heal_payload,
+            background_tasks=background_tasks,
         )
 
         return {
@@ -5357,8 +3639,13 @@ async def trigger_gtm_implementation(
             "message": "GTM implementation started successfully",
         }
     except HTTPException:
+        if consumed_run_id:
+            # Failed between consume and dispatch: give the approval back.
+            release_consumed_request(db, request.deploy_request_id, consumed_run_id)
         raise
     except Exception as e:
+        if consumed_run_id:
+            release_consumed_request(db, request.deploy_request_id, consumed_run_id)
         logger.error(f"Error triggering GTM implementation: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error triggering GTM implementation: {str(e)}")
 
@@ -5375,137 +3662,23 @@ async def preview_adobe_send_beacon_heal(
     Event → Set Variables → Send Beacon → Clear Variables chain before deploy.
     """
     try:
-        heal_context = {
-            "issue_types": list(request.issue_types or []),
-            "categories": list(request.categories or []),
-            "scenario_ids": list(request.scenario_ids or []),
-            "deploy_all_goals": bool(request.deploy_all_goals),
-            "row_keys": list(request.row_keys or []),
-            "heal_rows": list(request.heal_rows or []),
-            "scoped_project_data": request.scoped_project_data,
-        }
-        project_data = request.project_data if isinstance(request.project_data, dict) else {}
-        heal_plan = build_adobe_deploy_plan(project_data, heal_context)
-        scoped_project_data = heal_plan.get("scoped_project_data") or resolve_scoped_project_data_for_heal(
-            project_data,
-            heal_context,
+        from core.heal.launch.core.send_beacon_preview import (
+            preview_adobe_send_beacon_heal as build_preview,
         )
-        validation_error = validate_heal_deploy_project_data(scoped_project_data, heal_context)
-        deploy_xdr_config = {**scoped_project_data}
+
         service = AutotagService()
-        rules = service.extract_rules(deploy_xdr_config)
-        data_elements = service.extract_data_elements(deploy_xdr_config)
-        data_elements_map = {
-            str(item.get("evar_name") or "").strip(): str(item.get("name") or "").strip()
-            for item in data_elements
-            if str(item.get("evar_name") or "").strip() and str(item.get("name") or "").strip()
-        }
-        send_beacon_readiness_error = validate_rules_send_beacon_readiness(
-            rules,
-            global_page_beacon_exists=True,
+        return build_preview(
+            project_data=request.project_data if isinstance(request.project_data, dict) else {},
+            issue_types=list(request.issue_types or []),
+            categories=list(request.categories or []),
+            scenario_ids=list(request.scenario_ids or []),
+            deploy_all_goals=bool(request.deploy_all_goals),
+            row_keys=list(request.row_keys or []),
+            heal_rows=list(request.heal_rows or []),
+            scoped_project_data=request.scoped_project_data,
+            extract_rules=service.extract_rules,
+            extract_data_elements=service.extract_data_elements,
         )
-        de_dependency_error = validate_data_element_dependencies(
-            rules,
-            data_elements_map,
-            known_data_element_names={
-                str(item.get("name") or "").strip()
-                for item in data_elements
-                if str(item.get("name") or "").strip()
-            },
-        )
-        mapping_error = validate_analytics_mapping_completeness(
-            rules,
-            data_elements_map,
-            global_page_beacon_exists=True,
-        )
-        validation_errors = [
-            error
-            for error in (
-                validation_error,
-                send_beacon_readiness_error,
-                de_dependency_error,
-                mapping_error,
-            )
-            if error
-        ]
-        combined_validation_error = validation_errors[0] if validation_errors else None
-        preview_extension_ids = {
-            "client-data-layer": "EX_PREVIEW_CDL",
-            "adobe-analytics": "EX_PREVIEW_AA",
-            "common-analytics-plugins": "EX_PREVIEW_CAP",
-        }
-        rule_previews: List[Dict[str, Any]] = []
-        for rule in rules:
-            if not isinstance(rule, dict):
-                continue
-            component_payloads = build_rule_component_payloads(
-                rule,
-                "RL_PREVIEW",
-                preview_extension_ids,
-                data_elements_map,
-                global_page_beacon_exists=True,
-            )
-            components = []
-            send_beacon_settings: Dict[str, Any] = {}
-            for payload in component_payloads:
-                attrs = (payload.get("data") or {}).get("attributes") or {}
-                delegate_id = str(attrs.get("delegate_descriptor_id") or "")
-                settings_raw = attrs.get("settings")
-                try:
-                    settings = json.loads(settings_raw) if isinstance(settings_raw, str) else settings_raw
-                except json.JSONDecodeError:
-                    settings = {}
-                if not isinstance(settings, dict):
-                    settings = {}
-                components.append(
-                    {
-                        "delegate_descriptor_id": delegate_id,
-                        "name": attrs.get("name"),
-                        "order": attrs.get("order"),
-                        "settings": settings,
-                    }
-                )
-                if delegate_id.endswith("::actions::send-beacon"):
-                    send_beacon_settings = settings
-            rule_previews.append(
-                {
-                    "rule_name": rule.get("name"),
-                    "trigger_type": rule.get("trigger_type"),
-                    "beacon_type": rule.get("beacon_type"),
-                    "datalayer_event_name": rule.get("event_datalayer_name"),
-                    "requires_send_beacon": rule_requires_send_beacon(
-                        rule,
-                        global_page_beacon_exists=True,
-                    ),
-                    "send_beacon_settings": send_beacon_settings or (
-                        build_send_beacon_settings(rule)
-                        if rule_requires_send_beacon(
-                            rule,
-                            global_page_beacon_exists=True,
-                        )
-                        else {}
-                    ),
-                    "components": components,
-                }
-            )
-        ready = combined_validation_error is None
-        return {
-            "ready": ready,
-            "validation_error": combined_validation_error,
-            "send_beacon_readiness_error": send_beacon_readiness_error,
-            "data_element_dependency_error": de_dependency_error,
-            "analytics_mapping_error": mapping_error,
-            "send_beacon_plan": summarize_heal_send_beacon_plan(
-                rules,
-                global_page_beacon_exists=True,
-            ),
-            "heal_plan": {
-                "scenario_ids": heal_plan.get("scenario_ids"),
-                "form_contexts": heal_plan.get("form_contexts"),
-                "actions": heal_plan.get("actions"),
-            },
-            "rules": rule_previews,
-        }
     except HTTPException:
         raise
     except Exception as e:
@@ -5521,8 +3694,16 @@ async def trigger_adobe_implementation(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Trigger scoped Adobe Launch Auto-Heal deploy on the connected property."""
+    require_admin_deployer(current_user)
     actor_user_id, actor_email = actor_fields(current_user)
+    consumed_run_id: Optional[str] = None
     try:
+        if request.deploy_request_id:
+            # Approval replay: a placeholder config may have been superseded by the
+            # admin's later Save Configuration — run against the connected row (P3).
+            request.config_id = repoint_deploy_request_config(
+                db, request.deploy_request_id, request.project_id, request.config_id
+            )
         config = db.get(AutotagConfigureDB, request.config_id)
         if not config:
             raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
@@ -5576,7 +3757,9 @@ async def trigger_adobe_implementation(
         # Release the request DB connection before Adobe API calls that may take minutes.
         close_read_session(db, context="Adobe heal trigger verification")
 
-        launch_credentials = SimpleDataProcessor.normalize_credentials(schema_details)
+        # D4: heal runs use the admin's per-login session credentials only (428
+        # when absent) — stored-schema secrets are no longer consulted here.
+        launch_credentials = resolve_deploy_credentials(current_user, schema_details)
         access_token = await AutotagService().verify_launch_deploy_access(
             launch_credentials,
             property_id=property_id,
@@ -5613,7 +3796,7 @@ async def trigger_adobe_implementation(
             project_data, heal_context
         )
         validation_error = validate_heal_deploy_project_data(scoped_project_data, heal_context)
-        from core.audit_step_tracker import (
+        from core.audit.step_tracker import (
             STEP_VALIDATION,
             log_auto_heal_step,
             resolve_audit_logger_for_original_audit,
@@ -5662,10 +3845,22 @@ async def trigger_adobe_implementation(
 
         lock_held_by_trigger = True
         try:
+            if request.deploy_request_id:
+                # Consume-once AFTER the property lock: a lock conflict (409) must
+                # never burn the approval. The finally below gives it back if
+                # anything fails before dispatch.
+                consume_approved_request(
+                    db,
+                    request.deploy_request_id,
+                    config_id=request.config_id,
+                    action=ACTION_HEAL,
+                    implementation_id=implementation_id,
+                )
+                consumed_run_id = implementation_id
             heal_deploy_step_count = 7
 
             if request.original_audit_id:
-                from core.audit_workflow_timing import start_auto_heal_stage
+                from core.audit.workflow_timing import start_auto_heal_stage
 
                 start_auto_heal_stage(
                     request.original_audit_id,
@@ -5704,7 +3899,7 @@ async def trigger_adobe_implementation(
                 write_db.add(config)
 
             implementation_request = ImplementationRequest(
-                credentials=SimpleDataProcessor.normalize_credentials(schema_details),
+                credentials=launch_credentials,
                 xdr_config={
                     **(project_details if isinstance(project_details, dict) else {}),
                     **scoped_project_data,
@@ -5746,15 +3941,40 @@ async def trigger_adobe_implementation(
                     },
                 )
 
-            background_tasks.add_task(
-                execute_autotag_implementation_with_db_update,
-                implementation_id,
-                implementation_request,
-                request.config_id,
-                actor_user_id,
-                actor_email,
-                request.project_id,
+            # Phase 2.6 — plugin path (LaunchHealExecutor), not controller legacy_execute.
+            # Deploy still uses execute_implementation for progress UI + DB; proof is
+            # available via auto_verify / LaunchProofDriver (inline proof off by default).
+            start_heal_kwargs = dict(
+                platform="launch",
+                heal_rows=list(heal_context.get("heal_rows") or []),
+                config={
+                    "implementation_id": implementation_id,
+                    "config_id": request.config_id,
+                    "project_id": request.project_id,
+                    "heal_context": heal_context,
+                    "heal_plan": heal_plan,
+                    "implementation_request": implementation_request,
+                    "credentials": launch_credentials,
+                    "xdr_config": implementation_request.xdr_config,
+                    "property_id": property_id,
+                    "existing_property_id": property_id,
+                    "actor_user_id": actor_user_id,
+                    "actor_email": actor_email,
+                    "skip_activity_log": True,
+                    "skip_publish_proof": True,
+                    "skip_proof": True,
+                },
             )
+            if request.deploy_request_id:
+                background_tasks.add_task(
+                    run_deploy_request_bound_task,
+                    request.deploy_request_id,
+                    implementation_id,
+                    request.config_id,
+                    lambda: HealOrchestrator().start_heal(**start_heal_kwargs),
+                )
+            else:
+                background_tasks.add_task(HealOrchestrator().start_heal, **start_heal_kwargs)
             lock_held_by_trigger = False
 
             return {
@@ -5772,6 +3992,9 @@ async def trigger_adobe_implementation(
         finally:
             if lock_held_by_trigger:
                 release_launch_property_deploy_lock(property_id, implementation_id)
+                if consumed_run_id:
+                    # Failed between consume and dispatch: give the approval back.
+                    release_consumed_request(db, request.deploy_request_id, consumed_run_id)
     except HTTPException:
         raise
     except Exception as e:
@@ -5786,7 +4009,7 @@ async def log_adobe_heal_validation(
 ):
     """Record Auto Heal prerequisite validation (including blockers) in application logs."""
     try:
-        from core.launch_auto_heal.core.validation_logging import log_heal_validation_result
+        from core.heal.launch.core.validation_logging import log_heal_validation_result
 
         summary = log_heal_validation_result(
             project_id=request.project_id,
@@ -5824,8 +4047,8 @@ async def run_adobe_heal_runtime_proof(
     Uses Define Goals contracts + heal row scenario identity (not per-site regex).
     """
     try:
-        from core.launch_auto_heal.core.runtime_proof import run_heal_runtime_proof
-        from core.audit_step_tracker import log_verification_step, resolve_audit_logger_for_original_audit
+        from core.heal.launch.core.runtime_proof import run_heal_runtime_proof
+        from core.audit.step_tracker import log_verification_step, resolve_audit_logger_for_original_audit
 
         result = await run_heal_runtime_proof(
             request.project_data,
@@ -5890,8 +4113,8 @@ async def compute_adobe_heal_impact(
     try:
         from sqlmodel import select
         from models import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB
-        from core.launch_auto_heal.core.impact import compute_heal_impact
-        from core.audit_weighted_scoring import scenarios_dicts_from_db_rows
+        from core.heal.launch.core.impact import compute_heal_impact
+        from core.audit.scoring import scenarios_dicts_from_db_rows
 
         audit = db.get(AnalyticsPresenceAuditDB, request.original_audit_id)
         if not audit:
@@ -5940,7 +4163,7 @@ async def persist_adobe_heal_verification(
 
         impact = None
         if request.original_audit_id:
-            from core.launch_auto_heal.core.impact import apply_heal_impact_to_audit
+            from core.heal.launch.core.impact import apply_heal_impact_to_audit
 
             impact = apply_heal_impact_to_audit(
                 db,
@@ -6019,6 +4242,143 @@ async def persist_adobe_heal_verification(
         raise HTTPException(status_code=500, detail=f"Error persisting Adobe heal verification: {str(e)}")
 
 
+def _build_aep_heal_context(request: Any, schema_details: Dict[str, Any], completion_details: Any) -> Dict[str, Any]:
+    """The heal_context an AEP heal runs with — shared by preview and trigger.
+
+    One code path builds it for BOTH endpoints, so the plan the preview fingerprints and the
+    plan the trigger recomputes can never diverge for the same request body (the no-drift
+    guarantee rests on this).
+    """
+    schema_binding = resolve_aep_schema_binding(schema_details, completion_details)
+    from core.platform.aep_websdk.config import resolve_aep_dataset_id
+
+    heal_context = {
+        "issue_types": list(request.issue_types or []),
+        "categories": list(request.categories or []),
+        "scenario_ids": list(request.scenario_ids or []),
+        "row_keys": list(request.row_keys or []),
+        "heal_rows": list(request.heal_rows or []),
+        "publish_environment": normalize_launch_publish_environment(request.publish_environment),
+        # AEP connect options saved by the configure form (auto-fetched dropdowns).
+        # publish_environment_id pins the EXACT environment the site's snippet loads
+        # (properties can carry several same-stage envs); schema/dataset come from Save
+        # Configuration (datatypes → field group → schema → dataset); tenant/sandbox
+        # feed the correlation stamping + Platform headers.
+        "publish_environment_id": str(schema_details.get("publish_environment_id") or "").strip(),
+        "aep_schema_id": schema_binding["id"],
+        "aep_schema_version": schema_binding["version"],
+        "aep_dataset_id": resolve_aep_dataset_id(schema_details, completion_details),
+        "aep_tenant": str(schema_details.get("aep_tenant") or "").strip(),
+        "datastream_id": str(schema_details.get("datastream_id") or "").strip(),
+        "aep_sandbox_name": str(
+            schema_details.get("x_sandbox_name") or schema_details.get("sandbox_name") or ""
+        ).strip(),
+    }
+    if getattr(request, "original_audit_id", None):
+        heal_context["original_audit_id"] = request.original_audit_id
+    # Target page for the heal. The orchestrator persists this as completion_details.heal_url,
+    # which the scheduled re-check's runtime proof needs to know WHICH page to re-visit.
+    # Derived defensively so an older client that sends no heal_url still yields a URL:
+    # explicit field -> a heal row's source_url -> the row key's own URL segment
+    # ("<url>::<category>::<scenario>::<idx>").
+    heal_url = str(getattr(request, "heal_url", "") or "").strip()
+    if not heal_url:
+        for row in heal_context["heal_rows"]:
+            if isinstance(row, dict):
+                candidate = str(row.get("source_url") or row.get("url") or "").strip()
+                if candidate:
+                    heal_url = candidate
+                    break
+    if not heal_url:
+        for row_key in heal_context["row_keys"]:
+            candidate = str(row_key or "").split("::")[0].strip()
+            if candidate.startswith("http"):
+                heal_url = candidate
+                break
+    if heal_url:
+        heal_context["url"] = heal_url
+        heal_context["heal_url"] = heal_url
+    return heal_context
+
+
+@router.post("/aep/heal-preview", response_model=Dict[str, Any])
+async def preview_aep_heal(
+    request: AepHealPreviewRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Preview an AEP Web SDK Auto-Heal WITHOUT writing anything to Adobe (Phase 4 "Preview first").
+
+    Computes the exact heal plan the trigger would run (same shared heal_context builder, same
+    pure ``build_aep_heal_plan``) and enriches it with read-only Reactor lookups: which rules
+    will be created vs skipped (already healed), which data elements will be created vs reused
+    (adopt-by-name), the alloy extension it attaches to, the datastream binding, and the library
+    publish. Returns a ``preview_fingerprint`` the trigger verifies so the plan applied is
+    provably the plan shown. D4: resolves Adobe credentials from the per-login session store
+    only (428 when absent) — same gate as the heal itself.
+    """
+    require_admin_deployer(current_user)
+    try:
+        config = db.get(AutotagConfigureDB, request.config_id)
+        if not config:
+            raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
+        if config.project_id != request.project_id:
+            raise HTTPException(status_code=400, detail="Config ID and Project ID mismatch")
+        try:
+            schema_details = json.loads(config.auto_tag_schema_details or "{}")
+            project_details = json.loads(config.auto_tag_project_details or "{}")
+        except json.JSONDecodeError as e:
+            raise HTTPException(status_code=400, detail=f"Invalid configuration data: {str(e)}")
+
+        # D4: previews use the admin's per-login session credentials only — 428 when absent,
+        # exactly like the heal run the preview describes.
+        deploy_credentials = resolve_deploy_credentials(current_user, schema_details)
+
+        property_id = resolve_configured_launch_property_id(schema_details)
+        if not property_id:
+            raise HTTPException(
+                status_code=400,
+                detail="No Adobe Launch property is connected to this configuration. Save configuration first, then preview.",
+            )
+
+        heal_context = _build_aep_heal_context(request, schema_details, config.completion_details)
+
+        from core.heal.aep.plan import build_aep_heal_plan
+        from core.heal.aep.preview import ReadOnlyTagsClient, build_aep_heal_preview
+        from core.platform.aep_websdk.tags_client import get_tags_client
+        from core.deploy.orchestrator import AutotagService
+
+        heal_plan = build_aep_heal_plan(project_details if isinstance(project_details, dict) else {}, heal_context)
+
+        completion = config.completion_details if isinstance(config.completion_details, dict) else {}
+        manifest = completion.get("aep_heal_manifest") if isinstance(completion.get("aep_heal_manifest"), dict) else None
+
+        service = AutotagService()
+        access_token = await service.authenticate(deploy_credentials)
+        tags_client = ReadOnlyTagsClient(
+            get_tags_client(service=service, access_token=access_token, credentials=deploy_credentials)
+        )
+
+        preview = await build_aep_heal_preview(
+            tags_client,
+            heal_plan=heal_plan,
+            manifest=manifest,
+            property_id=property_id,
+            environment=str(heal_context.get("publish_environment") or "staging"),
+            datastream_id=str(heal_context.get("datastream_id") or ""),
+            dataset_id=str(heal_context.get("aep_dataset_id") or ""),
+            schema_id=str(heal_context.get("aep_schema_id") or ""),
+        )
+        preview["config_id"] = request.config_id
+        preview["project_id"] = request.project_id
+        return preview
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"AEP heal preview failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to preview AEP Web SDK Auto-Heal: {str(e)}")
+
+
 @router.post("/aep/trigger-implementation", response_model=Dict[str, Any])
 async def trigger_aep_implementation(
     background_tasks: BackgroundTasks,
@@ -6032,8 +4392,16 @@ async def trigger_aep_implementation(
     scenarios with **empty report suites** + an **AEP marker** so ``execute_implementation``
     routes through the AEP heal branch. Always uses live Reactor writes via ``RealTagsClient``.
     """
+    require_admin_deployer(current_user)
     actor_user_id, actor_email = actor_fields(current_user)
+    consumed_run_id: Optional[str] = None
     try:
+        if request.deploy_request_id:
+            # Approval replay: a placeholder config may have been superseded by the
+            # admin's later Save Configuration — run against the connected row (P3).
+            request.config_id = repoint_deploy_request_config(
+                db, request.deploy_request_id, request.project_id, request.config_id
+            )
         config = db.get(AutotagConfigureDB, request.config_id)
         if not config:
             raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
@@ -6045,37 +4413,51 @@ async def trigger_aep_implementation(
         except json.JSONDecodeError as e:
             raise HTTPException(status_code=400, detail=f"Invalid configuration data: {str(e)}")
 
+        # D4: heal runs use the admin's per-login session credentials only (428
+        # when absent) — resolved BEFORE any state is stamped or consumed.
+        deploy_credentials = resolve_deploy_credentials(current_user, schema_details)
+
         property_id = resolve_configured_launch_property_id(schema_details)
 
-        schema_binding = resolve_aep_schema_binding(schema_details, config.completion_details)
-        from core.platform.aep_websdk.config import resolve_aep_dataset_id
+        heal_context = _build_aep_heal_context(request, schema_details, config.completion_details)
 
-        heal_context = {
-            "issue_types": list(request.issue_types or []),
-            "categories": list(request.categories or []),
-            "scenario_ids": list(request.scenario_ids or []),
-            "row_keys": list(request.row_keys or []),
-            "heal_rows": list(request.heal_rows or []),
-            "publish_environment": normalize_launch_publish_environment(request.publish_environment),
-            # AEP connect options saved by the configure form (auto-fetched dropdowns).
-            # publish_environment_id pins the EXACT environment the site's snippet loads
-            # (properties can carry several same-stage envs); schema/dataset come from Save
-            # Configuration (datatypes → field group → schema → dataset); tenant/sandbox
-            # feed the correlation stamping + Platform headers.
-            "publish_environment_id": str(schema_details.get("publish_environment_id") or "").strip(),
-            "aep_schema_id": schema_binding["id"],
-            "aep_schema_version": schema_binding["version"],
-            "aep_dataset_id": resolve_aep_dataset_id(schema_details, config.completion_details),
-            "aep_tenant": str(schema_details.get("aep_tenant") or "").strip(),
-            "datastream_id": str(schema_details.get("datastream_id") or "").strip(),
-            "aep_sandbox_name": str(
-                schema_details.get("x_sandbox_name") or schema_details.get("sandbox_name") or ""
-            ).strip(),
-        }
-        if request.original_audit_id:
-            heal_context["original_audit_id"] = request.original_audit_id
+        if request.preview_fingerprint:
+            # Preview-then-apply (Phase 4): the run must execute EXACTLY the plan the user saw.
+            # Recompute the plan from the same inputs through the same code path and verify the
+            # fingerprint the UI echoed back — BEFORE anything is consumed or stamped. On match,
+            # thread the verified plan into the deploy so the orchestrator applies this object
+            # verbatim instead of rebuilding it.
+            from core.heal.aep.plan import build_aep_heal_plan
+            from core.heal.aep.preview import plan_fingerprint
+
+            previewed_plan = build_aep_heal_plan(
+                project_details if isinstance(project_details, dict) else {}, heal_context
+            )
+            computed_fingerprint = plan_fingerprint(previewed_plan)
+            if computed_fingerprint != str(request.preview_fingerprint).strip():
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "The heal plan changed since it was previewed. "
+                        "Close the dialog and open Preview again to review the current plan."
+                    ),
+                )
+            previewed_plan["preview_fingerprint"] = computed_fingerprint
+            heal_context["preview_plan"] = previewed_plan
 
         implementation_id = f"aep_impl_{request.config_id}_{int(datetime.now(timezone.utc).timestamp())}"
+
+        if request.deploy_request_id:
+            # Consume-once AFTER validation so a rejected/duplicate approval never
+            # leaves the config stamped 'implementing'.
+            consume_approved_request(
+                db,
+                request.deploy_request_id,
+                config_id=request.config_id,
+                action=ACTION_HEAL,
+                implementation_id=implementation_id,
+            )
+            consumed_run_id = implementation_id
 
         with DatabaseSessionManager() as write_db:
             cfg = write_db.get(AutotagConfigureDB, request.config_id)
@@ -6087,7 +4469,7 @@ async def trigger_aep_implementation(
                 write_db.add(cfg)
 
         implementation_request = ImplementationRequest(
-            credentials=SimpleDataProcessor.normalize_credentials(schema_details),
+            credentials=deploy_credentials,
             xdr_config={
                 **(project_details if isinstance(project_details, dict) else {}),
                 # AEP marker (a VALUE, not a key) so _is_aep_websdk_flow() selects the Web SDK path.
@@ -6119,15 +4501,56 @@ async def trigger_aep_implementation(
             },
         )
 
-        background_tasks.add_task(
-            execute_autotag_implementation_with_db_update,
-            implementation_id,
-            implementation_request,
-            request.config_id,
-            actor_user_id,
-            actor_email,
-            request.project_id,
+        # Phase 3.3 — plugin path (AepHealExecutor), not controller legacy_execute.
+        # Deploy still uses execute_implementation for progress UI + DB; proof is
+        # available via AepProofDriver when run_proof/auto_verify is set (or
+        # /aep/heal-runtime-proof). Inline proof after deploy stays off by default.
+        heal_url = str(
+            (project_details if isinstance(project_details, dict) else {}).get("project_domain_url")
+            or (project_details if isinstance(project_details, dict) else {}).get("project_url")
+            or (project_details if isinstance(project_details, dict) else {}).get("project_domain")
+            or ""
+        ).strip()
+        start_heal_kwargs = dict(
+            platform="aep_websdk",
+            heal_rows=list(heal_context.get("heal_rows") or []),
+            config={
+                "implementation_id": implementation_id,
+                "config_id": request.config_id,
+                "project_id": request.project_id,
+                "heal_context": heal_context,
+                "implementation_request": implementation_request,
+                "credentials": deploy_credentials,
+                "xdr_config": implementation_request.xdr_config,
+                "property_id": property_id,
+                "existing_property_id": property_id,
+                "datastream_id": heal_context.get("datastream_id") or "",
+                "dataset_id": heal_context.get("aep_dataset_id") or "",
+                "schema_id": heal_context.get("aep_schema_id") or "",
+                "schema_version": heal_context.get("aep_schema_version") or "1.0",
+                "tenant": heal_context.get("aep_tenant") or "",
+                "sandbox_name": heal_context.get("aep_sandbox_name") or "",
+                "environment": heal_context.get("publish_environment") or "staging",
+                "environment_id": heal_context.get("publish_environment_id") or "",
+                "url": heal_url,
+                "heal_url": heal_url,
+                "actor_user_id": actor_user_id,
+                "actor_email": actor_email,
+                "skip_activity_log": False,
+                "skip_publish_proof": True,
+                "skip_proof": True,
+            },
         )
+        if request.deploy_request_id:
+            background_tasks.add_task(
+                run_deploy_request_bound_task,
+                request.deploy_request_id,
+                implementation_id,
+                request.config_id,
+                lambda: HealOrchestrator().start_heal(**start_heal_kwargs),
+            )
+        else:
+            background_tasks.add_task(HealOrchestrator().start_heal, **start_heal_kwargs)
 
         return {
             "implementation_id": implementation_id,
@@ -6137,8 +4560,13 @@ async def trigger_aep_implementation(
             "message": "AEP Web SDK Auto-Heal started successfully",
         }
     except HTTPException:
+        if consumed_run_id:
+            # Failed between consume and dispatch: give the approval back.
+            release_consumed_request(db, request.deploy_request_id, consumed_run_id)
         raise
     except Exception as e:
+        if consumed_run_id:
+            release_consumed_request(db, request.deploy_request_id, consumed_run_id)
         logger.error(f"AEP heal trigger failed: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to start AEP Web SDK Auto-Heal: {str(e)}")
 
@@ -6170,15 +4598,41 @@ async def run_aep_heal_runtime_proof(
                 detail="No AEP Web SDK heal found for this configuration; nothing to verify.",
             )
 
-        from core.heal.aep.proof_service import real_audit_page_factory, run_aep_heal_proof_for_config
+        from core.platform.aep_websdk.heal_proof_driver import AepProofDriver
 
         # Read-only: drives a headless browser + reads beacons; no Reactor writes, no rollback.
-        return await run_aep_heal_proof_for_config(completion, page_factory=real_audit_page_factory)
+        return await AepProofDriver().verify(
+            str(completion.get("heal_url") or ""),
+            dict(completion),
+        )
     except HTTPException:
         raise
     except Exception as e:
         logger.error("Error running AEP heal runtime proof: %s", e)
         raise HTTPException(status_code=500, detail=f"Error running AEP heal runtime proof: {str(e)}")
+
+
+def _rollback_run_id(config_id: int) -> str:
+    """Fresh run id for a rollback executed off an approval — never reuse the
+    heal's implementation id (a blank/duplicated id would defeat consume-once)."""
+    return f"rollback_{config_id}_{int(datetime.now(timezone.utc).timestamp())}"
+
+
+def _record_rollback_run_outcome(
+    deploy_request_id: Optional[int],
+    rollback_run_id: Optional[str],
+    *,
+    run_status: str,
+    error: Optional[str] = None,
+) -> None:
+    """Persist a rollback run's outcome when it was executed off an approval (P4)."""
+    if deploy_request_id and rollback_run_id:
+        record_deploy_request_run_outcome(
+            deploy_request_id,
+            run_status=run_status,
+            error=error,
+            implementation_id=rollback_run_id,
+        )
 
 
 @router.post("/aep/rollback", response_model=Dict[str, Any])
@@ -6193,7 +4647,9 @@ async def rollback_aep_implementation(
     and runs the Web SDK rollback engine through the live ``RealTagsClient``. Mirrors
     ``/adobe/rollback`` for the Web SDK path.
     """
+    require_admin_deployer(current_user)
     actor_user_id, actor_email = actor_fields(current_user)
+    rollback_run_id: Optional[str] = None
     try:
         config = db.get(AutotagConfigureDB, request.config_id)
         if not config:
@@ -6203,7 +4659,16 @@ async def rollback_aep_implementation(
 
         completion = config.completion_details if isinstance(config.completion_details, dict) else {}
         manifest = completion.get("aep_heal_manifest")
-        if not isinstance(manifest, dict) or not (manifest.get("created") or {}):
+        from core.heal.manifest import as_nested_buckets
+
+        created_nested = (
+            as_nested_buckets(manifest, field="created", platform="aep_websdk")
+            if isinstance(manifest, dict)
+            else {}
+        )
+        if not isinstance(manifest, dict) or not (
+            created_nested.get("rules") or created_nested.get("data_elements")
+        ):
             raise HTTPException(
                 status_code=400,
                 detail="No AEP Web SDK heal found for this configuration; nothing to roll back.",
@@ -6222,7 +4687,7 @@ async def rollback_aep_implementation(
         requested_scenarios = {
             str(s).strip() for s in (request.scenario_ids or []) if str(s).strip()
         }
-        manifest_rules = list((manifest.get("created") or {}).get("rules") or [])
+        manifest_rules = list(created_nested.get("rules") or [])
         manifest_rule_sids = {
             str(r.get("scenario_id") or "").strip() for r in manifest_rules
         }
@@ -6251,7 +4716,6 @@ async def rollback_aep_implementation(
         environment_id = str(heal_result_details.get("environment_id") or "")
 
         from core.heal.aep.run_logger import AepHealRunLogger, LoggingTagsClient
-        from core.heal.aep.setup import run_aep_heal_rollback
         from core.platform.aep_websdk.tags_client import get_tags_client
 
         rollback_run_logger = AepHealRunLogger(
@@ -6277,7 +4741,9 @@ async def rollback_aep_implementation(
             stored_schema = json.loads(config.auto_tag_schema_details or "{}")
         except (json.JSONDecodeError, TypeError):
             stored_schema = {}
-        rollback_credentials = resolve_adobe_credentials_from_storage(stored_schema)
+        # D4: rollbacks use the admin's per-login session credentials only (428
+        # when absent) — raised BEFORE the approval is consumed.
+        rollback_credentials = resolve_deploy_credentials(current_user, stored_schema)
         rollback_service = AutotagService()
         rollback_token = await rollback_service.authenticate(rollback_credentials)
         raw_tags_client = get_tags_client(
@@ -6288,15 +4754,31 @@ async def rollback_aep_implementation(
 
         tags_client = LoggingTagsClient(raw_tags_client, rollback_run_logger)
 
+        if request.deploy_request_id:
+            # Consume-once AFTER every precondition (manifest present, not already
+            # rolled back, credentials, authentication) so cheap failures never
+            # burn the approval. From here on a failure is a real run failure.
+            rollback_run_id = _rollback_run_id(request.config_id)
+            consume_approved_request(
+                db,
+                request.deploy_request_id,
+                config_id=request.config_id,
+                action=ACTION_ROLLBACK,
+                implementation_id=rollback_run_id,
+            )
+
         try:
-            result = await run_aep_heal_rollback(
-                tags_client,
+            result = await RollbackOrchestrator().rollback_async(
+                platform="aep_websdk",
                 manifest=manifest,
-                property_id=property_id,
-                environment=environment,
-                environment_id=environment_id,
-                scenario_ids=effective_scenarios or None,
-                on_step=_log_rollback_step,
+                scope={
+                    "tags_client": tags_client,
+                    "property_id": property_id,
+                    "environment": environment,
+                    "environment_id": environment_id,
+                    "scenario_ids": effective_scenarios or [],
+                    "on_step": _log_rollback_step,
+                },
             )
         except Exception as rollback_exc:
             rollback_run_logger.log_error(f"rollback failed: {rollback_exc}")
@@ -6305,6 +4787,7 @@ async def rollback_aep_implementation(
         rollback_run_logger.finish(result, success=not (result.get("errors") or []))
 
         fully_rolled_back = bool(result.get("rolled_back"))
+        rollback_completed_at = datetime.now(timezone.utc)
         with DatabaseSessionManager() as write_db:
             cfg = write_db.get(AutotagConfigureDB, request.config_id)
             if cfg and isinstance(cfg.completion_details, dict):
@@ -6315,11 +4798,31 @@ async def rollback_aep_implementation(
                 cd["aep_rollback_result"] = {
                     k: v for k, v in result.items() if k != "manifest"
                 }
+                # The rollback's OWN completion time + actor (the heal's
+                # implementation_completed_at must never label a rollback).
+                cd["aep_rollback_result"]["completed_at"] = rollback_completed_at.isoformat()
+                cd["aep_rollback_result"]["rolled_back_by_email"] = actor_email
+                cd["aep_rollback_result"]["rolled_back_by_user_id"] = actor_user_id
                 cfg.completion_details = cd
                 if fully_rolled_back:
                     cfg.auto_tag_status = "rolled_back"
                 cfg.updated_at = datetime.now(timezone.utc)
                 write_db.add(cfg)
+
+        rollback_errors = [str(err) for err in (result.get("errors") or []) if str(err)]
+        if rollback_errors:
+            _record_rollback_run_outcome(
+                request.deploy_request_id,
+                rollback_run_id,
+                run_status=RUN_FAILED,
+                error="; ".join(rollback_errors)[:1000],
+            )
+        else:
+            _record_rollback_run_outcome(
+                request.deploy_request_id,
+                rollback_run_id,
+                run_status=RUN_ROLLED_BACK,
+            )
 
         log_activity_fresh_session(
             actor_user_id=actor_user_id,
@@ -6343,6 +4846,7 @@ async def rollback_aep_implementation(
             "aep_rollback_status": "completed",
             "deleted": result.get("deleted"),
             "errors": result.get("errors"),
+            "warnings": result.get("warnings"),
             "publish_status": result.get("publish_status"),
             "partial": bool(result.get("partial")),
             "remaining_active_rules": result.get("remaining_active_rules"),
@@ -6353,8 +4857,20 @@ async def rollback_aep_implementation(
             ),
         }
     except HTTPException:
+        _record_rollback_run_outcome(
+            request.deploy_request_id,
+            rollback_run_id,
+            run_status=RUN_FAILED,
+            error="rollback failed after the approval was used",
+        )
         raise
     except Exception as e:
+        _record_rollback_run_outcome(
+            request.deploy_request_id,
+            rollback_run_id,
+            run_status=RUN_FAILED,
+            error=str(e),
+        )
         logger.error(f"AEP rollback failed: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to roll back AEP Web SDK heal: {str(e)}")
 
@@ -6366,16 +4882,53 @@ async def rollback_adobe_implementation(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Remove Adobe Launch rules and data elements created by an Auto Heal deploy."""
+    require_admin_deployer(current_user)
     actor_user_id, actor_email = actor_fields(current_user)
+    rollback_run_id: Optional[str] = None
     try:
-        result = await execute_adobe_rollback(
+        # Validate BEFORE consuming (mirrors /gtm/rollback): not-found, mismatched,
+        # still-deploying, ineligible and already-rolled-back must never burn a
+        # one-shot approval. execute_adobe_rollback re-runs the same checks.
+        validate_adobe_rollback_request(
             db,
             implementation_id=request.implementation_id,
             config_id=request.config_id,
             project_id=request.project_id,
-            include_base=bool(request.include_base),
-            rolled_back_by_email=actor_email,
-            rolled_back_by_user_id=actor_user_id,
+        )
+        # Session credentials first, hydrated from this config's saved connection when the
+        # store is empty (a backend restart wipes it) — raised BEFORE the approval is consumed.
+        # Passing the stored schema is what lets the hydration happen; without it this endpoint
+        # alone kept re-prompting while every other heal/rollback path resolved silently.
+        rollback_config = db.get(AutotagConfigureDB, request.config_id)
+        try:
+            rollback_stored_schema = json.loads(
+                getattr(rollback_config, "auto_tag_schema_details", None) or "{}"
+            )
+        except (json.JSONDecodeError, TypeError):
+            rollback_stored_schema = {}
+        rollback_credentials = resolve_deploy_credentials(current_user, rollback_stored_schema)
+        if request.deploy_request_id:
+            rollback_run_id = _rollback_run_id(request.config_id)
+            consume_approved_request(
+                db,
+                request.deploy_request_id,
+                config_id=request.config_id,
+                action=ACTION_ROLLBACK,
+                implementation_id=rollback_run_id,
+            )
+        result = await RollbackOrchestrator().rollback_async(
+            platform="launch",
+            manifest={},
+            scope={
+                "db": db,
+                "implementation_id": request.implementation_id,
+                "config_id": request.config_id,
+                "project_id": request.project_id,
+                "include_base": bool(request.include_base),
+                "rolled_back_by_email": actor_email,
+                "rolled_back_by_user_id": actor_user_id,
+                "credentials_override": rollback_credentials,
+            },
         )
         log_activity_fresh_session(
             actor_user_id=actor_user_id,
@@ -6389,6 +4942,9 @@ async def rollback_adobe_implementation(
                 "implementation_id": request.implementation_id,
                 "platform": "adobe_launch",
             },
+        )
+        _record_rollback_run_outcome(
+            request.deploy_request_id, rollback_run_id, run_status=RUN_ROLLED_BACK
         )
         return result
     except AdobeRollbackDbSaveError as e:
@@ -6407,17 +4963,33 @@ async def rollback_adobe_implementation(
                 "db_save_status": "failed",
             },
         )
+        # The Launch changes themselves succeeded — the run outcome is rolled_back.
+        _record_rollback_run_outcome(
+            request.deploy_request_id, rollback_run_id, run_status=RUN_ROLLED_BACK
+        )
         return {
             **e.adobe_result,
             "db_save_status": "failed",
             "warning": str(e),
             "message": "Adobe Launch rollback completed, but saving status to the app failed.",
         }
-    except AppError:
+    except AppError as e:
+        _record_rollback_run_outcome(
+            request.deploy_request_id, rollback_run_id, run_status=RUN_FAILED, error=str(e)
+        )
         raise
     except HTTPException:
+        _record_rollback_run_outcome(
+            request.deploy_request_id,
+            rollback_run_id,
+            run_status=RUN_FAILED,
+            error="rollback failed after the approval was used",
+        )
         raise
     except Exception as e:
+        _record_rollback_run_outcome(
+            request.deploy_request_id, rollback_run_id, run_status=RUN_FAILED, error=str(e)
+        )
         logger.error("Error rolling back Adobe implementation: %s", e, exc_info=True)
         raise HTTPException(
             status_code=500,
@@ -6432,7 +5004,9 @@ async def rollback_gtm_implementation(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Remove GTM entities created by an Auto Heal deploy and publish a new container version."""
+    require_admin_deployer(current_user)
     actor_user_id, actor_email = actor_fields(current_user)
+    rollback_run_id: Optional[str] = None
     try:
         config = find_config_by_implementation_id(db, request.implementation_id)
         if not config:
@@ -6442,15 +5016,31 @@ async def rollback_gtm_implementation(
         if config.project_id != request.project_id:
             raise HTTPException(status_code=400, detail="Project ID does not match implementation")
 
-        result = execute_gtm_rollback(
-            db,
-            implementation_id=request.implementation_id,
-            config_id=request.config_id,
-            project_id=request.project_id,
-            event_names=list(request.event_names or []) or None,
-            include_base=bool(request.include_base),
-            rolled_back_by_email=actor_email,
-            rolled_back_by_user_id=actor_user_id,
+        if request.deploy_request_id:
+            # Consume-once AFTER the validations above (GTM rollback needs no
+            # session credentials — it runs off the stored refresh token).
+            rollback_run_id = _rollback_run_id(request.config_id)
+            consume_approved_request(
+                db,
+                request.deploy_request_id,
+                config_id=request.config_id,
+                action=ACTION_ROLLBACK,
+                implementation_id=rollback_run_id,
+            )
+
+        result = RollbackOrchestrator().rollback(
+            platform="gtm",
+            manifest={},
+            scope={
+                "db": db,
+                "implementation_id": request.implementation_id,
+                "config_id": request.config_id,
+                "project_id": request.project_id,
+                "event_names": list(request.event_names or []) or None,
+                "include_base": bool(request.include_base),
+                "rolled_back_by_email": actor_email,
+                "rolled_back_by_user_id": actor_user_id,
+            },
         )
         log_activity_fresh_session(
             actor_user_id=actor_user_id,
@@ -6464,6 +5054,9 @@ async def rollback_gtm_implementation(
                 "implementation_id": request.implementation_id,
                 "platform": "gtm",
             },
+        )
+        _record_rollback_run_outcome(
+            request.deploy_request_id, rollback_run_id, run_status=RUN_ROLLED_BACK
         )
         return result
     except GtmRollbackDbSaveError as e:
@@ -6482,6 +5075,10 @@ async def rollback_gtm_implementation(
                 "db_save_status": "failed",
             },
         )
+        # The GTM changes themselves succeeded — the run outcome is rolled_back.
+        _record_rollback_run_outcome(
+            request.deploy_request_id, rollback_run_id, run_status=RUN_ROLLED_BACK
+        )
         return {
             **e.gtm_result,
             "db_save_status": "failed",
@@ -6490,14 +5087,32 @@ async def rollback_gtm_implementation(
             "warning": str(e),
         }
     except ValueError as e:
+        _record_rollback_run_outcome(
+            request.deploy_request_id, rollback_run_id, run_status=RUN_FAILED, error=str(e)
+        )
         raise ValidationError(str(e), client_message=str(e)) from e
     except RuntimeError as e:
+        _record_rollback_run_outcome(
+            request.deploy_request_id, rollback_run_id, run_status=RUN_FAILED, error=str(e)
+        )
         raise ExternalServiceError(str(e), client_message=str(e)) from e
-    except AppError:
+    except AppError as e:
+        _record_rollback_run_outcome(
+            request.deploy_request_id, rollback_run_id, run_status=RUN_FAILED, error=str(e)
+        )
         raise
     except HTTPException:
+        _record_rollback_run_outcome(
+            request.deploy_request_id,
+            rollback_run_id,
+            run_status=RUN_FAILED,
+            error="rollback failed after the approval was used",
+        )
         raise
     except Exception as e:
+        _record_rollback_run_outcome(
+            request.deploy_request_id, rollback_run_id, run_status=RUN_FAILED, error=str(e)
+        )
         logger.error("Error rolling back GTM implementation: %s", e, exc_info=True)
         raise HTTPException(
             status_code=500,
@@ -6522,6 +5137,7 @@ async def trigger_autotag_implementation(
     )
 ):
     """Trigger autotag implementation for a configuration"""
+    require_admin_deployer(current_user)
     try:
         config_id = request.get("config_id")
         project_id = request.get("project_id")
@@ -6616,7 +5232,8 @@ async def trigger_autotag_implementation(
 @router.get("/implementation-status/{implementation_id}", response_model=Dict[str, Any])
 async def get_implementation_status(
     implementation_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
 ):
     """Get the current status of an implementation"""
     try:
@@ -6785,7 +5402,8 @@ async def extract_and_store_script_data(
             }
         }
     ),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(require_connect_admin_user),
 ):
     """Extract and store script data from Adobe environment response"""
     try:
@@ -6898,7 +5516,8 @@ async def get_autotag_completion_status(
 @router.post("/poll-implementation-status/{implementation_id}", response_model=Dict[str, Any])
 async def poll_implementation_status_with_script_extraction(
     implementation_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
 ):
     """Poll implementation status and extract script data when completed"""
     try:

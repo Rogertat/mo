@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """
-Advanced Analytics Audit Engine
-Adobe Analytics presence detection and validation using Playwright
+Launch (Adobe Analytics) audit engine + shared AdvancedAnalyticsAuditEngine base.
+
+GTM/GA4 entry point is ``core.audit.engines.gtm.GtmAuditEngine`` (Phase 3.5).
+Platform re-exports: ``core.platform.launch.audit_adapter``.
 """
 
 import asyncio
@@ -30,19 +32,20 @@ from core.audit.interaction_scope import (
     should_emit_click_tracking_scenario,
     should_emit_scroll_tracking_scenario,
 )
-from core.audit_infrastructure_scenarios import filter_out_infrastructure_scenarios
-from core.adobe_analytics_beacon import (
+from core.audit.infrastructure_scenarios import filter_out_infrastructure_scenarios
+from core.platform.launch.analytics_beacon import (
     BEACON_KIND_INTERACTION,
     BEACON_KIND_PAGE_VIEW,
     build_structured_beacon_record,
     classify_ss_beacon,
 )
-from core.playwright_audit_browser import (
+from core.platform.launch.library_registry import is_launch_script_url
+from core.browser.audit_browser import (
     get_chromium_launch_args,
     get_cta_audit_timing,
     new_audit_browser_context,
 )
-from core.cta_placement import (
+from core.interaction.cta_placement import (
     cta_placement_display_label,
     read_cta_placement,
 )
@@ -58,7 +61,7 @@ GA4_HOST_SUFFIXES = ("google-analytics.com", "g.doubleclick.net", "google.com")
 GA4_PATHS = {"/collect", "/g/collect", "/mp/collect"}
 BUSINESS_EVENTS = {"purchase", "add_to_cart", "form_submit"}
 
-from core.ga4_collect_utils import (
+from core.platform.gtm.ga4_collect_utils import (
     GA4_CTA_LINK_PROOF_EVENT_NAMES as _GA4_CTA_LINK_PROOF_IMPORTED,
     is_ga4_baseline_event_name as _is_non_cta_baseline_ga4_event_name,
     is_ga4_click_proof_event_name as is_ga4_cta_click_proof_event_name,
@@ -446,7 +449,11 @@ def _has_running_event_loop() -> bool:
         return False
 
 class AdvancedAnalyticsAuditEngine:
-    """Advanced analytics audit engine for Adobe Analytics detection."""
+    """Shared Launch/GTM audit implementation (Playwright + interaction pipeline).
+
+    Prefer ``LaunchAuditEngine`` or ``GtmAuditEngine`` at call sites. Passing
+    ``audit_type=\"gtm\"`` remains supported for backward compatibility.
+    """
     CTA_ANALYSIS_TIMEOUT_SECONDS = 300  # Capped at 300s (5min) to allow robust CTA clicks with safe timeouts
     
     def __init__(self, db: Optional[Session] = None, shared_browser=None, shared_context=None, audit_type: str = "launch"):
@@ -489,7 +496,7 @@ class AdvancedAnalyticsAuditEngine:
         self._stage_timer = AuditStageTimer()
 
     def _init_classification_cache(self) -> None:
-        from core.audit_interaction_classification_cache import InteractionClassificationCache
+        from core.audit.interaction_classification_cache import InteractionClassificationCache
 
         self._classification_cache = InteractionClassificationCache()
 
@@ -1095,7 +1102,7 @@ class AdvancedAnalyticsAuditEngine:
                     beacon_urls=[h.get("url") for h in self._page_load_ga4_hits if isinstance(h, dict) and h.get("url")],
                 )
                 try:
-                    from core.interaction_crawl_logging import log_page_load_crawl
+                    from core.interaction.crawl_logging import log_page_load_crawl
 
                     log_page_load_crawl(
                         audit_logger,
@@ -1284,7 +1291,7 @@ class AdvancedAnalyticsAuditEngine:
                     "audit_type": "gtm",
                 }
                 if discovered_interactions:
-                    from core.interaction_discovery.discovery_engine import (
+                    from core.interaction.discovery.discovery_engine import (
                         attach_discovery_metadata,
                     )
 
@@ -1402,7 +1409,7 @@ class AdvancedAnalyticsAuditEngine:
                 challenge_detected=bool(detection_results.get("challenge_detected")),
             )
             try:
-                from core.interaction_crawl_logging import log_page_load_crawl
+                from core.interaction.crawl_logging import log_page_load_crawl
 
                 log_page_load_crawl(
                     audit_logger,
@@ -1666,7 +1673,7 @@ class AdvancedAnalyticsAuditEngine:
             # Generate technical details
             technical_details = self._generate_technical_details(detection_results)
             if discovered_interactions:
-                from core.interaction_discovery.discovery_engine import (
+                from core.interaction.discovery.discovery_engine import (
                     attach_discovery_metadata,
                 )
 
@@ -1674,7 +1681,7 @@ class AdvancedAnalyticsAuditEngine:
             
             technical_details["category_breakdown"] = category_scores
             self._merge_stage_timings(technical_details, url)
-            from core.audit_interaction_timeline import build_page_interaction_timeline
+            from core.audit.interaction_timeline import build_page_interaction_timeline
 
             technical_details["interaction_timeline"] = build_page_interaction_timeline(
                 page_url=url,
@@ -1803,7 +1810,7 @@ class AdvancedAnalyticsAuditEngine:
     
     async def _run_interaction_discovery(self, url: str, audit_logger: AuditLogger) -> List[Dict[str, Any]]:
         try:
-            from core.interaction_discovery.engine_hooks import run_interaction_discovery_for_engine
+            from core.interaction.discovery.engine_hooks import run_interaction_discovery_for_engine
 
             discoveries = await run_interaction_discovery_for_engine(self, url, audit_logger)
             self._interaction_inventory = list(discoveries or [])
@@ -1827,7 +1834,7 @@ class AdvancedAnalyticsAuditEngine:
             self._data_layer_hook_installed = True
             self.page = await self.context.new_page()
         else:
-            from core.audit_browser_pool import audit_browser_pool
+            from core.browser.pool import audit_browser_pool
 
             self.audit_logger.info(
                 "Initializing browser from audit pool with stealth context..."
@@ -2431,12 +2438,12 @@ class AdvancedAnalyticsAuditEngine:
         if not page:
             return scenarios
 
-        from core.interaction_discovery.platform_utils import prescriptive_probe_context
-        from core.interaction_probes.prescriptive_probe import enrich_gtm_cta_scenario_prescriptive
+        from core.interaction.discovery.platform_utils import prescriptive_probe_context
+        from core.interaction.probes.prescriptive_probe import enrich_gtm_cta_scenario_prescriptive
 
         prescriptive_mode, platform = prescriptive_probe_context(
             getattr(self, "discovery_mode", "off") or "off",
-            "gtm",
+            self.audit_type or "launch",
         )
         cta_prescriptive_ctx: Dict[str, Any] = {
             "label": "",
@@ -2478,7 +2485,7 @@ class AdvancedAnalyticsAuditEngine:
             supplement_resolved_inventory_pairs,
         )
         from core.audit.interaction_scope import scoped_cta_filter_keys
-        from core.cta_tracking_engine import _aep_cta_subtype_key
+        from core.interaction.cta_engine import _aep_cta_subtype_key
 
         scope_runner = getattr(self, "interaction_scope_runner", None)
         cta_filter_keys = scoped_cta_filter_keys(scope_runner)
@@ -2679,26 +2686,38 @@ class AdvancedAnalyticsAuditEngine:
                       const tag = (node.tagName || '').toLowerCase();
                       const type = (node.getAttribute?.('type') || '').toLowerCase();
                       const dataCta = node.hasAttribute?.('data-cta') ? '1' : '';
-                      const inNav = (() => {
-                        let cur = node;
-                        let depth = 0;
-                        while (cur && depth < 8) {
-                          const t = (cur.tagName || '').toLowerCase();
-                          const c = (cur.getAttribute?.('class') || '').toString().toLowerCase();
-                          const id = (cur.getAttribute?.('id') || '').toString().toLowerCase();
-                          const al = (cur.getAttribute?.('aria-label') || '').toString().toLowerCase();
-                          if (t === 'nav' || t === 'header') return true;
-                          if (/(\\bnav\\b|\\bnavbar\\b|\\bnavigation\\b|\\bmenu\\b|\\bmega-?menu\\b)/i.test(c + ' ' + id + ' ' + al)) return true;
-                          cur = cur.parentElement;
-                          depth++;
-                        }
-                        return false;
-                      })();
-                      return { txt, cls, href, role, tag, type, dataCta, inNav };
+                      const ariaHaspopup = (node.getAttribute?.('aria-haspopup') || '').toString().toLowerCase();
+                      let inNav = false;
+                      let inFooter = false;
+                      let cur = node;
+                      let depth = 0;
+                      while (cur && depth < 8) {
+                        const t = (cur.tagName || '').toLowerCase();
+                        const c = (cur.getAttribute?.('class') || '').toString().toLowerCase();
+                        const id = (cur.getAttribute?.('id') || '').toString().toLowerCase();
+                        const al = (cur.getAttribute?.('aria-label') || '').toString().toLowerCase();
+                        if (t === 'footer' || /\\bfooter\\b/.test(c + ' ' + id)) inFooter = true;
+                        if (t === 'nav' || t === 'header') inNav = true;
+                        if (/(\\bnav\\b|\\bnavbar\\b|\\bnavigation\\b|\\bmenu\\b|\\bmega-?menu\\b)/i.test(c + ' ' + id + ' ' + al)) inNav = true;
+                        cur = cur.parentElement;
+                        depth++;
+                      }
+                      return { txt, cls, href, role, tag, type, dataCta, inNav, inFooter, ariaHaspopup };
                     }"""
                 )
             except Exception:
-                return {"txt": "", "cls": "", "href": "", "role": "", "tag": "", "type": "", "dataCta": "", "inNav": False}
+                return {
+                    "txt": "",
+                    "cls": "",
+                    "href": "",
+                    "role": "",
+                    "tag": "",
+                    "type": "",
+                    "dataCta": "",
+                    "inNav": False,
+                    "inFooter": False,
+                    "ariaHaspopup": "",
+                }
 
         def _looks_like_ui_control(text_lower: str, class_lower: str) -> bool:
             if text_lower in {"next", "previous", "prev", "back", "close", "×", "<", ">", "ok", "cancel"}:
@@ -3071,6 +3090,8 @@ class AdvancedAnalyticsAuditEngine:
             type_attr = (facts.get("type") or "").strip().lower()
             data_cta = (facts.get("dataCta") or "").strip()
             in_nav = bool(facts.get("inNav"))
+            in_footer = bool(facts.get("inFooter"))
+            aria_haspopup = str(facts.get("ariaHaspopup") or "").strip().lower()
             nav_allowed = (
                 in_nav
                 and is_first_page
@@ -3148,11 +3169,19 @@ class AdvancedAnalyticsAuditEngine:
             # Segregation overrides beat stale discovery keys (e.g. team-card stored as button_click).
             if "team-card" in inv_class or "team-card" in class_lower:
                 interaction_filter_key = "card_click"
+            elif (
+                interaction_kind in {"hover_dropdown", "dropdown"}
+                or aria_haspopup in {"true", "menu", "listbox"}
+                or "nav-dropdown-toggle" in class_lower
+                or "dropdown-toggle" in class_lower
+                or "menu-toggle" in class_lower
+            ):
+                interaction_filter_key = "hover_dropdown"
             elif link_kind == "text_link" or interaction_kind == "text_link":
                 interaction_filter_key = "text_link"
             elif (
                 tag == "a"
-                and in_nav
+                and (in_nav or in_footer)
                 and interaction_filter_key in {"button_click", "cta", ""}
             ):
                 interaction_filter_key = "text_link"
@@ -3168,6 +3197,9 @@ class AdvancedAnalyticsAuditEngine:
                 skipped_nav += 1
                 continue
             if allowed_cta_keys and interaction_filter_key not in allowed_cta_keys:
+                skipped_out_of_scope += 1
+                continue
+            if interaction_filter_key in {"hover_dropdown", "dropdown"}:
                 skipped_out_of_scope += 1
                 continue
             placement = await read_cta_placement(button)
@@ -4144,11 +4176,11 @@ class AdvancedAnalyticsAuditEngine:
             find_form_phase_events,
             first_form_phase_event_name,
         )
-        from core.interaction_discovery.platform_utils import prescriptive_probe_context
+        from core.interaction.discovery.platform_utils import prescriptive_probe_context
 
         prescriptive_mode, platform = prescriptive_probe_context(
             getattr(self, "discovery_mode", "off") or "off",
-            self.audit_type or "gtm",
+            self.audit_type or "launch",
         )
         ga4_hits_before_forms = len(self.ga4_hits)
         page_label = self._page_label(url)
@@ -4428,7 +4460,7 @@ class AdvancedAnalyticsAuditEngine:
             )
 
             if prescriptive_mode:
-                from core.interaction_probes.prescriptive_probe import enrich_form_scenario_prescriptive
+                from core.interaction.probes.prescriptive_probe import enrich_form_scenario_prescriptive
                 from core.platform.gtm.form_events import GTM_FORM_PHASE_CANONICAL_EVENT
 
                 first_form_label = "Form 1"
@@ -4765,8 +4797,8 @@ class AdvancedAnalyticsAuditEngine:
                 except Exception:
                     pass
             
-            # Check for Adobe Launch Container
-            if re.search(r'launch-[a-zA-Z0-9]+\.min\.js', url_str):
+            # Check for Adobe Launch Container (prod + env builds like -development.min.js)
+            if is_launch_script_url(url_str):
                 key = _dedupe_key(url_str)
                 if key and key not in launch_script_keys:
                     launch_script_keys.add(key)
@@ -5854,7 +5886,7 @@ class AdvancedAnalyticsAuditEngine:
     def _gtm_session_scroll_evidence_for_audit_url(self, url: str) -> Dict[str, Any]:
         """Scroll-like GA4 hits from the full GTM audit session for this page URL (normalized)."""
         try:
-            from core.scroll_depth_analyzer import session_scroll_evidence_from_ga4_hits
+            from core.interaction.scroll_engine import session_scroll_evidence_from_ga4_hits
 
             nt = self._normalize_url_for_cta_dr_match(url)
             return session_scroll_evidence_from_ga4_hits(
@@ -6028,14 +6060,14 @@ class AdvancedAnalyticsAuditEngine:
             "recommendation": recommendation,
         }
 
-        from core.interaction_discovery.platform_utils import prescriptive_probe_context
+        from core.interaction.discovery.platform_utils import prescriptive_probe_context
 
         prescriptive_mode, platform = prescriptive_probe_context(
             getattr(self, "discovery_mode", "off") or "off",
             self.audit_type or "launch",
         )
         if prescriptive_mode:
-            from core.interaction_probes.prescriptive_probe import enrich_scroll_scenario_prescriptive
+            from core.interaction.probes.prescriptive_probe import enrich_scroll_scenario_prescriptive
 
             scenario = enrich_scroll_scenario_prescriptive(
                 scenario,
@@ -6043,7 +6075,7 @@ class AdvancedAnalyticsAuditEngine:
                 platform=platform,
             )
         else:
-            from core.interaction_tracking_evidence import attach_observed_tracking_evidence
+            from core.interaction.tracking_evidence import attach_observed_tracking_evidence
 
             scroll_beacons = [
                 {
@@ -6164,7 +6196,7 @@ class AdvancedAnalyticsAuditEngine:
     async def _run_interaction_probes(self, url: str) -> List[Dict[str, Any]]:
         """Run P3 interaction probes (phone, WhatsApp, dropdown, location, click-to-top)."""
         try:
-            from core.interaction_probes.runner import run_interaction_probes
+            from core.interaction.probes.runner import run_interaction_probes
 
             page = self.page
             if page and url:
@@ -6203,14 +6235,14 @@ class AdvancedAnalyticsAuditEngine:
     async def _run_hover_probe(self, url: str) -> List[Dict[str, Any]]:
         """Run hover probe before CTA/form stages mutate the page."""
         try:
-            from core.interaction_discovery.platform_utils import prescriptive_probe_context
-            from core.interaction_probes.hover_probe import run_hover_probe
+            from core.interaction.discovery.platform_utils import prescriptive_probe_context
+            from core.interaction.probes.hover_probe import run_hover_probe
 
             from core.audit.interaction_scope import (
                 scoped_hover_subtype_keys,
                 should_run_generic_hover,
             )
-            from core.interaction_probes.hover_subtype_probes import run_hover_subtype_probes
+            from core.interaction.probes.hover_subtype_probes import run_hover_subtype_probes
 
             scope_runner = getattr(self, "interaction_scope_runner", None)
             prescriptive_mode, platform = prescriptive_probe_context(
@@ -6263,8 +6295,8 @@ class AdvancedAnalyticsAuditEngine:
     async def _run_internal_search_probe(self, url: str) -> List[Dict[str, Any]]:
         """Run internal site search probe for GTM and Launch audits."""
         try:
-            from core.interaction_discovery.platform_utils import prescriptive_probe_context
-            from core.interaction_probes.internal_search_probe import run_internal_search_probe
+            from core.interaction.discovery.platform_utils import prescriptive_probe_context
+            from core.interaction.probes.internal_search_probe import run_internal_search_probe
 
             scope_runner = getattr(self, "interaction_scope_runner", None)
             ga4_before = len(self.ga4_hits) if self.audit_type == "gtm" else 0
@@ -6294,7 +6326,7 @@ class AdvancedAnalyticsAuditEngine:
             self.audit_logger.info("Starting CTA tracking analysis...")
             
             # Import CTA tracking engine
-            from core.interaction_discovery.platform_utils import prescriptive_probe_context
+            from core.interaction.discovery.platform_utils import prescriptive_probe_context
             from core.interaction.cta_engine import run_cta_tracking_analysis
             
             # Run CTA tracking analysis
@@ -6363,7 +6395,7 @@ class AdvancedAnalyticsAuditEngine:
                 await asyncio.sleep(1)
             
             # Run form tracking analysis using existing page
-            from core.interaction_discovery.platform_utils import prescriptive_probe_context
+            from core.interaction.discovery.platform_utils import prescriptive_probe_context
 
             prescriptive_mode, platform = prescriptive_probe_context(
                 getattr(self, "discovery_mode", "off") or "off",
@@ -6444,7 +6476,7 @@ class AdvancedAnalyticsAuditEngine:
                 results = await run_scroll_depth_analysis(
                     self.page, url, self.audit_logger, audit_mode=mode
                 )
-            from core.scroll_probes.scroll_subtype_probes import (
+            from core.interaction.scroll_probes.scroll_subtype_probes import (
                 run_scroll_subtype_audits,
                 scroll_subtype_keys_for_scope,
             )
@@ -6534,7 +6566,7 @@ class AdvancedAnalyticsAuditEngine:
                         rsids_found.update(rsid_list)
                 except Exception:
                     pass
-            if re.search(r'launch-[a-zA-Z0-9]+\.min\.js', req_url) and req_url not in launch_scripts:
+            if is_launch_script_url(req_url) and req_url not in launch_scripts:
                 launch_scripts.append(req_url)
 
         for req_url in ss_beacons:
@@ -6549,7 +6581,7 @@ class AdvancedAnalyticsAuditEngine:
             post_data_by_url=dict(self._live_ss_post_data_by_url or {}),
         )
 
-        from core.launch_library_registry import build_launch_libraries_from_urls
+        from core.platform.launch.library_registry import build_launch_libraries_from_urls
 
         dtm_urls = list(detection_results.get("dtm_scripts") or [])
         launch_libraries = build_launch_libraries_from_urls(launch_scripts + dtm_urls)
@@ -6679,7 +6711,7 @@ class AdvancedAnalyticsAuditEngine:
             lease = getattr(self, "_browser_lease", None)
             if lease is not None:
                 try:
-                    from core.audit_browser_pool import audit_browser_pool
+                    from core.browser.pool import audit_browser_pool
 
                     await audit_browser_pool.checkin(lease)
                 except Exception as e:
@@ -6695,3 +6727,17 @@ class AdvancedAnalyticsAuditEngine:
                 self.browser = None
         except Exception as e:
             logger.error(f"Error closing audit browser during cleanup: {e}")
+
+
+class LaunchAuditEngine(AdvancedAnalyticsAuditEngine):
+    """Adobe Launch / Analytics presence audit (``audit_type`` fixed to ``launch``)."""
+
+    def __init__(
+        self,
+        db: Optional[Session] = None,
+        shared_browser=None,
+        shared_context=None,
+        audit_type: str = "launch",
+    ):
+        del audit_type
+        super().__init__(db, shared_browser, shared_context, audit_type="launch")

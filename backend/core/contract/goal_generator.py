@@ -5,7 +5,7 @@ from __future__ import annotations
 import zlib
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from core.adobe_trigger_types import PATH_ROOT_DEFAULT_TRIGGER_LABEL, canonicalize_trigger_type
+from core.platform.launch.trigger_types import PATH_ROOT_DEFAULT_TRIGGER_LABEL, canonicalize_trigger_type
 from core.contract.generator import TrackingContract
 
 SOURCE_BLUEPRINT_GENERATED = "blueprint_generated"

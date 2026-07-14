@@ -499,3 +499,7 @@ class AnalyticsPresenceService:
             logger.error(f"Error deleting audit {audit_id}: {e}")
             self.db.rollback()
             return False
+
+
+# Architecture §5 / Step 2.8 — preferred name; old class name kept for callers.
+AuditPresence = AnalyticsPresenceService

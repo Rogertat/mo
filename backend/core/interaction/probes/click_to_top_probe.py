@@ -138,7 +138,7 @@ async def run_click_to_top_probe(
             logger.debug("Click-to-top probe failed for %s: %s", label, exc)
 
     if audit_logger:
-        from core.interaction_crawl_logging import log_probe_crawl
+        from core.interaction.crawl_logging import log_probe_crawl
 
         page_url = None
         try:

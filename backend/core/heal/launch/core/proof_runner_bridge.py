@@ -19,7 +19,7 @@ from core.heal.launch.core.runtime_proof import (
     SS_BEACON_PATH_RE,
     normalize_heal_proof_url,
 )
-from core.runtime_proof_runner import ProofDriver
+from core.proof.runner import ProofDriver
 
 logger = logging.getLogger(__name__)
 

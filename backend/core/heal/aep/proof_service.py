@@ -76,8 +76,8 @@ async def real_audit_page_factory():
     """Production ``page_factory``: lease a browser from the audit pool, open a hardened audit
     context (data-layer + sendBeacon capture hooks installed), yield a page, and clean up. Mirrors
     ``aep_websdk_audit_engine._initialize_browser`` checkout/cleanup."""
-    from core.audit_browser_pool import audit_browser_pool
-    from core.playwright_audit_browser import new_audit_browser_context
+    from core.browser.pool import audit_browser_pool
+    from core.browser.audit_browser import new_audit_browser_context
 
     lease = await audit_browser_pool.checkout()
     context = await new_audit_browser_context(lease.browser)

@@ -107,7 +107,7 @@ def test_find_installed_extension_id():
 # Mock-integration via mocked Reactor transport
 # --------------------------------------------------------------------------- #
 def _service():
-    from autotag_main import AutotagService
+    from core.deploy.orchestrator import AutotagService
 
     return AutotagService()
 

@@ -118,9 +118,21 @@ function detailsMentionDataLayerFound(iteration: UrlGroupIteration): boolean {
 /** Site-level Adobe Launch / GTM tag presence for a URL group. */
 export function extractSiteTrackingSignals(urlGroup: UrlGroupLike): SiteTrackingSignals {
   const iterations = flattenUrlGroupIterations(urlGroup)
-  const tagPresent =
+  const hasLaunchOrGtmTagRow = iterations.some((iteration) => {
+    const id = iterationScenarioId(iteration)
+    return LAUNCH_TAG_SCENARIO_IDS.has(id) || GTM_TAG_SCENARIO_IDS.has(id)
+  })
+  const tagPassed =
     scenarioPassed(iterations, LAUNCH_TAG_SCENARIO_IDS) ||
     scenarioPassed(iterations, GTM_TAG_SCENARIO_IDS)
+  // AA beacons prove a container loaded even when adobe_launch was scoped out or mis-matched.
+  const beaconProof =
+    scenarioPassed(iterations, SITE_BEACON_SCENARIO_IDS) ||
+    iterations.some((iteration) => hasSsBeacon(readObservedContract(iteration)))
+
+  // Only treat the embed as missing when a tag scenario explicitly failed.
+  // Interaction-only audits filter out adobe_launch — absence must not mean Embed fix.
+  const tagPresent = tagPassed || beaconProof || !hasLaunchOrGtmTagRow
 
   let siteDlPresent = iterations.some((iteration) => {
     if (hasDlPushes(readObservedContract(iteration))) return true

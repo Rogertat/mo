@@ -9,12 +9,12 @@ from dataclasses import dataclass, field
 from typing import Optional, List, Dict, Any, Tuple
 import time
 import logging
-from core.adobe_analytics_beacon import (
+from core.platform.launch.analytics_beacon import (
     check_link_tracking_in_payload,
     classify_ss_beacon,
 )
-from core.aep_xdm_utils import is_aep_tracking_url
-from core.web_proxy_settings import get_web_proxy_enabled, get_web_proxy_entries_raw
+from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
+from core.browser.web_proxy_settings import get_web_proxy_enabled, get_web_proxy_entries_raw
 
 logger = logging.getLogger(__name__)
 CTA_LOCATOR_SELECTOR = (
@@ -231,6 +231,7 @@ def _aep_cta_subtype_key(
     tag: str = "",
     role: str = "",
     scoped_keys: Optional[List[str]] = None,
+    card_shaped: bool = False,
 ) -> str:
     """interaction_filter_key for one AEP CTA row.
 
@@ -268,7 +269,7 @@ def _aep_cta_subtype_key(
                 if value:
                     merged[signal] = value
             if merged:
-                from core.audit_interaction_filter_service import get_audit_interaction_filters
+                from core.audit.interaction_filter_service import get_audit_interaction_filters
 
                 via_resolver = get_audit_interaction_filters(None).resolve_filter_key("", merged)
                 if via_resolver in _AEP_CTA_SUBTYPE_KEYS:
@@ -280,20 +281,59 @@ def _aep_cta_subtype_key(
         haystack = f"{label} {section}".lower()
         if "hero" in haystack or "banner" in haystack:
             resolved = "hero_banner"
-        elif "logo" in haystack or "home" in haystack:
+        elif "logo" in haystack:
             resolved = "logo_home"
         elif "popup" in haystack or "modal" in haystack:
             resolved = "popup"
 
     element_tag = tag or str((item.get("element") or {}).get("tag") or "")
+    if not resolved and card_shaped:
+        # DOM card rung (fix plan F6): before this, card_click was reachable ONLY through
+        # discovery classification — a card_click-scoped audit on a page whose cards carry no
+        # discovery signals reported 'not found on page' despite real cards being present.
+        # card_shaped mirrors the classifier's own rules (card/tile class tokens on the element
+        # or a close ancestor, or an <article> container).
+        resolved = "card_click"
     if not resolved:
         resolved = _tag_based_click_key(element_tag, role) or "cta"
+
+    # Never remap dropdown openers into button_click CTAs.
+    kind = str((item.get("element_metadata") or {}).get("interaction_kind") or "").strip().lower()
+    meta = item.get("element_metadata") or {}
+    element = item.get("element") or {}
+    cls = str(element.get("class") or meta.get("class") or "").lower()
+    aria_haspopup = str(meta.get("aria_haspopup") or element.get("aria_haspopup") or "").lower()
+    placement = str(meta.get("placement_id") or element.get("placement_id") or "").lower()
+    parent = str(meta.get("parent_container") or element.get("parent_container") or "").lower()
+    if (
+        resolved in {"hover_dropdown", "dropdown"}
+        or kind in {"hover_dropdown", "dropdown"}
+        or aria_haspopup in {"true", "menu", "listbox"}
+        or "nav-dropdown-toggle" in cls
+        or "dropdown-toggle" in cls
+        or "menu-toggle" in cls
+    ):
+        return "hover_dropdown"
+
+    # Footer / nav destination anchors stay text_link even if a stale key said button_click.
+    if element_tag == "a" and (
+        placement == "footer"
+        or parent == "footer"
+        or "footer" in cls
+        or str(meta.get("link_kind") or "").lower() == "text_link"
+    ):
+        if resolved in {"button_click", "cta", ""}:
+            resolved = "text_link"
 
     if scoped_keys:
         scoped = {str(k).strip().lower() for k in scoped_keys if str(k).strip()}
         if resolved not in scoped:
+            if resolved in {"hover_dropdown", "dropdown"}:
+                return resolved
             tag_key = _tag_based_click_key(element_tag, role)
-            if tag_key and tag_key in scoped:
+            if card_shaped and "card_click" in scoped:
+                resolved = "card_click"
+            elif tag_key and tag_key in scoped:
                 resolved = tag_key
             elif "cta" in scoped and resolved in ("button_click", "text_link", "cta"):
                 resolved = "cta"
@@ -318,6 +358,33 @@ class WorkerResult:
     timeout_occurred: bool
     link_beacons: List[Dict[str, str]] = field(default_factory=list)
     inventory_item: Optional[Dict[str, Any]] = None
+    datalayer_pushes: List[Dict[str, Any]] = field(default_factory=list)
+
+
+async def _snapshot_heal_proof_pushes(page) -> List[Dict[str, Any]]:
+    """Read captured adobeDataLayer/dataLayer pushes from the audit hook."""
+    try:
+        pushes = await page.evaluate(
+            "() => Array.isArray(window.__healProofPushes) "
+            "? window.__healProofPushes.map((p) => p) : []"
+        )
+        if isinstance(pushes, list):
+            return [dict(item) for item in pushes if isinstance(item, dict)]
+    except Exception:
+        pass
+    return []
+
+
+def _datalayer_push_delta(
+    before: List[Dict[str, Any]],
+    after: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    if not after:
+        return []
+    start = len(before or [])
+    if start <= 0:
+        return list(after)
+    return list(after[start:])
 
 
 def _unpack_cta_button_entry(entry) -> Tuple[Any, Optional[Dict[str, Any]]]:
@@ -373,17 +440,22 @@ async def _infer_cta_filter_key_from_locator(locator) -> str:
               const href = String(el.href || el.getAttribute('href') || '').toLowerCase();
               const cls = String(el.className || '').toLowerCase();
               const role = String(el.getAttribute('role') || '').toLowerCase();
+              const ariaHaspopup = String(el.getAttribute('aria-haspopup') || '').toLowerCase();
               let inHeaderNav = false;
+              let inFooter = false;
               let cur = el;
               for (let i = 0; i < 8 && cur; i++) {
                 const t = (cur.tagName || '').toLowerCase();
+                if (t === 'footer' || String(cur.className || '').toLowerCase().includes('footer')) {
+                  inFooter = true;
+                }
                 if (t === 'header' || t === 'nav' || t === 'footer') {
-                  inHeaderNav = true;
+                  inHeaderNav = t !== 'footer';
                   break;
                 }
                 cur = cur.parentElement;
               }
-              return { tag, href, cls, role, inHeaderNav };
+              return { tag, href, cls, role, ariaHaspopup, inHeaderNav, inFooter };
             }
             """
         )
@@ -394,18 +466,39 @@ async def _infer_cta_filter_key_from_locator(locator) -> str:
     href = str((meta or {}).get("href") or "")
     cls = str((meta or {}).get("cls") or "")
     role = str((meta or {}).get("role") or "")
+    aria_haspopup = str((meta or {}).get("ariaHaspopup") or "").lower()
     in_header_nav = bool((meta or {}).get("inHeaderNav"))
+    in_footer = bool((meta or {}).get("inFooter"))
 
+    from core.interaction.discovery.gtm_click_segregation import (
+        class_has_dropdown_pattern,
+        class_has_logo_pattern,
+        class_has_search_pattern,
+    )
+
+    # Nav / menu dropdown openers (nav-dropdown-toggle, *_dropdown_*, aria-haspopup).
+    if (
+        class_has_dropdown_pattern(cls)
+        or aria_haspopup in {"true", "menu", "listbox"}
+        or "menu-toggle" in cls
+    ):
+        return "hover_dropdown"
+    # Search openers (search-toggle, site-search, …) are not button_click CTAs.
+    if class_has_search_pattern(cls):
+        return "search"
+    # Brand logo control — logo_* / logo-* / *_logo / *-logo (header or footer).
+    # Must run before the footer→text_link rule so footer logo-link is not demoted.
+    if class_has_logo_pattern(cls):
+        return "logo_home"
+    if tag == "a" and (in_footer or "footer" in cls):
+        return "text_link"
     if tag in {"button", "input"} or role == "button":
         return "button_click"
-    if in_header_nav and (href in {"", "/", "#"} or "logo" in cls or "home" in cls):
-        return "logo_home"
     if "btn" in cls or "button" in cls or "cta" in cls:
         return "cta"
     if tag == "a" and href:
         return "text_link"
     return "button_click"
-
 
 def _synthetic_inventory_item(filter_key: str) -> Dict[str, Any]:
     return {
@@ -466,7 +559,7 @@ async def _scan_dom_cta_button_entries(
     buttons = await page.locator(CTA_LOCATOR_SELECTOR).all()
     button_entries = [_pack_cta_button_entry(button) for button in buttons]
     if audit_logger:
-        from core.interaction_crawl_logging import log_probe_crawl
+        from core.interaction.crawl_logging import log_probe_crawl
 
         log_probe_crawl(
             audit_logger,
@@ -522,7 +615,7 @@ async def collect_merged_cta_button_entries(
             filter_keys=cta_filter_keys,
         )
         if audit_logger and inventory_pairs:
-            from core.interaction_crawl_logging import (
+            from core.interaction.crawl_logging import (
                 inventory_samples,
                 log_inventory_subtype_probe_crawls,
                 log_probe_crawl,
@@ -555,23 +648,56 @@ async def collect_merged_cta_button_entries(
             )
 
     merged: List[Any] = []
-    seen: set[str] = set()
+    seen: dict[str, int] = {}
+
+    _CTA_EXCLUDE_KEYS = frozenset(
+        {
+            "hover_dropdown",
+            "dropdown",
+            "hover",
+            "hover_animation",
+            "hover_tooltip",
+            "hover_zoom",
+            "click_phone",
+            "click_whatsapp",
+            "image_click",
+            "click_to_top",
+            "search",
+        }
+    )
 
     for entry in dom_entries:
         button, inv_item = _unpack_cta_button_entry(entry)
         fp = await _cta_element_fingerprint(button)
         if not fp or fp in seen:
             continue
-        seen.add(fp)
         if inv_item is None:
             inv_item = _synthetic_inventory_item(await _infer_cta_filter_key_from_locator(button))
+        key = str((inv_item or {}).get("interaction_filter_key") or "").strip().lower()
+        if key in _CTA_EXCLUDE_KEYS:
+            continue
+        seen[fp] = len(merged)
         merged.append(_pack_cta_button_entry(button, inv_item))
 
     for locator, inv_item in inventory_pairs:
         fp = await _cta_element_fingerprint(locator)
-        if not fp or fp in seen:
+        if not fp:
             continue
-        seen.add(fp)
+        inv_key = ""
+        if isinstance(inv_item, dict):
+            inv_key = str(inv_item.get("interaction_filter_key") or "").strip().lower()
+        if inv_key in _CTA_EXCLUDE_KEYS:
+            continue
+        if fp in seen:
+            # Prefer discovery inventory classification over DOM inference.
+            idx = seen[fp]
+            existing_button, existing_inv = _unpack_cta_button_entry(merged[idx])
+            if inv_key and isinstance(existing_inv, dict):
+                existing_key = str(existing_inv.get("interaction_filter_key") or "").strip().lower()
+                if existing_key != inv_key:
+                    merged[idx] = _pack_cta_button_entry(existing_button, inv_item)
+            continue
+        seen[fp] = len(merged)
         merged.append(_pack_cta_button_entry(locator, inv_item))
 
     merged = await _sort_cta_entries_main_content_first(merged)
@@ -589,6 +715,8 @@ async def collect_merged_cta_button_entries(
                     key = (await _infer_cta_filter_key_from_locator(button)).strip().lower()
                     if isinstance(inv_item, dict):
                         inv_item["interaction_filter_key"] = key
+                if key in _CTA_EXCLUDE_KEYS:
+                    continue
                 if key in allowed:
                     scoped.append(_pack_cta_button_entry(button, inv_item))
             merged = scoped
@@ -1205,7 +1333,7 @@ async def get_comprehensive_button_info(button):
             parts.append(f'[section="{element_data["nearestHeading"]}"]')
 
         try:
-            from core.cta_placement import cta_placement_display_label, read_cta_placement
+            from core.interaction.cta_placement import cta_placement_display_label, read_cta_placement
 
             placement_id = await read_cta_placement(button)
             parts.append(f'[placement="{cta_placement_display_label(placement_id)}"]')
@@ -1223,7 +1351,7 @@ async def read_cta_context_fields(button) -> Dict[str, str]:
     action_label = ""
     section_heading = ""
     try:
-        from core.advanced_analytics_audit_engine import read_cta_label_fields
+        from core.audit.engines.launch import read_cta_label_fields
 
         label_fields = await read_cta_label_fields(button)
         action_label = str(label_fields.get("action_label") or "").strip()
@@ -1232,7 +1360,7 @@ async def read_cta_context_fields(button) -> Dict[str, str]:
         pass
     if not section_heading:
         try:
-            from core.advanced_analytics_audit_engine import read_cta_card_context
+            from core.audit.engines.launch import read_cta_card_context
 
             section_heading = (await read_cta_card_context(button) or "").strip()
         except Exception:
@@ -1282,7 +1410,7 @@ async def read_cta_context_fields(button) -> Dict[str, str]:
     placement_id = "body"
     placement_label = ""
     try:
-        from core.cta_placement import cta_placement_display_label, read_cta_placement
+        from core.interaction.cta_placement import cta_placement_display_label, read_cta_placement
 
         placement_id = (await read_cta_placement(button) or "body").strip().lower()
         placement_label = cta_placement_display_label(placement_id)
@@ -1506,6 +1634,7 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                 # Clear interaction tracker
                 interaction_calls.clear()
                 original_url = page.url
+                pushes_before = await _snapshot_heal_proof_pushes(page)
 
                 # Perform click
                 timeout_occurred = False
@@ -1544,10 +1673,10 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                                 logger.debug(f"Error clicking popup button with selector {selector}: {e}")
                                 continue
 
-                        # If no tracking, try to escape popup
-                        if len(interaction_calls) == 0:
-                            escape_success, _ = await escape_popup(page)
-                            await asyncio.sleep(3)
+                        # Always dismiss overlays so later clicks are not blocked
+                        # (including after a successful beacon click opened a modal).
+                        escape_success, _ = await escape_popup(page)
+                        await asyncio.sleep(1.5 if escape_success else 0.5)
                     else:
                         try:
                             await page.wait_for_load_state("networkidle", timeout=8000)
@@ -1560,6 +1689,9 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                     error_msg = str(e)
                     if 'timeout' in error_msg.lower():
                         timeout_occurred = True
+
+                pushes_after = await _snapshot_heal_proof_pushes(page)
+                datalayer_pushes = _datalayer_push_delta(pushes_before, pushes_after)
 
                 # Check for s.tl() link tracking across captured calls in this click window.
                 # Page-view beacons (s.t) must not count as interaction proof.
@@ -1603,6 +1735,7 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                     timeout_occurred=timeout_occurred,
                     link_beacons=link_beacons,
                     inventory_item=inventory_item,
+                    datalayer_pushes=datalayer_pushes,
                 )
 
                 await result_queue.put(result)
@@ -1888,7 +2021,7 @@ async def run_launch_cta_tracking_with_page(
     """
     Adobe Launch CTA on an existing audit page — no parallel workers or extra contexts.
     """
-    from core.interaction_detection_logger import get_run_for_logger
+    from core.interaction.detection_logger import get_run_for_logger
 
     detection_run = get_run_for_logger(audit_logger)
     if not url.startswith(("http://", "https://")):
@@ -1986,6 +2119,7 @@ async def run_launch_cta_tracking_with_page(
             button_info = await get_comprehensive_button_info(button)
             interaction_calls.clear()
             original_url = page.url
+            pushes_before = await _snapshot_heal_proof_pushes(page)
 
             timeout_occurred = False
             navigation_occurred = False
@@ -2026,9 +2160,10 @@ async def run_launch_cta_tracking_with_page(
                                 selector,
                                 exc,
                             )
-                    if len(interaction_calls) == 0:
-                        await escape_popup(page)
-                        await asyncio.sleep(3)
+                    # Always dismiss overlays so later clicks are not blocked
+                    # (including after a successful beacon click opened a modal).
+                    await escape_popup(page)
+                    await asyncio.sleep(1.5)
                 else:
                     try:
                         await page.wait_for_load_state("networkidle", timeout=8000)
@@ -2039,6 +2174,9 @@ async def run_launch_cta_tracking_with_page(
                 error_msg = str(exc)
                 if "timeout" in error_msg.lower():
                     timeout_occurred = True
+
+            pushes_after = await _snapshot_heal_proof_pushes(page)
+            datalayer_pushes = _datalayer_push_delta(pushes_before, pushes_after)
 
             link_calls = [
                 call
@@ -2097,6 +2235,7 @@ async def run_launch_cta_tracking_with_page(
                         else "NONE"
                     ),
                     note="; ".join(launch_notes) if launch_notes else None,
+                    interaction_type=_entry_interaction_filter_key(entry),
                 )
             worker_results.append(
                 WorkerResult(
@@ -2113,12 +2252,13 @@ async def run_launch_cta_tracking_with_page(
                     timeout_occurred=timeout_occurred,
                     link_beacons=link_beacons,
                     inventory_item=inventory_item,
+                    datalayer_pushes=datalayer_pushes,
                 )
             )
             await asyncio.sleep(0.5)
 
         if audit_logger:
-            from core.interaction_crawl_logging import log_cta_click_completion_crawls
+            from core.interaction.crawl_logging import log_cta_click_completion_crawls
 
             log_cta_click_completion_crawls(
                 audit_logger,
@@ -2591,7 +2731,7 @@ async def run_cta_tracking_analysis_with_page(
         GAP_WRONG_EVENT,
         build_cta_prescriptive_ui_details,
     )
-    from core.interaction_detection_logger import get_run_for_logger
+    from core.interaction.detection_logger import get_run_for_logger
 
     detection_run = get_run_for_logger(audit_logger)
 
@@ -2949,7 +3089,7 @@ async def run_cta_tracking_analysis_with_page(
         last_failed_label = ""
         consecutive_same_label_failures = 0
 
-        from core.element_selector import build_element_selector
+        from core.interaction.element_selector import build_element_selector
 
         for i, packed_entry in enumerate(packed_button_entries):
             btn, inv_item = _unpack_cta_button_entry(packed_entry)
@@ -2989,6 +3129,7 @@ async def run_cta_tracking_analysis_with_page(
                                 f"identical label already failed "
                                 f"{consecutive_same_label_failures}x in a row"
                             ),
+                            interaction_type=filter_key,
                         )
                     continue
                 # Per-bulb address (Phase 1, 2026-07-05): capture the element's durable CSS
@@ -3063,6 +3204,7 @@ async def run_cta_tracking_analysis_with_page(
                             selector=btn_selector_info.get("selector"),
                             tracking=None,
                             note="; ".join(click_errors) if click_errors else "click_failed",
+                            interaction_type=filter_key,
                         )
                     await _dismiss_open_overlay(f"after failed click {i+1}")
                     continue
@@ -3086,7 +3228,7 @@ async def run_cta_tracking_analysis_with_page(
                 # Keep only beacons that positively carry link-click XDM. Page-view-only payloads
                 # (web.webPageDetails.pageView — common when a CTA navigates and alloy flushes a
                 # destination page-view into the click window, e.g. Luma demo) must not count.
-                from core.aep_xdm_utils import (
+                from core.platform.aep_websdk.xdm_utils import (
                     aep_hits_have_page_view_evidence,
                     aep_post_data_is_link_click_evidence,
                     dedupe_aep_hits_by_payload,
@@ -3217,8 +3359,20 @@ async def run_cta_tracking_analysis_with_page(
                 # refinement; the taxonomy merge preserves non-null keys.
                 try:
                     btn_tag_role = await btn.evaluate(
-                        "(el) => ({tag: (el.tagName || '').toLowerCase(),"
-                        " role: String((el.getAttribute && el.getAttribute('role')) || '')})"
+                        """(el) => {
+                            const cardRe = /(^|[\\s_-])(card|tile)(s)?($|[\\s_-])/i;
+                            let cardShaped = false;
+                            let node = el;
+                            for (let i = 0; node && i < 4; i++) {
+                                const tag = (node.tagName || '').toLowerCase();
+                                const cls = String(node.className || '');
+                                if (tag === 'article' || cardRe.test(cls)) { cardShaped = true; break; }
+                                node = node.parentElement;
+                            }
+                            return {tag: (el.tagName || '').toLowerCase(),
+                                    role: String((el.getAttribute && el.getAttribute('role')) || ''),
+                                    card: cardShaped};
+                        }"""
                     ) or {}
                 except Exception:
                     btn_tag_role = {}
@@ -3228,6 +3382,7 @@ async def run_cta_tracking_analysis_with_page(
                     tag=str(btn_tag_role.get("tag") or ""),
                     role=str(btn_tag_role.get("role") or ""),
                     scoped_keys=cta_filter_keys,
+                    card_shaped=bool(btn_tag_role.get("card")),
                 )
                 # Keep row metadata to NON-classifying fields: the taxonomy merge prefers its own
                 # resolver over the row key, so carrying placement_id/link_kind here would let it
@@ -3298,6 +3453,7 @@ async def run_cta_tracking_analysis_with_page(
                             else f"NONE -> verdict {status}"
                         ),
                         note=details,
+                        interaction_type=filter_key,
                     )
                 await _dismiss_open_overlay(f"after click {i+1}")
             except Exception as e:
@@ -3365,6 +3521,7 @@ async def run_cta_tracking_analysis_with_page(
                         selector=fail_selector,
                         tracking=None,
                         note=str(e),
+                        interaction_type=filter_key,
                     )
                 await _dismiss_open_overlay(f"after failed click {i+1}")
         try:
@@ -3406,7 +3563,7 @@ async def run_cta_tracking_analysis_with_page(
                 detection_run.line(f"SUSPECTED INTERACTION BLOCK: {suspicion}")
         if audit_logger:
             audit_logger.info(f"AEP CTA: {successful} calls, {with_payload} with web.webInteraction, {failed} failed")
-            from core.interaction_crawl_logging import log_cta_click_completion_crawls
+            from core.interaction.crawl_logging import log_cta_click_completion_crawls
 
             completion_map = matched_by_subtype or {"cta": len(packed_button_entries)}
             log_cta_click_completion_crawls(
@@ -3551,6 +3708,9 @@ def _generate_cta_scenarios(
         
         if worker_result.success:
             # s.tl() link tracking call was fired
+            from core.platform.launch.analytics_beacon import is_exit_link_tracking
+
+            exit_link = is_exit_link_tracking(worker_result.link_type)
             if worker_result.tracking_calls == 1:
                 result_text = "Single tracking call fired"
                 status = "PASS"
@@ -3565,13 +3725,32 @@ def _generate_cta_scenarios(
             # Check link tracking
             if worker_result.has_link_tracking:
                 details_parts.append(f"  Link tracking found - {worker_result.link_type or 'Unknown'}")
+                # Automatic exit-link (lnk_e) is not intentional click tracking → Mistracked.
+                if exit_link:
+                    status = "WARN"
+                    ui_details = (
+                        "Exit Link (lnk_e) fired — mistracked; "
+                        "expected Custom Link (lnk_o) click tracking"
+                    )
+                    details_parts.append(
+                        "Exit link (pe=lnk_e) is automatic AppMeasurement behavior, "
+                        "not intentional CTA/click tracking"
+                    )
             else:
                 details_parts.append("Link tracking NOT found!")
                 details_parts.append("Expected s.tl() link beacon (pe=lnk_o, lnk_d, or lnk_e)")
                 status = "FAIL"  # Override to FAIL if no link tracking
                 ui_details = "Button Click - Link tracking missing"  # Simple for UI
             
-            recommendation = "Button click tracking is working properly" if status == "PASS" else "Implement button click tracking properly"
+            if status == "PASS":
+                recommendation = "Button click tracking is working properly"
+            elif exit_link:
+                recommendation = (
+                    "Replace automatic exit-link (lnk_e) with intentional custom link "
+                    "(lnk_o) click tracking for this interaction"
+                )
+            else:
+                recommendation = "Implement button click tracking properly"
             
         else:
             # No s.tl() link tracking call fired
@@ -3587,11 +3766,38 @@ def _generate_cta_scenarios(
             recommendation = "Implement button click tracking properly"
         
         # Create single comprehensive scenario per interaction
+        filter_key = "button_click"
+        inventory_item = getattr(worker_result, "inventory_item", None)
+        if isinstance(inventory_item, dict):
+            filter_key = (
+                str(inventory_item.get("interaction_filter_key") or "").strip().lower()
+                or "button_click"
+            )
+        subtype_titles = {
+            "text_link": "Text Link Click",
+            "logo_home": "Logo/Home Click",
+            "card_click": "Card Click",
+            "button_click": "Button Click",
+            "cta": "Button Click",
+            "hero_banner": "Hero Banner Click",
+            "popup": "Popup Click",
+        }
+        subtype_categories = {
+            "text_link": "Text Link Tracking",
+            "logo_home": "Logo/Home Click Tracking",
+            "card_click": "Card Click Tracking",
+            "button_click": "Button Click Tracking",
+            "cta": "Button Click Tracking",
+            "hero_banner": "Hero Banner Tracking",
+            "popup": "Popup Tracking",
+        }
+        subtype_label = subtype_titles.get(filter_key, "Button Click")
         scenario_dict = {
             "scenario_id": f"{interaction_id}",
-            "scenario_title": button_name or f"Button Click - Interaction {i+1}",
+            "scenario_title": button_name or f"{subtype_label} - Interaction {i+1}",
             "status": status,
-            "category": "Button Click Tracking",
+            "category": subtype_categories.get(filter_key, "Button Click Tracking"),
+            "interaction_filter_key": filter_key,
             "evidence": [
                 f"Button: {worker_result.button_info}",
                 *( [f'Placement: "{placement_heading}"'] if placement_heading else [] ),
@@ -3616,7 +3822,7 @@ def _generate_cta_scenarios(
                 link_beacons=worker_result.link_beacons,
             )
         elif worker_result.link_beacons:
-            from core.interaction_tracking_evidence import attach_observed_tracking_evidence
+            from core.interaction.tracking_evidence import attach_observed_tracking_evidence
 
             scenario_dict = attach_observed_tracking_evidence(
                 scenario_dict,

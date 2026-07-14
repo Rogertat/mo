@@ -23,7 +23,7 @@ except Exception:
 
 from sqlmodel import Session
 
-from autotag_main import (
+from core.deploy.orchestrator import (
     AutotagService,
     describe_launch_resource_publish_state,
     launch_extension_revision_is_upstream_baseline,

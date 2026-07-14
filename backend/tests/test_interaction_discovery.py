@@ -1,17 +1,17 @@
 import pytest
 
-from core.audit_interaction_filter_defaults import clear_interaction_registry_cache
-from core.audit_interaction_filter_service import sync_registry_audit_interaction_filters
-from core.interaction_discovery.classifier import classify_interaction
-from core.interaction_discovery.discovery_engine import (
+from core.audit.interaction_filter_defaults import clear_interaction_registry_cache
+from core.audit.interaction_filter_service import sync_registry_audit_interaction_filters
+from core.interaction.discovery.classifier import classify_interaction
+from core.interaction.discovery.discovery_engine import (
     build_discovery_id,
     candidates_to_discoveries,
     normalize_discovery_mode,
 )
-from core.interaction_discovery.models import RawInteractionCandidate
-from core.interaction_discovery.scope_filter import filter_discoveries_by_scope
-from core.tracking_blueprint_defaults import PLATFORM_ADOBE_LAUNCH, default_tracking_blueprint_rows
-from core.tracking_blueprint_models import TrackingBlueprint
+from core.interaction.discovery.models import RawInteractionCandidate
+from core.interaction.discovery.scope_filter import filter_discoveries_by_scope
+from core.contract.blueprint.defaults import PLATFORM_ADOBE_LAUNCH, default_tracking_blueprint_rows
+from core.contract.blueprint.models import TrackingBlueprint
 
 
 @pytest.fixture(autouse=True)
@@ -63,7 +63,7 @@ def test_classify_nav_dropdown_toggle_from_interaction_kind():
     )
     assert key == "hover_dropdown"
     assert confidence > 0.9
-    assert signals["rule"] == "interaction_kind_filter_key"
+    assert signals["rule"] == "dropdown_class"
 
 
 def test_classify_search_toggle_from_interaction_kind():
@@ -76,7 +76,7 @@ def test_classify_search_toggle_from_interaction_kind():
     )
     assert key == "search"
     assert confidence >= 0.9
-    assert signals["rule"] == "interaction_kind_filter_key"
+    assert signals["rule"] == "search_class"
 
 
 def test_classify_form_and_search_kinds():
@@ -149,8 +149,9 @@ def test_candidates_to_discoveries_generates_contract_for_phone():
     from core.contract.generator import generate_contract_from_blueprint
 
     contract = generate_contract_from_blueprint(phone_blueprint, candidate.element)
-    assert contract.datalayer_event_name == "internalcampaignClick"
-    assert contract.expected_datalayer_push["internalCampaign"]["category"] == "Phone Click"
+    # Blueprint defaults leave event name empty (site-crawled / no fallback).
+    assert contract.datalayer_event_name == ""
+    assert contract.expected_datalayer_push["clickInteraction"]["category"] == "Click to phone"
 
 
 def test_filter_discoveries_by_scope():

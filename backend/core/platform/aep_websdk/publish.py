@@ -262,3 +262,130 @@ def make_library_publish_progress(
         await advance_to(LIBRARY_PUBLISH_PHASE_SUBSTEP.get(str(phase or ""), ""))
 
     return advance_to, on_phase
+
+
+def _aep_already_published(manifest: dict, environment: str) -> Optional[Dict[str, Any]]:
+    publish = manifest.get("publish") if isinstance(manifest.get("publish"), dict) else {}
+    status = str(publish.get("status") or "").strip().lower()
+    if status in {"published", "completed", "succeeded", "already_published"}:
+        return {
+            "status": "already_published",
+            "platform": "aep_websdk",
+            "environment": environment or publish.get("environment") or "staging",
+            "publish": publish,
+        }
+    if publish.get("library_id") and (
+        publish.get("build_id") or publish.get("build_status") == "succeeded"
+    ):
+        return {
+            "status": "already_published",
+            "platform": "aep_websdk",
+            "environment": environment,
+            "publish": publish,
+        }
+    return None
+
+
+def _run_aep_publish_coro(coro):
+    import asyncio
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    raise RuntimeError(
+        "AepPublishService.publish() cannot be called from a running event loop; "
+        "use await publish_async(...) instead"
+    )
+
+
+class AepPublishService:
+    """IPublishService concrete for AEP Web SDK — delegates to tags build_and_publish.
+
+    Production heals publish inside ``execute_implementation`` / tags setup.
+    Orchestrator defaults ``skip_publish=True`` to avoid double-publish.
+    """
+
+    def publish(self, manifest: dict, environment: str) -> dict:
+        return _run_aep_publish_coro(self.publish_async(manifest, environment))
+
+    async def publish_async(self, manifest: dict, environment: str) -> dict:
+        m = dict(manifest or {})
+        env = str(environment or m.get("environment") or "staging").strip() or "staging"
+
+        prior = _aep_already_published(m, env)
+        if prior is not None:
+            return prior
+
+        ctx = m.get("publish_context") if isinstance(m.get("publish_context"), dict) else {}
+        tags_client = ctx.get("tags_client") or m.get("tags_client")
+        property_id = str(
+            ctx.get("property_id") or m.get("property_id") or m.get("existing_property_id") or ""
+        ).strip()
+        environment_id = str(
+            ctx.get("environment_id")
+            or m.get("environment_id")
+            or ctx.get("publish_environment_id")
+            or ""
+        ).strip()
+        rule_ids = list(ctx.get("rule_ids") or m.get("rule_ids") or [])
+        data_element_ids = list(
+            ctx.get("data_element_ids") or m.get("data_element_ids") or []
+        )
+        library_name = str(ctx.get("library_name") or m.get("library_name") or "AEP Auto-Heal")
+
+        if tags_client is None or not property_id:
+            return {
+                "status": "skipped",
+                "reason": "missing_publish_context",
+                "platform": "aep_websdk",
+                "environment": env,
+                "hint": (
+                    "Supply publish_context with tags_client, property_id, "
+                    "environment_id (and rule/data_element ids)."
+                ),
+            }
+
+        from core.heal.manifest import set_publish_pre_snapshot
+
+        resource_ids = ctx.get("resource_ids")
+        if not isinstance(resource_ids, dict):
+            resource_ids = {
+                "rules": rule_ids,
+                "data_elements": data_element_ids,
+            }
+            extensions = list(ctx.get("extension_ids") or m.get("extension_ids") or [])
+            if extensions:
+                resource_ids["extensions"] = extensions
+
+        try:
+            result = await tags_client.build_and_publish(
+                property_id,
+                env,
+                environment_id=environment_id,
+                resource_ids=resource_ids,
+                library_name=library_name,
+                on_phase=ctx.get("on_phase") if callable(ctx.get("on_phase")) else None,
+            )
+        except Exception as exc:  # noqa: BLE001
+            return {
+                "status": "failed",
+                "platform": "aep_websdk",
+                "environment": env,
+                "error": str(exc),
+            }
+
+        result_dict = result if isinstance(result, dict) else {"raw": result}
+        set_publish_pre_snapshot(
+            m,
+            library_id=str(result_dict.get("library_id") or "").strip() or None,
+            environment=env,
+            extra={"source": "AepPublishService"},
+        )
+        return {
+            "status": "published",
+            "platform": "aep_websdk",
+            "environment": env,
+            "result": result_dict,
+            "manifest_publish": m.get("publish"),
+        }

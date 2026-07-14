@@ -27,7 +27,7 @@ from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
 
 from core.audit.step_tracker import STATUS_FAILURE
-from core.tracking_contract_comparator import (
+from core.contract.comparator import (
     GAP_DUPLICATE_TRACKING,
     GAP_MISSING_DATALAYER,
     GAP_MISSING_FIELD,
@@ -37,8 +37,8 @@ from core.tracking_contract_comparator import (
     GAP_WRONG_BEACON_TYPE,
     GAP_WRONG_EVENT,
 )
-from core.payload_path_resolver import resolve_datalayer_field_path
-from core.tracking_contract_generator import TrackingContract
+from core.contract.payload_path_resolver import resolve_datalayer_field_path
+from core.contract.generator import TrackingContract
 
 
 # ---------------------------------------------------------------------------

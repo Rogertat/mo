@@ -1,10 +1,11 @@
 """Per-run AEP heal deploy / rollback logs.
 
-Folders:  backend/logs/aep_heal_deploy/      (gitignored via backend/logs/)
-          backend/logs/aep_heal_rollback/
+Folder: ``backend/logs/main/auto_heal/<deploy|rollback>/``
 
-Two files per run, sharing one filename stem (same pattern as
-``logs/interaction_detection/``):
+Enabled only when **both** ``ENABLE_LOGS=true`` and ``INTERACTION_LOG=true``
+(default for both: false). When disabled, no files are created.
+
+Two files per run, sharing one filename stem (same pattern as crawl logs):
 
 1. Summary — <YYYY-MM-DD_HH-MM-SS>_<property>_<short-correlation>.txt
    The story of the run: when/what/where, the heal plan (or the manifest being
@@ -32,13 +33,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from monitoring.logging_config import (
+    get_auto_heal_logs_dir,
+    is_detail_file_logging_enabled,
+)
+
 logger = logging.getLogger(__name__)
 
-LOGS_ROOT = Path("logs")
-KIND_SUBDIRS = {
-    "deploy": "aep_heal_deploy",
-    "rollback": "aep_heal_rollback",
-}
+# Tests may monkeypatch this to redirect heal logs (treated as base_dir).
+LOGS_ROOT: Optional[Path] = None
 
 _RULE = "=" * 78
 _ARG_LIMIT = 600          # per-argument repr cap in the details file
@@ -105,10 +108,14 @@ class AepHealRunLogger:
         self._lock = threading.Lock()
         self._disabled = False
         self.kind = "rollback" if str(kind).strip().lower() == "rollback" else "deploy"
+        self.summary_path: Optional[Path] = None
+        self.details_path: Optional[Path] = None
+        if not is_detail_file_logging_enabled():
+            self._disabled = True
+            return
         try:
-            root = Path(base_dir) if base_dir else LOGS_ROOT
-            folder = root / KIND_SUBDIRS[self.kind]
-            folder.mkdir(parents=True, exist_ok=True)
+            effective_base = base_dir if base_dir is not None else LOGS_ROOT
+            folder = get_auto_heal_logs_dir(self.kind, base_dir=effective_base)
             stem = (
                 f"{_now().strftime('%Y-%m-%d_%H-%M-%S')}"
                 f"_{_short_property(property_id)}_{_short_correlation(correlation_id)}"
@@ -178,8 +185,10 @@ class AepHealRunLogger:
         self._details("HEAL PLAN\n" + _dump(plan) + "\n")
 
     def log_manifest(self, manifest: Optional[Dict[str, Any]], label: str = "manifest") -> None:
+        from core.heal.manifest import as_nested_buckets
+
         m = manifest or {}
-        created = m.get("created") or {}
+        created = as_nested_buckets(m, field="created", platform="aep_websdk")
         self._summary(
             f"{label}: rules={[x.get('id') for x in created.get('rules', [])]} "
             f"data_elements={[x.get('id') for x in created.get('data_elements', [])]} "

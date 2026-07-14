@@ -1,15 +1,15 @@
 """Tests for navigation interaction probes."""
 
-from core.audit_interaction_scope import (
+from core.audit.interaction_scope import (
     GATE_NAVIGATION_PROBE,
     InteractionScopeRunner,
     engine_gates_for_scope,
     scope_keys_include_gate,
 )
-from core.audit_diagnosis_capabilities import get_diagnosis_capabilities
-from core.audit_interaction_filter_defaults import clear_interaction_registry_cache
-from core.audit_interaction_filter_service import sync_registry_audit_interaction_filters
-from core.interaction_probes.navigation_probe import (
+from core.audit.diagnosis_capabilities import get_diagnosis_capabilities
+from core.audit.interaction_filter_defaults import clear_interaction_registry_cache
+from core.audit.interaction_filter_service import sync_registry_audit_interaction_filters
+from core.interaction.probes.navigation_probe import (
     is_navigable_href,
     is_valid_anchor_href,
     navigation_subtype_keys_for_scope,

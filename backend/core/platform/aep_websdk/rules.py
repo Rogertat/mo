@@ -22,6 +22,77 @@ from typing import Any, Dict, List, Optional
 
 XDM_DATA_ELEMENT_DELEGATE = "adobe-alloy::dataElements::xdm-object"
 SEND_EVENT_DELEGATE = "adobe-alloy::actions::send-event"
+# Custom-code data elements belong to the CORE extension (same package as the custom-code
+# event/condition delegates, both live-verified).
+CUSTOM_CODE_DATA_ELEMENT_DELEGATE = "core::dataElements::custom-code"
+
+# Shared name-resolver data element for every click-family recipe. %this.@cleanText% resolves
+# EMPTY when the click binds to a textless element (live 2026-07-12: the logo anchor's beacon
+# carried name='' — the click landed on the image inside it — and the contract's required-name
+# presence check failed the row). This custom-code data element climbs to the nearest
+# actionable ancestor and derives the name the way alloy's auto-collection does.
+CLICK_NAME_DATA_ELEMENT = "AEP Heal - Click Name"
+CLICK_NAME_TOKEN = f"%{CLICK_NAME_DATA_ELEMENT}%"
+
+
+def click_name_resolver_source() -> str:
+    """Custom-code DATA ELEMENT source: the clicked control's human name, PII-conscious.
+
+    Reads UI copy only (text / aria-label / title / img alt / href leaf) — never form field
+    values. ``event`` is the rule's triggering event when the data element resolves inside a
+    rule; outside a rule context it degrades to '' (the contract check treats '' as missing,
+    which is the honest verdict when there is no click to attribute)."""
+    return (
+        "var ev = typeof event !== 'undefined' ? event : null;\n"
+        "var el = ev && (ev.element || (ev.nativeEvent && ev.nativeEvent.target));\n"
+        "if (!el) return '';\n"
+        "if (el.closest) {\n"
+        "  var owner = el.closest('a,button,[role=\"button\"],select,[role=\"tab\"],"
+        "[aria-haspopup],[aria-expanded],input');\n"
+        "  if (owner) el = owner;\n"
+        "}\n"
+        "var t = (el.textContent || '').replace(/\\s+/g, ' ').trim();\n"
+        "if (!t && el.getAttribute) {\n"
+        "  t = el.getAttribute('aria-label') || el.getAttribute('title') || '';\n"
+        "}\n"
+        "if (!t && el.tagName === 'IMG' && el.getAttribute) {\n"
+        "  // The control IS the image (e.g. a zoomable img with role=button): its own alt\n"
+        "  // is the human name — the child-img branch below can't see it.\n"
+        "  t = el.getAttribute('alt') || '';\n"
+        "}\n"
+        "if (!t && el.querySelector) {\n"
+        "  var img = el.querySelector('img[alt]');\n"
+        "  if (img) t = img.getAttribute('alt') || '';\n"
+        "}\n"
+        "if (!t && el.href) {\n"
+        "  try {\n"
+        "    var parts = String(el.href).split('#')[0].split('?')[0].split('/');\n"
+        "    t = parts.filter(Boolean).pop() || 'link';\n"
+        "  } catch (e) { t = 'link'; }\n"
+        "}\n"
+        "return String(t).slice(0, 100);"
+    )
+
+
+def build_custom_code_data_element_payload(
+    name: str,
+    core_extension_id: str,
+    source: str,
+) -> Dict[str, Any]:
+    """POST body for a Core custom-code data element on ``/properties/{id}/data_elements``."""
+    return {
+        "data": {
+            "type": "data_elements",
+            "attributes": {
+                "name": name,
+                "delegate_descriptor_id": CUSTOM_CODE_DATA_ELEMENT_DELEGATE,
+                "settings": json.dumps({"source": source}),
+            },
+            "relationships": {
+                "extension": {"data": {"id": core_extension_id, "type": "extensions"}},
+            },
+        }
+    }
 
 # Tenant-namespaced XDM leaf the heal stamps so the runtime proof can match its correlation id
 # (xdm._{tenant}.healCorrelationId). Mirrors aep_heal_runtime_proof.CORRELATION_FIELD.
@@ -61,6 +132,7 @@ def build_xdm_data_element_payload(
     schema_id: str = "",
     schema_version: str = "1.0",
     sandbox_name: str = "",
+    xdm_value: Any = None,
 ) -> Dict[str, Any]:
     """POST body for an alloy XDM-object data element on ``/properties/{id}/data_elements``.
 
@@ -84,7 +156,12 @@ def build_xdm_data_element_payload(
     prior empty-schema shape; Phase 6 threads the real ids once live access exists.
     """
     data: Dict[str, Any] = {}
-    _assign_xdm_path(data, xdm_path, "%event%")
+    # Default "%event%" serializes the triggering event object into the slot — fine for
+    # presence-checked fields but NOT for XDM measures: linkClicks must be {"value": 1}
+    # (live-found 2026-07-12: the CTA-strict verdict failed rule-driven clicks with
+    # "linkClicks.value is missing or not 1"). Recipes that target a measure pass an explicit
+    # literal via ``xdm_value`` (e.g. path "web.webInteraction.linkClicks.value", value 1).
+    _assign_xdm_path(data, xdm_path, "%event%" if xdm_value is None else xdm_value)
     if event_type:
         data["eventType"] = str(event_type)
     if web_interaction_type:
@@ -238,6 +315,56 @@ TRIGGER_EVENT_DELEGATES = {
     # fires trigger() only when started && !submitted. This replaces the old blur/click
     # approximation, which over-fired on every field exit.
     "formabandon": CORE_CUSTOM_CODE_EVENT_DELEGATE,
+    # statusMessage family (WBS 9.1): message IMPRESSIONS via enters-viewport — covers both
+    # static banners scrolled into view and dynamically-inserted ones (Core's poller sees new
+    # elements); an insertion-only MutationObserver would miss static banners.
+    "errormessage": CORE_ENTERS_VIEWPORT_EVENT_DELEGATE,
+    "successmessage": CORE_ENTERS_VIEWPORT_EVENT_DELEGATE,
+    # Auth family (WBS 9.2): like dropdown/location these are CLICKS on specific controls —
+    # the ground truth (Luma, 2026-07-12) is that real logins surface as linkClicks on the
+    # submit button, and the auth probe drives a submit-button CLICK with the actual
+    # submission suppressed, so a click trigger fires under the probe while a submit trigger
+    # would not.
+    "login": CORE_CLICK_EVENT_DELEGATE,
+    "signup": CORE_CLICK_EVENT_DELEGATE,
+    "forgotpassword": CORE_CLICK_EVENT_DELEGATE,
+    "sociallogin": CORE_CLICK_EVENT_DELEGATE,
+    # fieldChange + siteSearch family (WBS 9.3): filters are clicks on chips/toggles; sort /
+    # checkbox / radio / multi-select are native `change` interactions.
+    "filterselect": CORE_CLICK_EVENT_DELEGATE,
+    "sortselect": CORE_CHANGE_EVENT_DELEGATE,
+    "checkboxchange": CORE_CHANGE_EVENT_DELEGATE,
+    "radiochange": CORE_CHANGE_EVENT_DELEGATE,
+    # linkClicks-reuse core family (WBS 9.4): modal/dialog buttons and carousel controls are
+    # clicks; video play is Core's native media delegate (hyphenated id per the live-verified
+    # naming pattern — flagged for live validation like enters-viewport was).
+    "modalclick": CORE_CLICK_EVENT_DELEGATE,
+    "carouselclick": CORE_CLICK_EVENT_DELEGATE,
+    "mediaplay": "core::events::media-play",
+    # Templated tail (WBS 9.5).
+    "tabclick": CORE_CLICK_EVENT_DELEGATE,
+    "multiselectchange": CORE_CHANGE_EVENT_DELEGATE,
+    "drawerclick": CORE_CLICK_EVENT_DELEGATE,
+    "hamburgerclick": CORE_CLICK_EVENT_DELEGATE,
+    "fileupload": CORE_CHANGE_EVENT_DELEGATE,
+    "popupimpression": CORE_ENTERS_VIEWPORT_EVENT_DELEGATE,
+    "overlayimpression": CORE_ENTERS_VIEWPORT_EVENT_DELEGATE,
+    # Backlog 13 (2026-07-13). Input entry is a native `change`; the click tail rides the
+    # live-proven click delegate on control-scoped selectors; loading/progress are
+    # impressions (enters-viewport, like the statusMessage family).
+    "textinput": CORE_CHANGE_EVENT_DELEGATE,
+    "datechange": CORE_CHANGE_EVENT_DELEGATE,
+    "otpchange": CORE_CHANGE_EVENT_DELEGATE,
+    "alertpopupclick": CORE_CLICK_EVENT_DELEGATE,
+    "tooltipclick": CORE_CLICK_EVENT_DELEGATE,
+    "imagezoomclick": CORE_CLICK_EVENT_DELEGATE,
+    "lightboxclick": CORE_CLICK_EVENT_DELEGATE,
+    "galleryclick": CORE_CLICK_EVENT_DELEGATE,
+    "toastclick": CORE_CLICK_EVENT_DELEGATE,
+    "passwordtoggleclick": CORE_CLICK_EVENT_DELEGATE,
+    "otpverifyclick": CORE_CLICK_EVENT_DELEGATE,
+    "loadingimpression": CORE_ENTERS_VIEWPORT_EVENT_DELEGATE,
+    "progressimpression": CORE_ENTERS_VIEWPORT_EVENT_DELEGATE,
 }
 
 
@@ -309,7 +436,20 @@ def default_event_settings(trigger: str) -> Dict[str, Any]:
         # enters-viewport: fire when a near-bottom element scrolls into view.
         return {"elementSelector": "footer, .footer, [data-scroll-sentinel]", "frequency": "firstEntry"}
     if t == "mouseover":
-        return {"elementSelector": 'a, button, [role="button"]', "delay": 0}
+        # Widened 2026-07-12 (hover closure run): the audited hover surfaces are not only
+        # links/buttons — tooltip triggers, hover-dropdown wraps and zoomable images all
+        # carry their own markers. Remaining caveat is probe-side, not selector-side: Core's
+        # hover delegate needs real mouse enter events (WBS 7.4 real-mouse item).
+        return {
+            "elementSelector": 'a, button, [role="button"], img, [aria-haspopup], '
+                               '[data-hover], [data-tooltip], [class*="dropdown" i], '
+                               '[class*="hover" i]',
+            # Core's hover schema requires delay >= 1 (oneOf number minimum 1) — delay: 0 is
+            # out-of-contract and the delegate NEVER fires (proven live 2026-07-13: zero
+            # beacons on trusted dwell+wiggle hovers; schema pulled from the live extension
+            # package). 100ms = hover-intent threshold, filters drive-by mouse crossings.
+            "delay": 100,
+        }
     if t == "focus":
         # Form-start: the REAL Core focus event scoped to form fields (live-verified 2026-07-05;
         # settings schema = elementSelector + bubble flags, same as click). Selector-only, like
@@ -348,6 +488,278 @@ def default_event_settings(trigger: str) -> Dict[str, Any]:
         # schema live-verified 2026-07-05: elementSelector REQUIRED, frequency enum
         # firstEntry|everyEntry.
         return {"elementSelector": "form", "frequency": "firstEntry"}
+    if t == "login":
+        # Login attempt: click on a login form's submit control (or a standalone login
+        # button). Ground truth: real logins surface as linkClicks on this click.
+        return {
+            "elementSelector": 'form[id*="login" i] [type="submit"], '
+                               'form[class*="login" i] [type="submit"], '
+                               'form[action*="login" i] [type="submit"], '
+                               'form[name*="login" i] [type="submit"], '
+                               'button[id*="login" i]',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "signup":
+        return {
+            "elementSelector": 'form[id*="signup" i] [type="submit"], '
+                               'form[class*="signup" i] [type="submit"], '
+                               'form[id*="register" i] [type="submit"], '
+                               'form[class*="register" i] [type="submit"], '
+                               'form[action*="register" i] [type="submit"], '
+                               'button[id*="signup" i]',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "forgotpassword":
+        # Both the entry link ("Forgot password?") and the reset form's submit count as the
+        # begin step; the completion page is cross-domain territory (documented caveat).
+        return {
+            "elementSelector": 'a[id*="forgot" i], a[class*="forgot" i], a[href*="forgot" i], '
+                               'button[id*="forgot" i], form[id*="forgot" i] [type="submit"], '
+                               'a[href*="reset-password" i]',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "sociallogin":
+        # Provider buttons rendered in iframes are unreachable from Launch (documented
+        # limitation); same-document buttons follow the data-provider / social-class
+        # conventions.
+        return {
+            "elementSelector": '[data-provider], button[class*="social" i], '
+                               'a[class*="social" i], a[href*="oauth" i], a[href*="/auth/" i]',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "filterselect":
+        # Filter chips/toggles (click). [data-filter] is the strong convention; class-based
+        # variants cover the rest.
+        return {
+            "elementSelector": '[data-filter], [class*="filter" i] button[aria-pressed], '
+                               '[class*="filter" i] input[type="checkbox"], '
+                               '[aria-label*="filter" i] button',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "sortselect":
+        return {"elementSelector": 'select[id*="sort" i], select[name*="sort" i], '
+                                   'select[class*="sort" i], [data-sort]'}
+    if t == "checkboxchange":
+        # Consent checkboxes belong to the CMP, never to interaction analytics.
+        return {"elementSelector": 'input[type="checkbox"]:not([name*="consent" i])'
+                                   ':not([id*="consent" i]):not([class*="consent" i])'}
+    if t == "radiochange":
+        return {"elementSelector": 'input[type="radio"]'}
+    if t == "modalclick":
+        # Decision points inside a dialog — the clicked button's text (Confirm/Cancel/OK)
+        # rides into webInteraction.name. Esc/backdrop dismissals are invisible to a click
+        # rule (documented undercount). [role="alertdialog"] is ARIA's confirmation-dialog
+        # role — live miss 2026-07-13: a confirm card with that role (no "modal" in any
+        # class) never matched, so Confirmation dialogs stayed FAIL with the rule deployed.
+        return {
+            "elementSelector": 'dialog button, [role="dialog"] button, '
+                               '[role="alertdialog"] button, [aria-modal="true"] '
+                               'button, .modal button, [class*="modal" i] button',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "carouselclick":
+        # Trusted user clicks on carousel controls ONLY — auto-rotate must never emit
+        # (guaranteed by the click delegate; a slide-change listener would capture it).
+        return {
+            "elementSelector": '[class*="carousel" i] button, [class*="slider" i] button, '
+                               '.slick-arrow, .slick-dots button, '
+                               '.swiper-button-next, .swiper-button-prev, '
+                               '[class*="carousel" i] [class*="dot" i]',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "mediaplay":
+        # Native media delegate: fires on user-initiated playback of the matched element.
+        # Autoplay/muted still fires the DOM play event — sites with autoplay hero video
+        # need a doorman; documented, not defaulted.
+        return {"elementSelector": "video"}
+    if t == "tabclick":
+        # ARIA contract only — class-based "tab" strings collide with too much (tables,
+        # tabular, ...). Keyboard activation of tabs also emits click via most tab widgets;
+        # pure-JS keyboard tabs are a documented miss.
+        return {
+            "elementSelector": '[role="tab"]',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "multiselectchange":
+        # Fires once per option toggle by nature of `change` on select[multiple] —
+        # documented as per-toggle (no debounce primitive in Core).
+        return {"elementSelector": "select[multiple]"}
+    if t == "drawerclick":
+        return {
+            "elementSelector": '[data-drawer], button[class*="drawer" i], '
+                               '[aria-controls][aria-expanded][class*="drawer" i], '
+                               'button[aria-label*="drawer" i]',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "hamburgerclick":
+        return {
+            "elementSelector": 'button[class*="hamburger" i], [data-menu-toggle], '
+                               'button[class*="menu-toggle" i], '
+                               'button[aria-label*="menu" i][aria-expanded]',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "fileupload":
+        return {"elementSelector": 'input[type="file"]'}
+    if t == "popupimpression":
+        # Impression = the denominator for popup CTR. firstEntry caps it at one per element
+        # per page view.
+        return {
+            "elementSelector": '[class*="popup" i], [role="alertdialog"], '
+                               '[class*="lightbox" i][class*="open" i]',
+            "frequency": "firstEntry",
+        }
+    if t == "overlayimpression":
+        # [class*="fullscreen" i]: the key this recipe closes IS fullscreen_overlay, and real
+        # fullscreen layers are classed "…-fullscreen"/"fullscreen-…" at least as often as
+        # "overlay" (live miss 2026-07-13: an opened role=dialog fullscreen layer matched none
+        # of the original rungs, so the impression rule could never fire on it).
+        return {
+            "elementSelector": '[class*="overlay" i], [class*="takeover" i], '
+                               '[class*="interstitial" i], [class*="fullscreen" i]',
+            "frequency": "firstEntry",
+        }
+    if t == "textinput":
+        # Free-text entry. Mirrors input_probe's text selector but EXCLUDES OTP-shaped
+        # boxes (they are type=text too — the OTP recipe owns them; exclusions keep the
+        # input_fields batch selectors pairwise disjoint).
+        return {
+            "elementSelector": 'input[type="text"]:not([role="searchbox"])'
+                               ':not([name*="otp" i]):not([id*="otp" i])'
+                               ':not([inputmode="numeric"][maxlength="1"]), '
+                               'textarea',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "datechange":
+        return {
+            "elementSelector": 'input[type="date"], input[type="datetime-local"], '
+                               '.datepicker, [class*="datepicker" i]',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "otpchange":
+        # Mirrors input_probe's OTP selector. The payload carries only %this.name% —
+        # digits are credentials and never leave the page.
+        return {
+            "elementSelector": 'input[autocomplete="one-time-code"], '
+                               'input[inputmode="numeric"][maxlength="1"], '
+                               'input[name*="otp" i], input[id*="otp" i], '
+                               'input[aria-label*="otp" i]',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "alertpopupclick":
+        # Buttons inside alert surfaces (alertdialog/alert roles + the common class
+        # conventions). Esc/backdrop dismissals are invisible to a click rule (same
+        # documented undercount as modalclick).
+        return {
+            "elementSelector": '[role="alertdialog"] button, .alert-dialog button, '
+                               '[class*="alert-modal" i] button, '
+                               '[class*="alert-card" i] button, [role="alert"] button',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "tooltipclick":
+        # Click/tap-to-show tooltip triggers. Hover-shown tooltips belong to the hover
+        # recipe (mouseover trigger) — this covers the tap/ⓘ-icon interaction.
+        return {
+            "elementSelector": '[data-tooltip], [data-bs-toggle="tooltip"], '
+                               '[role="tooltip"], [class*="tooltip-trigger" i]',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "imagezoomclick":
+        return {
+            "elementSelector": '.zoom-trigger, [data-zoom], button[aria-label*="zoom" i], '
+                               '[class*="zoom" i]:not([class*="zoom-on-hover" i])',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "lightboxclick":
+        return {
+            "elementSelector": '[data-lightbox], .lightbox, a[rel="lightbox"], '
+                               '[class*="photoswipe" i], [class*="featherlight" i]',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "galleryclick":
+        return {
+            "elementSelector": '[data-gallery] a, [data-gallery] img, [data-gallery] button, '
+                               '.gallery a, .gallery img, [class*="masonry" i] a',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "toastclick":
+        # Clicks ON a toast/snackbar (dismiss or action). Mirrors feedback_probe's toast
+        # selector; [role="status"][aria-live] is the accessibility contract for toasts.
+        return {
+            "elementSelector": '.toast, [class*="toast" i], [class*="snackbar" i], '
+                               '[role="status"][aria-live]',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "passwordtoggleclick":
+        # The show/hide-password eye control. The rule captures the BUTTON's UI copy via
+        # the click-name resolver — never the password field or its value.
+        return {
+            "elementSelector": 'button[aria-label*="password" i], '
+                               '[class*="password-toggle" i], [class*="show-password" i], '
+                               '[class*="hide-password" i]',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "otpverifyclick":
+        # The verify/submit step of an OTP flow — a click on the verify control, never
+        # the digit boxes (those belong to otpchange, and their values never leave).
+        return {
+            "elementSelector": 'button[id*="verify" i], button[class*="verify" i], '
+                               'button[id*="otp" i], [class*="otp" i] button, '
+                               'form[id*="otp" i] [type="submit"]',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "loadingimpression":
+        # Loading-state impression. Spinner/loading conventions + aria-busy; deliberately
+        # NO [role="progressbar"] rung — that surface belongs to progressimpression (keeps
+        # the feedback batch selectors disjoint).
+        return {
+            "elementSelector": '.spinner, .loading, [class*="spinner" i], [aria-busy="true"]',
+            "frequency": "firstEntry",
+        }
+    if t == "progressimpression":
+        return {
+            "elementSelector": 'progress, [role="progressbar"], .progress-bar, '
+                               '[class*="progress-bar" i]',
+            "frequency": "firstEntry",
+        }
+    if t == "errormessage":
+        # Error-message impression: role="alert" is the accessibility contract for error
+        # surfaces, plus the common class conventions. firstEntry keeps re-renders from
+        # flooding (one impression per element per page view).
+        return {
+            "elementSelector": '[role="alert"], .error-message, .alert-danger, .alert-error, '
+                               ".invalid-feedback",
+            "frequency": "firstEntry",
+        }
+    if t == "successmessage":
+        # Success-message impression. [role="status"] is included for reach (the standard
+        # polite live-region), but spinners/progress also use it — the recipe pairs this
+        # trigger with a condition_source doorman that filters those out.
+        return {
+            "elementSelector": '[role="status"], .success, .alert-success, .success-message, '
+                               ".message-success",
+            "frequency": "firstEntry",
+        }
     if t == "blur":
         # Form-abandon: Core has NO blur/beforeunload event, so this is a best-effort placeholder that
         # fires on a scoped form-field click (overlaps form-start). True abandon needs the site's data

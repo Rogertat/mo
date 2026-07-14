@@ -196,3 +196,7 @@ class TrackingBlueprintRegistry:
             if blueprint.interaction_filter_key and blueprint.platform:
                 blueprints.append(blueprint)
         return cls(blueprints=blueprints)
+
+
+# Architecture §5 / Step 2.8 — preferred name (was TrackingBlueprintService / Registry).
+BlueprintRegistry = TrackingBlueprintRegistry

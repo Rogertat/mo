@@ -12,7 +12,8 @@ The "Connect with AEP Web SDK" dialog auto-fetches, so the user selects instead 
     Data Collection UI. The property's alloy extension still exposes per-environment
     ``edgeConfigId`` values via ``parse_websdk_setup`` (legacy / deploy).
 
-Pure parsers only (unit-tested); the HTTP calls live in ``routers/adobe_aep_routes.py``.
+Pure parsers only (unit-tested); the HTTP calls live in
+``core.platform.aep_websdk.configure_client``.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List
 
-from core.websdk_extension import ALLOY_DELEGATE_DESCRIPTOR, ALLOY_PACKAGE_NAME
+from core.platform.aep_websdk.extension import ALLOY_DELEGATE_DESCRIPTOR, ALLOY_PACKAGE_NAME
 
 # The Schema Registry list form (id + title only) — full ``xed`` bodies are huge.
 SCHEMA_LIST_ACCEPT = "application/vnd.adobe.xed-id+json"

@@ -23,6 +23,7 @@ from sqlmodel import Session
 from database import DatabaseSessionManager
 from models import AutotagConfigureDB
 from env_defaults import env_aep_sandbox_name
+from middleware.decorators import instrument
 from core.platform.gtm.deploy_catalog import coerce_first_path, _normalize_datalayer_path
 from core.platform.launch.trigger_types import (
     beacon_type_for_canonical_trigger,
@@ -38,6 +39,7 @@ from core.platform.launch.rule_components import (
     interaction_rule_requires_send_beacon,
     is_pageload_trigger as _is_pageload_trigger,
     match_rules_by_name,
+    normalize_launch_send_beacon_link_type,
     resolve_global_page_event_name,
     rule_component_manifests_match,
     rule_requires_send_beacon,
@@ -67,13 +69,13 @@ from core.platform.launch.integrity import (
     validate_launch_host_health,
     validate_report_suites_required_for_analytics_heal,
 )
-from core.launch_auto_heal.deploy.constants import (
+from core.heal.launch.deploy.constants import (
     LAUNCH_LIBRARY_ADD_ORDER,
     LAUNCH_LIBRARY_BUILD_MAX_WAIT_SEC,
     LAUNCH_LIBRARY_BUILD_POLL_INTERVAL_SEC,
     LAUNCH_LIBRARY_RESOURCE_TYPES,
 )
-from core.launch_auto_heal.deploy.manifest import (
+from core.heal.launch.deploy.manifest import (
     collect_deploy_run_resource_ids,
     collect_heal_publish_resource_ids,
     heal_manifest_has_publishable_changes,
@@ -254,6 +256,38 @@ def missing_required_launch_extension_keys(
     return [key for key in required if not extension_ids.get(key)]
 
 
+# Keep tel:/wa.me/mailto out of automatic exit-link (lnk_e) so heal click rules can
+# send the intended custom link (lnk_o) instead of competing with AppMeasurement.
+LINK_INTERNAL_FILTERS_HEAL = "javascript:,tel:,mailto:,sms:,whatsapp,wa.me"
+
+
+def merge_link_internal_filters(
+    existing: str,
+    required: str = LINK_INTERNAL_FILTERS_HEAL,
+) -> str:
+    """Union comma-separated AppMeasurement linkInternalFilters tokens."""
+    parts: List[str] = []
+    seen: Set[str] = set()
+    for raw in f"{existing},{required}".split(","):
+        token = str(raw or "").strip()
+        if not token:
+            continue
+        key = token.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        parts.append(token)
+    return ",".join(parts)
+
+
+def adobe_analytics_settings_need_link_internal_filters(settings: Dict[str, Any]) -> bool:
+    tracker = settings.get("trackerProperties")
+    if not isinstance(tracker, dict):
+        return True
+    current = str(tracker.get("linkInternalFilters") or "")
+    return merge_link_internal_filters(current) != current
+
+
 LAUNCH_PROPERTY_NOT_FOUND_DETAIL = (
     "Adobe Launch property was not found or is not accessible with the configured credentials. "
     "Open Auto-Tag configuration, confirm Company ID and Organization ID match the property account, "
@@ -403,6 +437,7 @@ LAUNCH_REVISABLE_ATTRIBUTES: Dict[str, tuple[str, ...]] = {
     "rules": ("name", "enabled"),
     "data_elements": (
         "name",
+        "enabled",
         "delegate_descriptor_id",
         "settings",
         "default_value",
@@ -1067,7 +1102,7 @@ class AutotagService:
         
         logger.info(f"Config data keys for rules: {list(config_data.keys()) if config_data else 'None'}")
         goals = config_data.get('goals', [])
-        from core.launch_auto_heal.core.metrics_matcher import collapse_goals_for_heal_deploy
+        from core.heal.launch.core.metrics_matcher import collapse_goals_for_heal_deploy
 
         deploy_all_goals = bool(xdr_config.get("deploy_all_goals"))
         goals = collapse_goals_for_heal_deploy(goals, deploy_all_goals=deploy_all_goals)
@@ -1156,7 +1191,9 @@ class AutotagService:
                                 ).strip()
                                 link_settings = {
                                     "linkName": metric_name,
-                                    "linkType": launch_link_type or "o",
+                                    "linkType": normalize_launch_send_beacon_link_type(
+                                        launch_link_type or "o"
+                                    ),
                                 }
 
                             # Get associated dimensions and eVars for this metric/event
@@ -2028,6 +2065,7 @@ class AutotagService:
         schema_id: str = "",
         schema_version: str = "1.0",
         sandbox_name: str = "",
+        xdm_value: Any = None,
     ) -> Dict[str, Any]:
         """Create an alloy XDM-object data element on a property (WBS 2.2).
 
@@ -2047,6 +2085,7 @@ class AutotagService:
             name, extension_id, xdm_path, event_type, correlation_id, tenant,
             web_interaction_type, web_interaction_name,
             schema_id=schema_id, schema_version=schema_version, sandbox_name=sandbox_name,
+            xdm_value=xdm_value,
         )
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.post(url, headers=headers, json=payload)
@@ -2056,6 +2095,39 @@ class AutotagService:
         raise HTTPException(
             status_code=response.status_code,
             detail=f"Failed to create XDM data element '{name}': {response.text}",
+        )
+
+    async def create_custom_code_data_element(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        name: str,
+        source: str,
+    ) -> Dict[str, Any]:
+        """Create a CORE custom-code data element (resolves the core extension itself).
+
+        First used by the click-name resolver (2026-07-12): %this.@cleanText% resolves empty
+        for image-wrapped controls, so click recipes name the control via this data element.
+        """
+        from core.platform.aep_websdk.rules import (
+            build_custom_code_data_element_payload,
+            extract_data_element_id,
+        )
+
+        core_extension = await self.get_core_extension(access_token, credentials, property_id)
+        core_extension_id = str((core_extension or {}).get("id") or "")
+        headers = self._reactor_request_headers(access_token, credentials, include_content_type=True)
+        url = f"{self.base_url}/properties/{property_id}/data_elements"
+        payload = build_custom_code_data_element_payload(name, core_extension_id, source)
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(url, headers=headers, json=payload)
+        if response.status_code in (200, 201):
+            data_element_id = extract_data_element_id(response.json() if response.text else {})
+            return {"data_element_id": data_element_id, "name": name}
+        raise HTTPException(
+            status_code=response.status_code,
+            detail=f"Failed to create custom-code data element '{name}': {response.text}",
         )
 
     async def create_websdk_rule(
@@ -3308,6 +3380,9 @@ class AutotagService:
                     "trackInlineStats": True,
                     "trackDownloadLinks": True,
                     "trackExternalLinks": True,
+                    # Keep tel:/wa.me/mailto out of automatic exit-link (lnk_e) so heal
+                    # click rules can send the intended custom link (lnk_o) instead.
+                    "linkInternalFilters": LINK_INTERNAL_FILTERS_HEAL,
                     "linkDownloadFileTypes": [
                         "doc", "docx", "eps", "jpg", "png", "svg", "xls", "ppt", "pptx", "pdf",
                         "xlsx", "tab", "csv", "zip", "txt", "vsd", "vxd", "xml", "js", "css",
@@ -3434,7 +3509,97 @@ class AutotagService:
         if still_missing:
             logger.warning("Required Launch extensions still missing after install: %s", still_missing)
 
+        if not skip_adobe_analytics and extension_ids.get("adobe-analytics"):
+            await self._ensure_adobe_analytics_link_internal_filters(
+                access_token,
+                credentials,
+                property_id,
+                refreshed_list if refreshed_list else existing_list,
+            )
+
         return extension_ids, created_extensions
+
+    async def _ensure_adobe_analytics_link_internal_filters(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        extension_rows: List[Dict[str, Any]],
+    ) -> bool:
+        """
+        Merge heal linkInternalFilters into an already-installed Adobe Analytics extension.
+
+        Without tel:/wa.me filters, AppMeasurement auto exit-link (lnk_e) steals phone /
+        WhatsApp clicks before heal custom-link rules can prove Accurate.
+        """
+        target: Optional[Dict[str, Any]] = None
+        for row in extension_rows or []:
+            if not isinstance(row, dict):
+                continue
+            attrs = row.get("attributes") if isinstance(row.get("attributes"), dict) else {}
+            if canonical_extension_key_from_attributes(attrs) == "adobe-analytics":
+                target = row
+                break
+        if target is None:
+            return False
+
+        attrs = target.get("attributes") if isinstance(target.get("attributes"), dict) else {}
+        raw_settings = attrs.get("settings")
+        settings: Dict[str, Any]
+        if isinstance(raw_settings, dict):
+            settings = dict(raw_settings)
+        elif isinstance(raw_settings, str) and raw_settings.strip():
+            try:
+                parsed = json.loads(raw_settings)
+                settings = parsed if isinstance(parsed, dict) else {}
+            except json.JSONDecodeError:
+                settings = {}
+        else:
+            settings = {}
+
+        if not adobe_analytics_settings_need_link_internal_filters(settings):
+            return False
+
+        tracker = dict(settings.get("trackerProperties") or {})
+        tracker["linkInternalFilters"] = merge_link_internal_filters(
+            str(tracker.get("linkInternalFilters") or "")
+        )
+        if "trackExternalLinks" not in tracker:
+            tracker["trackExternalLinks"] = True
+        settings["trackerProperties"] = tracker
+
+        ext_id = str(target.get("id") or "").strip()
+        if not ext_id:
+            return False
+        url = f"{self.base_url}/extensions/{ext_id}"
+        headers = self._reactor_request_headers(
+            access_token, credentials, include_content_type=True
+        )
+        payload = {
+            "data": {
+                "id": ext_id,
+                "type": "extensions",
+                "attributes": {
+                    "settings": json.dumps(settings),
+                },
+            }
+        }
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.patch(url, json=payload, headers=headers)
+        if response.status_code not in (200, 201):
+            logger.warning(
+                "Failed to patch Adobe Analytics linkInternalFilters on %s (%s): %s",
+                ext_id,
+                response.status_code,
+                response.text,
+            )
+            return False
+        logger.info(
+            "Updated Adobe Analytics extension %s linkInternalFilters for heal "
+            "(exclude tel:/wa.me from automatic exit links).",
+            ext_id,
+        )
+        return True
 
     async def create_extensions(self, access_token: str, credentials: AdobeCredentials, 
                               property_id: str, report_suite_dev: str = None, 
@@ -3629,7 +3794,7 @@ class AutotagService:
         credentials: AdobeCredentials,
         property_id: str,
     ) -> None:
-        from core.launch_auto_heal.deploy.verification import verify_launch_heal_publish_readiness
+        from core.heal.launch.deploy.verification import verify_launch_heal_publish_readiness
 
         await verify_launch_heal_publish_readiness(
             self, access_token, credentials, property_id
@@ -3964,7 +4129,6 @@ class AutotagService:
         """Return True when the property already has a pageload baseline rule."""
         from core.platform.launch.pageload_baseline import (
             components_include_page_send_beacon,
-            rule_name_indicates_global_pageload,
         )
 
         headers = self._reactor_request_headers(access_token, credentials)
@@ -3995,11 +4159,8 @@ class AutotagService:
                 else:
                     break
 
-        for rule in rules:
-            attrs = rule.get("attributes") if isinstance(rule.get("attributes"), dict) else {}
-            if rule_name_indicates_global_pageload(str(attrs.get("name") or "")):
-                return True
-
+        # Only a real page Send Beacon counts. Named "global page" rules without
+        # a beacon must not skip global creation (that caused Omnibug-empty heals).
         for rule in rules:
             rule_id = str(rule.get("id") or "").strip()
             if not rule_id:
@@ -4026,7 +4187,7 @@ class AutotagService:
         deploy_manifest: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """Create or update data elements on a Launch property."""
-        from core.launch_auto_heal.deploy.data_elements import create_data_elements as heal_create_data_elements
+        from core.heal.launch.deploy.data_elements import create_data_elements as heal_create_data_elements
 
         return await heal_create_data_elements(
             self,
@@ -4054,7 +4215,7 @@ class AutotagService:
         global_page_beacon_exists: bool = True,
     ) -> None:
         """Module 9 — replace rule components safely."""
-        from core.launch_auto_heal.deploy.rules import refresh_rule_components as heal_refresh_rule_components
+        from core.heal.launch.deploy.rules import refresh_rule_components as heal_refresh_rule_components
 
         await heal_refresh_rule_components(
             self,
@@ -4087,7 +4248,7 @@ class AutotagService:
         record_rule: Optional[Any] = None,
         record_manifest_components: Optional[Any] = None,
     ) -> Dict[str, Any]:
-        from core.launch_auto_heal.deploy.rules import heal_update_existing_rule
+        from core.heal.launch.deploy.rules import heal_update_existing_rule
 
         return await heal_update_existing_rule(
             self,
@@ -4123,7 +4284,7 @@ class AutotagService:
         fail_on_rule_error: bool = False,
     ) -> List[Dict[str, Any]]:
         """Create rules in Adobe Launch"""
-        from core.launch_auto_heal.deploy.rules import create_rules as heal_create_rules
+        from core.heal.launch.deploy.rules import create_rules as heal_create_rules
 
         return await heal_create_rules(
             self,
@@ -4185,7 +4346,7 @@ class AutotagService:
         global_page_beacon_exists: bool = True,
     ) -> Dict[str, Any]:
         """Module 7 — confirm heal rules include Send Beacon in Reactor when required."""
-        from core.launch_auto_heal.deploy.rules import verify_heal_rules_send_beacon_components
+        from core.heal.launch.deploy.rules import verify_heal_rules_send_beacon_components
 
         return await verify_heal_rules_send_beacon_components(
             self,
@@ -4507,10 +4668,13 @@ class AutotagService:
         if resource_type == "rules":
             if "name" not in revise_attributes and resource_name:
                 revise_attributes["name"] = resource_name
-            if "enabled" not in revise_attributes:
-                revise_attributes["enabled"] = attributes.get("enabled", True)
-        elif resource_type == "data_elements" and "name" not in revise_attributes and resource_name:
-            revise_attributes["name"] = resource_name
+            # Always publish rules enabled — dirty-toggle / Adobe defaults must not
+            # bake enabled=False into the library revision.
+            revise_attributes["enabled"] = True
+        elif resource_type == "data_elements":
+            if "name" not in revise_attributes and resource_name:
+                revise_attributes["name"] = resource_name
+            revise_attributes["enabled"] = True
 
         if not revise_attributes:
             raise HTTPException(
@@ -4650,13 +4814,15 @@ class AutotagService:
             return
         if head_attrs.get("dirty") is True:
             return
-        enabled = bool(head_attrs.get("enabled", True))
+        # Always flip disabled→enabled (or enabled→disabled→enabled) so the
+        # working copy is dirty AND ends enabled. Restoring a prior disabled
+        # state was publishing disabled rule revisions to the heal library.
         await self._patch_launch_resource_attributes(
             access_token,
             credentials,
             resource_type,
             head_id,
-            {"enabled": not enabled},
+            {"enabled": False},
             resource_name=resource_name,
         )
         await self._patch_launch_resource_attributes(
@@ -4664,7 +4830,7 @@ class AutotagService:
             credentials,
             resource_type,
             head_id,
-            {"enabled": enabled},
+            {"enabled": True},
             resource_name=resource_name,
         )
 
@@ -6382,9 +6548,22 @@ class AutotagService:
                     response,
                 ),
             )
-        return await self.revise_launch_resource(
+        # ``meta.action=revise`` commits the disable into a NEW revision and the
+        # PATCH response returns it — that revision id is library-ready. Do NOT
+        # route through revise_launch_resource here: after the revise the head
+        # is clean again, which that helper misreads as "no unpublished changes
+        # to include in a library" (live 400 on the AEP rollback, 2026-07-12).
+        try:
+            patched_data = (response.json() or {}).get("data") or {}
+        except ValueError:
+            patched_data = {}
+        patched_id = str(patched_data.get("id") or "").strip()
+        if patched_id and patched_id != head_id:
+            return patched_id
+        revisions = await self.list_launch_resource_revisions(
             access_token, credentials, resource_type, head_id
         )
+        return select_latest_launch_revision_id(revisions) or head_id
 
     async def prepare_launch_rollback_resources(
         self,
@@ -6392,7 +6571,7 @@ class AutotagService:
         credentials: AdobeCredentials,
         resources: Dict[str, List[str]],
     ) -> Dict[str, List[str]]:
-        from core.launch_auto_heal.deploy.rollback import prepare_launch_rollback_resources
+        from core.heal.launch.deploy.rollback import prepare_launch_rollback_resources
 
         return await prepare_launch_rollback_resources(
             self, access_token, credentials, resources
@@ -6409,7 +6588,7 @@ class AutotagService:
         *,
         target_environment: str = DEFAULT_LAUNCH_PUBLISH_ENVIRONMENT,
     ) -> Dict[str, Any]:
-        from core.launch_auto_heal.deploy.rollback import publish_launch_rollback as heal_publish_launch_rollback
+        from core.heal.launch.deploy.rollback import publish_launch_rollback as heal_publish_launch_rollback
 
         return await heal_publish_launch_rollback(
             self,
@@ -6431,7 +6610,7 @@ class AutotagService:
         library_name: str,
         rollback_resource_ids: Dict[str, List[str]],
     ) -> Dict[str, Any]:
-        from core.launch_auto_heal.deploy.rollback import publish_launch_rollback_to_staging
+        from core.heal.launch.deploy.rollback import publish_launch_rollback_to_staging
 
         return await publish_launch_rollback_to_staging(
             self,
@@ -6973,7 +7152,7 @@ class AutotagService:
         deploy_resource_ids: Optional[Dict[str, List[str]]] = None,
         deploy_manifest: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, List[str]]:
-        from core.launch_auto_heal.deploy.library_publish import resolve_launch_library_resources
+        from core.heal.launch.deploy.library_publish import resolve_launch_library_resources
 
         return await resolve_launch_library_resources(
             self,
@@ -6994,7 +7173,7 @@ class AutotagService:
         transition_before: Optional[str] = None,
         log_label: str = "",
     ) -> Tuple[str, Dict[str, Any]]:
-        from core.launch_auto_heal.deploy.library_publish import build_launch_library_in_environment
+        from core.heal.launch.deploy.library_publish import build_launch_library_in_environment
 
         return await build_launch_library_in_environment(
             self,
@@ -7018,7 +7197,7 @@ class AutotagService:
         deploy_resource_ids: Optional[Dict[str, List[str]]] = None,
         deploy_manifest: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        from core.launch_auto_heal.deploy.library_publish import publish_launch_library as heal_publish_launch_library
+        from core.heal.launch.deploy.library_publish import publish_launch_library as heal_publish_launch_library
 
         return await heal_publish_launch_library(
             self,
@@ -7043,7 +7222,7 @@ class AutotagService:
         deploy_resource_ids: Optional[Dict[str, List[str]]] = None,
         deploy_manifest: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        from core.launch_auto_heal.deploy.library_publish import publish_launch_library_to_staging
+        from core.heal.launch.deploy.library_publish import publish_launch_library_to_staging
 
         return await publish_launch_library_to_staging(
             self,
@@ -7267,6 +7446,264 @@ class AutotagService:
                 )
                 return True
         return False
+
+    async def find_page_send_beacon_rule(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+    ) -> Optional[Dict[str, Any]]:
+        """Return the first Launch rule that already has Send Beacon type=page."""
+        from core.platform.launch.pageload_baseline import (
+            components_include_page_send_beacon,
+        )
+
+        headers = self._reactor_request_headers(access_token, credentials)
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            page_number = 1
+            while True:
+                response = await self._reactor_request(
+                    client,
+                    "GET",
+                    f"{self.base_url}/properties/{property_id}/rules",
+                    headers=headers,
+                    params={"page[number]": page_number, "page[size]": 100},
+                )
+                if response.status_code != 200:
+                    return None
+                payload = response.json()
+                for item in payload.get("data") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    rule_id = str(item.get("id") or "").strip()
+                    if not rule_id:
+                        continue
+                    components = await self.list_launch_rule_components(
+                        access_token,
+                        credentials,
+                        rule_id,
+                    )
+                    if components_include_page_send_beacon(components):
+                        return item
+                pagination = (payload.get("meta") or {}).get("pagination") or {}
+                next_page = pagination.get("next_page")
+                if next_page in (None, ""):
+                    break
+                if isinstance(next_page, int):
+                    page_number = next_page
+                elif isinstance(next_page, str) and next_page.isdigit():
+                    page_number = int(next_page)
+                else:
+                    break
+        return None
+
+    async def ensure_global_page_view_send_beacon(
+        self,
+        client: httpx.AsyncClient,
+        component_url: str,
+        headers: Dict[str, str],
+        extension_ids: Dict[str, str],
+        property_id: str,
+        client_data_layer_key: str,
+        global_page_event_name: str = "pageLoad",
+        *,
+        access_token: Optional[str] = None,
+        credentials: Optional[AdobeCredentials] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Repair an existing named global page-view rule that is missing Send Beacon.
+
+        Used when create_global_page_view_rule fails because the rule name already
+        exists, but the rule has no type=page Send Beacon (append-only / empty).
+        """
+        from core.platform.launch.pageload_baseline import (
+            components_include_page_send_beacon,
+            rule_name_indicates_global_pageload,
+        )
+
+        event_name = str(global_page_event_name or "pageLoad").strip() or "pageLoad"
+        analytics_id = extension_ids.get("adobe-analytics")
+        client_data_id = extension_ids.get(client_data_layer_key)
+        if not analytics_id or not client_data_id:
+            logger.error(
+                "Cannot repair global page-view Send Beacon: missing adobe-analytics "
+                "or client-data-layer extension."
+            )
+            return None
+
+        global_rule: Optional[Dict[str, Any]] = None
+        page_number = 1
+        while True:
+            response = await self._reactor_request(
+                client,
+                "GET",
+                f"{self.base_url}/properties/{property_id}/rules",
+                headers=headers,
+                params={"page[number]": page_number, "page[size]": 100},
+            )
+            if response.status_code != 200:
+                return None
+            payload = response.json()
+            for item in payload.get("data") or []:
+                if not isinstance(item, dict):
+                    continue
+                attrs = item.get("attributes") if isinstance(item.get("attributes"), dict) else {}
+                rule_name = str(attrs.get("name") or "").strip()
+                if rule_name == "Page View Rule Using API" or rule_name_indicates_global_pageload(
+                    rule_name
+                ):
+                    global_rule = item
+                    break
+            if global_rule is not None:
+                break
+            pagination = (payload.get("meta") or {}).get("pagination") or {}
+            next_page = pagination.get("next_page")
+            if next_page in (None, ""):
+                break
+            page_number = int(next_page) if str(next_page).isdigit() else page_number + 1
+
+        if global_rule is None:
+            return None
+
+        rule_id = str(global_rule.get("id") or "").strip()
+        if not rule_id:
+            return None
+
+        if access_token and credentials is not None:
+            components = await self.list_launch_rule_components(
+                access_token,
+                credentials,
+                rule_id,
+            )
+        else:
+            components = []
+
+        if components_include_page_send_beacon(components):
+            logger.info(
+                "Global page-view rule %s already has page Send Beacon — no repair needed.",
+                rule_id,
+            )
+            from core.heal.launch.deploy.manifest import ensure_launch_resource_enabled_for_heal
+
+            enabled_rule, _ = await ensure_launch_resource_enabled_for_heal(
+                self,
+                client,
+                headers,
+                "rules",
+                global_rule,
+            )
+            return enabled_rule
+
+        has_event = False
+        for component in components:
+            if not isinstance(component, dict):
+                continue
+            attrs = component.get("attributes") if isinstance(component.get("attributes"), dict) else {}
+            if attrs.get("delegate_descriptor_id") == DELEGATE_DATALAYER_PUSH:
+                has_event = True
+                break
+
+        if not has_event:
+            event_payload = {
+                "data": {
+                    "attributes": {
+                        "delegate_descriptor_id": DELEGATE_DATALAYER_PUSH,
+                        "name": event_name,
+                        "settings": json.dumps(
+                            {
+                                "scope": "all",
+                                "method": "specificEvent",
+                                "eventKey": event_name,
+                            }
+                        ),
+                    },
+                    "relationships": {
+                        "extension": {
+                            "data": {"id": client_data_id, "type": "extensions"}
+                        },
+                        "rules": {"data": [{"id": rule_id, "type": "rules"}]},
+                    },
+                    "type": "rule_components",
+                }
+            }
+            event_response = await client.post(
+                component_url, json=event_payload, headers=headers
+            )
+            if event_response.status_code not in (200, 201):
+                logger.error(
+                    "Failed to add datalayer event on global page-view rule: %s",
+                    event_response.text,
+                )
+                return None
+
+        send_beacon_payload = {
+            "data": {
+                "attributes": {
+                    "delegate_descriptor_id": "adobe-analytics::actions::send-beacon",
+                    "name": "send-beacon",
+                    "order": 0,
+                    "settings": json.dumps(build_global_page_send_beacon_settings()),
+                },
+                "relationships": {
+                    "extension": {
+                        "data": {"id": analytics_id, "type": "extensions"}
+                    },
+                    "rules": {"data": [{"id": rule_id, "type": "rules"}]},
+                },
+                "type": "rule_components",
+            }
+        }
+        beacon_response = await client.post(
+            component_url, json=send_beacon_payload, headers=headers
+        )
+        if beacon_response.status_code not in (200, 201):
+            logger.error(
+                "Failed to add page Send Beacon on global page-view rule: %s",
+                beacon_response.text,
+            )
+            return None
+
+        clear_vars_payload = {
+            "data": {
+                "attributes": {
+                    "delegate_descriptor_id": "adobe-analytics::actions::clear-variables",
+                    "name": "clear-variables",
+                    "order": 1,
+                    "settings": json.dumps({}),
+                },
+                "relationships": {
+                    "extension": {
+                        "data": {"id": analytics_id, "type": "extensions"}
+                    },
+                    "rules": {"data": [{"id": rule_id, "type": "rules"}]},
+                },
+                "type": "rule_components",
+            }
+        }
+        clear_response = await client.post(
+            component_url, json=clear_vars_payload, headers=headers
+        )
+        if clear_response.status_code not in (200, 201):
+            logger.warning(
+                "Added page Send Beacon but failed to add clear-variables on global "
+                "page-view rule: %s",
+                clear_response.text,
+            )
+
+        logger.info(
+            "Repaired global page-view rule %s with Send Beacon type=page.",
+            rule_id,
+        )
+        from core.heal.launch.deploy.manifest import ensure_launch_resource_enabled_for_heal
+
+        enabled_rule, _ = await ensure_launch_resource_enabled_for_heal(
+            self,
+            client,
+            headers,
+            "rules",
+            global_rule,
+        )
+        return enabled_rule
 
     async def create_global_page_view_rule(self, client: httpx.AsyncClient, rule_url: str,
                                          component_url: str, headers: Dict[str, str],
@@ -7692,7 +8129,7 @@ def persist_implementation_failure(
         db.add(config)
 
         try:
-            from core.launch_auto_heal.core.history import (
+            from core.heal.launch.core.history import (
                 load_adobe_manifest_from_config,
                 mark_adobe_heal_deploy_failed,
             )
@@ -7709,6 +8146,7 @@ def persist_implementation_failure(
             )
 
 
+@instrument("deploy.execute")
 async def execute_implementation(
     implementation_id: str,
     request: ImplementationRequest,
@@ -7730,7 +8168,7 @@ async def execute_implementation(
 
     heal_deploy_ctx = None
     if is_heal_deploy and not use_aep_websdk_flow:
-        from core.launch_auto_heal.deploy.deploy_orchestrator import prepare_heal_deploy_context
+        from core.heal.launch.deploy.deploy_orchestrator import prepare_heal_deploy_context
 
         heal_deploy_ctx = prepare_heal_deploy_context(request, autotag_service)
         heal_plan = heal_deploy_ctx.heal_plan
@@ -7817,7 +8255,7 @@ async def execute_implementation(
         )
 
         if is_heal_deploy and not use_aep_websdk_flow:
-            from core.launch_auto_heal.core.deploy_plan import (
+            from core.heal.launch.core.deploy_plan import (
                 heal_selection_requires_tracking_rules,
                 infrastructure_heal_requires_pageload_metric,
             )
@@ -7849,7 +8287,7 @@ async def execute_implementation(
             and not use_aep_websdk_flow
             and not skip_adobe_analytics
         ):
-            from core.launch_auto_heal.core.deploy_plan import (
+            from core.heal.launch.core.deploy_plan import (
                 heal_selection_requires_tracking_rules,
                 infrastructure_heal_requires_pageload_metric,
             )
@@ -7878,7 +8316,18 @@ async def execute_implementation(
                 from core.heal.gap_resolver import new_correlation_id
 
                 heal_config_data = autotag_service._get_config_data(request.xdr_config)
-                aep_heal_plan = build_aep_heal_plan(heal_config_data, heal_context)
+                # Phase 4 preview-then-apply: when the trigger verified a preview fingerprint it
+                # threads the verified plan object here — apply THAT verbatim (the plan shown IS
+                # the plan run). Without a preview the plan is built exactly as before.
+                _preview_plan = (
+                    heal_context.pop("preview_plan", None)
+                    if isinstance(heal_context, dict)
+                    else None
+                )
+                if isinstance(_preview_plan, dict) and _preview_plan.get("fixes") is not None:
+                    aep_heal_plan = _preview_plan
+                else:
+                    aep_heal_plan = build_aep_heal_plan(heal_config_data, heal_context)
                 # Mint a heal correlation id (stamped into the deployed XDM via run_aep_heal_fix)
                 # and remember the target URL, so a later read-only /aep/heal-runtime-proof (and the
                 # scheduled re-check) can prove THIS heal fired. Both are persisted below.
@@ -7896,7 +8345,14 @@ async def execute_implementation(
                     scenario_ids=list(heal_context.get("scenario_ids") or []),
                     row_keys=list(heal_context.get("row_keys") or []),
                     property_id=str(request.existing_property_id or "").strip() or None,
+                    # Actor + run id: without these every other browser renders
+                    # AEP heals as "Unknown user" (live viewer pass, 2026-07-12),
+                    # and the UI falls back to the config's LATEST stamp — which
+                    # can belong to a killed run that never deployed.
+                    healed_by_email=str(request.healed_by_email or "").strip() or None,
+                    healed_by_user_id=request.healed_by_user_id,
                 )
+                aep_manifest["implementation_id"] = implementation_id
                 # Notebook, not sticky note: seed the fresh manifest with the previous
                 # heal's entries, otherwise a second Auto Heal Now erases the record of
                 # the first — its rule keeps firing but can never be rolled back
@@ -7923,8 +8379,14 @@ async def execute_implementation(
                     implementation_id=implementation_id,
                 )
                 heal_run_logger.log_plan(aep_heal_plan)
+                from core.heal.manifest import as_nested_buckets
+
                 carried_active_rules = [
-                    r for r in aep_manifest.get("created", {}).get("rules") or []
+                    r
+                    for r in as_nested_buckets(
+                        aep_manifest, field="created", platform="aep_websdk"
+                    ).get("rules")
+                    or []
                     if not r.get("rolled_back")
                 ]
                 if carried_active_rules:
@@ -8024,7 +8486,7 @@ async def execute_implementation(
                                 "during auto-heal. Save configuration with sandbox selected, then retry."
                             ),
                         )
-                    from autotag_main import _detect_aep_modules_from_goals
+                    from core.deploy.orchestrator import _detect_aep_modules_from_goals
                     from core.platform.aep_websdk.cloud_setup import ensure_aep_web_event_schema_for_connect
                     from core.platform.aep_websdk.config import resolve_aep_cloud_binding
 
@@ -8132,7 +8594,11 @@ async def execute_implementation(
                         config.auto_tag_status = StepStatus.COMPLETED.value
                         # Count only ACTIVE entries — the merged manifest also carries
                         # rolled-back history rows.
-                        _created_bucket = aep_manifest.get("created", {})
+                        from core.heal.manifest import as_nested_buckets, finalize_manifest_for_storage
+
+                        _created_bucket = as_nested_buckets(
+                            aep_manifest, field="created", platform="aep_websdk"
+                        )
                         config.rules_count = len([
                             r for r in _created_bucket.get("rules") or []
                             if not r.get("rolled_back")
@@ -8141,6 +8607,13 @@ async def execute_implementation(
                             d for d in _created_bucket.get("data_elements") or []
                             if not d.get("rolled_back")
                         ])
+                        aep_manifest = finalize_manifest_for_storage(
+                            aep_manifest,
+                            platform="aep_websdk",
+                            heal_id=aep_manifest.get("heal_id") or implementation_id,
+                            project_id=getattr(config, "project_id", None),
+                            status="verified",
+                        )
                         config.completion_details = {
                             "flow": "aep_websdk_heal",
                             "heal_plan": aep_heal_plan,
@@ -8440,7 +8913,19 @@ async def execute_implementation(
             )
             if heal_deploy_ctx is not None:
                 heal_deploy_ctx.heal_skip_global_rule = skip_global_rule_creation
-        global_page_beacon_exists = True
+        from core.platform.launch.rule_components import resolve_global_page_beacon_exists
+
+        # When skip is False this batch creates/repairs Global Page View + Send Beacon.
+        # Pageload metrics stay append-to-list and must not double-send.
+        global_page_beacon_exists = resolve_global_page_beacon_exists(
+            skip_global_rule_creation=skip_global_rule_creation,
+        )
+        logger.info(
+            "Pageload baseline: skip_global_rule=%s global_page_beacon_exists=%s "
+            "(metric rules use append-to-list when True)",
+            skip_global_rule_creation,
+            global_page_beacon_exists,
+        )
         data_element_results = await autotag_service.create_data_elements(
             access_token,
             request.credentials,
@@ -8459,10 +8944,21 @@ async def execute_implementation(
         rules_to_create = autotag_service.extract_rules(deploy_xdr_config)
         logger.info(f"Extracted {len(rules_to_create)} rules for implementation {implementation_id}")
         if is_heal_deploy and not use_aep_websdk_flow:
-            from core.launch_auto_heal.core.deploy_plan import (
+            from core.heal.launch.core.deploy_plan import (
+                filter_rules_for_heal_selection,
                 heal_selection_requires_tracking_rules,
                 infrastructure_heal_requires_pageload_metric,
             )
+
+            before_count = len(rules_to_create)
+            rules_to_create = filter_rules_for_heal_selection(rules_to_create, heal_context)
+            if len(rules_to_create) != before_count:
+                logger.info(
+                    "Heal selection filtered extracted rules from %s to %s for implementation %s",
+                    before_count,
+                    len(rules_to_create),
+                    implementation_id,
+                )
 
             if (
                 heal_selection_requires_tracking_rules(heal_context)
@@ -8555,7 +9051,7 @@ async def execute_implementation(
         library_build_result: Dict[str, Any] = {}
         heal_needs_publish = True
         if is_heal_deploy:
-            from core.launch_auto_heal.deploy.deploy_orchestrator import (
+            from core.heal.launch.deploy.deploy_orchestrator import (
                 resolve_heal_needs_publish,
             )
 
@@ -8570,7 +9066,7 @@ async def execute_implementation(
                 heal_deploy_ctx.heal_needs_publish = heal_needs_publish
 
         if is_heal_deploy and not heal_needs_publish:
-            from core.launch_auto_heal.deploy.deploy_orchestrator import build_skipped_library_result
+            from core.heal.launch.deploy.deploy_orchestrator import build_skipped_library_result
 
             skip_reason = (
                 "configure_only"
@@ -8630,7 +9126,7 @@ async def execute_implementation(
             await update_step_status(config_id, implementation_id, 5, StepStatus.COMPLETED, {"environments_created": len(environments_result), "environment_details": environment_details, "environments": environments_result})
 
             if is_heal_deploy:
-                from core.launch_auto_heal.deploy.deploy_orchestrator import run_heal_library_publish
+                from core.heal.launch.deploy.deploy_orchestrator import run_heal_library_publish
 
                 await update_step_status(config_id, implementation_id, 6, StepStatus.RUNNING)
                 library_build_result = await run_heal_library_publish(
@@ -8720,7 +9216,7 @@ async def execute_implementation(
                 )
                 config.implementation_results = json.dumps(implementation_results)
                 if is_heal_deploy:
-                    from core.launch_auto_heal.core.history import (
+                    from core.heal.launch.core.history import (
                         append_adobe_heal_history,
                         build_heal_manifest_from_completion,
                     )
@@ -8752,6 +9248,7 @@ async def execute_implementation(
         raise
 
 @app.post("/implementations", response_model=Dict[str, str])
+@instrument("deploy.start")
 async def start_implementation(request: ImplementationRequest, background_tasks: BackgroundTasks):
     """Start the autotag implementation process"""
     implementation_id = str(uuid.uuid4())
@@ -8963,4 +9460,8 @@ if __name__ == "__main__":
         host="0.0.0.0", 
         port=PORT,
         log_level="debug"
-    ) 
+    )
+
+
+# Architecture §5 / Step 2.8 — preferred name; old class name kept for callers.
+DeployOrchestrator = AutotagService

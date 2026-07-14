@@ -12,12 +12,14 @@ from typing import Dict, Any
 
 from playwright.async_api import async_playwright
 
+from core.platform.launch.library_registry import LAUNCH_SCRIPT_RE
+
 logger = logging.getLogger(__name__)
 
 # Network patterns
 # Adobe Launch / Adobe Analytics
 ADOBE_LAUNCH_PATTERNS = [
-    re.compile(r"launch-[a-zA-Z0-9]+\.min\.js", re.I),
+    LAUNCH_SCRIPT_RE,
     re.compile(r"satelliteLib-[a-zA-Z0-9]+", re.I),
     re.compile(r"adobedtm\.com", re.I),
     re.compile(r"/b/ss/", re.I),

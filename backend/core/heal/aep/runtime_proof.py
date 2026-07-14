@@ -39,7 +39,7 @@ import logging
 from dataclasses import asdict, dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
-from core.aep_xdm_utils import is_aep_tracking_url
+from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
 
 logger = logging.getLogger(__name__)
 

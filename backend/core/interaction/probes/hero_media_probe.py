@@ -5,10 +5,11 @@ from __future__ import annotations
 import logging
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
 
-from core.audit_interaction_scope import InteractionScopeRunner
+from core.audit.interaction_scope import InteractionScopeRunner
 from core.interaction.probes.prescriptive_probe import evaluate_probe_interaction
 from core.interaction.probes.probe_common import (
     log_subtype_probe_crawls,
+    restore_page_if_navigated,
     scroll_control_into_view_if_needed,
     subtype_keys_for_scope,
 )
@@ -29,8 +30,15 @@ HERO_MEDIA_SUBTYPE_KEYS = frozenset(
 
 _SUBTYPE_SELECTORS: Dict[str, str] = {
     "carousel_slider": (
+        # Container-scoped rungs (2026-07-13 live INFO): real arrows say aria-label
+        # "Next slide"/"Previous slide" and carry classes like "…-arrow" — the exact
+        # [aria-label='Next'] and class*='next' rungs matched none of them. Scoping to a
+        # carousel/slider ancestor keeps pagination's "Next page" buttons out.
         ".swiper-button-next, .slick-next, [aria-label='Next'], "
-        "[data-slide='next'], [class*='carousel'] button[class*='next' i]"
+        "[data-slide='next'], [class*='carousel'] button[class*='next' i], "
+        "[class*='carousel' i] button[aria-label*='next' i], "
+        "[class*='slider' i] button[aria-label*='next' i], "
+        "[class*='carousel' i] button[class*='arrow' i]"
     ),
     "video_play_pause": (
         "video, .video-player, [class*='video-player'], "
@@ -116,13 +124,46 @@ async def _run_selector_subtype(
         if tested >= MAX_PROBES_PER_SUBTYPE:
             break
         control = locator.nth(index)
+        url_before = page.url
         try:
             if not await control.is_visible():
                 continue
             tag = (await control.evaluate("el => (el.tagName || '').toLowerCase()") or "").strip()
-            label = (await control.inner_text() or "").strip()
-            aria = (await control.get_attribute("aria-label") or "").strip()
-            control_label = label or aria or f"{tag} media control"
+            # Media controls are usually text-free images, so derive the human label the
+            # SAME way the click-name resolver names their beacons (nearest actionable
+            # ancestor, text → aria-label/title → own img alt → child img alt). With the
+            # old inner_text/aria-only chain every zoom/lightbox/gallery row fell back to
+            # "img media control" and no PASS could ever be attributed to its control
+            # (live 2026-07-13: beacons carried the right names, rows carried the fallback).
+            control_label = (
+                (
+                    await control.evaluate(
+                        "el => {"
+                        " let owner = el;"
+                        " if (el.closest) {"
+                        "   const c = el.closest('a,button,[role=\"button\"],select,"
+                        "[role=\"tab\"],[aria-haspopup],[aria-expanded],input');"
+                        "   if (c) owner = c;"
+                        " }"
+                        " let t = (owner.textContent || '').replace(/\\s+/g, ' ').trim();"
+                        " if (!t && owner.getAttribute) t = owner.getAttribute('aria-label')"
+                        " || owner.getAttribute('title') || '';"
+                        " if (!t && owner.tagName === 'IMG' && owner.getAttribute)"
+                        " t = owner.getAttribute('alt') || '';"
+                        " if (!t && owner.querySelector) {"
+                        "   const img = owner.querySelector('img[alt]');"
+                        "   if (img) t = img.getAttribute('alt') || '';"
+                        " }"
+                        " return t;"
+                        "}"
+                    )
+                    or ""
+                ).strip()
+                or f"{tag} media control"
+            )
+            # F7: bring the control into view BEFORE the capture window opens, so a
+            # site scroll beacon fired by this scroll can't contaminate the evidence
+            await scroll_control_into_view_if_needed(control, timeout=3000)
             interact = build_interact(control, tag)
             scenarios.append(
                 await _probe_control(
@@ -142,6 +183,10 @@ async def _run_selector_subtype(
         except Exception as exc:
             logger.debug("Hero media probe failed for %s index %s: %s", subtype_key, index, exc)
             continue
+        finally:
+            # lightbox/gallery anchors navigate when no script intercepts them — restore so
+            # the remaining candidates stay probeable (fix plan F5)
+            await restore_page_if_navigated(page, url_before)
 
     return scenarios
 
@@ -174,7 +219,6 @@ async def run_hero_media_probe(
 
     def _click_interact(target, _tag=""):
         async def _action() -> None:
-            await scroll_control_into_view_if_needed(target, timeout=3000)
             await target.click(timeout=3000)
             try:
                 await page.wait_for_timeout(400)
@@ -185,7 +229,6 @@ async def run_hero_media_probe(
 
     def _video_interact(target, tag=""):
         async def _action() -> None:
-            await scroll_control_into_view_if_needed(target, timeout=3000)
             if tag == "video":
                 await target.evaluate(
                     """el => {
@@ -204,7 +247,6 @@ async def run_hero_media_probe(
 
     def _lightbox_interact(target, _tag=""):
         async def _action() -> None:
-            await scroll_control_into_view_if_needed(target, timeout=3000)
             await target.click(timeout=3000)
             try:
                 await page.wait_for_timeout(500)

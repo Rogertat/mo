@@ -54,12 +54,12 @@ from core.proof.runner import (
     ProofReport,
     RuntimeProofRunner,
 )
-from core.tracking_contract_comparator import (
+from core.contract.comparator import (
     GAP_MISSING_TRACKING,
     GAP_NO_BLUEPRINT,
     GAP_UNCLASSIFIED_ELEMENT,
 )
-from core.tracking_contract_generator import TrackingContract
+from core.contract.generator import TrackingContract
 
 
 logger = logging.getLogger(__name__)
@@ -421,11 +421,15 @@ def _passing_rows(result: HealJobResult) -> List[Dict[str, Any]]:
     return passing
 
 
+# Step 2.8 — optional architecture §5 alias
+LaunchHealOrchestrator = InteractionHealOrchestrator
+
 __all__ = [
     "HealRowRequest",
     "RowOutcome",
     "HealJobResult",
     "InteractionHealOrchestrator",
+    "LaunchHealOrchestrator",
     "GAP_MISSING_TRACKING",
     "GAP_NO_BLUEPRINT",
     "GAP_UNCLASSIFIED_ELEMENT",

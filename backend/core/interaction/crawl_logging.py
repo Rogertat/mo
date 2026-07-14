@@ -89,7 +89,23 @@ _STAGE_SUBTYPE_KEYS: Dict[str, List[str]] = {
         "long_press",
     ],
     "internal_search": ["search"],
+    "phone_whatsapp_probe": ["click_phone", "click_whatsapp"],
 }
+
+_SUBTYPE_TO_STAGE: Dict[str, str] = {}
+for _stage, _keys in _STAGE_SUBTYPE_KEYS.items():
+    for _key in _keys:
+        # Prefer the first owning stage; phone/whatsapp keep their dedicated stage.
+        if _key not in _SUBTYPE_TO_STAGE or _stage == "phone_whatsapp_probe":
+            _SUBTYPE_TO_STAGE[_key] = _stage
+
+
+def pipeline_stage_for_subtype(subtype_key: Optional[str]) -> str:
+    """Map an interaction_filter_key to its pipeline stage for ATTEMPT/PROBE logs."""
+    key = str(subtype_key or "").strip().lower()
+    if not key:
+        return "interaction_probes"
+    return _SUBTYPE_TO_STAGE.get(key, "interaction_probes")
 
 # Category 2 click subtypes that participate in discovery / CTA crawl logging.
 _CLICK_SUBTYPE_KEYS = frozenset(
@@ -132,7 +148,7 @@ def _taxonomy_for_key(
             "engine_gate": None,
         }
     try:
-        from core.audit_interaction_filter_service import get_audit_interaction_filters
+        from core.audit.interaction_filter_service import get_audit_interaction_filters
 
         filters = get_audit_interaction_filters(session)
         for item in filters.filter_keys:
@@ -219,7 +235,7 @@ def log_scoped_crawl_plan(
         )
         return
 
-    from core.audit_interaction_scope import engine_gates_for_scope
+    from core.audit.interaction_scope import engine_gates_for_scope
 
     gates = sorted(engine_gates_for_scope(scope, session) or [])
     by_category: Dict[str, List[Dict[str, Any]]] = defaultdict(list)

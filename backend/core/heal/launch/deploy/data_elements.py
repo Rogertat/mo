@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 import httpx
 
-from core.adobe_launch_copublish_session import gather_with_concurrency_limit
+from core.platform.launch.copublish_session import gather_with_concurrency_limit
 from core.heal.launch.deploy.manifest import (
     ensure_launch_resource_enabled_for_heal,
     launch_data_element_config_matches,
@@ -15,7 +15,7 @@ from core.heal.launch.deploy.manifest import (
 )
 
 if TYPE_CHECKING:
-    from autotag_main import AutotagService
+    from core.deploy.orchestrator import AutotagService
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +81,21 @@ async def process_single_data_element(
                             element_id,
                             element_name,
                             is_global="|Global|" in element_name,
+                            prior_state={
+                                "attributes": {
+                                    key: existing_attrs.get(key)
+                                    for key in (
+                                        "delegate_descriptor_id",
+                                        "name",
+                                        "settings",
+                                        "enabled",
+                                        "storage_duration",
+                                        "force_lowercase",
+                                        "clean_text",
+                                    )
+                                    if key in existing_attrs
+                                }
+                            },
                         )
                     return {"data": existing}
                 logger.info(
@@ -98,6 +113,7 @@ async def process_single_data_element(
                         "delegate_descriptor_id": DATA_ELEMENT_DELEGATE,
                         "name": element_name,
                         "settings": element_settings,
+                        "enabled": True,
                     },
                 }
             }
@@ -118,6 +134,21 @@ async def process_single_data_element(
                         str(element_data.get("id") or element_id),
                         element_name,
                         is_global="|Global|" in element_name,
+                        prior_state={
+                            "attributes": {
+                                key: existing_attrs.get(key)
+                                for key in (
+                                    "delegate_descriptor_id",
+                                    "name",
+                                    "settings",
+                                    "enabled",
+                                    "storage_duration",
+                                    "force_lowercase",
+                                    "clean_text",
+                                )
+                                if key in existing_attrs
+                            }
+                        },
                     )
                 return patch_body
             logger.warning(
@@ -133,6 +164,7 @@ async def process_single_data_element(
                 "delegate_descriptor_id": DATA_ELEMENT_DELEGATE,
                 "name": element_name,
                 "settings": element_settings,
+                "enabled": True,
             },
             "relationships": {
                 "extension": {
@@ -156,8 +188,17 @@ async def process_single_data_element(
         )
         return None
     create_body = response.json()
+    element_data = (create_body or {}).get("data") or {}
+    if element_data:
+        element_data, _ = await ensure_launch_resource_enabled_for_heal(
+            service,
+            client,
+            headers,
+            "data_elements",
+            element_data,
+        )
+        create_body = {"data": element_data}
     if record_adobe_created is not None:
-        element_data = (create_body or {}).get("data") or {}
         record_adobe_created(
             deploy_manifest,
             "data_elements",
@@ -183,8 +224,8 @@ async def create_data_elements(
     url = f"{service.base_url}/properties/{property_id}/data_elements"
     headers = service._reactor_request_headers(access_token, credentials, include_content_type=True)
     if deploy_manifest is not None:
-        from core.adobe_deploy_manifest import record_created as record_adobe_created
-        from core.adobe_deploy_manifest import record_updated as record_adobe_updated
+        from core.platform.launch.manifest import record_created as record_adobe_created
+        from core.platform.launch.manifest import record_updated as record_adobe_updated
     else:
         record_adobe_created = None
         record_adobe_updated = None

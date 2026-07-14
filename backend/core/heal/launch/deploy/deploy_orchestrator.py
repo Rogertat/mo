@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException
 
-from core.adobe_launch_integrity import normalize_launch_publish_environment
+from core.platform.launch.integrity import normalize_launch_publish_environment
 from core.heal.launch.core.deploy_plan import (
     apply_scoped_goals_to_xdr_config,
     build_adobe_deploy_plan,
@@ -95,7 +95,7 @@ def prepare_heal_deploy_context(
     autotag_service: Any,
 ) -> HealDeployContext:
     """Build scoped goals, manifest, and deploy config for a heal implementation."""
-    from core.adobe_deploy_manifest import new_adobe_deploy_manifest
+    from core.platform.launch.manifest import new_adobe_deploy_manifest
 
     heal_context = request.heal_context or {}
     config_data = autotag_service._get_config_data(request.xdr_config)
@@ -120,6 +120,24 @@ def prepare_heal_deploy_context(
         "Adobe heal deploy scoped to scenario_ids=%s issue_types=%s",
         heal_context.get("scenario_ids"),
         heal_context.get("issue_types"),
+    )
+    scoped_metric_names: List[str] = []
+    for goal in scoped_data.get("goals") or []:
+        if not isinstance(goal, dict):
+            continue
+        for category in goal.get("kpi_categories") or []:
+            if not isinstance(category, dict):
+                continue
+            for kpi in category.get("kpis") or []:
+                if not isinstance(kpi, dict):
+                    continue
+                for metric in kpi.get("metrics") or []:
+                    if isinstance(metric, dict) and metric.get("metric_name"):
+                        scoped_metric_names.append(str(metric["metric_name"]))
+    logger.info(
+        "Adobe heal deploy scoped metrics (%s): %s",
+        len(scoped_metric_names),
+        scoped_metric_names,
     )
     configure_only = bool(heal_context.get("configure_only"))
     heal_needs_publish = resolve_heal_needs_publish(

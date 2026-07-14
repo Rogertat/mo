@@ -1,6 +1,6 @@
 """Tests for config-aware Data Layer event matching."""
 
-from core.datalayer_event_matcher import (
+from core.contract.datalayer_event_matcher import (
     filter_pushes_matching_event_key,
     infer_datalayer_root,
     push_matches_event_key,

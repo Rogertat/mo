@@ -15,14 +15,14 @@ from urllib.parse import parse_qs, urlparse
 
 from playwright.async_api import async_playwright
 
-from core_services import AsyncXrapper, ValidationCancelledError
+from core.validate.common import AsyncXrapper, ValidationCancelledError
 
 logger = logging.getLogger(__name__)
 
 # Injected into web_data for validation gate (not a page URL).
 GTM_PROBE_AGGREGATE_KEY = "__gtm_probe_aggregate__"
 
-# GA4 collect endpoint detection (aligned with advanced_analytics_audit_engine)
+# GA4 collect endpoint detection (aligned with core.audit.engines.gtm / launch)
 GA4_HOSTS_EXACT = {"www.google-analytics.com", "analytics.google.com"}
 GA4_HOST_SUFFIXES = ("google-analytics.com", "g.doubleclick.net")
 GA4_PATHS = {"/collect", "/g/collect", "/mp/collect"}
@@ -293,6 +293,38 @@ class GtmDataLayerService:
             self._log("Analytics not detected. Skipping validation (probe totals zero).")
         return total_url, total_url, final_output
 
+    async def collect_page(self, url: str) -> Dict[str, Any]:
+        """Collect GTM/GA4 signals for a single URL (heal-loop proof path)."""
+        target = str(url or "").strip()
+        if not target:
+            return {}
+        self.console.clear()
+        self._reset_probe_aggregates()
+        self._ga4_events_for_url = defaultdict(list)
+        await self._process_single_url(target, 1, 1)
+        for entry in self.console:
+            if str(entry.get("url") or "").strip() == target:
+                return {
+                    "url": target,
+                    "detected": bool(entry.get("detected") or entry.get("gtm_container_detected")),
+                    "gtm_container_detected": bool(entry.get("gtm_container_detected")),
+                    "data_layer": list(entry.get("data_layer") or []),
+                    "data_layer_items": len(entry.get("data_layer") or []),
+                    "ga4_events": list(entry.get("ga4_events") or entry.get("ga4_hits") or []),
+                    "ga4_hits": list(entry.get("ga4_events") or entry.get("ga4_hits") or []),
+                    "formtype": entry.get("formtype") or [{"Form": "No"}],
+                }
+        return {
+            "url": target,
+            "detected": False,
+            "gtm_container_detected": False,
+            "data_layer": [],
+            "data_layer_items": 0,
+            "ga4_events": [],
+            "ga4_hits": [],
+            "formtype": [{"Form": "No"}],
+        }
+
     async def _process_single_url(self, url: str, countt: int, total_url: int) -> None:
         """Process a single URL: read dataLayer, intercept GA4 requests."""
         self._log(f"Testing page {countt}/{total_url}: {url}")
@@ -485,3 +517,7 @@ class GtmDataLayerService:
                 % (url, bool(g.get("detected")), len(dl), len(ga4))
             )
         return {"pages": pages}
+
+
+# Step 2.8 — architecture §5 / Appendix F.3 preferred name
+GtmDataLayerReader = GtmDataLayerService

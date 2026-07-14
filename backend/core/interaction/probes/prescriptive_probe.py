@@ -6,7 +6,9 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from core.interaction.probes.beacon_capture import capture_tracking_during
 from core.interaction.probes.probe_common import build_probe_scenario
+from core.contract.blueprint.defaults import PLATFORM_ADOBE_LAUNCH
 from core.contract.comparator import (
+    GAP_MISSING_DATALAYER,
     GAP_MISSING_TRACKING,
     GAP_NO_BLUEPRINT,
     apply_comparison_to_scenario,
@@ -14,10 +16,56 @@ from core.contract.comparator import (
     build_observed_tracking,
     compare,
 )
-from core.aep_xdm_utils import aep_hits_have_link_click_evidence, describe_aep_cta_miss_reason, dedupe_aep_hits_by_payload
+from core.platform.aep_websdk.xdm_utils import aep_hits_have_link_click_evidence, describe_aep_cta_miss_reason, dedupe_aep_hits_by_payload
 from core.contract.generator import TrackingContract, generate_contract
 
 ProbeAction = Callable[[], Awaitable[None]]
+
+
+def _is_adobe_launch_platform(platform: str) -> bool:
+    return str(platform or "").strip().lower() in {
+        PLATFORM_ADOBE_LAUNCH,
+        "launch",
+        "adobe",
+        "adobe_analytics",
+    }
+
+
+def _try_adobe_launch_beacon_heal_proof(
+    scenario: Dict[str, Any],
+    *,
+    expected: TrackingContract,
+    observed,
+    platform: str,
+    ui_context: Optional[Dict[str, Any]] = None,
+) -> Optional[Dict[str, Any]]:
+    """PASS Adobe Launch rows when lnk_o/lnk_d fired but no site DL event was crawled.
+
+    Blueprint DL fallback stays disabled; compare() with the blueprint contract
+    accepts custom/download link beacons as heal proof.
+    """
+    if not _is_adobe_launch_platform(platform) or expected is None:
+        return None
+    if not list(getattr(observed, "beacons", None) or []):
+        return None
+    result = compare(expected, observed)
+    if str(result.status or "").upper() not in {"PASS", "WARN"}:
+        return None
+    evidence = list(scenario.get("evidence") or [])
+    evidence.append(
+        "Heal proof: Adobe custom/download link beacon observed without site DL event"
+    )
+    scenario["evidence"] = evidence
+    scenario = apply_comparison_to_scenario(
+        scenario,
+        expected=expected,
+        result=result,
+        prescriptive_mode=True,
+        ui_context=ui_context,
+    )
+    scenario["expected_event_name"] = str(getattr(expected, "datalayer_event_name", "") or "")
+    scenario["expected_event_source"] = "heal_proof_beacon"
+    return scenario
 
 
 def _attach_element_metadata(
@@ -93,7 +141,124 @@ def _no_blueprint_scenario(
     return scenario
 
 
+# AEP Edge beacons can leave the browser 2-3.5s after the click that caused them (alloy queues the
+# first events behind its identity/consent round trip — live-measured on the interactions bench,
+# 2026-07-12). A 1.5s settle closed the window before a probe's own beacon arrived, so it landed in
+# the NEXT probe's window instead: the true interaction under-reported and an unrelated one
+# false-passed. Attribution (expected_signals) catches the rest.
+AEP_SETTLE_SECONDS = 4.0
+
+
+def _is_aep(platform: str) -> bool:
+    """AEP beacons can lag their interaction (identity handshake) — drain before each window."""
+    return str(platform or "").strip().lower() == "aep_websdk"
+
+
 async def evaluate_probe_interaction(
+    page,
+    action: ProbeAction,
+    *,
+    scenario_id: str,
+    scenario_title: str,
+    interaction_filter_key: str,
+    element: Dict[str, Any],
+    prescriptive_mode: bool,
+    platform: str,
+    session=None,
+    interaction_kind: Optional[str] = None,
+    link_kind: Optional[str] = None,
+    control_label: str = "",
+    evidence_lines: Optional[List[str]] = None,
+    audit_logger=None,
+    log_label: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Run a probe interaction and return a legacy or prescriptive scenario row.
+
+    Always writes an ATTEMPT detail line (with interaction_type) when an audit
+    detection-run logger is attached, so form/phone/image/hover/etc. match CTA logs.
+    """
+    import time
+
+    from core.interaction.crawl_logging import pipeline_stage_for_subtype
+    from core.interaction.detection_logger import log_interaction_attempt
+
+    started = time.time()
+    label = log_label or control_label or scenario_title
+    page_url = None
+    try:
+        page_url = page.url
+    except Exception:
+        page_url = None
+
+    scenario: Optional[Dict[str, Any]] = None
+    fail_note: Optional[str] = None
+    try:
+        scenario = await _evaluate_probe_interaction_core(
+            page,
+            action,
+            scenario_id=scenario_id,
+            scenario_title=scenario_title,
+            interaction_filter_key=interaction_filter_key,
+            element=element,
+            prescriptive_mode=prescriptive_mode,
+            platform=platform,
+            session=session,
+            interaction_kind=interaction_kind,
+            link_kind=link_kind,
+            control_label=control_label,
+            evidence_lines=evidence_lines,
+            audit_logger=audit_logger,
+            log_label=log_label,
+        )
+        return scenario
+    except Exception as exc:
+        fail_note = str(exc)
+        raise
+    finally:
+        status = str((scenario or {}).get("status") or "").upper()
+        if fail_note:
+            outcome = "failed"
+            tracking = None
+            note = fail_note
+        elif status == "PASS":
+            outcome = "ok"
+            tracking = str((scenario or {}).get("details") or "PASS")
+            note = None
+        elif status == "WARN":
+            outcome = "warn"
+            tracking = str((scenario or {}).get("details") or "WARN")
+            note = None
+        elif status:
+            outcome = "failed"
+            tracking = str((scenario or {}).get("details") or status)
+            note = None
+        else:
+            outcome = "ok"
+            tracking = None
+            note = None
+        selector = None
+        if isinstance(element, dict):
+            selector = element.get("selector") or (
+                (element.get("element") or {}).get("selector")
+                if isinstance(element.get("element"), dict)
+                else None
+            )
+        log_interaction_attempt(
+            audit_logger,
+            url=page_url,
+            stage=pipeline_stage_for_subtype(interaction_filter_key),
+            action="interact",
+            label=label,
+            outcome=outcome,
+            duration_s=max(0.0, time.time() - started),
+            selector=str(selector) if selector else None,
+            tracking=tracking,
+            note=note,
+            interaction_type=interaction_filter_key,
+        )
+
+
+async def _evaluate_probe_interaction_core(
     page,
     action: ProbeAction,
     *,
@@ -131,7 +296,10 @@ async def evaluate_probe_interaction(
             # when tracking is absent so the missing contract stays visible. Other platforms keep
             # the hard-FAIL behaviour unchanged.
             if str(platform or "").strip().lower() == "aep_websdk":
-                capture = await capture_tracking_during(page, action)
+                capture = await capture_tracking_during(
+        page, action, quiesce=_is_aep(platform),
+        settle_seconds=AEP_SETTLE_SECONDS if _is_aep(platform) else 1.5,
+    )
                 tracking_count = capture.interaction_count
                 fallback_evidence = list(evidence)
                 fallback_evidence.append(f"Tracking calls after interaction: {tracking_count}")
@@ -181,10 +349,153 @@ async def evaluate_probe_interaction(
                 link_kind=link_kind,
             )
 
-        capture = await capture_tracking_during(page, action)
+        capture = await capture_tracking_during(
+        page, action, quiesce=_is_aep(platform),
+        settle_seconds=AEP_SETTLE_SECONDS if _is_aep(platform) else 1.5,
+    )
         observed = build_observed_tracking(
             beacons=[{"url": b.url, "post_data": b.post_data} for b in capture.beacons],
             datalayer_pushes=capture.datalayer_pushes,
+        )
+        from core.contract.goal_generator_from_observed import (
+            SOURCE_NO_SITE_EVENT,
+            SOURCE_SITE_CRAWLED,
+            prefer_site_contract,
+            select_site_interaction_push,
+            _event_name_from_push,
+        )
+
+        blueprint_event = str(getattr(expected, "datalayer_event_name", "") or "").strip()
+        site_push = select_site_interaction_push(
+            list(capture.datalayer_pushes or []),
+            interaction_filter_key=interaction_filter_key,
+        )
+        site_event = _event_name_from_push(site_push) if site_push else ""
+        site_expected = prefer_site_contract(
+            expected,
+            list(capture.datalayer_pushes or []),
+            interaction_filter_key=interaction_filter_key,
+            scenario_id=scenario_id,
+            platform=platform,
+            audit_logger=audit_logger,
+        )
+        # Blueprint fallback disabled — do not reinject hardcoded contract.
+        # expected = site_expected or expected
+        # AEP Web SDK exception (2026-07-13): the Edge XDM beacon IS the tracking — a
+        # "site datalayer event" is a Launch/GTM concept the Web SDK path never had.
+        # When the site pushes no datalayer event, judge the captured beacons against
+        # the BLUEPRINT XDM contract (the pre-merge AEP behavior; live bite: the
+        # backlog-13 input_fields cycle deployed rules that FIRED, yet every row
+        # hard-failed missing_datalayer without a beacon ever being compared).
+        # Launch/GTM keep the site-event-only rule + heal-proof rescue, unchanged.
+        aep_blueprint_contract = site_expected is None and _is_aep(platform)
+        if aep_blueprint_contract:
+            site_expected = expected
+        if site_expected is None:
+            evidence.append(
+                "No usable site interaction event crawled; blueprint fallback disabled"
+            )
+            evidence.append(
+                f"Tracking calls after interaction: {capture.tracking_count}"
+            )
+            evidence.append(
+                f"Data layer pushes after interaction: {len(capture.datalayer_pushes)}"
+            )
+            scenario = build_probe_scenario(
+                scenario_id,
+                scenario_title,
+                interaction_kind=interaction_kind,
+                link_kind=link_kind,
+                control_label=control_label,
+                evidence=evidence,
+                tracking_count=capture.tracking_count,
+                status="FAIL",
+            )
+            healed = _try_adobe_launch_beacon_heal_proof(
+                scenario,
+                expected=expected,
+                observed=observed,
+                platform=platform,
+                ui_context={"control_label": control_label},
+            )
+            if healed is not None:
+                healed["interaction_filter_key"] = interaction_filter_key
+                if capture.datalayer_pushes or capture.beacons:
+                    healed["observed_contract"] = {
+                        "datalayer_pushes": list(capture.datalayer_pushes),
+                        "beacons": [
+                            {"url": b.url, "post_data": b.post_data} for b in capture.beacons
+                        ],
+                    }
+                if audit_logger:
+                    audit_logger.info(
+                        f"{scenario_title} prescriptive probe: {label} - "
+                        f"status={healed.get('status')} gap={healed.get('gap_code')} "
+                        f"event='' source=heal_proof_beacon",
+                        {
+                            "scenario_id": scenario_id,
+                            "expected_event_name": healed.get("expected_event_name") or "",
+                            "expected_event_source": "heal_proof_beacon",
+                            "blueprint_fallback_event": blueprint_event or None,
+                            "site_event_crawled": False,
+                            "blueprint_fallback_disabled": True,
+                            "heal_proof_beacon": True,
+                        },
+                    )
+                return _attach_element_metadata(
+                    healed,
+                    element=element,
+                    control_label=control_label,
+                    interaction_kind=interaction_kind,
+                    link_kind=link_kind,
+                )
+            scenario["prescriptive_mode"] = True
+            scenario["gap_code"] = GAP_MISSING_DATALAYER
+            scenario["interaction_filter_key"] = interaction_filter_key
+            scenario["expected_event_name"] = ""
+            scenario["expected_event_source"] = SOURCE_NO_SITE_EVENT
+            scenario["recommendation"] = (
+                "Site must push a data-layer interaction event on this click; "
+                "blueprint fallback is disabled."
+            )
+            if capture.datalayer_pushes:
+                scenario["observed_contract"] = {
+                    "datalayer_pushes": list(capture.datalayer_pushes),
+                    "beacons": [
+                        {"url": b.url, "post_data": b.post_data} for b in capture.beacons
+                    ],
+                }
+            if audit_logger:
+                audit_logger.info(
+                    f"{scenario_title} prescriptive probe: {label} - "
+                    f"status=FAIL gap={GAP_MISSING_DATALAYER} "
+                    f"event='' source={SOURCE_NO_SITE_EVENT}",
+                    {
+                        "scenario_id": scenario_id,
+                        "expected_event_name": "",
+                        "expected_event_source": SOURCE_NO_SITE_EVENT,
+                        "blueprint_fallback_event": blueprint_event or None,
+                        "site_event_crawled": False,
+                        "blueprint_fallback_disabled": True,
+                    },
+                )
+            return _attach_element_metadata(
+                scenario,
+                element=element,
+                control_label=control_label,
+                interaction_kind=interaction_kind,
+                link_kind=link_kind,
+            )
+
+        expected = site_expected
+        used_event = str(getattr(expected, "datalayer_event_name", "") or "").strip()
+        event_source = (
+            "aep_blueprint_contract" if aep_blueprint_contract else SOURCE_SITE_CRAWLED
+        )
+        evidence.append(
+            f"Expected XDM contract from the AEP blueprint: '{used_event}'"
+            if aep_blueprint_contract
+            else f"Expected event crawled from site: '{site_event or used_event}'"
         )
         result = compare(expected, observed)
         evidence.extend(
@@ -213,10 +524,28 @@ async def evaluate_probe_interaction(
             result=result,
             prescriptive_mode=True,
         )
+        scenario["expected_event_name"] = used_event
+        scenario["expected_event_source"] = event_source
+        if capture.datalayer_pushes:
+            scenario["observed_contract"] = {
+                "datalayer_pushes": list(capture.datalayer_pushes),
+                "beacons": [
+                    {"url": b.url, "post_data": b.post_data} for b in capture.beacons
+                ],
+            }
         if audit_logger:
             audit_logger.info(
                 f"{scenario_title} prescriptive probe: {label} - "
-                f"status={scenario['status']} gap={scenario.get('gap_code')}"
+                f"status={scenario['status']} gap={scenario.get('gap_code')} "
+                f"event='{used_event}' source={event_source}",
+                {
+                    "scenario_id": scenario_id,
+                    "expected_event_name": used_event,
+                    "expected_event_source": event_source,
+                    "blueprint_fallback_event": blueprint_event or None,
+                    "site_event_crawled": not aep_blueprint_contract,
+                    "blueprint_fallback_disabled": True,
+                },
             )
         return _attach_element_metadata(
             scenario,
@@ -226,11 +555,28 @@ async def evaluate_probe_interaction(
             link_kind=link_kind,
         )
 
-    capture = await capture_tracking_during(page, action)
+    capture = await capture_tracking_during(
+        page, action, quiesce=_is_aep(platform),
+        settle_seconds=AEP_SETTLE_SECONDS if _is_aep(platform) else 1.5,
+    )
     # interaction_count (not tracking_count) excludes AEP page-view-only beacons, so a click that
     # navigates can't be marked "tracked" merely because the destination page fired a page-view.
     tracking_count = capture.interaction_count
     evidence.append(f"Tracking calls after interaction: {tracking_count}")
+
+    # F8: for AEP keys whose real-world XDM shape the ground-truth call log pins down, assert
+    # THAT shape instead of accepting any interaction eventType — otherwise an unrelated beacon
+    # landing in the capture window (e.g. a scroll event during a carousel click) false-PASSes.
+    # Unconstrained keys and unreadable payloads keep the legacy verdict untouched.
+    signal_status: Optional[str] = None
+    if str(platform or "").strip().lower() == "aep_websdk":
+        from core.interaction.probes.expected_signals import aep_signal_verdict
+
+        verdict = aep_signal_verdict(interaction_filter_key, capture, control_label=control_label)
+        if verdict is not None:
+            signal_status, signal_detail = verdict
+            evidence.append(signal_detail)
+
     scenario = build_probe_scenario(
         scenario_id,
         scenario_title,
@@ -239,10 +585,37 @@ async def evaluate_probe_interaction(
         control_label=control_label,
         evidence=evidence,
         tracking_count=tracking_count,
+        status=signal_status,
     )
+    # Automatic AA exit-link (lnk_e) only → Mistracked, not Accurate.
+    try:
+        from core.platform.launch.analytics_beacon import ss_beacons_are_exit_link_only
+
+        if (
+            str(scenario.get("status") or "").upper() == "PASS"
+            and ss_beacons_are_exit_link_only(capture.beacons)
+        ):
+            scenario["status"] = "WARN"
+            scenario["ui_details"] = (
+                "Exit Link (lnk_e) fired — mistracked; "
+                "expected Custom Link (lnk_o) click tracking"
+            )
+            scenario["recommendation"] = (
+                "Replace automatic exit-link (lnk_e) with intentional custom link "
+                "(lnk_o) click tracking for this interaction"
+            )
+            evidence.append("Only automatic exit-link beacon(s) (pe=lnk_e) observed")
+            scenario["evidence"] = list(evidence)
+            scenario["details"] = (
+                "Tracking calls after interaction: "
+                f"{tracking_count} (exit link / lnk_e only — mistracked)"
+            )
+    except Exception:
+        pass
     if audit_logger:
         audit_logger.info(
             f"{scenario_title} probe: {label} - tracking calls={tracking_count}"
+            f" status={scenario.get('status')}"
         )
     return _attach_element_metadata(
         scenario,
@@ -324,6 +697,61 @@ def enrich_gtm_cta_scenario_prescriptive(
             beacons.append({"url": collect_url, "post_data": ""})
 
     observed = build_observed_tracking(beacons=beacons, datalayer_pushes=pushes)
+    from core.contract.goal_generator_from_observed import (
+        SOURCE_NO_SITE_EVENT,
+        SOURCE_SITE_CRAWLED,
+        prefer_site_contract,
+    )
+
+    site_expected = prefer_site_contract(
+        expected,
+        pushes,
+        interaction_filter_key=filter_key,
+        scenario_id=str(scenario.get("scenario_id") or "").strip() or None,
+        platform=platform,
+    )
+    # Blueprint fallback disabled:
+    # expected = site_expected or expected
+    # AEP Web SDK exception — see the probe path above: judge Edge XDM beacons against
+    # the blueprint contract when the site pushes no datalayer event.
+    aep_blueprint_contract = site_expected is None and _is_aep(platform)
+    if aep_blueprint_contract:
+        site_expected = expected
+    if site_expected is None:
+        healed = _try_adobe_launch_beacon_heal_proof(
+            scenario,
+            expected=expected,
+            observed=observed,
+            platform=platform,
+            ui_context={"control_label": label, "section_heading": section},
+        )
+        if healed is not None:
+            healed["interaction_filter_key"] = filter_key
+            if pushes or beacons:
+                healed["observed_contract"] = {"datalayer_pushes": pushes, "beacons": beacons}
+            return healed
+        scenario["prescriptive_mode"] = True
+        scenario["gap_code"] = GAP_MISSING_DATALAYER
+        scenario["interaction_filter_key"] = filter_key
+        scenario["status"] = "FAIL"
+        scenario["expected_event_source"] = SOURCE_NO_SITE_EVENT
+        scenario["expected_event_name"] = ""
+        scenario["recommendation"] = (
+            "Site must push a click data-layer event; blueprint cta_click "
+            "fallback is disabled."
+        )
+        scenario["ui_details"] = build_cta_prescriptive_ui_details(
+            status="FAIL",
+            gap_code=GAP_MISSING_DATALAYER,
+            label=label,
+            section=section,
+            platform=platform,
+        )
+        if pushes:
+            scenario["observed_contract"] = {"datalayer_pushes": pushes, "beacons": beacons}
+        return scenario
+
+    expected = site_expected
     result = compare(expected, observed)
     scenario = apply_comparison_to_scenario(
         scenario,
@@ -333,6 +761,10 @@ def enrich_gtm_cta_scenario_prescriptive(
         ui_context={"control_label": label, "section_heading": section},
     )
     scenario["interaction_filter_key"] = filter_key
+    scenario["expected_event_name"] = str(expected.datalayer_event_name or "")
+    scenario["expected_event_source"] = (
+        "aep_blueprint_contract" if aep_blueprint_contract else SOURCE_SITE_CRAWLED
+    )
     scenario["element_metadata"] = {
         "control_label": label,
         "action_label": label,
@@ -350,16 +782,23 @@ def enrich_form_scenario_prescriptive(
     phase: str = "formStart",
     hits: Optional[List[Dict[str, Any]]] = None,
     ga4_events: Optional[List[Dict[str, Any]]] = None,
+    datalayer_pushes: Optional[List[Dict[str, Any]]] = None,
     platform: str = "adobe_launch",
     session=None,
     form_label: Optional[str] = None,
     section_heading: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Apply blueprint comparator results to a form tracking scenario row."""
+    """Apply site-crawled contract (site event only) to a form scenario row."""
     from core.platform.gtm.form_events import (
-        GTM_FORM_PHASE_CANONICAL_EVENT,
+        event_matches_gtm_form_phase,
+        filter_form_phase_pushes,
         find_form_phase_events,
         normalize_prescriptive_form_phase,
+    )
+    from core.contract.goal_generator_from_observed import (
+        SOURCE_NO_SITE_EVENT,
+        SOURCE_SITE_CRAWLED,
+        prefer_site_contract,
     )
 
     filter_key = "form"
@@ -374,45 +813,40 @@ def enrich_form_scenario_prescriptive(
         element["section_heading"] = section
         element["nearest_heading"] = section
         element["form_heading"] = section
-    expected = generate_contract(filter_key, platform, element, session=session)
-    if expected is None:
-        scenario["prescriptive_mode"] = True
-        scenario["gap_code"] = "no_blueprint"
-        scenario["interaction_filter_key"] = filter_key
-        scenario["status"] = "FAIL"
-        return scenario
+    blueprint = generate_contract(filter_key, platform, element, session=session)
+    # Blueprint event names (formStart / form_start) are templates only — site push wins.
 
     platform_norm = str(platform or "").strip().lower()
     phase_key = normalize_prescriptive_form_phase(phase)
     phase_ga4_events = list(ga4_events or [])
-    if platform_norm == "gtm":
-        canonical_event = GTM_FORM_PHASE_CANONICAL_EVENT.get(phase_key, str(phase or "formStart"))
-        expected = TrackingContract(
-            interaction_filter_key=expected.interaction_filter_key,
-            platform=expected.platform,
-            expected_datalayer_push={"event": canonical_event},
-            datalayer_event_name=canonical_event,
-            datalayer_root=expected.datalayer_root,
-            event_trigger_type=expected.event_trigger_type,
-            beacon_type=expected.beacon_type,
-            dimension_mappings=list(expected.dimension_mappings or []),
-            required_field_paths=[],
-            scenario_id=expected.scenario_id,
-            coarse_interaction=expected.coarse_interaction,
-            issue_types=list(expected.issue_types or []),
-            discovery_id=expected.discovery_id,
-        )
-        phase_ga4_events = find_form_phase_events(phase_ga4_events, phase_key) or phase_ga4_events
 
     beacons: List[Dict[str, str]] = []
     pushes: List[Dict[str, Any]] = []
     for hit in hits or []:
-        url = str(hit.get("url") or "")
-        if not url:
+        if not isinstance(hit, dict):
             continue
-        beacons.append({"url": url, "post_data": str(hit.get("post_data") or "")})
+        url = str(hit.get("url") or "")
+        if url:
+            beacons.append({"url": url, "post_data": str(hit.get("post_data") or "")})
+        for push_key in ("datalayer_push", "data_layer_push", "adobeDataLayer", "dataLayer"):
+            raw_push = hit.get(push_key)
+            if isinstance(raw_push, dict):
+                pushes.append(dict(raw_push))
+            elif isinstance(raw_push, list):
+                pushes.extend(dict(item) for item in raw_push if isinstance(item, dict))
+        hit_event = str(hit.get("event") or hit.get("eventName") or "").strip()
+        if hit_event:
+            pushes.append({"event": hit_event})
+
+    for push in datalayer_pushes or []:
+        if isinstance(push, dict):
+            pushes.append(dict(push))
 
     if platform_norm == "gtm":
+        # Hardcoded GTM phase event (form_start / form_submit) disabled — use site/GA4 only.
+        # from core.platform.gtm.form_events import GTM_FORM_PHASE_CANONICAL_EVENT
+        # canonical_event = GTM_FORM_PHASE_CANONICAL_EVENT.get(...)
+        phase_ga4_events = find_form_phase_events(phase_ga4_events, phase_key) or phase_ga4_events
         for hit in phase_ga4_events:
             if not isinstance(hit, dict):
                 continue
@@ -432,7 +866,51 @@ def enrich_form_scenario_prescriptive(
             if collect_url:
                 beacons.append({"url": collect_url, "post_data": ""})
 
-    observed = build_observed_tracking(beacons=beacons, datalayer_pushes=pushes)
+    # Keep only pushes that match this form lifecycle phase (Adobe + GTM).
+    phase_pushes = filter_form_phase_pushes(pushes, phase_key)
+    if not phase_pushes:
+        # Fallback: keep pushes whose event string already matched via hit.event alias
+        phase_pushes = [
+            p
+            for p in pushes
+            if isinstance(p, dict)
+            and event_matches_gtm_form_phase(
+                str(p.get("event") or p.get("eventName") or ""),
+                phase_key,
+            )
+        ]
+
+    observed = build_observed_tracking(beacons=beacons, datalayer_pushes=phase_pushes or pushes)
+    site_expected = prefer_site_contract(
+        blueprint,
+        phase_pushes,
+        interaction_filter_key=filter_key,
+        scenario_id=str(scenario.get("scenario_id") or "").strip() or None,
+        platform=platform,
+    )
+    # Blueprint fallback disabled:
+    # expected = site_expected or blueprint
+    # AEP Web SDK exception — see the probe path above: judge Edge XDM beacons against
+    # the blueprint contract when the site pushes no datalayer event.
+    aep_blueprint_contract = site_expected is None and _is_aep(platform)
+    if aep_blueprint_contract:
+        site_expected = blueprint
+    if site_expected is None:
+        scenario["prescriptive_mode"] = True
+        scenario["gap_code"] = GAP_MISSING_DATALAYER
+        scenario["interaction_filter_key"] = filter_key
+        scenario["status"] = "FAIL"
+        scenario["expected_event_source"] = SOURCE_NO_SITE_EVENT
+        scenario["expected_event_name"] = ""
+        scenario["recommendation"] = (
+            "Site must push a form data-layer event; blueprint formStart/form_start "
+            "fallback is disabled."
+        )
+        if pushes:
+            scenario["observed_contract"] = {"datalayer_pushes": pushes, "beacons": beacons}
+        return scenario
+
+    expected = site_expected
     result = compare(expected, observed)
     scenario = apply_comparison_to_scenario(
         scenario,
@@ -441,6 +919,10 @@ def enrich_form_scenario_prescriptive(
         prescriptive_mode=True,
     )
     scenario["interaction_filter_key"] = filter_key
+    scenario["expected_event_name"] = str(expected.datalayer_event_name or "")
+    scenario["expected_event_source"] = (
+        "aep_blueprint_contract" if aep_blueprint_contract else SOURCE_SITE_CRAWLED
+    )
     element_metadata = {
         "form_index": form_index,
         "phase": phase,
@@ -452,6 +934,11 @@ def enrich_form_scenario_prescriptive(
         element_metadata["nearest_heading"] = section
         element_metadata["form_heading"] = section
     scenario["element_metadata"] = element_metadata
+    if phase_pushes or pushes:
+        scenario["observed_contract"] = {
+            "datalayer_pushes": phase_pushes or pushes,
+            "beacons": beacons,
+        }
     return scenario
 
 
@@ -462,19 +949,20 @@ def enrich_scroll_scenario_prescriptive(
     platform: str = "adobe_launch",
     session=None,
 ) -> Dict[str, Any]:
-    """Apply blueprint comparator results to a scroll depth scenario row."""
+    """Apply site-crawled contract (site event only) to a scroll scenario."""
+    from core.contract.goal_generator_from_observed import (
+        SOURCE_NO_SITE_EVENT,
+        SOURCE_SITE_CRAWLED,
+        prefer_site_contract,
+    )
+
     filter_key = "scroll"
     element = {
         "text": "<Scroll Percent>",
         "control_label": "Scroll depth",
     }
-    expected = generate_contract(filter_key, platform, element, session=session)
-    if expected is None:
-        scenario["prescriptive_mode"] = True
-        scenario["gap_code"] = "no_blueprint"
-        scenario["interaction_filter_key"] = filter_key
-        scenario["status"] = "FAIL"
-        return scenario
+    blueprint = generate_contract(filter_key, platform, element, session=session)
+    # Blueprint event names (scrollDepth / scroll) are templates only — site push wins.
 
     beacons: List[Dict[str, str]] = []
     pushes: List[Dict[str, Any]] = []
@@ -495,8 +983,50 @@ def enrich_scroll_scenario_prescriptive(
             if event.get("percent") is not None and "percent_scrolled" not in push:
                 push["percent_scrolled"] = str(event.get("percent"))
             pushes.append(push)
+        for push_key in ("datalayer_push", "data_layer_push", "adobeDataLayer", "dataLayer"):
+            raw_push = event.get(push_key)
+            if isinstance(raw_push, dict):
+                pushes.append(dict(raw_push))
+            elif isinstance(raw_push, list):
+                pushes.extend(dict(item) for item in raw_push if isinstance(item, dict))
+        site_event = str(event.get("event") or event.get("event_name") or "").strip()
+        if site_event and event_type != "GA4":
+            scroll_push: Dict[str, Any] = {"event": site_event}
+            if event.get("percent") is not None:
+                scroll_push["percent"] = str(event.get("percent"))
+            pushes.append(scroll_push)
 
     observed = build_observed_tracking(beacons=beacons, datalayer_pushes=pushes)
+    site_expected = prefer_site_contract(
+        blueprint,
+        pushes,
+        interaction_filter_key=filter_key,
+        scenario_id=str(scenario.get("scenario_id") or "").strip() or None,
+        platform=platform,
+    )
+    # Blueprint fallback disabled:
+    # expected = site_expected or blueprint
+    # AEP Web SDK exception — see the probe path above: judge Edge XDM beacons against
+    # the blueprint contract when the site pushes no datalayer event.
+    aep_blueprint_contract = site_expected is None and _is_aep(platform)
+    if aep_blueprint_contract:
+        site_expected = blueprint
+    if site_expected is None:
+        scenario["prescriptive_mode"] = True
+        scenario["gap_code"] = GAP_MISSING_DATALAYER
+        scenario["interaction_filter_key"] = filter_key
+        scenario["status"] = "FAIL"
+        scenario["expected_event_source"] = SOURCE_NO_SITE_EVENT
+        scenario["expected_event_name"] = ""
+        scenario["recommendation"] = (
+            "Site must push a scroll data-layer event; blueprint scrollDepth/scroll "
+            "fallback is disabled."
+        )
+        if pushes:
+            scenario["observed_contract"] = {"datalayer_pushes": pushes, "beacons": beacons}
+        return scenario
+
+    expected = site_expected
     result = compare(expected, observed)
     scenario = apply_comparison_to_scenario(
         scenario,
@@ -505,7 +1035,13 @@ def enrich_scroll_scenario_prescriptive(
         prescriptive_mode=True,
     )
     scenario["interaction_filter_key"] = filter_key
+    scenario["expected_event_name"] = str(expected.datalayer_event_name or "")
+    scenario["expected_event_source"] = (
+        "aep_blueprint_contract" if aep_blueprint_contract else SOURCE_SITE_CRAWLED
+    )
     scenario["element_metadata"] = {"control_label": "Scroll depth"}
+    if pushes:
+        scenario["observed_contract"] = {"datalayer_pushes": pushes, "beacons": beacons}
     return scenario
 
 
@@ -663,10 +1199,15 @@ def enrich_cta_scenario_prescriptive(
     inv_meta: Dict[str, Any] = {}
     inv_element: Dict[str, Any] = {}
     discovery_id = None
+    existing_filter_key = str(scenario.get("interaction_filter_key") or "").strip().lower()
     if isinstance(inventory_item, dict):
         inv_meta = dict(inventory_item.get("element_metadata") or {})
         inv_element = dict(inventory_item.get("element") or {})
         discovery_id = inventory_item.get("discovery_id")
+        if not existing_filter_key:
+            existing_filter_key = str(
+                inventory_item.get("interaction_filter_key") or ""
+            ).strip().lower()
 
     element_metadata = {
         "control_label": button_name,
@@ -676,16 +1217,25 @@ def enrich_cta_scenario_prescriptive(
         "interaction_kind": inv_meta.get("interaction_kind"),
         "discovery_id": discovery_id,
         "selector": inv_element.get("selector"),
+        "tag": inv_element.get("tag") or inv_meta.get("tag"),
+        "href": inv_element.get("href") or inv_meta.get("href"),
+        "class": inv_element.get("class") or inv_meta.get("class"),
+        "parent_container": inv_element.get("parent_container") or inv_meta.get("parent_container"),
+        "aria_haspopup": inv_element.get("aria_haspopup") or inv_meta.get("aria_haspopup"),
     }
     element_metadata = {k: v for k, v in element_metadata.items() if v not in (None, "")}
 
-    filter_key = _resolve_cta_filter_key(
-        button_name,
-        section,
-        placement,
-        element_metadata=element_metadata,
-        session=session,
-    )
+    # Prefer the inventory/discovery key so footer links stay text_link and dropdowns stay hover_dropdown.
+    if existing_filter_key and existing_filter_key not in {"", "cta"}:
+        filter_key = existing_filter_key
+    else:
+        filter_key = _resolve_cta_filter_key(
+            button_name,
+            section,
+            placement,
+            element_metadata=element_metadata,
+            session=session,
+        )
     element = {
         "text": button_name.replace("Button Click - Interaction", "").strip() or button_name,
         "control_label": button_name,
@@ -709,9 +1259,84 @@ def enrich_cta_scenario_prescriptive(
         return scenario
 
     beacons = list(link_beacons or [])
-    observed = build_observed_tracking(beacons=beacons)
+    pushes = list(getattr(worker_result, "datalayer_pushes", None) or [])
+    observed = build_observed_tracking(beacons=beacons, datalayer_pushes=pushes)
     if observed.tracking_count == 0 and int(getattr(worker_result, "tracking_calls", 0) or 0) == 0:
-        observed = build_observed_tracking()
+        observed = build_observed_tracking(datalayer_pushes=pushes)
+
+    from core.contract.goal_generator_from_observed import (
+        SOURCE_NO_SITE_EVENT,
+        SOURCE_SITE_CRAWLED,
+        prefer_site_contract,
+        select_site_interaction_push,
+        _event_name_from_push,
+    )
+
+    blueprint_event = str(getattr(expected, "datalayer_event_name", "") or "").strip()
+    site_push = select_site_interaction_push(
+        pushes,
+        interaction_filter_key=filter_key,
+    )
+    site_event = _event_name_from_push(site_push) if site_push else ""
+    site_expected = prefer_site_contract(
+        expected,
+        pushes,
+        interaction_filter_key=filter_key,
+        scenario_id=str(scenario.get("scenario_id") or "").strip() or None,
+        platform=platform,
+    )
+    # Blueprint fallback disabled — do not reinject hardcoded contract.
+    # expected = site_expected or expected
+    if site_expected is None:
+        healed = _try_adobe_launch_beacon_heal_proof(
+            scenario,
+            expected=expected,
+            observed=observed,
+            platform=platform,
+            ui_context={"control_label": button_name, "section_heading": section},
+        )
+        if healed is not None:
+            healed["interaction_filter_key"] = filter_key
+            healed["element_metadata"] = element_metadata
+            if pushes or beacons:
+                healed["observed_contract"] = {
+                    "datalayer_pushes": pushes,
+                    "beacons": beacons,
+                }
+            return healed
+        evidence = list(scenario.get("evidence") or [])
+        evidence.append(
+            "No usable site interaction event crawled; blueprint fallback disabled"
+        )
+        scenario["evidence"] = evidence
+        scenario["status"] = "FAIL"
+        scenario["prescriptive_mode"] = True
+        scenario["gap_code"] = GAP_MISSING_DATALAYER
+        scenario["expected_event_name"] = ""
+        scenario["expected_event_source"] = SOURCE_NO_SITE_EVENT
+        scenario["interaction_filter_key"] = filter_key
+        scenario["element_metadata"] = element_metadata
+        scenario["recommendation"] = (
+            "Site must push a data-layer interaction event on this click; "
+            "blueprint fallback is disabled."
+        )
+        scenario["ui_details"] = build_cta_prescriptive_ui_details(
+            status="FAIL",
+            gap_code=GAP_MISSING_DATALAYER,
+            label=button_name,
+            section=section,
+            platform=platform,
+        )
+        return scenario
+
+    expected = site_expected
+    used_event = str(getattr(expected, "datalayer_event_name", "") or "").strip()
+    event_source = SOURCE_SITE_CRAWLED
+    scenario["expected_event_name"] = used_event
+    scenario["expected_event_source"] = event_source
+    evidence = list(scenario.get("evidence") or [])
+    evidence.append(f"Expected event crawled from site: '{site_event or used_event}'")
+    scenario["evidence"] = evidence
 
     result = compare(expected, observed)
     scenario = apply_comparison_to_scenario(
@@ -723,6 +1348,11 @@ def enrich_cta_scenario_prescriptive(
     )
     scenario["interaction_filter_key"] = filter_key
     scenario["element_metadata"] = element_metadata
+    if pushes:
+        scenario["observed_contract"] = {
+            "datalayer_pushes": pushes,
+            "beacons": beacons,
+        }
     return scenario
 
 
@@ -750,7 +1380,7 @@ def _resolve_cta_filter_key(
     haystack = f"{button_name} {section} {placement}".lower()
     if "hero" in haystack or "banner" in haystack:
         return "hero_banner"
-    if "logo" in haystack or "home" in haystack:
+    if "logo" in haystack:
         return "logo_home"
     if "popup" in haystack or "modal" in haystack:
         return "popup"

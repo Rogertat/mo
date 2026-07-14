@@ -8,7 +8,7 @@ match wrongly classified. Verified against URLs observed live across mlb/coca-co
 bankofamerica/panera/prudential (2026-06-30).
 """
 from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
-from core.interaction_probes.beacon_capture import _is_aep_beacon, is_tracking_request
+from core.interaction.probes.beacon_capture import _is_aep_beacon, is_tracking_request
 
 REAL_AEP = [
     "https://adobedc.demdex.net/ee/v1/interact?configId=abc",

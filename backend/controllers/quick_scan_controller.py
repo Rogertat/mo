@@ -12,7 +12,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlmodel import Session
 
 from db.engine import get_db, get_db_session
-from jwt_auth import get_current_user
+from middleware.jwt_auth import get_current_user
+from core.governance.deploy_authz import assert_viewer_url_allowed, deny_viewer_write
 from models import ProjectDB, UserDB
 from models.quick_scan_schemas import (
     QuickAnalyticsScanRequest,
@@ -99,6 +100,7 @@ async def quick_analytics_scan(
 
     Returns scan_session_id immediately; poll /status for progress.
     """
+    assert_viewer_url_allowed(current_user, request.url)
     try:
         project = db.get(ProjectDB, request.project_id)
         if not project:

@@ -1,0 +1,143 @@
+"""F4 — Scroll Interactions subtype keys verdict from AEP tracking evidence, not DOM alone.
+
+Covers the audit-wizard rows "Scroll Interactions → Horizontal scroll / Infinite scroll /
+Sticky scroll / Scroll reveal animation / Parallax scroll" (fix plan F4): previously these
+PASSed on DOM behavior with no tracking capture at all; in aep_websdk mode the DOM scan is
+only the trigger and the verdict comes from captured /ee interaction XDM.
+"""
+
+from types import SimpleNamespace
+
+from core.interaction.scroll_probes.scroll_subtype_probes import _apply_aep_tracking_verdict
+
+
+def _scenario(status="PASS", details="Horizontal scroll containers=1, scrolled=1"):
+    return {
+        "scenario_id": "horizontal_scroll_tracking",
+        "scenario_title": "Horizontal Scroll Tracking",
+        "status": status,
+        "details": details,
+        "evidence": ["containers=1"],
+        "recommendation": "Verify scroll/interaction analytics fire for this pattern.",
+        "interaction_filter_key": "horizontal_scroll",
+        "debug": {},
+    }
+
+
+def test_pattern_present_without_tracking_fails():
+    """Behavior alone can no longer PASS: pattern exercised + zero AEP calls = FAIL."""
+    out = _apply_aep_tracking_verdict(_scenario("PASS"), SimpleNamespace(interaction_count=0))
+    assert out["status"] == "FAIL"
+    assert out["tracking_count"] == 0
+    assert "NO AEP" in out["details"]
+
+
+def test_pattern_present_with_tracking_passes():
+    out = _apply_aep_tracking_verdict(_scenario("PASS"), SimpleNamespace(interaction_count=2))
+    assert out["status"] == "PASS"
+    assert out["tracking_count"] == 2
+
+
+def test_pattern_absent_keeps_behavior_status():
+    """No candidates on the page: keep WARN/FAIL — scoped-missing machinery reports INFO."""
+    out = _apply_aep_tracking_verdict(_scenario("WARN", "candidates=0"),
+                                      SimpleNamespace(interaction_count=0))
+    assert out["status"] == "WARN"
+
+
+def test_shaky_pattern_with_tracking_still_passes():
+    """Tracking fired during our attempts — that IS the detection signal."""
+    out = _apply_aep_tracking_verdict(_scenario("WARN"), SimpleNamespace(interaction_count=1))
+    assert out["status"] == "PASS"
+
+
+def test_aep_mode_reloads_page_before_each_subtype(monkeypatch):
+    """Live-found 2026-07-12 (scroll closure run): deployed scroll rules fire once per
+    pageview (frequency=firstEntry), so five subtype probes sharing one page load starve
+    every window after the first. In aep_websdk mode each subtype must get a fresh
+    navigation before its capture window opens."""
+    import asyncio
+
+    import core.interaction.probes.beacon_capture as beacon_capture
+    from core.interaction.scroll_probes.scroll_subtype_probes import run_scroll_subtype_audits
+
+    class FakePage:
+        def __init__(self):
+            self.goto_calls = []
+
+        async def goto(self, url, **kwargs):
+            self.goto_calls.append(url)
+
+        async def evaluate(self, script, *args):
+            return {}
+
+    async def fake_capture(page, action, **kwargs):
+        await action()
+        return SimpleNamespace(interaction_count=1, beacons=[], datalayer_pushes=[])
+
+    monkeypatch.setattr(beacon_capture, "capture_tracking_during", fake_capture)
+    monkeypatch.setattr(asyncio, "sleep", lambda *_: _instant())
+
+    page = FakePage()
+    keys = {"horizontal_scroll", "sticky_scroll", "parallax_scroll"}
+    scenarios = asyncio.new_event_loop().run_until_complete(
+        run_scroll_subtype_audits(
+            page, url="https://bench.local/x.html", subtype_keys=keys, audit_mode="aep_websdk"
+        )
+    )
+    assert len(page.goto_calls) == len(keys)  # one fresh navigation per subtype
+    assert all(u == "https://bench.local/x.html" for u in page.goto_calls)
+    assert {s["interaction_filter_key"] for s in scenarios} == keys
+
+
+def test_vertical_patterns_finish_at_page_bottom_horizontal_does_not(monkeypatch):
+    """Live no-flip ×3 (2026-07-13 scroll re-run): the per-subtype reloads were necessary but
+    not sufficient — sticky/reveal/parallax checks stop mid-page, and a depth rule's footer
+    sentinel (enters-viewport, firstEntry) can never fire without reaching the bottom. Each
+    vertical pattern must end its capture window at the page bottom; horizontal must NOT
+    (a vertical depth beacon would be a false pass for sideways engagement)."""
+    import asyncio
+
+    import core.interaction.probes.beacon_capture as beacon_capture
+    from core.interaction.scroll_probes.scroll_subtype_probes import run_scroll_subtype_audits
+
+    class FakePage:
+        def __init__(self):
+            self.evaluate_scripts = []
+
+        async def goto(self, url, **kwargs):
+            pass
+
+        async def evaluate(self, script, *args):
+            self.evaluate_scripts.append(str(script))
+            return {}
+
+    async def fake_capture(page, action, **kwargs):
+        await action()
+        return SimpleNamespace(interaction_count=1, beacons=[], datalayer_pushes=[])
+
+    monkeypatch.setattr(beacon_capture, "capture_tracking_during", fake_capture)
+    monkeypatch.setattr(asyncio, "sleep", lambda *_: _instant())
+
+    def bottom_scrolls(page):
+        return [s for s in page.evaluate_scripts
+                if "scrollTo(0, document.body.scrollHeight)" in s]
+
+    for key, expected in (
+        ("sticky_scroll", 1),
+        ("scroll_reveal_animation", 1),
+        ("parallax_scroll", 1),
+        ("horizontal_scroll", 0),
+    ):
+        page = FakePage()
+        asyncio.new_event_loop().run_until_complete(
+            run_scroll_subtype_audits(
+                page, url="https://bench.local/x.html", subtype_keys={key},
+                audit_mode="aep_websdk",
+            )
+        )
+        assert len(bottom_scrolls(page)) == expected, key
+
+
+async def _instant():
+    return None

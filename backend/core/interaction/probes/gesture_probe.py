@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
 
-from core.audit_interaction_scope import InteractionScopeRunner
+from core.audit.interaction_scope import InteractionScopeRunner
 from core.interaction.probes.prescriptive_probe import evaluate_probe_interaction
 from core.interaction.probes.probe_common import (
     log_subtype_probe_crawls,
@@ -191,6 +191,9 @@ async def _run_selector_subtype(
             label = (await control.inner_text() or "").strip()
             aria = (await control.get_attribute("aria-label") or "").strip()
             control_label = label or aria or f"{tag} gesture target"
+            # F7: bring the control into view BEFORE the capture window opens, so a
+            # site scroll beacon fired by this scroll can't contaminate the evidence
+            await scroll_control_into_view_if_needed(control, timeout=3000)
             interact = build_interact(control, tag)
             scenarios.append(
                 await _probe_control(
@@ -242,7 +245,6 @@ async def run_gesture_probe(
 
     def _swipe_interact(target, _tag=""):
         async def _action() -> None:
-            await scroll_control_into_view_if_needed(target, timeout=3000)
             await target.evaluate(_SWIPE_JS)
             try:
                 await page.wait_for_timeout(400)
@@ -253,7 +255,6 @@ async def run_gesture_probe(
 
     def _drag_interact(target, _tag=""):
         async def _action() -> None:
-            await scroll_control_into_view_if_needed(target, timeout=3000)
             box = await target.bounding_box()
             if not box:
                 await target.click(timeout=3000)
@@ -273,7 +274,6 @@ async def run_gesture_probe(
 
     def _pinch_interact(target, _tag=""):
         async def _action() -> None:
-            await scroll_control_into_view_if_needed(target, timeout=3000)
             await target.evaluate(_PINCH_JS)
             try:
                 await page.wait_for_timeout(400)
@@ -284,7 +284,6 @@ async def run_gesture_probe(
 
     def _pull_interact(target, _tag=""):
         async def _action() -> None:
-            await scroll_control_into_view_if_needed(target, timeout=3000)
             await target.evaluate(_PULL_JS)
             try:
                 await page.wait_for_timeout(500)
@@ -295,7 +294,6 @@ async def run_gesture_probe(
 
     def _long_press_interact(target, _tag=""):
         async def _action() -> None:
-            await scroll_control_into_view_if_needed(target, timeout=3000)
             await target.evaluate(_LONG_PRESS_JS)
             try:
                 await page.wait_for_timeout(200)

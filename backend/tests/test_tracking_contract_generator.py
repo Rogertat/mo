@@ -1,5 +1,5 @@
-from core.tracking_blueprint_defaults import PLATFORM_ADOBE_LAUNCH, default_tracking_blueprint_rows
-from core.tracking_blueprint_models import TrackingBlueprint, TrackingBlueprintRegistry
+from core.contract.blueprint.defaults import PLATFORM_ADOBE_LAUNCH, default_tracking_blueprint_rows
+from core.contract.blueprint.models import TrackingBlueprint, TrackingBlueprintRegistry
 from core.contract.generator import (
     build_datalayer_push,
     generate_contract_from_blueprint,
@@ -24,7 +24,7 @@ def _phone_blueprint() -> TrackingBlueprint:
 
 def test_resolve_binding_literal_and_element_text():
     element = {"text": "Call Us", "placement_id": "header_nav"}
-    assert resolve_binding("literal:Phone Click", element) == "Phone Click"
+    assert resolve_binding("literal:Click to phone", element) == "Click to phone"
     assert resolve_binding("element.text", element) == "Call Us"
     assert resolve_binding("element.placement_id", element) == "header_nav"
 
@@ -33,10 +33,9 @@ def test_resolve_field_bindings_click_phone():
     blueprint = _phone_blueprint()
     element = {"text": "Call Us", "placement_id": "header_nav"}
     resolved = resolve_field_bindings(blueprint, element)
-    assert resolved["ctatext"] == "Call Us"
-    assert resolved["category"] == "Phone Click"
-    assert resolved["title"] == "Call Us"
-    assert resolved["slot"] == "header_nav"
+    assert resolved["label"] == "Call Us"
+    assert resolved["category"] == "Click to phone"
+    assert resolved["placement"] == "header_nav"
 
 
 def test_build_datalayer_push_click_phone():
@@ -44,9 +43,9 @@ def test_build_datalayer_push_click_phone():
     element = {"text": "Call Us", "placement_id": "header_nav"}
     resolved = resolve_field_bindings(blueprint, element)
     push = build_datalayer_push(blueprint, resolved)
-    assert push["event"] == "internalcampaignClick"
-    assert push["internalCampaign"]["category"] == "Phone Click"
-    assert push["internalCampaign"]["ctatext"] == "Call Us"
+    assert push["event"] == ""
+    assert push["clickInteraction"]["category"] == "Click to phone"
+    assert push["clickInteraction"]["label"] == "Call Us"
 
 
 def test_generate_contract_from_blueprint():
@@ -63,12 +62,12 @@ def test_generate_contract_from_blueprint():
     )
     assert contract.interaction_filter_key == "click_phone"
     assert contract.platform == PLATFORM_ADOBE_LAUNCH
-    assert contract.datalayer_event_name == "internalcampaignClick"
+    assert contract.datalayer_event_name == ""
     assert contract.beacon_type == "link"
     assert contract.scenario_id == "click_to_phone_tracking"
     assert contract.discovery_id == "test-discovery-id"
-    assert contract.expected_datalayer_push["internalCampaign"]["ctatext"] == "Call Us"
-    assert "internalCampaign.ctatext" in contract.required_field_paths
+    assert contract.expected_datalayer_push["clickInteraction"]["label"] == "Call Us"
+    assert "clickInteraction.label" in contract.required_field_paths
 
 
 def test_page_load_blueprint_uses_page_beacon():
@@ -79,5 +78,5 @@ def test_page_load_blueprint_uses_page_beacon():
     blueprint = TrackingBlueprint.from_row(_Row(rows[(PLATFORM_ADOBE_LAUNCH, "page_load")]))
     contract = generate_contract_from_blueprint(blueprint, {})
     assert contract.beacon_type == "page"
-    assert contract.datalayer_event_name == "pageLoad"
+    assert contract.datalayer_event_name == ""
     assert contract.event_trigger_type == "pageload"

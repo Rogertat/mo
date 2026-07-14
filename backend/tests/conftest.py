@@ -274,7 +274,7 @@ def mock_response():
 @pytest.fixture
 def aep_credentials():
     """A valid-looking AdobeCredentials for AEP/Reactor tests."""
-    from autotag_main import AdobeCredentials
+    from core.deploy.orchestrator import AdobeCredentials
 
     return AdobeCredentials(
         client_secret="secret",
@@ -297,7 +297,7 @@ def mock_aep_client():
 def adobe_http_mock(monkeypatch):
     """Install an httpx.MockTransport routing Adobe IMS/Reactor/Platform calls.
 
-    Patches ``autotag_main.httpx.AsyncClient`` for the duration of the test so the
+    Patches ``core.deploy.orchestrator.httpx.AsyncClient`` for the duration of the test so the
     real ``AutotagService`` methods run against canned responses (no network).
 
     Usage::
@@ -312,7 +312,7 @@ def adobe_http_mock(monkeypatch):
     or pass a custom ``handler(request) -> httpx.Response``.
     """
     import httpx
-    import autotag_main
+    import core.deploy.orchestrator
 
     real_async_client = httpx.AsyncClient  # capture before patching (avoid recursion)
 
@@ -335,7 +335,7 @@ def adobe_http_mock(monkeypatch):
             kwargs.pop("transport", None)
             return real_async_client(transport=httpx.MockTransport(handler), **kwargs)
 
-        monkeypatch.setattr(autotag_main.httpx, "AsyncClient", make_client)
+        monkeypatch.setattr(core.deploy.orchestrator.httpx, "AsyncClient", make_client)
         return handler
 
     return _install

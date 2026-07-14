@@ -260,9 +260,9 @@ async def ground_truth(context, url):
 
 
 async def project_probes(context, url):
-    from core.interaction_probes.runner import run_interaction_probes
-    from core.interaction_probes.internal_search_probe import run_internal_search_probe
-    from core.interaction_probes.hover_subtype_probes import run_hover_subtype_probes
+    from core.interaction.probes.runner import run_interaction_probes
+    from core.interaction.probes.internal_search_probe import run_internal_search_probe
+    from core.interaction.probes.hover_subtype_probes import run_hover_subtype_probes
     out = []
     page = await context.new_page()
     try:

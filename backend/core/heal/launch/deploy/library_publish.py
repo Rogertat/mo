@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
 
-from core.adobe_launch_integrity import (
+from core.platform.launch.integrity import (
     DEFAULT_LAUNCH_PUBLISH_ENVIRONMENT,
     launch_publish_prerequisite_stages,
     normalize_launch_publish_environment,
@@ -22,7 +22,7 @@ from core.heal.launch.deploy.manifest import (
 )
 
 if TYPE_CHECKING:
-    from autotag_main import AutotagService
+    from core.deploy.orchestrator import AutotagService
 
 logger = logging.getLogger(__name__)
 
@@ -99,7 +99,7 @@ async def publish_launch_library(
     deploy_manifest: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Publish pending Launch changes to development, staging, or production."""
-    from autotag_main import (
+    from core.deploy.orchestrator import (
         extract_launch_build_artifact_url,
         find_launch_environment_id,
         validate_launch_publish_readiness,
@@ -177,6 +177,37 @@ async def publish_launch_library(
             "environment": target,
             "resources_added": {resource_type: 0 for resource_type in LAUNCH_LIBRARY_RESOURCE_TYPES},
         }
+
+    # Phase 3.1 — capture currently assigned library on the target env before we publish.
+    if isinstance(deploy_manifest, dict):
+        try:
+            from core.heal.manifest import set_publish_pre_snapshot
+
+            target_env_id = {
+                "development": development_env_id,
+                "staging": staging_env_id,
+                "production": production_env_id,
+            }.get(target) or staging_env_id
+            occupying = await service.get_launch_environment_library(
+                access_token, credentials, target_env_id
+            )
+            occupying_data = (occupying or {}).get("data") or {}
+            pre_library_id = str(occupying_data.get("id") or "").strip()
+            pre_revision = str(
+                ((occupying_data.get("meta") or {}).get("latest_revision_number"))
+                or ((occupying_data.get("attributes") or {}).get("revision_number"))
+                or pre_library_id
+                or ""
+            ).strip()
+            if pre_library_id or pre_revision:
+                set_publish_pre_snapshot(
+                    deploy_manifest,
+                    library_id=pre_library_id or None,
+                    library_revision=pre_revision or None,
+                    environment=target,
+                )
+        except Exception:  # noqa: BLE001 — snapshot is best-effort enterprise safety
+            logger.debug("Launch pre_snapshot capture skipped", exc_info=True)
 
     library_data = await service.create_launch_library(
         access_token, credentials, property_id, library_name

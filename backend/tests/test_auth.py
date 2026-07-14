@@ -1,6 +1,6 @@
 import pytest
 from unittest.mock import Mock, patch
-from auth import (
+from middleware.auth import (
     verify_password,
     get_password_hash,
     create_user,

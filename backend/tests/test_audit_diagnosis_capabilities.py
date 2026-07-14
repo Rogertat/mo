@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from core.audit_diagnosis_capabilities import get_diagnosis_capabilities
-from core.audit_interaction_filter_defaults import default_filter_keys
-from core.audit_interaction_filter_service import sync_registry_audit_interaction_filters
-from core.audit_interaction_scope import validate_interaction_scope_for_audit_type
+from core.audit.diagnosis_capabilities import get_diagnosis_capabilities
+from core.audit.interaction_filter_defaults import default_filter_keys
+from core.audit.interaction_filter_service import sync_registry_audit_interaction_filters
+from core.audit.interaction_scope import validate_interaction_scope_for_audit_type
 
 _PROMOTED_SUBTYPE_KEYS = (
     "card_click",
@@ -32,8 +32,9 @@ def test_get_diagnosis_capabilities_launch():
 def test_get_diagnosis_capabilities_accepts_adobe_launch_alias():
     caps = get_diagnosis_capabilities("adobe_launch")
     assert caps["audit_type"] == "launch"
-    assert "cta" in caps["supported_interaction_keys"]
-    assert "cta" in caps["supported_interaction_keys"]
+    # the legacy `cta` umbrella was retired (c4e7a745) — button_click is the generic click key
+    assert "cta" not in caps["supported_interaction_keys"]
+    assert "button_click" in caps["supported_interaction_keys"]
     assert "search" in caps["supported_interaction_keys"]
     assert any(row["key"] == "hover" and row["supported"] for row in caps["filter_keys"])
     search_row = next(row for row in caps["filter_keys"] if row["key"] == "search")
@@ -85,21 +86,21 @@ def test_validate_interaction_scope_accepts_promoted_subtypes_for_launch():
 
 
 def test_normalize_audit_types_dedupes_and_aliases():
-    from core.audit_diagnosis_capabilities import normalize_audit_types
+    from core.audit.diagnosis_capabilities import normalize_audit_types
 
     assert normalize_audit_types(["launch", "adobe_launch", "gtm"]) == ["launch", "gtm"]
     assert normalize_audit_types(["aep", "aep_websdk"]) == ["aep_websdk"]
 
 
 def test_normalize_audit_types_rejects_unknown():
-    from core.audit_diagnosis_capabilities import normalize_audit_types
+    from core.audit.diagnosis_capabilities import normalize_audit_types
 
     with pytest.raises(ValueError):
         normalize_audit_types(["launch", "unknown_platform"])
 
 
 def test_normalize_audit_types_requires_at_least_one():
-    from core.audit_diagnosis_capabilities import normalize_audit_types
+    from core.audit.diagnosis_capabilities import normalize_audit_types
 
     with pytest.raises(ValueError):
         normalize_audit_types([])

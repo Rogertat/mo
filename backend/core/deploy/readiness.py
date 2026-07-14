@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from core.aep_config import is_placeholder_datastream_id
+from core.platform.aep_websdk.config import is_placeholder_datastream_id
 
 
 def compute_deploy_readiness(manifest: Any) -> Dict[str, Any]:

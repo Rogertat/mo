@@ -12,12 +12,12 @@ backend_dir = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_dir))
 
 from database import create_db_and_tables
-from core.audit_interaction_filter_defaults import (
+from core.audit.interaction_filter_defaults import (
     clear_interaction_registry_cache,
     default_audit_interaction_filter_mapping_rows,
     default_filter_keys,
 )
-from core.audit_interaction_filter_service import bootstrap_audit_interaction_filters
+from core.audit.interaction_filter_service import bootstrap_audit_interaction_filters
 from core.heal.interaction_config import bootstrap_heal_interaction_mappings
 
 logging.basicConfig(level=logging.INFO)

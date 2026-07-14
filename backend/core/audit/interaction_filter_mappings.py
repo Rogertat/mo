@@ -330,7 +330,7 @@ class AuditInteractionFilters:
                 return normalize_legacy_click_filter_key(key)
 
         if self.default_click_filter_key:
-            from core.audit_interaction_scope import is_click_tracking_scenario_id
+            from core.audit.interaction_scope import is_click_tracking_scenario_id
 
             if is_click_tracking_scenario_id(sid):
                 return normalize_legacy_click_filter_key(self.default_click_filter_key)

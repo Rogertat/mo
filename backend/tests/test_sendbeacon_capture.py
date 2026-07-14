@@ -10,8 +10,8 @@ import json
 
 import pytest
 
-from core.audit_sendbeacon_hook import SENDBEACON_CAPTURE_GLOBAL
-from core.interaction_probes.beacon_capture import capture_tracking_during
+from core.audit.sendbeacon_hook import SENDBEACON_CAPTURE_GLOBAL
+from core.interaction.probes.beacon_capture import capture_tracking_during
 
 EE_URL = "https://adobedc.demdex.net/ee/ind1/v1/collect?configId=abc"
 

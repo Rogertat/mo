@@ -5,9 +5,12 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional, Set
 
-from core.audit_interaction_scope import InteractionScopeRunner, scope_includes_key
+from core.audit.interaction_scope import InteractionScopeRunner, scope_includes_key
 from core.interaction.probes.prescriptive_probe import evaluate_probe_interaction
-from core.interaction.probes.probe_common import scroll_control_into_view_if_needed
+from core.interaction.probes.probe_common import (
+    restore_page_if_navigated,
+    scroll_control_into_view_if_needed,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -164,6 +167,7 @@ async def _run_link_subtype(
         if tested >= MAX_PROBES_PER_SUBTYPE:
             break
         control = locator.nth(index)
+        url_before = page.url
         try:
             if not await control.is_visible():
                 continue
@@ -173,7 +177,6 @@ async def _run_link_subtype(
             label = (await control.inner_text() or "").strip()
             aria = (await control.get_attribute("aria-label") or "").strip()
             control_label = label or aria or href or subtype_key
-            url_before = page.url
 
             async def _click(target=control, before_url=url_before) -> None:
                 await scroll_control_into_view_if_needed(target, timeout=3000)
@@ -208,6 +211,10 @@ async def _run_link_subtype(
         except Exception as exc:
             logger.debug("Navigation probe failed for %s index %s: %s", subtype_key, index, exc)
             continue
+        finally:
+            # menu/breadcrumb/pagination links navigate by design — restore so the remaining
+            # candidates stay probeable (fix plan F5; Phase-1 finding: no navigate-back)
+            await restore_page_if_navigated(page, url_before)
 
     return scenarios
 
@@ -436,7 +443,7 @@ async def run_navigation_probe(
         probed_counts["anchor_link_navigation"] = len(rows)
 
     if audit_logger:
-        from core.interaction_crawl_logging import log_probe_crawl
+        from core.interaction.crawl_logging import log_probe_crawl
 
         page_url = None
         try:

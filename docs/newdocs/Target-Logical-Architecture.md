@@ -480,9 +480,9 @@ Distinct from XRapper Validate. Proof re-visits the site after heal+publish and 
 | **AEP proof** | **Built, not production-wired** | `core/aep_heal_proof_driver.py` | `core/platform/aep_websdk/proof_driver.py` |
 | | | `core/aep_heal_runtime_proof.py` | `core/heal/aep/` or `core/proof/` |
 | | | `core/aep_heal_proof_service.py` | `core/heal/aep/proof_service.py` |
-| **GTM proof** | **Minimal / absent in heal loop** | `core/gtm_validation_service.py` (validation helpers) | `core/platform/gtm/proof_driver.py` (Step 3) |
+| **GTM proof** | **Wired in heal loop** (`GtmProofDriver`, capabilities `proof: True`) | `core/platform/gtm/heal_proof_driver.py` | Done (Step 3.2) |
 
-Proof stage in lifecycle diagram = **existing** `RuntimeProofRunner` + Launch proof drivers. GTM and AEP proof in the unified heal loop is **target** (Step 2 interfaces, Step 3 wiring).
+Proof stage in lifecycle diagram = **existing** `RuntimeProofRunner` + Launch proof drivers. GTM and AEP proof in the unified heal loop is **wired** (Step 3.2 / 3.3).
 
 ### 6.3 Validate (XRapper) — **exists, separate product stage**
 

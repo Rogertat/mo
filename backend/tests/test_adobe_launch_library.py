@@ -1,12 +1,12 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
-from core.launch_auto_heal.deploy.manifest import ensure_launch_resource_enabled_for_heal
+from core.heal.launch.deploy.manifest import ensure_launch_resource_enabled_for_heal
 
 import pytest
 from fastapi import HTTPException
 
-from autotag_main import (
+from core.deploy.orchestrator import (
     AdobeCredentials,
     AutotagService,
     _is_pageload_trigger,
@@ -1707,6 +1707,79 @@ async def test_ensure_launch_resource_enabled_for_heal_patches_disabled_rule():
     assert changed is True
     assert updated["attributes"]["enabled"] is True
     service._reactor_request.assert_awaited_once()
+    call_kwargs = service._reactor_request.await_args.kwargs
+    assert call_kwargs["json"]["data"]["attributes"]["enabled"] is True
+    assert call_kwargs["json"]["data"]["id"] == "RL1"
+
+
+@pytest.mark.asyncio
+async def test_ensure_launch_resource_enabled_for_heal_patches_when_enabled_missing():
+    service = AutotagService()
+    service.base_url = "https://reactor.adobe.io"
+    rule_without_enabled = {
+        "id": "RL1",
+        "type": "rules",
+        "attributes": {"name": "Form Rule"},
+    }
+    enabled_rule = {
+        "id": "RL1",
+        "type": "rules",
+        "attributes": {"name": "Form Rule", "enabled": True},
+    }
+    service._reactor_request = AsyncMock(  # type: ignore[method-assign]
+        return_value=type(
+            "Resp",
+            (),
+            {"status_code": 200, "text": "", "json": lambda self: {"data": enabled_rule}},
+        )()
+    )
+
+    updated, changed = await ensure_launch_resource_enabled_for_heal(
+        service,
+        object(),
+        {},
+        "rules",
+        rule_without_enabled,
+    )
+    assert changed is True
+    assert updated["attributes"]["enabled"] is True
+    service._reactor_request.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_ensure_launch_resource_enabled_for_heal_patches_revision_origin():
+    service = AutotagService()
+    service.base_url = "https://reactor.adobe.io"
+    revision_rule = {
+        "id": "RLrev",
+        "type": "rules",
+        "attributes": {"name": "Form Rule", "enabled": False},
+        "relationships": {"origin": {"data": {"id": "RLhead", "type": "rules"}}},
+    }
+    enabled_rule = {
+        "id": "RLhead",
+        "type": "rules",
+        "attributes": {"name": "Form Rule", "enabled": True},
+    }
+    service._reactor_request = AsyncMock(  # type: ignore[method-assign]
+        return_value=type(
+            "Resp",
+            (),
+            {"status_code": 200, "text": "", "json": lambda self: {"data": enabled_rule}},
+        )()
+    )
+
+    updated, changed = await ensure_launch_resource_enabled_for_heal(
+        service,
+        object(),
+        {},
+        "rules",
+        revision_rule,
+    )
+    assert changed is True
+    assert updated["attributes"]["enabled"] is True
+    call_args = service._reactor_request.await_args
+    assert call_args.args[2].endswith("/rules/RLhead")
 
 
 @pytest.mark.asyncio
@@ -1731,6 +1804,24 @@ async def test_ensure_launch_resource_enabled_for_heal_noop_when_already_enabled
     service._reactor_request.assert_not_awaited()
 
 
+def test_revision_attributes_force_enabled_for_rules_and_data_elements():
+    from core.deploy.orchestrator import revision_attributes_for_launch_resource
+
+    rule_attrs = revision_attributes_for_launch_resource(
+        "rules",
+        {"name": "CTA", "enabled": False},
+    )
+    assert rule_attrs == {"name": "CTA", "enabled": False}
+
+    # _patch_launch_resource_revision overlays enabled=True; unit-check the allow-list
+    # includes enabled so the overlay is revisable for both resource types.
+    de_attrs = revision_attributes_for_launch_resource(
+        "data_elements",
+        {"name": "PageName", "enabled": False, "settings": "{}"},
+    )
+    assert de_attrs["enabled"] is False
+    assert "enabled" in de_attrs
+
 def test_collect_heal_publish_resource_ids_uses_manifest_buckets_only():
     manifest = {
         "created": {"rules": [{"id": "RL1", "name": "New Rule"}]},
@@ -1749,7 +1840,7 @@ def test_collect_heal_publish_resource_ids_uses_manifest_buckets_only():
 
 
 def test_heal_manifest_has_publishable_changes():
-    from autotag_main import heal_manifest_has_publishable_changes
+    from core.deploy.orchestrator import heal_manifest_has_publishable_changes
 
     assert heal_manifest_has_publishable_changes(None) is False
     assert heal_manifest_has_publishable_changes({}) is False
@@ -2050,7 +2141,7 @@ def test_create_launch_library_build_sends_json_api_attributes():
 
     fake_client.request = capture_request
 
-    with patch("autotag_main.httpx.AsyncClient", return_value=fake_client):
+    with patch("core.deploy.orchestrator.httpx.AsyncClient", return_value=fake_client):
         result = asyncio.run(
             service.create_launch_library_build("token", credentials, "LB_TEST")
         )
@@ -2192,7 +2283,7 @@ def test_assign_launch_library_environment_releases_before_post():
 
     service.release_launch_environment = fake_release  # type: ignore[method-assign]
 
-    with patch("autotag_main.httpx.AsyncClient", return_value=fake_client):
+    with patch("core.deploy.orchestrator.httpx.AsyncClient", return_value=fake_client):
         asyncio.run(
             service.assign_launch_library_environment("token", credentials, "LB_NEW", "EN_DEV")
         )

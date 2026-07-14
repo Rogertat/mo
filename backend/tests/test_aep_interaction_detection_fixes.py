@@ -24,7 +24,7 @@ from core.interaction.cta_engine import (
     _aep_cta_subtype_key,
     _drop_positively_rejected_aep_hits,
 )
-from core.interaction_probes.beacon_capture import (
+from core.interaction.probes.beacon_capture import (
     CapturedBeacon,
     CaptureResult,
     beacon_positively_rejected,
@@ -336,7 +336,7 @@ EDGE_RESPONSE_ENVELOPE = json.dumps({"requestId": "r1", "handle": [{"type": "ide
 
 
 def _run_search_count(page, response):
-    from core.interaction_probes.internal_search_probe import count_aep_search_hits_during
+    from core.interaction.probes.internal_search_probe import count_aep_search_hits_during
 
     async def action():
         await page.emit("response", response)
@@ -469,3 +469,29 @@ class TestAuditPageUrlsEquivalent:
             "https://www.ibm.com/search?lang=en&cc=in&q=test",
             "https://www.ibm.com/",
         )
+
+
+def test_subtype_key_card_shaped_fallback():
+    """Click Interactions → Card click (fix plan F6): an unclassified anchor inside a
+    card-shaped container resolves to card_click instead of text_link, so card-scoped
+    audits stop reporting 'not found on page' on real cards."""
+    assert _aep_cta_subtype_key(None, label="View plan", tag="a", card_shaped=True) == "card_click"
+    # explicit inventory classification still wins over the DOM card rung
+    assert (
+        _aep_cta_subtype_key(
+            {"interaction_filter_key": "hero_banner"}, tag="a", card_shaped=True
+        )
+        == "hero_banner"
+    )
+    # without the card signal the tag fallback is unchanged
+    assert _aep_cta_subtype_key(None, label="View plan", tag="a") == "text_link"
+
+
+def test_subtype_key_card_shaped_scoped_remap():
+    """A card_click-scoped audit keeps card-shaped elements in scope."""
+    assert (
+        _aep_cta_subtype_key(
+            None, label="View plan", tag="a", scoped_keys=["card_click"], card_shaped=True
+        )
+        == "card_click"
+    )

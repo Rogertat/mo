@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from core.audit_interaction_filter_service import invalidate_audit_interaction_filters_cache
-from core.audit_interaction_scope import (
+from core.audit.interaction_filter_service import invalidate_audit_interaction_filters_cache
+from core.audit.interaction_scope import (
     GATE_INFRASTRUCTURE,
     InteractionScopeRunner,
     filter_out_of_scope_interaction_scenarios,
@@ -42,7 +42,7 @@ def _sample_scenarios():
         {
             "scenario_id": "button_click_tracking",
             "status": "WARN",
-            "interaction_filter_key": "cta",
+            "interaction_filter_key": "button_click",
         },
         {
             "scenario_id": "scroll_depth_tracking",
@@ -62,7 +62,7 @@ def test_page_load_only_drops_click_and_scroll_rows():
 
 
 def test_cta_scope_keeps_click_row_only():
-    runner = InteractionScopeRunner(interaction_scope=["page_load", "cta"])
+    runner = InteractionScopeRunner(interaction_scope=["page_load", "button_click"])
     filtered = filter_out_of_scope_interaction_scenarios(_sample_scenarios(), runner)
     ids = {s["scenario_id"] for s in filtered}
     assert "button_click_tracking" in ids
@@ -93,16 +93,16 @@ def test_no_runner_keeps_all_rows():
 
 
 def test_cta_scope_keeps_aep_baseline_rows_without_page_load_key():
-    runner = InteractionScopeRunner(interaction_scope=["cta"])
+    runner = InteractionScopeRunner(interaction_scope=["button_click"])
     scenarios = [
         {"scenario_id": "aep_interact_ee", "status": "FAIL"},
         {
             "scenario_id": "button_click_tracking",
             "status": "WARN",
-            "interaction_filter_key": "cta",
+            "interaction_filter_key": "button_click",
         },
     ]
-    from core.audit_infrastructure_scenarios import AEP_BASELINE_SCENARIO_IDS
+    from core.audit.infrastructure_scenarios import AEP_BASELINE_SCENARIO_IDS
 
     filtered = filter_out_of_scope_interaction_scenarios(
         scenarios,
@@ -114,10 +114,10 @@ def test_cta_scope_keeps_aep_baseline_rows_without_page_load_key():
 
 
 def test_unclassified_rows_are_dropped_when_scoped():
-    runner = InteractionScopeRunner(interaction_scope=["cta"])
+    runner = InteractionScopeRunner(interaction_scope=["button_click"])
     scenarios = [
         {"scenario_id": "unknown_scenario", "status": "WARN"},
-        {"scenario_id": "button_click_tracking", "status": "WARN", "interaction_filter_key": "cta"},
+        {"scenario_id": "button_click_tracking", "status": "WARN", "interaction_filter_key": "button_click"},
     ]
     filtered = filter_out_of_scope_interaction_scenarios(scenarios, runner)
     ids = {s["scenario_id"] for s in filtered}
@@ -172,7 +172,7 @@ def test_search_scope_keeps_internal_search_probe_row():
         {
             "scenario_id": "button_click_tracking",
             "status": "WARN",
-            "interaction_filter_key": "cta",
+            "interaction_filter_key": "button_click",
         },
     ]
     filtered = filter_out_of_scope_interaction_scenarios(scenarios, runner)
@@ -200,12 +200,12 @@ def test_page_load_only_drops_gtm_and_aep_interaction_rows():
         {
             "scenario_id": "gtm_cta_tracking",
             "status": "FAIL",
-            "interaction_filter_key": "cta",
+            "interaction_filter_key": "button_click",
         },
         {
             "scenario_id": "aep_click_tracking_classified",
             "status": "FAIL",
-            "interaction_filter_key": "cta",
+            "interaction_filter_key": "button_click",
         },
         {
             "scenario_id": "aep_scroll_depth",
@@ -237,7 +237,7 @@ def test_scope_is_exclusively_infrastructure():
 
 
 def test_validate_interaction_scope_for_audit_type_accepts_supported_keys():
-    validate_interaction_scope_for_audit_type(["cta", "form"], "launch")
+    validate_interaction_scope_for_audit_type(["button_click", "form"], "launch")
 
 
 def test_validate_interaction_scope_for_audit_type_rejects_unsupported_keys():

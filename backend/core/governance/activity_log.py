@@ -8,7 +8,7 @@ from typing import Any, Dict, Optional
 
 from sqlmodel import Session
 
-from models import ActivityLogDB, UserDB
+from models import UserDB
 
 logger = logging.getLogger(__name__)
 
@@ -35,16 +35,18 @@ def log_activity_for_actor(
 ) -> None:
     """Best-effort activity write. Must never break the calling request."""
     try:
-        entry = ActivityLogDB(
+        from db.query.activity_queries import insert_activity
+
+        insert_activity(
+            db,
             actor_user_id=actor_user_id,
             actor_email=actor_email,
-            category=str(category),
-            action=str(action),
-            description=str(description)[:500],
-            details=details or None,
+            category=category,
+            action=action,
+            description=description,
+            details=details,
+            commit=True,
         )
-        db.add(entry)
-        db.commit()
     except Exception as e:
         try:
             db.rollback()

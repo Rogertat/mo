@@ -40,6 +40,13 @@ class DeployRequestDB(SQLModel, table=True):
 
     implementation_id: Optional[str] = Field(default=None, index=True)  # set when an approved deploy runs
 
+    # Approval-gate additions (nullable so pre-existing production rows stay valid).
+    action: Optional[str] = Field(default=None, max_length=20, index=True)  # heal | rollback; NULL = legacy row
+    payload: Optional[Dict] = Field(default=None, sa_column=Column(JSON))  # verbatim trigger body replayed at Approve & Run
+    run_status: Optional[str] = Field(default=None, max_length=20)  # running | completed | failed | rolled_back
+    run_completed_at: Optional[datetime] = Field(default=None)  # the run's OWN completion time (rollbacks included)
+    run_error: Optional[str] = Field(default=None, max_length=1000)
+
     created_at: datetime = Field(default_factory=utc_now, index=True)
     updated_at: datetime = Field(default_factory=utc_now)
 

@@ -6,7 +6,8 @@ import json
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple
 
-from core.adobe_deploy_manifest import compact_adobe_manifest_for_storage
+from core.platform.launch.manifest import compact_adobe_manifest_for_storage
+from core.heal.manifest import finalize_manifest_for_storage
 
 HEAL_HISTORY_SCHEMA_KEYS = ("adobe_heal_history", "gtm_heal_history")
 
@@ -64,7 +65,12 @@ def build_heal_manifest_from_completion(
     }
     if resolved_property_id:
         heal_manifest["property_id"] = resolved_property_id
-    return heal_manifest
+    return finalize_manifest_for_storage(
+        heal_manifest,
+        platform="launch",
+        actor_user_id=healed_by_user_id,
+        status="verified",
+    )
 
 
 def register_adobe_heal_deploy_started(
@@ -167,17 +173,28 @@ def append_adobe_heal_history(
     heal_context = heal_manifest.get("heal_context") or {}
     deploy_status = str(heal_manifest.get("deploy_status") or "").strip().lower()
     is_completed = completed and deploy_status != ADOBE_HEAL_DEPLOY_STATUS_RUNNING
+    storage_manifest = finalize_manifest_for_storage(
+        heal_manifest,
+        platform="launch",
+        heal_id=heal_manifest.get("heal_id") or implementation_id,
+        actor_user_id=actor_user_id or heal_manifest.get("healed_by_user_id"),
+        status=(
+            "failed"
+            if deploy_status == ADOBE_HEAL_DEPLOY_STATUS_FAILED
+            else ("verified" if is_completed else str(heal_manifest.get("status") or "verified"))
+        ),
+    )
     history.append(
         {
             "implementation_id": str(implementation_id),
             "config_id": config.id,
-            "started_at": started_at or heal_manifest.get("started_at"),
+            "started_at": started_at or storage_manifest.get("started_at"),
             "completed_at": datetime.now(timezone.utc).isoformat() if is_completed else None,
-            "actor_email": actor_email or heal_manifest.get("healed_by_email"),
-            "actor_user_id": actor_user_id or heal_manifest.get("healed_by_user_id"),
+            "actor_email": actor_email or storage_manifest.get("healed_by_email"),
+            "actor_user_id": actor_user_id or storage_manifest.get("healed_by_user_id"),
             "row_keys": list(heal_context.get("row_keys") or []),
             "scenario_ids": list(heal_context.get("scenario_ids") or []),
-            "heal_manifest": compact_adobe_manifest_for_storage(heal_manifest),
+            "heal_manifest": compact_adobe_manifest_for_storage(storage_manifest),
         }
     )
     schema["adobe_heal_history"] = history[-30:]

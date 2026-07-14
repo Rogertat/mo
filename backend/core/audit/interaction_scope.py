@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Sequence, Set
 
-from core.audit_interaction_filter_service import get_audit_interaction_filters
-from core.legacy_click_filter_keys import normalize_legacy_click_filter_key
+from core.audit.interaction_filter_service import get_audit_interaction_filters
+from core.interaction.legacy_click_filter_keys import normalize_legacy_click_filter_key
 
 # Known engine gate ids (see Module 4 in filter_implementation.md)
 GATE_INFRASTRUCTURE = "infrastructure_audit"
@@ -684,7 +684,7 @@ def emit_scoped_missing_interaction_rows(
 
     covered = _audited_interaction_filter_keys_from_scenarios(scenarios)
 
-    from core.audit_interaction_filter_service import get_audit_interaction_filters
+    from core.audit.interaction_filter_service import get_audit_interaction_filters
 
     filters = get_audit_interaction_filters(session)
     labels = {
@@ -753,7 +753,7 @@ def filter_out_of_scope_interaction_scenarios(
     if not runner or not runner.is_scoped:
         return list(scenarios)
 
-    from core.audit_interaction_filter_service import get_audit_interaction_filters
+    from core.audit.interaction_filter_service import get_audit_interaction_filters
 
     allowed = set(runner.interaction_scope or [])
     keep_ids = always_keep_scenario_ids or frozenset()

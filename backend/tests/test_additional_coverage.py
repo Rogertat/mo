@@ -105,7 +105,7 @@ class TestAuthFunctions:
     
     def test_verify_password_edge_cases(self):
         """Test edge cases for password verification"""
-        from auth import verify_password, get_password_hash
+        from middleware.auth import verify_password, get_password_hash
 
         # Empty passwords are rejected: hashing raises, verification is False
         with pytest.raises(ValueError, match="Password is required"):
@@ -119,7 +119,7 @@ class TestAuthFunctions:
     
     def test_password_hash_consistency(self):
         """Test that password hashing is consistent"""
-        from auth import get_password_hash, verify_password
+        from middleware.auth import get_password_hash, verify_password
         
         password = "test_password_123"
         hash1 = get_password_hash(password)
@@ -231,7 +231,7 @@ class TestSchemasAdditional:
     
     def test_all_user_related_schemas(self):
         """Test all user schemas"""
-        from schemas import UserBase, UserCreate, UserLogin, User
+        from models import UserBase, UserCreate, UserLogin, User
         
         # Test UserBase
         base = UserBase(name="Test", email="test@example.com", role="user")
@@ -262,7 +262,7 @@ class TestSchemasAdditional:
     
     def test_project_schemas_with_optional_fields(self):
         """Test project schemas with optional fields"""
-        from schemas import ProjectBase, ProjectCreate
+        from models import ProjectBase, ProjectCreate
         
         # Test with all fields
         project = ProjectBase(
@@ -328,7 +328,7 @@ class TestUtilityFunctions:
     
     def test_password_functions_edge_cases(self):
         """Test password functions with edge cases"""
-        from auth import get_password_hash, verify_password
+        from middleware.auth import get_password_hash, verify_password
         
         # Test unicode characters
         unicode_pass = "测试密码123"

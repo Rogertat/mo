@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from core.adobe_analytics_beacon import build_structured_beacon_record
+from core.platform.launch.analytics_beacon import build_structured_beacon_record
 from core.audit.step_tracker import trim_payload_sample
 
 

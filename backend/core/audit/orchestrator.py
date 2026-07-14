@@ -21,18 +21,21 @@ import time
 from core.audit.logger import AuditLogger
 from core.realtime.websocket_manager import websocket_manager
 from database import get_db_session, DatabaseSessionManager, engine
-# AdvancedAnalyticsAuditEngine is the only audit engine now
+from middleware.decorators import instrument
+# Platform audit engines: LaunchAuditEngine, GtmAuditEngine, AepWebSdkAuditEngine
 try:
     from core.audit.crawler import crawl_page  # Import the URL crawler
 except ImportError:
     crawl_page = None
 from core.audit.issue_counting import count_ui_aligned_total_issues
-from core.interaction_detection_logger import (
+from core.interaction.detection_logger import (
     end_interaction_detection_run,
     get_interaction_detection_run,
     start_interaction_detection_run,
 )
-from core.interaction_discovery.discovery_engine import DEFAULT_DISCOVERY_MODE
+from core.interaction.discovery.discovery_engine import DEFAULT_DISCOVERY_MODE
+from core.platform.ids import normalize_platform_id
+from core.platform.registry import PlatformRegistry
 from playwright.async_api import async_playwright  # Import Playwright for shared browser
 from core.browser.audit_browser import get_chromium_launch_args
 
@@ -236,7 +239,7 @@ async def shutdown_audit_playwright_resources() -> None:
         return
 
     try:
-        from core.audit_browser_pool import audit_browser_pool
+        from core.browser.pool import audit_browser_pool
 
         await audit_browser_pool.shutdown()
     except Exception as exc:
@@ -513,6 +516,7 @@ class ComprehensiveAuditService:
         # If we get here, all retries failed
         raise last_exception
     
+    @instrument("audit.start")
     async def create_comprehensive_audit(
         self,
         project_id: int,
@@ -554,11 +558,20 @@ class ComprehensiveAuditService:
         timing.start_stage(STAGE_AUDIT)
         
         try:
-            audit_type_normalized = str(audit_type or "launch").strip().lower()
+            # Wrap: alias adobe_launch/aep/… → canonical launch|gtm|aep_websdk (Step 2.0).
+            audit_type_normalized = normalize_platform_id(audit_type)
+            # Step 2.8: registry audit adapters are the sole engine source (no if/else fallback).
+            platform_plugin = PlatformRegistry.try_get(audit_type_normalized)
+            if platform_plugin is not None:
+                audit_logger.info(
+                    f"PlatformRegistry resolved plugin={platform_plugin.id} "
+                    f"caps={platform_plugin.capabilities()}"
+                )
             audit_logger.info(f"Audit type: {audit_type_normalized}")
 
-            # One timestamped file per run in logs/interaction_detection/ recording
-            # the platform (AEP Web SDK / Adobe Launch / GTM), per-page stages, and results.
+            # One timestamped file per run in logs/main/<adobe|gtm|aep>_crawl/ recording
+            # the platform (AEP Web SDK / Adobe Launch / GTM), per-page stages, and results
+            # (gated by ENABLE_LOGS + INTERACTION_LOG).
             start_interaction_detection_run(
                 audit_session_id,
                 audit_type_normalized,
@@ -576,7 +589,7 @@ class ComprehensiveAuditService:
             if interaction_scope:
                 audit_logger.info(f"Interaction scope: {interaction_scope}")
 
-            from core.interaction_discovery.discovery_engine import normalize_discovery_mode
+            from core.interaction.discovery.discovery_engine import normalize_discovery_mode
 
             try:
                 discovery_mode_normalized = normalize_discovery_mode(discovery_mode)
@@ -836,10 +849,8 @@ class ComprehensiveAuditService:
             browser_lease = None
             semaphore = None
             
-            # Use advanced analytics audit engine for actual website analysis
+            # Acquire shared browser; per-URL engine selected in _process_single_url_with_engine
             try:
-                from core.audit.engines.launch import AdvancedAnalyticsAuditEngine
-                
                 all_scenario_results = []
                 all_technical_details = []
                 all_discovered_interactions: List[Dict[str, Any]] = []
@@ -849,7 +860,7 @@ class ComprehensiveAuditService:
                 audit_logger.info("Acquiring shared audit browser from pool...")
 
                 try:
-                    from core.audit_browser_pool import audit_browser_pool
+                    from core.browser.pool import audit_browser_pool
 
                     browser_lease = await audit_browser_pool.checkout()
                     shared_browser = browser_lease.browser
@@ -1189,7 +1200,7 @@ class ComprehensiveAuditService:
                     "discovery_mode": discovery_mode_normalized,
                 }
                 if all_discovered_interactions:
-                    from core.interaction_discovery.discovery_engine import summarize_discoveries
+                    from core.interaction.discovery.discovery_engine import summarize_discoveries
 
                     technical_details_calc["discovered_interactions"] = all_discovered_interactions
                     technical_details_calc["discovered_summary"] = summarize_discoveries(
@@ -1328,7 +1339,7 @@ class ComprehensiveAuditService:
                 if browser_lease is not None:
                     audit_logger.info("Returning shared browser to audit pool...")
                     try:
-                        from core.audit_browser_pool import audit_browser_pool
+                        from core.browser.pool import audit_browser_pool
 
                         await audit_browser_pool.checkin(browser_lease)
                         audit_logger.info("Shared browser returned to pool successfully")
@@ -1553,7 +1564,7 @@ class ComprehensiveAuditService:
                             
                             element_metadata = None
                             try:
-                                from core.prescriptive_audit_fields import (
+                                from core.audit.prescriptive_audit_fields import (
                                     merge_prescriptive_element_metadata,
                                 )
 
@@ -1638,7 +1649,7 @@ class ComprehensiveAuditService:
             
             # Mark audit as completed in monitor (using retry for this too)
             def _complete_monitor(audit_db):
-                from .real_time_audit_monitor import get_audit_monitor
+                from .real_time_monitor import get_audit_monitor
                 monitor = get_audit_monitor(audit_db)
                 final_results = dict(audit_result)
                 monitor.complete_audit(audit_session_id, final_results)
@@ -1909,7 +1920,7 @@ class ComprehensiveAuditService:
         )
         
         # In-memory monitor only; avoid holding a DB session during Playwright.
-        from .real_time_audit_monitor import RealTimeAuditMonitor
+        from .real_time_monitor import RealTimeAuditMonitor
         monitor = RealTimeAuditMonitor(None)
         monitor.start_monitoring(audit_session_id, project_id, url)
         
@@ -1936,11 +1947,11 @@ class ComprehensiveAuditService:
             audit_logger.info(f"Single URL processing cancelled before advanced engine: {audit_session_id}")
             return self._create_cancelled_result(url)
         
-        # Always use Adobe analytics audit engine (GTM path disabled)
+        # Single-URL path defaults to Launch; multi-platform flow uses GtmAuditEngine / AEP when selected
         try:
-            from core.audit.engines.launch import AdvancedAnalyticsAuditEngine
-            engine = AdvancedAnalyticsAuditEngine(None)
-            audit_logger.info("Advanced analytics audit engine initialized for single URL (GTM audits disabled)")
+            from core.audit.engines.launch import LaunchAuditEngine
+            engine = LaunchAuditEngine(None)
+            audit_logger.info("Launch audit engine initialized for single URL")
             audit_logger.info(f"Processing URL {url_index}/{total_urls}: {url}")
             
             # Check for cancellation before calling engine
@@ -2057,25 +2068,17 @@ class ComprehensiveAuditService:
                 audit_logger.info(f"Processing URL {url_index}/{total_urls}: {normalized_url} (audit_type={audit_type})")
 
                 # Playwright runs for minutes — do not checkout a DB connection for that duration.
-                audit_type_val = str(audit_type or "launch").strip().lower()
-                if audit_type_val == "aep_websdk":
-                    from core.audit.engines.aep import AepWebSdkAuditEngine
-                    engine = AepWebSdkAuditEngine(None, shared_browser, shared_context)
-                    engine.interaction_scope_runner = interaction_scope_runner
-                    engine.discovery_mode = discovery_mode
-                    audit_logger.info("Using AEP Web SDK audit engine")
-                else:
-                    from core.audit.engines.launch import AdvancedAnalyticsAuditEngine
-                    engine = AdvancedAnalyticsAuditEngine(
-                        None, shared_browser, shared_context, audit_type=audit_type_val
-                    )
-                    engine.interaction_scope_runner = interaction_scope_runner
-                    engine.discovery_mode = discovery_mode
-                    audit_logger.info(
-                        "Using GTM audit engine (GA4-only mode)"
-                        if audit_type_val == "gtm"
-                        else "Using Adobe Launch audit engine"
-                    )
+                # Step 2.8 — prefer registry audit adapter (create_engine); no if/else fallback.
+                audit_type_val = normalize_platform_id(audit_type)
+                platform_plugin = PlatformRegistry.get(audit_type_val)
+                adapter = platform_plugin.audit
+                engine = adapter.create_engine(None, shared_browser, shared_context)
+                engine.interaction_scope_runner = interaction_scope_runner
+                engine.discovery_mode = discovery_mode
+                engine_label = getattr(
+                    adapter, "engine_label", adapter.__class__.__name__
+                )
+                audit_logger.info(f"Using {engine_label}")
 
                 detection_run = get_interaction_detection_run(audit_session_id)
                 if detection_run is not None:
@@ -2083,13 +2086,7 @@ class ComprehensiveAuditService:
                         normalized_url,
                         url_index=url_index,
                         total_urls=total_urls,
-                        engine_label=(
-                            "AEP Web SDK audit engine"
-                            if audit_type_val == "aep_websdk"
-                            else "GTM audit engine (GA4-only mode)"
-                            if audit_type_val == "gtm"
-                            else "Adobe Launch audit engine"
-                        ),
+                        engine_label=engine_label,
                     )
 
                 audit_data = await engine.run_comprehensive_audit(
@@ -3043,3 +3040,7 @@ class ComprehensiveAuditService:
         except Exception as e:
             logger.error(f"Error getting audit summary: {e}")
             raise
+
+
+# Architecture §5 / Step 2.8 — preferred name; old class name kept for callers.
+AuditOrchestrator = ComprehensiveAuditService

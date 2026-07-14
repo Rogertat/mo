@@ -1,5 +1,5 @@
-from core.audit_interaction_timeline import build_page_interaction_timeline
-from core.interaction_tracking_evidence import attach_observed_tracking_evidence
+from core.audit.interaction_timeline import build_page_interaction_timeline
+from core.interaction.tracking_evidence import attach_observed_tracking_evidence
 from core.platform.launch.library_registry import build_launch_libraries_from_urls, parse_launch_library_url
 from core.contract.comparator import GAP_MISSING_TRACKING
 
@@ -15,6 +15,20 @@ def test_parse_launch_library_url_extracts_org_and_property_hints():
     assert record["environment"] == "development"
     assert record["org_hint"] == "4fa03d1212c6"
     assert record["property_hint"] == "69b3eaeeb7ce"
+
+
+def test_is_launch_script_url_matches_env_and_prod_builds():
+    from core.platform.launch.library_registry import is_launch_script_url
+
+    assert is_launch_script_url(
+        "https://assets.adobedtm.com/4fa03d1212c6/3da93db99dec/"
+        "launch-8f9cb243ca3b-development.min.js"
+    )
+    assert is_launch_script_url(
+        "https://assets.adobedtm.com/org/prop/launch-abc123.min.js"
+    )
+    assert not is_launch_script_url("https://example.com/app.js")
+    assert not is_launch_script_url("https://123.112.2o7.net/b/ss/123/1")
 
 
 def test_build_launch_libraries_from_urls_dedupes():

@@ -15,7 +15,7 @@ import { Label } from "@/components/ui/label";
 import { ArrowRight, Database } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "@/components/ui/use-toast";
-import { API_CONFIG } from "@/lib/api-config";
+import { API_CONFIG, getAuthRequestHeaders } from "@/lib/api-config";
 import { TipCard } from '@/components/ui/tip-card'
 import { 
   getAutotagByProject, 
@@ -32,6 +32,26 @@ import {
   deployPlatformLabel,
   isDeployConfigurationSaved,
 } from "@/lib/audit-deploy-connection";
+import { getStoredUserRole, isViewerRole } from "@/lib/user-roles";
+
+/** Role-accurate copy when a non-admin lands on the connect/deploy form
+ * (approval gate: connections are admin work; editors go through requests). */
+function deployLockedToastContent() {
+  if (isViewerRole(getStoredUserRole())) {
+    return {
+      title: "Read-only account",
+      description:
+        "Viewers have read-only access. Platform connections and deploys are managed by admins.",
+      variant: "default" as const,
+    };
+  }
+  return {
+    title: "Admins manage connections",
+    description:
+      "Platform connections are managed by admins. Use Request Auto Heal on the audit page — an admin connects, approves and runs it.",
+    variant: "default" as const,
+  };
+}
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   AlertDialog,
@@ -875,7 +895,7 @@ export function AutoTagConfigureForm({
       const listUrl = `${API_CONFIG.BASE_URL}/adobe/reactor/companies/${encodeURIComponent(cid)}/properties/list`;
       const response = await fetch(listUrl, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getAuthRequestHeaders(),
         body: JSON.stringify({
           access_token: accessToken,
           api_key: apiKey,
@@ -946,7 +966,7 @@ export function AutoTagConfigureForm({
           `${API_CONFIG.BASE_URL}/adobe/reactor/properties/${encodeURIComponent(pid)}/aep-setup`,
           {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: getAuthRequestHeaders(),
             body: JSON.stringify({
               access_token: accessToken,
               api_key: apiKey,
@@ -1046,7 +1066,7 @@ export function AutoTagConfigureForm({
       try {
         const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/list-accounts`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: getAuthRequestHeaders(),
           body: JSON.stringify({
             client_id: cid,
             client_secret: secret,
@@ -1108,7 +1128,7 @@ export function AutoTagConfigureForm({
       try {
         const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/list-containers`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: getAuthRequestHeaders(),
           body: JSON.stringify({
             client_id: cid,
             client_secret: secret,
@@ -1173,7 +1193,7 @@ export function AutoTagConfigureForm({
       try {
         const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/list-containers`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: getAuthRequestHeaders(),
           body: JSON.stringify({
             client_id: cid,
             client_secret: secret,
@@ -1217,12 +1237,7 @@ export function AutoTagConfigureForm({
 
   const handleStartGtmOAuth = async () => {
     if (isDeployLockedForUser) {
-      toast({
-        title: "Payment Required",
-        description:
-          "Deploy is locked for your account. Please complete payment to unlock this feature.",
-        variant: "default",
-      });
+      toast(deployLockedToastContent());
       return;
     }
 
@@ -1255,7 +1270,7 @@ export function AutoTagConfigureForm({
 
       const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/oauth/start`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getAuthRequestHeaders(),
         body: JSON.stringify({
           client_id: gtmClientId.trim(),
           client_secret: gtmClientSecret.trim(),
@@ -1284,12 +1299,7 @@ export function AutoTagConfigureForm({
 
   const handleNextStep = async () => {
     if (isDeployLockedForUser) {
-      toast({
-        title: "Payment Required",
-        description:
-          "Deploy is locked for your account. Please complete payment to unlock this feature.",
-        variant: "default",
-      });
+      toast(deployLockedToastContent());
       return;
     }
 
@@ -1329,7 +1339,7 @@ export function AutoTagConfigureForm({
           `${API_CONFIG.BASE_URL}/adobe/auth/token/dynamic`,
           {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: getAuthRequestHeaders(),
             body: JSON.stringify({
               ims: ADOBE_IMS_ORIGIN,
               api_key: clientId.trim(),
@@ -1689,9 +1699,9 @@ export function AutoTagConfigureForm({
       // Call the Python backend using environment-based URL
       const response = await fetch(configureEndpoint, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        // /configure and /gtm/configure are admin-only under the approval
+        // gate — the app JWT must ride along.
+        headers: getAuthRequestHeaders(),
         body: JSON.stringify(payload),
       });
       
@@ -1784,12 +1794,22 @@ export function AutoTagConfigureForm({
             <Card className="border-amber-300 bg-amber-50">
               <CardContent className="pt-6">
                 <div className="text-sm text-amber-900 font-medium text-center leading-relaxed break-words space-y-1">
-                  <p className="m-0">
-                    Auto heal is available only for product pack Conqure.
-                  </p>
-                  <p className="m-0">
-                    Please contact truemeasure.support@xerago.com to activate.
-                  </p>
+                  {isViewerRole(getStoredUserRole()) ? (
+                    <p className="m-0">
+                      Viewers have read-only access — platform connections and deploys
+                      are managed by admins.
+                    </p>
+                  ) : (
+                    <>
+                      <p className="m-0">
+                        Platform connections are managed by admins.
+                      </p>
+                      <p className="m-0">
+                        Use Request Auto Heal on the audit page — an admin connects,
+                        approves and runs it.
+                      </p>
+                    </>
+                  )}
                 </div>
               </CardContent>
             </Card>

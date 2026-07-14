@@ -128,7 +128,8 @@ async def test_heal_fix_creates_n_rules_one_shared_de():
         'a[href="/blog/a.html"]', 'a[href="/blog/b.html"]', "#signup",
     ]
     assert len(manifest["created"]["rules"]) == 3
-    assert len(manifest["created"]["data_elements"]) == 1
+    # ONE shared XDM DE + the shared click-name resolver.
+    assert len(manifest["created"]["data_elements"]) == 2
     # Every applied fix references the same DE id.
     de_ids = {a["data_element_id"] for a in result["applied"]}
     assert len(de_ids) == 1
@@ -180,13 +181,15 @@ async def test_existing_de_is_adopted_by_name_not_claimed():
     # Rule still deploys, referencing the pre-existing DE by NAME; the manifest claims no DE.
     assert len(result["applied"]) == 1
     assert captured_refs["refs"] == ["AEP Heal - Link Clicks XDM"]
-    assert manifest["created"]["data_elements"] == []
+    # The adopted XDM DE is NOT claimed; only the resolver DE (created fresh) lands on
+    # the manifest.
+    assert [d["name"] for d in manifest["created"]["data_elements"]] == ["AEP Heal - Click Name"]
 
 
 def test_service_rule_create_uses_row_selector(adobe_http_mock, aep_credentials):
     import httpx
 
-    from autotag_main import AutotagService
+    from core.deploy.orchestrator import AutotagService
 
     captured = {}
 

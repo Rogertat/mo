@@ -1,11 +1,11 @@
 """Tests for discovery graph region grouping."""
 
-from core.interaction_discovery.discovery_graph import (
+from core.interaction.discovery.discovery_graph import (
     build_discovery_graph,
     build_region_path,
     region_path_from_discovery,
 )
-from core.interaction_discovery.models import RawInteractionCandidate
+from core.interaction.discovery.models import RawInteractionCandidate
 
 
 def test_build_region_path_header_phone():

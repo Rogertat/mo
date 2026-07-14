@@ -1,7 +1,7 @@
 import json
 from types import SimpleNamespace
 
-from core.launch_auto_heal.core.history import append_adobe_heal_history
+from core.heal.launch.core.history import append_adobe_heal_history
 from core.platform.launch.rollback import find_adobe_config_by_implementation_id
 
 

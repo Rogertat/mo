@@ -6,7 +6,7 @@ from typing import Any, Dict, Optional
 
 from sqlmodel import Session
 
-from core.audit_interaction_filter_service import get_audit_interaction_filters
+from core.audit.interaction_filter_service import get_audit_interaction_filters
 
 
 _GENERIC_INTERACTION_FILTER_KEYS = frozenset({"button_click"})

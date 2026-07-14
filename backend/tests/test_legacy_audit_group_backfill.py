@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from core.legacy_audit_group_backfill import (
+from core.audit.legacy_group_backfill import (
     LegacyAuditRow,
     assign_group_ids_to_clusters,
     cluster_legacy_audit_rows,

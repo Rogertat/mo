@@ -16,7 +16,7 @@ from core.heal.launch.core.scenario_registry import (
     launch_infrastructure_scenario_ids,
     parse_form_tracking_scenario,
 )
-from core.adobe_trigger_types import (
+from core.platform.launch.trigger_types import (
     PAGELOAD_CANONICAL,
     canonicalize_trigger_type,
 )
@@ -194,6 +194,11 @@ def heal_row_matches_metric(spec: Dict[str, Any], row: Dict[str, Any]) -> bool:
         return False
 
     if scenario_id in launch_infrastructure_scenario_ids():
+        # 404 infrastructure must not bind to CTA/campaign pageload metrics.
+        if scenario_id in {"page404_error_tagging", "404_tracking"}:
+            roots = _collect_path_roots_from_spec(spec)
+            if roots & {"internalcampaign", "clickinteraction", "form"}:
+                return False
         return bool(spec.get("has_pageload_trigger"))
 
     if is_form_tracking_scenario_id(scenario_id):
@@ -241,7 +246,7 @@ def _collect_metric_event_path_roots(spec: Dict[str, Any]) -> Set[str]:
 
 def _expected_labels_for_heal_row(row: Dict[str, Any]) -> Set[str]:
     """Labels from interaction_filter_key / scenario registry (e.g. Click to Phone)."""
-    from core.goal_generator import FILTER_KEY_LABELS
+    from core.contract.goal_generator import FILTER_KEY_LABELS
 
     labels: Set[str] = set()
     filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
@@ -277,11 +282,20 @@ def _heal_metric_match_score(spec: Dict[str, Any], row: Dict[str, Any]) -> Optio
     expected_labels = _expected_labels_for_heal_row(row)
     kpi_name = str(spec.get("kpi_name") or "").strip()
     metric_name = str(spec.get("metric_name") or "").strip()
-    if expected_labels:
+    filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
+    if not filter_key:
+        filter_key = interaction_filter_key_for_scenario(scenario_id)
+
+    # Phone / WhatsApp / click-to-top must never heal via the catch-all CTA Clicks metric.
+    if expected_labels or filter_key in {
+        "click_phone",
+        "click_whatsapp",
+        "click_to_top",
+    }:
         if kpi_name in expected_labels or metric_name in expected_labels:
             score += 500
         elif metric_name == "CTA Clicks" or kpi_name == "Internal Campaign Click":
-            score -= 600
+            return None
 
     if scenario_id in launch_infrastructure_scenario_ids():
         if row_interaction == metric_interaction:
@@ -314,6 +328,9 @@ def find_matching_metric_for_row(
         return None
 
     ranked.sort(key=lambda item: (-item[0], item[1]))
+    # Reject weak catch-all matches (e.g. only CTA Clicks left after penalties).
+    if ranked[0][0] < 0:
+        return None
     return ranked[0][2]
 
 

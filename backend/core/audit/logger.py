@@ -137,9 +137,9 @@ class AuditLogger:
 
     def setup_file_logging(self):
         """Setup file logging for audit operations"""
-        # Create logs directory if it doesn't exist
-        logs_dir = Path("logs")
-        logs_dir.mkdir(exist_ok=True)
+        # Create logs/audit directory if it doesn't exist
+        logs_dir = Path("logs") / "audit"
+        logs_dir.mkdir(parents=True, exist_ok=True)
         
         # Create audit-specific log file with date and .txt extension
         from datetime import datetime
@@ -158,7 +158,7 @@ class AuditLogger:
         file_handler.setLevel(logging.INFO)
         
         # Console handler (safe on Windows cp1252 terminals)
-        from logging_config import SafeUnicodeStreamHandler
+        from monitoring.logging_config import SafeUnicodeStreamHandler
 
         console_handler = SafeUnicodeStreamHandler()
         console_handler.setLevel(logging.INFO)
@@ -194,8 +194,8 @@ class AuditLogger:
         
         self.logs.append(log_entry)
 
-        # Mirror pipeline stage events into the per-run interaction-detection
-        # file (logs/interaction_detection/) so a run can be reviewed at a glance.
+        # Mirror pipeline stage events into the per-run crawl log
+        # (logs/main/<adobe|gtm|aep>_crawl/) so a run can be reviewed at a glance.
         self._mirror_to_interaction_detection_log(data)
 
         # Log to file
@@ -233,7 +233,7 @@ class AuditLogger:
         try:
             if not isinstance(data, dict) or not data.get("interaction_crawl"):
                 return
-            from core.interaction_detection_logger import get_interaction_detection_run
+            from core.interaction.detection_logger import get_interaction_detection_run
 
             run = get_interaction_detection_run(self.audit_session_id)
             if run is None:
@@ -314,7 +314,7 @@ class AuditLogger:
     ):
         """Send real-time update via WebSocket"""
         try:
-            from websocket_manager import websocket_manager
+            from core.realtime.websocket_manager import websocket_manager
 
             effective_url = self._resolve_log_url(url, data)
             websocket_message = {
@@ -507,7 +507,7 @@ class AuditLogger:
     def send_scenario_update(self, scenario_id: str, status: str, evidence: List[str] = None):
         """Send scenario update via WebSocket"""
         try:
-            from websocket_manager import websocket_manager
+            from core.realtime.websocket_manager import websocket_manager
 
             scenario_message = {
                 "type": "scenario_update",
@@ -544,7 +544,7 @@ class AuditLogger:
     def send_audit_completion(self, health_score: int, total_scenarios: int, passed: int, failed: int, warnings: int, duration: float):
         """Send audit completion via WebSocket"""
         try:
-            from websocket_manager import websocket_manager
+            from core.realtime.websocket_manager import websocket_manager
 
             completion_message = {
                 "type": "audit_completed",
@@ -636,7 +636,14 @@ class AuditLogManager:
     @staticmethod
     def _get_audit_logs_from_file(audit_session_id: str) -> List[Dict[str, Any]]:
         """Fallback method to get logs from file"""
-        log_file = Path("logs") / f"audit_{audit_session_id}.log"
+        logs_dir = Path("logs") / "audit"
+        # Prefer dated .txt files (current format); fall back to legacy .log names
+        candidates = sorted(
+            logs_dir.glob(f"audit_*_{audit_session_id}.txt"),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        ) if logs_dir.exists() else []
+        log_file = candidates[0] if candidates else logs_dir / f"audit_{audit_session_id}.log"
         
         if not log_file.exists():
             return []
@@ -663,37 +670,39 @@ class AuditLogManager:
     @staticmethod
     def cleanup_old_logs(days: int = 30):
         """Clean up audit logs older than specified days"""
-        logs_dir = Path("logs")
+        logs_dir = Path("logs") / "audit"
         if not logs_dir.exists():
             return
         
         cutoff_time = datetime.now(timezone.utc).timestamp() - (days * 24 * 60 * 60)
         
-        for log_file in logs_dir.glob("audit_*.log"):
-            if log_file.stat().st_mtime < cutoff_time:
-                try:
-                    log_file.unlink()
-                    logging.info(f"Deleted old audit log: {log_file}")
-                except Exception as e:
-                    logging.error(f"Error deleting log file {log_file}: {e}")
+        for pattern in ("audit_*.txt", "audit_*.log"):
+            for log_file in logs_dir.glob(pattern):
+                if log_file.stat().st_mtime < cutoff_time:
+                    try:
+                        log_file.unlink()
+                        logging.info(f"Deleted old audit log: {log_file}")
+                    except Exception as e:
+                        logging.error(f"Error deleting log file {log_file}: {e}")
     
     @staticmethod
     def get_recent_audits(limit: int = 10) -> List[Dict[str, Any]]:
         """Get recent audit sessions"""
-        logs_dir = Path("logs")
+        logs_dir = Path("logs") / "audit"
         if not logs_dir.exists():
             return []
         
         audit_files = []
-        for log_file in logs_dir.glob("audit_*.log"):
-            stat = log_file.stat()
-            audit_files.append({
-                "audit_session_id": log_file.stem.replace("audit_", ""),
-                "file_path": str(log_file),
-                "created_time": datetime.fromtimestamp(stat.st_ctime, timezone.utc).isoformat(),
-                "modified_time": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(),
-                "size_bytes": stat.st_size
-            })
+        for pattern in ("audit_*.txt", "audit_*.log"):
+            for log_file in logs_dir.glob(pattern):
+                stat = log_file.stat()
+                audit_files.append({
+                    "audit_session_id": log_file.stem.replace("audit_", ""),
+                    "file_path": str(log_file),
+                    "created_time": datetime.fromtimestamp(stat.st_ctime, timezone.utc).isoformat(),
+                    "modified_time": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(),
+                    "size_bytes": stat.st_size
+                })
         
         # Sort by modification time (newest first)
         audit_files.sort(key=lambda x: x["modified_time"], reverse=True)

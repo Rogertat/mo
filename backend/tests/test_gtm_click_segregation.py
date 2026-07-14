@@ -1,13 +1,56 @@
 """Tests for GTM click interaction segregation heuristics."""
 
-from core.interaction_discovery.classifier import classify_interaction
 from core.interaction.discovery.gtm_click_segregation import classify_gtm_click_interaction
-from core.legacy_click_filter_keys import normalize_legacy_click_filter_key
+from core.interaction.legacy_click_filter_keys import normalize_legacy_click_filter_key
 
 
 def test_normalize_legacy_click_filter_key():
     assert normalize_legacy_click_filter_key("cta") == "button_click"
     assert normalize_legacy_click_filter_key("text_link") == "text_link"
+
+
+def test_classify_nav_dropdown_toggle_not_button_click():
+    key, _, signals = classify_gtm_click_interaction(
+        {
+            "tag": "button",
+            "class": "nav-dropdown-toggle",
+            "aria_haspopup": "true",
+            "text": "Products",
+            "placement_id": "header_nav",
+            "parent_container": "header",
+        }
+    )
+    assert key == "hover_dropdown"
+    assert signals["rule"] == "hover_dropdown"
+
+
+def test_classify_footer_anchor_as_text_link():
+    key, _, signals = classify_gtm_click_interaction(
+        {
+            "tag": "a",
+            "href": "products.html#savings",
+            "text": "Savings Account",
+            "placement_id": "footer",
+            "parent_container": "footer",
+            "link_kind": "text_link",
+        }
+    )
+    assert key == "text_link"
+    assert "text_link" in signals["rule"]
+
+
+def test_classify_footer_anchor_without_link_kind():
+    key, _, _ = classify_gtm_click_interaction(
+        {
+            "tag": "a",
+            "href": "about.html",
+            "class": "footer-link",
+            "text": "About Us",
+            "placement_id": "footer",
+            "parent_container": "footer",
+        }
+    )
+    assert key == "text_link"
 
 
 def test_classify_button_click_from_tag_and_class():
@@ -103,6 +146,8 @@ def test_classify_image_click():
 
 
 def test_classifier_uses_segregation_for_unclassified_button():
+    from core.interaction.discovery.classifier import classify_interaction
+
     key, confidence, signals = classify_interaction(
         {
             "tag": "button",

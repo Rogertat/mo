@@ -2,8 +2,8 @@
 
 import json
 
-from core.tracking_blueprint_defaults import PLATFORM_AEP_WEBSDK, PLATFORM_GTM
-from core.tracking_blueprint_models import TrackingBlueprint
+from core.contract.blueprint.defaults import PLATFORM_AEP_WEBSDK, PLATFORM_GTM
+from core.contract.blueprint.models import TrackingBlueprint
 from core.contract.comparator import (
     GAP_DUPLICATE_TRACKING,
     GAP_MISSING_FIELD,
@@ -22,7 +22,7 @@ class _Row:
 
 
 def _blueprint_contract(platform: str, key: str):
-    from core.tracking_blueprint_defaults import default_tracking_blueprint_rows
+    from core.contract.blueprint.defaults import default_tracking_blueprint_rows
 
     rows = {
         (row["platform"], row["interaction_filter_key"]): row
@@ -64,6 +64,8 @@ def test_compare_gtm_pass_with_ga4_collect():
 
 def test_compare_gtm_wrong_event():
     contract = _blueprint_contract(PLATFORM_GTM, "button_click")
+    # Site-crawled contracts supply the expected event; blueprints leave it empty.
+    contract.datalayer_event_name = "cta_click"
     observed = build_observed_tracking(
         datalayer_pushes=[{"event": "page_view", "page_location": "https://example.com"}],
     )

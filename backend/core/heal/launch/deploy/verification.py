@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from fastapi import HTTPException
 
-from core.adobe_launch_integrity import (
+from core.platform.launch.integrity import (
     extract_launch_analytics_report_suite_accounts,
     validate_configured_report_suites_on_launch_property,
     validate_launch_environment_host_consistency,
@@ -16,7 +16,7 @@ from core.adobe_launch_integrity import (
 )
 
 if TYPE_CHECKING:
-    from autotag_main import AutotagService
+    from core.deploy.orchestrator import AutotagService
 
 
 async def verify_launch_heal_publish_readiness(
@@ -26,7 +26,7 @@ async def verify_launch_heal_publish_readiness(
     property_id: str,
 ) -> None:
     """Fail fast when dev/staging environments are missing or lack a host for library publish."""
-    from autotag_main import (
+    from core.deploy.orchestrator import (
         find_launch_environment_payload,
         launch_environment_display_name,
         launch_environment_host_id,
@@ -85,7 +85,7 @@ async def verify_analytics_report_suites_for_heal(
     report_suite_prod: Optional[str],
 ) -> None:
     """Verify configured RSIDs against the connected Launch property before Analytics heal deploy."""
-    from autotag_main import is_usable_launch_property_id, normalize_launch_property_id
+    from core.deploy.orchestrator import is_usable_launch_property_id, normalize_launch_property_id
 
     config_error = validate_report_suites_required_for_analytics_heal(
         report_suite_dev,

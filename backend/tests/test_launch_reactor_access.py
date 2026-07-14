@@ -3,7 +3,7 @@
 import pytest
 from fastapi import HTTPException
 
-from autotag_main import (
+from core.deploy.orchestrator import (
     AdobeCredentials,
     AutotagService,
     REACTOR_COMPANY_ORG_MISMATCH_DETAIL,

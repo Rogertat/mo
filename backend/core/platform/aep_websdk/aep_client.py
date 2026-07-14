@@ -9,7 +9,7 @@ end-to-end **without AEP access**:
       ``create_aep_*`` funcs (real ``httpx`` calls). Used only when entitled.
 
 Return shapes are kept **drop-in compatible** with what the orchestrator already
-extracts from the real funcs (``autotag_main.execute_implementation``):
+extracts from the real funcs (``core.deploy.orchestrator.execute_implementation``):
     * datatype / fieldgroup / schema -> ``{"$id": ..., "meta:altId": ...}``
     * dataset                        -> ``{"id": ...}`` (or ``{"@id"}`` / ``{"data": [...]}``)
 Mock results additionally carry ``"mock": True`` so the deploy UI can show a
@@ -164,7 +164,7 @@ class MockAEPClient(AEPClient):
     async def bind_datastream_dataset(
         self, datastream_id: str, dataset_id: str, schema_id: str = ""
     ) -> Dict[str, Any]:
-        from core.aep_datastream import datastream_bind_result
+        from core.platform.aep_websdk.datastream import datastream_bind_result
 
         return datastream_bind_result(
             str(datastream_id or self._datastream_id),
@@ -296,7 +296,7 @@ async def resolve_aep_client(
     resolved = _normalize_mode(mode if mode is not None else _env_mode())
     preflight = None
     if resolved == "auto":
-        from core.adobe_preflight import run_preflight
+        from core.platform.launch.preflight import run_preflight
 
         preflight = await run_preflight(credentials, sandbox_name, service=service)
 

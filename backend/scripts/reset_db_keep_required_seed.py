@@ -44,7 +44,7 @@ from controllers.base_controller import (
     init_entity_table,
     init_industries,
 )
-from core.audit_interaction_filter_service import (
+from core.audit.interaction_filter_service import (
     bootstrap_audit_interaction_filters,
 )
 from core.heal.interaction_config import (

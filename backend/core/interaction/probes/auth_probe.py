@@ -6,7 +6,7 @@ import logging
 import re
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
 
-from core.audit_interaction_scope import InteractionScopeRunner
+from core.audit.interaction_scope import InteractionScopeRunner
 from core.interaction.probes.prescriptive_probe import evaluate_probe_interaction
 from core.interaction.probes.probe_common import (
     log_subtype_probe_crawls,
@@ -32,8 +32,11 @@ AUTH_SUBTYPE_KEYS = frozenset(
 _SUBTYPE_SELECTORS: Dict[str, str] = {
     "login": "form:has(input[type='password'])",
     "signup": (
-        "form:has(input[type='password']):has(input[name*='name' i], "
-        "input[name*='register' i], input[autocomplete='name'])"
+        "form:has(input[type='password']):has(input[name*='name' i], input[id*='name' i], "
+        "input[name*='register' i], input[autocomplete='name']), "
+        "form[id*='regist' i]:has(input[type='password']), "
+        "form[class*='regist' i]:has(input[type='password']), "
+        "form[id*='signup' i]:has(input[type='password'])"
     ),
     "password_toggle": (
         "button[aria-label*='password' i], [class*='password-toggle'], "
@@ -237,6 +240,36 @@ async def run_auth_probe(
 
         return _action
 
+    def _form_submit_interact(target, _tag=""):
+        """Click the form's submit control with the actual submission suppressed.
+
+        Ground truth (docs/aep-interaction-call-log/, 2026-07-12): real-world auth tracking
+        fires web.webinteraction.linkClicks on the submit CLICK — field focus fires nothing,
+        even on Adobe's own Luma demo. Credentials are never typed, and a one-shot capture
+        preventDefault stops any empty POST from reaching the site's auth endpoint while the
+        site's click/submit handlers and alloy's automatic click collection still run.
+        """
+
+        async def _action() -> None:
+            await scroll_control_into_view_if_needed(target, timeout=3000)
+            try:
+                await target.evaluate(
+                    "form => form.addEventListener("
+                    "'submit', e => e.preventDefault(), {capture: true, once: true})"
+                )
+            except Exception:
+                pass
+            submit = target.locator("button[type='submit'], input[type='submit']").first
+            try:
+                if await submit.is_visible():
+                    await submit.click(timeout=3000)
+                    return
+            except Exception:
+                pass
+            await target.click(timeout=3000)
+
+        return _action
+
     def _click_interact(target, _tag=""):
         async def _action() -> None:
             await scroll_control_into_view_if_needed(target, timeout=3000)
@@ -282,6 +315,21 @@ async def run_auth_probe(
                 await page.wait_for_timeout(300)
             except Exception:
                 pass
+            # OTP VERIFICATION is the submit step, not the typing: after entering a digit,
+            # click the verify control so click-shaped contracts (and click rules) can
+            # fire. focus/fill stays first — Launch/GTM contracts assert the focus phase.
+            # Only the button is clicked; digits never leave the page (2026-07-13
+            # backlog-13 alignment).
+            try:
+                verify = page.locator(
+                    "button[id*='verify' i], button[class*='verify' i], "
+                    "button[id*='otp' i], [class*='otp' i] button, "
+                    "form[id*='otp' i] [type='submit']"
+                ).first
+                if await verify.is_visible():
+                    await verify.click(timeout=3000)
+            except Exception:
+                pass
 
         return _action
 
@@ -294,7 +342,7 @@ async def run_auth_probe(
             platform=platform,
             session=session,
             audit_logger=audit_logger,
-            build_interact=_form_focus_interact,
+            build_interact=_form_submit_interact,
             label_resolver=_login_label_resolver,
         ),
         "signup": lambda: _run_selector_subtype(
@@ -305,7 +353,7 @@ async def run_auth_probe(
             platform=platform,
             session=session,
             audit_logger=audit_logger,
-            build_interact=_form_focus_interact,
+            build_interact=_form_submit_interact,
             label_resolver=_signup_label_resolver,
         ),
         "password_toggle": lambda: _run_selector_subtype(

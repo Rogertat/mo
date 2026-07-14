@@ -71,8 +71,8 @@ ADOBE_PATH_RE = re.compile(
 )
 EVENT_REGEX = {
     "formStart":  [r"\bform\s*(start|begin|interaction)\b", r"\bfirst\s*interact(ion)?\b"],
-    "fieldError": [r"\b(form|field)\s*error\b", r"\bvalidation\s*error\b", r"\brequired\b"],
-    "formSubmit": [r"\bform\s*submit\b", r"\bapplication\s*submit\b"],
+    "fieldError": [r"\b(form|field)\s*error\b", r"\bvalidation\s*error\b", r"\bform\s*validation\b", r"\brequired\b"],
+    "formSubmit": [r"\bform\s*(submit|complete|submitted)\b", r"\bapplication\s*submit\b"],
 }
 
 # ==================== HELPERS ====================
@@ -114,9 +114,9 @@ def _classify_aep_event(payload: dict) -> Optional[str]:
         et = (xdm.get("eventType") or "").strip().lower()
         if any(x in et for x in ["formstart", "form_start", "formbegin", "forminteract", "form_interact"]):
             return "formStart"
-        if any(x in et for x in ["formcomplete", "form_complete", "formsubmit", "form_submit"]):
+        if any(x in et for x in ["formcomplete", "form_complete", "formsubmit", "form_submit", "formsubmitted"]):
             return "formSubmit"
-        if any(x in et for x in ["fielderror", "field_error", "validationerror", "validation_error", "formvalidation"]):
+        if any(x in et for x in ["fielderror", "field_error", "validationerror", "validation_error", "formvalidation", "formerror"]):
             return "fieldError"
         return None
 
@@ -138,12 +138,16 @@ def _classify_event(payload_text: str):
     
     # Check for Adobe Analytics event parameters
     if '"events"' in t or "'events'" in t:
-        if any(x in t for x in ['formstart', 'form_start', 'formbegin']):
+        if any(x in t for x in ['formstart', 'form_start', 'formbegin', 'forminteract']):
             return "formStart"
-        elif any(x in t for x in ['formsubmit', 'form_submit', 'submit']):
-            return "formSubmit"
-        elif any(x in t for x in ['fielderror', 'field_error', 'validation']):
+        elif any(x in t for x in ['fielderror', 'field_error', 'formvalidation', 'validationerror', 'formerror']):
             return "fieldError"
+        elif any(x in t for x in ['formcomplete', 'form_complete', 'formsubmit', 'form_submit', 'formsubmitted']):
+            return "formSubmit"
+        elif any(x in t for x in ['validation']):
+            return "fieldError"
+        elif 'submit' in t and 'form' in t:
+            return "formSubmit"
     
     # Check for Adobe Analytics 'pe' parameter (link tracking)
     if '"pe"' in t or "'pe'" in t:
@@ -175,6 +179,57 @@ def _snippet(url: str, payload: dict):
     except (TypeError, ValueError) as e:
         # If payload cannot be serialized to JSON, return just the URL head
         return head
+
+
+async def _snapshot_heal_proof_pushes(page: Page) -> List[Dict[str, Any]]:
+    """Read adobeDataLayer/dataLayer pushes captured by the audit hook."""
+    try:
+        await page.evaluate(
+            "() => { if (typeof window.__healProofResyncLayers === 'function') "
+            "window.__healProofResyncLayers(); }"
+        )
+    except Exception:
+        pass
+    try:
+        pushes = await page.evaluate(
+            "() => Array.isArray(window.__healProofPushes) "
+            "? window.__healProofPushes.map((p) => p) : []"
+        )
+        if isinstance(pushes, list):
+            return [dict(item) for item in pushes if isinstance(item, dict)]
+    except Exception:
+        pass
+    return []
+
+
+def _datalayer_push_delta(
+    before: List[Dict[str, Any]],
+    after: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    if not after:
+        return []
+    start = len(before or [])
+    if start <= 0:
+        return list(after)
+    return list(after[start:])
+
+
+def _is_synthetic_form_trigger_push(push: Dict[str, Any]) -> bool:
+    """Ignore pushes invented by ``_trigger_adobe_events`` (_satellite.track)."""
+    if not isinstance(push, dict):
+        return False
+    return "formSelector" in push and "formId" in push
+
+
+def _phase_datalayer_pushes(
+    pushes: List[Dict[str, Any]],
+    phase: str,
+) -> List[Dict[str, Any]]:
+    from core.platform.gtm.form_events import filter_form_phase_pushes
+
+    real = [p for p in (pushes or []) if not _is_synthetic_form_trigger_push(p)]
+    return filter_form_phase_pushes(real, phase)
+
 
 async def _visible_forms(frame: Frame):
     return await frame.evaluate("""
@@ -214,41 +269,49 @@ async def _simulate_start(frame: Frame, sel: str):
     """, sel)
 
 async def _simulate_error(frame: Frame, sel: str):
+    """Clear required fields and attempt an incomplete submit (validation-error phase)."""
     await frame.evaluate("""
         sel=>{
           const f=document.querySelector(sel); if(!f) return;
-          
-          // Find required fields or fields with validation
-          const requiredEls = f.querySelectorAll('input[required],textarea[required],select[required]');
-          if(requiredEls.length === 0) {
-            // Try to find any input field to trigger validation
-            const anyInput = f.querySelector('input:not([type="hidden"]),textarea,select');
-            if(!anyInput) return;
-            
-            anyInput.focus();
-            anyInput.value = '';
-            anyInput.dispatchEvent(new Event('input', {bubbles: true}));
-            anyInput.dispatchEvent(new Event('blur', {bubbles: true}));
-            
-            // Trigger validation events
-            f.dispatchEvent(new Event('fielderror', {bubbles: true}));
-            f.dispatchEvent(new Event('validationerror', {bubbles: true}));
-            return;
-          }
-          
-          // Clear required fields to trigger validation errors
-          requiredEls.forEach(el => {
+
+          const clearField = (el) => {
             el.focus();
-            el.value = '';
+            if (el.type === 'checkbox' || el.type === 'radio') {
+              try { el.checked = false; } catch (e) {}
+            } else {
+              el.value = '';
+            }
             el.dispatchEvent(new Event('input', {bubbles: true}));
+            el.dispatchEvent(new Event('change', {bubbles: true}));
             el.dispatchEvent(new Event('blur', {bubbles: true}));
             el.dispatchEvent(new Event('invalid', {bubbles: true}));
-          });
-          
-          // Trigger form-level validation events
+          };
+
+          const requiredEls = f.querySelectorAll(
+            'input[required],textarea[required],select[required]'
+          );
+          if (requiredEls.length === 0) {
+            const inputs = f.querySelectorAll(
+              'input:not([type="hidden"]):not([type="submit"]):not([type="button"]),textarea,select'
+            );
+            inputs.forEach(clearField);
+          } else {
+            requiredEls.forEach(clearField);
+          }
+
           f.dispatchEvent(new Event('fielderror', {bubbles: true}));
           f.dispatchEvent(new Event('validationerror', {bubbles: true}));
           f.dispatchEvent(new Event('formerror', {bubbles: true}));
+
+          // Incomplete submit — mirrors GTM formValidationError probe
+          const submitBtn = f.querySelector(
+            "button[type='submit'], input[type='submit'], button:not([type])"
+          );
+          try {
+            if (submitBtn) submitBtn.click();
+            else if (typeof f.requestSubmit === 'function') f.requestSubmit();
+            else f.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+          } catch (e) {}
         }
     """, sel)
 
@@ -550,9 +613,29 @@ async def run_form_tracking_analysis(
             "tracking_beacons_captured": 0,
         }
     
-    # Track results for summary; only Form Start is validated per requirement
+    # Per-form lifecycle: formStart → fieldError (incomplete submit) → formSubmit (filled submit)
     scenario_results = []
     form_tracking_scenarios = []
+
+    _PHASE_RECOMMENDATIONS = {
+        "formStart": (
+            "Configure Adobe Launch/AA to fire formStart on first field interaction "
+            "(focus/input/change)."
+        ),
+        "fieldError": (
+            "Configure Adobe Launch/AA to fire fieldError / formValidationError when "
+            "required fields fail validation on submit."
+        ),
+        "formSubmit": (
+            "Configure Adobe Launch/AA to fire formSubmit / formComplete after a "
+            "successful form submission."
+        ),
+    }
+    _PHASE_TITLES = {
+        "formStart": "Form Start",
+        "fieldError": "Form Validation Error",
+        "formSubmit": "Form Submit",
+    }
 
     def _append_form_scenario(
         scenario: Dict[str, Any],
@@ -560,6 +643,7 @@ async def run_form_tracking_analysis(
         form_index: int,
         phase: str,
         hits: List[Dict[str, Any]],
+        datalayer_pushes: Optional[List[Dict[str, Any]]] = None,
     ) -> None:
         if prescriptive_mode:
             from core.interaction.probes.prescriptive_probe import enrich_form_scenario_prescriptive
@@ -569,68 +653,148 @@ async def run_form_tracking_analysis(
                 form_index=form_index,
                 phase=phase,
                 hits=hits,
+                datalayer_pushes=datalayer_pushes,
                 platform=platform,
                 session=session,
             )
-        elif hits:
-            from core.interaction_tracking_evidence import attach_observed_tracking_evidence
+        elif hits or datalayer_pushes:
+            from core.interaction.tracking_evidence import attach_observed_tracking_evidence
 
             beacon_rows = [
                 {"url": str(hit.get("url") or ""), "post_data": str(hit.get("post_data") or "")}
                 for hit in hits
                 if str(hit.get("url") or "").strip()
             ]
-            scenario = attach_observed_tracking_evidence(scenario, beacons=beacon_rows)
+            scenario = attach_observed_tracking_evidence(
+                scenario,
+                beacons=beacon_rows,
+                datalayer_pushes=list(datalayer_pushes or []),
+            )
         form_tracking_scenarios.append(scenario)
+
+    # Ensure adobeDataLayer/dataLayer push hook is active for this page.
+    try:
+        await page.evaluate(
+            "() => { if (typeof window.__healProofResyncLayers === 'function') "
+            "window.__healProofResyncLayers(); }"
+        )
+    except Exception:
+        pass
     
     for i, f in enumerate(forms, 1):
         sel = f["selector"]
         
         for phase, action_fn in [
             ("formStart", _simulate_start),
+            ("fieldError", _simulate_error),
+            ("formSubmit", _simulate_submit),
         ]:
+            attempt_started = time.time()
+            attempt_outcome = "failed"
+            attempt_tracking = None
+            attempt_note = None
+            phase_title = _PHASE_TITLES.get(phase, phase.replace("_", " ").title())
+            fail_recommendation = _PHASE_RECOMMENDATIONS.get(
+                phase, "Add event tracking for form interactions"
+            )
             try:
                 t0 = time.time()
-                
-                # Execute the action
+                pushes_before = await _snapshot_heal_proof_pushes(page)
+
+                # Execute the action (site adobeDataLayer.push should fire here)
                 await action_fn(page.main_frame, sel)
-                
-                # Also try to manually trigger Adobe events
+
+                # Optional AA/Launch nudge — synthetic _satellite.track pushes are filtered out
                 await _trigger_adobe_events(page.main_frame, sel, phase)
                 
                 await asyncio.sleep(WINDOW_SECS)
                 t1 = time.time()
+
+                pushes_after = await _snapshot_heal_proof_pushes(page)
+                phase_pushes = _phase_datalayer_pushes(
+                    _datalayer_push_delta(pushes_before, pushes_after),
+                    phase,
+                )
                 
-                # Check for captured events
+                # Check for captured network beacons
                 hits = [b for b in beacons if t0 <= b["ts"] <= t1]
-                found = False
-                
-                for h in hits:
-                    if h["etype"] == phase:
-                        found = True
-                        result = {
-                            "form": i,
-                            "phase": phase,
-                            "status": "PASS",
-                            "platform": h["platform"]
+                # Attach site data-layer pushes so prescriptive enrich can score Adobe forms
+                for push in phase_pushes:
+                    event_name = str(push.get("event") or push.get("eventName") or "").strip()
+                    hits.append(
+                        {
+                            "ts": t1,
+                            "platform": "DataLayer",
+                            "etype": phase,
+                            "snippet": event_name or phase,
+                            "method": "push",
+                            "url": "",
+                            "post_data": "",
+                            "datalayer_push": push,
+                            "event": event_name,
                         }
-                        scenario_results.append(result)
-                        _append_form_scenario(
-                            {
-                                "scenario_id": f"form_tracking_{i}_{phase}",
-                                "scenario_title": f"Form {i} - {phase.replace('_', ' ').title()}",
-                                "status": "PASS",
-                                "evidence": [h["url"][:100] + "..."],
-                                "details": f"Form {i} successfully tracked {phase} event via {h['platform']}",
-                                "recommendation": "Form tracking is working correctly",
-                            },
-                            form_index=i,
-                            phase=phase,
-                            hits=hits,
+                    )
+                found = False
+                # Prefer site adobeDataLayer proof over network classification.
+                matched_hit = None
+                for h in hits:
+                    if h.get("platform") == "DataLayer" and h.get("etype") == phase:
+                        matched_hit = h
+                        break
+                if matched_hit is None:
+                    for h in hits:
+                        if h.get("etype") == phase:
+                            matched_hit = h
+                            break
+
+                if matched_hit is not None:
+                    h = matched_hit
+                    found = True
+                    attempt_outcome = "ok"
+                    if h.get("platform") == "DataLayer":
+                        attempt_tracking = (
+                            f"1+ DataLayer push(es), phase={phase}"
+                            + (f", event={h.get('event')}" if h.get("event") else "")
                         )
-                        break  # Exit loop once match is found to avoid duplicates
+                        evidence = [f"adobeDataLayer event={h.get('event') or phase}"]
+                        details = (
+                            f"Form {i} tracked {phase} via adobeDataLayer "
+                            f"event '{h.get('event') or phase}'"
+                        )
+                    else:
+                        attempt_tracking = (
+                            f"1+ {h['platform']} call(s), phase={phase}"
+                        )
+                        evidence = [((h.get("url") or "")[:100] + "...") if h.get("url") else phase]
+                        details = (
+                            f"Form {i} successfully tracked {phase} event via {h['platform']}"
+                        )
+                    result = {
+                        "form": i,
+                        "phase": phase,
+                        "status": "PASS",
+                        "platform": h["platform"]
+                    }
+                    scenario_results.append(result)
+                    _append_form_scenario(
+                        {
+                            "scenario_id": f"form_tracking_{i}_{phase}",
+                            "scenario_title": f"Form {i} - {phase_title}",
+                            "status": "PASS",
+                            "evidence": evidence,
+                            "details": details,
+                            "recommendation": "Form tracking is working correctly",
+                            "interaction_filter_key": "form",
+                        },
+                        form_index=i,
+                        phase=phase,
+                        hits=hits,
+                        datalayer_pushes=phase_pushes,
+                    )
                 
                 if not found:
+                    attempt_outcome = "failed"
+                    attempt_tracking = "NONE"
                     result = {
                         "form": i,
                         "phase": phase,
@@ -641,19 +805,23 @@ async def run_form_tracking_analysis(
                     _append_form_scenario(
                         {
                             "scenario_id": f"form_tracking_{i}_{phase}",
-                            "scenario_title": f"Form {i} - {phase.replace('_', ' ').title()}",
+                            "scenario_title": f"Form {i} - {phase_title}",
                             "status": "FAIL",
                             "evidence": [],
                             "details": f"Form {i} did not trigger {phase} tracking event",
-                            "recommendation": "Add event tracking for form interactions",
+                            "recommendation": fail_recommendation,
+                            "interaction_filter_key": "form",
                         },
                         form_index=i,
                         phase=phase,
                         hits=hits,
+                        datalayer_pushes=phase_pushes,
                     )
             except Exception as e:
                 # CRITICAL: Always add FAIL scenario if exception occurs
                 # This ensures failures are always reported in the issue list
+                attempt_outcome = "failed"
+                attempt_note = str(e)
                 if audit_logger:
                     audit_logger.warning(f"Exception during form {i} {phase} tracking: {str(e)}")
                 
@@ -668,16 +836,37 @@ async def run_form_tracking_analysis(
                 _append_form_scenario(
                     {
                         "scenario_id": f"form_tracking_{i}_{phase}",
-                        "scenario_title": f"Form {i} - {phase.replace('_', ' ').title()}",
+                        "scenario_title": f"Form {i} - {phase_title}",
                         "status": "FAIL",
                         "evidence": [f"Exception occurred: {str(e)[:100]}"],
                         "details": f"Form {i} {phase} tracking failed with exception: {str(e)}",
-                        "recommendation": "Add event tracking for form interactions and fix execution errors",
+                        "recommendation": fail_recommendation,
+                        "interaction_filter_key": "form",
                     },
                     form_index=i,
                     phase=phase,
                     hits=[],
                 )
+            finally:
+                try:
+                    from core.interaction.detection_logger import log_interaction_attempt
+
+                    log_interaction_attempt(
+                        audit_logger,
+                        url=url,
+                        stage="form_tracking",
+                        action=phase,
+                        label=f"Form {i}",
+                        index=i,
+                        outcome=attempt_outcome,
+                        duration_s=max(0.0, time.time() - attempt_started),
+                        selector=sel,
+                        tracking=attempt_tracking,
+                        note=attempt_note,
+                        interaction_type="form",
+                    )
+                except Exception:
+                    pass
     
     if audit_logger:
         passed = len([r for r in scenario_results if r['status'] == 'PASS'])

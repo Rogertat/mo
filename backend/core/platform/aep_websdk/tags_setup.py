@@ -111,7 +111,7 @@ async def run_websdk_tags_setup(
     # Step: build + publish — attach the created resources so the build actually ships them.
     # The publish is minutes of sequential Reactor work; its internal phases surface as
     # separate progress steps (prepare -> revisions -> attach -> build) instead of one row.
-    from core.websdk_publish import make_library_publish_progress
+    from core.platform.aep_websdk.publish import make_library_publish_progress
 
     advance_publish_substep, on_publish_phase = make_library_publish_progress(report)
     await advance_publish_substep("library_prepare")

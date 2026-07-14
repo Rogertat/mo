@@ -37,14 +37,20 @@ from models.analytics_presence_schemas import (
 from middleware.auth import create_user, authenticate_user, get_users, get_password_hash, verify_password
 from middleware.jwt_auth import create_access_token, get_current_user
 from core.governance.activity_log import log_activity, log_activity_for_actor, safe_json_string
-from core.audit.orchestrator import ComprehensiveAuditService
+from core.governance.deploy_authz import (
+    assert_project_read_access,
+    assert_viewer_url_allowed,
+    deny_viewer_write,
+    require_admin,
+)
+from core.audit.orchestrator import AuditOrchestrator, ComprehensiveAuditService
 import json
 import traceback
 import logging
 import uuid
 from core.realtime.websocket_manager import websocket_manager
 from middleware.websocket_auth import get_websocket_auth_middleware
-from core.web_proxy_settings import WEB_PROXY_SETTING_KEY
+from core.browser.web_proxy_settings import WEB_PROXY_SETTING_KEY
 from sqlalchemy import text, union_all
 from sqlalchemy.orm import load_only
 import re
@@ -383,7 +389,7 @@ def _scenario_rows_by_audit_id_for_scoped_audits(
 ) -> Dict[int, List[AnalyticsPresenceScenarioDB]]:
     """Batch-load scenario rows for audits that have a narrowed interaction scope."""
     from collections import defaultdict
-    from core.audit_weighted_scoring import audit_interaction_scope
+    from core.audit.scoring import audit_interaction_scope
 
     scoped_audit_ids = [
         audit.id
@@ -412,7 +418,7 @@ def _serialize_analytics_presence_audit_summary(
     scenario_rows: Optional[List[Any]] = None,
 ) -> Dict[str, Any]:
     """Serialize audit list rows returned by dashboard and per-project endpoints."""
-    from core.audit_weighted_scoring import audit_interaction_scope, build_weighted_audit_snapshot
+    from core.audit.scoring import audit_interaction_scope, build_weighted_audit_snapshot
 
     created = audit.created_date
     interaction_scope = audit_interaction_scope(audit)
@@ -1026,26 +1032,17 @@ def build_project_query(
     is_active: Optional[bool] = True
 ):
     """Build project query with optional filters"""
-    statement = select(ProjectDB)
-    
-    # Apply filters
-    if owner:
-        statement = statement.where(ProjectDB.owner == owner)
-    if project_type:
-        statement = statement.where(ProjectDB.project_type == project_type)
-    if industry:
-        statement = statement.where(ProjectDB.project_industry == industry)
-    if platform:
-        statement = statement.where(ProjectDB.project_platform == platform)
-    if environment:
-        statement = statement.where(ProjectDB.project_environment == environment)
-    if analytics_tool:
-        statement = statement.where(ProjectDB.project_analytics_tool == analytics_tool)
-    if is_active is not None:
-        statement = statement.where(ProjectDB.is_active == is_active)
+    from db.query.project_queries import build_project_filter_statement
 
-    # Sort by creation date descending
-    return statement.order_by(desc(ProjectDB.created_date))
+    return build_project_filter_statement(
+        owner=owner,
+        project_type=project_type,
+        industry=industry,
+        platform=platform,
+        environment=environment,
+        analytics_tool=analytics_tool,
+        is_active=is_active,
+    )
 
 
 def _is_admin_user(user: UserDB) -> bool:
@@ -1057,10 +1054,14 @@ def _get_effective_owner_filter(requested_owner: Optional[str], current_user: Us
     """
     Resolve which owner filter should apply for project listing.
     - Admin: can use requested owner filter or view all when omitted.
-    - Non-admin: always restricted to their own email.
+    - Viewer: observes the WHOLE system read-only — never owner-filtered
+      (writes are blocked by deny_viewer_write on every mutating endpoint).
+    - Everyone else: always restricted to their own email.
     """
     if _is_admin_user(current_user):
         return requested_owner
+    if _is_viewer(current_user):
+        return None
     return str(getattr(current_user, "email", "") or "").strip() or None
 
 
@@ -1077,14 +1078,9 @@ def _assert_project_access(project: ProjectDB, current_user: UserDB) -> None:
 
 def get_industry_lookup(db: Session, projects: List[ProjectDB]) -> Dict[int, str]:
     """Get industry lookup dictionary for projects"""
-    industry_lookup = {}
-    if projects:
-        industry_ids = [p.project_industry_id for p in projects if p.project_industry_id]
-        if industry_ids:
-            industry_statement = select(Industry).where(Industry.id.in_(industry_ids))
-            industries = db.exec(industry_statement).all()
-            industry_lookup = {ind.id: ind.name for ind in industries}
-    return industry_lookup
+    from db.query.project_queries import get_industry_lookup as _get_industry_lookup
+
+    return _get_industry_lookup(db, projects)
 
 # Refactored get_projects function with reduced complexity
 @router.get("/api/projects", response_model=Dict, tags=["Projects"])
@@ -1160,7 +1156,7 @@ def get_project(
     if project is None:
         raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
 
-    _assert_project_access(project, current_user)
+    assert_project_read_access(project, current_user)
 
     industry_lookup = get_industry_lookup(db, [project])
     industry_name = None
@@ -1176,6 +1172,7 @@ def create_project(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Create a new project"""
+    deny_viewer_write(current_user)
     # Debug logging
     logger.info("📝 Creating project - Received data:")
     logger.info(f"  project_domain_url (raw): {project.project_domain_url}")
@@ -1329,6 +1326,7 @@ def update_project(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Update an existing project"""
+    deny_viewer_write(current_user)
     db_project = db.get(ProjectDB, project_id)
     if db_project is None:
         raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
@@ -1355,23 +1353,34 @@ def update_project(
 
     # Update fields using helper function
     update_project_fields(db_project, project_update)
-    
-    db.add(db_project)
-    db.commit()
-    db.refresh(db_project)
+
+    # Define Goals platform picker persists via GoalsManager (project_analytics_tool).
+    try:
+        update_payload = project_update.model_dump(exclude_unset=True)
+    except Exception:
+        update_payload = project_update.dict(exclude_unset=True)
+    if update_payload.get("project_analytics_tool") is not None:
+        from core.contract.goals import get_goals_manager, platforms_from_analytics_tool
+
+        inferred = platforms_from_analytics_tool(update_payload.get("project_analytics_tool"))
+        if inferred:
+            get_goals_manager().save_platform_selection(
+                db, project_id=project_id, platforms=inferred
+            )
+            db.refresh(db_project)
+        else:
+            db.add(db_project)
+            db.commit()
+            db.refresh(db_project)
+    else:
+        db.add(db_project)
+        db.commit()
+        db.refresh(db_project)
 
     changed_fields: List[str] = []
-    try:
-        for k, v in project_update.model_dump(exclude_unset=True).items():  # pydantic v2
-            if v is not None:
-                changed_fields.append(k)
-    except Exception:
-        try:
-            for k, v in project_update.dict(exclude_unset=True).items():  # pydantic v1 fallback
-                if v is not None:
-                    changed_fields.append(k)
-        except Exception:
-            changed_fields = []
+    for k, v in update_payload.items():
+        if v is not None:
+            changed_fields.append(k)
 
     log_activity(
         db,
@@ -1403,6 +1412,56 @@ def update_project(
         'tag_management_type': db_project.tag_management_type
     }
 
+
+@router.get("/api/projects/{project_id}/platforms", response_model=Dict, tags=["Goals"])
+def get_project_platforms(
+    project_id: int,
+    db: Session = Depends(get_db_readonly),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Return Goals-stage platform selection for a project."""
+    from core.contract.goals import get_goals_manager
+
+    try:
+        return get_goals_manager().get_platform_selection(db, project_id=project_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.put("/api/projects/{project_id}/platforms", response_model=Dict, tags=["Goals"])
+def put_project_platforms(
+    project_id: int,
+    payload: Dict[str, Any] = Body(...),
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Persist Define Goals platform picker (launch / gtm / aep_websdk)."""
+    deny_viewer_write(current_user)
+    platforms = payload.get("platforms")
+    if not isinstance(platforms, list) or not platforms:
+        raise HTTPException(status_code=422, detail="platforms must be a non-empty list")
+
+    from core.contract.goals import get_goals_manager
+
+    try:
+        result = get_goals_manager().save_platform_selection(
+            db, project_id=project_id, platforms=platforms
+        )
+    except ValueError as exc:
+        detail = str(exc)
+        status = 404 if "not found" in detail.lower() else 422
+        raise HTTPException(status_code=status, detail=detail) from exc
+
+    log_activity(
+        db,
+        actor=current_user,
+        category="project",
+        action="PLATFORM_SELECTION_UPDATE",
+        description=f"Updated Goals platforms for project {project_id}",
+        details={"project_id": project_id, "platforms": result.get("platforms")},
+    )
+    return result
+
 @router.delete("/api/projects/{project_id}", response_model=Dict, tags=["Projects"])
 def delete_project(
     project_id: int,
@@ -1410,6 +1469,7 @@ def delete_project(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Soft delete a project and clean up all project-linked workflow artifacts."""
+    deny_viewer_write(current_user)
     try:
         # Step 1: Check if project exists
         db_project = db.get(ProjectDB, project_id)
@@ -1525,6 +1585,7 @@ def update_project_status(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Update project status and stage based on completion milestones"""
+    deny_viewer_write(current_user)
     db_project = db.get(ProjectDB, project_id)
     if db_project is None:
         raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
@@ -1819,14 +1880,32 @@ def reject_signup_request(
     raise HTTPException(status_code=410, detail="Signup request admin flow has been decommissioned")
 
 
+_ASSIGNABLE_USER_ROLES = {"admin", "editor", "viewer"}
+
+
+def _normalized_assignable_role(requested: Optional[str]) -> str:
+    """Honor the selected role (admin/editor/viewer); omitted keeps the legacy
+    admin default so pre-gate callers are unaffected. 400 on anything else."""
+    role = str(requested or "").strip().lower()
+    if not role:
+        return "admin"
+    if role not in _ASSIGNABLE_USER_ROLES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"role must be one of {sorted(_ASSIGNABLE_USER_ROLES)}",
+        )
+    return role
+
+
 @router.post("/api/register", response_model=User, tags=["Users"])
 def register_user(
     user: UserCreate,
     db: Session = Depends(get_db),
-    _: UserDB = Depends(get_current_user),
+    current_user: UserDB = Depends(get_current_user),
 ):
-    """Admin-only: create a new user (legacy endpoint)."""
-    user.role = "admin"
+    """Admin-only: create a new user (legacy endpoint) honoring the selected role."""
+    require_admin(current_user)
+    user.role = _normalized_assignable_role(user.role)
     # Check if user with email already exists
     normalized_email = str(user.email).strip().lower()
     statement = select(UserDB).where(func.lower(UserDB.email) == normalized_email)
@@ -1834,7 +1913,7 @@ def register_user(
     if db_user:
         if getattr(db_user, "is_active", True) is False:
             db_user.name = user.name
-            db_user.role = "admin"
+            db_user.role = user.role
             db_user.hashed_password = get_password_hash(user.password)
             db_user.is_active = True
             db.add(db_user)
@@ -1965,6 +2044,7 @@ def update_web_proxy_integration_settings(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
+    deny_viewer_write(current_user)
     if "enabled" not in (payload or {}):
         raise HTTPException(status_code=400, detail="Field 'enabled' is required")
 
@@ -2062,6 +2142,7 @@ def update_inactive_pixel_archive_settings(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
+    deny_viewer_write(current_user)
     if "enabled" not in (payload or {}):
         raise HTTPException(status_code=400, detail="Field 'enabled' is required")
     enabled_val = payload.get("enabled")
@@ -2143,20 +2224,26 @@ def get_activity_log(
         limit = 100
         skip = 0
 
-    stmt = select(ActivityLogDB)
+    stmt_actor_id = None
     if not _is_admin(current_user):
         actor_id = getattr(current_user, "id", None)
         if actor_id is None:
             return {"count": 0, "activities": []}
-        stmt = stmt.where(ActivityLogDB.actor_user_id == actor_id)
+        stmt_actor_id = actor_id
 
-    if category and category != "all":
-        stmt = stmt.where(ActivityLogDB.category == category)
-    stmt = stmt.order_by(desc(ActivityLogDB.created_at))
+    category_filter = category if category and category != "all" else None
 
     # Fetch a bounded window then filter in Python for details search.
     _ensure_activity_schema(db)
-    window = db.exec(stmt.offset(skip).limit(limit)).all()
+    from db.query.activity_queries import list_activity
+
+    window = list_activity(
+        db,
+        actor_user_id=stmt_actor_id,
+        category=category_filter,
+        skip=skip,
+        limit=limit,
+    )
 
     q = (search or "").strip().lower()
     if q:
@@ -2193,9 +2280,10 @@ def list_users(
     skip: int = 0,
     limit: int = 100,
     db: Session = Depends(get_db),
-    _: UserDB = Depends(get_current_user),
+    current_user: UserDB = Depends(get_current_user),
 ):
-    """List all registered users with optional filtering by role."""
+    """Admin-only: list registered users (feeds the admin-gated settings tab)."""
+    require_admin(current_user)
     # Ensure default admin exists so the first list always contains it.
     init_admin_user(db)
     return get_users(db, skip, limit, role)
@@ -2207,16 +2295,16 @@ def create_user_admin_only(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
-    """Admin-only: create a new user (always role=admin, active=true)."""
-    # Force admin-only role
-    payload.role = "admin"
+    """Admin-only: create a new user honoring the dialog's selected role."""
+    require_admin(current_user)
+    payload.role = _normalized_assignable_role(payload.role)
 
     normalized_email = str(payload.email).strip().lower()
     existing = db.exec(select(UserDB).where(func.lower(UserDB.email) == normalized_email)).first()
     if existing:
         if getattr(existing, "is_active", True) is False:
             existing.name = payload.name
-            existing.role = "admin"
+            existing.role = payload.role
             existing.hashed_password = get_password_hash(payload.password)
             existing.is_active = True
             db.add(existing)
@@ -2257,6 +2345,7 @@ def update_user_admin_only(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
+    require_admin(current_user)
     user = db.get(UserDB, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -2313,6 +2402,7 @@ def set_user_status_admin_only(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
+    require_admin(current_user)
     if current_user.id == user_id:
         raise HTTPException(status_code=400, detail="Cannot deactivate the currently logged-in admin")
 
@@ -2348,6 +2438,7 @@ def delete_user_admin_only(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
+    require_admin(current_user)
     if current_user.id == user_id:
         raise HTTPException(status_code=400, detail="Cannot delete the currently logged-in admin")
 
@@ -2380,6 +2471,7 @@ def bulk_delete_users_admin_only(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
+    require_admin(current_user)
     ids = set(payload.user_ids or [])
     if current_user.id in ids:
         raise HTTPException(status_code=400, detail="Cannot delete the currently logged-in admin")
@@ -3094,7 +3186,7 @@ SAMPLE_CREDENTIALS = {json.dumps(autotag_form, indent=4, default=str)}
 
 def write_config_file(config_content: str):
     """Write configuration content to file"""
-    config_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "config_example.py")
+    config_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "scripts", "config_example.py")
     logger.debug(f"Writing to config file at: {config_path}")
     with open(config_path, "w", encoding="utf-8") as f:
         f.write(config_content)
@@ -3160,21 +3252,11 @@ def get_audits(
     db: Session = Depends(get_db)
 ):
     """Get all audits with optional filtering"""
-    statement = select(AuditDB)
-    
-    # Apply filters
-    if project_id:
-        statement = statement.where(AuditDB.project_id == project_id)
-    if status:
-        statement = statement.where(AuditDB.status == status)
-    
-    # Get total count first
-    total_audits = db.exec(statement).all()
-    total_count = len(total_audits)
-    
-    # Apply pagination and ordering
-    statement = statement.offset(skip).limit(limit).order_by(desc(AuditDB.created_date))
-    audits = db.exec(statement).all()
+    from db.query.audit_queries import list_audits
+
+    audits, total_count = list_audits(
+        db, project_id=project_id, status=status, skip=skip, limit=limit
+    )
     
     return {
         "count": total_count,
@@ -3213,8 +3295,13 @@ def get_audit(audit_id: int, db: Session = Depends(get_db)):
     }
 
 @router.post("/api/audits", response_model=Dict, status_code=201, tags=["Audits"])
-def create_audit(audit: AuditCreate, db: Session = Depends(get_db)):
+def create_audit(
+    audit: AuditCreate,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Create a new audit"""
+    deny_viewer_write(current_user)
     # Verify project exists
     project = db.get(ProjectDB, audit.project_id)
     if project is None:
@@ -3251,8 +3338,14 @@ def create_audit(audit: AuditCreate, db: Session = Depends(get_db)):
     }
 
 @router.put("/api/audits/{audit_id}", response_model=Dict, tags=["Audits"])
-def update_audit(audit_id: int, audit_update: AuditUpdate, db: Session = Depends(get_db)):
+def update_audit(
+    audit_id: int,
+    audit_update: AuditUpdate,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Update an existing audit"""
+    deny_viewer_write(current_user)
     db_audit = db.get(AuditDB, audit_id)
     if db_audit is None:
         raise HTTPException(status_code=404, detail="Audit not found")
@@ -3299,8 +3392,13 @@ def update_audit(audit_id: int, audit_update: AuditUpdate, db: Session = Depends
     }
 
 @router.delete("/api/audits/{audit_id}", response_model=Dict, tags=["Audits"])
-def delete_audit(audit_id: int, db: Session = Depends(get_db)):
+def delete_audit(
+    audit_id: int,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Delete an audit"""
+    deny_viewer_write(current_user)
     db_audit = db.get(AuditDB, audit_id)
     if db_audit is None:
         raise HTTPException(status_code=404, detail="Audit not found")
@@ -3322,7 +3420,7 @@ def get_project_audits(
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    _assert_project_access(project, current_user)
+    assert_project_read_access(project, current_user)
 
     statement = select(AuditDB).where(AuditDB.project_id == project_id).order_by(desc(AuditDB.created_date))
     audits = db.exec(statement).all()
@@ -3356,6 +3454,7 @@ def create_audit_schedule(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
+    deny_viewer_write(current_user)
     _ensure_audit_schedule_schema(db)
 
     project = db.get(ProjectDB, payload.project_id)
@@ -3450,7 +3549,7 @@ def list_project_audit_schedules(
     project = db.get(ProjectDB, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
-    _assert_project_access(project, current_user)
+    assert_project_read_access(project, current_user)
 
     if page < 1:
         page = 1
@@ -3459,16 +3558,21 @@ def list_project_audit_schedules(
     if page_size > 100:
         page_size = 100
 
-    statement = select(AuditScheduleDB).where(AuditScheduleDB.project_id == project_id)
+    from db.query.audit_queries import list_audit_schedules_for_project
+
     status_filter = (status or "all").lower()
     if status_filter == "active":
-        statement = statement.where(AuditScheduleDB.is_active == True)
+        active_flag: Optional[bool] = True
     elif status_filter == "inactive":
-        statement = statement.where(AuditScheduleDB.is_active == False)
+        active_flag = False
     elif not include_inactive:
-        statement = statement.where(AuditScheduleDB.is_active == True)
+        active_flag = True
+    else:
+        active_flag = None
 
-    all_schedules = db.exec(statement.order_by(desc(AuditScheduleDB.created_date))).all()
+    all_schedules = list_audit_schedules_for_project(
+        db, project_id, is_active=active_flag
+    )
     total_count = len(all_schedules)
     total_pages = max(1, (total_count + page_size - 1) // page_size)
     offset = (page - 1) * page_size
@@ -3575,6 +3679,7 @@ def update_audit_schedule(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
+    deny_viewer_write(current_user)
     _ensure_audit_schedule_schema(db)
 
     schedule = db.get(AuditScheduleDB, schedule_id)
@@ -3651,7 +3756,7 @@ def update_audit_schedule(
 
         if running_audit is not None:
             try:
-                ComprehensiveAuditService.cancel_audit(running_audit.audit_session_id)
+                AuditOrchestrator.cancel_audit(running_audit.audit_session_id)
             except Exception as exc:
                 logger.warning(
                     "Failed to signal cancellation for audit_session_id=%s while stopping schedule_id=%s: %s",
@@ -3703,6 +3808,7 @@ async def run_audit_schedule_now(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
+    deny_viewer_write(current_user)
     _ensure_audit_schedule_schema(db)
 
     schedule = db.get(AuditScheduleDB, schedule_id)
@@ -3808,8 +3914,13 @@ def get_audit_log(audit_log_id: int, db: Session = Depends(get_db)):
     }
 
 @router.post("/api/audit-logs", response_model=Dict, status_code=201, tags=["AuditLogs"])
-def create_audit_log(audit_log: AuditLogCreate, db: Session = Depends(get_db)):
+def create_audit_log(
+    audit_log: AuditLogCreate,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Create a new audit log"""
+    deny_viewer_write(current_user)
     # Verify project exists
     project = db.get(ProjectDB, audit_log.project_id)
     if project is None:
@@ -3889,8 +4000,13 @@ def update_audit_log(audit_log_id: int, audit_log_update: AuditLogUpdate, db: Se
     }
 
 @router.delete("/api/audit-logs/{audit_log_id}", response_model=Dict, tags=["AuditLogs"])
-def delete_audit_log(audit_log_id: int, db: Session = Depends(get_db)):
+def delete_audit_log(
+    audit_log_id: int,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Delete an audit log"""
+    deny_viewer_write(current_user)
     db_audit_log = db.get(AuditLogDB, audit_log_id)
     if db_audit_log is None:
         raise HTTPException(status_code=404, detail="Audit log not found")
@@ -3912,7 +4028,7 @@ def get_project_audit_logs(
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    _assert_project_access(project, current_user)
+    assert_project_read_access(project, current_user)
 
     statement = select(AuditLogDB).where(AuditLogDB.project_id == project_id).order_by(desc(AuditLogDB.created_date))
     audit_logs = db.exec(statement).all()
@@ -3963,10 +4079,14 @@ def _run_detect_launchers_sync(url: str):
 
 
 @router.post("/api/audit/detect-launchers", response_model=DetectLaunchersResponse, tags=["Audit"])
-def detect_launchers_endpoint(request: DetectLaunchersRequest):
+def detect_launchers_endpoint(
+    request: DetectLaunchersRequest,
+    current_user: UserDB = Depends(get_current_user),
+):
     """
     Detect whether the given URL has Adobe Launch.
     """
+    assert_viewer_url_allowed(current_user, request.url)
     try:
         result = _run_detect_launchers_sync(request.url)
         return DetectLaunchersResponse(
@@ -3996,16 +4116,17 @@ async def run_analytics_presence_audit(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Run advanced analytics presence audit with real-time logs."""
+    assert_viewer_url_allowed(current_user, request.url)
     # Verify project exists
     project = db.get(ProjectDB, request.project_id)
     if not project:
         raise HTTPException(status_code=404, detail=f"Project with ID {request.project_id} not found")
 
-    from core.audit_issue_counting import normalize_audit_url
+    from core.audit.issue_counting import normalize_audit_url
 
     normalized_url = normalize_audit_url(request.url)
 
-    from core.audit_diagnosis_capabilities import (
+    from core.audit.diagnosis_capabilities import (
         normalize_capabilities_audit_type,
         VALID_AUDIT_TYPES,
     )
@@ -4013,18 +4134,32 @@ async def run_analytics_presence_audit(
     if request.audit_types:
         effective_platforms = list(request.audit_types)
     else:
-        single_platform = normalize_capabilities_audit_type(
-            getattr(request, "audit_type", "launch") or "launch"
-        )
-        if single_platform not in VALID_AUDIT_TYPES:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    f"Unsupported audit_type '{request.audit_type}'. "
-                    f"Expected one of: {', '.join(sorted(VALID_AUDIT_TYPES))}"
-                ),
+        # Prefer Goals-stage persisted platforms when the request omits audit_types.
+        from core.contract.goals import get_goals_manager
+
+        try:
+            stored = get_goals_manager().get_platform_selection(
+                db, project_id=request.project_id
             )
-        effective_platforms = [single_platform]
+            stored_platforms = list(stored.get("platforms") or [])
+        except ValueError:
+            stored_platforms = []
+
+        if stored_platforms:
+            effective_platforms = stored_platforms
+        else:
+            single_platform = normalize_capabilities_audit_type(
+                getattr(request, "audit_type", "launch") or "launch"
+            )
+            if single_platform not in VALID_AUDIT_TYPES:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"Unsupported audit_type '{request.audit_type}'. "
+                        f"Expected one of: {', '.join(sorted(VALID_AUDIT_TYPES))}"
+                    ),
+                )
+            effective_platforms = [single_platform]
 
     interaction_scope: Optional[List[str]] = None
     raw_scope = getattr(request, "interaction_scope", None)
@@ -4035,7 +4170,7 @@ async def run_analytics_presence_audit(
                 detail="interaction_scope must include at least one interaction type",
             )
         try:
-            from core.audit_interaction_scope import (
+            from core.audit.interaction_scope import (
                 validate_interaction_scope_for_audit_type,
                 validate_interaction_scope_keys,
             )
@@ -4054,7 +4189,7 @@ async def run_analytics_presence_audit(
         getattr(request, "show_infrastructure_issues", False)
     )
     if interaction_scope is not None:
-        from core.audit_interaction_scope import (
+        from core.audit.interaction_scope import (
             GATE_INFRASTRUCTURE,
             scope_keys_include_gate,
         )
@@ -4062,7 +4197,7 @@ async def run_analytics_presence_audit(
         if not scope_keys_include_gate(interaction_scope, GATE_INFRASTRUCTURE, db):
             show_infrastructure_issues = False
 
-    from core.interaction_discovery.discovery_engine import (
+    from core.interaction.discovery.discovery_engine import (
         DEFAULT_DISCOVERY_MODE,
         normalize_discovery_mode,
     )
@@ -4094,7 +4229,7 @@ async def run_analytics_presence_audit(
             normalized_requested_urls = [normalized_url]
 
         from models import AnalyticsPresenceAuditDB
-        from core.audit_diagnosis_capabilities import get_diagnosis_capabilities
+        from core.audit.diagnosis_capabilities import get_diagnosis_capabilities
 
         audit_depth_value = getattr(request, "audit_depth", "single") or "single"
         loop = asyncio.get_event_loop()
@@ -4205,7 +4340,7 @@ async def run_analytics_presence_audit(
 
         for platform in effective_platforms:
             if interaction_scope is not None:
-                from core.audit_interaction_scope import (
+                from core.audit.interaction_scope import (
                     validate_interaction_scope_for_audit_type,
                 )
 
@@ -4327,7 +4462,7 @@ def read_discovered_interactions(
                 filtered.append(item)
         items = filtered
 
-    from core.interaction_discovery.discovery_engine import (
+    from core.interaction.discovery.discovery_engine import (
         DEFAULT_DISCOVERY_MODE,
         summarize_discoveries,
     )
@@ -4410,13 +4545,13 @@ async def run_audit_background(
     """Run the actual audit in the background"""
     try:
         # Check for cancellation before starting
-        from core.audit.orchestrator import ComprehensiveAuditService
-        if ComprehensiveAuditService.is_audit_cancelled(audit_session_id):
+        from core.audit.orchestrator import AuditOrchestrator
+        if AuditOrchestrator.is_audit_cancelled(audit_session_id):
             logger.info(f"Background audit cancelled before starting: {audit_session_id}")
             return
         
         from database import get_db_session
-        from core.interaction_discovery.discovery_engine import DEFAULT_DISCOVERY_MODE
+        from core.interaction.discovery.discovery_engine import DEFAULT_DISCOVERY_MODE
 
         # Log audit depth for debugging
         audit_depth_value = request.audit_depth or "single"  # Ensure we have a value
@@ -4426,11 +4561,11 @@ async def run_audit_background(
 
         # Do not hold a DB session open for the full audit (Playwright can run many minutes).
         # create_comprehensive_audit opens short-lived sessions only for writes.
-        if ComprehensiveAuditService.is_audit_cancelled(audit_session_id):
+        if AuditOrchestrator.is_audit_cancelled(audit_session_id):
             logger.info(f"Background audit cancelled before service creation: {audit_session_id}")
             return
 
-        service = ComprehensiveAuditService()
+        service = AuditOrchestrator()
         passed_depth = audit_depth_value if audit_depth_value else "single"
         logger.info(f"Passing audit_depth to service: '{passed_depth}'")
         audit_type_val = getattr(request, "audit_type", None) or "launch"
@@ -4591,7 +4726,7 @@ def get_core_audit_logics():
 @router.get("/api/analytics-presence-audit/summary", response_model=AnalyticsPresenceAuditSummary, tags=["AnalyticsPresenceAudit"])
 def get_analytics_presence_audit_summary(db: Session = Depends(get_db)):
     """Get summary statistics for analytics presence audits"""
-    service = ComprehensiveAuditService(db)
+    service = AuditOrchestrator(db)
     summary = service.get_audit_summary()
     
     return AnalyticsPresenceAuditSummary(**summary)
@@ -4665,10 +4800,10 @@ def get_analytics_presence_audit_dashboard(
 @router.get("/api/analytics-presence-audit/{audit_session_id}", response_model=AnalyticsPresenceAudit, tags=["AnalyticsPresenceAudit"])
 def get_analytics_presence_audit(audit_session_id: str, db: Session = Depends(get_db_readonly)):
     """Get analytics presence audit results by session ID"""
-    from core.audit.presence import AnalyticsPresenceService
+    from core.audit.presence import AuditPresence
     from models import AnalyticsPresenceAuditDB
     
-    service = AnalyticsPresenceService(db)
+    service = AuditPresence(db)
     audit = service.get_audit_by_session_id(audit_session_id)
     
     if audit is None:
@@ -4683,7 +4818,7 @@ def _analytics_presence_audit_response(
     """Build API audit payload with PRD weighted scores derived from scenario rows."""
     from sqlmodel import select
     from models import AnalyticsPresenceScenarioDB
-    from core.audit_weighted_scoring import (
+    from core.audit.scoring import (
         audit_interaction_scope,
         build_weighted_audit_snapshot,
     )
@@ -4734,7 +4869,7 @@ def get_analytics_presence_audits_by_group(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Return all platform audit rows that share an audit_group_id."""
-    from core.analytics_presence_audit_queries import (
+    from db.query.analytics_presence_queries import (
         fetch_analytics_presence_audits_by_group,
     )
 
@@ -4751,7 +4886,7 @@ def get_analytics_presence_audits_by_group(
             detail=f"No audits found for audit_group_id '{group_key}'",
         )
 
-    from core.audit_diagnosis_capabilities import get_diagnosis_capabilities
+    from core.audit.diagnosis_capabilities import get_diagnosis_capabilities
 
     platforms: List[PlatformAuditSlot] = []
     for audit in audits:
@@ -4868,7 +5003,7 @@ def get_analytics_presence_audit_scenarios(audit_id: int, db: Session = Depends(
     from core.contract.goals import get_goals_manager
 
     filters = get_goals_manager().get_interaction_scope(db)
-    from core.prescriptive_audit_fields import enrich_scenario_api_dict
+    from core.audit.prescriptive_audit_fields import enrich_scenario_api_dict
 
     enriched: List[AnalyticsPresenceScenario] = []
     for scenario in scenarios:
@@ -4901,7 +5036,7 @@ def export_audit_excel_by_session(audit_session_id: str, db: Session = Depends(g
     Use the audit_session_id returned when you run the audit (e.g. audit_a1b26a9d-2700-47f6-97a6-4fe635f9e8).
     Returns: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
     """
-    from core.audit_excel_export import generate_audit_excel
+    from core.audit.excel_export import generate_audit_excel
     statement = select(AnalyticsPresenceAuditDB).where(
         AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
     )
@@ -4928,11 +5063,16 @@ def export_audit_excel_by_session(audit_session_id: str, db: Session = Depends(g
 
 
 @router.delete("/api/analytics-presence-audit/{audit_id}", tags=["AnalyticsPresenceAudit"])
-def delete_analytics_presence_audit(audit_id: int, db: Session = Depends(get_db)):
+def delete_analytics_presence_audit(
+    audit_id: int,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Delete an analytics presence audit and all its scenarios"""
-    from core.audit.presence import AnalyticsPresenceService
+    deny_viewer_write(current_user)
+    from core.audit.presence import AuditPresence
     
-    service = AnalyticsPresenceService(db)
+    service = AuditPresence(db)
     success = service.delete_audit(audit_id)
     
     if not success:
@@ -4943,7 +5083,7 @@ def delete_analytics_presence_audit(audit_id: int, db: Session = Depends(get_db)
 @router.get("/api/analytics-presence-audit/{audit_session_id}/logs", tags=["AnalyticsPresenceAudit"])
 def get_audit_logs(audit_session_id: str):
     """Get audit logs for a specific audit session"""
-    from core.audit_logger import AuditLogManager
+    from core.audit.logger import AuditLogManager
     
     try:
         logs = AuditLogManager.get_audit_logs(audit_session_id)
@@ -5212,8 +5352,13 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonl
         raise HTTPException(status_code=500, detail="Failed to retrieve audit status")
 
 @router.post("/api/analytics-presence-audit/{audit_session_id}/cancel", tags=["AnalyticsPresenceAudit"])
-def cancel_audit(audit_session_id: str, db: Session = Depends(get_db)):
+def cancel_audit(
+    audit_session_id: str,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Cancel a running audit by setting its status to CANCELLED"""
+    deny_viewer_write(current_user)
     try:
         from sqlmodel import select
         
@@ -5234,9 +5379,9 @@ def cancel_audit(audit_session_id: str, db: Session = Depends(get_db)):
                 "message": f"Audit is already {audit.overall_status.lower()}"
             }
         
-        # Set cancellation flag in ComprehensiveAuditService
-        from core.audit.orchestrator import ComprehensiveAuditService
-        ComprehensiveAuditService.cancel_audit(audit_session_id)
+        # Set cancellation flag in AuditOrchestrator
+        from core.audit.orchestrator import AuditOrchestrator
+        AuditOrchestrator.cancel_audit(audit_session_id)
         
         # Update audit status to CANCELLED
         audit.overall_status = "CANCELLED"

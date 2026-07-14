@@ -74,7 +74,7 @@ class _FakeCapture:
 
 
 def _run_probe(monkeypatch, *, platform, interaction_count):
-    import core.interaction_probes.prescriptive_probe as pp
+    import core.interaction.probes.prescriptive_probe as pp
     monkeypatch.setattr(pp, "generate_contract", lambda *a, **k: None)
 
     async def _fake_capture(page, action, **kwargs):
@@ -131,7 +131,7 @@ def test_non_aep_platform_keeps_hard_no_blueprint_fail(monkeypatch):
 # --------------------------------------------------------------------------------------------- #
 
 def test_enrich_keeps_classified_subtype_and_legacy_status(monkeypatch):
-    import core.interaction_probes.prescriptive_probe as pp
+    import core.interaction.probes.prescriptive_probe as pp
     monkeypatch.setattr(pp, "generate_contract", lambda *a, **k: None)
     scenario = {
         "scenario_id": "aep_cta_1",
@@ -155,7 +155,7 @@ def test_enrich_keeps_classified_subtype_and_legacy_status(monkeypatch):
 
 
 def test_enrich_no_contract_fail_row_gets_gap_annotation(monkeypatch):
-    import core.interaction_probes.prescriptive_probe as pp
+    import core.interaction.probes.prescriptive_probe as pp
     monkeypatch.setattr(pp, "generate_contract", lambda *a, **k: None)
     scenario = {
         "scenario_id": "aep_cta_2",
@@ -183,7 +183,7 @@ def test_enrich_no_contract_fail_row_gets_gap_annotation(monkeypatch):
 
 
 def test_enrich_falls_back_to_generic_cta_contract(monkeypatch):
-    import core.interaction_probes.prescriptive_probe as pp
+    import core.interaction.probes.prescriptive_probe as pp
     calls = []
 
     def _contract(key, platform, element, **kwargs):
@@ -208,7 +208,7 @@ def test_enrich_falls_back_to_generic_cta_contract(monkeypatch):
         aep_hits=[{"url": "https://edge.adobedc.net/ee/va6/v1/interact", "post_data": linkclick_body}],
         platform="aep_websdk",
     )
-    assert calls == ["card_click", "cta"]  # tried the subtype, then the generic click contract
+    assert calls == ["card_click", "button_click"]  # tried the subtype, then the generic click contract
 
 
 # --------------------------------------------------------------------------------------------- #
@@ -253,16 +253,151 @@ def test_buttons():
 # --------------------------------------------------------------------------------------------- #
 
 def test_logo_home_recognises_relative_index():
-    from core.interaction_discovery.collectors.link_collector import _is_probable_logo_home
+    from core.interaction.discovery.collectors.link_collector import _is_probable_logo_home
 
     assert _is_probable_logo_home("index.html", "VasoPot", "header_nav") is True
     assert _is_probable_logo_home("https://x.com/index.html", "Brand", "header_nav") is True
     assert _is_probable_logo_home("shop.html", "SHOP", "header_nav") is False
     assert _is_probable_logo_home("index.html", "VasoPot", "body") is False
+    # Plain nav "Home" is text_link, not logo — unless logo chrome is present.
+    assert _is_probable_logo_home("index.html", "Home", "header_nav") is False
+    assert _is_probable_logo_home("/", "Home", "header_nav") is False
+    assert (
+        _is_probable_logo_home(
+            "index.html",
+            "Xera Bank — Home",
+            "header_nav",
+            "logo-link",
+        )
+        is True
+    )
+    assert _is_probable_logo_home("/", "", "header_nav", "site-logo") is True
+    # Footer brand logo with logo* class must still be logo_home.
+    assert (
+        _is_probable_logo_home(
+            "index.html",
+            "XeraBANK",
+            "footer",
+            "logo-link",
+        )
+        is True
+    )
+    assert _is_probable_logo_home("index.html", "XeraBANK", "footer", "logo-text") is True
+    assert _is_probable_logo_home("index.html", "Products", "footer") is False
+
+
+def test_logo_class_token_classifies_footer_logo():
+    from core.interaction.discovery.gtm_click_segregation import (
+        classify_gtm_click_interaction,
+        class_has_logo_pattern,
+        class_has_search_pattern,
+    )
+
+    assert class_has_logo_pattern("logo-link") is True
+    assert class_has_logo_pattern("logo_home") is True
+    assert class_has_logo_pattern("site-logo") is True
+    assert class_has_logo_pattern("brand_logo") is True
+    assert class_has_logo_pattern("custom-logo-link") is True
+    assert class_has_logo_pattern("logo") is True
+    assert class_has_logo_pattern("nav-link home-link") is False
+    assert class_has_logo_pattern("dialog") is False
+
+    assert class_has_search_pattern("search-toggle") is True
+    assert class_has_search_pattern("site-search") is True
+    assert class_has_search_pattern("search_panel") is True
+    assert class_has_search_pattern("btn-primary") is False
+    assert class_has_search_pattern("research-link") is False
+
+    key, _conf, signals = classify_gtm_click_interaction(
+        {
+            "tag": "a",
+            "href": "index.html",
+            "class": "logo-link",
+            "text": "XeraBANK",
+            "placement_id": "footer",
+            "link_kind": "text_link",
+        }
+    )
+    assert key == "logo_home"
+    assert signals.get("rule") == "logo_home"
+
+    key2, _, _ = classify_gtm_click_interaction(
+        {
+            "tag": "a",
+            "href": "index.html",
+            "class": "brand_logo footer-brand",
+            "text": "XeraBANK",
+            "placement_id": "footer",
+        }
+    )
+    assert key2 == "logo_home"
+
+
+def test_search_toggle_classifies_as_search_not_button():
+    from core.interaction.discovery.classifier import classify_interaction
+
+    key, conf, signals = classify_interaction(
+        {
+            "tag": "button",
+            "class": "search-toggle",
+            "aria_label": "Open search",
+            "text": "Open search",
+            "placement_id": "header_nav",
+        }
+    )
+    assert key == "search"
+    assert signals.get("rule") == "search_class"
+    assert conf >= 0.9
+
+    key2, _, signals2 = classify_interaction(
+        {
+            "tag": "button",
+            "class": "btn btn-primary",
+            "interaction_kind": "search",
+            "text": "Search",
+        }
+    )
+    assert key2 == "search"
+    assert signals2.get("rule") == "search_class"
+
+
+def test_nav_dropdown_toggle_classifies_as_hover_dropdown():
+    from core.interaction.discovery.classifier import classify_interaction
+    from core.interaction.discovery.gtm_click_segregation import class_has_dropdown_pattern
+
+    assert class_has_dropdown_pattern("nav-dropdown-toggle") is True
+    assert class_has_dropdown_pattern("nav-dropdown") is True
+    assert class_has_dropdown_pattern("dropdown-menu") is True
+    assert class_has_dropdown_pattern("btn-primary") is False
+
+    key, conf, signals = classify_interaction(
+        {
+            "tag": "button",
+            "class": "nav-dropdown-toggle",
+            "aria_haspopup": "true",
+            "text": "Products",
+            "placement_id": "header_nav",
+        }
+    )
+    assert key == "hover_dropdown"
+    assert signals.get("rule") == "dropdown_class"
+    assert conf >= 0.9
+
+    # Inner menu destination links stay text links (no dropdown class on the <a>).
+    key2, _, signals2 = classify_interaction(
+        {
+            "tag": "a",
+            "href": "products.html#savings",
+            "text": "Savings Account",
+            "link_kind": "text_link",
+            "placement_id": "header_nav",
+        }
+    )
+    assert key2 == "text_link"
 
 
 def test_link_selector_matches_any_href():
-    from core.interaction_discovery.collectors.link_collector import (
+    from core.interaction.discovery.collectors.link_collector import (
         LINK_SELECTOR,
         _SKIP_HREF_SCHEMES,
     )
@@ -292,7 +427,7 @@ class _FakePage:
 
 
 def _collect(inventory, filter_keys):
-    from core.interaction_probes.inventory_utils import collect_cta_locators_from_inventory
+    from core.interaction.probes.inventory_utils import collect_cta_locators_from_inventory
 
     return asyncio.run(
         collect_cta_locators_from_inventory(_FakePage(), inventory, filter_keys=filter_keys)
@@ -331,8 +466,9 @@ def test_scoped_text_link_picks_up_unclassified_anchors():
     assert ids == ["d2"]
 
 
-def test_scoped_cta_umbrella_picks_up_all_unclassified():
-    pairs = _collect([UNCLASSIFIED_BUTTON, UNCLASSIFIED_ANCHOR, CLASSIFIED_CARD], ["cta"])
+def test_scoped_click_family_picks_up_all_unclassified():
+    # the `cta` umbrella was retired (c4e7a745): the click family scope is button_click+text_link
+    pairs = _collect([UNCLASSIFIED_BUTTON, UNCLASSIFIED_ANCHOR, CLASSIFIED_CARD], ["button_click", "text_link"])
     ids = [p[1].get("discovery_id") for p in pairs]
     assert "d1" in ids and "d2" in ids and "d3" not in ids
 
@@ -379,7 +515,7 @@ class _AmbiguousPage:
 
 
 def test_ambiguous_selector_disambiguates_by_href():
-    from core.interaction_probes.inventory_utils import resolve_locator_from_discovery
+    from core.interaction.probes.inventory_utils import resolve_locator_from_discovery
 
     page = _AmbiguousPage()
     item = {
@@ -394,7 +530,7 @@ def test_ambiguous_selector_disambiguates_by_href():
 
 
 def test_unique_selector_needs_no_href_disambiguation():
-    from core.interaction_probes.inventory_utils import resolve_locator_from_discovery
+    from core.interaction.probes.inventory_utils import resolve_locator_from_discovery
 
     class _UniquePage(_AmbiguousPage):
         def locator(self, selector):

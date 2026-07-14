@@ -8,8 +8,9 @@ import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Set
 
-from core.aep_presence import aep_websdk_present
-from core.aep_xdm_utils import is_aep_tracking_url
+from core.platform.aep_websdk.scan_detector import aep_websdk_present
+from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
+from core.platform.launch.library_registry import is_launch_script_url
 
 logger = logging.getLogger(__name__)
 
@@ -139,7 +140,7 @@ class AnalyticsDetectionState:
             self.beacon_urls.append(url_str)
             self._extract_rsid(url_str)
 
-        if re.search(r"launch-[a-zA-Z0-9]+\.min\.js", url_str):
+        if is_launch_script_url(url_str):
             self.launch_scripts.append(url_str)
 
         if re.search(r"satelliteLib-[a-zA-Z0-9]+(?:\.min)?\.js", url_str):
@@ -184,13 +185,10 @@ class AnalyticsDetectionState:
         if not isinstance(src, str):
             return
         src_lower = src.lower()
-        if (
-            re.search(r"launch-[a-zA-Z0-9]+\.min\.js", src)
-            or (
-                "assets.adobedtm.com" in src_lower
-                and "launch-" in src_lower
-                and ".js" in src_lower
-            )
+        if is_launch_script_url(src) or (
+            "assets.adobedtm.com" in src_lower
+            and "launch-" in src_lower
+            and ".js" in src_lower
         ):
             if src not in self.launch_scripts:
                 self.launch_scripts.append(src)

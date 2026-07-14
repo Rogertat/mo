@@ -83,12 +83,36 @@ async def _element_snapshot(link, *, page_url: str) -> dict:
         return {"tag": "a", "text": "", "href": "", "selector": "a"}
 
 
-def _is_probable_logo_home(href: str, text: str, placement_id: str) -> bool:
-    if placement_id != "header_nav":
-        return False
+def _is_probable_logo_home(
+    href: str,
+    text: str,
+    placement_id: str,
+    class_blob: str = "",
+) -> bool:
+    """True for brand/logo home controls — including footer logos with a logo* class.
+
+    Plain nav menu "Home" text (no logo chrome) stays a text_link.
+    Logo CSS shapes: logo / logo-* / logo_* / *-logo / *_logo (see class_has_logo_pattern).
+    """
+    from core.interaction.discovery.gtm_click_segregation import class_has_logo_pattern
+
     low_href = str(href or "").strip().lower()
     low_text = str(text or "").strip().lower()
-    if low_text in {"home", "logo", ""}:
+    has_logo_chrome = class_has_logo_pattern(class_blob) or low_text == "logo"
+
+    # Any logo_* / logo-* / *_logo / *-logo class is logo_home in header or footer.
+    if has_logo_chrome:
+        return True
+
+    # Header-only heuristics for image/brand home marks without a logo class.
+    if placement_id != "header_nav":
+        return False
+
+    # Header menu item labeled "Home" is a text_link unless it looks like the brand logo.
+    if low_text == "home":
+        return False
+
+    if low_text in {"logo", ""}:
         return True
     try:
         path = urlparse(low_href).path or "/"
@@ -155,7 +179,7 @@ async def collect_link_candidates(
                 if generic_count >= MAX_GENERIC_LINKS:
                     continue
                 generic_count += 1
-                from core.cta_placement import read_cta_placement
+                from core.interaction.cta_placement import read_cta_placement
 
                 placement_id = await read_cta_placement(link)
                 element["placement_id"] = placement_id
@@ -180,7 +204,7 @@ async def collect_link_candidates(
                     )
                 ):
                     metadata["interaction_kind"] = "click_to_top"
-                elif _is_probable_logo_home(href, text, placement_id):
+                elif _is_probable_logo_home(href, text, placement_id, class_blob):
                     metadata["nav_role"] = "logo_home"
                     signals["logo_home_heuristic"] = True
                 elif element.get("has_image"):

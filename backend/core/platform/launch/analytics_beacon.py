@@ -30,6 +30,20 @@ LINK_PE_LABELS: Dict[str, str] = {
 }
 
 
+def is_exit_link_tracking(link_type_or_label: Optional[str]) -> bool:
+    """True for AppMeasurement automatic exit-link hits (pe=lnk_e / linkType=e).
+
+    Exit-link beacons are tracking noise for intentional CTA/click audits — they
+    should surface as Mistracked (WARN), not Accurate (PASS).
+    """
+    text = str(link_type_or_label or "").strip().lower()
+    if not text:
+        return False
+    if "lnk_e" in text or "exit link" in text or "exit_link" in text:
+        return True
+    return text in {LINK_TYPE_EXIT, "exit"}
+
+
 def is_ss_beacon_url(url: str) -> bool:
     return SS_BEACON_PATH in str(url or "")
 
@@ -240,3 +254,38 @@ def check_link_tracking_in_payload(
     if not is_link_tracking_beacon(request_url, post_data):
         return False, None
     return True, link_tracking_label(request_url, post_data)
+
+
+def ss_beacons_are_exit_link_only(beacons: List[Any]) -> bool:
+    """True when Adobe /b/ss/ interaction beacons exist and all are exit links (lnk_e).
+
+    Used to mark Automatic Exit Link proof as Mistracked (WARN) instead of Accurate (PASS).
+    """
+    exit_count = 0
+    other_count = 0
+    for beacon in beacons or []:
+        if hasattr(beacon, "url"):
+            url = str(getattr(beacon, "url", "") or "")
+            post_data = str(getattr(beacon, "post_data", "") or "")
+        elif isinstance(beacon, dict):
+            url = str(beacon.get("url") or "")
+            post_data = str(beacon.get("post_data") or "")
+        else:
+            continue
+        if not is_ss_beacon_url(url):
+            continue
+        classification = classify_ss_beacon(url, post_data)
+        if classification.get("kind") != BEACON_KIND_INTERACTION:
+            continue
+        pe = str(classification.get("pe") or "")
+        link_type = classification.get("link_type")
+        label = LINK_PE_LABELS.get(pe.lower(), pe)
+        if (
+            is_exit_link_tracking(link_type)
+            or is_exit_link_tracking(pe)
+            or is_exit_link_tracking(label)
+        ):
+            exit_count += 1
+        else:
+            other_count += 1
+    return exit_count > 0 and other_count == 0

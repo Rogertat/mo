@@ -1,0 +1,111 @@
+"""Launch proof driver — wraps RuntimeProofRunner + proof_runner_bridge (Step 2.3).
+
+Does not rewrite proof runner bodies; adapts IProofDriver.verify(url, expected_contract).
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any, Dict, List, Optional, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from core.proof.runner import RuntimeProofRunner
+
+
+class LaunchProofDriver:
+    """IProofDriver concrete for Adobe Launch."""
+
+    def __init__(
+        self,
+        *,
+        runner: Optional["RuntimeProofRunner"] = None,
+        page: Any = None,
+        page_factory: Any = None,
+        audit_logger: Any = None,
+    ) -> None:
+        self._runner = runner
+        self._page = page
+        self._page_factory = page_factory
+        self._audit_logger = audit_logger
+
+    def _get_runner(self) -> "RuntimeProofRunner":
+        if self._runner is not None:
+            return self._runner
+        from core.proof.runner import RuntimeProofRunner
+
+        self._runner = RuntimeProofRunner(audit_logger=self._audit_logger)
+        return self._runner
+
+    async def verify(self, url: str, expected_contract: Any) -> dict:
+        """Verify tracking on ``url``.
+
+        ``expected_contract`` may be:
+          - a list of proof row dicts
+          - a dict with ``rows`` / ``correlation_id`` / ``driver`` / ``page``
+          - a single row dict
+        """
+        from core.heal.launch.core.proof_runner_bridge import create_profile_proof_driver
+
+        rows: List[Dict[str, Any]]
+        correlation_id = str(uuid.uuid4())
+        driver = None
+        max_attempts = None
+        retry_delay_s = None
+
+        if isinstance(expected_contract, dict) and (
+            "rows" in expected_contract or "correlation_id" in expected_contract
+        ):
+            cfg = expected_contract
+            rows = list(cfg.get("rows") or [])
+            correlation_id = str(cfg.get("correlation_id") or correlation_id)
+            driver = cfg.get("driver")
+            max_attempts = cfg.get("max_attempts")
+            retry_delay_s = cfg.get("retry_delay_s")
+            page = cfg.get("page", self._page)
+            page_factory = cfg.get("page_factory", self._page_factory)
+        elif isinstance(expected_contract, list):
+            rows = list(expected_contract)
+            page = self._page
+            page_factory = self._page_factory
+        elif isinstance(expected_contract, dict):
+            rows = [expected_contract]
+            page = self._page
+            page_factory = self._page_factory
+        else:
+            return {
+                "status": "unverifiable",
+                "reason": "expected_contract must be row dict, list, or config dict",
+                "url": url,
+            }
+
+        if driver is None:
+            driver = create_profile_proof_driver(page=page, page_factory=page_factory)
+
+        report = await self._get_runner().run(
+            rows,
+            url=url,
+            correlation_id=correlation_id,
+            driver=driver,
+            max_attempts=max_attempts,
+            retry_delay_s=retry_delay_s,
+        )
+        summary = report.summary()
+        status = "passed" if report.all_pass else "failed"
+        return {
+            "status": status,
+            "url": report.url,
+            "correlation_id": report.correlation_id,
+            "summary": summary,
+            "rows": [
+                {
+                    "row_key": r.row_key,
+                    "interaction_filter_key": r.interaction_filter_key,
+                    "status": r.status,
+                    "passed_attempts": r.passed_attempts,
+                    "regression_detected": r.regression_detected,
+                    "note": r.note,
+                }
+                for r in report.rows
+            ],
+            "evidence": {"summary": summary},
+        }

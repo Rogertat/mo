@@ -10,8 +10,8 @@ from __future__ import annotations
 import copy
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from core.adobe_trigger_types import canonicalize_trigger_type
-from core.goal_generator import (
+from core.platform.launch.trigger_types import canonicalize_trigger_type
+from core.contract.goal_generator import (
     SOURCE_BLUEPRINT_GENERATED,
     contract_from_dict,
     generate_from_contract_dicts,
@@ -24,7 +24,7 @@ from core.heal.launch.core.gap_resolver import (
     ResolveContext,
     resolve_heal_actions,
 )
-from core.tracking_contract_generator import TrackingContract
+from core.contract.generator import TrackingContract
 
 
 # Fields preserved when normalizing heal rows from the client.
@@ -104,16 +104,81 @@ def normalize_heal_row(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 
 def element_context_from_heal_row(row: Dict[str, Any]) -> Dict[str, Any]:
-    """Resolve element context for beacon decisions."""
+    """Resolve element context for beacon decisions and Launch click selectors."""
+    context: Dict[str, Any] = {}
     explicit = row.get("element_context")
     if isinstance(explicit, dict):
-        return dict(explicit)
+        context.update(explicit)
     meta = row.get("element_metadata")
     if isinstance(meta, dict):
         nested = meta.get("element_context")
         if isinstance(nested, dict):
-            return dict(nested)
-    return {}
+            for key, value in nested.items():
+                if value not in (None, "") and key not in context:
+                    context[key] = value
+        for key in (
+            "tag",
+            "tag_name",
+            "href",
+            "selector",
+            "class",
+            "placement_id",
+            "parent_container",
+            "text",
+            "control_label",
+        ):
+            value = meta.get(key)
+            if value not in (None, "") and key not in context:
+                context[key] = value
+    element = row.get("element")
+    if isinstance(element, dict):
+        for key, value in element.items():
+            if value not in (None, "") and key not in context:
+                context[key] = value
+    return context
+
+
+def ensure_expected_contract_on_heal_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Attach expected_contract from observed site pushes only (no blueprint fallback)."""
+    if not isinstance(row, dict):
+        return row
+
+    from core.contract.goal_generator_from_observed import (
+        apply_site_observed_to_heal_row,
+        _read_observed_pushes,
+    )
+
+    # Site evidence wins when the click already pushed a data-layer event.
+    if _read_observed_pushes(row):
+        return apply_site_observed_to_heal_row(row)
+
+    if read_expected_contract(row) is not None:
+        return row
+
+    # Blueprint fallback disabled — do not invent expected_contract from hardcoded
+    # tracking blueprint (clickInteraction / label / category) when the site
+    # never pushed an interaction event.
+    # from core.contract.generator import generate_contract
+    # from core.heal.launch.core.scenario_registry import interaction_filter_key_for_scenario
+    #
+    # filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
+    # if not filter_key:
+    #     filter_key = interaction_filter_key_for_scenario(str(row.get("scenario_id") or ""))
+    # if not filter_key:
+    #     return row
+    #
+    # element = element_context_from_heal_row(row)
+    # contract = generate_contract(filter_key, "adobe_launch", element)
+    # if contract is None:
+    #     return row
+    #
+    # enriched = dict(row)
+    # enriched["interaction_filter_key"] = filter_key
+    # enriched["expected_contract"] = contract.to_api_dict()
+    # if not str(row.get("gap_code") or "").strip():
+    #     enriched["gap_code"] = "missing_tracking"
+    # return enriched
+    return row
 
 
 def resolve_launch_beacon_intent(
@@ -133,7 +198,8 @@ def resolve_launch_beacon_intent(
         return {"beacon_type": "link", "link_type": "o"}
 
     if tag == "a" and href:
-        return {"beacon_type": "link", "link_type": "lnk_o"}
+        # Launch Send Beacon linkType must be o|d|e (not pe=lnk_o wire format).
+        return {"beacon_type": "link", "link_type": "o"}
 
     return {"beacon_type": "link", "link_type": "o"}
 
@@ -169,8 +235,13 @@ def _contract_dedupe_key(contract: TrackingContract) -> Tuple[str, str, str]:
 def _metric_matches_contract(metric: Dict[str, Any], contract: TrackingContract) -> bool:
     meta = metric.get("metadata") if isinstance(metric.get("metadata"), dict) else {}
     filter_key = str(meta.get("interaction_filter_key") or "").strip().lower()
-    if filter_key and filter_key == str(contract.interaction_filter_key or "").strip().lower():
-        return True
+    contract_key = str(contract.interaction_filter_key or "").strip().lower()
+    if filter_key:
+        # When the metric already carries a subtype key, never match another subtype
+        # that shares the same datalayer event (e.g. phone vs WhatsApp both use
+        # internalcampaignClick).
+        return bool(contract_key and filter_key == contract_key)
+
     events = metric.get("events") or []
     for event in events:
         if not isinstance(event, dict):
@@ -359,7 +430,7 @@ def merge_observed_goals_into_scoped_data(
 ) -> Dict[str, Any]:
     """Merge goals inferred from observed datalayer_pushes on heal rows."""
     from core.heal.launch.core.metrics_matcher import count_metrics_in_goals
-    from core.goal_generator_from_observed import (
+    from core.contract.goal_generator_from_observed import (
         generate_from_observed_heal_rows,
         heal_rows_have_observed_pushes,
     )
@@ -433,11 +504,15 @@ def enrich_scoped_project_data_with_contracts(
 ) -> Dict[str, Any]:
     """Apply contract- and observed-evidence goals when heal rows carry evidence."""
     heal_context = heal_context or {}
-    heal_rows = heal_context.get("heal_rows") or heal_context.get("rows") or []
+    from core.heal.launch.core.scenario_registry import heal_rows_from_context
+
+    # Always resolve through heal_rows_from_context so scenario_ids filter out
+    # stray CTA/hover rows during infrastructure-only heals.
+    heal_rows = heal_rows_from_context(heal_context)
     if not isinstance(heal_rows, list) or not heal_rows:
         return scoped_data
     normalized_rows = [
-        normalized
+        ensure_expected_contract_on_heal_row(normalized)
         for item in heal_rows
         if isinstance(item, dict) and (normalized := normalize_heal_row(item))
     ]
@@ -448,14 +523,13 @@ def enrich_scoped_project_data_with_contracts(
     if extract_contracts_from_heal_rows(normalized_rows):
         result = merge_contract_goals_into_scoped_data(result, normalized_rows)
 
-    # Prescriptive rows already carry expected contracts — do not also deploy
-    # goals inferred from wrong/missing observed data layer events.
-    rows_for_observed = [
-        row for row in normalized_rows if read_expected_contract(row) is None
-    ]
-    if not rows_for_observed:
-        return result
-    return merge_observed_goals_into_scoped_data(result, rows_for_observed)
+    # Prefer site-observed pushes for goals whenever present (overrides stale
+    # Define Goals event names like internalcampaignClick).
+    from core.contract.goal_generator_from_observed import heal_rows_have_observed_pushes
+
+    if heal_rows_have_observed_pushes(normalized_rows):
+        return merge_observed_goals_into_scoped_data(result, normalized_rows)
+    return result
 
 
 def resolve_contract_heal_actions(
