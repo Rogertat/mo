@@ -3,6 +3,7 @@
 from core.contract.blueprint.defaults import PLATFORM_ADOBE_LAUNCH, default_tracking_blueprint_rows
 from core.contract.blueprint.models import TrackingBlueprint
 from core.contract.comparator import (
+    GAP_EXIT_LINK,
     GAP_MISSING_FIELD,
     GAP_MISSING_TRACKING,
     GAP_WRONG_BEACON_TYPE,
@@ -65,8 +66,9 @@ def test_compare_wrong_dl_event_fails():
         datalayer_pushes=[{"event": "pageLoad", "page": {"name": "Home"}}],
     )
     result = compare(contract, observed)
-    assert result.status == "FAIL"
-    assert result.gap_code == GAP_WRONG_EVENT
+    assert result.status == "WARN"
+    assert result.gap_code == GAP_EXIT_LINK
+    assert result.matched is False
 
 
 def test_compare_custom_link_beacon_passes_despite_gtm_noise():
@@ -85,7 +87,7 @@ def test_compare_custom_link_beacon_passes_despite_gtm_noise():
     assert result.gap_code is None
 
 
-def test_compare_exit_link_only_with_gtm_noise_is_wrong_event():
+def test_compare_exit_link_only_with_gtm_noise_is_mistracked():
     contract = _phone_contract()
     exit_url = (
         "https://metrics.example.com/b/ss/rsid/1?"
@@ -96,8 +98,34 @@ def test_compare_exit_link_only_with_gtm_noise_is_wrong_event():
         datalayer_pushes=[{"event": "gtm.click"}, {"event": "gtm.js"}],
     )
     result = compare(contract, observed)
-    assert result.status == "FAIL"
-    assert result.gap_code == GAP_WRONG_EVENT
+    assert result.status == "WARN"
+    assert result.gap_code == GAP_EXIT_LINK
+    assert result.matched is False
+
+
+def test_compare_exit_link_only_with_matching_dl_is_mistracked_not_accurate():
+    """Matching DL + exit-only beacon must not PASS as Accurate."""
+    contract = _phone_contract()
+    exit_url = (
+        "https://metrics.example.com/b/ss/rsid/1?"
+        "pe=lnk_e&pev2=tel%3A%2B18005551212"
+    )
+    observed = build_observed_tracking(
+        beacons=[exit_url],
+        datalayer_pushes=[
+            {
+                "event": "clickInteraction",
+                "clickInteraction": {
+                    "label": "Call Us",
+                    "category": "Click to phone",
+                },
+            }
+        ],
+    )
+    result = compare(contract, observed)
+    assert result.status == "WARN"
+    assert result.gap_code == GAP_EXIT_LINK
+    assert result.matched is False
 
 
 def test_compare_exit_plus_custom_link_and_dl_is_accurate_not_duplicate():

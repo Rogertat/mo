@@ -107,11 +107,14 @@ def is_ga4_cta_preferred_click_style_event_name(norm_name: str) -> bool:
     """
     True for recommended button-click GA4 event names (contains click or standard actions).
     Link-style names like custom_link are proof of tracking but not preferred naming.
+    Bare Enhanced Measurement ``click`` (auto outbound) is Mis-Track, not Accurate.
     """
     if not norm_name or _is_non_cta_baseline_ga4_event_name(norm_name):
         return False
     if norm_name in ("file_download", "form_submit", "generate_lead"):
         return True
+    if norm_name in {"click", "outbound_link", "exit_link", "external_link", "outbound", "exit"}:
+        return False
     return "click" in norm_name or norm_name.endswith("_click")
 
 
