@@ -111,10 +111,25 @@ async def run_click_to_top_probe(
                 }
             )
 
-        async def _click(target=control) -> None:
-            await target.click(timeout=3000)
-
         try:
+            # Re-check visibility; back-to-top often hides until scrolled again —
+            # skip quietly instead of failing after a Playwright click timeout.
+            try:
+                await control.evaluate(
+                    "el => el.scrollIntoView({block: 'center', inline: 'nearest'})"
+                )
+            except Exception:
+                pass
+            await page.wait_for_timeout(200)
+            try:
+                if not await control.is_visible(timeout=1500):
+                    continue
+            except Exception:
+                continue
+
+            async def _click(target=control) -> None:
+                await target.click(timeout=5000)
+
             scenarios.append(
                 await evaluate_probe_interaction(
                     page,

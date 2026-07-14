@@ -3137,7 +3137,50 @@ async def run_cta_tracking_analysis_with_page(
                 # without one heal grouped (shared rule) instead of per-element.
                 btn_selector_info = await build_element_selector(btn)
                 captured.clear()
-                await btn.scroll_into_view_if_needed(timeout=CTA_CLICK_TIMEOUT_MS)
+                # Prefer a quick JS scroll + visibility check over an 8s Playwright timeout on
+                # hidden overlay/toast buttons (multi-interaction AEP audits).
+                try:
+                    await btn.evaluate(
+                        "el => el.scrollIntoView({block: 'center', inline: 'nearest'})"
+                    )
+                except Exception:
+                    pass
+                await asyncio.sleep(0.3)
+                try:
+                    if not await btn.is_visible(timeout=1500):
+                        if detection_run is not None:
+                            detection_run.interaction_attempt(
+                                url=url,
+                                stage="cta_tracking",
+                                action="click",
+                                label=btn_label,
+                                index=i + 1,
+                                outcome="skipped",
+                                note="element not visible after scroll — skipped (not a fail)",
+                                interaction_type=filter_key,
+                            )
+                        if audit_logger:
+                            audit_logger.info(
+                                f"AEP CTA button {i+1} skipped: not visible ('{btn_label}')"
+                            )
+                        continue
+                except Exception:
+                    if detection_run is not None:
+                        detection_run.interaction_attempt(
+                            url=url,
+                            stage="cta_tracking",
+                            action="click",
+                            label=btn_label,
+                            index=i + 1,
+                            outcome="skipped",
+                            note="visibility check failed — skipped (not a fail)",
+                            interaction_type=filter_key,
+                        )
+                    continue
+                try:
+                    await btn.scroll_into_view_if_needed(timeout=CTA_CLICK_TIMEOUT_MS)
+                except Exception:
+                    pass
                 await asyncio.sleep(0.4)
                 btn_label = await _get_clean_cta_label(btn)
                 cta_ctx = await read_cta_context_fields(btn)
