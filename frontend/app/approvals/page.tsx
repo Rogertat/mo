@@ -147,7 +147,11 @@ export default function ApprovalsPage() {
           setNotice(`Rollback for request #${request.id} completed.${warningSuffix}`)
         }
       } catch (err) {
-        if (isCredentialsRequiredError(err)) {
+        // AEP uses the saved project connection — never open the session dialog.
+        if (
+          isCredentialsRequiredError(err) &&
+          normalizeDeployRequestPlatform(request.deployment_type) !== "aep_websdk"
+        ) {
           pendingRunRef.current = request
           setCredsOpen(true)
           return
@@ -167,12 +171,12 @@ export default function ApprovalsPage() {
       setError(null)
       setNotice(null)
       try {
-        // Pre-check the session credentials so the common 428 never strands an
-        // approval (GTM runs off its stored refresh token, but heals of every
-        // platform go through the Adobe-credentialed pipeline on approval).
+        // Adobe Launch: pre-check session credentials. AEP hydrates from the
+        // saved project connection; GTM uses its stored refresh token.
         try {
           const session = await getDeployCredentialsSession()
-          if (!session.present && normalizeDeployRequestPlatform(request.deployment_type) !== "gtm") {
+          const platform = normalizeDeployRequestPlatform(request.deployment_type)
+          if (!session.present && platform === "adobe_launch") {
             pendingRunRef.current = request
             setCredsOpen(true)
             return

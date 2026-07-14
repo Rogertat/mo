@@ -714,11 +714,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const [healFlowPreparing, setHealFlowPreparing] = useState(false)
   const [healFlowError, setHealFlowError] = useState<string | null>(null)
   const adobeHealBlockersProceedingRef = useRef(false)
-  // D4 session credentials: heal/rollback resolve Adobe secrets EXCLUSIVELY from
-  // the backend's per-login memory store, so a fresh login (or a backend restart)
-  // answers 428 until they are re-entered. The Approvals page owns this dialog for
-  // the approve-and-run path; the admin's direct-deploy path from these audit rows
-  // needs it too, or the 428 dead-ends with nowhere to type them.
+  // D4 session credentials (Adobe Launch only): heal/rollback prompt when the
+  // per-login memory store is empty. AEP uses the project's saved connection
+  // (hydrated server-side) and never opens this dialog.
   const [credsDialogOpen, setCredsDialogOpen] = useState(false)
   const credsRetryRef = useRef<(() => void) | null>(null)
   const [deployDialogOpen, setDeployDialogOpen] = useState(false)
@@ -2658,9 +2656,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       )
       return
     }
-    // Already connected: reuse the saved Adobe/GTM connection. Session credentials
-    // for Adobe heal (per-login) are prompted separately via DeployCredentialsDialog
-    // when absent — never reopen the full Connect wizard here.
+    // Already connected: reuse the saved Adobe/GTM connection. Adobe Launch
+    // heals may still prompt for per-login session credentials via
+    // DeployCredentialsDialog; AEP never does — never reopen the Connect wizard here.
     if (deployConfigured) {
       setHealFlowError(null)
       return
@@ -3031,15 +3029,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
    * Route a 428 into the session-credentials dialog and remember what to retry.
    * Returns true when the error was a credentials-required one (caller must not
    * surface it as a plain failure — the dialog is the resolution).
+   * AEP never uses this dialog: credentials come from the saved project connection.
    */
   const handleCredentialsRequired = React.useCallback(
     (err: unknown, retry: () => void): boolean => {
+      if (deployPlatform === "aep_websdk") return false
       if (!isCredentialsRequiredError(err)) return false
       credsRetryRef.current = retry
       setCredsDialogOpen(true)
       return true
     },
-    []
+    [deployPlatform]
   )
 
   const handleCredentialsSaved = React.useCallback(() => {
@@ -3049,9 +3049,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   }, [])
 
   /**
-   * AEP admin path: fetch the read-only heal preview the confirm dialog shows. Nothing is
-   * written to Adobe by this call; a 428 opens the session-credentials dialog and re-runs
-   * the preview once credentials are saved.
+   * AEP admin path: fetch the read-only heal preview the confirm dialog shows.
+   * Nothing is written to Adobe by this call. Credentials come from the saved
+   * project connection (no session-credentials dialog for AEP).
    */
   const runHealPreview = React.useCallback(async () => {
     const healProjectId = effectiveProjectId ?? projectId
@@ -3060,16 +3060,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     setHealPreviewLoading(true)
     setHealPreviewError(null)
     try {
-      try {
-        const session = await getDeployCredentialsSession()
-        if (!session.present) {
-          credsRetryRef.current = () => void runHealPreviewRef.current?.()
-          setCredsDialogOpen(true)
-          return
-        }
-      } catch {
-        // Probe is best-effort; a real 428 from the preview reopens the dialog below.
-      }
       const preview = await previewAepAutoHeal(
         healProjectId,
         pendingHeal.categories,
@@ -3157,9 +3147,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         void refreshDeployRequests()
         return
       }
-      // Admin direct deploy: pre-check the session store so the 428 never strands
-      // the run mid-flight (GTM heals run off their stored refresh token instead).
-      if (deployPlatform !== "gtm") {
+      // Adobe Launch: pre-check the session store so a 428 never strands mid-flight.
+      // AEP hydrates from the saved project connection server-side (no dialog).
+      // GTM uses its stored refresh token.
+      if (deployPlatform === "adobe_launch") {
         try {
           const session = await getDeployCredentialsSession()
           if (!session.present) {
