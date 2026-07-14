@@ -87,8 +87,13 @@ EXPECTED_AEP_SIGNALS: Dict[str, str] = {
     "password_toggle": SIGNAL_LINK_CLICK,
     "forgot_password": SIGNAL_LINK_CLICK,
     "social_login": SIGNAL_LINK_CLICK,
-    # Scroll Interactions
+    # Scroll Interactions — vertical + subtypes require web.webinteraction.scroll
     "scroll": SIGNAL_SCROLL,
+    "horizontal_scroll": SIGNAL_SCROLL,
+    "infinite_scroll": SIGNAL_SCROLL,
+    "sticky_scroll": SIGNAL_SCROLL,
+    "scroll_reveal_animation": SIGNAL_SCROLL,
+    "parallax_scroll": SIGNAL_SCROLL,
     # Input Interactions
     "search": SIGNAL_SEARCH,
 }

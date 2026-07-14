@@ -827,8 +827,17 @@ function renderSimpleAuditDetail(
   }
 
   if (SCROLL_SCENARIO_RE.test(id)) {
-    if (st === "FAIL" && /no scroll-depth tracking beacons were detected/i.test(blob)) {
-      return "No scroll tracking call occurred while scrolling this page."
+    if (st === "INFO") {
+      return "This scroll pattern was not present on this page."
+    }
+    if (
+      st === "FAIL" &&
+      (/no scroll-depth tracking beacons were detected|no aep \/ee or \/interact|no aep interaction tracking/i.test(
+        blob
+      ) ||
+        /no scroll tracking call occurred/i.test(blob))
+    ) {
+      return "No scroll tracking call (/ee or /interact) occurred while scrolling this page."
     }
     if (
       st === "WARN" ||

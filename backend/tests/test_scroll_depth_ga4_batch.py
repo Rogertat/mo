@@ -240,6 +240,53 @@ def test_adobe_mode_still_passes_any_b_ss_without_pev2_check():
     assert r["adobe_analytics_scroll_pev2_count"] == 0
 
 
+def test_aep_mode_requires_websdk_ee_or_interact_not_classic_aa():
+    """AEP Accurate requires /ee or /interact during scroll — classic /b/ss/ alone is Dark."""
+    aa_only = [
+        {
+            "type": _AA,
+            "url": "https://metrics.example.com/b/ss/rsid/1",
+            "aa_pev2": "scroll 75",
+            "is_aa_scroll_beacon": True,
+        }
+    ]
+    r = _build_analysis_result([], aa_only, audit_mode="aep_websdk")
+    assert r["result"] == "FAIL"
+    assert r["websdk_scroll_count"] == 0
+
+    # Page-view Edge during scroll is NOT enough — need scroll-shaped XDM.
+    pageview_edge = [
+        {
+            "type": "WebSDK",
+            "url": "https://edge.adobedc.net/ee/v1/interact?configId=x",
+            "post_data": '{"events":[{"xdm":{"eventType":"web.webpagedetails.pageViews"}}]}',
+            "is_scroll_event": False,
+        }
+    ]
+    r_pv = _build_analysis_result([], pageview_edge, audit_mode="aep_websdk")
+    assert r_pv["result"] == "FAIL"
+
+    websdk = [
+        {
+            "type": "WebSDK",
+            "url": "https://edge.adobedc.net/ee/v1/interact?configId=x",
+            "scroll_percent": 50,
+            "scroll_bucket": 50,
+            "is_scroll_event": True,
+            "post_data": '{"events":[{"xdm":{"eventType":"web.webinteraction.scroll"}}]}',
+        }
+    ]
+    r2 = _build_analysis_result([], websdk, audit_mode="aep_websdk")
+    assert r2["result"] == "PASS"
+    assert r2["websdk_scroll_count"] == 1
+
+
+def test_aep_mode_empty_scroll_is_fail():
+    r = _build_analysis_result([], [], audit_mode="aep_websdk")
+    assert r["result"] == "FAIL"
+    assert r["websdk_scroll_count"] == 0
+
+
 def test_aa_beacon_pev2_reads_query_string():
     u = "https://x.sc.omtrdc.net/b/ss/rsid/1?ns=1&pev2=scroll%2075&pe=lnk_o"
     assert _aa_beacon_pev2(u, None) == "scroll 75"

@@ -21,17 +21,52 @@ HTTP_PROTOCOL = "http://"
 def _is_websdk_scroll_url(u: str) -> bool:
     """AEP Web SDK Edge call classifier for the scroll analyzer.
 
-    Structured Edge path match FIRST (services.aep_xdm_utils.is_aep_tracking_url — host-agnostic,
-    so FIRST-PARTY CNAME edges like sanalytics.verizon.com / edgedc.ibm.com count; the Adobe-host
-    test below misses those, which made AEP scroll a guaranteed FAIL on first-party-edge sites),
-    then the legacy Adobe-hosted substring test as a safety net."""
+    Structured Edge path match ONLY (``/ee/.../vN/(interact|collect)``) — host-agnostic so
+    first-party CNAMEs count. Do NOT use loose 'interact|collect|edge' + adobe-host substring
+    matching: that can count non-data-collection Adobe traffic and inflate scroll PASS.
+    """
     from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
 
-    u = u or ""
-    if is_aep_tracking_url(u):
-        return True
-    return (any(x in u for x in ['interact', 'collect', 'edge']) and
-            any(x in u for x in ['adobe.com', 'adobedc.net', 'adobedtm.com', 'experiencecloud.adobe.com']))
+    return is_aep_tracking_url(u or "")
+
+
+def _websdk_payload_is_scroll_tracking(
+    post_data: str = "",
+    expanded: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """True when an Edge POST body / expanded XDM looks like scroll tracking — not page-view.
+
+    Accurate for AEP vertical scroll requires ``web.webinteraction.scroll`` (or scroll-named
+    interaction), not merely any /ee call that happened while the page was scrolling.
+    """
+    try:
+        from util.aep_xdm_utils import parse_aep_post_data
+    except Exception:
+        parse_aep_post_data = None  # type: ignore[assignment]
+
+    if parse_aep_post_data is not None:
+        for push in parse_aep_post_data(post_data or "") or []:
+            et = str(push.get("event") or "").strip().lower()
+            if et == "web.webinteraction.scroll" or (
+                "scroll" in et and "pageview" not in et.replace(" ", "")
+            ):
+                return True
+            web = push.get("web")
+            if isinstance(web, dict):
+                wi = web.get("webInteraction")
+                if isinstance(wi, dict) and "scroll" in str(wi.get("name") or "").lower():
+                    return True
+
+    if isinstance(expanded, dict):
+        xdm = expanded.get("xdm") if isinstance(expanded.get("xdm"), dict) else {}
+        et = str(xdm.get("eventType") or "").strip().lower()
+        if et == "web.webinteraction.scroll" or ("scroll" in et and "pageview" not in et):
+            return True
+        wi_name = str(xdm.get("webInteractionName") or "").lower()
+        if "scroll" in wi_name:
+            return True
+    return False
+
 
 # GTM audits: extra time after scripted scroll for delayed GA4 hits (e.g. en=scroll_100 batched late).
 DEFAULT_GTM_POST_SCROLL_OBSERVE_S = 12.0
@@ -1009,7 +1044,13 @@ def _build_analysis_result(page_load_events: list, scroll_events: list, audit_mo
         and "/b/ss/" in (e.get("url") or "")
         and e.get("is_aa_scroll_beacon")
     )
-    websdk_scroll = sum(1 for e in scroll_events if e['type'] == WEBSDK_TYPE)
+    websdk_edge_calls = sum(1 for e in scroll_events if e.get("type") == WEBSDK_TYPE)
+    # AEP Accurate requires scroll-shaped Edge XDM, not any /ee that happened during scrolling.
+    websdk_scroll = sum(
+        1
+        for e in scroll_events
+        if e.get("type") == WEBSDK_TYPE and e.get("is_scroll_event")
+    )
     ga4_scroll = sum(1 for e in scroll_events if e.get('type') == GA4_TYPE and e.get('is_scroll_event'))
 
     ga4_percents = []
@@ -1027,9 +1068,11 @@ def _build_analysis_result(page_load_events: list, scroll_events: list, audit_mo
     websdk_buckets = []
     websdk_scroll_event_samples = []
     for e in scroll_events:
-        if e.get('type') == WEBSDK_TYPE and e.get('scroll_percent') is not None:
+        if e.get("type") != WEBSDK_TYPE or not e.get("is_scroll_event"):
+            continue
+        if e.get('scroll_percent') is not None:
             websdk_percents.append(int(e.get('scroll_percent')))
-        if e.get('type') == WEBSDK_TYPE and e.get('scroll_bucket') is not None:
+        if e.get('scroll_bucket') is not None:
             websdk_buckets.append(int(e.get('scroll_bucket')))
 
         expanded = e.get("expanded") or {}
@@ -1040,8 +1083,7 @@ def _build_analysis_result(page_load_events: list, scroll_events: list, audit_mo
         is_scroll_by_name = "scroll" in wi_name.lower()
 
         if (
-            e.get("type") == WEBSDK_TYPE
-            and e.get("expanded")
+            e.get("expanded")
             and (is_scroll_by_name or e.get("scroll_percent") is not None or e.get("scroll_bucket") is not None)
             and len(websdk_scroll_event_samples) < 10
         ):
@@ -1089,8 +1131,8 @@ def _build_analysis_result(page_load_events: list, scroll_events: list, audit_mo
             all_ga4_ms,
         )
     elif audit_mode in ("aep_websdk", "aep"):
-        # AEP Web SDK: Edge requests during scroll phase count; classic /b/ss/ still counts if present
-        result = "PASS" if (websdk_scroll > 0 or adobe_scroll > 0) else "FAIL"
+        # AEP: Accurate only when an /ee or /interact call carries scroll XDM during scroll.
+        result = "PASS" if websdk_scroll > 0 else "FAIL"
     elif audit_mode == "adobe_launch":
         # Adobe Launch audits: require classic /b/ss/ with pev2 scroll (not just any beacon)
         result = "PASS" if adobe_scroll_pev2 > 0 else "FAIL"
@@ -1111,6 +1153,7 @@ def _build_analysis_result(page_load_events: list, scroll_events: list, audit_mo
         'scroll_events_count': len(scroll_events),
         'adobe_analytics_scroll_count': adobe_scroll,
         'adobe_analytics_scroll_pev2_count': adobe_scroll_pev2,
+        'websdk_edge_call_count': websdk_edge_calls,
         'websdk_scroll_count': websdk_scroll,
         'websdk_scroll_percents': websdk_pct_sorted,
         'websdk_scroll_buckets': websdk_bkt_sorted,
@@ -1171,6 +1214,8 @@ async def run_scroll_depth_analysis(
         elif _is_websdk(req_url):
             pd = getattr(request, "post_data", None)
             scroll_meta = _extract_websdk_scroll_percent_from_request(req_url, pd)
+            expanded = scroll_meta.get("expanded")
+            is_scroll = _websdk_payload_is_scroll_tracking(pd or "", expanded)
             event = {
                 'type': WEBSDK_TYPE,
                 'url': req_url,
@@ -1178,7 +1223,8 @@ async def run_scroll_depth_analysis(
                 'scroll_percent': scroll_meta.get("scroll_percent"),
                 'scroll_bucket': scroll_meta.get("scroll_bucket"),
                 'scroll_found_at': scroll_meta.get("scroll_found_at"),
-                'expanded': scroll_meta.get("expanded"),
+                'expanded': expanded,
+                'is_scroll_event': is_scroll,
             }
             if page_loaded:
                 scroll_events.append(event)

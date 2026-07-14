@@ -87,7 +87,13 @@ async def _audit_horizontal_scroll(page) -> Dict[str, Any]:
     )
     containers = int((result or {}).get("containers") or 0)
     scrolled = int((result or {}).get("scrolled") or 0)
-    status = "PASS" if scrolled > 0 else ("WARN" if containers else "FAIL")
+    # Absent pattern → INFO (Not Present). Do not FAIL/Accurate empty pages.
+    if containers <= 0:
+        status = "INFO"
+    elif scrolled > 0:
+        status = "PASS"
+    else:
+        status = "WARN"
     return _build_scenario(
         "horizontal_scroll",
         status=status,
@@ -105,7 +111,7 @@ async def _audit_infinite_scroll(page) -> Dict[str, Any]:
     await asyncio.sleep(2)
     after = await page.evaluate("() => document.body.scrollHeight")
     grew = int(after or 0) > int(before or 0) + 50
-    status = "PASS" if grew else "WARN"
+    status = "PASS" if grew else "INFO"
     return _build_scenario(
         "infinite_scroll",
         status=status,
@@ -118,28 +124,52 @@ async def _audit_infinite_scroll(page) -> Dict[str, Any]:
 async def _audit_sticky_scroll(page) -> Dict[str, Any]:
     result = await page.evaluate(
         """async () => {
-          const sticky = Array.from(document.querySelectorAll('header, nav, [class*="sticky"], [class*="fixed"]')).slice(0, 2);
-          const before = sticky.map((el) => {
+          const candidates = Array.from(
+            document.querySelectorAll('header, nav, [class*="sticky"], [class*="fixed"]')
+          ).filter((el) => {
+            try {
+              const st = window.getComputedStyle(el);
+              return st.position === 'sticky' || st.position === 'fixed';
+            } catch (e) { return false; }
+          }).slice(0, 2);
+          const before = candidates.map((el) => {
             const r = el.getBoundingClientRect();
             return { top: r.top, visible: r.height > 0 };
           });
           window.scrollBy(0, 600);
           await new Promise((r) => setTimeout(r, 400));
-          const after = sticky.map((el) => {
+          const after = candidates.map((el) => {
             const r = el.getBoundingClientRect();
             return { top: r.top, visible: r.height > 0 };
           });
-          return { count: sticky.length, before, after };
+          // Sticky/fixed: element remains in/near the viewport after scroll.
+          let stuck = 0;
+          for (let i = 0; i < candidates.length; i++) {
+            const b = before[i];
+            const a = after[i];
+            if (!a || !a.visible) continue;
+            if (Math.abs((a.top || 0) - (b.top || 0)) < 80) stuck += 1;
+          }
+          return { count: candidates.length, stuck, before, after };
         }"""
     )
     count = int((result or {}).get("count") or 0)
-    status = "PASS" if count else "WARN"
-    await _finish_with_depth_scroll(page)
+    stuck = int((result or {}).get("stuck") or 0)
+    if count <= 0:
+        status = "INFO"
+    elif stuck > 0:
+        status = "PASS"
+    else:
+        status = "WARN"
+    # Do NOT finish-to-bottom here: that fires vertical scroll-depth /ee and false-PASSes
+    # sticky as Accurate when only vertical scroll tracking exists (or when none does but
+    # incidental edge traffic is miscounted). Sticky Accurate needs scroll XDM during the
+    # sticky exercise itself.
     return _build_scenario(
         "sticky_scroll",
         status=status,
-        details=f"Sticky/fixed candidates={count}",
-        evidence=[f"sticky_candidates={count}"],
+        details=f"Sticky/fixed candidates={count}, stuck={stuck}",
+        evidence=[f"sticky_candidates={count}", f"stuck={stuck}"],
         debug=result,
     )
 
@@ -160,8 +190,12 @@ async def _audit_scroll_reveal(page) -> Dict[str, Any]:
     )
     candidates = int((result or {}).get("candidates") or 0)
     revealed = int((result or {}).get("revealed") or 0)
-    status = "PASS" if revealed else ("WARN" if candidates else "FAIL")
-    await _finish_with_depth_scroll(page)
+    if candidates <= 0:
+        status = "INFO"
+    elif revealed:
+        status = "PASS"
+    else:
+        status = "WARN"
     return _build_scenario(
         "scroll_reveal_animation",
         status=status,
@@ -188,8 +222,12 @@ async def _audit_parallax_scroll(page) -> Dict[str, Any]:
     )
     candidates = int((result or {}).get("candidates") or 0)
     changed = sum(1 for row in (result or {}).get("samples") or [] if row.get("changed"))
-    status = "PASS" if changed else ("WARN" if candidates else "FAIL")
-    await _finish_with_depth_scroll(page)
+    if candidates <= 0:
+        status = "INFO"
+    elif changed:
+        status = "PASS"
+    else:
+        status = "WARN"
     return _build_scenario(
         "parallax_scroll",
         status=status,
@@ -211,33 +249,63 @@ _AUDIT_BY_KEY = {
 def _apply_aep_tracking_verdict(scenario: Dict[str, Any], capture) -> Dict[str, Any]:
     """Rebase a scroll-subtype verdict on captured AEP tracking evidence (fix plan F4).
 
-    The DOM behavior scan stays the TRIGGER (is the pattern present and exercisable?), but the
-    verdict becomes a tracking-detection verdict like every other interaction row: PASS means
-    'the pattern fired AEP interaction tracking', not merely 'the pattern exists'. Behavior-
-    absent rows (WARN/FAIL with no candidates) keep their status — the scoped-missing machinery
-    reports those as score-neutral INFO rows.
+    PASS (Accurate) requires ``web.webinteraction.scroll`` XDM on an /ee or /interact call —
+    not any incidental Edge beacon, and not DOM presence alone.
+    Pattern-absent rows stay INFO (Not Present).
     """
-    behavior_status = str(scenario.get("status") or "")
+    from core.interaction.probes.expected_signals import SIGNAL_SCROLL, _matches, _pushes
+
+    behavior_status = str(scenario.get("status") or "").upper()
     tracked = int(getattr(capture, "interaction_count", 0) or 0)
+    pushes = _pushes(capture) if capture is not None else []
+    has_scroll_signal = _matches(SIGNAL_SCROLL, pushes)
     evidence = list(scenario.get("evidence") or [])
     evidence.append(f"AEP interaction tracking calls during pattern: {tracked}")
+    evidence.append(
+        f"web.webinteraction.scroll observed: {'yes' if has_scroll_signal else 'no'}"
+    )
     scenario["evidence"] = evidence
     scenario["tracking_count"] = tracked
-    if tracked > 0:
+
+    if behavior_status == "INFO":
+        scenario["status"] = "INFO"
+        scenario["details"] = (
+            f"{scenario.get('details', '')} — pattern not present on this page"
+        ).strip(" —")
+        scenario["recommendation"] = (
+            "This scroll subtype was not detected on the page; no tracking expected."
+        )
+        return scenario
+
+    if has_scroll_signal:
         scenario["status"] = "PASS"
         scenario["details"] = (
-            f"{scenario.get('details', '')} — AEP interaction tracking captured "
-            f"({tracked} call(s)) while exercising the pattern"
+            f"{scenario.get('details', '')} — AEP scroll tracking captured "
+            f"(web.webinteraction.scroll) while exercising the pattern"
         ).strip(" —")
-    elif behavior_status == "PASS":
+        return scenario
+
+    if tracked > 0:
+        # Some Edge interaction fired, but not scroll-shaped → Dark for scroll subtypes.
+        scenario["status"] = "FAIL"
+        scenario["details"] = (
+            f"{scenario.get('details', '')} — AEP /ee|/interact fired during the pattern "
+            "but not as web.webinteraction.scroll"
+        ).strip(" —")
+        scenario["recommendation"] = (
+            "Deploy AEP scroll tracking (eventType web.webinteraction.scroll) for this pattern."
+        )
+        return scenario
+
+    if behavior_status in ("PASS", "WARN"):
         scenario["status"] = "FAIL"
         scenario["details"] = (
             f"{scenario.get('details', '')} — pattern present and exercised but NO AEP "
-            "interaction tracking fired"
+            "/ee or /interact scroll call fired"
         ).strip(" —")
         scenario["recommendation"] = (
             "Deploy AEP scroll/interaction tracking for this pattern "
-            "(no /ee interaction XDM was captured while it ran)."
+            "(no /ee or /interact web.webinteraction.scroll was captured while it ran)."
         )
     return scenario
 
