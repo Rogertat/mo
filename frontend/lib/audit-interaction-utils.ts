@@ -1203,6 +1203,49 @@ function parseCtaLabelFromRow(row: AuditRowContext): string | undefined {
   return undefined
 }
 
+/** Adobe Launch Metadata column: button / form / search / dropdown interactions. */
+const LAUNCH_METADATA_FILTER_KEYS = new Set([
+  "button_click",
+  "card_click",
+  "text_link",
+  "logo_home",
+  "image_click",
+  "click_to_top",
+  "dropdown",
+  "search",
+  "form",
+])
+
+function isScrollInteractionRow(row: AuditRowContext): boolean {
+  const filterKey = String(row.interaction_filter_key || "").trim().toLowerCase()
+  const scenarioId = String(row.scenario_id || "").toLowerCase()
+  const type = deriveInteractionType(row.scenario_id, row.category, row.scenario_title)
+  return type === "Scroll" || filterKey === "scroll" || scenarioId.includes("scroll")
+}
+
+/** Whether Adobe Launch should show Metadata (tag/control context) for this row. */
+function isLaunchTagMetadataAllowed(row: AuditRowContext): boolean {
+  if (isScrollInteractionRow(row)) return false
+
+  const filterKey = String(row.interaction_filter_key || "").trim().toLowerCase()
+  if (filterKey) return LAUNCH_METADATA_FILTER_KEYS.has(filterKey)
+
+  const scenarioId = String(row.scenario_id || "").toLowerCase()
+  if (
+    scenarioId.includes("dropdown") ||
+    scenarioId.includes("search") ||
+    scenarioId.includes("form") ||
+    scenarioId === "button_click_tracking" ||
+    scenarioId.startsWith("cta_interaction_") ||
+    /^button_click/.test(scenarioId)
+  ) {
+    return true
+  }
+
+  const type = deriveInteractionType(row.scenario_id, row.category, row.scenario_title)
+  return type === "Click" || type === "Search" || type === "Form"
+}
+
 /** Metadata for Click rows: placement zone, section heading, and CTA label. */
 export function buildClickMetadataSummary(row: AuditRowContext): string {
   const meta =
@@ -1222,38 +1265,16 @@ export function buildClickMetadataSummary(row: AuditRowContext): string {
     if (parts.length) return parts.join(" | ")
   }
 
-  const scenarioId = String(row.scenario_id || "").toLowerCase()
   const sources = [row.details || "", row.recommendation || "", ...(row.evidence || [])]
 
-  // Aggregate summary row: list each tested CTA with placement + section heading.
-  if (scenarioId === "button_click_tracking") {
-    const pairs: string[] = []
-    for (const s of sources) {
-      const line = String(s)
-      const withPlacement = line.match(
-        /Placement:\s*"([^"]+)"\s*\|\s*CTA:\s*"([^"]+)"\s*\|\s*Section:\s*"([^"]+)"/i
-      )
-      if (withPlacement) {
-        pairs.push(`${withPlacement[1]}: "${withPlacement[3]}" → "${withPlacement[2]}"`)
-        continue
-      }
-      const pair = line.match(/CTA:\s*"([^"]+)"\s*\|\s*Section:\s*"([^"]+)"/i)
-      if (pair) {
-        pairs.push(`"${pair[2]}" → "${pair[1]}"`)
-        continue
-      }
-      const placeOnly = line.match(/Placement:\s*"([^"]+)"/i)
-      if (placeOnly) pairs.push(placeOnly[1])
-      const secOnly = line.match(/Section:\s*"([^"]+)"/i)
-      if (secOnly) pairs.push(`"${secOnly[1]}"`)
-    }
-    if (pairs.length) return pairs.slice(0, 4).join(" | ")
-  }
-
+  // Single tag context only (do not aggregate every CTA into Metadata).
   const metaFields = readClickMetadataFromElementMeta(row.element_metadata)
   const placement = parsePlacement(...sources) || metaFields.placement
   const section = parseSectionHeading(...sources) || metaFields.section
-  const cta = parseCtaLabelFromRow(row) || metaFields.cta
+  const cta =
+    parseCtaLabelFromRow(row) ||
+    parseCtaLabelFromEvidence(row.evidence) ||
+    metaFields.cta
   const parts: string[] = []
   if (placement) parts.push(`Placement: ${placement}`)
   if (section) parts.push(`Section: "${section}"`)
@@ -1427,53 +1448,72 @@ export function buildInfrastructureMetadata(row: AuditRowContext, pageUrl?: stri
 
 export function buildMetadataSummary(
   row: AuditRowContext,
-  pageUrl?: string
+  _pageUrl?: string
 ): string {
+  // Adobe Launch Metadata: button / form / search / dropdown tag context only (never scroll dumps).
+  if (!isLaunchTagMetadataAllowed(row)) {
+    return "Not Applicable"
+  }
+
+  const type = deriveInteractionType(row.scenario_id, row.category, row.scenario_title)
+  const filterKey = String(row.interaction_filter_key || "").trim().toLowerCase()
+  const scenarioId = String(row.scenario_id || "").toLowerCase()
+
+  if (type === "Form" || filterKey === "form" || scenarioId.includes("form")) {
+    const meta =
+      row.element_metadata && typeof row.element_metadata === "object"
+        ? (row.element_metadata as Record<string, unknown>)
+        : {}
+    const label = toPlainDisplayLabel(resolveFormMetadataLabel(row))
+    const section = resolveMetadataSection(row, meta)
+    if (label) {
+      return formatLabelWithSection(label, section, "form") || "Not Applicable"
+    }
+    const structuredForm = buildStructuredElementMetadata(row)
+    return structuredForm || "Not Applicable"
+  }
+
+  if (type === "Search" || filterKey === "search" || scenarioId.includes("search")) {
+    const label = toPlainDisplayLabel(
+      parseInteractionLabel(
+        row.details,
+        row.evidence,
+        row.scenario_title,
+        row.element_metadata
+      )
+    )
+    if (label && label !== "Issue" && !/^internal search$/i.test(label) && !/search/i.test(label)) {
+      return `Search: "${label}"`
+    }
+    const section = parseSectionHeading(
+      row.details || "",
+      row.recommendation || "",
+      ...(row.evidence || [])
+    )
+    if (section) return `Section: "${section}"`
+    const structuredSearch = buildStructuredElementMetadata(row)
+    return structuredSearch || "Not Applicable"
+  }
+
+  if (filterKey === "dropdown" || scenarioId.includes("dropdown")) {
+    const clickMeta = buildClickMetadataSummary(row)
+    if (clickMeta && clickMeta !== "-") return clickMeta
+    const structuredDropdown = buildStructuredElementMetadata(row)
+    return structuredDropdown || "Not Applicable"
+  }
+
+  // Button / click: prefer CTA tag metadata (placement / section / label).
+  const clickMeta = buildClickMetadataSummary(row)
+  if (clickMeta && clickMeta !== "-") return clickMeta
+
   const structured = buildStructuredElementMetadata(row)
   if (structured) return structured
 
   if (isInfrastructureScenarioId(row.scenario_id)) {
-    const infra = buildInfrastructureMetadata(row, pageUrl)
-    if (infra) return infra
+    return "Not Applicable"
   }
 
-  const type = deriveInteractionType(row.scenario_id, row.category, row.scenario_title)
-  if (type === "Click") {
-    const clickMeta = buildClickMetadataSummary(row)
-    if (clickMeta && clickMeta !== "-") return clickMeta
-  }
-
-  const label = parseInteractionLabel(
-    row.details,
-    row.evidence,
-    row.scenario_title,
-    row.element_metadata
-  )
-  const parts: string[] = []
-
-  if (label !== "—" && label !== "Issue") {
-    parts.push(`Element: "${label}"`)
-  }
-
-  const page = String(pageUrl || row.source_url || "").trim()
-  if (page) {
-    try {
-      const u = new URL(page)
-      parts.push(`Page: ${u.pathname || "/"}${u.search ? u.search : ""}`)
-    } catch {
-      parts.push(`Page: ${page.slice(0, 80)}`)
-    }
-  }
-
-  if (parts.length === 0) {
-    const det = String(row.ui_details || row.details || "").trim()
-    if (det && !/tracking calls after interaction/i.test(det)) {
-      return det.slice(0, 200)
-    }
-    return "—"
-  }
-
-  return parts.join(" | ")
+  return "Not Applicable"
 }
 
 function toCamelCase(str: string): string {
