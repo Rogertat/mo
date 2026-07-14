@@ -90,6 +90,34 @@ def test_store_and_resolve_roundtrip():
     assert creds.ims_org == "ORG@AdobeOrg"
 
 
+def test_resolve_accepts_scalar_user_id():
+    """Heal trigger passes actor_user_id (int) after close_read_session — must not touch ORM."""
+    store_deploy_credentials(ADMIN.id, VALID_CREDS)
+    creds = resolve_deploy_credentials(ADMIN.id)
+    assert creds.api_key == "cid"
+    assert creds.client_secret == "shh"
+
+
+def test_resolve_scalar_user_id_survives_detached_orm_user():
+    """Regression: getattr on a DetachedInstanceError-prone UserDB must be skipped when id is int."""
+    store_deploy_credentials(ADMIN.id, VALID_CREDS)
+
+    class _DetachedUser:
+        @property
+        def id(self):
+            raise Exception(
+                "Instance <UserDB> is not bound to a Session; "
+                "attribute refresh operation cannot proceed"
+            )
+
+    # Scalar path must work even if someone still holds a detached ORM-like object.
+    creds = resolve_deploy_credentials(ADMIN.id)
+    assert creds.api_key == "cid"
+
+    with pytest.raises(Exception, match="not bound to a Session"):
+        resolve_deploy_credentials(_DetachedUser())
+
+
 def test_store_rejects_incomplete_secrets():
     with pytest.raises(HTTPException) as exc:
         store_deploy_credentials(ADMIN.id, {"client_id": "cid"})

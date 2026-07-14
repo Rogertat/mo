@@ -283,11 +283,50 @@ export function readGapDetails(
   return []
 }
 
+/**
+ * Normalize probe labels like `<button> "Slide 2"` to plain text for UI columns.
+ * Keeps human-readable copy and strips HTML tags / telemetry wrappers.
+ */
+export function toPlainDisplayLabel(raw: string): string {
+  const input = String(raw || "").trim()
+  if (!input) return ""
+
+  // Prefer quoted text when present (CTA / Target Element format).
+  const quoted = input.match(/"([^"]+)"/)
+  if (quoted?.[1]?.trim()) {
+    return quoted[1].trim().slice(0, 120)
+  }
+
+  const attr = input.match(
+    /\[(?:aria-label|title|value|id|alt)="([^"]+)"\]/i
+  )
+  if (attr?.[1]?.trim()) {
+    return attr[1].trim().slice(0, 120)
+  }
+
+  let plain = input
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\[(?:section|placement)="[^"]*"\]/gi, " ")
+    .replace(/pos=\([^)]*\)/gi, " ")
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+
+  // Tag-only placeholders such as <cta>
+  if (!plain && /^<[^>]+>$/.test(input)) {
+    plain = input.slice(1, -1).trim()
+  }
+
+  return plain.slice(0, 120)
+}
+
 function parseCtaLabelFromScenarioTitle(scenarioTitle?: string): string | undefined {
   const match = String(scenarioTitle || "").match(
     /^(?:AEP|GTM)\s+Button\s+Click\s*-\s*(.+)$/i
   )
-  if (match?.[1]?.trim()) return match[1].trim().slice(0, 120)
+  if (match?.[1]?.trim()) {
+    return toPlainDisplayLabel(match[1].trim()).slice(0, 120) || undefined
+  }
   return undefined
 }
 
@@ -397,7 +436,7 @@ function resolveControlMetadataLabel(row: AuditRowContext): string {
       ? (row.element_metadata as Record<string, unknown>)
       : {}
   const fromAction = String(meta.action_label || "").trim()
-  if (fromAction) return fromAction.slice(0, 120)
+  if (fromAction) return toPlainDisplayLabel(fromAction).slice(0, 120)
 
   let label = String(meta.control_label || meta.text || "").trim()
   if (label.includes("|")) {
@@ -406,15 +445,15 @@ function resolveControlMetadataLabel(row: AuditRowContext): string {
       label = parts[0]
     }
   }
-  if (label) return label.slice(0, 120)
+  if (label) return toPlainDisplayLabel(label).slice(0, 120)
 
-  return (
+  const fallback =
     parseCtaLabelFromEvidence(row.evidence) ||
     parseCtaLabelFromScenarioTitle(row.scenario_title) ||
     parseCtaLabelFromRow(row) ||
     parseInteractionLabel(row.details, row.evidence, row.scenario_title, row.element_metadata) ||
     ""
-  )
+  return toPlainDisplayLabel(fallback).slice(0, 120)
 }
 
 function resolveFormMetadataLabel(row: AuditRowContext): string {
@@ -1000,38 +1039,43 @@ export function parseInteractionLabel(
   scenarioTitle?: string,
   elementMetadata?: Record<string, unknown> | null
 ): string {
-  const meta =
-    elementMetadata && typeof elementMetadata === "object" ? elementMetadata : null
-  const fromMeta = String(meta?.control_label || meta?.text || "").trim()
-  if (fromMeta) return fromMeta.slice(0, 120)
+  const resolve = (): string => {
+    const meta =
+      elementMetadata && typeof elementMetadata === "object" ? elementMetadata : null
+    const fromMeta = String(meta?.control_label || meta?.text || "").trim()
+    if (fromMeta) return fromMeta.slice(0, 120)
 
-  const sources = [
-    String(details || ""),
-    ...(evidence || []).map((e) => String(e)),
-  ]
-  for (const src of sources) {
-    // Probe telemetry ("Tracking calls after interaction: 0") must not be parsed as a label.
-    if (/tracking calls after interaction/i.test(src)) continue
-    const cta = src.match(/\bCTA\s+"([^"]+)"/i)
-    if (cta?.[1]?.trim()) return cta[1].trim()
-    // Probe rows carry their control label as a "Control: <label>" evidence line.
-    const control = src.match(/^Control:\s*(.+)$/im)
-    if (control?.[1]?.trim()) return control[1].trim().slice(0, 120)
-    const quoted = src.match(/(?:^|[\n•]\s*)Interaction:\s*(.+)$/im)
-    if (quoted?.[1]?.trim()) return quoted[1].trim().slice(0, 120)
-    const form = src.match(/\bform\s+"([^"]+)"/i)
-    if (form?.[1]?.trim()) return form[1].trim()
+    const sources = [
+      String(details || ""),
+      ...(evidence || []).map((e) => String(e)),
+    ]
+    for (const src of sources) {
+      // Probe telemetry ("Tracking calls after interaction: 0") must not be parsed as a label.
+      if (/tracking calls after interaction/i.test(src)) continue
+      const cta = src.match(/\bCTA\s+"([^"]+)"/i)
+      if (cta?.[1]?.trim()) return cta[1].trim()
+      // Probe rows carry their control label as a "Control: <label>" evidence line.
+      const control = src.match(/^Control:\s*(.+)$/im)
+      if (control?.[1]?.trim()) return control[1].trim().slice(0, 120)
+      const quoted = src.match(/(?:^|[\n•]\s*)Interaction:\s*(.+)$/im)
+      if (quoted?.[1]?.trim()) return quoted[1].trim().slice(0, 120)
+      const form = src.match(/\bform\s+"([^"]+)"/i)
+      if (form?.[1]?.trim()) return form[1].trim()
+    }
+
+    const det = String(details || "")
+    const bullet = det.match(/^•\s*Interaction:\s*(.+)$/im)
+    if (bullet?.[1]?.trim()) return bullet[1].trim().slice(0, 120)
+
+    const title = String(scenarioTitle || "").trim()
+    // Never render an em dash in the Interaction column; fall back to scenario title.
+    // (If we want to hide generic titles, do that in UI copy, not by blanking the label.)
+    if (title) return title.slice(0, 120)
+    return "Issue"
   }
 
-  const det = String(details || "")
-  const bullet = det.match(/^•\s*Interaction:\s*(.+)$/im)
-  if (bullet?.[1]?.trim()) return bullet[1].trim().slice(0, 120)
-
-  const title = String(scenarioTitle || "").trim()
-  // Never render an em dash in the Interaction column; fall back to scenario title.
-  // (If we want to hide generic titles, do that in UI copy, not by blanking the label.)
-  if (title) return title.slice(0, 120)
-  return "Issue"
+  const resolved = resolve()
+  return toPlainDisplayLabel(resolved) || resolved
 }
 
 function isPageLoadAudit(scenarioId: string, category: string): boolean {
@@ -1159,6 +1203,49 @@ function parseCtaLabelFromRow(row: AuditRowContext): string | undefined {
   return undefined
 }
 
+/** Adobe Launch Metadata column: button / form / search / dropdown interactions. */
+const LAUNCH_METADATA_FILTER_KEYS = new Set([
+  "button_click",
+  "card_click",
+  "text_link",
+  "logo_home",
+  "image_click",
+  "click_to_top",
+  "dropdown",
+  "search",
+  "form",
+])
+
+function isScrollInteractionRow(row: AuditRowContext): boolean {
+  const filterKey = String(row.interaction_filter_key || "").trim().toLowerCase()
+  const scenarioId = String(row.scenario_id || "").toLowerCase()
+  const type = deriveInteractionType(row.scenario_id, row.category, row.scenario_title)
+  return type === "Scroll" || filterKey === "scroll" || scenarioId.includes("scroll")
+}
+
+/** Whether Adobe Launch should show Metadata (tag/control context) for this row. */
+function isLaunchTagMetadataAllowed(row: AuditRowContext): boolean {
+  if (isScrollInteractionRow(row)) return false
+
+  const filterKey = String(row.interaction_filter_key || "").trim().toLowerCase()
+  if (filterKey) return LAUNCH_METADATA_FILTER_KEYS.has(filterKey)
+
+  const scenarioId = String(row.scenario_id || "").toLowerCase()
+  if (
+    scenarioId.includes("dropdown") ||
+    scenarioId.includes("search") ||
+    scenarioId.includes("form") ||
+    scenarioId === "button_click_tracking" ||
+    scenarioId.startsWith("cta_interaction_") ||
+    /^button_click/.test(scenarioId)
+  ) {
+    return true
+  }
+
+  const type = deriveInteractionType(row.scenario_id, row.category, row.scenario_title)
+  return type === "Click" || type === "Search" || type === "Form"
+}
+
 /** Metadata for Click rows: placement zone, section heading, and CTA label. */
 export function buildClickMetadataSummary(row: AuditRowContext): string {
   const meta =
@@ -1169,45 +1256,25 @@ export function buildClickMetadataSummary(row: AuditRowContext): string {
     const parts: string[] = []
     const placement = formatPlacementId(String(meta.placement_id || ""))
     const section = String(meta.section_heading || "").trim()
-    const label = String(meta.control_label || meta.text || "").trim()
+    const label = toPlainDisplayLabel(
+      String(meta.control_label || meta.text || "").trim()
+    )
     if (placement) parts.push(`Placement: ${placement}`)
     if (section) parts.push(`Section: "${section}"`)
     if (label) parts.push(`CTA: "${label}"`)
     if (parts.length) return parts.join(" | ")
   }
 
-  const scenarioId = String(row.scenario_id || "").toLowerCase()
   const sources = [row.details || "", row.recommendation || "", ...(row.evidence || [])]
 
-  // Aggregate summary row: list each tested CTA with placement + section heading.
-  if (scenarioId === "button_click_tracking") {
-    const pairs: string[] = []
-    for (const s of sources) {
-      const line = String(s)
-      const withPlacement = line.match(
-        /Placement:\s*"([^"]+)"\s*\|\s*CTA:\s*"([^"]+)"\s*\|\s*Section:\s*"([^"]+)"/i
-      )
-      if (withPlacement) {
-        pairs.push(`${withPlacement[1]}: "${withPlacement[3]}" → "${withPlacement[2]}"`)
-        continue
-      }
-      const pair = line.match(/CTA:\s*"([^"]+)"\s*\|\s*Section:\s*"([^"]+)"/i)
-      if (pair) {
-        pairs.push(`"${pair[2]}" → "${pair[1]}"`)
-        continue
-      }
-      const placeOnly = line.match(/Placement:\s*"([^"]+)"/i)
-      if (placeOnly) pairs.push(placeOnly[1])
-      const secOnly = line.match(/Section:\s*"([^"]+)"/i)
-      if (secOnly) pairs.push(`"${secOnly[1]}"`)
-    }
-    if (pairs.length) return pairs.slice(0, 4).join(" | ")
-  }
-
+  // Single tag context only (do not aggregate every CTA into Metadata).
   const metaFields = readClickMetadataFromElementMeta(row.element_metadata)
   const placement = parsePlacement(...sources) || metaFields.placement
   const section = parseSectionHeading(...sources) || metaFields.section
-  const cta = parseCtaLabelFromRow(row) || metaFields.cta
+  const cta =
+    parseCtaLabelFromRow(row) ||
+    parseCtaLabelFromEvidence(row.evidence) ||
+    metaFields.cta
   const parts: string[] = []
   if (placement) parts.push(`Placement: ${placement}`)
   if (section) parts.push(`Section: "${section}"`)
@@ -1381,53 +1448,72 @@ export function buildInfrastructureMetadata(row: AuditRowContext, pageUrl?: stri
 
 export function buildMetadataSummary(
   row: AuditRowContext,
-  pageUrl?: string
+  _pageUrl?: string
 ): string {
+  // Adobe Launch Metadata: button / form / search / dropdown tag context only (never scroll dumps).
+  if (!isLaunchTagMetadataAllowed(row)) {
+    return "Not Applicable"
+  }
+
+  const type = deriveInteractionType(row.scenario_id, row.category, row.scenario_title)
+  const filterKey = String(row.interaction_filter_key || "").trim().toLowerCase()
+  const scenarioId = String(row.scenario_id || "").toLowerCase()
+
+  if (type === "Form" || filterKey === "form" || scenarioId.includes("form")) {
+    const meta =
+      row.element_metadata && typeof row.element_metadata === "object"
+        ? (row.element_metadata as Record<string, unknown>)
+        : {}
+    const label = toPlainDisplayLabel(resolveFormMetadataLabel(row))
+    const section = resolveMetadataSection(row, meta)
+    if (label) {
+      return formatLabelWithSection(label, section, "form") || "Not Applicable"
+    }
+    const structuredForm = buildStructuredElementMetadata(row)
+    return structuredForm || "Not Applicable"
+  }
+
+  if (type === "Search" || filterKey === "search" || scenarioId.includes("search")) {
+    const label = toPlainDisplayLabel(
+      parseInteractionLabel(
+        row.details,
+        row.evidence,
+        row.scenario_title,
+        row.element_metadata
+      )
+    )
+    if (label && label !== "Issue" && !/^internal search$/i.test(label) && !/search/i.test(label)) {
+      return `Search: "${label}"`
+    }
+    const section = parseSectionHeading(
+      row.details || "",
+      row.recommendation || "",
+      ...(row.evidence || [])
+    )
+    if (section) return `Section: "${section}"`
+    const structuredSearch = buildStructuredElementMetadata(row)
+    return structuredSearch || "Not Applicable"
+  }
+
+  if (filterKey === "dropdown" || scenarioId.includes("dropdown")) {
+    const clickMeta = buildClickMetadataSummary(row)
+    if (clickMeta && clickMeta !== "-") return clickMeta
+    const structuredDropdown = buildStructuredElementMetadata(row)
+    return structuredDropdown || "Not Applicable"
+  }
+
+  // Button / click: prefer CTA tag metadata (placement / section / label).
+  const clickMeta = buildClickMetadataSummary(row)
+  if (clickMeta && clickMeta !== "-") return clickMeta
+
   const structured = buildStructuredElementMetadata(row)
   if (structured) return structured
 
   if (isInfrastructureScenarioId(row.scenario_id)) {
-    const infra = buildInfrastructureMetadata(row, pageUrl)
-    if (infra) return infra
+    return "Not Applicable"
   }
 
-  const type = deriveInteractionType(row.scenario_id, row.category, row.scenario_title)
-  if (type === "Click") {
-    const clickMeta = buildClickMetadataSummary(row)
-    if (clickMeta && clickMeta !== "-") return clickMeta
-  }
-
-  const label = parseInteractionLabel(
-    row.details,
-    row.evidence,
-    row.scenario_title,
-    row.element_metadata
-  )
-  const parts: string[] = []
-
-  if (label !== "—" && label !== "Issue") {
-    parts.push(`Element: "${label}"`)
-  }
-
-  const page = String(pageUrl || row.source_url || "").trim()
-  if (page) {
-    try {
-      const u = new URL(page)
-      parts.push(`Page: ${u.pathname || "/"}${u.search ? u.search : ""}`)
-    } catch {
-      parts.push(`Page: ${page.slice(0, 80)}`)
-    }
-  }
-
-  if (parts.length === 0) {
-    const det = String(row.ui_details || row.details || "").trim()
-    if (det && !/tracking calls after interaction/i.test(det)) {
-      return det.slice(0, 200)
-    }
-    return "—"
-  }
-
-  return parts.join(" | ")
+  return "Not Applicable"
 }
 
 function toCamelCase(str: string): string {

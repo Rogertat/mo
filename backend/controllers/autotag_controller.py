@@ -3768,10 +3768,11 @@ async def trigger_adobe_implementation(
         if not project_data.get("goals"):
             project_data = project_details if isinstance(project_details, dict) else {}
 
-        # D4: resolve session credentials while current_user is still session-bound.
-        # close_read_session expires ORM attrs; touching current_user after that raises
-        # DetachedInstanceError (AEP path already resolves before any teardown).
-        launch_credentials = resolve_deploy_credentials(current_user, schema_details)
+        # D4: resolve from the scalar actor id captured at request start — never pass the
+        # ORM UserDB here. repoint_deploy_request_config may db.commit() (expire_on_commit)
+        # and close_read_session detaches everything; getattr on current_user after that
+        # raises DetachedInstanceError.
+        launch_credentials = resolve_deploy_credentials(actor_user_id, schema_details)
 
         # Release the request DB connection before Adobe API calls that may take minutes.
         close_read_session(db, context="Adobe heal trigger verification")
@@ -4344,6 +4345,7 @@ async def preview_aep_heal(
     only (428 when absent) — same gate as the heal itself.
     """
     require_admin_deployer(current_user)
+    actor_user_id, _actor_email = actor_fields(current_user)
     try:
         config = db.get(AutotagConfigureDB, request.config_id)
         if not config:
@@ -4357,8 +4359,8 @@ async def preview_aep_heal(
             raise HTTPException(status_code=400, detail=f"Invalid configuration data: {str(e)}")
 
         # D4: previews use the admin's per-login session credentials only — 428 when absent,
-        # exactly like the heal run the preview describes.
-        deploy_credentials = resolve_deploy_credentials(current_user, schema_details)
+        # exactly like the heal run the preview describes. Resolve by scalar id (not ORM).
+        deploy_credentials = resolve_deploy_credentials(actor_user_id, schema_details)
 
         property_id = resolve_configured_launch_property_id(schema_details)
         if not property_id:
@@ -4440,8 +4442,8 @@ async def trigger_aep_implementation(
             raise HTTPException(status_code=400, detail=f"Invalid configuration data: {str(e)}")
 
         # D4: heal runs use the admin's per-login session credentials only (428
-        # when absent) — resolved BEFORE any state is stamped or consumed.
-        deploy_credentials = resolve_deploy_credentials(current_user, schema_details)
+        # when absent) — resolved by scalar id (repoint may commit/expire ORM UserDB).
+        deploy_credentials = resolve_deploy_credentials(actor_user_id, schema_details)
 
         property_id = resolve_configured_launch_property_id(schema_details)
 
@@ -4768,8 +4770,9 @@ async def rollback_aep_implementation(
         except (json.JSONDecodeError, TypeError):
             stored_schema = {}
         # D4: rollbacks use the admin's per-login session credentials only (428
-        # when absent) — raised BEFORE the approval is consumed.
-        rollback_credentials = resolve_deploy_credentials(current_user, stored_schema)
+        # when absent) — raised BEFORE the approval is consumed. Scalar id avoids
+        # DetachedInstanceError if the ORM UserDB is expired.
+        rollback_credentials = resolve_deploy_credentials(actor_user_id, stored_schema)
         rollback_service = AutotagService()
         rollback_token = await rollback_service.authenticate(rollback_credentials)
         raw_tags_client = get_tags_client(
@@ -4932,7 +4935,7 @@ async def rollback_adobe_implementation(
             )
         except (json.JSONDecodeError, TypeError):
             rollback_stored_schema = {}
-        rollback_credentials = resolve_deploy_credentials(current_user, rollback_stored_schema)
+        rollback_credentials = resolve_deploy_credentials(actor_user_id, rollback_stored_schema)
         if request.deploy_request_id:
             rollback_run_id = _rollback_run_id(request.config_id)
             consume_approved_request(
