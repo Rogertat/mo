@@ -30,6 +30,14 @@ interface User {
   role: string
 }
 
+type SidebarNavItem = {
+  title: string
+  url: string
+  icon: typeof Home
+  matchPaths: string[]
+  badgeCount?: number
+}
+
 export function AppSidebar() {
   const pathname = useLocation().pathname
   const { toggleSidebar, state, setOpen, isMobile } = useSidebar()
@@ -97,7 +105,7 @@ export function AppSidebar() {
   // }, [isAdmin])
   // useVisibleInterval(refreshPendingApprovals, 30_000)
 
-  const menuItems = [
+  const menuItems: SidebarNavItem[] = [
     {
       title: "Dashboard",
       url: "/",
@@ -207,7 +215,7 @@ export function AppSidebar() {
                         <item.icon className={`h-4 w-4 ${iconAlignmentClasses[item.title] || ""} ${isMenuItemActive(item) ? 'text-green-600' : ''}`} />
                       </span>
                       <span className={`text-sm font-medium ${isMenuItemActive(item) ? 'text-green-600' : ''}`}>{item.title}</span>
-                      {"badgeCount" in item && (item.badgeCount ?? 0) > 0 ? (
+                      {typeof item.badgeCount === "number" && item.badgeCount > 0 ? (
                         <span className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-amber-500 px-1.5 text-[0.65rem] font-semibold text-white">
                           {item.badgeCount}
                         </span>

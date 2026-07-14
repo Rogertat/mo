@@ -158,10 +158,17 @@ def resolve_deploy_credentials(
     The 428 + credentials dialog remain the fallback for a config whose saved connection carries
     no usable secret material. ``company_id`` is still backfilled from the schema when the session
     entry lacks it (deployment context, not a secret).
+
+    Prefer a plain ``int`` user id from the caller — after ``db.commit()`` / ``close_read_session``
+    the ORM ``UserDB`` may be expired or detached and ``getattr(user, "id")`` raises
+    DetachedInstanceError.
     """
-    user_id = getattr(user, "id", None)
-    if user_id is None and isinstance(user, int):
+    if isinstance(user, int):
         user_id = user
+    elif user is None:
+        user_id = None
+    else:
+        user_id = getattr(user, "id", None)
     entry = None
     if user_id is not None:
         with _guard:

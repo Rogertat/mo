@@ -6,6 +6,7 @@ import {
   getAuditDetailDisplay,
   getMistrackedDetailDisplay,
   parseInteractionLabel,
+  toPlainDisplayLabel,
   buildClickMetadataSummary,
   buildAepMetadataSummary,
   buildScopedInteractionMetadataSummary,
@@ -30,6 +31,35 @@ describe("audit-interaction-utils", () => {
     expect(
       parseInteractionLabel('CTA "Talk to Us" was clicked but no GA4 collect hit was detected')
     ).toBe("Talk to Us")
+  })
+
+  it("strips HTML tags from Tracking Event / interaction labels", () => {
+    expect(toPlainDisplayLabel('<button> "Slide 2"')).toBe("Slide 2")
+    expect(toPlainDisplayLabel('<a> "View All Articles"')).toBe("View All Articles")
+    expect(toPlainDisplayLabel('<a> "Read More ?"')).toBe("Read More ?")
+    expect(toPlainDisplayLabel('<button> [aria-label="Subscribe"]')).toBe("Subscribe")
+    expect(toPlainDisplayLabel("<cta>")).toBe("cta")
+    expect(
+      parseInteractionLabel("", [], "Button Click Tracking", {
+        control_label: '<button> "Subscribe"',
+      })
+    ).toBe("Subscribe")
+    expect(
+      enrichAuditRow(
+        {
+          scenario_id: "cta_interaction_1",
+          scenario_title: "Button Click Tracking",
+          category: "Interaction Tracking",
+          status: "FAIL",
+          details: 'Target Element: <button> "Slide 2"',
+          element_metadata: { control_label: '<button> "Slide 2"' },
+        },
+        "https://example.com",
+        [],
+        "adobe_analytics",
+        "Missing"
+      ).interaction
+    ).toBe("Slide 2")
   })
 
   it("uses Scroll Depth Tracking as interaction label (not em dash)", () => {
@@ -723,7 +753,7 @@ describe("audit-interaction-utils", () => {
     expect(enriched.metadata).toBe("Not Applicable")
   })
 
-  it("builds aggregate button_click_tracking metadata from per-CTA evidence", () => {
+  it("builds button_click_tracking metadata from a single tag context (not all CTAs)", () => {
     const md = buildClickMetadataSummary({
       scenario_id: "button_click_tracking",
       evidence: [
@@ -731,8 +761,74 @@ describe("audit-interaction-utils", () => {
         'CTA: "Explore Business" | Section: "Grow with Confidence"',
       ],
     })
-    expect(md).toContain("Grow with Confidence")
-    expect(md).toContain("Talk to Us")
+    expect(md).toContain('CTA: "Talk to Us"')
+    expect(md).toContain('Section: "Grow with Confidence"')
+    expect(md).not.toContain("Explore Business")
+    expect(md).not.toContain("→")
+  })
+
+  it("Adobe Launch metadata is Not Applicable for scroll rows", () => {
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "scroll_depth_tracking",
+        scenario_title: "Scroll Depth Tracking",
+        category: "Form & Engagement Tracking Audit",
+        status: "WARN",
+        details: "Scroll depth analysis completed",
+        interaction_filter_key: "scroll",
+      },
+      "https://example.com/page",
+      [],
+      "adobe_launch",
+      "Mistracked"
+    )
+    expect(enriched.metadata).toBe("Not Applicable")
+  })
+
+  it("Adobe Launch metadata keeps button tag context only", () => {
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "cta_interaction_1",
+        scenario_title: "Button Click Tracking",
+        category: "Interaction Tracking",
+        status: "FAIL",
+        interaction_filter_key: "button_click",
+        element_metadata: {
+          control_label: "Subscribe",
+          section_heading: "Newsletter",
+          placement_id: "footer",
+        },
+      },
+      "https://example.com/",
+      [],
+      "adobe_launch",
+      "Dark Data"
+    )
+    expect(enriched.metadata).toContain('CTA: "Subscribe"')
+    expect(enriched.metadata).toContain('Section: "Newsletter"')
+    expect(enriched.metadata).not.toContain("Page:")
+  })
+
+  it("Adobe Launch metadata includes form tag context", () => {
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "form_tracking_analysis",
+        scenario_title: "Form Tracking Analysis",
+        category: "Form & Engagement Tracking Audit",
+        status: "FAIL",
+        interaction_filter_key: "form",
+        element_metadata: {
+          control_label: "Contact Us",
+          section_heading: "Get in Touch",
+          form_name: "Contact Us",
+        },
+      },
+      "https://example.com/",
+      [],
+      "adobe_launch",
+      "Dark Data"
+    )
+    expect(enriched.metadata).toBe('form is Contact Us section is Get in Touch')
   })
 
   it("shows Unclassified when interaction_filter_key is null", () => {
@@ -862,7 +958,7 @@ describe("audit-interaction-utils", () => {
       "gtm",
       "Dark Data"
     )
-    expect(enriched.interactionType).toBe("CTA Click")
+    expect(enriched.interactionType).toBe("Button click")
     expect(enriched.interaction).toBe("cta_click")
     expect(enriched.issueType).toBe("Dark Data")
     expect(enriched.metadata).toBe('cta is Get Started section is Grow with Confidence')
