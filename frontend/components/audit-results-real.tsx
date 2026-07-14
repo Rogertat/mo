@@ -4117,41 +4117,22 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     };
   }, [auditData, trackingIds, urlGroups]);
 
-  const johariCounts = React.useMemo(() => {
-    const allRows = urlGroups.flatMap((ug: any) =>
-      (ug.allCategories || []).flatMap((cat: any) =>
-        (cat.iterations || []).map((it: any) => ({
-          scenario_id: it.scenario_id,
-          scenario_title: it.scenario_title,
-          status: it.status,
-          details: getMistrackedDetailDisplay(
-            it.scenario_id,
-            it.ui_details,
-            it.details,
-            it.recommendation,
-            it.status,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            resolvedAuditType || deployPlatform
-          ),
-        }))
-      )
-    )
-
-    const counts = { total: 0, open: 0, blind: 0, hiddenUnknown: 0, orphan: 0 }
-    allRows.forEach((r: any) => {
-      const status = String(r.status || "").toUpperCase()
-      if (status === "PASS") counts.open += 1
-      else if (status === "WARN") counts.blind += 1
-      else if (status === "FAIL") counts.hiddenUnknown += 1
-      else if (status === "ORPHAN") counts.orphan += 1
-    })
-    counts.total = counts.open + counts.blind + counts.hiddenUnknown + counts.orphan
-    return counts
-  }, [urlGroups])
+  const johariCounts = React.useMemo(
+    () =>
+      computeJohariCountsFromUrlGroups(urlGroups, {
+        goalMetrics,
+        auditType: resolvedAuditType,
+        showInfrastructureIssues,
+        interactionScope: activeInteractionScope,
+      }),
+    [
+      urlGroups,
+      goalMetrics,
+      resolvedAuditType,
+      showInfrastructureIssues,
+      activeInteractionScope,
+    ]
+  )
 
   const handleDownloadReport = async (format: "csv" | "xlsx" | "pdf" = "csv") => {
     if (!auditData || !canDownloadReport) return
@@ -5599,7 +5580,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                         <thead>
                           <tr className="border-b border-gray-200 bg-white">
                             <th className={AUDIT_TABLE_HEADER_CLASS}>Interaction Type</th>
-                            <th className={AUDIT_TABLE_HEADER_CLASS}>Error</th>
+                            <th className={AUDIT_TABLE_HEADER_CLASS}>Tracking Event</th>
                             <th className={`${AUDIT_TABLE_HEADER_CLASS} w-[130px] max-w-[130px]`}>Metadata</th>
                             <th className={AUDIT_TABLE_HEADER_CLASS}>Issue Type</th>
                             <th className={`${AUDIT_TABLE_HEADER_CLASS} min-w-[200px]`}>Detail</th>

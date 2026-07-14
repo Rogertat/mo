@@ -71,4 +71,42 @@ describe("computeJohariCountsFromUrlGroups", () => {
     expect(counts.total).toBe(3)
     expect(counts.open).toBe(2)
   })
+
+  it("includes INFO (Not Present) rows in overview total but not quadrant buckets", () => {
+    const groupsWithInfo = [
+      {
+        url: "https://example.com/",
+        allCategories: [
+          {
+            category: "Interactions",
+            iterations: [
+              {
+                scenario_id: "aep_page_view",
+                scenario_title: "Page Load",
+                status: "PASS",
+                interaction_filter_key: "page_load",
+              },
+              {
+                scenario_id: "aep_whatsapp",
+                scenario_title: "Click to WhatsApp",
+                status: "INFO",
+                interaction_filter_key: "click_whatsapp",
+              },
+            ],
+          },
+        ],
+      },
+    ]
+    const counts = computeJohariCountsFromUrlGroups(groupsWithInfo, {
+      goalMetrics: [],
+      auditType: "aep_websdk",
+    })
+    expect(counts).toEqual({
+      total: 2,
+      open: 1,
+      blind: 0,
+      hiddenUnknown: 0,
+      orphan: 0,
+    })
+  })
 })
