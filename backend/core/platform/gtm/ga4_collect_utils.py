@@ -50,6 +50,20 @@ GA4_CTA_LINK_PROOF_EVENT_NAMES = frozenset(
     }
 )
 
+# Automatic / outbound-style events — tracking fired but not intentional CTA naming.
+# Parallel to Adobe AppMeasurement pe=lnk_e (exit link → Mis-Track).
+GA4_OUTBOUND_EXIT_EVENT_NAMES = frozenset(
+    {
+        "outbound_link",
+        "exit_link",
+        "external_link",
+        "outbound",
+        "exit",
+        # GA4 Enhanced Measurement auto outbound click (en=click + outbound params).
+        "click",
+    }
+)
+
 
 def normalize_ga4_event_name(raw: str) -> str:
     try:
@@ -119,6 +133,74 @@ def gtm_click_proof_event_names(pushes: List[Dict[str, Any]]) -> List[str]:
         seen.add(key)
         names.append(raw)
     return names
+
+
+def _truthy_ep_flag(value: Any) -> bool:
+    text = str(value or "").strip().lower()
+    return text in {"1", "true", "yes", "y"}
+
+
+def is_ga4_outbound_exit_style_event_name(norm_name: str) -> bool:
+    """True for automatic outbound/exit-style GA4 names (Mis-Track, not Accurate)."""
+    name = normalize_ga4_event_name(norm_name)
+    if not name:
+        return False
+    if name in GA4_OUTBOUND_EXIT_EVENT_NAMES:
+        return True
+    if "outbound" in name or name.startswith("exit_") or name.endswith("_exit"):
+        return True
+    return False
+
+
+def is_ga4_preferred_intentional_click_event_name(norm_name: str) -> bool:
+    """Intentional CTA naming — Accurate. Excludes bare Enhanced Measurement ``click``."""
+    name = normalize_ga4_event_name(norm_name)
+    if not name or is_ga4_baseline_event_name(name):
+        return False
+    if name in ("file_download", "form_submit", "generate_lead"):
+        return True
+    if name == "click" or is_ga4_outbound_exit_style_event_name(name):
+        return False
+    return "click" in name or name.endswith("_click")
+
+
+def is_ga4_outbound_exit_push(push: Dict[str, Any]) -> bool:
+    """True when a GA4/DL push is automatic outbound/exit tracking."""
+    if not isinstance(push, dict):
+        return False
+    norm = normalize_ga4_event_name(ga4_event_name_from_push(push))
+    if not norm or not is_ga4_click_proof_event_name(norm):
+        return False
+    if is_ga4_preferred_intentional_click_event_name(norm):
+        return False
+    if is_ga4_outbound_exit_style_event_name(norm):
+        return True
+    # Enhanced Measurement sometimes stamps outbound on other names.
+    if _truthy_ep_flag(push.get("ep.outbound")) or _truthy_ep_flag(push.get("outbound")):
+        return True
+    return False
+
+
+def gtm_click_proofs_are_outbound_exit_only(pushes: List[Dict[str, Any]]) -> bool:
+    """True when click proof exists and every proof hit is outbound/exit-style (no intentional CTA)."""
+    proof_pushes = [
+        push
+        for push in (pushes or [])
+        if isinstance(push, dict)
+        and is_ga4_click_proof_event_name(
+            normalize_ga4_event_name(ga4_event_name_from_push(push))
+        )
+    ]
+    if not proof_pushes:
+        return False
+    if any(
+        is_ga4_preferred_intentional_click_event_name(
+            normalize_ga4_event_name(ga4_event_name_from_push(push))
+        )
+        for push in proof_pushes
+    ):
+        return False
+    return all(is_ga4_outbound_exit_push(push) for push in proof_pushes)
 
 
 def is_gtm_click_interaction_filter_key(filter_key: str) -> bool:

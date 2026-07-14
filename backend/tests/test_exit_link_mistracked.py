@@ -56,6 +56,15 @@ def test_launch_cta_exit_link_is_warn_mistracked():
                 popup_detected=False,
                 timeout_occurred=False,
                 inventory_item={"interaction_filter_key": "click_phone"},
+                link_beacons=[
+                    {
+                        "url": (
+                            "https://example.sc.omtrdc.net/b/ss/rsid/1/JS-2.0.0/s123?"
+                            "pe=lnk_e&pev2=tel%3A%2B9118001234567"
+                        ),
+                        "post_data": "",
+                    }
+                ],
             )
         ]
     )
@@ -68,3 +77,47 @@ def test_launch_cta_exit_link_is_warn_mistracked():
     assert scenarios, "expected per-click CTA scenarios"
     assert scenarios[0]["status"] == "WARN"
     assert "exit" in str(scenarios[0].get("ui_details") or "").lower()
+
+
+def test_launch_cta_exit_link_prescriptive_stays_mistracked():
+    """Prescriptive enrich must not upgrade exit-only to Accurate (PASS)."""
+    from core.interaction.cta_engine import _aggregate_launch_cta_worker_results
+
+    exit_url = (
+        "https://example.sc.omtrdc.net/b/ss/rsid/1/JS-2.0.0/s123?"
+        "pe=lnk_e&pev2=tel%3A%2B9118001234567"
+    )
+    results = _aggregate_launch_cta_worker_results(
+        [
+            WorkerResult(
+                worker_id=1,
+                iteration=0,
+                success=True,
+                button_info='<a> "+91 1800 123 4567"',
+                tracking_calls=1,
+                has_link_tracking=True,
+                link_type="lnk_e (Exit Link)",
+                error=None,
+                navigation_occurred=False,
+                popup_detected=False,
+                timeout_occurred=False,
+                inventory_item={"interaction_filter_key": "click_phone"},
+                link_beacons=[{"url": exit_url, "post_data": ""}],
+            )
+        ]
+    )
+    payload = _build_launch_cta_analysis_response(
+        results,
+        prescriptive_mode=True,
+        platform="adobe_launch",
+    )
+    scenarios = [
+        s
+        for s in payload.get("cta_scenarios") or []
+        if s.get("scenario_id") != "button_tracking_summary"
+    ]
+    assert scenarios, "expected per-click CTA scenarios"
+    assert scenarios[0]["status"] == "WARN"
+    assert scenarios[0].get("gap_code") in {None, "exit_link"} or "exit" in str(
+        scenarios[0].get("ui_details") or ""
+    ).lower()

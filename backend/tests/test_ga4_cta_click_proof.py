@@ -42,6 +42,14 @@ def test_classic_click_names_still_count_as_accurate():
     assert ga4_cta_proof_tracking_status("nav_click") == "PASS"
 
 
+def test_enhanced_measurement_click_is_mistracked_not_accurate():
+    assert is_ga4_cta_click_proof_event_name("click") is True
+    assert is_ga4_cta_preferred_click_style_event_name("click") is False
+    assert is_ga4_cta_link_style_event_name("click") is True
+    assert ga4_cta_proof_tracking_status("click") == "WARN"
+    assert ga4_cta_proof_tracking_status("outbound_link") == "WARN"
+
+
 def test_internalcampaignclick_counts_as_cta_click_proof():
     assert is_ga4_cta_click_proof_event_name("internalcampaignclick") is True
     assert is_ga4_cta_click_proof_event_name(

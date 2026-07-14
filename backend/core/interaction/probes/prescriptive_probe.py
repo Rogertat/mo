@@ -8,6 +8,7 @@ from core.interaction.probes.beacon_capture import capture_tracking_during
 from core.interaction.probes.probe_common import build_probe_scenario
 from core.contract.blueprint.defaults import PLATFORM_ADOBE_LAUNCH
 from core.contract.comparator import (
+    GAP_EXIT_LINK,
     GAP_MISSING_DATALAYER,
     GAP_MISSING_TRACKING,
     GAP_NO_BLUEPRINT,
@@ -43,13 +44,44 @@ def _try_adobe_launch_beacon_heal_proof(
 
     Blueprint DL fallback stays disabled; compare() with the blueprint contract
     accepts custom/download link beacons as heal proof.
+
+    Exit-link-only (lnk_e) compare results are Mis-Track (WARN), not heal PASS.
     """
     if not _is_adobe_launch_platform(platform) or expected is None:
         return None
     if not list(getattr(observed, "beacons", None) or []):
         return None
     result = compare(expected, observed)
-    if str(result.status or "").upper() not in {"PASS", "WARN"}:
+    status = str(result.status or "").upper()
+    gap = str(result.gap_code or "").strip().lower()
+
+    # Exit-only → Mistracked; surface WARN without calling it heal proof.
+    if status == "WARN" and gap == GAP_EXIT_LINK:
+        evidence = list(scenario.get("evidence") or [])
+        evidence.append("Only automatic exit-link beacon(s) (pe=lnk_e) observed")
+        scenario["evidence"] = evidence
+        scenario = apply_comparison_to_scenario(
+            scenario,
+            expected=expected,
+            result=result,
+            prescriptive_mode=True,
+            ui_context=ui_context,
+        )
+        scenario["expected_event_name"] = str(
+            getattr(expected, "datalayer_event_name", "") or ""
+        )
+        scenario["expected_event_source"] = "exit_link_mistracked"
+        scenario["ui_details"] = (
+            "Exit Link (lnk_e) fired — mistracked; "
+            "expected Custom Link (lnk_o) click tracking"
+        )
+        scenario["recommendation"] = (
+            "Replace automatic exit-link (lnk_e) with intentional custom link "
+            "(lnk_o) click tracking for this interaction"
+        )
+        return scenario
+
+    if status not in {"PASS", "WARN"}:
         return None
     evidence = list(scenario.get("evidence") or [])
     evidence.append(
@@ -587,15 +619,22 @@ async def _evaluate_probe_interaction_core(
         tracking_count=tracking_count,
         status=signal_status,
     )
-    # Automatic AA exit-link (lnk_e) only → Mistracked, not Accurate.
+    # Automatic exit/outbound-only proof → Mistracked, not Accurate (all platforms).
     try:
         from core.platform.launch.analytics_beacon import ss_beacons_are_exit_link_only
+        from core.platform.aep_websdk.xdm_utils import (
+            aep_link_clicks_are_exit_only,
+            parse_aep_post_data,
+        )
+        from core.platform.gtm.ga4_collect_utils import (
+            ga4_events_from_beacon,
+            gtm_click_proofs_are_outbound_exit_only,
+        )
 
-        if (
-            str(scenario.get("status") or "").upper() == "PASS"
-            and ss_beacons_are_exit_link_only(capture.beacons)
-        ):
+        status_u = str(scenario.get("status") or "").upper()
+        if status_u == "PASS" and ss_beacons_are_exit_link_only(capture.beacons):
             scenario["status"] = "WARN"
+            scenario["gap_code"] = "exit_link"
             scenario["ui_details"] = (
                 "Exit Link (lnk_e) fired — mistracked; "
                 "expected Custom Link (lnk_o) click tracking"
@@ -610,6 +649,51 @@ async def _evaluate_probe_interaction_core(
                 "Tracking calls after interaction: "
                 f"{tracking_count} (exit link / lnk_e only — mistracked)"
             )
+        elif status_u == "PASS":
+            aep_pushes = []
+            gtm_pushes = []
+            for beacon in capture.beacons or []:
+                url = str(getattr(beacon, "url", "") or "")
+                post = str(getattr(beacon, "post_data", "") or "")
+                if isinstance(beacon, dict):
+                    url = str(beacon.get("url") or "")
+                    post = str(beacon.get("post_data") or "")
+                aep_pushes.extend(parse_aep_post_data(post))
+                gtm_pushes.extend(ga4_events_from_beacon(url, post))
+            if aep_link_clicks_are_exit_only(aep_pushes):
+                scenario["status"] = "WARN"
+                scenario["gap_code"] = "exit_link"
+                scenario["ui_details"] = (
+                    "Exit-link XDM fired (webInteraction.type=exit) — mistracked; "
+                    "expected intentional linkClicks with type=other"
+                )
+                scenario["recommendation"] = (
+                    "Replace automatic webInteraction.type=exit with intentional "
+                    "linkClicks using type=other for this interaction"
+                )
+                evidence.append("Only automatic exit-link XDM (type=exit) observed")
+                scenario["evidence"] = list(evidence)
+                scenario["details"] = (
+                    "Tracking calls after interaction: "
+                    f"{tracking_count} (AEP type=exit only — mistracked)"
+                )
+            elif gtm_click_proofs_are_outbound_exit_only(gtm_pushes):
+                scenario["status"] = "WARN"
+                scenario["gap_code"] = "exit_link"
+                scenario["ui_details"] = (
+                    "Outbound/exit-style GA4 tracking fired — mistracked; "
+                    "expected intentional click event (e.g. cta_click)"
+                )
+                scenario["recommendation"] = (
+                    "Replace automatic outbound/exit-style GA4 tracking with an "
+                    "intentional click event for this interaction"
+                )
+                evidence.append("Only automatic outbound/exit-style GA4 tracking observed")
+                scenario["evidence"] = list(evidence)
+                scenario["details"] = (
+                    "Tracking calls after interaction: "
+                    f"{tracking_count} (outbound/exit only — mistracked)"
+                )
     except Exception:
         pass
     if audit_logger:

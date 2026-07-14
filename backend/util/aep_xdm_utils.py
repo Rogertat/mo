@@ -178,9 +178,34 @@ def extract_link_click_fields_from_post_data(post_data: str) -> Dict[str, Any]:
             "link_clicks_value": int(lc_val) if lc_val is not None else None,
             "link_name": str(name) if name else None,
             "link_url": str(url) if url else None,
+            "link_type": str(wi.get("type") or "").strip().lower() or None,
             "has_web_interaction": bool(wi),
         }
     return {}
+
+
+def web_interaction_type_from_push(push: Dict[str, Any]) -> str:
+    """Return ``web.webInteraction.type`` (other|download|exit) when present."""
+    if not isinstance(push, dict):
+        return ""
+    web = push.get("web") if isinstance(push.get("web"), dict) else {}
+    wi = web.get("webInteraction") if isinstance(web.get("webInteraction"), dict) else {}
+    return str(wi.get("type") or "").strip().lower()
+
+
+def aep_link_clicks_are_exit_only(pushes: List[Dict[str, Any]]) -> bool:
+    """True when linkClicks evidence exists and only ``type=exit`` (no other/download).
+
+    Parallel to Adobe AppMeasurement pe=lnk_e-only → Mis-Track (WARN).
+    Missing type is treated as intentional/legacy Accurate (not exit-only).
+    """
+    link_pushes = [push for push in (pushes or []) if has_web_interaction_link_click([push])]
+    if not link_pushes:
+        return False
+    types = [web_interaction_type_from_push(push) for push in link_pushes]
+    if any(t in {"other", "download"} for t in types):
+        return False
+    return any(t == "exit" for t in types)
 
 
 def observed_event_types_from_post_data(post_data: str) -> List[str]:
@@ -228,7 +253,7 @@ def enrich_aep_cta_hits_link_click_fields(hits: List[Dict[str, Any]]) -> List[Di
         fields = extract_link_click_fields_from_post_data(str(row.get("post_data") or ""))
         if fields.get("event_type"):
             row["event_type"] = fields["event_type"]
-        for key in ("link_clicks_value", "link_name", "link_url", "has_web_interaction"):
+        for key in ("link_clicks_value", "link_name", "link_url", "link_type", "has_web_interaction"):
             if fields.get(key) is not None:
                 row[key] = fields[key]
         enriched.append(row)

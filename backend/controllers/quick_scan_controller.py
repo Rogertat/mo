@@ -25,7 +25,6 @@ from models.quick_scan_schemas import (
 )
 from core.governance.activity_log import log_activity, log_activity_for_actor
 from core.quick_scan.cache import result_cache
-from core.quick_scan.concurrency import scan_concurrency
 from core.quick_scan.runner import run_quick_scan_in_thread
 from util.url_protocol import ensure_url_with_protocol
 from core.quick_scan.stats import get_duration_stats
@@ -153,19 +152,6 @@ async def quick_analytics_scan(
                 message="Scan started successfully",
             )
 
-        if not scan_concurrency.try_acquire(scan_session_id):
-            scan_status_manager.fail_scan(
-                scan_session_id,
-                "Too many concurrent quick scans. Please retry shortly.",
-            )
-            raise HTTPException(
-                status_code=429,
-                detail=(
-                    "Too many concurrent quick scans are running. "
-                    "Please wait and try again."
-                ),
-            )
-
         log_activity(
             db,
             actor=current_user,
@@ -262,7 +248,6 @@ async def quick_analytics_scan(
                 except Exception as log_exc:
                     logger.debug("Quick scan failure activity log skipped: %s", log_exc)
             finally:
-                scan_concurrency.release(scan_session_id)
                 scan_status_manager.clear_cancellation(scan_session_id)
 
         loop.run_in_executor(None, run_scan_background)
@@ -325,44 +310,23 @@ def cancel_quick_scan(
     scan_session_id: str,
     current_user: UserDB = Depends(get_current_user),
 ):
-    """Cancel an in-flight quick scan (diagnosis smart scan).
-
-    Also releases the concurrency slot immediately so Stop does not leave
-    capacity locked until Playwright exits.
-    """
+    """Cancel an in-flight quick scan (diagnosis smart scan)."""
     deny_viewer_write(current_user)
-    # Always release the slot — even when cancel_scan raises (e.g. DB CHECK
-    # constraint) so Stop never leaves capacity locked until the worker exits.
-    result: dict = {"status": "cancelled", "message": "Scan cancellation requested"}
     try:
         result = scan_status_manager.cancel_scan(scan_session_id)
     except Exception as exc:
-        logger.exception(
-            "cancel_scan failed for %s; releasing concurrency slot anyway: %s",
-            scan_session_id,
-            exc,
-        )
-        result = {
-            "status": "cancelled",
-            "message": "Scan stop signalled; concurrency slot released",
-        }
-    finally:
-        released = scan_concurrency.release(scan_session_id)
+        logger.exception("cancel_scan failed for %s: %s", scan_session_id, exc)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to cancel scan: {exc}",
+        ) from exc
 
     if result["status"] == "not_found":
-        # Session row missing, but a leaked slot for this id should still free.
-        if released:
-            return {
-                "scan_session_id": scan_session_id,
-                "status": "cancelled",
-                "message": "Released concurrency slot for unknown session",
-            }
         raise HTTPException(status_code=404, detail=result["message"])
     return {
         "scan_session_id": scan_session_id,
         "status": result["status"],
         "message": result["message"],
-        "slot_released": released,
     }
 
 
