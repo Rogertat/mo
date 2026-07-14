@@ -153,7 +153,7 @@ async def quick_analytics_scan(
                 message="Scan started successfully",
             )
 
-        if not scan_concurrency.try_acquire():
+        if not scan_concurrency.try_acquire(scan_session_id):
             scan_status_manager.fail_scan(
                 scan_session_id,
                 "Too many concurrent quick scans. Please retry shortly.",
@@ -187,6 +187,14 @@ async def quick_analytics_scan(
         def run_scan_background() -> None:
             try:
                 results = run_quick_scan_in_thread(scan_url, scan_session_id)
+                if results.get("cancelled") or scan_status_manager.is_scan_cancelled(
+                    scan_session_id
+                ):
+                    logger.info(
+                        "Quick scan cancelled — skipping cache/complete for session %s",
+                        scan_session_id,
+                    )
+                    return
                 result_cache.set(scan_url, results)
                 scan_status_manager.complete_scan(scan_session_id, results)
                 try:
@@ -254,7 +262,8 @@ async def quick_analytics_scan(
                 except Exception as log_exc:
                     logger.debug("Quick scan failure activity log skipped: %s", log_exc)
             finally:
-                scan_concurrency.release()
+                scan_concurrency.release(scan_session_id)
+                scan_status_manager.clear_cancellation(scan_session_id)
 
         loop.run_in_executor(None, run_scan_background)
 
@@ -309,6 +318,37 @@ def get_quick_scan_status(scan_session_id: str):
             response_data["results"] = results
 
     return QuickAnalyticsScanStatusResponse(**response_data)
+
+
+@router.post("/api/quick-analytics-scan/{scan_session_id}/cancel")
+def cancel_quick_scan(
+    scan_session_id: str,
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Cancel an in-flight quick scan (diagnosis smart scan).
+
+    Also releases the concurrency slot immediately so Stop does not leave
+    capacity locked until Playwright exits.
+    """
+    deny_viewer_write(current_user)
+    result = scan_status_manager.cancel_scan(scan_session_id)
+    # Always attempt release — even already_completed — so orphaned slots clear.
+    released = scan_concurrency.release(scan_session_id)
+    if result["status"] == "not_found":
+        # Session row missing, but a leaked slot for this id should still free.
+        if released:
+            return {
+                "scan_session_id": scan_session_id,
+                "status": "cancelled",
+                "message": "Released concurrency slot for unknown session",
+            }
+        raise HTTPException(status_code=404, detail=result["message"])
+    return {
+        "scan_session_id": scan_session_id,
+        "status": result["status"],
+        "message": result["message"],
+        "slot_released": released,
+    }
 
 
 @router.get(

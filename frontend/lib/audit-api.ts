@@ -485,6 +485,15 @@ export class AuditApiService {
     return ApiClient.get<QuickScanResponse>(`/quick-analytics-scan/${scanSessionId}/results`)
   }
 
+  /** Cancel an in-flight quick / smart scan (diagnosis). */
+  static async cancelQuickScan(scanSessionId: string): Promise<{
+    scan_session_id: string
+    status: string
+    message: string
+  }> {
+    return ApiClient.post(`/quick-analytics-scan/${scanSessionId}/cancel`)
+  }
+
   // Get audit summary
   static async getAuditSummary(): Promise<AuditSummary> {
     return ApiClient.get<AuditSummary>('/analytics-presence-audit/summary')

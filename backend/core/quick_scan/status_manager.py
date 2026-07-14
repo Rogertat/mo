@@ -23,6 +23,9 @@ class QuickScanStatusManager:
     _instance = None
     _lock = threading.Lock()
     _duration_column: Optional[bool] = None
+    # In-memory cancel flags so the Playwright worker stops quickly without
+    # waiting for the next DB read (mirrors AuditOrchestrator.cancel_audit).
+    _cancellation_flags: Dict[str, bool] = {}
 
     def __new__(cls):
         if cls._instance is None:
@@ -125,6 +128,129 @@ class QuickScanStatusManager:
 
         return scan_session_id
 
+    def cancel_scan(self, scan_session_id: str) -> Dict[str, str]:
+        """Request cancellation of a running scan.
+
+        Returns ``{status, message}``:
+        - ``cancelled`` when a running scan was marked CANCELLED
+        - ``already_completed`` when the scan already finished
+        - ``not_found`` when the session id is unknown
+        """
+        self._cancellation_flags[scan_session_id] = True
+        now = self._now_utc_naive()
+        with Session(engine) as session:
+            row = session.execute(
+                text(
+                    """
+                    SELECT status FROM quick_scan_sessions
+                    WHERE scan_session_id = :scan_session_id
+                    LIMIT 1
+                    """
+                ),
+                {"scan_session_id": scan_session_id},
+            ).mappings().first()
+            if not row:
+                return {"status": "not_found", "message": "Scan session not found"}
+            current = str(row.get("status") or "").upper()
+            if current in ("COMPLETED", "FAILED", "CANCELLED"):
+                return {
+                    "status": "already_completed",
+                    "message": f"Scan is already {current.lower()}",
+                }
+            session.execute(
+                text(
+                    """
+                    UPDATE quick_scan_sessions
+                    SET status = :status,
+                        current_phase = :current_phase,
+                        current_activity = :current_activity,
+                        error = :error,
+                        completed_time = :completed_time,
+                        last_update = :last_update
+                    WHERE scan_session_id = :scan_session_id
+                    """
+                ),
+                {
+                    "scan_session_id": scan_session_id,
+                    "status": "CANCELLED",
+                    "current_phase": "cancelled",
+                    "current_activity": "Scan cancelled by user",
+                    "error": "Scan cancelled by user",
+                    "completed_time": now,
+                    "last_update": now,
+                },
+            )
+            session.commit()
+        logger.info("Quick scan cancelled: %s", scan_session_id)
+        return {"status": "cancelled", "message": "Scan cancelled successfully"}
+
+    def cancel_running_scans_for_project(self, project_id: int) -> list[str]:
+        """Cancel every RUNNING quick scan for a project; returns cancelled session ids."""
+        now = self._now_utc_naive()
+        cancelled_ids: list[str] = []
+        with Session(engine) as session:
+            rows = session.execute(
+                text(
+                    """
+                    SELECT scan_session_id FROM quick_scan_sessions
+                    WHERE project_id = :project_id
+                      AND status = 'RUNNING'
+                    """
+                ),
+                {"project_id": int(project_id)},
+            ).mappings().all()
+            session_ids = [
+                str(r.get("scan_session_id") or "").strip()
+                for r in rows
+                if r.get("scan_session_id")
+            ]
+            for sid in session_ids:
+                self._cancellation_flags[sid] = True
+                session.execute(
+                    text(
+                        """
+                        UPDATE quick_scan_sessions
+                        SET status = :status,
+                            current_phase = :current_phase,
+                            current_activity = :current_activity,
+                            error = :error,
+                            completed_time = :completed_time,
+                            last_update = :last_update
+                        WHERE scan_session_id = :scan_session_id
+                          AND status = 'RUNNING'
+                        """
+                    ),
+                    {
+                        "scan_session_id": sid,
+                        "status": "CANCELLED",
+                        "current_phase": "cancelled",
+                        "current_activity": "Scan cancelled because the project was deleted",
+                        "error": "Scan cancelled because the project was deleted",
+                        "completed_time": now,
+                        "last_update": now,
+                    },
+                )
+                cancelled_ids.append(sid)
+            if cancelled_ids:
+                session.commit()
+        return cancelled_ids
+
+    def is_scan_cancelled(self, scan_session_id: Optional[str]) -> bool:
+        """True when the user (or delete path) requested cancel for this session."""
+        if not scan_session_id:
+            return False
+        if self._cancellation_flags.get(scan_session_id):
+            return True
+        status = self.get_status(scan_session_id)
+        if status and str(status.get("status") or "").upper() == "CANCELLED":
+            self._cancellation_flags[scan_session_id] = True
+            return True
+        return False
+
+    def clear_cancellation(self, scan_session_id: str) -> None:
+        """Drop the in-memory cancel flag after the worker exits."""
+        self._cancellation_flags.pop(scan_session_id, None)
+
     def update_progress(
         self,
         scan_session_id: str,
@@ -132,7 +258,9 @@ class QuickScanStatusManager:
         current_phase: str,
         current_activity: str,
     ) -> None:
-        """Update scan progress."""
+        """Update scan progress (no-op once CANCELLED)."""
+        if self.is_scan_cancelled(scan_session_id):
+            return
         with Session(engine) as session:
             session.execute(
                 text(
@@ -143,6 +271,7 @@ class QuickScanStatusManager:
                         current_activity = :current_activity,
                         last_update = :last_update
                     WHERE scan_session_id = :scan_session_id
+                      AND status = 'RUNNING'
                     """
                 ),
                 {
@@ -156,7 +285,12 @@ class QuickScanStatusManager:
             session.commit()
 
     def complete_scan(self, scan_session_id: str, results: Dict) -> None:
-        """Mark scan as completed and store results."""
+        """Mark scan as completed and store results (skipped if CANCELLED)."""
+        if self.is_scan_cancelled(scan_session_id):
+            logger.info(
+                "Skipping complete_scan for cancelled session %s", scan_session_id
+            )
+            return
         now = self._now_utc_naive()
         duration = (results or {}).get("scan_duration_seconds")
         with Session(engine) as session:
@@ -174,6 +308,7 @@ class QuickScanStatusManager:
                             results_json = CAST(:results_json AS JSON),
                             scan_duration_seconds = :scan_duration_seconds
                         WHERE scan_session_id = :scan_session_id
+                          AND status = 'RUNNING'
                         """
                     ),
                     {
@@ -201,6 +336,7 @@ class QuickScanStatusManager:
                             last_update = :last_update,
                             results_json = CAST(:results_json AS JSON)
                         WHERE scan_session_id = :scan_session_id
+                          AND status = 'RUNNING'
                         """
                     ),
                     {
@@ -223,6 +359,8 @@ class QuickScanStatusManager:
         results: Optional[Dict] = None,
     ) -> None:
         """Mark scan as failed; persist partial duration when available."""
+        if self.is_scan_cancelled(scan_session_id):
+            return
         now = self._now_utc_naive()
         duration = (results or {}).get("scan_duration_seconds")
         with Session(engine) as session:
@@ -253,6 +391,7 @@ class QuickScanStatusManager:
                             results_json = CAST(:results_json AS JSON)
                             {duration_clause}
                         WHERE scan_session_id = :scan_session_id
+                          AND status = 'RUNNING'
                         """
                     ),
                     params,
@@ -275,6 +414,7 @@ class QuickScanStatusManager:
                             last_update = :last_update
                             {duration_clause}
                         WHERE scan_session_id = :scan_session_id
+                          AND status = 'RUNNING'
                         """
                     ),
                     params,

@@ -1526,6 +1526,22 @@ def delete_project(
         # Stop any in-flight diagnosis before removing presence-audit rows.
         cancelled_running_audits = _cancel_running_presence_audits_for_project(db, project_id)
 
+        # Stop quick/smart scans for this project and free concurrency slots.
+        cancelled_quick_scans = 0
+        try:
+            from core.quick_scan.concurrency import scan_concurrency
+            from core.quick_scan.status_manager import scan_status_manager
+
+            for sid in scan_status_manager.cancel_running_scans_for_project(project_id):
+                scan_concurrency.release(sid)
+                cancelled_quick_scans += 1
+        except Exception as qs_exc:
+            logger.warning(
+                "Failed to cancel quick scans while deleting project_id=%s: %s",
+                project_id,
+                qs_exc,
+            )
+
         # Step 2: Remove records that do not support soft delete
         db.exec(delete(KpiStructuredDetailsDB).where(KpiStructuredDetailsDB.project_id == project_id))
         _purge_deploy_requests_for_project(db, project_id)
@@ -1582,6 +1598,7 @@ def delete_project(
             "project_id": project_id,
             "project_name": project_name,
             "running_audits_cancelled": cancelled_running_audits,
+            "quick_scans_cancelled": cancelled_quick_scans,
             "analytics_audits_removed": len(analytics_audit_ids or []),
             "complete_details_soft_deleted": len(project_complete_details),
             "autotag_soft_deleted": len(autotag_configs),
