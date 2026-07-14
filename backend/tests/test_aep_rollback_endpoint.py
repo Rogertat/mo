@@ -192,9 +192,26 @@ def test_rollback_always_builds_authenticated_tags_client(rollback_harness, monk
     assert captured["auth_credentials"].company_id == "CO123"
 
 
-def test_rollback_without_session_credentials_is_428(rollback_harness):
+def test_rollback_hydrates_the_session_from_the_saved_connection(rollback_harness):
+    """An empty session store must NOT re-prompt a project that is already connected.
+
+    The store is process memory: every backend restart wiped it and the credentials dialog
+    reappeared mid-rollback, even though the admin had already connected Adobe (product owner,
+    2026-07-14). The saved connection now hydrates the session instead.
+    """
     client, config = rollback_harness
     reset_deploy_credentials_store_for_tests()
+
+    resp = _post(client)
+
+    assert resp.status_code != 428, resp.text
+
+
+def test_rollback_without_session_or_saved_credentials_is_428(rollback_harness):
+    """...but the 428 + dialog remain the fallback when nothing usable is saved either."""
+    client, config = rollback_harness
+    reset_deploy_credentials_store_for_tests()
+    config.auto_tag_schema_details = json.dumps({"company_id": "CO123"})  # no secret material
 
     resp = _post(client)
 

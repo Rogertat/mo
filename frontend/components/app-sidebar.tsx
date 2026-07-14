@@ -1,11 +1,12 @@
 "use client"
 
-import { Settings, Home, Menu, FileSearch, ClipboardCheck } from "lucide-react"
+import { Settings, Home, Menu, FileSearch /* , ClipboardCheck */ } from "lucide-react"
 import { Link, useLocation } from "react-router-dom"
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect /* , useCallback */ } from "react"
 
-import { listDeployRequests } from "@/lib/api/approvals-api"
-import { useVisibleInterval } from "@/hooks/use-visible-interval"
+// Approval workflow hidden from sidebar — re-enable when needed.
+// import { listDeployRequests } from "@/lib/api/approvals-api"
+// import { useVisibleInterval } from "@/hooks/use-visible-interval"
 
 import {
   Sidebar,
@@ -82,19 +83,19 @@ export function AppSidebar() {
 
   // Approval gate: admins review the queue, editors track their own requests,
   // viewers are read-only observers (no queue page — chips show on audit rows).
-  const isAdmin = normalizedRole === "admin"
-  const showApprovals = isAdmin || normalizedRole === "editor"
-  const [pendingApprovals, setPendingApprovals] = useState(0)
-  const refreshPendingApprovals = useCallback(async () => {
-    if (!isAdmin) return
-    try {
-      const rows = await listDeployRequests({ status: "pending" })
-      setPendingApprovals(rows.length)
-    } catch {
-      // Badge is best-effort; the next tick retries.
-    }
-  }, [isAdmin])
-  useVisibleInterval(refreshPendingApprovals, 30_000)
+  // const isAdmin = normalizedRole === "admin"
+  // const showApprovals = isAdmin || normalizedRole === "editor"
+  // const [pendingApprovals, setPendingApprovals] = useState(0)
+  // const refreshPendingApprovals = useCallback(async () => {
+  //   if (!isAdmin) return
+  //   try {
+  //     const rows = await listDeployRequests({ status: "pending" })
+  //     setPendingApprovals(rows.length)
+  //   } catch {
+  //     // Badge is best-effort; the next tick retries.
+  //   }
+  // }, [isAdmin])
+  // useVisibleInterval(refreshPendingApprovals, 30_000)
 
   const menuItems = [
     {
@@ -109,17 +110,17 @@ export function AppSidebar() {
       icon: FileSearch,
       matchPaths: ["/audit"] // Match audit pages
     },
-    ...(showApprovals
-      ? [
-          {
-            title: isAdmin ? "Approvals" : "My Requests",
-            url: "/approvals",
-            icon: ClipboardCheck,
-            matchPaths: ["/approvals"],
-            badgeCount: isAdmin ? pendingApprovals : 0,
-          },
-        ]
-      : []),
+    // ...(showApprovals
+    //   ? [
+    //       {
+    //         title: isAdmin ? "Approvals" : "My Requests",
+    //         url: "/approvals",
+    //         icon: ClipboardCheck,
+    //         matchPaths: ["/approvals"],
+    //         badgeCount: isAdmin ? pendingApprovals : 0,
+    //       },
+    //     ]
+    //   : []),
   ]
 
   // Settings menu item – external admin URL (demoadmin)
