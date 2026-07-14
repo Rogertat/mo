@@ -2689,7 +2689,6 @@ class AepWebSdkAuditEngine:
 
         # Scroll depth (AEP Web SDK)
         if scroll_results:
-            scroll_pass = scroll_results.get("result") == "PASS"
             aa_pev2_n = int(scroll_results.get("adobe_analytics_scroll_pev2_count", 0) or 0)
             aa_ms_summary = (scroll_results.get("adobe_aa_scroll_milestones_summary") or "").strip()
             ws_ms_summary = (scroll_results.get("websdk_scroll_milestones_summary") or "").strip()
@@ -2710,20 +2709,25 @@ class AepWebSdkAuditEngine:
             elif websdk_n > 0 and ws_ms_summary:
                 details = f"{details}. {ws_ms_summary}"
             rec_ok = "Scroll depth analysis completed successfully"
-            rec_fail = "Implement scroll depth tracking with AEP sendEvent"
+            rec_fail = (
+                "No AEP /ee or /interact call was observed while scrolling. "
+                "Implement scroll depth tracking with alloy sendEvent "
+                "(eventType web.webinteraction.scroll)."
+            )
             rec_partial = (
                 "Web SDK scroll hits were captured but 25%/75%/100% depth was not all visible in payload "
                 "(e.g. prop71/eVar171); confirm scroll milestones are sent in XDM or Analytics mapping."
             )
-            if scroll_pass:
-                if websdk_n > 0 and not all_ms:
+            # Vertical scroll Accurate requires scroll-shaped WebSDK /ee|/interact; else Dark Data.
+            if websdk_n > 0:
+                if not all_ms:
                     scenario_status = "WARN"
                     recommendation = rec_partial
                 else:
                     scenario_status = "PASS"
                     recommendation = rec_ok
             else:
-                scenario_status = "WARN"
+                scenario_status = "FAIL"
                 recommendation = rec_fail
 
             scenarios.append({
@@ -2731,8 +2735,13 @@ class AepWebSdkAuditEngine:
                 "scenario_title": "AEP Scroll Depth Tracking",
                 "status": scenario_status,
                 "evidence": evidence,
-                "details": details,
+                "details": (
+                    details
+                    if websdk_n > 0
+                    else "No AEP /ee or /interact scroll call (web.webinteraction.scroll) occurred while scrolling this page."
+                ),
                 "recommendation": recommendation,
+                "interaction_filter_key": "scroll",
             })
             from core.interaction.discovery.platform_utils import prescriptive_probe_context
 
@@ -2748,6 +2757,14 @@ class AepWebSdkAuditEngine:
                     scroll_events=scroll_results.get("scroll_events") or [],
                     platform=platform,
                 )
+            # Prescriptive enrich must never invent Accurate without scroll-shaped Edge evidence.
+            if websdk_n <= 0 and str(scenarios[-1].get("status") or "").upper() == "PASS":
+                scenarios[-1]["status"] = "FAIL"
+                scenarios[-1]["details"] = (
+                    "No AEP /ee or /interact scroll call (web.webinteraction.scroll) "
+                    "occurred while scrolling this page."
+                )
+                scenarios[-1]["recommendation"] = rec_fail
 
         # Tag Firing Behavior Analysis (button/form-agnostic)
         tag_firing = detection.get("tag_firing_analysis", {})
