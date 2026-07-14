@@ -8,7 +8,10 @@ import {
   ensureHealInteractionMappingsLoaded,
   type HealScenarioRow,
 } from "@/lib/audit-heal-scenario-registry"
-import { ensureProjectGoalsForAdobeHeal } from "@/lib/audit-heal-goals-resolver"
+import {
+  ensureProjectGoalsForAdobeHeal,
+  ensureProjectGoalsForGtmHeal,
+} from "@/lib/audit-heal-goals-resolver"
 import { getKpiRelationships } from "@/app/actions"
 import { KpiApi, type Kpi, type KpiCategory } from "@/lib/api/kpi-api"
 import { ProjectsApi } from "@/lib/api/projects-api"
@@ -183,6 +186,140 @@ export type AuditAutoHealOptions = {
   healUrl?: string
   /** Set when an admin executes an approved request (consume-once binding). */
   deployRequestId?: number
+  /**
+   * AEP preview-then-apply: fingerprint returned by previewAepAutoHeal. The backend
+   * verifies the plan it runs matches this exactly (409 otherwise) — the plan shown
+   * in the preview dialog is provably the plan applied.
+   */
+  previewFingerprint?: string
+}
+
+/** One preview line item (a rule / data element the heal will create, reuse or skip). */
+export type AepHealPreviewItem = {
+  name: string
+  action: string
+  summary: string
+  scenario_id?: string
+  recipe_id?: string
+  trigger?: string
+  issue?: string
+  control_label?: string
+  data_element_id?: string
+}
+
+/** Response of POST /aep/heal-preview — everything the heal WOULD do, written by the backend
+ * in plain language (the dialog renders the summaries verbatim). */
+export type AepHealPreview = {
+  preview_fingerprint: string
+  property_id: string
+  environment: string
+  nothing_to_do: boolean
+  headline: string
+  extension: { action: string; extension_id: string; summary: string }
+  datastream_binding: { will_bind: boolean; summary: string; warning?: boolean }
+  library: { environment: string; summary: string }
+  rules: AepHealPreviewItem[]
+  data_elements: AepHealPreviewItem[]
+  skipped_scenarios: string[]
+  grouped_scenarios: string[]
+}
+
+/**
+ * The exact request body of the AEP heal trigger — built by ONE function so the preview
+ * and the trigger send byte-identical selections (the backend's fingerprint match, and
+ * with it the no-drift guarantee, rests on this).
+ */
+function buildAepHealRequestBody(
+  projectId: number,
+  configId: number,
+  auditCategories: string[],
+  issueTypes: string[],
+  options?: AuditAutoHealOptions
+): Record<string, unknown> {
+  const healRows = options?.rows || []
+  const mergedIssueTypes = collectIssueTypesFromHealContext(
+    issueTypes,
+    options?.scenarioIds || []
+  )
+  return {
+    config_id: configId,
+    project_id: projectId,
+    issue_types: mergedIssueTypes,
+    categories: auditCategories,
+    scenario_ids: options?.scenarioIds || [],
+    row_keys: options?.rowKeys || [],
+    heal_rows: healRows.map((row) => ({
+      scenario_id: row.scenario_id,
+      category: row.category,
+      scenario_title: row.scenario_title,
+      // Phase 3 (per-element heal): the audited element's address rides with the row
+      // so the backend can deploy one scoped rule per element (parity with the
+      // adobe_launch branch, which always sent element_metadata).
+      row_key: row.row_key,
+      source_url: row.source_url,
+      interaction_filter_key: row.interaction_filter_key,
+      element_metadata: row.element_metadata,
+    })),
+    publish_environment: options?.publishEnvironment || "staging",
+    original_audit_id: options?.originalAuditId,
+    // The audited page this heal targets. The backend persists it as
+    // completion_details.heal_url, which the scheduled re-check's runtime proof needs in
+    // order to know WHICH page to re-visit — without it every AEP re-check records
+    // "unverifiable: no target URL stored" (found live, WBS 5.1).
+    heal_url:
+      options?.healUrl ||
+      healRows.find((row) => row.source_url)?.source_url ||
+      undefined,
+  }
+}
+
+/** Resolve the AEP configuration id the heal (and its preview) runs against. */
+async function resolveAepHealConfigId(projectId: number): Promise<number> {
+  const autotagRes = await getAutotagByProject(projectId)
+  const latestConfig = autotagRes?.configurations?.[0]
+  if (!latestConfig?.id) {
+    throw new Error(
+      "AEP Web SDK configuration not found. Connect AEP Web SDK before Auto Heal."
+    )
+  }
+  return Number(latestConfig.id)
+}
+
+/**
+ * Read-only preview of an AEP Auto Heal (Phase 4 "Preview first"): what will be created,
+ * reused or skipped — WITHOUT writing anything to Adobe. Throws ApiError so a 428 flows
+ * into the session-credentials dialog exactly like the deploy itself.
+ */
+export async function previewAepAutoHeal(
+  projectId: number,
+  auditCategories: string[],
+  issueTypes: string[] = [],
+  options?: AuditAutoHealOptions
+): Promise<AepHealPreview> {
+  await ensureHealInteractionMappingsLoaded()
+  const configId = await resolveAepHealConfigId(projectId)
+  const body = buildAepHealRequestBody(
+    projectId,
+    configId,
+    auditCategories,
+    issueTypes,
+    options
+  )
+  const resp = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/aep/heal-preview`, {
+    method: "POST",
+    headers: getAuthRequestHeaders(),
+    body: JSON.stringify(body),
+  })
+  if (!resp.ok) {
+    const errorData = await resp.json().catch(() => ({}))
+    throw new ApiError(
+      (errorData as { detail?: string }).detail ||
+        `Failed to preview Auto Heal: ${resp.status}`,
+      resp.status,
+      errorData
+    )
+  }
+  return (await resp.json()) as AepHealPreview
 }
 
 /**
@@ -330,11 +467,13 @@ export async function runAuditAutoHealDeploy(
   }
 
   const project = await ProjectsApi.getProjectById(projectId)
-  // Goal auto-selection is ADOBE ANALYTICS-only. The AEP Web SDK heal builds purely from the
-  // selected scenario_ids / heal_rows and the backend explicitly SKIPS goal-based deploy for it
-  // (autotag_main.execute_implementation gates the goals path on `not use_aep_websdk_flow`), so
-  // requiring matching industry goals here wrongly blocks the AEP heal. Skip it for aep_websdk.
-  if (deployPlatform !== "aep_websdk") {
+  // Legacy Adobe Analytics dynamic deploy still maps audit categories to industry KPI goals.
+  // Launch, GTM, and AEP Web SDK use their own goal/contract paths (ensureProjectGoals* or heal_rows).
+  const usesLegacyIndustryGoalAutoSelect =
+    deployPlatform !== "aep_websdk" &&
+    deployPlatform !== "gtm" &&
+    deployPlatform !== "adobe_launch"
+  if (usesLegacyIndustryGoalAutoSelect) {
   const industryId = project.project_industry_id
   if (!industryId) {
     throw new Error("Project industry is required to auto-select goals for Auto Heal.")
@@ -433,7 +572,7 @@ export async function runAuditAutoHealDeploy(
   if (!saveResult.success) {
     throw new Error(saveResult.message || "Failed to save goals for Auto Heal.")
   }
-  } // end goal auto-selection (Adobe Analytics only; skipped for aep_websdk)
+  } // end legacy industry goal auto-selection
 
   const autotagRes = await getAutotagByProject(projectId)
   const gtmConfig =
@@ -455,6 +594,22 @@ export async function runAuditAutoHealDeploy(
   }
 
   if (deployPlatform === "gtm") {
+    const healRows = enrichHealRowsWithSourceUrls(
+      options?.rows || [],
+      options?.rowKeys || [],
+      options?.healUrl
+    )
+    const scopedProjectData = await ensureProjectGoalsForGtmHeal({
+      projectId,
+      auditCategories,
+      scenarioIds: options?.scenarioIds || [],
+      rows: healRows,
+      deployAllGoals: options?.deployAllGoals === true,
+    })
+    const mergedIssueTypes = collectIssueTypesFromHealContext(
+      issueTypes,
+      options?.scenarioIds || []
+    )
     const configId = gtmConfig?.id ?? Number(latestConfig.id)
     const triggerResp = await fetch(
       `${API_CONFIG.AUTOTAG_API_BASE}/gtm/trigger-implementation`,
@@ -464,10 +619,28 @@ export async function runAuditAutoHealDeploy(
         body: JSON.stringify({
           config_id: configId,
           project_id: projectId,
-          issue_types: issueTypes,
+          issue_types: mergedIssueTypes,
           categories: auditCategories,
+          scenario_ids: options?.scenarioIds || [],
           deploy_all_goals: options?.deployAllGoals === true,
           row_keys: options?.rowKeys || [],
+          heal_rows: healRows.map((row) => ({
+            scenario_id: row.scenario_id,
+            category: row.category,
+            scenario_title: row.scenario_title,
+            row_key: row.row_key,
+            storage_key: row.storage_key,
+            source_url: row.source_url,
+            interaction_filter_key: row.interaction_filter_key,
+            gap_code: row.gap_code,
+            expected_contract: row.expected_contract,
+            observed_contract: row.observed_contract,
+            element_context: row.element_context,
+            element_metadata: row.element_metadata,
+            prescriptive_mode: row.prescriptive_mode,
+            status: row.status,
+          })),
+          scoped_project_data: scopedProjectData,
           original_audit_id: options?.originalAuditId,
           deploy_request_id: options?.deployRequestId,
         }),
@@ -497,13 +670,10 @@ export async function runAuditAutoHealDeploy(
   if (deployPlatform === "aep_websdk") {
     // AEP Web SDK Auto-Heal: send the heal scenarios to the dedicated heal endpoint (with
     // heal_context) so the backend routes through the AEP Web SDK heal branch. Mirrors the
-    // Adobe/GTM triggers; always live Reactor writes via RealTagsClient.
+    // Adobe/GTM triggers; always live Reactor writes via RealTagsClient. The selection body
+    // comes from the SAME builder the preview uses, so a previewed fingerprint always
+    // describes exactly this request.
     const configId = Number(latestConfig.id)
-    const healRows = options?.rows || []
-    const mergedIssueTypes = collectIssueTypesFromHealContext(
-      issueTypes,
-      options?.scenarioIds || []
-    )
 
     const triggerResp = await fetch(
       `${API_CONFIG.AUTOTAG_API_BASE}/aep/trigger-implementation`,
@@ -511,27 +681,15 @@ export async function runAuditAutoHealDeploy(
         method: "POST",
         headers: getAuthRequestHeaders(),
         body: JSON.stringify({
-          config_id: configId,
-          project_id: projectId,
-          issue_types: mergedIssueTypes,
-          categories: auditCategories,
-          scenario_ids: options?.scenarioIds || [],
-          row_keys: options?.rowKeys || [],
-          heal_rows: healRows.map((row) => ({
-            scenario_id: row.scenario_id,
-            category: row.category,
-            scenario_title: row.scenario_title,
-            // Phase 3 (per-element heal): the audited element's address rides with the row
-            // so the backend can deploy one scoped rule per element (parity with the
-            // adobe_launch branch, which always sent element_metadata).
-            row_key: row.row_key,
-            source_url: row.source_url,
-            interaction_filter_key: row.interaction_filter_key,
-            element_metadata: row.element_metadata,
-          })),
-          publish_environment: options?.publishEnvironment || "staging",
-          original_audit_id: options?.originalAuditId,
+          ...buildAepHealRequestBody(
+            projectId,
+            configId,
+            auditCategories,
+            issueTypes,
+            options
+          ),
           deploy_request_id: options?.deployRequestId,
+          preview_fingerprint: options?.previewFingerprint,
         }),
       }
     )

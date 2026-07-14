@@ -174,7 +174,7 @@ data_processor = SimpleDataProcessor()
 
 logger = logging.getLogger(__name__)
 
-from models.autotag_api_schemas import DynamicImplementationRequest, OAuthRequest, GtmSchemaDetails, GtmConfigureRequest, GtmTriggerImplementationRequest, AdobeTriggerImplementationRequest, AdobeHealImpactRequest, AdobeHealVerificationRequest, AdobeHealValidationLogRequest, AdobeHealRuntimeProofRequest, AdobeSendBeaconPreviewRequest, GtmRollbackRequest, AdobeRollbackRequest, AepTriggerImplementationRequest, AepHealRuntimeProofRequest, AepRollbackRequest, GtmOAuthStartRequest, GtmOAuthExchangeRequest, GtmApiCredentialsBody, GtmListContainersRequest, GtmListClientsRequest, PropertyCreateRequest, ExtensionCreateRequest, ReportSuites, AutotagProcess, ComprehensiveExtensionRequest, ExtensionResult, ComprehensiveExtensionResponse, BackgroundExtensionRequest, BackgroundExtensionResponse, ExtensionProgressUpdate
+from models.autotag_api_schemas import DynamicImplementationRequest, OAuthRequest, GtmSchemaDetails, GtmConfigureRequest, GtmTriggerImplementationRequest, AdobeTriggerImplementationRequest, AdobeHealImpactRequest, AdobeHealVerificationRequest, AdobeHealValidationLogRequest, AdobeHealRuntimeProofRequest, AdobeSendBeaconPreviewRequest, GtmRollbackRequest, AdobeRollbackRequest, AepTriggerImplementationRequest, AepHealPreviewRequest, AepHealRuntimeProofRequest, AepRollbackRequest, GtmOAuthStartRequest, GtmOAuthExchangeRequest, GtmApiCredentialsBody, GtmListContainersRequest, GtmListClientsRequest, PropertyCreateRequest, ExtensionCreateRequest, ReportSuites, AutotagProcess, ComprehensiveExtensionRequest, ExtensionResult, ComprehensiveExtensionResponse, BackgroundExtensionRequest, BackgroundExtensionResponse, ExtensionProgressUpdate
 router = APIRouter(prefix="/api/autotag", tags=["Autotag Configuration"])
 
 from core.constants.autotag import (
@@ -4268,6 +4268,143 @@ async def persist_adobe_heal_verification(
         raise HTTPException(status_code=500, detail=f"Error persisting Adobe heal verification: {str(e)}")
 
 
+def _build_aep_heal_context(request: Any, schema_details: Dict[str, Any], completion_details: Any) -> Dict[str, Any]:
+    """The heal_context an AEP heal runs with — shared by preview and trigger.
+
+    One code path builds it for BOTH endpoints, so the plan the preview fingerprints and the
+    plan the trigger recomputes can never diverge for the same request body (the no-drift
+    guarantee rests on this).
+    """
+    schema_binding = resolve_aep_schema_binding(schema_details, completion_details)
+    from core.platform.aep_websdk.config import resolve_aep_dataset_id
+
+    heal_context = {
+        "issue_types": list(request.issue_types or []),
+        "categories": list(request.categories or []),
+        "scenario_ids": list(request.scenario_ids or []),
+        "row_keys": list(request.row_keys or []),
+        "heal_rows": list(request.heal_rows or []),
+        "publish_environment": normalize_launch_publish_environment(request.publish_environment),
+        # AEP connect options saved by the configure form (auto-fetched dropdowns).
+        # publish_environment_id pins the EXACT environment the site's snippet loads
+        # (properties can carry several same-stage envs); schema/dataset come from Save
+        # Configuration (datatypes → field group → schema → dataset); tenant/sandbox
+        # feed the correlation stamping + Platform headers.
+        "publish_environment_id": str(schema_details.get("publish_environment_id") or "").strip(),
+        "aep_schema_id": schema_binding["id"],
+        "aep_schema_version": schema_binding["version"],
+        "aep_dataset_id": resolve_aep_dataset_id(schema_details, completion_details),
+        "aep_tenant": str(schema_details.get("aep_tenant") or "").strip(),
+        "datastream_id": str(schema_details.get("datastream_id") or "").strip(),
+        "aep_sandbox_name": str(
+            schema_details.get("x_sandbox_name") or schema_details.get("sandbox_name") or ""
+        ).strip(),
+    }
+    if getattr(request, "original_audit_id", None):
+        heal_context["original_audit_id"] = request.original_audit_id
+    # Target page for the heal. The orchestrator persists this as completion_details.heal_url,
+    # which the scheduled re-check's runtime proof needs to know WHICH page to re-visit.
+    # Derived defensively so an older client that sends no heal_url still yields a URL:
+    # explicit field -> a heal row's source_url -> the row key's own URL segment
+    # ("<url>::<category>::<scenario>::<idx>").
+    heal_url = str(getattr(request, "heal_url", "") or "").strip()
+    if not heal_url:
+        for row in heal_context["heal_rows"]:
+            if isinstance(row, dict):
+                candidate = str(row.get("source_url") or row.get("url") or "").strip()
+                if candidate:
+                    heal_url = candidate
+                    break
+    if not heal_url:
+        for row_key in heal_context["row_keys"]:
+            candidate = str(row_key or "").split("::")[0].strip()
+            if candidate.startswith("http"):
+                heal_url = candidate
+                break
+    if heal_url:
+        heal_context["url"] = heal_url
+        heal_context["heal_url"] = heal_url
+    return heal_context
+
+
+@router.post("/aep/heal-preview", response_model=Dict[str, Any])
+async def preview_aep_heal(
+    request: AepHealPreviewRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Preview an AEP Web SDK Auto-Heal WITHOUT writing anything to Adobe (Phase 4 "Preview first").
+
+    Computes the exact heal plan the trigger would run (same shared heal_context builder, same
+    pure ``build_aep_heal_plan``) and enriches it with read-only Reactor lookups: which rules
+    will be created vs skipped (already healed), which data elements will be created vs reused
+    (adopt-by-name), the alloy extension it attaches to, the datastream binding, and the library
+    publish. Returns a ``preview_fingerprint`` the trigger verifies so the plan applied is
+    provably the plan shown. D4: resolves Adobe credentials from the per-login session store
+    only (428 when absent) — same gate as the heal itself.
+    """
+    require_admin_deployer(current_user)
+    try:
+        config = db.get(AutotagConfigureDB, request.config_id)
+        if not config:
+            raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
+        if config.project_id != request.project_id:
+            raise HTTPException(status_code=400, detail="Config ID and Project ID mismatch")
+        try:
+            schema_details = json.loads(config.auto_tag_schema_details or "{}")
+            project_details = json.loads(config.auto_tag_project_details or "{}")
+        except json.JSONDecodeError as e:
+            raise HTTPException(status_code=400, detail=f"Invalid configuration data: {str(e)}")
+
+        # D4: previews use the admin's per-login session credentials only — 428 when absent,
+        # exactly like the heal run the preview describes.
+        deploy_credentials = resolve_deploy_credentials(current_user, schema_details)
+
+        property_id = resolve_configured_launch_property_id(schema_details)
+        if not property_id:
+            raise HTTPException(
+                status_code=400,
+                detail="No Adobe Launch property is connected to this configuration. Save configuration first, then preview.",
+            )
+
+        heal_context = _build_aep_heal_context(request, schema_details, config.completion_details)
+
+        from core.heal.aep.plan import build_aep_heal_plan
+        from core.heal.aep.preview import ReadOnlyTagsClient, build_aep_heal_preview
+        from core.platform.aep_websdk.tags_client import get_tags_client
+        from core.deploy.orchestrator import AutotagService
+
+        heal_plan = build_aep_heal_plan(project_details if isinstance(project_details, dict) else {}, heal_context)
+
+        completion = config.completion_details if isinstance(config.completion_details, dict) else {}
+        manifest = completion.get("aep_heal_manifest") if isinstance(completion.get("aep_heal_manifest"), dict) else None
+
+        service = AutotagService()
+        access_token = await service.authenticate(deploy_credentials)
+        tags_client = ReadOnlyTagsClient(
+            get_tags_client(service=service, access_token=access_token, credentials=deploy_credentials)
+        )
+
+        preview = await build_aep_heal_preview(
+            tags_client,
+            heal_plan=heal_plan,
+            manifest=manifest,
+            property_id=property_id,
+            environment=str(heal_context.get("publish_environment") or "staging"),
+            datastream_id=str(heal_context.get("datastream_id") or ""),
+            dataset_id=str(heal_context.get("aep_dataset_id") or ""),
+            schema_id=str(heal_context.get("aep_schema_id") or ""),
+        )
+        preview["config_id"] = request.config_id
+        preview["project_id"] = request.project_id
+        return preview
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"AEP heal preview failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to preview AEP Web SDK Auto-Heal: {str(e)}")
+
+
 @router.post("/aep/trigger-implementation", response_model=Dict[str, Any])
 async def trigger_aep_implementation(
     background_tasks: BackgroundTasks,
@@ -4308,33 +4445,31 @@ async def trigger_aep_implementation(
 
         property_id = resolve_configured_launch_property_id(schema_details)
 
-        schema_binding = resolve_aep_schema_binding(schema_details, config.completion_details)
-        from core.platform.aep_websdk.config import resolve_aep_dataset_id
+        heal_context = _build_aep_heal_context(request, schema_details, config.completion_details)
 
-        heal_context = {
-            "issue_types": list(request.issue_types or []),
-            "categories": list(request.categories or []),
-            "scenario_ids": list(request.scenario_ids or []),
-            "row_keys": list(request.row_keys or []),
-            "heal_rows": list(request.heal_rows or []),
-            "publish_environment": normalize_launch_publish_environment(request.publish_environment),
-            # AEP connect options saved by the configure form (auto-fetched dropdowns).
-            # publish_environment_id pins the EXACT environment the site's snippet loads
-            # (properties can carry several same-stage envs); schema/dataset come from Save
-            # Configuration (datatypes → field group → schema → dataset); tenant/sandbox
-            # feed the correlation stamping + Platform headers.
-            "publish_environment_id": str(schema_details.get("publish_environment_id") or "").strip(),
-            "aep_schema_id": schema_binding["id"],
-            "aep_schema_version": schema_binding["version"],
-            "aep_dataset_id": resolve_aep_dataset_id(schema_details, config.completion_details),
-            "aep_tenant": str(schema_details.get("aep_tenant") or "").strip(),
-            "datastream_id": str(schema_details.get("datastream_id") or "").strip(),
-            "aep_sandbox_name": str(
-                schema_details.get("x_sandbox_name") or schema_details.get("sandbox_name") or ""
-            ).strip(),
-        }
-        if request.original_audit_id:
-            heal_context["original_audit_id"] = request.original_audit_id
+        if request.preview_fingerprint:
+            # Preview-then-apply (Phase 4): the run must execute EXACTLY the plan the user saw.
+            # Recompute the plan from the same inputs through the same code path and verify the
+            # fingerprint the UI echoed back — BEFORE anything is consumed or stamped. On match,
+            # thread the verified plan into the deploy so the orchestrator applies this object
+            # verbatim instead of rebuilding it.
+            from core.heal.aep.plan import build_aep_heal_plan
+            from core.heal.aep.preview import plan_fingerprint
+
+            previewed_plan = build_aep_heal_plan(
+                project_details if isinstance(project_details, dict) else {}, heal_context
+            )
+            computed_fingerprint = plan_fingerprint(previewed_plan)
+            if computed_fingerprint != str(request.preview_fingerprint).strip():
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "The heal plan changed since it was previewed. "
+                        "Close the dialog and open Preview again to review the current plan."
+                    ),
+                )
+            previewed_plan["preview_fingerprint"] = computed_fingerprint
+            heal_context["preview_plan"] = previewed_plan
 
         implementation_id = f"aep_impl_{request.config_id}_{int(datetime.now(timezone.utc).timestamp())}"
 
@@ -4786,9 +4921,18 @@ async def rollback_adobe_implementation(
             config_id=request.config_id,
             project_id=request.project_id,
         )
-        # D4: rollbacks use the admin's per-login session credentials only (428
-        # when absent) — raised BEFORE the approval is consumed.
-        rollback_credentials = resolve_deploy_credentials(current_user)
+        # Session credentials first, hydrated from this config's saved connection when the
+        # store is empty (a backend restart wipes it) — raised BEFORE the approval is consumed.
+        # Passing the stored schema is what lets the hydration happen; without it this endpoint
+        # alone kept re-prompting while every other heal/rollback path resolved silently.
+        rollback_config = db.get(AutotagConfigureDB, request.config_id)
+        try:
+            rollback_stored_schema = json.loads(
+                getattr(rollback_config, "auto_tag_schema_details", None) or "{}"
+            )
+        except (json.JSONDecodeError, TypeError):
+            rollback_stored_schema = {}
+        rollback_credentials = resolve_deploy_credentials(current_user, rollback_stored_schema)
         if request.deploy_request_id:
             rollback_run_id = _rollback_run_id(request.config_id)
             consume_approved_request(

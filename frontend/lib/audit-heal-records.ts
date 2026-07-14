@@ -32,6 +32,13 @@ export type HealStatusEvent = {
   afterCategoryScore?: number
   categoryScoreDelta?: number
   verificationAuditId?: number
+  /** What this event actually did in Adobe, from the heal manifest (AEP): the rule
+   * names a heal created / a rollback removed for this row, plus the data elements
+   * the heal created. Lets the history read like the Preview dialog and match what
+   * is visible in Adobe — the implementation id alone can't be looked up there. */
+  createdRuleNames?: string[]
+  createdDataElementCount?: number
+  removedRuleNames?: string[]
 }
 
 export type HealVerificationResult = {
@@ -163,13 +170,19 @@ function mergeDuplicateHealEvents(
 ): HealStatusEvent {
   const existingAt = new Date(existing.at).getTime()
   const incomingAt = new Date(incoming.at).getTime()
+  // Union with existing-first precedence (same "existing || incoming" rule the old
+  // hand-listed merge used) — a whitelist here silently dropped every other field
+  // (scenarioId, manifest resource names, verification data) each time the backend
+  // merge re-ran and consolidated its duplicate event.
+  const definedExisting = Object.fromEntries(
+    Object.entries(existing).filter(([, value]) => value !== undefined)
+  ) as Partial<HealStatusEvent>
   const merged: HealStatusEvent = {
+    ...incoming,
+    ...definedExisting,
     action: existing.action,
     implementationId: existing.implementationId || incoming.implementationId,
     at: incomingAt >= existingAt ? incoming.at : existing.at,
-    userEmail: existing.userEmail || incoming.userEmail,
-    userName: existing.userName || incoming.userName,
-    userRole: existing.userRole || incoming.userRole,
   }
   return normalizeHealEvent(merged)
 }
@@ -230,6 +243,30 @@ export function healStatusLabel(event: HealStatusEvent): string {
   if (event.verificationStatus === "failed") return "Heal verify failed"
   if (event.verificationStatus === "pending") return "Healed · Verifying…"
   return "Auto Healed"
+}
+
+/**
+ * What the event actually did in Adobe, in the Preview dialog's wording family:
+ * "Created rule: <name> and N data element(s)" / "Removed rule: <name>". Null when
+ * the event carries no manifest names (older local records) — callers keep today's
+ * display in that case.
+ */
+export function healEventResourceSummary(event: HealStatusEvent): string | null {
+  if (event.action === "rolled_back") {
+    const removed = (event.removedRuleNames || [])
+      .map((name) => String(name || "").trim())
+      .filter(Boolean)
+    if (!removed.length) return null
+    return `Removed rule${removed.length > 1 ? "s" : ""}: ${removed.join(", ")}`
+  }
+  const created = (event.createdRuleNames || [])
+    .map((name) => String(name || "").trim())
+    .filter(Boolean)
+  if (!created.length) return null
+  const deCount = Number(event.createdDataElementCount || 0)
+  const suffix =
+    deCount > 0 ? ` and ${deCount} data element${deCount === 1 ? "" : "s"}` : ""
+  return `Created rule${created.length > 1 ? "s" : ""}: ${created.join(", ")}${suffix}`
 }
 
 export function healVerificationSummary(record?: AuditHealRecord | null): string | null {
@@ -863,10 +900,29 @@ export function mergeAepHealRecordsFromBackend(
     const completion = (config.completion_details || {}) as Record<string, unknown>
     const manifest = completion.aep_heal_manifest as Record<string, unknown> | undefined
     if (!manifest || typeof manifest !== "object") continue
-    const created = (manifest.created || {}) as Record<string, unknown>
-    const rules = Array.isArray(created.rules)
-      ? (created.rules as Array<Record<string, unknown>>)
-      : []
+    // The backend's canonical manifest (develop step3 refactor, §13.5) stores ``created``
+    // as a FLAT LIST whose entries carry type: "rule" | "data_element"; older manifests
+    // used nested {rules: [...], data_elements: [...]}. Accept both — mirroring the
+    // backend's as_nested_buckets — or every AEP heal record silently vanishes from the UI.
+    const rawCreated = manifest.created
+    let rules: Array<Record<string, unknown>> = []
+    let dataElements: Array<Record<string, unknown>> = []
+    if (Array.isArray(rawCreated)) {
+      for (const item of rawCreated as Array<Record<string, unknown>>) {
+        if (!item || typeof item !== "object") continue
+        const kind = String(item.type || "").toLowerCase()
+        if (kind === "rule" || kind === "rules") rules.push(item)
+        else if (kind === "data_element" || kind === "data_elements") dataElements.push(item)
+      }
+    } else {
+      const created = (rawCreated || {}) as Record<string, unknown>
+      rules = Array.isArray(created.rules)
+        ? (created.rules as Array<Record<string, unknown>>)
+        : []
+      dataElements = Array.isArray(created.data_elements)
+        ? (created.data_elements as Array<Record<string, unknown>>)
+        : []
+    }
     const healCtx = (manifest.heal_context || {}) as Record<string, unknown>
     const rowKeys = (Array.isArray(healCtx.row_keys) ? healCtx.row_keys : [])
       .map((key) => String(key || "").trim())
@@ -932,6 +988,22 @@ export function mergeAepHealRecordsFromBackend(
         if (!eventImpl.startsWith("aep_impl_")) return true
         return eventImpl === implId || backendImplementationIds.has(eventImpl)
       })
+      // Manifest names for THIS row's scenario — the history reads like the Preview
+      // dialog ("Created rule: …") and matches what is visible in Adobe.
+      const scenarioRules = rules.filter(
+        (rule) => String(rule?.scenario_id || "").trim() === scenarioSegment
+      )
+      const createdRuleNames = scenarioRules
+        .map((rule) => String(rule?.name || "").trim())
+        .filter(Boolean)
+      const removedRuleNames = scenarioRules
+        .filter((rule) => !!rule?.rolled_back)
+        .map((rule) => String(rule?.name || "").trim())
+        .filter(Boolean)
+      const createdDataElementCount = dataElements.filter(
+        (de) => String(de?.scenario_id || "").trim() === scenarioSegment
+      ).length
+
       const events: HealStatusEvent[] = [
         ...priorHistory,
         {
@@ -940,6 +1012,8 @@ export function mergeAepHealRecordsFromBackend(
           ...healedActor,
           implementationId: implId || undefined,
           scenarioId: scenarioSegment || undefined,
+          createdRuleNames: createdRuleNames.length ? createdRuleNames : undefined,
+          createdDataElementCount: createdDataElementCount || undefined,
         },
       ]
       if (isRolledBack) {
@@ -951,6 +1025,7 @@ export function mergeAepHealRecordsFromBackend(
           at: rolledBackAt || healedAt,
           ...rollbackActor,
           implementationId: implId || undefined,
+          removedRuleNames: removedRuleNames.length ? removedRuleNames : undefined,
         })
       }
 

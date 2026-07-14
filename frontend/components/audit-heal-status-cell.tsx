@@ -7,6 +7,7 @@ import { History, X } from "lucide-react"
 import {
   formatActorLabel,
   formatHealEventTime,
+  healEventResourceSummary,
   healScoreDeltaDetail,
   healStatusLabel,
   type HealStatusEvent,
@@ -53,6 +54,12 @@ function HealHistoryEntry({ event }: { event: HealStatusEvent }) {
       >
         {healStatusLabel(event)}
       </p>
+      {(() => {
+        // What the event actually did in Adobe (rule / data element names from the
+        // heal manifest) — the implementation id below stays as the muted fallback.
+        const resources = healEventResourceSummary(event)
+        return resources ? <p className="text-gray-700">{resources}</p> : null
+      })()}
       {event.beforeStatus && event.afterStatus ? (
         <p className="text-gray-500">
           {event.beforeStatus} → {event.afterStatus}

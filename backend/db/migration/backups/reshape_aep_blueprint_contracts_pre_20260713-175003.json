@@ -1,0 +1,598 @@
+[
+ {
+  "label": "Hover",
+  "id": 278,
+  "datalayer_event_name": "web.webinteraction.hover",
+  "event_trigger_type": "mouseover",
+  "required_fields": [
+   "name"
+  ],
+  "field_bindings": {
+   "name": "literal:<Hover Element>",
+   "type": "literal:other"
+  },
+  "scenario_id": "hover_interaction_tracking",
+  "is_active": true,
+  "updated_at": "2026-07-13 10:33:15",
+  "platform": "aep_websdk",
+  "coarse_interaction": "Hover",
+  "interaction_filter_key": "hover",
+  "datalayer_root": "web.webInteraction",
+  "beacon_type": null,
+  "optional_fields": [],
+  "dimension_mappings": [
+   {
+    "name": "Hover Element",
+    "data_layer_path": "web.webInteraction.name"
+   }
+  ],
+  "issue_types": [
+   "Hover"
+  ],
+  "sort_order": 13
+ },
+ {
+  "label": "Form Interaction",
+  "id": 279,
+  "datalayer_event_name": "web.webinteraction.formSubmit",
+  "event_trigger_type": "submit",
+  "required_fields": [
+   "name"
+  ],
+  "field_bindings": {
+   "name": "literal:<Form Name>",
+   "type": "literal:other"
+  },
+  "scenario_id": "form_tracking",
+  "is_active": true,
+  "updated_at": "2026-07-13 10:33:15",
+  "platform": "aep_websdk",
+  "coarse_interaction": "Form",
+  "interaction_filter_key": "form",
+  "datalayer_root": "web.webInteraction",
+  "beacon_type": null,
+  "optional_fields": [],
+  "dimension_mappings": [
+   {
+    "name": "Form Name",
+    "data_layer_path": "web.webInteraction.name"
+   }
+  ],
+  "issue_types": [
+   "Form"
+  ],
+  "sort_order": 10
+ },
+ {
+  "label": "Site Search",
+  "id": 280,
+  "datalayer_event_name": "web.webinteraction.internalSearch",
+  "event_trigger_type": "submit",
+  "required_fields": [
+   "name"
+  ],
+  "field_bindings": {
+   "name": "literal:<Search Term>",
+   "type": "literal:other"
+  },
+  "scenario_id": "internal_search_tracking",
+  "is_active": true,
+  "updated_at": "2026-07-13 10:33:15",
+  "platform": "aep_websdk",
+  "coarse_interaction": "Search",
+  "interaction_filter_key": "search",
+  "datalayer_root": "web.webInteraction",
+  "beacon_type": null,
+  "optional_fields": [],
+  "dimension_mappings": [
+   {
+    "name": "Search Interaction",
+    "data_layer_path": "web.webInteraction.name"
+   }
+  ],
+  "issue_types": [
+   "Internal search"
+  ],
+  "sort_order": 11
+ },
+ {
+  "label": "Hover Animation",
+  "id": 281,
+  "datalayer_event_name": "web.webinteraction.hover",
+  "event_trigger_type": "mouseover",
+  "required_fields": [
+   "name"
+  ],
+  "field_bindings": {
+   "name": "literal:<Hover Element>",
+   "type": "literal:other"
+  },
+  "scenario_id": "hover_animation_tracking",
+  "is_active": true,
+  "updated_at": "2026-07-13 10:33:15",
+  "platform": "aep_websdk",
+  "coarse_interaction": "Hover",
+  "interaction_filter_key": "hover_animation",
+  "datalayer_root": "web.webInteraction",
+  "beacon_type": null,
+  "optional_fields": [],
+  "dimension_mappings": [
+   {
+    "name": "Hover Element",
+    "data_layer_path": "web.webInteraction.name"
+   }
+  ],
+  "issue_types": [
+   "Hover"
+  ],
+  "sort_order": 100
+ },
+ {
+  "label": "Hover Tooltip",
+  "id": 282,
+  "datalayer_event_name": "web.webinteraction.hover",
+  "event_trigger_type": "mouseover",
+  "required_fields": [
+   "name"
+  ],
+  "field_bindings": {
+   "name": "literal:<Hover Element>",
+   "type": "literal:other"
+  },
+  "scenario_id": "hover_tooltip_tracking",
+  "is_active": true,
+  "updated_at": "2026-07-13 10:33:15",
+  "platform": "aep_websdk",
+  "coarse_interaction": "Hover",
+  "interaction_filter_key": "hover_tooltip",
+  "datalayer_root": "web.webInteraction",
+  "beacon_type": null,
+  "optional_fields": [],
+  "dimension_mappings": [
+   {
+    "name": "Hover Element",
+    "data_layer_path": "web.webInteraction.name"
+   }
+  ],
+  "issue_types": [
+   "Hover"
+  ],
+  "sort_order": 101
+ },
+ {
+  "label": "Hover Dropdown",
+  "id": 283,
+  "datalayer_event_name": "web.webinteraction.hover",
+  "event_trigger_type": "mouseover",
+  "required_fields": [
+   "name"
+  ],
+  "field_bindings": {
+   "name": "literal:<Hover Element>",
+   "type": "literal:other"
+  },
+  "scenario_id": "hover_dropdown_tracking",
+  "is_active": true,
+  "updated_at": "2026-07-13 10:33:15",
+  "platform": "aep_websdk",
+  "coarse_interaction": "Hover",
+  "interaction_filter_key": "hover_dropdown",
+  "datalayer_root": "web.webInteraction",
+  "beacon_type": null,
+  "optional_fields": [],
+  "dimension_mappings": [
+   {
+    "name": "Hover Element",
+    "data_layer_path": "web.webInteraction.name"
+   }
+  ],
+  "issue_types": [
+   "Hover"
+  ],
+  "sort_order": 102
+ },
+ {
+  "label": "Hover Zoom",
+  "id": 284,
+  "datalayer_event_name": "web.webinteraction.hover",
+  "event_trigger_type": "mouseover",
+  "required_fields": [
+   "name"
+  ],
+  "field_bindings": {
+   "name": "literal:<Hover Element>",
+   "type": "literal:other"
+  },
+  "scenario_id": "hover_zoom_tracking",
+  "is_active": true,
+  "updated_at": "2026-07-13 10:33:15",
+  "platform": "aep_websdk",
+  "coarse_interaction": "Hover",
+  "interaction_filter_key": "hover_zoom",
+  "datalayer_root": "web.webInteraction",
+  "beacon_type": null,
+  "optional_fields": [],
+  "dimension_mappings": [
+   {
+    "name": "Hover Element",
+    "data_layer_path": "web.webInteraction.name"
+   }
+  ],
+  "issue_types": [
+   "Hover"
+  ],
+  "sort_order": 103
+ },
+ {
+  "label": "Text Input",
+  "id": 285,
+  "datalayer_event_name": "web.webinteraction.fieldChange",
+  "event_trigger_type": "change",
+  "required_fields": [
+   "name"
+  ],
+  "field_bindings": {
+   "name": "literal:<Field Name>",
+   "type": "literal:other"
+  },
+  "scenario_id": "input_tracking",
+  "is_active": true,
+  "updated_at": "2026-07-13 10:33:15",
+  "platform": "aep_websdk",
+  "coarse_interaction": "Form",
+  "interaction_filter_key": "text_input",
+  "datalayer_root": "web.webInteraction",
+  "beacon_type": null,
+  "optional_fields": [],
+  "dimension_mappings": [
+   {
+    "name": "Field Name",
+    "data_layer_path": "web.webInteraction.name"
+   }
+  ],
+  "issue_types": [
+   "Form"
+  ],
+  "sort_order": 109
+ },
+ {
+  "label": "Checkbox Selection",
+  "id": 286,
+  "datalayer_event_name": "web.webinteraction.fieldChange",
+  "event_trigger_type": "change",
+  "required_fields": [
+   "name"
+  ],
+  "field_bindings": {
+   "name": "literal:<Field Name>",
+   "type": "literal:other"
+  },
+  "scenario_id": "input_tracking",
+  "is_active": true,
+  "updated_at": "2026-07-13 10:33:15",
+  "platform": "aep_websdk",
+  "coarse_interaction": "Form",
+  "interaction_filter_key": "checkbox_selection",
+  "datalayer_root": "web.webInteraction",
+  "beacon_type": null,
+  "optional_fields": [],
+  "dimension_mappings": [
+   {
+    "name": "Field Name",
+    "data_layer_path": "web.webInteraction.name"
+   }
+  ],
+  "issue_types": [
+   "Form"
+  ],
+  "sort_order": 110
+ },
+ {
+  "label": "Radio Button Selection",
+  "id": 287,
+  "datalayer_event_name": "web.webinteraction.fieldChange",
+  "event_trigger_type": "change",
+  "required_fields": [
+   "name"
+  ],
+  "field_bindings": {
+   "name": "literal:<Field Name>",
+   "type": "literal:other"
+  },
+  "scenario_id": "input_tracking",
+  "is_active": true,
+  "updated_at": "2026-07-13 10:33:15",
+  "platform": "aep_websdk",
+  "coarse_interaction": "Form",
+  "interaction_filter_key": "radio_button_selection",
+  "datalayer_root": "web.webInteraction",
+  "beacon_type": null,
+  "optional_fields": [],
+  "dimension_mappings": [
+   {
+    "name": "Field Name",
+    "data_layer_path": "web.webInteraction.name"
+   }
+  ],
+  "issue_types": [
+   "Form"
+  ],
+  "sort_order": 111
+ },
+ {
+  "label": "Date Picker",
+  "id": 288,
+  "datalayer_event_name": "web.webinteraction.fieldChange",
+  "event_trigger_type": "change",
+  "required_fields": [
+   "name"
+  ],
+  "field_bindings": {
+   "name": "literal:<Field Name>",
+   "type": "literal:other"
+  },
+  "scenario_id": "input_tracking",
+  "is_active": true,
+  "updated_at": "2026-07-13 10:33:15",
+  "platform": "aep_websdk",
+  "coarse_interaction": "Form",
+  "interaction_filter_key": "date_picker",
+  "datalayer_root": "web.webInteraction",
+  "beacon_type": null,
+  "optional_fields": [],
+  "dimension_mappings": [
+   {
+    "name": "Field Name",
+    "data_layer_path": "web.webInteraction.name"
+   }
+  ],
+  "issue_types": [
+   "Form"
+  ],
+  "sort_order": 112
+ },
+ {
+  "label": "File Upload",
+  "id": 289,
+  "datalayer_event_name": "web.webinteraction.fileUpload",
+  "event_trigger_type": "change",
+  "required_fields": [
+   "name"
+  ],
+  "field_bindings": {
+   "name": "literal:<Field Name>",
+   "type": "literal:other"
+  },
+  "scenario_id": "input_tracking",
+  "is_active": true,
+  "updated_at": "2026-07-13 10:33:15",
+  "platform": "aep_websdk",
+  "coarse_interaction": "Form",
+  "interaction_filter_key": "file_upload",
+  "datalayer_root": "web.webInteraction",
+  "beacon_type": null,
+  "optional_fields": [],
+  "dimension_mappings": [
+   {
+    "name": "Field Name",
+    "data_layer_path": "web.webInteraction.name"
+   }
+  ],
+  "issue_types": [
+   "Form"
+  ],
+  "sort_order": 113
+ },
+ {
+  "label": "Otp Input",
+  "id": 290,
+  "datalayer_event_name": "web.webinteraction.fieldChange",
+  "event_trigger_type": "change",
+  "required_fields": [
+   "name"
+  ],
+  "field_bindings": {
+   "name": "literal:<Field Name>",
+   "type": "literal:other"
+  },
+  "scenario_id": "input_tracking",
+  "is_active": true,
+  "updated_at": "2026-07-13 10:33:15",
+  "platform": "aep_websdk",
+  "coarse_interaction": "Form",
+  "interaction_filter_key": "otp_input",
+  "datalayer_root": "web.webInteraction",
+  "beacon_type": null,
+  "optional_fields": [],
+  "dimension_mappings": [
+   {
+    "name": "Field Name",
+    "data_layer_path": "web.webInteraction.name"
+   }
+  ],
+  "issue_types": [
+   "Form"
+  ],
+  "sort_order": 114
+ },
+ {
+  "label": "Fullscreen Overlay",
+  "id": 291,
+  "datalayer_event_name": "web.overlay.impression",
+  "event_trigger_type": "viewport",
+  "required_fields": [
+   "name"
+  ],
+  "field_bindings": {
+   "name": "literal:<Overlay>",
+   "type": "literal:other"
+  },
+  "scenario_id": "popup_overlay_tracking",
+  "is_active": true,
+  "updated_at": "2026-07-13 10:33:15",
+  "platform": "aep_websdk",
+  "coarse_interaction": "Popup",
+  "interaction_filter_key": "fullscreen_overlay",
+  "datalayer_root": "web.webInteraction",
+  "beacon_type": null,
+  "optional_fields": [],
+  "dimension_mappings": [
+   {
+    "name": "Overlay",
+    "data_layer_path": "web.webInteraction.name"
+   }
+  ],
+  "issue_types": [
+   "Popup"
+  ],
+  "sort_order": 139
+ },
+ {
+  "label": "Loading Indicators",
+  "id": 292,
+  "datalayer_event_name": "web.webinteraction.linkClicks",
+  "event_trigger_type": "click",
+  "required_fields": [
+   "name"
+  ],
+  "field_bindings": {
+   "URL": "element.href",
+   "name": "element.text",
+   "type": "literal:other"
+  },
+  "scenario_id": "feedback_tracking",
+  "is_active": true,
+  "updated_at": "2026-07-13 11:48:49",
+  "platform": "aep_websdk",
+  "coarse_interaction": "Click",
+  "interaction_filter_key": "loading_indicators",
+  "datalayer_root": "web.webInteraction",
+  "beacon_type": null,
+  "optional_fields": [],
+  "dimension_mappings": [
+   {
+    "name": "Link Name",
+    "data_layer_path": "web.webInteraction.name"
+   },
+   {
+    "name": "Link URL",
+    "data_layer_path": "web.webInteraction.URL"
+   }
+  ],
+  "issue_types": [
+   "Feedback"
+  ],
+  "sort_order": 150
+ },
+ {
+  "label": "Progress Bars",
+  "id": 293,
+  "datalayer_event_name": "web.webinteraction.linkClicks",
+  "event_trigger_type": "click",
+  "required_fields": [
+   "name"
+  ],
+  "field_bindings": {
+   "URL": "element.href",
+   "name": "element.text",
+   "type": "literal:other"
+  },
+  "scenario_id": "feedback_tracking",
+  "is_active": true,
+  "updated_at": "2026-07-13 11:48:49",
+  "platform": "aep_websdk",
+  "coarse_interaction": "Click",
+  "interaction_filter_key": "progress_bars",
+  "datalayer_root": "web.webInteraction",
+  "beacon_type": null,
+  "optional_fields": [],
+  "dimension_mappings": [
+   {
+    "name": "Link Name",
+    "data_layer_path": "web.webInteraction.name"
+   },
+   {
+    "name": "Link URL",
+    "data_layer_path": "web.webInteraction.URL"
+   }
+  ],
+  "issue_types": [
+   "Feedback"
+  ],
+  "sort_order": 151
+ },
+ {
+  "label": "Success Messages",
+  "id": 294,
+  "datalayer_event_name": "web.webinteraction.linkClicks",
+  "event_trigger_type": "click",
+  "required_fields": [
+   "name"
+  ],
+  "field_bindings": {
+   "URL": "element.href",
+   "name": "element.text",
+   "type": "literal:other"
+  },
+  "scenario_id": "feedback_tracking",
+  "is_active": true,
+  "updated_at": "2026-07-13 11:48:49",
+  "platform": "aep_websdk",
+  "coarse_interaction": "Click",
+  "interaction_filter_key": "success_messages",
+  "datalayer_root": "web.webInteraction",
+  "beacon_type": null,
+  "optional_fields": [],
+  "dimension_mappings": [
+   {
+    "name": "Link Name",
+    "data_layer_path": "web.webInteraction.name"
+   },
+   {
+    "name": "Link URL",
+    "data_layer_path": "web.webInteraction.URL"
+   }
+  ],
+  "issue_types": [
+   "Feedback"
+  ],
+  "sort_order": 152
+ },
+ {
+  "label": "Error Messages",
+  "id": 295,
+  "datalayer_event_name": "web.webinteraction.linkClicks",
+  "event_trigger_type": "click",
+  "required_fields": [
+   "name"
+  ],
+  "field_bindings": {
+   "URL": "element.href",
+   "name": "element.text",
+   "type": "literal:other"
+  },
+  "scenario_id": "feedback_tracking",
+  "is_active": true,
+  "updated_at": "2026-07-13 11:48:49",
+  "platform": "aep_websdk",
+  "coarse_interaction": "Click",
+  "interaction_filter_key": "error_messages",
+  "datalayer_root": "web.webInteraction",
+  "beacon_type": null,
+  "optional_fields": [],
+  "dimension_mappings": [
+   {
+    "name": "Link Name",
+    "data_layer_path": "web.webInteraction.name"
+   },
+   {
+    "name": "Link URL",
+    "data_layer_path": "web.webInteraction.URL"
+   }
+  ],
+  "issue_types": [
+   "Feedback"
+  ],
+  "sort_order": 153
+ }
+]

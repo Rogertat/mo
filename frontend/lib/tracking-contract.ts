@@ -499,6 +499,8 @@ const SCENARIO_BLUEPRINT_FILTER_KEY: Readonly<Record<string, string>> = {
   rsid_detection: "page_load",
   pagename_detection: "page_load",
   page404_error_tagging: "page_load",
+  ga4_page_view_coverage: "page_load",
+  ga4_duplicate_events: "page_load",
   button_click_tracking: "button_click",
   button_tracking_summary: "button_click",
   click_to_phone_tracking: "click_phone",

@@ -381,6 +381,16 @@ async def _evaluate_probe_interaction_core(
         )
         # Blueprint fallback disabled — do not reinject hardcoded contract.
         # expected = site_expected or expected
+        # AEP Web SDK exception (2026-07-13): the Edge XDM beacon IS the tracking — a
+        # "site datalayer event" is a Launch/GTM concept the Web SDK path never had.
+        # When the site pushes no datalayer event, judge the captured beacons against
+        # the BLUEPRINT XDM contract (the pre-merge AEP behavior; live bite: the
+        # backlog-13 input_fields cycle deployed rules that FIRED, yet every row
+        # hard-failed missing_datalayer without a beacon ever being compared).
+        # Launch/GTM keep the site-event-only rule + heal-proof rescue, unchanged.
+        aep_blueprint_contract = site_expected is None and _is_aep(platform)
+        if aep_blueprint_contract:
+            site_expected = expected
         if site_expected is None:
             evidence.append(
                 "No usable site interaction event crawled; blueprint fallback disabled"
@@ -479,8 +489,14 @@ async def _evaluate_probe_interaction_core(
 
         expected = site_expected
         used_event = str(getattr(expected, "datalayer_event_name", "") or "").strip()
-        event_source = SOURCE_SITE_CRAWLED
-        evidence.append(f"Expected event crawled from site: '{site_event or used_event}'")
+        event_source = (
+            "aep_blueprint_contract" if aep_blueprint_contract else SOURCE_SITE_CRAWLED
+        )
+        evidence.append(
+            f"Expected XDM contract from the AEP blueprint: '{used_event}'"
+            if aep_blueprint_contract
+            else f"Expected event crawled from site: '{site_event or used_event}'"
+        )
         result = compare(expected, observed)
         evidence.extend(
             [
@@ -527,7 +543,7 @@ async def _evaluate_probe_interaction_core(
                     "expected_event_name": used_event,
                     "expected_event_source": event_source,
                     "blueprint_fallback_event": blueprint_event or None,
-                    "site_event_crawled": True,
+                    "site_event_crawled": not aep_blueprint_contract,
                     "blueprint_fallback_disabled": True,
                 },
             )
@@ -696,6 +712,11 @@ def enrich_gtm_cta_scenario_prescriptive(
     )
     # Blueprint fallback disabled:
     # expected = site_expected or expected
+    # AEP Web SDK exception — see the probe path above: judge Edge XDM beacons against
+    # the blueprint contract when the site pushes no datalayer event.
+    aep_blueprint_contract = site_expected is None and _is_aep(platform)
+    if aep_blueprint_contract:
+        site_expected = expected
     if site_expected is None:
         healed = _try_adobe_launch_beacon_heal_proof(
             scenario,
@@ -741,7 +762,9 @@ def enrich_gtm_cta_scenario_prescriptive(
     )
     scenario["interaction_filter_key"] = filter_key
     scenario["expected_event_name"] = str(expected.datalayer_event_name or "")
-    scenario["expected_event_source"] = SOURCE_SITE_CRAWLED
+    scenario["expected_event_source"] = (
+        "aep_blueprint_contract" if aep_blueprint_contract else SOURCE_SITE_CRAWLED
+    )
     scenario["element_metadata"] = {
         "control_label": label,
         "action_label": label,
@@ -867,6 +890,11 @@ def enrich_form_scenario_prescriptive(
     )
     # Blueprint fallback disabled:
     # expected = site_expected or blueprint
+    # AEP Web SDK exception — see the probe path above: judge Edge XDM beacons against
+    # the blueprint contract when the site pushes no datalayer event.
+    aep_blueprint_contract = site_expected is None and _is_aep(platform)
+    if aep_blueprint_contract:
+        site_expected = blueprint
     if site_expected is None:
         scenario["prescriptive_mode"] = True
         scenario["gap_code"] = GAP_MISSING_DATALAYER
@@ -892,7 +920,9 @@ def enrich_form_scenario_prescriptive(
     )
     scenario["interaction_filter_key"] = filter_key
     scenario["expected_event_name"] = str(expected.datalayer_event_name or "")
-    scenario["expected_event_source"] = SOURCE_SITE_CRAWLED
+    scenario["expected_event_source"] = (
+        "aep_blueprint_contract" if aep_blueprint_contract else SOURCE_SITE_CRAWLED
+    )
     element_metadata = {
         "form_index": form_index,
         "phase": phase,
@@ -976,6 +1006,11 @@ def enrich_scroll_scenario_prescriptive(
     )
     # Blueprint fallback disabled:
     # expected = site_expected or blueprint
+    # AEP Web SDK exception — see the probe path above: judge Edge XDM beacons against
+    # the blueprint contract when the site pushes no datalayer event.
+    aep_blueprint_contract = site_expected is None and _is_aep(platform)
+    if aep_blueprint_contract:
+        site_expected = blueprint
     if site_expected is None:
         scenario["prescriptive_mode"] = True
         scenario["gap_code"] = GAP_MISSING_DATALAYER
@@ -1001,7 +1036,9 @@ def enrich_scroll_scenario_prescriptive(
     )
     scenario["interaction_filter_key"] = filter_key
     scenario["expected_event_name"] = str(expected.datalayer_event_name or "")
-    scenario["expected_event_source"] = SOURCE_SITE_CRAWLED
+    scenario["expected_event_source"] = (
+        "aep_blueprint_contract" if aep_blueprint_contract else SOURCE_SITE_CRAWLED
+    )
     scenario["element_metadata"] = {"control_label": "Scroll depth"}
     if pushes:
         scenario["observed_contract"] = {"datalayer_pushes": pushes, "beacons": beacons}

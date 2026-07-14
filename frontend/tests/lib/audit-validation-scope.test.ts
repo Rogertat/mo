@@ -23,12 +23,19 @@ describe("audit-validation-scope", () => {
     expect(resolveShowInfrastructureIssues(["button_click", "form"], false, [...filterOptions])).toBe(false)
   })
 
-  it("shows infrastructure only when an infrastructure interaction is scoped and toggle is on", () => {
+  it("shows infrastructure when page load is part of a mixed diagnosis scope", () => {
     expect(resolveShowInfrastructureIssues(["page_load", "button_click"], true, [...filterOptions])).toBe(
       true
     )
     expect(resolveShowInfrastructureIssues(["page_load", "button_click"], false, [...filterOptions])).toBe(
-      false
+      true
+    )
+    expect(resolveShowInfrastructureIssues(["page_load", "form"], false, [...filterOptions])).toBe(true)
+  })
+
+  it("shows infrastructure only when an infrastructure interaction is scoped and toggle is on", () => {
+    expect(scopeIncludesInfrastructureInteraction(["page_load", "button_click"], [...filterOptions])).toBe(
+      true
     )
   })
 
@@ -38,12 +45,12 @@ describe("audit-validation-scope", () => {
     expect(resolveShowInfrastructureIssues(["page_load"], false, [...filterOptions])).toBe(true)
   })
 
-  it("shows infrastructure in mixed-scope audits only when user opts in", () => {
+  it("shows infrastructure in mixed-scope audits when page load is selected", () => {
     expect(resolveShowInfrastructureIssues(["page_load", "button_click"], true, [...filterOptions])).toBe(
       true
     )
     expect(resolveShowInfrastructureIssues(["page_load", "button_click"], false, [...filterOptions])).toBe(
-      false
+      true
     )
   })
 
@@ -57,7 +64,7 @@ describe("audit-validation-scope", () => {
     )
     expect(summary.platformLabel).toBe("Google Tag Manager (GTM)")
     expect(summary.depthLabel).toBe("Quick (10 pages)")
-    expect(summary.interactionLabels).toEqual(["CTA Click", "Page Load"])
+    expect(summary.interactionLabels).toEqual(["Button click", "Page Load"])
     expect(summary.includesPageLoad).toBe(true)
     expect(summary.showPageLoadInfrastructure).toBe(true)
     expect(summary.validatesPlatform).toBe(true)

@@ -690,8 +690,8 @@ export function computeJohariCountsFromUrlGroups(
       else if (status === "FAIL") counts.hiddenUnknown += 1
       else if (status === "ORPHAN") counts.orphan += 1
     })
+    counts.total += rows.length
   })
 
-  counts.total = counts.open + counts.blind + counts.hiddenUnknown + counts.orphan
   return counts
 }
