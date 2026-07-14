@@ -26,29 +26,70 @@ def _scenario(status="PASS", details="Horizontal scroll containers=1, scrolled=1
 
 def test_pattern_present_without_tracking_fails():
     """Behavior alone can no longer PASS: pattern exercised + zero AEP calls = FAIL."""
-    out = _apply_aep_tracking_verdict(_scenario("PASS"), SimpleNamespace(interaction_count=0))
+    out = _apply_aep_tracking_verdict(
+        _scenario("PASS"), SimpleNamespace(interaction_count=0, beacons=[])
+    )
     assert out["status"] == "FAIL"
     assert out["tracking_count"] == 0
-    assert "NO AEP" in out["details"]
+    assert "NO AEP" in out["details"] or "no aep" in out["details"].lower()
 
 
 def test_pattern_present_with_tracking_passes():
-    out = _apply_aep_tracking_verdict(_scenario("PASS"), SimpleNamespace(interaction_count=2))
+    from core.interaction.probes.beacon_capture import CapturedBeacon, CaptureResult
+
+    capture = CaptureResult(
+        beacons=[
+            CapturedBeacon(
+                url="https://edge.adobedc.net/ee/v1/interact",
+                post_data='{"events":[{"xdm":{"eventType":"web.webinteraction.scroll"}}]}',
+            )
+        ]
+    )
+    out = _apply_aep_tracking_verdict(_scenario("PASS"), capture)
     assert out["status"] == "PASS"
-    assert out["tracking_count"] == 2
+    assert out["tracking_count"] >= 1
 
 
-def test_pattern_absent_keeps_behavior_status():
-    """No candidates on the page: keep WARN/FAIL — scoped-missing machinery reports INFO."""
-    out = _apply_aep_tracking_verdict(_scenario("WARN", "candidates=0"),
-                                      SimpleNamespace(interaction_count=0))
-    assert out["status"] == "WARN"
+def test_pattern_absent_stays_info_even_with_tracking():
+    """No pattern on the page → Not Present; stray vertical scroll /ee must not Accurate it."""
+    from core.interaction.probes.beacon_capture import CapturedBeacon, CaptureResult
+
+    capture = CaptureResult(
+        beacons=[
+            CapturedBeacon(
+                url="https://edge.adobedc.net/ee/v1/interact",
+                post_data='{"events":[{"xdm":{"eventType":"web.webinteraction.scroll"}}]}',
+            )
+        ]
+    )
+    out = _apply_aep_tracking_verdict(
+        _scenario("INFO", "Sticky/fixed candidates=0"),
+        capture,
+    )
+    assert out["status"] == "INFO"
+    assert "not present" in out["details"].lower()
 
 
-def test_shaky_pattern_with_tracking_still_passes():
-    """Tracking fired during our attempts — that IS the detection signal."""
-    out = _apply_aep_tracking_verdict(_scenario("WARN"), SimpleNamespace(interaction_count=1))
-    assert out["status"] == "PASS"
+def test_weak_pattern_without_tracking_fails():
+    out = _apply_aep_tracking_verdict(_scenario("WARN"), SimpleNamespace(interaction_count=0, beacons=[]))
+    assert out["status"] == "FAIL"
+
+
+def test_non_scroll_interaction_during_pattern_is_dark():
+    """Link-click /ee during sticky exercise is not scroll tracking → Dark."""
+    from core.interaction.probes.beacon_capture import CapturedBeacon, CaptureResult
+
+    capture = CaptureResult(
+        beacons=[
+            CapturedBeacon(
+                url="https://edge.adobedc.net/ee/v1/interact",
+                post_data='{"events":[{"xdm":{"eventType":"web.webinteraction.linkClicks","web":{"webInteraction":{"linkClicks":{"value":1}}}}}}]}',
+            )
+        ]
+    )
+    out = _apply_aep_tracking_verdict(_scenario("PASS"), capture)
+    assert out["status"] == "FAIL"
+    assert "not as web.webinteraction.scroll" in out["details"]
 
 
 def test_aep_mode_reloads_page_before_each_subtype(monkeypatch):
@@ -90,19 +131,17 @@ def test_aep_mode_reloads_page_before_each_subtype(monkeypatch):
     assert {s["interaction_filter_key"] for s in scenarios} == keys
 
 
-def test_vertical_patterns_finish_at_page_bottom_horizontal_does_not(monkeypatch):
-    """Live no-flip ×3 (2026-07-13 scroll re-run): the per-subtype reloads were necessary but
-    not sufficient — sticky/reveal/parallax checks stop mid-page, and a depth rule's footer
-    sentinel (enters-viewport, firstEntry) can never fire without reaching the bottom. Each
-    vertical pattern must end its capture window at the page bottom; horizontal must NOT
-    (a vertical depth beacon would be a false pass for sideways engagement)."""
+def test_vertical_patterns_do_not_finish_at_page_bottom(monkeypatch):
+    """Bottom depth scroll was removed: it false-PASSed sticky/reveal/parallax via vertical
+    scroll-depth /ee. Accurate subtypes must capture web.webinteraction.scroll themselves."""
     import asyncio
 
     import core.interaction.probes.beacon_capture as beacon_capture
     from core.interaction.scroll_probes.scroll_subtype_probes import run_scroll_subtype_audits
 
     class FakePage:
-        def __init__(self):
+        def __init__(self, subtype_key: str):
+            self.subtype_key = subtype_key
             self.evaluate_scripts = []
 
         async def goto(self, url, **kwargs):
@@ -110,11 +149,20 @@ def test_vertical_patterns_finish_at_page_bottom_horizontal_does_not(monkeypatch
 
         async def evaluate(self, script, *args):
             self.evaluate_scripts.append(str(script))
+            key = self.subtype_key
+            if key == "sticky_scroll":
+                return {"count": 1, "stuck": 1, "before": [], "after": []}
+            if key == "scroll_reveal_animation":
+                return {"candidates": 1, "revealed": 1}
+            if key == "parallax_scroll":
+                return {"candidates": 1, "samples": [{"changed": True}]}
+            if key == "horizontal_scroll":
+                return {"containers": 1, "scrolled": 1}
             return {}
 
     async def fake_capture(page, action, **kwargs):
         await action()
-        return SimpleNamespace(interaction_count=1, beacons=[], datalayer_pushes=[])
+        return SimpleNamespace(interaction_count=0, beacons=[], datalayer_pushes=[])
 
     monkeypatch.setattr(beacon_capture, "capture_tracking_during", fake_capture)
     monkeypatch.setattr(asyncio, "sleep", lambda *_: _instant())
@@ -123,20 +171,20 @@ def test_vertical_patterns_finish_at_page_bottom_horizontal_does_not(monkeypatch
         return [s for s in page.evaluate_scripts
                 if "scrollTo(0, document.body.scrollHeight)" in s]
 
-    for key, expected in (
-        ("sticky_scroll", 1),
-        ("scroll_reveal_animation", 1),
-        ("parallax_scroll", 1),
-        ("horizontal_scroll", 0),
+    for key in (
+        "sticky_scroll",
+        "scroll_reveal_animation",
+        "parallax_scroll",
+        "horizontal_scroll",
     ):
-        page = FakePage()
+        page = FakePage(key)
         asyncio.new_event_loop().run_until_complete(
             run_scroll_subtype_audits(
                 page, url="https://bench.local/x.html", subtype_keys={key},
                 audit_mode="aep_websdk",
             )
         )
-        assert len(bottom_scrolls(page)) == expected, key
+        assert len(bottom_scrolls(page)) == 0, key
 
 
 async def _instant():

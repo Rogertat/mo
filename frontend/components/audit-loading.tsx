@@ -266,7 +266,8 @@ function progressFromPageCounters(
 ): number {
   if (!Number.isFinite(total) || total <= 0) return 0
   const safeCompleted = Math.max(0, Math.min(completed, total))
-  if (safeCompleted >= total) return 99
+  // Page crawl may finish before probes/scoring; reserve tail progress for result wait.
+  if (safeCompleted >= total) return 88
 
   const remaining = Math.max(0, total - safeCompleted)
   const activePages = Math.max(
@@ -275,7 +276,25 @@ function progressFromPageCounters(
   )
   // Count in-flight pages as half-done so the bar keeps moving during long crawls.
   const effectiveCompleted = safeCompleted + activePages * 0.5
-  return Math.min(95, Math.round((effectiveCompleted / total) * 100))
+  return Math.min(85, Math.round((effectiveCompleted / total) * 100))
+}
+
+/** Rough expected audit duration used only for display progress (not backend timing). */
+function getExpectedAuditDurationMs(totalUrls: number, isSinglePage: boolean): number {
+  const pages = Math.max(1, totalUrls)
+  if (isSinglePage) return 6 * 60 * 1000
+  return Math.max(3 * 60 * 1000, pages * 90 * 1000)
+}
+
+/**
+ * Time-based ceiling for running audits: rises slowly with elapsed wait so the bar
+ * does not pin at 99% while results are still being finalized.
+ */
+function getTimeBasedProgressCeiling(startedAt: number, expectedMs: number): number {
+  const elapsed = Math.max(0, Date.now() - startedAt)
+  const ratio = Math.min(2.5, elapsed / Math.max(60_000, expectedMs))
+  const ceiling = 72 + 24 * (1 - Math.exp(-ratio * 1.15))
+  return Math.min(97, Math.round(ceiling))
 }
 
 export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLiveResults }: AuditLoadingProps) {
@@ -321,11 +340,11 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
   const delayedLogTimersRef = useRef<ReturnType<typeof setTimeout>[]>([])
   const completionHandledRef = useRef(false)
   const analysisCompleteRef = useRef(false)
+  const auditStartedAtRef = useRef(Date.now())
   const lastProgressBumpTsRef = useRef(Date.now())
   const creepIntervalRef = useRef<NodeJS.Timeout | null>(null)
-  const RUNNING_PROGRESS_CAP = 99
-  const CREEP_INTERVAL_MS = 1500
-  const CREEP_IDLE_MS = 2500
+  const CREEP_INTERVAL_MS = 2000
+  const CREEP_IDLE_MS = 4000
   const progressStorageKey = auditSessionId
     ? `xelera:audit-loading-progress:${auditSessionId}`
     : null
@@ -352,8 +371,21 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
     return Math.min(targetProgress, current + Math.min(maxStep, Math.max(2, remainingGap)))
   }
 
-  const bumpProgress = (next: number) => {
-    const capped = Math.min(RUNNING_PROGRESS_CAP, Math.max(0, Math.round(next)))
+  const resolveRunningDisplayProgress = (signalProgress: number, allowComplete = false) => {
+    if (allowComplete || signalProgress >= 100) {
+      return 100
+    }
+
+    const expectedMs = getExpectedAuditDurationMs(
+      totalUrlsRef.current,
+      isSinglePageScope && !hasManualMultiUrlInput
+    )
+    const timeCeiling = getTimeBasedProgressCeiling(auditStartedAtRef.current, expectedMs)
+    return Math.min(timeCeiling, Math.max(0, Math.round(signalProgress)))
+  }
+
+  const bumpProgress = (next: number, allowComplete = false) => {
+    const capped = resolveRunningDisplayProgress(next, allowComplete)
     if (capped > currentProgressRef.current) {
       currentProgressRef.current = capped
       setProgress(capped)
@@ -365,14 +397,20 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
 
   const applyRunningProgressCreep = () => {
     if (isCancelled || completionHandledRef.current) return
+
+    const expectedMs = getExpectedAuditDurationMs(
+      totalUrlsRef.current,
+      isSinglePageScope && !hasManualMultiUrlInput
+    )
+    const timeCeiling = getTimeBasedProgressCeiling(auditStartedAtRef.current, expectedMs)
     const current = currentProgressRef.current
-    if (current >= RUNNING_PROGRESS_CAP) return
+    if (current >= timeCeiling) return
 
     const idleMs = Date.now() - lastProgressBumpTsRef.current
     if (idleMs < CREEP_IDLE_MS) return
 
-    const gap = RUNNING_PROGRESS_CAP - current
-    const step = analysisCompleteRef.current ? 3 : gap > 20 ? 2 : 1
+    const gap = timeCeiling - current
+    const step = analysisCompleteRef.current ? 2 : gap > 15 ? 1 : 1
     bumpProgress(current + step)
   }
 
@@ -503,6 +541,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
     }
 
     const restored = restoreFromStorage()
+    auditStartedAtRef.current = Date.now()
     if (!restored) {
       const initialProgress = isMultiUrl ? 0 : 5
       currentProgressRef.current = initialProgress
@@ -717,16 +756,10 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
     }
 
   const clampToWorkRange = (val: number) => {
-    // Map 0..100 to 5..99 linearly, and clamp to [5,99]
-    return Math.min(99, Math.max(5, Math.round(5 + (val / 100) * 94)))
+    // Map 0..100 to 5..92 while running; completion handler sets 100 explicitly.
+    return Math.min(92, Math.max(5, Math.round(5 + (val / 100) * 87)))
   }
 
-  const hasCompletionKeywords = (allLogs: string[]) => {
-    return allLogs.some(l => {
-      const ll = l.toLowerCase()
-      return ll.includes('audit completed successfully') || ll.includes('all urls processed') || ll.includes('audit finished')
-    })
-  }
 
   // Helper: Extract completed URLs from explicit "Completed X/Y URLs" pattern
   const extractCompletedUrlsFromExplicit = (logs: string[]): { total: number | null; completed: number } => {
@@ -800,19 +833,13 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
 
   // Helper: Calculate progress when total URLs unknown
   const calculateProgressWithoutTotal = (completedUrls: number, logs: string[]): number => {
-    // If we see explicit completion keywords, jump near the end and let
-    // handleCompletionStatus() push to 100.
-    if (hasCompletionKeywords(logs)) {
-      return 99
-    }
-
     // For single-page audits (no URL counts), use log growth itself to drive
     // a smooth progress curve instead of sitting at 5%.
     const safeLogCount = Math.max(0, logs.length)
-    // Start at 5 and grow with log volume; cap below 99 so completion still shows a final jump.
-    const dynamicProgress = 5 + safeLogCount * 2.5
+    // Start at 5 and grow with log volume; cap below running max so wait-time ceiling can advance the bar.
+    const dynamicProgress = 5 + safeLogCount * 1.8
 
-    return clampToWorkRange(Math.min(dynamicProgress, 95))
+    return clampToWorkRange(Math.min(dynamicProgress, 88))
   }
 
   // Helper: Calculate progress when total URLs known
@@ -833,8 +860,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
     const intra = completedStepsCurrentUrl * intraUrlShare
     
     const raw = Math.round(base + intra)
-    const scaled = clampToWorkRange(raw)
-    return hasCompletionKeywords(logs) ? 99 : scaled
+    return clampToWorkRange(raw)
   }
 
   const calculateProgressFromLogs = (logs: string[]): number => {
@@ -924,9 +950,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
   // Helper: Handle completion status with events (driven by backend status, not log keywords)
   const handleCompletionStatus = () => {
     if (100 > currentProgressRef.current) {
-      currentProgressRef.current = 100
-      setProgress(100)
-      lastProgressBumpTsRef.current = Date.now()
+      bumpProgress(100, true)
       setActivity("Completed")
     }
     setPlannedTotalResolved(true)
@@ -954,7 +978,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
       hasUrlCounters && cUrls < tUrls ? Math.max(1, tUrls - cUrls) : 0
 
     const normalizedBackend = Number.isFinite(backendProgress) && backendProgress >= 0
-      ? (backendProgress >= 100 ? 100 : Math.min(99, Math.round(backendProgress)))
+      ? (backendProgress >= 100 ? 100 : Math.min(92, Math.round(backendProgress)))
       : null
     const logProgress = calculateProgressFromLogs(logsRef.current)
 
@@ -1043,8 +1067,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
       Number.isFinite(statusTotalUrls) && statusTotalUrls === 1
     const useDirect =
       options?.usePageCounterDirect ||
-      (isSinglePageAudit && hasStepTracking) ||
-      computedProgress >= 90
+      (isSinglePageAudit && hasStepTracking)
 
     if (computedProgress <= currentProgressRef.current && computedProgress < 100) {
       return
