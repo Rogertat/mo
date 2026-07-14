@@ -905,13 +905,38 @@ export default function Dashboard() {
       };
 
       poll();
-    } catch (error: any) {
+    } catch (error: unknown) {
       setIsScanning(false);
       setIsCreatingProject(false);
+      activeScanSessionIdRef.current = null;
       console.error("Failed to start scan:", error);
+
+      const status = error instanceof ApiError ? error.status : 0;
+      const errorMessage =
+        error instanceof Error
+          ? error.message
+          : "Failed to start scan. Please try again.";
+
+      // Always roll back the orphan diagnose project when the scan never starts.
+      const rolledBack = await rollbackDiagnoseProject();
+      if (!rolledBack) {
+        clearDiagnoseFlow();
+        setCreatedProject(null);
+      }
+
+      if (status === 429) {
+        toast({
+          title: "Too many scans running",
+          description:
+            "Another Quick Scan is still finishing. Wait a few seconds, then try Diagnose again.",
+          variant: "destructive",
+        });
+        return;
+      }
+
       toast({
         title: "Error",
-        description: error?.message || "Failed to start scan. Please try again.",
+        description: errorMessage,
         variant: "destructive",
       });
     }

@@ -293,7 +293,7 @@ export interface QuickScanStartResponse {
 
 export interface QuickScanStatus {
   scan_session_id: string
-  status: "RUNNING" | "COMPLETED" | "FAILED"
+  status: "RUNNING" | "COMPLETED" | "FAILED" | "CANCELLED"
   progress_percentage: number
   current_phase: string
   current_activity: string

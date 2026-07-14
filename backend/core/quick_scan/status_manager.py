@@ -26,6 +26,13 @@ class QuickScanStatusManager:
     # In-memory cancel flags so the Playwright worker stops quickly without
     # waiting for the next DB read (mirrors AuditOrchestrator.cancel_audit).
     _cancellation_flags: Dict[str, bool] = {}
+    _status_constraint_fixed = False
+    _status_constraint_lock = threading.Lock()
+
+    _CANCEL_ERROR_MARKERS = (
+        "scan cancelled by user",
+        "scan cancelled because the project was deleted",
+    )
 
     def __new__(cls):
         if cls._instance is None:
@@ -54,6 +61,127 @@ class QuickScanStatusManager:
     @staticmethod
     def _now_utc_naive() -> datetime:
         return datetime.now(timezone.utc).replace(tzinfo=None)
+
+    @classmethod
+    def _looks_like_cancel(cls, error: Optional[str], activity: Optional[str] = None) -> bool:
+        blob = f"{error or ''} {activity or ''}".lower()
+        return any(marker in blob for marker in cls._CANCEL_ERROR_MARKERS)
+
+    def _ensure_cancelled_status_allowed(self) -> None:
+        """Widen MySQL chk_qss_status so CANCELLED can be stored."""
+        if QuickScanStatusManager._status_constraint_fixed:
+            return
+        with QuickScanStatusManager._status_constraint_lock:
+            if QuickScanStatusManager._status_constraint_fixed:
+                return
+            try:
+                with Session(engine) as session:
+                    connection = session.connection()
+                    dialect = getattr(connection.dialect, "name", "") or ""
+                    if dialect == "sqlite":
+                        QuickScanStatusManager._status_constraint_fixed = True
+                        return
+                    try:
+                        session.execute(
+                            text("ALTER TABLE quick_scan_sessions DROP CHECK chk_qss_status")
+                        )
+                        session.commit()
+                    except Exception:
+                        session.rollback()
+                    session.execute(
+                        text(
+                            "ALTER TABLE quick_scan_sessions "
+                            "ADD CONSTRAINT chk_qss_status "
+                            "CHECK (status IN ('RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED'))"
+                        )
+                    )
+                    session.commit()
+                logger.info("Updated chk_qss_status to allow CANCELLED")
+                QuickScanStatusManager._status_constraint_fixed = True
+            except Exception as exc:
+                logger.warning(
+                    "Could not update chk_qss_status (cancel will fall back to FAILED): %s",
+                    exc,
+                )
+
+    def _cancel_update_params(
+        self,
+        scan_session_id: str,
+        *,
+        status: str,
+        activity: str,
+        now: datetime,
+    ) -> Dict:
+        return {
+            "scan_session_id": scan_session_id,
+            "status": status,
+            "current_phase": "cancelled",
+            "current_activity": activity,
+            "error": activity,
+            "completed_time": now,
+            "last_update": now,
+        }
+
+    _CANCEL_UPDATE_SQL = """
+        UPDATE quick_scan_sessions
+        SET status = :status,
+            current_phase = :current_phase,
+            current_activity = :current_activity,
+            error = :error,
+            completed_time = :completed_time,
+            last_update = :last_update
+        WHERE scan_session_id = :scan_session_id
+          AND status = 'RUNNING'
+    """
+
+    def _execute_cancel_update(
+        self,
+        session: Session,
+        scan_session_id: str,
+        *,
+        activity: str,
+        now: datetime,
+    ) -> str:
+        """
+        Persist cancel. Prefer CANCELLED; if chk_qss_status blocks it, widen
+        the constraint and retry; last resort store FAILED with cancel message.
+        Returns the status value written.
+        """
+        params = self._cancel_update_params(
+            scan_session_id, status="CANCELLED", activity=activity, now=now
+        )
+        try:
+            session.execute(text(self._CANCEL_UPDATE_SQL), params)
+            session.commit()
+            return "CANCELLED"
+        except Exception as exc:
+            session.rollback()
+            err = str(exc)
+            if "chk_qss_status" not in err and "3819" not in err:
+                raise
+
+            logger.warning(
+                "CANCELLED blocked by chk_qss_status for %s; widening constraint",
+                scan_session_id,
+            )
+            self._ensure_cancelled_status_allowed()
+            try:
+                session.execute(text(self._CANCEL_UPDATE_SQL), params)
+                session.commit()
+                return "CANCELLED"
+            except Exception as retry_exc:
+                session.rollback()
+                logger.warning(
+                    "Persisting cancel as FAILED for %s after constraint error: %s",
+                    scan_session_id,
+                    retry_exc,
+                )
+                fallback = self._cancel_update_params(
+                    scan_session_id, status="FAILED", activity=activity, now=now
+                )
+                session.execute(text(self._CANCEL_UPDATE_SQL), fallback)
+                session.commit()
+                return "FAILED"
 
     def create_scan_session(self, project_id: int, url: str) -> str:
         """Create a new scan session and return session ID."""
@@ -135,6 +263,9 @@ class QuickScanStatusManager:
         - ``cancelled`` when a running scan was marked CANCELLED
         - ``already_completed`` when the scan already finished
         - ``not_found`` when the session id is unknown
+
+        Always sets the in-memory cancel flag first so workers stop even if
+        the DB write hits chk_qss_status.
         """
         self._cancellation_flags[scan_session_id] = True
         now = self._now_utc_naive()
@@ -142,7 +273,7 @@ class QuickScanStatusManager:
             row = session.execute(
                 text(
                     """
-                    SELECT status FROM quick_scan_sessions
+                    SELECT status, error, current_activity FROM quick_scan_sessions
                     WHERE scan_session_id = :scan_session_id
                     LIMIT 1
                     """
@@ -153,35 +284,27 @@ class QuickScanStatusManager:
                 return {"status": "not_found", "message": "Scan session not found"}
             current = str(row.get("status") or "").upper()
             if current in ("COMPLETED", "FAILED", "CANCELLED"):
+                already_cancel = current == "CANCELLED" or (
+                    current == "FAILED"
+                    and self._looks_like_cancel(
+                        row.get("error"), row.get("current_activity")
+                    )
+                )
                 return {
-                    "status": "already_completed",
-                    "message": f"Scan is already {current.lower()}",
+                    "status": "cancelled" if already_cancel else "already_completed",
+                    "message": (
+                        "Scan cancelled successfully"
+                        if already_cancel
+                        else f"Scan is already {current.lower()}"
+                    ),
                 }
-            session.execute(
-                text(
-                    """
-                    UPDATE quick_scan_sessions
-                    SET status = :status,
-                        current_phase = :current_phase,
-                        current_activity = :current_activity,
-                        error = :error,
-                        completed_time = :completed_time,
-                        last_update = :last_update
-                    WHERE scan_session_id = :scan_session_id
-                    """
-                ),
-                {
-                    "scan_session_id": scan_session_id,
-                    "status": "CANCELLED",
-                    "current_phase": "cancelled",
-                    "current_activity": "Scan cancelled by user",
-                    "error": "Scan cancelled by user",
-                    "completed_time": now,
-                    "last_update": now,
-                },
+            written = self._execute_cancel_update(
+                session,
+                scan_session_id,
+                activity="Scan cancelled by user",
+                now=now,
             )
-            session.commit()
-        logger.info("Quick scan cancelled: %s", scan_session_id)
+        logger.info("Quick scan cancelled: %s (db_status=%s)", scan_session_id, written)
         return {"status": "cancelled", "message": "Scan cancelled successfully"}
 
     def cancel_running_scans_for_project(self, project_id: int) -> list[str]:
@@ -204,35 +327,26 @@ class QuickScanStatusManager:
                 for r in rows
                 if r.get("scan_session_id")
             ]
-            for sid in session_ids:
-                self._cancellation_flags[sid] = True
-                session.execute(
-                    text(
-                        """
-                        UPDATE quick_scan_sessions
-                        SET status = :status,
-                            current_phase = :current_phase,
-                            current_activity = :current_activity,
-                            error = :error,
-                            completed_time = :completed_time,
-                            last_update = :last_update
-                        WHERE scan_session_id = :scan_session_id
-                          AND status = 'RUNNING'
-                        """
-                    ),
-                    {
-                        "scan_session_id": sid,
-                        "status": "CANCELLED",
-                        "current_phase": "cancelled",
-                        "current_activity": "Scan cancelled because the project was deleted",
-                        "error": "Scan cancelled because the project was deleted",
-                        "completed_time": now,
-                        "last_update": now,
-                    },
-                )
+
+        for sid in session_ids:
+            self._cancellation_flags[sid] = True
+            try:
+                with Session(engine) as session:
+                    self._execute_cancel_update(
+                        session,
+                        sid,
+                        activity="Scan cancelled because the project was deleted",
+                        now=now,
+                    )
                 cancelled_ids.append(sid)
-            if cancelled_ids:
-                session.commit()
+            except Exception as exc:
+                logger.warning(
+                    "Failed to persist cancel for quick scan %s (flag still set): %s",
+                    sid,
+                    exc,
+                )
+                # Still return id so callers release concurrency slots.
+                cancelled_ids.append(sid)
         return cancelled_ids
 
     def is_scan_cancelled(self, scan_session_id: Optional[str]) -> bool:
@@ -448,18 +562,25 @@ class QuickScanStatusManager:
         if not row:
             return None
 
+        status = str(row.get("status") or "")
+        error = row.get("error")
+        activity = row.get("current_activity")
+        # Legacy fallback when CANCELLED was blocked by chk_qss_status.
+        if status.upper() == "FAILED" and self._looks_like_cancel(error, activity):
+            status = "CANCELLED"
+
         return {
             "scan_session_id": row.get("scan_session_id"),
             "project_id": row.get("project_id"),
             "url": row.get("url"),
-            "status": row.get("status"),
+            "status": status,
             "progress_percentage": row.get("progress_percentage"),
             "current_phase": row.get("current_phase"),
-            "current_activity": row.get("current_activity"),
+            "current_activity": activity,
             "start_time": row.get("start_time").isoformat() if row.get("start_time") else None,
             "completed_time": row.get("completed_time").isoformat() if row.get("completed_time") else None,
             "last_update": row.get("last_update").isoformat() if row.get("last_update") else None,
-            "error": row.get("error"),
+            "error": error,
             "scan_duration_seconds": row.get("scan_duration_seconds"),
         }
 

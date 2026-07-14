@@ -331,9 +331,24 @@ def cancel_quick_scan(
     capacity locked until Playwright exits.
     """
     deny_viewer_write(current_user)
-    result = scan_status_manager.cancel_scan(scan_session_id)
-    # Always attempt release — even already_completed — so orphaned slots clear.
-    released = scan_concurrency.release(scan_session_id)
+    # Always release the slot — even when cancel_scan raises (e.g. DB CHECK
+    # constraint) so Stop never leaves capacity locked until the worker exits.
+    result: dict = {"status": "cancelled", "message": "Scan cancellation requested"}
+    try:
+        result = scan_status_manager.cancel_scan(scan_session_id)
+    except Exception as exc:
+        logger.exception(
+            "cancel_scan failed for %s; releasing concurrency slot anyway: %s",
+            scan_session_id,
+            exc,
+        )
+        result = {
+            "status": "cancelled",
+            "message": "Scan stop signalled; concurrency slot released",
+        }
+    finally:
+        released = scan_concurrency.release(scan_session_id)
+
     if result["status"] == "not_found":
         # Session row missing, but a leaked slot for this id should still free.
         if released:
