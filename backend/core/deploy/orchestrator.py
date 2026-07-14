@@ -8167,6 +8167,7 @@ async def execute_implementation(
     deploy_manifest: Optional[Dict[str, Any]] = None
 
     heal_deploy_ctx = None
+    launch_heal_run_logger = None
     if is_heal_deploy and not use_aep_websdk_flow:
         from core.heal.launch.deploy.deploy_orchestrator import prepare_heal_deploy_context
 
@@ -8175,6 +8176,49 @@ async def execute_implementation(
         deploy_xdr_config = heal_deploy_ctx.deploy_xdr_config
         deploy_manifest = heal_deploy_ctx.deploy_manifest
         heal_context = heal_deploy_ctx.heal_context
+        try:
+            from core.heal.run_logger import HealRunLogger
+
+            launch_heal_run_logger = HealRunLogger(
+                "deploy",
+                platform="launch",
+                property_id=str(request.existing_property_id or "").strip(),
+                correlation_id=str(
+                    heal_context.get("correlation_id")
+                    or heal_context.get("heal_id")
+                    or implementation_id
+                    or ""
+                ),
+                environment=normalize_launch_publish_environment(
+                    heal_context.get("publish_environment")
+                ),
+                environment_id=str(heal_context.get("publish_environment_id") or "").strip(),
+                config_id=config_id,
+                implementation_id=implementation_id,
+            )
+            if heal_plan:
+                launch_heal_run_logger.log_plan(
+                    heal_plan if isinstance(heal_plan, dict) else {"plan": heal_plan}
+                )
+            else:
+                launch_heal_run_logger.log_plan(
+                    {
+                        "scenario_ids": list(heal_context.get("scenario_ids") or []),
+                        "categories": list(heal_context.get("categories") or []),
+                        "issue_types": list(heal_context.get("issue_types") or []),
+                        "row_keys": list(heal_context.get("row_keys") or []),
+                    }
+                )
+            _heal_rows_ctx = [
+                r for r in (heal_context.get("heal_rows") or []) if isinstance(r, dict)
+            ]
+            launch_heal_run_logger.note(
+                f"heal rows received: {len(_heal_rows_ctx)}; "
+                f"scenarios={list(heal_context.get('scenario_ids') or [])}"
+            )
+        except Exception as heal_log_exc:  # noqa: BLE001
+            logger.warning("Launch heal run logger unavailable: %s", heal_log_exc)
+            launch_heal_run_logger = None
 
     launch_steps = [
         ImplementationStep(id="auth", name="Authentication", description="Authenticate with Adobe IMS to get access token."),
@@ -8281,6 +8325,8 @@ async def execute_implementation(
             validate_launch_reactor_credentials(request.credentials)
         access_token = await autotag_service.authenticate(request.credentials)
         await update_step_status(config_id, implementation_id, 0, StepStatus.COMPLETED, {"access_token_retrieved": True})
+        if launch_heal_run_logger is not None:
+            launch_heal_run_logger.log_step("auth", "completed")
 
         if (
             is_heal_deploy
@@ -8805,6 +8851,9 @@ async def execute_implementation(
                 property_id,
                 implementation_id,
             )
+            if launch_heal_run_logger is not None:
+                launch_heal_run_logger.note(f"reusing existing property_id={property_id}")
+                launch_heal_run_logger.log_step("property", "completed", {"property_id": property_id})
         else:
             property_name = autotag_service.generate_property_name(deploy_xdr_config)
             property_result = await autotag_service.create_property(
@@ -9098,6 +9147,13 @@ async def execute_implementation(
                 StepStatus.COMPLETED,
                 library_build_result,
             )
+            if launch_heal_run_logger is not None:
+                launch_heal_run_logger.note(f"library publish skipped ({skip_reason})")
+                launch_heal_run_logger.log_step(
+                    "library_build",
+                    "completed",
+                    {"skipped": True, "reason": skip_reason},
+                )
             environments_result = []
             environment_details = {}
             if property_id:
@@ -9148,6 +9204,12 @@ async def execute_implementation(
                     StepStatus.COMPLETED,
                     library_build_result,
                 )
+                if launch_heal_run_logger is not None:
+                    launch_heal_run_logger.log_step(
+                        "library_build",
+                        "completed",
+                        library_build_result if isinstance(library_build_result, dict) else None,
+                    )
 
         # Final step: Mark implementation as complete and store all data
         with DatabaseSessionManager() as db:
@@ -9240,9 +9302,41 @@ async def execute_implementation(
                     )
                 config.updated_at = datetime.now(timezone.utc)
                 db.add(config)
+        if launch_heal_run_logger is not None:
+            try:
+                if deploy_manifest:
+                    launch_heal_run_logger.log_manifest(deploy_manifest)
+                launch_heal_run_logger.finish(
+                    {
+                        "property_id": property_id if "property_id" in locals() else None,
+                        "library_id": (library_build_result or {}).get("library_id")
+                        if "library_build_result" in locals()
+                        else None,
+                        "publish_status": (library_build_result or {}).get("publish_status")
+                        if "library_build_result" in locals()
+                        else None,
+                        "data_elements": len(data_element_results)
+                        if "data_element_results" in locals()
+                        else 0,
+                        "rules": len(rules_results) if "rules_results" in locals() else 0,
+                    },
+                    success=True,
+                )
+            except Exception:  # noqa: BLE001
+                pass
         logger.info(f"🚀 Implementation {implementation_id} completed successfully with {len(data_element_results)} data elements and {len(rules_results)} rules.")
         
     except Exception as e:
+        if launch_heal_run_logger is not None:
+            try:
+                launch_heal_run_logger.log_error(f"deploy failed: {e}")
+                if deploy_manifest:
+                    launch_heal_run_logger.log_manifest(
+                        deploy_manifest, label="manifest at failure"
+                    )
+                launch_heal_run_logger.finish({"error": str(e)}, success=False)
+            except Exception:  # noqa: BLE001
+                pass
         logger.error(f"❌ Critical error in implementation {implementation_id}: {e}", exc_info=True)
         persist_implementation_failure(config_id, implementation_id, format_implementation_error(e))
         raise

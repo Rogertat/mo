@@ -293,7 +293,7 @@ export interface QuickScanStartResponse {
 
 export interface QuickScanStatus {
   scan_session_id: string
-  status: "RUNNING" | "COMPLETED" | "FAILED"
+  status: "RUNNING" | "COMPLETED" | "FAILED" | "CANCELLED"
   progress_percentage: number
   current_phase: string
   current_activity: string
@@ -483,6 +483,15 @@ export class AuditApiService {
   // Get scan results
   static async getQuickScanResults(scanSessionId: string): Promise<QuickScanResponse> {
     return ApiClient.get<QuickScanResponse>(`/quick-analytics-scan/${scanSessionId}/results`)
+  }
+
+  /** Cancel an in-flight quick / smart scan (diagnosis). */
+  static async cancelQuickScan(scanSessionId: string): Promise<{
+    scan_session_id: string
+    status: string
+    message: string
+  }> {
+    return ApiClient.post(`/quick-analytics-scan/${scanSessionId}/cancel`)
   }
 
   // Get audit summary
