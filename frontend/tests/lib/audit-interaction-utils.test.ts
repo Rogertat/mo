@@ -118,7 +118,7 @@ describe("audit-interaction-utils", () => {
     expect(enriched.technicalFixAvailable).toBe(false)
   })
 
-  it("enriches scroll scenario row with expected event in Error column for GTM", () => {
+  it("enriches scroll scenario row with expected event in Tracking Event column for GTM", () => {
     const scrollMetric: GoalMetricSpec = {
       goalName: "Goal",
       kpiCategoryName: "Engagement",

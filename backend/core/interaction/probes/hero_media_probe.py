@@ -129,9 +129,38 @@ async def _run_selector_subtype(
             if not await control.is_visible():
                 continue
             tag = (await control.evaluate("el => (el.tagName || '').toLowerCase()") or "").strip()
-            label = (await control.inner_text() or "").strip()
-            aria = (await control.get_attribute("aria-label") or "").strip()
-            control_label = label or aria or f"{tag} media control"
+            # Media controls are usually text-free images, so derive the human label the
+            # SAME way the click-name resolver names their beacons (nearest actionable
+            # ancestor, text → aria-label/title → own img alt → child img alt). With the
+            # old inner_text/aria-only chain every zoom/lightbox/gallery row fell back to
+            # "img media control" and no PASS could ever be attributed to its control
+            # (live 2026-07-13: beacons carried the right names, rows carried the fallback).
+            control_label = (
+                (
+                    await control.evaluate(
+                        "el => {"
+                        " let owner = el;"
+                        " if (el.closest) {"
+                        "   const c = el.closest('a,button,[role=\"button\"],select,"
+                        "[role=\"tab\"],[aria-haspopup],[aria-expanded],input');"
+                        "   if (c) owner = c;"
+                        " }"
+                        " let t = (owner.textContent || '').replace(/\\s+/g, ' ').trim();"
+                        " if (!t && owner.getAttribute) t = owner.getAttribute('aria-label')"
+                        " || owner.getAttribute('title') || '';"
+                        " if (!t && owner.tagName === 'IMG' && owner.getAttribute)"
+                        " t = owner.getAttribute('alt') || '';"
+                        " if (!t && owner.querySelector) {"
+                        "   const img = owner.querySelector('img[alt]');"
+                        "   if (img) t = img.getAttribute('alt') || '';"
+                        " }"
+                        " return t;"
+                        "}"
+                    )
+                    or ""
+                ).strip()
+                or f"{tag} media control"
+            )
             # F7: bring the control into view BEFORE the capture window opens, so a
             # site scroll beacon fired by this scroll can't contaminate the evidence
             await scroll_control_into_view_if_needed(control, timeout=3000)

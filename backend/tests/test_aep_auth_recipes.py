@@ -76,11 +76,20 @@ def test_auth_filter_key_bridge(filter_key, expected):
 
 
 @pytest.mark.parametrize(
-    "filter_key",
-    ["password_toggle", "otp_verification"],
+    "filter_key, expected",
+    [
+        ("password_toggle", "aep_password_toggle_tracking"),
+        ("otp_verification", "aep_otp_verification_tracking"),
+    ],
 )
-def test_credential_adjacent_keys_stay_unmapped(filter_key):
-    assert aep_fix_action_payload(filter_key, "missing_tracking") is None
+def test_credential_adjacent_keys_map_with_hard_pii_guards(filter_key, expected):
+    """2026-07-13 (user-directed backlog-13): these keys ARE healable now — via CLICK
+    recipes that capture only the toggle/verify BUTTON's UI copy. The original concern
+    stands as a hard guard: no value token may ever appear in these recipes."""
+    payload = aep_fix_action_payload(filter_key, "missing_tracking")
+    assert payload is not None
+    assert payload["recipe_id"] == expected
+    assert "%this.value%" not in str(sorted(AEP_HEAL_RECIPES[expected].items()))
 
 
 @pytest.mark.parametrize(

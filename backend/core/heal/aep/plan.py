@@ -464,6 +464,161 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
         "data_element_name": "AEP Heal - Overlay Impression XDM",
         "rule_name": "AEP Heal - Overlay Impression sendEvent",
     },
+    # --- Backlog 13 (WBS 7.x tail, 2026-07-13) — the recipe-less detection keys. Three
+    # proven templates: fieldChange (checkbox/radio), linkClicks click (modal/tab), and
+    # statusMessage impressions (error/success). Triggers/selectors mirror what each key's
+    # PROBE actually drives (input_probe / popup_overlay_probe / hero_media_probe /
+    # feedback_probe / auth_probe), so the deployed rule fires under the audit.
+    #
+    # fieldChange family — text / date / OTP entry. PII guard: web.webInteraction.name is
+    # the FIELD's identifier (%this.name%), NEVER %this.value% — typed text is user data
+    # and OTP digits are credentials. Caveat (documented, native-select precedent): fields
+    # with no name attribute resolve an empty name and fail the contract's required-name
+    # check honestly.
+    "aep_text_input_tracking": {
+        "issue": "Text-input interactions not sent to AEP",
+        "xdm_path": "",
+        "event_type": "web.webinteraction.fieldChange",
+        "web_interaction_type": "other",
+        "web_interaction_name": "%this.name%",
+        "trigger": "textinput",
+        "data_element_name": "AEP Heal - Text Input XDM",
+        "rule_name": "AEP Heal - Text Input sendEvent",
+    },
+    "aep_date_picker_tracking": {
+        "issue": "Date-picker interactions not sent to AEP",
+        "xdm_path": "",
+        "event_type": "web.webinteraction.fieldChange",
+        "web_interaction_type": "other",
+        "web_interaction_name": "%this.name%",
+        "trigger": "datechange",
+        "data_element_name": "AEP Heal - Date Picker XDM",
+        "rule_name": "AEP Heal - Date Picker sendEvent",
+    },
+    "aep_otp_input_tracking": {
+        "issue": "OTP-input interactions not sent to AEP",
+        "xdm_path": "",
+        "event_type": "web.webinteraction.fieldChange",
+        "web_interaction_type": "other",
+        # HARD PII rule: the digits are credentials — only the field identifier ever leaves
+        # the page. %this.value% must never appear in this recipe.
+        "web_interaction_name": "%this.name%",
+        "trigger": "otpchange",
+        "data_element_name": "AEP Heal - OTP Input XDM",
+        "rule_name": "AEP Heal - OTP Input sendEvent",
+    },
+    # linkClicks click family — dedicated click triggers scoped to each control kind.
+    "aep_alert_popup_tracking": {
+        "issue": "Alert-popup interactions not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_value": 1,
+        "event_type": "web.webinteraction.linkClicks",
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        "trigger": "alertpopupclick",
+        "data_element_name": "AEP Heal - Alert Popup XDM",
+        "rule_name": "AEP Heal - Alert Popup sendEvent",
+    },
+    "aep_tooltip_tracking": {
+        "issue": "Tooltip interactions not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_value": 1,
+        "event_type": "web.webinteraction.linkClicks",
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        # Click-to-show tooltips (tap/ⓘ icons). The HOVER-shown variant is the separate
+        # Hover tooltip key, closed by aep_hover_tracking.
+        "trigger": "tooltipclick",
+        "data_element_name": "AEP Heal - Tooltip XDM",
+        "rule_name": "AEP Heal - Tooltip sendEvent",
+    },
+    "aep_image_zoom_tracking": {
+        "issue": "Image-zoom interactions not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_value": 1,
+        "event_type": "web.webinteraction.linkClicks",
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        "trigger": "imagezoomclick",
+        "data_element_name": "AEP Heal - Image Zoom XDM",
+        "rule_name": "AEP Heal - Image Zoom sendEvent",
+    },
+    "aep_lightbox_tracking": {
+        "issue": "Lightbox interactions not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_value": 1,
+        "event_type": "web.webinteraction.linkClicks",
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        "trigger": "lightboxclick",
+        "data_element_name": "AEP Heal - Lightbox XDM",
+        "rule_name": "AEP Heal - Lightbox sendEvent",
+    },
+    "aep_gallery_tracking": {
+        "issue": "Gallery interactions not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_value": 1,
+        "event_type": "web.webinteraction.linkClicks",
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        "trigger": "galleryclick",
+        "data_element_name": "AEP Heal - Gallery XDM",
+        "rule_name": "AEP Heal - Gallery sendEvent",
+    },
+    "aep_toast_tracking": {
+        "issue": "Toast-notification interactions not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_value": 1,
+        "event_type": "web.webinteraction.linkClicks",
+        # The clicked toast's visible copy (resolver text branch). Toast text is UI copy;
+        # sites that interpolate account data into toasts are a documented caveat.
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        "trigger": "toastclick",
+        "data_element_name": "AEP Heal - Toast XDM",
+        "rule_name": "AEP Heal - Toast sendEvent",
+    },
+    "aep_password_toggle_tracking": {
+        "issue": "Password-toggle interactions not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_value": 1,
+        "event_type": "web.webinteraction.linkClicks",
+        # PII-safe by construction: the resolver reads the toggle BUTTON's UI copy
+        # (aria-label "Show password"), never the password field or its value.
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        "trigger": "passwordtoggleclick",
+        "data_element_name": "AEP Heal - Password Toggle XDM",
+        "rule_name": "AEP Heal - Password Toggle sendEvent",
+    },
+    "aep_otp_verification_tracking": {
+        "issue": "OTP-verification interactions not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_value": 1,
+        "event_type": "web.webinteraction.linkClicks",
+        # The VERIFY button's text ("Verify OTP") — the submit step of the OTP flow.
+        # Digits stay in aep_otp_input_tracking territory and NEVER leave the page.
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        "trigger": "otpverifyclick",
+        "data_element_name": "AEP Heal - OTP Verify XDM",
+        "rule_name": "AEP Heal - OTP Verify sendEvent",
+    },
+    # statusMessage impression family — loading / progress are OBSERVED states, not clicks
+    # (same isolation rule as error/success: xdm_path empty so a click contract can never
+    # false-PASS on them; payload built entirely from deploy-time constants).
+    "aep_loading_indicator_tracking": {
+        "issue": "Loading indicators shown to users are not sent to AEP",
+        "xdm_path": "",
+        "event_type": "web.statusMessage.loading",
+        "web_interaction_type": "other",
+        "web_interaction_name": "Loading indicator",
+        "trigger": "loadingimpression",
+        "data_element_name": "AEP Heal - Loading Indicator XDM",
+        "rule_name": "AEP Heal - Loading Indicator sendEvent",
+    },
+    "aep_progress_bar_tracking": {
+        "issue": "Progress bars shown to users are not sent to AEP",
+        "xdm_path": "",
+        "event_type": "web.statusMessage.progress",
+        "web_interaction_type": "other",
+        "web_interaction_name": "Progress bar",
+        "trigger": "progressimpression",
+        "data_element_name": "AEP Heal - Progress Bar XDM",
+        "rule_name": "AEP Heal - Progress Bar sendEvent",
+    },
     # --- Tier-2: correct an EXISTING rule's firing (no new rule). fix_type="correct_firing" records
     # the corrected rule in the manifest's `updated` bucket; rollback restores it. NOTE: identifying
     # WHICH live rule is misfiring needs the live rule inventory — the mock pipeline is proven here;
@@ -497,6 +652,23 @@ AEP_RECIPE_ALIASES = {
     # collapse in build_aep_heal_plan.
     "dropdown_menu_tracking": "aep_dropdown_tracking",
     "location_interaction_tracking": "aep_location_tracking",
+    # Backlog 13 (2026-07-13): the EXACT scenario ids the audit emits for these rows
+    # (verified against the bench audit artifacts — every one is <filter_key>_tracking).
+    # Exact aliases beat keyword matching, so ordering hazards ("otp" vs "otp_verification",
+    # "tooltip" vs "hover_tooltip") never arise for the real ids.
+    "text_input_tracking": "aep_text_input_tracking",
+    "date_picker_tracking": "aep_date_picker_tracking",
+    "otp_input_tracking": "aep_otp_input_tracking",
+    "alert_popup_tracking": "aep_alert_popup_tracking",
+    "tooltip_tracking": "aep_tooltip_tracking",
+    "image_zoom_tracking": "aep_image_zoom_tracking",
+    "lightbox_interaction_tracking": "aep_lightbox_tracking",
+    "gallery_interaction_tracking": "aep_gallery_tracking",
+    "toast_notifications_tracking": "aep_toast_tracking",
+    "password_toggle_tracking": "aep_password_toggle_tracking",
+    "otp_verification_tracking": "aep_otp_verification_tracking",
+    "loading_indicators_tracking": "aep_loading_indicator_tracking",
+    "progress_bars_tracking": "aep_progress_bar_tracking",
 }
 
 # Explicitly NOT auto-healed (no native trigger / handled elsewhere). Empty now: form-start heals
@@ -546,6 +718,24 @@ _AEP_KEYWORD_RECIPE = (
     (("hamburger",), "aep_hamburger_menu_tracking"),
     (("fullscreen_overlay", "full_screen_overlay", "overlay_impression", "takeover"), "aep_overlay_impression_tracking"),
     (("popup_impression", "popup_view"), "aep_popup_impression_tracking"),
+    # Backlog 13 (2026-07-13). Deliberately SPECIFIC keywords, ordered inside this list so
+    # earlier families keep their variants: "tooltip" sits AFTER ("hover",) so hover_tooltip
+    # stays on the hover recipe; otp_verification is matched before otp_input's tokens; no
+    # bare "loading"/"zoom"/"alert"/"progress" (they collide with download/hover_zoom/
+    # alert-banner/page-loading style ids).
+    (("otp_verification", "otp_verify", "otpverify"), "aep_otp_verification_tracking"),
+    (("otp_input", "otpinput", "one_time_code", "otp"), "aep_otp_input_tracking"),
+    (("password_toggle", "show_password", "toggle_password"), "aep_password_toggle_tracking"),
+    (("text_input", "textinput", "text_field"), "aep_text_input_tracking"),
+    (("date_picker", "datepicker", "date_input"), "aep_date_picker_tracking"),
+    (("alert_popup", "alertpopup"), "aep_alert_popup_tracking"),
+    (("tooltip",), "aep_tooltip_tracking"),
+    (("image_zoom", "imagezoom"), "aep_image_zoom_tracking"),
+    (("lightbox",), "aep_lightbox_tracking"),
+    (("gallery",), "aep_gallery_tracking"),
+    (("toast", "snackbar"), "aep_toast_tracking"),
+    (("loading_indicator", "loadingindicator", "spinner"), "aep_loading_indicator_tracking"),
+    (("progress_bar", "progressbar"), "aep_progress_bar_tracking"),
     (("form",), "aep_form_submit_classified"),
     (("page_view", "pageview", "page_views"), "aep_page_view"),
     (("button", "cta", "click", "link"), "aep_button_click_tracking"),
@@ -589,8 +779,9 @@ _AEP_FILTER_KEY_RECIPE: Dict[str, str] = {
     # Feedback family (WBS 9.1) — the audit's Feedback Interactions rows.
     "error_messages": "aep_error_message_tracking",
     "success_messages": "aep_success_message_tracking",
-    # Authentication family (WBS 9.2). password_toggle / otp_verification stay unmapped on
-    # purpose (spec: "probably not" / "on request" — OTP digits are credentials).
+    # Authentication family (WBS 9.2). password_toggle / otp_verification joined via the
+    # backlog-13 recipes (2026-07-13, user-directed) with hard PII guards: only the toggle /
+    # verify BUTTON's UI copy is captured — OTP digits and password values never leave the page.
     "login": "aep_login_tracking",
     "signup": "aep_signup_tracking",
     "forgot_password": "aep_forgot_password_tracking",
@@ -614,6 +805,20 @@ _AEP_FILTER_KEY_RECIPE: Dict[str, str] = {
     "hamburger_menu": "aep_hamburger_menu_tracking",
     "file_upload": "aep_file_upload_tracking",
     "fullscreen_overlay": "aep_overlay_impression_tracking",
+    # Backlog 13 (2026-07-13) — the last recipe-less detection keys.
+    "text_input": "aep_text_input_tracking",
+    "date_picker": "aep_date_picker_tracking",
+    "otp_input": "aep_otp_input_tracking",
+    "alert_popup": "aep_alert_popup_tracking",
+    "tooltip": "aep_tooltip_tracking",
+    "image_zoom": "aep_image_zoom_tracking",
+    "lightbox_interaction": "aep_lightbox_tracking",
+    "gallery_interaction": "aep_gallery_tracking",
+    "toast_notifications": "aep_toast_tracking",
+    "password_toggle": "aep_password_toggle_tracking",
+    "otp_verification": "aep_otp_verification_tracking",
+    "loading_indicators": "aep_loading_indicator_tracking",
+    "progress_bars": "aep_progress_bar_tracking",
 }
 
 # gap_code -> Tier-2 correct_firing recipe id (overrides the filter_key Tier-1 choice). Only

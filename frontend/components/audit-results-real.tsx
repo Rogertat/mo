@@ -119,6 +119,7 @@ import { AutoTagConfigureForm } from "@/components/auto-tag-configure-form"
 import { disconnectGtmByProject, getAutotagByProject } from "@/lib/api/autotag-api"
 import {
   isDirectDeployAllowed,
+  previewAepAutoHeal,
   rollbackAdobeAutoHealDeploy,
   rollbackAepAutoHealDeploy,
   rollbackGtmAutoHealDeploy,
@@ -127,6 +128,7 @@ import {
   submitAuditRollbackRequest,
   persistAdobeHealVerification,
   logAdobeHealValidationToBackend,
+  type AepHealPreview,
 } from "@/lib/audit-auto-heal-service"
 import { DeployCredentialsDialog } from "@/components/deploy-credentials-dialog"
 import {
@@ -660,6 +662,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   } | null>(null)
   const [healTechnicalFixSnippets, setHealTechnicalFixSnippets] = useState<string[]>([])
   const [showHealTechnicalFix, setShowHealTechnicalFix] = useState(false)
+  // AEP preview-then-apply (Phase 4): the plan shown in the confirm dialog. Confirm is
+  // gated on it; its fingerprint rides into the trigger so the backend runs exactly this.
+  const [healPreview, setHealPreview] = useState<AepHealPreview | null>(null)
+  const [healPreviewLoading, setHealPreviewLoading] = useState(false)
+  const [healPreviewError, setHealPreviewError] = useState<string | null>(null)
+  const healPreviewForRef = useRef<unknown>(null)
   const [adobeHealBlockersOpen, setAdobeHealBlockersOpen] = useState(false)
   const [adobeHealValidation, setAdobeHealValidation] =
     useState<AdobeHealValidationResult | null>(null)
@@ -1324,6 +1332,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
   // Fetch audit data on mount
   useEffect(() => {
+    setAuditData(null)
+    setScenarios([])
+    setError(null)
+    setSessionWaitHint(null)
+    runFinishedNotifiedRef.current = false
+
     if (auditId) {
       fetchAuditData(auditId)
     } else if (auditSessionId) {
@@ -1504,10 +1518,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       // Disconnect WebSocket immediately when audit completes to prevent further updates
       auditWebSocket.disconnect()
       
-      // Only refetch if we don't already have the audit data
-      // This prevents unnecessary refetches that cause page refreshes
-      if (!auditData || !auditData.id) {
-        const webSocketAuditId = finalResults?.audit_id
+      const webSocketAuditId = finalResults?.audit_id
+      const loadedSessionId = String(auditData?.audit_session_id || "")
+      const sameSession =
+        !auditSessionId || !loadedSessionId || loadedSessionId === auditSessionId
+
+      if (!auditData?.id || !sameSession) {
         if (webSocketAuditId) {
           fetchAuditData(webSocketAuditId)
         } else if (auditId) {
@@ -1515,8 +1531,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         } else if (auditSessionId) {
           fetchAuditBySessionId(auditSessionId)
         }
-      } else {
-        console.log('Audit data already loaded, skipping refetch to prevent refresh')
+      } else if (auditData.id) {
+        void loadScenariosForAuditId(auditData.id)
       }
     })
 
@@ -1654,9 +1670,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       return completedStatuses.includes(status.toUpperCase())
     }
     
-    // If we already have completed audit data, don't refetch
-    if (auditData && auditData.id && isAuditCompleted(auditData.overall_status)) {
-      console.log('Audit already completed and loaded, skipping refetch')
+    // If we already have completed audit data for this session, don't refetch
+    if (
+      auditData &&
+      auditData.id &&
+      isAuditCompleted(auditData.overall_status) &&
+      String(auditData.audit_session_id || "") === sessionId
+    ) {
+      console.log('Audit already completed and loaded for this session, skipping refetch')
       return
     }
     
@@ -2062,10 +2083,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       ? technicalDetails.requested_urls
       : [];
     const auditRootUrl = String(auditData?.url || "").trim();
-    const urlsToSeed = [
-      ...requestedUrls,
-      ...(auditRootUrl ? [auditRootUrl] : []),
-    ];
+    const urlsToSeed =
+      requestedUrls.length > 0
+        ? [...requestedUrls]
+        : auditRootUrl
+          ? [auditRootUrl]
+          : [];
     const normalizedRequestedUrls = urlsToSeed
       .map((rawUrl: string) => normalizeUrl(rawUrl))
       .filter(Boolean);
@@ -2278,7 +2301,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
     if (!hasRequestedUrlScope) return groups;
 
-    return groups.filter((group) => requestedUrlSet.has(normalizeUrl(group.url)));
+    const explicitlyRequested = new Set(
+      requestedUrls.map((rawUrl: string) => normalizeUrl(rawUrl)).filter(Boolean)
+    );
+
+    return groups.filter((group) => {
+      const normalizedGroupUrl = normalizeUrl(group.url);
+      if (explicitlyRequested.has(normalizedGroupUrl)) return true;
+      const iterationCount = (group.allCategories || []).reduce(
+        (count, cat) => count + (cat.iterations?.length ?? 0),
+        0
+      );
+      return iterationCount > 0;
+    });
   }, [scenariosForDisplay, auditData, mapScenarioToCategory]);
 
   /** Stable fingerprint so we expand all rows when audit/issue URLs change, not on unrelated re-renders */
@@ -3013,6 +3048,75 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     retry?.()
   }, [])
 
+  /**
+   * AEP admin path: fetch the read-only heal preview the confirm dialog shows. Nothing is
+   * written to Adobe by this call; a 428 opens the session-credentials dialog and re-runs
+   * the preview once credentials are saved.
+   */
+  const runHealPreview = React.useCallback(async () => {
+    const healProjectId = effectiveProjectId ?? projectId
+    if (!healProjectId || !pendingHeal) return
+    if (deployPlatform !== "aep_websdk" || !isDirectDeployAllowed()) return
+    setHealPreviewLoading(true)
+    setHealPreviewError(null)
+    try {
+      try {
+        const session = await getDeployCredentialsSession()
+        if (!session.present) {
+          credsRetryRef.current = () => void runHealPreviewRef.current?.()
+          setCredsDialogOpen(true)
+          return
+        }
+      } catch {
+        // Probe is best-effort; a real 428 from the preview reopens the dialog below.
+      }
+      const preview = await previewAepAutoHeal(
+        healProjectId,
+        pendingHeal.categories,
+        pendingHeal.deployAllGoals ? [] : pendingHeal.issueTypes || [],
+        {
+          deployAllGoals: pendingHeal.deployAllGoals === true,
+          rowKeys: pendingHeal.rowKeys,
+          scenarioIds: pendingHeal.scenarioIds || [],
+          rows: pendingHeal.rows || [],
+          healUrl: pendingHeal.url !== "__all__" ? pendingHeal.url : undefined,
+          publishEnvironment: healPublishEnvironment,
+          originalAuditId: auditData?.id,
+        }
+      )
+      setHealPreview(preview)
+    } catch (err) {
+      if (handleCredentialsRequired(err, () => void runHealPreviewRef.current?.())) return
+      setHealPreviewError(
+        err instanceof Error ? err.message : "Failed to preview the heal plan."
+      )
+    } finally {
+      setHealPreviewLoading(false)
+    }
+  }, [
+    effectiveProjectId,
+    projectId,
+    pendingHeal,
+    deployPlatform,
+    healPublishEnvironment,
+    auditData?.id,
+    handleCredentialsRequired,
+  ])
+
+  // Stable handle so the credentials-dialog retry (and the deploy's 409 recovery) can
+  // re-enter the latest preview callback.
+  const runHealPreviewRef = useRef<(() => Promise<void>) | null>(null)
+  runHealPreviewRef.current = runHealPreview
+
+  // Preview of changes hidden — re-enable when needed.
+  // React.useEffect(() => {
+  //   if (!healConfirmOpen || !pendingHeal) return
+  //   if (deployPlatform !== "aep_websdk" || !isDirectDeployAllowed()) return
+  //   if (healPreviewForRef.current === pendingHeal) return
+  //   healPreviewForRef.current = pendingHeal
+  //   void runHealPreview()
+  // }, [healConfirmOpen, pendingHeal, deployPlatform, runHealPreview])
+
   const handleAutoHealProceed = React.useCallback(async () => {
     const healProjectId = effectiveProjectId ?? projectId
     if (!healProjectId || healDeploying) return
@@ -3067,6 +3171,23 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           // Probe is best-effort; a real 428 from the deploy reopens the dialog.
         }
       }
+      // AEP preview-then-apply: nothing deploys without a reviewed plan, and the plan's
+      // fingerprint rides into the trigger so the backend provably runs what was shown.
+      // Preview of changes hidden — re-enable when needed.
+      // if (deployPlatform === "aep_websdk") {
+      //   if (!healPreview) {
+      //     setHealDeployError(
+      //       "The preview has not finished loading yet — review the plan, then confirm."
+      //     )
+      //     return
+      //   }
+      //   if (healPreview.nothing_to_do) {
+      //     setHealDeployError(
+      //       "There is nothing to deploy for this selection — every item is already healed or has no automatic fix."
+      //     )
+      //     return
+      //   }
+      // }
       const healSnapshot = {
         ...pendingHeal,
         beforeSnapshots:
@@ -3095,6 +3216,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           healUrl: pendingHeal.url !== "__all__" ? pendingHeal.url : undefined,
           publishEnvironment: healPublishEnvironment,
           originalAuditId: auditData?.id,
+          previewFingerprint:
+            deployPlatform === "aep_websdk"
+              ? healPreview?.preview_fingerprint
+              : undefined,
         }
       )
       lastHealDeployRef.current = { batch: healSnapshot, result }
@@ -3124,6 +3249,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         setHealDeployError(null)
         return
       }
+      // 409 → the plan drifted since it was previewed; fetch a fresh preview to review.
+      if (
+        deployPlatform === "aep_websdk" &&
+        err instanceof ApiError &&
+        err.status === 409
+      ) {
+        setHealPreview(null)
+        healPreviewForRef.current = null
+        setHealDeployError(err.message)
+        void runHealPreviewRef.current?.()
+        return
+      }
       setHealDeployError(
         err instanceof Error ? err.message : "Failed to start Auto Heal deploy."
       )
@@ -3136,6 +3273,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     projectId,
     pendingHeal,
     healDeploying,
+    healPreview,
     refreshDeployRequests,
     handleCredentialsRequired,
   ])
@@ -3986,41 +4124,22 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     };
   }, [auditData, trackingIds, urlGroups]);
 
-  const johariCounts = React.useMemo(() => {
-    const allRows = urlGroups.flatMap((ug: any) =>
-      (ug.allCategories || []).flatMap((cat: any) =>
-        (cat.iterations || []).map((it: any) => ({
-          scenario_id: it.scenario_id,
-          scenario_title: it.scenario_title,
-          status: it.status,
-          details: getMistrackedDetailDisplay(
-            it.scenario_id,
-            it.ui_details,
-            it.details,
-            it.recommendation,
-            it.status,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            resolvedAuditType || deployPlatform
-          ),
-        }))
-      )
-    )
-
-    const counts = { total: 0, open: 0, blind: 0, hiddenUnknown: 0, orphan: 0 }
-    allRows.forEach((r: any) => {
-      const status = String(r.status || "").toUpperCase()
-      if (status === "PASS") counts.open += 1
-      else if (status === "WARN") counts.blind += 1
-      else if (status === "FAIL") counts.hiddenUnknown += 1
-      else if (status === "ORPHAN") counts.orphan += 1
-    })
-    counts.total = counts.open + counts.blind + counts.hiddenUnknown + counts.orphan
-    return counts
-  }, [urlGroups])
+  const johariCounts = React.useMemo(
+    () =>
+      computeJohariCountsFromUrlGroups(urlGroups, {
+        goalMetrics,
+        auditType: resolvedAuditType,
+        showInfrastructureIssues,
+        interactionScope: activeInteractionScope,
+      }),
+    [
+      urlGroups,
+      goalMetrics,
+      resolvedAuditType,
+      showInfrastructureIssues,
+      activeInteractionScope,
+    ]
+  )
 
   const handleDownloadReport = async (format: "csv" | "xlsx" | "pdf" = "csv") => {
     if (!auditData || !canDownloadReport) return
@@ -4433,6 +4552,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             setHealDeployError(null)
             setAdobeHealValidation(null)
             setHealGoalsSource(null)
+            // Cancel = nothing sent, nothing changed; drop the previewed plan with it.
+            setHealPreview(null)
+            setHealPreviewError(null)
+            setHealPreviewLoading(false)
+            healPreviewForRef.current = null
           }
         }}
       >
@@ -4474,7 +4598,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                           : `${lead} auto-select the related goals and start GTM deploy for the selected issue.`
                       }
                       if (deployPlatform === "aep_websdk") {
-                        return `${lead} deploy Web SDK send-event rule(s) and the shared XDM data element for the selected issue(s), then republish the library.`
+                        return isEditorUser
+                          ? `${lead} deploy Web SDK send-event rule(s) and the shared XDM data element for the selected issue(s), then republish the library.`
+                          : "Nothing is written to Adobe until you press Confirm & Apply — Cancel leaves everything untouched."
                       }
                       return pendingHeal?.deployAllGoals
                         ? `${lead} deploy Adobe Launch rules and data elements mapped to your selected issues.`
@@ -4485,6 +4611,119 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                             : `${lead} auto-select related goals and deploy Adobe Launch configuration for the selected issue.`
                     })()}
                   </div>
+                  {/* Preview of changes hidden — re-enable when needed.
+                  {deployPlatform === "aep_websdk" && !isEditorUser ? (
+                    <div className="mt-4 rounded-md border bg-background px-4 py-3">
+                      <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-foreground">
+                        Preview of changes
+                      </div>
+                      {healPreviewLoading ? (
+                        <div className="text-sm text-muted-foreground">
+                          Checking the Adobe property and preparing the plan…
+                        </div>
+                      ) : healPreviewError ? (
+                        <div>
+                          <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                            {healPreviewError}
+                          </div>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="mt-2"
+                            onClick={() => void runHealPreview()}
+                          >
+                            Retry preview
+                          </Button>
+                        </div>
+                      ) : healPreview ? (
+                        <div className="space-y-3 text-sm text-muted-foreground">
+                          <div
+                            className={
+                              healPreview.nothing_to_do
+                                ? "font-medium text-amber-700"
+                                : "font-medium text-foreground"
+                            }
+                          >
+                            {healPreview.headline}
+                          </div>
+                          {healPreview.rules.length > 0 ? (
+                            <ul className="space-y-2">
+                              {healPreview.rules.map((item, idx) => (
+                                <li
+                                  key={`preview-rule-${idx}-${item.name}`}
+                                  className="flex items-start gap-2"
+                                >
+                                  <span
+                                    className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[0.65rem] font-semibold ${
+                                      item.action === "create"
+                                        ? "bg-emerald-100 text-emerald-800"
+                                        : item.action === "skip_already_healed"
+                                          ? "bg-slate-100 text-slate-700"
+                                          : "bg-amber-100 text-amber-800"
+                                    }`}
+                                  >
+                                    {item.action === "create"
+                                      ? "NEW"
+                                      : item.action === "skip_already_healed"
+                                        ? "KEPT"
+                                        : "ADJUST"}
+                                  </span>
+                                  <span>{item.summary}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : null}
+                          {healPreview.data_elements.length > 0 ? (
+                            <ul className="space-y-2 border-t pt-2">
+                              {healPreview.data_elements.map((item, idx) => (
+                                <li
+                                  key={`preview-de-${idx}-${item.name}`}
+                                  className="flex items-start gap-2"
+                                >
+                                  <span
+                                    className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[0.65rem] font-semibold ${
+                                      item.action === "create"
+                                        ? "bg-emerald-100 text-emerald-800"
+                                        : "bg-sky-100 text-sky-800"
+                                    }`}
+                                  >
+                                    {item.action === "create" ? "NEW" : "REUSE"}
+                                  </span>
+                                  <span>{item.summary}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : null}
+                          <ul className="space-y-1 border-t pt-2">
+                            <li>{healPreview.extension.summary}</li>
+                            <li
+                              className={
+                                healPreview.datastream_binding.warning
+                                  ? "text-amber-700"
+                                  : undefined
+                              }
+                            >
+                              {healPreview.datastream_binding.summary}
+                            </li>
+                            <li>{healPreview.library.summary}</li>
+                          </ul>
+                          {healPreview.skipped_scenarios.length > 0 ? (
+                            <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
+                              No automatic fix is available for:{" "}
+                              {healPreview.skipped_scenarios.join(", ")} — these are left
+                              unchanged.
+                            </div>
+                          ) : null}
+                          <div className="text-xs">
+                            Nothing is changed in Adobe until you press Confirm &amp; Apply.
+                            Cancel closes this dialog and leaves everything exactly as it is.
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  */}
                   {adobeHealValidation?.healScope?.warningMessage ? (
                     <div
                       className={`mt-3 rounded-md border px-3 py-2 text-sm ${
@@ -4613,7 +4852,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             <div className="flex w-full flex-row flex-wrap justify-end gap-2 sm:mt-0 sm:w-auto">
               <AlertDialogCancel className="mt-0">Cancel</AlertDialogCancel>
               <AlertDialogAction
-                disabled={healDeploying}
+                disabled={
+                  healDeploying
+                  // Preview of changes hidden — re-enable when needed.
+                  // || (deployPlatform === "aep_websdk" &&
+                  //   !isEditorUser &&
+                  //   (healPreviewLoading ||
+                  //     !healPreview ||
+                  //     healPreview.nothing_to_do === true))
+                }
                 onClick={(e) => {
                   e.preventDefault()
                   void handleAutoHealProceed()
@@ -4625,7 +4872,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                     : "Starting deploy…"
                   : isEditorUser
                     ? "Send request"
-                    : "Proceed"}
+                    : deployPlatform === "aep_websdk"
+                      ? "Confirm & Apply"
+                      : "Proceed"}
               </AlertDialogAction>
             </div>
           </AlertDialogFooter>
@@ -5338,7 +5587,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                         <thead>
                           <tr className="border-b border-gray-200 bg-white">
                             <th className={AUDIT_TABLE_HEADER_CLASS}>Interaction Type</th>
-                            <th className={AUDIT_TABLE_HEADER_CLASS}>Error</th>
+                            <th className={AUDIT_TABLE_HEADER_CLASS}>Tracking Event</th>
                             <th className={`${AUDIT_TABLE_HEADER_CLASS} w-[130px] max-w-[130px]`}>Metadata</th>
                             <th className={AUDIT_TABLE_HEADER_CLASS}>Issue Type</th>
                             <th className={`${AUDIT_TABLE_HEADER_CLASS} min-w-[200px]`}>Detail</th>

@@ -204,11 +204,17 @@ async def run_popup_overlay_probe(
 
     def _tooltip_interact(target, _tag=""):
         async def _action() -> None:
+            # Reveal first (hover keeps hover-shown tooltips honest), then CLICK — the
+            # tooltip contract is click-shaped on EVERY platform (tap/ⓘ-icon semantics),
+            # so a hover-only interact could never fire a click rule or auto-collection
+            # (2026-07-13 backlog-13 alignment; the hover-shown variant stays covered by
+            # the separate Hover tooltip key).
             await target.hover(timeout=3000)
             try:
                 await page.wait_for_timeout(300)
             except Exception:
                 pass
+            await target.click(timeout=3000)
 
         return _action
 

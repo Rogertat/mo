@@ -227,6 +227,17 @@ async def run_aep_heal_fix(
     is_mock = bool(getattr(tags_client, "is_mock", False))
     fixes: List[Dict[str, Any]] = list((heal_plan or {}).get("fixes") or [])
 
+    # Normalize §13.5 flat lists back to nested buckets before any read below (the rollback
+    # path does the same). Callers merge first, which already nests — but reading `created`
+    # as a dict when it is a list raises "'list' object has no attribute 'get'" and kills the
+    # whole run, and that exact bug shipped twice (frontend records, then the preview).
+    # as_nested_buckets is a no-op on an already-nested manifest, so this is free insurance.
+    for _field in ("created", "updated"):
+        if isinstance((manifest or {}).get(_field), list):
+            manifest[_field] = as_nested_buckets(
+                manifest, field=_field, platform="aep_websdk"
+            )
+
     async def report(step_id: str, status: str, result: Optional[Dict[str, Any]] = None) -> None:
         if on_step is not None:
             await on_step(step_id, status, result)

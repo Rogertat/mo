@@ -530,7 +530,7 @@ function resolveAepEventFromFilterKey(
   return null
 }
 
-/** Error column for AEP/GTM: expected event name (e.g. cta_click, form_start, scroll). */
+/** Tracking Event column for AEP/GTM: expected event name (e.g. cta_click, form_start, scroll). */
 export function resolveExpectedEventNameForRow(
   row: AuditRowContext,
   auditType: string
