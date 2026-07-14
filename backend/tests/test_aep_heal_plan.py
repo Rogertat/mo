@@ -106,13 +106,13 @@ def test_hover_recipe_is_healable():
 
 
 def test_form_start_recipe_closed_gap():
-    # Heals via custom-code EVENT on first typing (input), once per form.
+    # Was deferred (Core has no focus event); now heals via a click-on-form-field approximation.
     assert "aep_form_start_tracking" in AEP_HEAL_RECIPES
     assert aep_scenario_is_healable("aep_form_start_tracking")
     plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_form_start_tracking"]})
     fix = plan["fixes"][0]
     assert fix["scenario_id"] == "aep_form_start_tracking"
-    assert fix["trigger"] == "formstart"
+    assert fix["trigger"] == "focus"
     assert fix["event_type"] == "web.webinteraction.formStart"
     assert fix["xdm_path"] == "web.webInteraction.linkClicks"
 

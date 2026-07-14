@@ -176,32 +176,7 @@ async def form_interaction(page, context: Dict[str, Any]) -> None:
           if (!el) return;
           el.focus();
           el.dispatchEvent(new Event('focus', { bubbles: true }));
-          const typ = (el.type || '').toLowerCase();
-          const tag = (el.tagName || '').toUpperCase();
-          if (tag === 'SELECT') {
-            if (el.options && el.options.length > 1) el.selectedIndex = 1;
-            el.dispatchEvent(new Event('change', { bubbles: true }));
-            return;
-          }
-          if (typ === 'checkbox' || typ === 'radio') {
-            el.checked = true;
-            el.dispatchEvent(new Event('input', { bubbles: true }));
-            el.dispatchEvent(new Event('change', { bubbles: true }));
-            return;
-          }
-          const text = typ === 'email' ? 'test@example.com' : 'test';
-          try { el.value = ''; } catch (e) {}
-          for (const ch of text) {
-            try { el.value = (el.value || '') + ch; } catch (e) {}
-            try {
-              el.dispatchEvent(new InputEvent('input', {
-                bubbles: true, data: ch, inputType: 'insertText'
-              }));
-            } catch (e) {
-              el.dispatchEvent(new Event('input', { bubbles: true }));
-            }
-          }
-          el.dispatchEvent(new Event('change', { bubbles: true }));
+          el.dispatchEvent(new Event('input', { bubbles: true }));
         }
         """
     )

@@ -286,12 +286,13 @@ CORE_CUSTOM_CODE_EVENT_DELEGATE = "core::events::custom-code"
 
 # Trigger -> Core extension event delegate. click / submit / window-loaded / enters-viewport /
 # hover are confirmed Core events. Scroll depth has no native Core event, so it maps to
-# enters-viewport (fire when a near-bottom element scrolls into view). "focus" remains the
-# native Core focus event (live-verified 2026-07-05) for other uses. Form-start uses the
-# custom-code EVENT "formstart" so it fires on first typing (input), not mere focus — matching
-# analytics semantics and the audit simulation. "dropdown" and "location" have no distinct Core
-# event — they are clicks on specific controls, so they map to a Core CLICK scoped to the exact
-# controls dropdown_probe / location_probe detect.
+# enters-viewport (fire when a near-bottom element scrolls into view). "focus" (form-start) uses
+# the REAL Core focus event — live-verified 2026-07-05 against the demo-org Core package v3.3.0:
+# core::events::focus (and ::blur) EXIST with the same settings schema as click (elementSelector,
+# elementProperties, bubble flags); the earlier "Core has no focus event" belief was wrong.
+# "dropdown" and "location" have no distinct Core event — they are clicks on specific controls,
+# so they map to a Core CLICK scoped to the exact controls dropdown_probe / location_probe detect
+# (so the deployed rule actually fires on them, not just resolves to a recipe).
 TRIGGER_EVENT_DELEGATES = {
     "click": CORE_CLICK_EVENT_DELEGATE,
     "pageload": CORE_PAGE_LOAD_EVENT_DELEGATE,
@@ -308,9 +309,6 @@ TRIGGER_EVENT_DELEGATES = {
     "change": CORE_CHANGE_EVENT_DELEGATE,
     "formview": CORE_ENTERS_VIEWPORT_EVENT_DELEGATE,
     "blur": CORE_CLICK_EVENT_DELEGATE,
-    # Form-start: first keystroke / field edit (once per form). Core focus over-fires on tab-in
-    # without typing and did not match audit semantics; custom-code listens for input/change.
-    "formstart": CORE_CUSTOM_CODE_EVENT_DELEGATE,
     # Form-abandon (item 6, 2026-07-05): a custom-code EVENT (live-verified: schema requires
     # "source", wrapped into a function at build time). The source registers per-form
     # listeners — input marks "started", submit marks "submitted", pagehide/beforeunload
@@ -370,33 +368,6 @@ TRIGGER_EVENT_DELEGATES = {
 }
 
 
-def form_start_event_source(form_selector: str = "form") -> str:
-    """Custom-code EVENT source for form-start: first typing / field edit, once per form.
-
-    Listens for ``input`` (typing) and ``change`` on checkbox/radio/select so starting a
-    non-text control still counts. ``trigger`` is provided by Launch's function wrapper.
-    A visitor who only focuses a field without editing does not fire formStart.
-    """
-    sel = json.dumps(str(form_selector or "form"))
-    return (
-        "var forms = document.querySelectorAll(" + sel + ");\n"
-        "for (var i = 0; i < forms.length; i++) (function (form) {\n"
-        "  var fired = false;\n"
-        "  var fire = function () {\n"
-        "    if (!fired) { fired = true; trigger(); }\n"
-        "  };\n"
-        "  form.addEventListener('input', fire, true);\n"
-        "  form.addEventListener('change', function (e) {\n"
-        "    var el = e && e.target;\n"
-        "    if (!el) return;\n"
-        "    var tag = (el.tagName || '').toUpperCase();\n"
-        "    var typ = (el.type || '').toLowerCase();\n"
-        "    if (tag === 'SELECT' || typ === 'checkbox' || typ === 'radio') fire();\n"
-        "  }, true);\n"
-        "})(forms[i]);"
-    )
-
-
 def form_abandon_event_source(form_selector: str = "form") -> str:
     """Custom-code EVENT source for honest form-abandon (typed something, never submitted,
     left the page). ``trigger`` is provided by Launch's function wrapper. pagehide AND
@@ -437,9 +408,6 @@ def event_settings_for(trigger: str, element_selector: str = "") -> Dict[str, An
     """
     t = str(trigger or "").strip().lower()
     sel = str(element_selector or "").strip()
-    if t == "formstart":
-        # custom-code event: scoping lives INSIDE the source (schema allows ONLY {source}).
-        return {"source": form_start_event_source(sel or "form")}
     if t == "formabandon":
         # custom-code event: the "scoping" lives INSIDE the source (schema allows ONLY
         # {source}; elementSelector would be rejected — additionalProperties: false).

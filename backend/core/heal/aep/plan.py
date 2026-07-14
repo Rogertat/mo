@@ -76,10 +76,11 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
         "event_type": "web.webinteraction.formStart",
         "web_interaction_type": "other",
         "web_interaction_name": "Form start",
-        # Form start = first typing / field edit (not mere focus). Uses Core custom-code EVENT
-        # (same pattern as form-abandon) listening for input/change once per form — see
-        # websdk_rules.form_start_event_source / event_settings_for("formstart").
-        "trigger": "formstart",
+        # Uses the REAL Core focus event (core::events::focus — live-verified 2026-07-05; the
+        # earlier "Core has no focus event" belief was wrong), scoped to form fields. See
+        # websdk_rules.event_delegate_for_trigger / default_event_settings("focus"). Caveat:
+        # fires per field focus (no once-per-form frequency on Core focus) — documented.
+        "trigger": "focus",
         "data_element_name": "AEP Heal - Form Start XDM",
         "rule_name": "AEP Heal - Form Start sendEvent",
     },
@@ -671,7 +672,7 @@ AEP_RECIPE_ALIASES = {
 }
 
 # Explicitly NOT auto-healed (no native trigger / handled elsewhere). Empty now: form-start heals
-# via a custom-code EVENT on first input (see AEP_HEAL_RECIPES["aep_form_start_tracking"]).
+# via a Core click-on-form-field approximation (see AEP_HEAL_RECIPES["aep_form_start_tracking"]).
 AEP_DEFERRED_SCENARIOS: set = set()
 
 # Fallback keyword -> canonical recipe id, for any other variant the audit might emit. Ordered
@@ -931,13 +932,11 @@ def _selector_hash(selector: str) -> str:
 # Triggers whose recipes support per-element fan-out (one scoped rule per audited element),
 # with the human-readable kind used in the rule name. All these Core event delegates accept an
 # elementSelector override (submit + focus + change live-verified 2026-07-05 against the
-# demo-org Core package: settings schema allows elementSelector). Custom-code formstart /
-# formabandon embed the form selector inside the event source instead.
+# demo-org Core package: settings schema allows elementSelector).
 _SCOPED_TRIGGER_KIND = {
     "click": "Click",
     "submit": "Form Submit",
     "focus": "Form Start",
-    "formstart": "Form Start",
     "change": "Form Field Error",
     # enters-viewport watches the form ELEMENT itself (selector unchanged); the settings
     # helper (websdk_rules.event_settings_for) preserves frequency=firstEntry on override.
@@ -951,14 +950,11 @@ _SCOPED_TRIGGER_KIND = {
 def _scoped_event_selector(trigger: str, selector: str) -> str:
     """The selector the deployed rule actually fires on, given the ROW's element selector.
 
-    Click/submit rules fire on the element itself. Field-error (change) rows carry the FORM's
-    selector, but those events happen on the fields INSIDE it — scope to those. Form-start
-    (formstart custom-code) and form-abandon embed the form selector in the event source.
+    Click/submit rules fire on the element itself. Form-start (focus) and field-error
+    (change) rows carry the FORM's selector, but those events happen on the fields INSIDE
+    it — scope to those.
     """
-    if str(trigger or "") == "change":
-        return f"{selector} input, {selector} textarea, {selector} select"
-    if str(trigger or "") == "focus":
-        # Legacy focus-scoped field selector (kept if any old recipes still use focus).
+    if str(trigger or "") in ("focus", "change"):
         return f"{selector} input, {selector} textarea, {selector} select"
     return selector
 
@@ -1037,8 +1033,7 @@ def build_aep_heal_plan(
                 "recipe_id": recipe_id,
                 **recipe,
                 # Name hashes the ROW's selector (the element's identity); the deployed
-                # trigger may embed that selector in custom-code (formstart) or derive
-                # a field selector (change -> fields inside the form).
+                # trigger may fire on a derived selector (focus -> fields inside the form).
                 "rule_name": build_scoped_rule_name(str(label), selector, scoped_kind),
                 "element_selector": _scoped_event_selector(trigger, selector),
                 "control_label": _clean_rule_label(label),

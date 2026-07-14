@@ -2890,7 +2890,7 @@ class AepWebSdkAuditEngine:
                         f"Detected {total_forms} visible form(s), but none of the simulated formStart "
                         "interactions produced AEP Web SDK events. Form start is not tracked in AEP."
                     )
-                    form_reco = "Configure AEP Web SDK sendEvent for form start (first field typing / input)."
+                    form_reco = "Configure AEP Web SDK sendEvent for form start (e.g., field focus/input)."
                 else:
                     if forms_with_duplicates:
                         form_status = "WARN"
@@ -2958,6 +2958,7 @@ class AepWebSdkAuditEngine:
             forms_with_aep_view = _aep_hits_for("formView")
             forms_with_aep_abandon = _aep_hits_for("formAbandon")
 
+            form_start_events = int(ee_counts.get("form_start", 0) or 0)
             form_submit_events = int(ee_counts.get("form_submit", 0) or 0)
             form_error_events = int(ee_counts.get("form_error", 0) or 0)
             form_view_events = int(ee_counts.get("form_view", 0) or 0)
@@ -3026,25 +3027,18 @@ class AepWebSdkAuditEngine:
                         },
                     }
 
-                # Per-form START row — evidence is genuinely per-form from formStart simulation.
+                # Per-form START — same as other phases: prefer this form's simulation hit,
+                # fall back to page-level /ee form_start (healed rules often fire during the
+                # wider audit even when the form-engine window alone mis-attributes).
                 start_hits = int(forms_with_aep.get(idx, 0) or 0)
+                start_tracked = start_hits > 0 or form_start_events > 0
                 if not has_alloy:
                     start_status = "FAIL"
                     start_details = (
                         f'Form "{form_label}" is present but AEP Web SDK was not detected, '
                         "so form-start interactions cannot reach AEP."
                     )
-                    start_reco = "Implement AEP Web SDK, then add form-start tracking (sendEvent on first field typing)."
-                elif start_hits == 0:
-                    start_status = "FAIL"
-                    start_details = (
-                        f'Form "{form_label}": the simulated form-start interaction produced no '
-                        "AEP Web SDK event — starting this form is not tracked."
-                    )
-                    start_reco = (
-                        "Deploy a Web SDK rule that fires sendEvent when a visitor starts typing "
-                        "in this form (first input/change on a field, once per form)."
-                    )
+                    start_reco = "Implement AEP Web SDK, then add form-start tracking (sendEvent on field focus)."
                 elif start_hits > 1:
                     start_status = "WARN"
                     start_details = (
@@ -3052,17 +3046,31 @@ class AepWebSdkAuditEngine:
                         "form-start interaction (duplicate tracking)."
                     )
                     start_reco = "Review form-start rules to avoid multiple sendEvent calls per interaction."
-                else:
+                elif start_tracked:
                     start_status = "PASS"
-                    start_details = f'Form "{form_label}" tracked its form-start interaction in AEP.'
+                    start_details = (
+                        f'Form "{form_label}" tracked its form-start interaction in AEP '
+                        f"(simulation hits={start_hits}, page form_start events={form_start_events})."
+                    )
                     start_reco = "Form-start tracking works for this form."
+                else:
+                    start_status = "FAIL"
+                    start_details = (
+                        f'Form "{form_label}": no web.webinteraction.formStart in /ee payloads '
+                        "during the audit — starting this form is not tracked."
+                    )
+                    start_reco = (
+                        "Deploy a Web SDK rule that fires sendEvent when this form's fields "
+                        "receive focus (Core focus event scoped to the form's fields)."
+                    )
                 scenarios.append({
                     "scenario_id": f"aep_form_start_{idx}",
                     "scenario_title": f'AEP Form Start - "{form_label}"',
                     "status": start_status,
                     "evidence": [
                         f"Form selector: {form_selector or '(none captured — heals grouped)'}",
-                        f"AEP formStart events during simulation: {start_hits}",
+                        f"AEP formStart simulation hits: {start_hits}; "
+                        f"page form_start events: {form_start_events}",
                     ],
                     "details": start_details,
                     "recommendation": start_reco,

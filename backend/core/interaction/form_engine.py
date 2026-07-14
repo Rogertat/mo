@@ -1,7 +1,3 @@
-import sys, io
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
-
-
 import asyncio, json, re, time, urllib.parse as urlparse, os
 from typing import Dict, List, Tuple, Any, Optional
 from datetime import datetime
@@ -128,6 +124,24 @@ def _classify_aep_event(payload: dict) -> Optional[str]:
             return "formView"
         if any(x in et for x in ["formcomplete", "form_complete", "formsubmit", "form_submit", "formsubmitted"]):
             return "formSubmit"
+
+        # Healed rules also stamp web.webInteraction.name ("Form start") — use as fallback
+        # when eventType is missing or nonstandard.
+        web = xdm.get("web") if isinstance(xdm.get("web"), dict) else {}
+        wi = web.get("webInteraction") if isinstance(web.get("webInteraction"), dict) else None
+        if wi is None and isinstance(web.get("webinteraction"), dict):
+            wi = web.get("webinteraction")
+        name = str((wi or {}).get("name") or "").strip().lower().replace(" ", "")
+        if name in ("formstart", "formbegin"):
+            return "formStart"
+        if name in ("formview", "formload"):
+            return "formView"
+        if name in ("formsubmit", "formcomplete"):
+            return "formSubmit"
+        if "error" in name or "invalid" in name:
+            return "fieldError"
+        if "abandon" in name:
+            return "formAbandon"
         return None
 
     events = payload.get("events")
@@ -276,51 +290,50 @@ async def _visible_forms(frame: Frame):
     """)
 
 async def _simulate_start(frame: Frame, sel: str):
-    """Simulate form-start: focus then type so `input` listeners (healed formStart) fire."""
+    """Engage a form field the way formStart is expected to fire.
+
+    Healed AEP form-start rules use Launch Core ``focus`` (cursor into a field).
+    Programmatic ``el.focus()`` / synthetic ``dispatchEvent('focus')`` do not fire
+    that delegate — a real Playwright click into the field does.
+    """
+    field_css = (
+        f"{sel} input:not([type='hidden']):not([type='submit']):not([type='button']), "
+        f"{sel} textarea, {sel} select"
+    )
+    try:
+        field = frame.locator(field_css).first
+        if await field.count() > 0:
+            try:
+                await field.scroll_into_view_if_needed(timeout=3000)
+            except Exception:
+                pass
+            # Blur first so a field already focused (CTA/nudge) still re-fires Core focus.
+            try:
+                await field.evaluate("el => { try { el.blur(); } catch (e) {} }")
+                await asyncio.sleep(0.15)
+            except Exception:
+                pass
+            try:
+                await field.click(timeout=5000)
+            except Exception:
+                # Covered / sticky overlays — force still yields a trusted focus.
+                await field.click(timeout=5000, force=True)
+            await asyncio.sleep(0.5)
+            return
+    except Exception:
+        pass
+
+    # Fallback for frames/selectors Playwright cannot click (may miss Core focus heals).
     await frame.evaluate("""
         sel=>{
           const f=document.querySelector(sel); if(!f) return;
-          
-          // Find the first interactive element
-          const el=f.querySelector('input:not([type="hidden"]):not([type="submit"]):not([type="button"]),textarea,select');
+          const el=f.querySelector(
+            'input:not([type="hidden"]):not([type="submit"]):not([type="button"]),textarea,select'
+          );
           if(!el) return;
-          
-          el.focus();
+          try { el.focus({preventScroll:false}); } catch (e) { try { el.focus(); } catch (e2) {} }
           el.dispatchEvent(new FocusEvent('focus', {bubbles: true}));
           el.dispatchEvent(new FocusEvent('focusin', {bubbles: true}));
-
-          const typ = (el.type || '').toLowerCase();
-          const tag = (el.tagName || '').toUpperCase();
-
-          if (tag === 'SELECT') {
-            if (el.options && el.options.length > 1) el.selectedIndex = 1;
-            el.dispatchEvent(new Event('change', {bubbles: true}));
-            return;
-          }
-          if (typ === 'checkbox' || typ === 'radio') {
-            el.checked = true;
-            el.dispatchEvent(new Event('change', {bubbles: true}));
-            el.dispatchEvent(new Event('input', {bubbles: true}));
-            return;
-          }
-
-          // Type character-by-character so Launch/custom-code `input` listeners see a real edit
-          const text = typ === 'email' ? 'test@example.com' : (typ === 'tel' ? '1234567890' : 'test');
-          try { el.value = ''; } catch (e) {}
-          for (const ch of text) {
-            try { el.value = (el.value || '') + ch; } catch (e) {}
-            try {
-              el.dispatchEvent(new InputEvent('input', {
-                bubbles: true, cancelable: true, data: ch, inputType: 'insertText'
-              }));
-            } catch (e) {
-              el.dispatchEvent(new Event('input', {bubbles: true}));
-            }
-            el.dispatchEvent(new KeyboardEvent('keyup', {bubbles: true, key: ch}));
-          }
-          el.dispatchEvent(new Event('change', {bubbles: true}));
-          
-          // Custom aliases some site rules listen for
           f.dispatchEvent(new Event('formstart', {bubbles: true}));
           f.dispatchEvent(new Event('forminteract', {bubbles: true}));
         }
@@ -723,8 +736,8 @@ async def run_form_tracking_analysis(
             "or enters the viewport."
         ),
         "formStart": (
-            "Configure AEP Web SDK to fire formStart on first field typing "
-            "(input/change — not focus alone)."
+            "Configure AEP Web SDK to fire formStart on first field interaction "
+            "(focus/input/change)."
         ),
         "fieldError": (
             "Configure AEP Web SDK to fire formError / formValidation when "
@@ -847,11 +860,15 @@ async def run_form_tracking_analysis(
                         }
                     )
                 found = False
-                # Prefer site adobeDataLayer proof over network classification.
+                # Prefer Edge/AEP beacons — AEP form rows require platform=="AEP".
+                # DataLayer-only matches were counting as PASS here but then FAIL in aep.py.
                 matched_hit = None
-                for h in hits:
-                    if h.get("platform") == "DataLayer" and h.get("etype") == phase:
-                        matched_hit = h
+                for prefer in ("AEP", "AA", "Adobe", "Launch", "Target/Edge", "DataLayer"):
+                    for h in hits:
+                        if h.get("etype") == phase and h.get("platform") == prefer:
+                            matched_hit = h
+                            break
+                    if matched_hit is not None:
                         break
                 if matched_hit is None:
                     for h in hits:
@@ -1041,4 +1058,10 @@ async def audit():
 
 # ==================== RUN ====================
 if __name__ == "__main__":
+    import sys, io
+    if hasattr(sys.stdout, "buffer"):
+        try:
+            sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
+        except Exception:
+            pass
     asyncio.run(audit())

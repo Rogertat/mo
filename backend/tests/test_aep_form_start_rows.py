@@ -1,10 +1,11 @@
-"""Form START per-form rows + typing-based formstart heal (custom-code EVENT).
+"""Form START per-form rows + real Core focus delegate + focus fan-out (checklist item 3).
 
-Form-start fires on first field typing (input/change), not mere focus — deployed via
-core::events::custom-code (same pattern as form-abandon). Form-start evidence is genuinely
-per-form (the form engine simulates formStart per form), so per-form rows carry real verdicts
-and the aggregate row demotes to an INFO summary when addresses exist (otherwise the UI could
-heal BOTH the grouped aggregate and the scoped per-form rules — double-fire).
+Live discovery 2026-07-05: the Core package DOES expose core::events::focus (and ::blur) with
+the same settings schema as click — the old "Core has no focus event" click approximation is
+retired. Form-start evidence is genuinely per-form (the form engine simulates formStart per
+form), so per-form rows carry real verdicts and the aggregate row demotes to an INFO summary
+when addresses exist (otherwise the UI could heal BOTH the grouped aggregate and the scoped
+per-form rules — double-fire).
 """
 
 from core.heal.aep.plan import build_aep_heal_plan, resolve_aep_recipe
@@ -68,24 +69,6 @@ def test_focus_uses_real_core_focus_delegate():
     }
 
 
-def test_formstart_uses_custom_code_event_on_first_input():
-    from core.platform.aep_websdk.rules import (
-        event_settings_for,
-        form_start_event_source,
-    )
-    from core.heal.aep.plan import AEP_HEAL_RECIPES
-
-    assert event_delegate_for_trigger("formstart") == "core::events::custom-code"
-    assert AEP_HEAL_RECIPES["aep_form_start_tracking"]["trigger"] == "formstart"
-    settings = event_settings_for("formstart", "#newsletterForm")
-    assert set(settings) == {"source"}
-    src = settings["source"]
-    assert '"#newsletterForm"' in src
-    assert "addEventListener('input'" in src
-    assert "trigger()" in src
-    assert "fired" in form_start_event_source("form")
-
-
 def test_per_form_start_id_resolves_to_form_start_recipe_not_submit():
     assert resolve_aep_recipe("aep_form_start_2") == "aep_form_start_tracking"
     # And the generic form fallback still routes submit variants to submit.
@@ -138,6 +121,18 @@ def test_per_form_start_rows_fail_when_sim_produced_no_aep_events():
         assert row["element_metadata"]["selector"]
 
 
+def test_per_form_start_passes_when_page_ee_has_form_start():
+    """Healed formStart appears in /ee; do not keep Dark Data if simulation alone missed it."""
+    detection = _detection()
+    detection["ee_classification_counts"] = {"form_start": 1}
+    scenarios = _engine()._generate_aep_scenario_results(
+        detection, None, _form_results({1: [], 2: [], 3: []}), None
+    )
+    rows = {s["scenario_id"]: s for s in scenarios}
+    for i in (1, 2, 3):
+        assert rows[f"aep_form_start_{i}"]["status"] == "PASS"
+
+
 def test_per_form_start_statuses_follow_per_form_evidence():
     scenarios = _engine()._generate_aep_scenario_results(
         _detection(),
@@ -170,7 +165,7 @@ def test_aggregate_form_start_keeps_verdict_without_addresses():
 
 
 # --------------------------------------------------------------------------- #
-# Heal plan fan-out for formstart (custom-code on the form)
+# Heal plan fan-out for focus
 # --------------------------------------------------------------------------- #
 
 def _start_heal_context():
@@ -185,16 +180,20 @@ def _start_heal_context():
     }
 
 
-def test_plan_fans_out_scoped_formstart_rules_targeting_form():
+def test_plan_fans_out_scoped_focus_rules_targeting_fields_inside_form():
     plan = build_aep_heal_plan({}, _start_heal_context())
     fixes = plan["fixes"]
     assert len(fixes) == 2
     assert all(f["recipe_id"] == "aep_form_start_tracking" for f in fixes)
-    assert all(f["trigger"] == "formstart" for f in fixes)
+    assert all(f["trigger"] == "focus" for f in fixes)
     assert fixes[0]["rule_name"].startswith("AEP Heal - Form Start: contactForm [")
-    # Custom-code embeds the form selector; element_selector stays the form identity.
-    assert fixes[0]["element_selector"] == "#contactForm"
-    assert fixes[1]["element_selector"] == "#branchSearchForm"
+    # The rule fires on the FIELDS inside the specific form, not the form element itself.
+    assert fixes[0]["element_selector"] == (
+        "#contactForm input, #contactForm textarea, #contactForm select"
+    )
+    assert fixes[1]["element_selector"] == (
+        "#branchSearchForm input, #branchSearchForm textarea, #branchSearchForm select"
+    )
 
 
 def test_same_form_submit_and_start_are_two_switches():

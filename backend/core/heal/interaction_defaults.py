@@ -66,7 +66,7 @@ def default_heal_interaction_mapping_rows() -> List[Dict[str, Any]]:
         add(MAPPING_KIND_ISSUE_TYPE_TO_INTERACTION, issue_type, target=interaction)
 
     for phase_key, triggers in {
-        "formstart": ["input", "change", "focus"],
+        "formstart": ["focus"],
         "formsubmit": ["submit"],
         "fielderror": ["submit", "click", "change"],
         "formload": ["pageload", "click"],
