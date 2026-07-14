@@ -1,7 +1,7 @@
-"""Fix 3 (2026-07-05): per-run AEP heal deploy/rollback logs.
+"""Per-run AEP heal deploy/rollback logs.
 
 The run logger writes a summary + details file per deploy/rollback under
-logs/main/auto_heal/<kind>/ (or base_dir/auto_heal/<kind>/), and
+logs/main/aep_heal/<kind>/ (or base_dir/aep_heal/<kind>/), and
 LoggingTagsClient records every TagsClient call without changing engine
 behavior. A logging failure must never break a run.
 
@@ -37,13 +37,14 @@ def _new_logger(tmp_path, kind="deploy"):
 
 def test_logger_creates_both_files_in_the_kind_folder(tmp_path):
     logger_obj = _new_logger(tmp_path, "deploy")
-    assert logger_obj.summary_path.parent == tmp_path / "auto_heal" / "deploy"
+    assert logger_obj.summary_path.parent == tmp_path / "aep_heal" / "deploy"
     assert logger_obj.summary_path.exists()
     assert logger_obj.details_path.exists()
     assert logger_obj.details_path.name.endswith("_details.txt")
+    assert "aep_websdk" in logger_obj.summary_path.name
 
     rollback_logger = _new_logger(tmp_path, "rollback")
-    assert rollback_logger.summary_path.parent == tmp_path / "auto_heal" / "rollback"
+    assert rollback_logger.summary_path.parent == tmp_path / "aep_heal" / "rollback"
 
     header = logger_obj.summary_path.read_text(encoding="utf-8")
     assert "AEP HEAL DEPLOY" in header

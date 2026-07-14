@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import threading
 from datetime import datetime, timedelta
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Union
 
 from fastapi import HTTPException
 
@@ -31,6 +31,10 @@ SESSION_CREDENTIALS_TTL = timedelta(hours=24)
 
 CREDENTIALS_REQUIRED_DETAIL = (
     "Adobe credentials required — enter them for this session to run heals or rollbacks"
+)
+
+CREDENTIALS_INVALID_DETAIL = (
+    "Adobe credentials are invalid — re-enter Client ID and Client Secret for this session"
 )
 
 # Fields that must be non-empty for a session entry to be storable.
@@ -51,14 +55,8 @@ def _entry_expired(entry: Dict[str, Any]) -> bool:
     )
 
 
-def store_deploy_credentials(user_id: int, raw_credentials: Dict[str, Any]) -> datetime:
-    """Validate and store an admin's session credentials; returns ``saved_at``.
-
-    Accepts the same flexible key vocabulary as the stored-schema resolver
-    (client_id/api_key, ims_org/organization_id, …). 422 when the secret
-    material is incomplete. ``company_id`` is optional here — the run-time
-    resolver backfills it from the target config's saved schema.
-    """
+def parse_deploy_credentials(raw_credentials: Dict[str, Any]) -> AdobeCredentials:
+    """Validate raw payload into AdobeCredentials; 422 when incomplete."""
     credentials = resolve_adobe_credentials_from_storage(
         raw_credentials if isinstance(raw_credentials, dict) else {}
     )
@@ -72,6 +70,33 @@ def store_deploy_credentials(user_id: int, raw_credentials: Dict[str, Any]) -> d
             status_code=422,
             detail="Missing credential fields: " + ", ".join(missing),
         )
+    return credentials
+
+
+def store_deploy_credentials(
+    user_id: int, raw_or_credentials: Union[Dict[str, Any], AdobeCredentials]
+) -> datetime:
+    """Validate (if raw) and store an admin's session credentials; returns ``saved_at``.
+
+    Accepts the same flexible key vocabulary as the stored-schema resolver
+    (client_id/api_key, ims_org/organization_id, …). 422 when the secret
+    material is incomplete. ``company_id`` is optional here — the run-time
+    resolver backfills it from the target config's saved schema.
+    """
+    if isinstance(raw_or_credentials, AdobeCredentials):
+        credentials = raw_or_credentials
+        missing = [
+            label
+            for field, label in _REQUIRED_FIELD_LABELS
+            if not str(getattr(credentials, field, "") or "").strip()
+        ]
+        if missing:
+            raise HTTPException(
+                status_code=422,
+                detail="Missing credential fields: " + ", ".join(missing),
+            )
+    else:
+        credentials = parse_deploy_credentials(raw_or_credentials)
     saved_at = utc_now()
     with _guard:
         _store[int(user_id)] = {"credentials": credentials, "saved_at": saved_at}
@@ -96,6 +121,23 @@ def clear_deploy_credentials(user_id: int) -> bool:
         return _store.pop(int(user_id), None) is not None
 
 
+def is_ims_client_auth_failure(exc: BaseException) -> bool:
+    """True when Adobe IMS rejected client_id / client_secret (invalid_client)."""
+    if not isinstance(exc, HTTPException):
+        return False
+    detail = str(exc.detail or "").lower()
+    return "invalid_client" in detail or (
+        "authentication failed" in detail and "client" in detail
+    )
+
+
+def reject_invalid_session_credentials(user_id: Optional[int]) -> None:
+    """Clear a bad session entry and raise 428 so the UI reopens the dialog."""
+    if user_id is not None:
+        clear_deploy_credentials(int(user_id))
+    raise HTTPException(status_code=428, detail=CREDENTIALS_INVALID_DETAIL)
+
+
 def resolve_deploy_credentials(
     user: Any, schema_details: Optional[Dict[str, Any]] = None
 ) -> AdobeCredentials:
@@ -107,6 +149,8 @@ def resolve_deploy_credentials(
     session entry lacks it the target config's saved schema may supply it.
     """
     user_id = getattr(user, "id", None)
+    if user_id is None and isinstance(user, int):
+        user_id = user
     entry = None
     if user_id is not None:
         with _guard:

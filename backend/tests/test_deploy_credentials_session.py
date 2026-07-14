@@ -2,6 +2,7 @@
 
 Store: lifecycle, validation, TTL expiry, 428 resolution, company_id backfill.
 Routes: admin-only POST/GET, any-authed DELETE, secrets never echoed.
+POST verifies credentials against Adobe IMS before storing.
 """
 
 from datetime import timedelta
@@ -15,9 +16,12 @@ from models import UserDB
 from controllers import deploy_credentials_controller
 from core.governance import deploy_credentials_session as session_store
 from core.governance.deploy_credentials_session import (
+    CREDENTIALS_INVALID_DETAIL,
     CREDENTIALS_REQUIRED_DETAIL,
     clear_deploy_credentials,
     deploy_credentials_status,
+    is_ims_client_auth_failure,
+    reject_invalid_session_credentials,
     reset_deploy_credentials_store_for_tests,
     resolve_deploy_credentials,
     store_deploy_credentials,
@@ -53,6 +57,19 @@ def _clean_store():
     reset_deploy_credentials_store_for_tests()
     yield
     reset_deploy_credentials_store_for_tests()
+
+
+@pytest.fixture(autouse=True)
+def _mock_ims_authenticate(monkeypatch):
+    """POST /session calls Adobe IMS; unit tests stub a successful token."""
+
+    async def _ok(self, credentials):
+        return "test-access-token"
+
+    monkeypatch.setattr(
+        "controllers.deploy_credentials_controller.AutotagService.authenticate",
+        _ok,
+    )
 
 
 def _client(user):
@@ -124,6 +141,25 @@ def test_clear_removes_entry():
         resolve_deploy_credentials(ADMIN)
 
 
+def test_reject_invalid_session_clears_and_raises_428():
+    store_deploy_credentials(ADMIN.id, VALID_CREDS)
+    with pytest.raises(HTTPException) as exc:
+        reject_invalid_session_credentials(ADMIN.id)
+    assert exc.value.status_code == 428
+    assert exc.value.detail == CREDENTIALS_INVALID_DETAIL
+    assert deploy_credentials_status(ADMIN.id)["present"] is False
+
+
+def test_is_ims_client_auth_failure_detects_invalid_client():
+    assert is_ims_client_auth_failure(
+        HTTPException(
+            status_code=400,
+            detail='Authentication failed: {"error":"invalid_client","error_description":"invalid client_id parameter"}',
+        )
+    )
+    assert not is_ims_client_auth_failure(HTTPException(status_code=400, detail="property missing"))
+
+
 # --------------------------------------------------------------------------- #
 # Routes
 # --------------------------------------------------------------------------- #
@@ -149,6 +185,23 @@ def test_admin_session_lifecycle_over_http():
     assert resp.status_code == 200
     assert resp.json() == {"cleared": True}
     assert client.get(BASE).json()["present"] is False
+
+
+def test_post_rejects_ims_invalid_client(monkeypatch):
+    async def _fail(self, credentials):
+        raise HTTPException(
+            status_code=400,
+            detail='Authentication failed: {"error":"invalid_client","error_description":"invalid client_id parameter"}',
+        )
+
+    monkeypatch.setattr(
+        "controllers.deploy_credentials_controller.AutotagService.authenticate",
+        _fail,
+    )
+    resp = _client(ADMIN).post(BASE, json=VALID_CREDS)
+    assert resp.status_code == 422
+    assert "Adobe rejected these credentials" in resp.json()["detail"]
+    assert deploy_credentials_status(ADMIN.id)["present"] is False
 
 
 @pytest.mark.parametrize("user", [EDITOR, VIEWER])

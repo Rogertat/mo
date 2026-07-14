@@ -95,9 +95,10 @@ export function getHealInteractionMappings(): HealInteractionMappingsState {
 }
 
 async function fetchHealInteractionMappingsFromApi(): Promise<HealInteractionMappingsState> {
-  const { API_CONFIG } = await import("@/lib/api-config")
+  const { API_CONFIG, getAuthRequestHeaders } = await import("@/lib/api-config")
   const response = await fetch(`${API_CONFIG.BASE_URL}/heal/interaction-mappings`, {
     method: "GET",
+    headers: getAuthRequestHeaders(),
     credentials: "include",
   })
   if (!response.ok) {
@@ -115,9 +116,10 @@ async function fetchHealInteractionMappings(): Promise<HealInteractionMappingsSt
 }
 
 export async function fetchHealInteractionMappingsPayload(): Promise<HealInteractionMappingsApiPayload> {
-  const { API_CONFIG } = await import("@/lib/api-config")
+  const { API_CONFIG, getAuthRequestHeaders } = await import("@/lib/api-config")
   const response = await fetch(`${API_CONFIG.BASE_URL}/heal/interaction-mappings`, {
     method: "GET",
+    headers: getAuthRequestHeaders(),
     credentials: "include",
   })
   if (!response.ok) {
