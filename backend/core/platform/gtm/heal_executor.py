@@ -467,6 +467,52 @@ def _execute_gtm_implementation_with_db_update(
         _gtm_step("publish_version", "Publish Version", "Publish GTM container version"),
     ]
 
+    heal_run_logger = None
+    try:
+        from core.heal.run_logger import HealRunLogger
+
+        heal_run_logger = HealRunLogger(
+            "deploy",
+            platform="gtm",
+            property_id="",
+            correlation_id=str(
+                (heal_context or {}).get("correlation_id")
+                or (heal_context or {}).get("heal_id")
+                or implementation_id
+                or ""
+            ),
+            config_id=config_id,
+            implementation_id=implementation_id,
+        )
+        heal_run_logger.log_plan(
+            {
+                "scenario_ids": list((heal_context or {}).get("scenario_ids") or []),
+                "categories": list((heal_context or {}).get("categories") or []),
+                "issue_types": list((heal_context or {}).get("issue_types") or []),
+                "row_keys": list((heal_context or {}).get("row_keys") or []),
+            }
+        )
+    except Exception as heal_log_exc:  # noqa: BLE001
+        logger.warning("GTM heal run logger unavailable: %s", heal_log_exc)
+        heal_run_logger = None
+
+    def _gtm_log(level: str, message: str) -> Dict[str, str]:
+        """Local shadow — mirrors module helper into the per-run heal file."""
+        entry = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "level": level,
+            "message": message,
+        }
+        if heal_run_logger is not None:
+            try:
+                if level == "ERROR":
+                    heal_run_logger.log_error(message)
+                else:
+                    heal_run_logger.note(f"[{level}] {message}")
+            except Exception:  # noqa: BLE001
+                pass
+        return entry
+
     try:
         config = db.get(AutotagConfigureDB, config_id)
         if not config:
@@ -476,6 +522,8 @@ def _execute_gtm_implementation_with_db_update(
         project = db.get(ProjectDB, config.project_id) if config.project_id else None
         account_id = str(schema.get("gtm_account_id", "")).strip()
         container_id = str(schema.get("gtm_container_id", "")).strip()
+        if heal_run_logger is not None and container_id:
+            heal_run_logger.note(f"container_id={container_id} account_id={account_id}")
         workspace_id = str(schema.get("gtm_workspace_id", "")).strip()
         client_id = str(schema.get("gtm_client_id", "")).strip()
         client_secret = str(schema.get("gtm_client_secret", "")).strip()
@@ -1162,6 +1210,19 @@ def _execute_gtm_implementation_with_db_update(
                     logs=logs,
                     results=results,
                 )
+                if heal_run_logger is not None:
+                    try:
+                        heal_run_logger.log_manifest(deploy_manifest)
+                        heal_run_logger.finish(
+                            {
+                                "deploy_type": "server",
+                                "container_id": container_id,
+                                "version_id": version_id,
+                            },
+                            success=True,
+                        )
+                    except Exception:  # noqa: BLE001
+                        pass
                 return
 
             # Step 3: create all required variables
@@ -1777,7 +1838,25 @@ def _execute_gtm_implementation_with_db_update(
                     success=True,
                     implementation_id=implementation_id,
                 )
+            if heal_run_logger is not None:
+                try:
+                    heal_run_logger.finish(
+                        {
+                            "deploy_type": deploy_type,
+                            "container_id": container_id,
+                            "workspace_id": workspace_id,
+                        },
+                        success=True,
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
     except Exception as e:
+        if heal_run_logger is not None:
+            try:
+                heal_run_logger.log_error(f"deploy failed: {e}")
+                heal_run_logger.finish({"error": str(e)}, success=False)
+            except Exception:  # noqa: BLE001
+                pass
         original_audit_id = (heal_context or {}).get("original_audit_id")
         if original_audit_id:
             try:

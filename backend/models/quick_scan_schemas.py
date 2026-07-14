@@ -13,7 +13,7 @@ class QuickAnalyticsScanStartResponse(BaseModel):
 
 class QuickAnalyticsScanStatusResponse(BaseModel):
     scan_session_id: str = Field(..., description="Scan session ID")
-    status: str = Field(..., description="Scan status: RUNNING, COMPLETED, or FAILED")
+    status: str = Field(..., description="Scan status: RUNNING, COMPLETED, FAILED, or CANCELLED")
     progress_percentage: int = Field(..., ge=0, le=100, description="Progress percentage (0-100)")
     current_phase: str = Field(..., description="Current scan phase")
     current_activity: str = Field(..., description="Current activity description")

@@ -100,7 +100,11 @@ from core.governance.deploy_authz import (
     require_admin_deployer,
     run_deploy_request_bound_task,
 )
-from core.governance.deploy_credentials_session import resolve_deploy_credentials
+from core.governance.deploy_credentials_session import (
+    is_ims_client_auth_failure,
+    reject_invalid_session_credentials,
+    resolve_deploy_credentials,
+)
 from core.deploy.credential_masking import mask_credentials_deep, preserve_masked_credentials
 from middleware.rbac import require_connect_admin_user
 
@@ -2660,15 +2664,25 @@ async def save_autotag_configuration(
         # (masked round-trips were restored above), so seed the session store now —
         # otherwise the first Auto Heal after configuring immediately re-asks for
         # the same credentials in a second dialog. Best-effort: an incomplete
-        # schema (e.g. token-only connects) simply leaves the 428 flow in place.
+        # schema (e.g. token-only connects) or a still-masked secret simply leaves
+        # the 428 flow in place and never breaks the save — and never overwrites
+        # an already-authenticated session with "***".
         try:
+            from core.deploy.credential_masking import CREDENTIAL_MASK
             from core.governance.deploy_credentials_session import store_deploy_credentials
 
-            store_deploy_credentials(current_user.id, auto_tag_schema_details)
-            logger.info(
-                "Seeded deploy-credentials session for user %s from configure save",
-                current_user.id,
-            )
+            secret = str(auto_tag_schema_details.get("client_secret") or "").strip()
+            if secret and secret != CREDENTIAL_MASK:
+                store_deploy_credentials(current_user.id, auto_tag_schema_details)
+                logger.info(
+                    "Seeded deploy-credentials session for user %s from configure save",
+                    current_user.id,
+                )
+            else:
+                logger.info(
+                    "Configure-save session seed skipped for user %s (secret missing or masked)",
+                    current_user.id,
+                )
         except HTTPException:
             pass
         except Exception:
@@ -3754,30 +3768,38 @@ async def trigger_adobe_implementation(
         if not project_data.get("goals"):
             project_data = project_details if isinstance(project_details, dict) else {}
 
+        # D4: resolve session credentials while current_user is still session-bound.
+        # close_read_session expires ORM attrs; touching current_user after that raises
+        # DetachedInstanceError (AEP path already resolves before any teardown).
+        launch_credentials = resolve_deploy_credentials(current_user, schema_details)
+
         # Release the request DB connection before Adobe API calls that may take minutes.
         close_read_session(db, context="Adobe heal trigger verification")
 
-        # D4: heal runs use the admin's per-login session credentials only (428
-        # when absent) — stored-schema secrets are no longer consulted here.
-        launch_credentials = resolve_deploy_credentials(current_user, schema_details)
-        access_token = await AutotagService().verify_launch_deploy_access(
-            launch_credentials,
-            property_id=property_id,
-        )
-        await AutotagService().verify_launch_heal_publish_readiness(
-            access_token,
-            launch_credentials,
-            property_id,
-        )
-        if heal_selection_requires_tracking_rules(heal_context_preview):
-            await AutotagService().verify_analytics_report_suites_for_heal(
+        try:
+            access_token = await AutotagService().verify_launch_deploy_access(
+                launch_credentials,
+                property_id=property_id,
+            )
+            await AutotagService().verify_launch_heal_publish_readiness(
                 access_token,
                 launch_credentials,
                 property_id,
-                str(schema_details.get("report_suite_dev", "")),
-                str(schema_details.get("report_suite_staging", "")),
-                str(schema_details.get("report_suite_prod", "")),
             )
+            if heal_selection_requires_tracking_rules(heal_context_preview):
+                await AutotagService().verify_analytics_report_suites_for_heal(
+                    access_token,
+                    launch_credentials,
+                    property_id,
+                    str(schema_details.get("report_suite_dev", "")),
+                    str(schema_details.get("report_suite_staging", "")),
+                    str(schema_details.get("report_suite_prod", "")),
+                )
+        except HTTPException as exc:
+            # Bad session secrets: drop them and 428 so the credentials dialog reopens.
+            if is_ims_client_auth_failure(exc):
+                reject_invalid_session_credentials(actor_user_id)
+            raise
 
         from env_defaults import env_adobe_heal_post_reaudit_enabled
 
@@ -3848,14 +3870,15 @@ async def trigger_adobe_implementation(
             if request.deploy_request_id:
                 # Consume-once AFTER the property lock: a lock conflict (409) must
                 # never burn the approval. The finally below gives it back if
-                # anything fails before dispatch.
-                consume_approved_request(
-                    db,
-                    request.deploy_request_id,
-                    config_id=request.config_id,
-                    action=ACTION_HEAL,
-                    implementation_id=implementation_id,
-                )
+                # anything fails before dispatch. Request session is already closed.
+                with DatabaseSessionManager() as gate_db:
+                    consume_approved_request(
+                        gate_db,
+                        request.deploy_request_id,
+                        config_id=request.config_id,
+                        action=ACTION_HEAL,
+                        implementation_id=implementation_id,
+                    )
                 consumed_run_id = implementation_id
             heal_deploy_step_count = 7
 
@@ -3994,7 +4017,10 @@ async def trigger_adobe_implementation(
                 release_launch_property_deploy_lock(property_id, implementation_id)
                 if consumed_run_id:
                     # Failed between consume and dispatch: give the approval back.
-                    release_consumed_request(db, request.deploy_request_id, consumed_run_id)
+                    with DatabaseSessionManager() as gate_db:
+                        release_consumed_request(
+                            gate_db, request.deploy_request_id, consumed_run_id
+                        )
     except HTTPException:
         raise
     except Exception as e:

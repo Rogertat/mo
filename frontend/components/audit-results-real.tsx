@@ -2623,9 +2623,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       )
       return
     }
+    // Already connected: reuse the saved Adobe/GTM connection. Session credentials
+    // for Adobe heal (per-login) are prompted separately via DeployCredentialsDialog
+    // when absent — never reopen the full Connect wizard here.
+    if (deployConfigured) {
+      setHealFlowError(null)
+      return
+    }
     setHealFlowError(null)
     handleConnectDeploy()
-  }, [effectiveProjectId, handleConnectDeploy])
+  }, [deployConfigured, effectiveProjectId, handleConnectDeploy])
 
   const openHealConfirmInternal = React.useCallback(
     (

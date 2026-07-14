@@ -72,9 +72,10 @@ export function DeployCredentialsDialog({
         <DialogHeader>
           <DialogTitle>Adobe credentials for this session</DialogTitle>
           <DialogDescription>
-            Heals and rollbacks run with credentials you enter once per login. They are
-            kept in server memory only — never stored — and are cleared when you log out
-            or the backend restarts.
+            Heals and rollbacks run with credentials you enter once per login. Use the
+            OAuth Server-to-Server Client ID and Client Secret from Adobe Developer
+            Console. Values are verified with Adobe before saving, kept in server memory
+            only, and cleared on logout or backend restart.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">

@@ -12,13 +12,21 @@ INTERACTION_LOG_ENV = "INTERACTION_LOG"
 
 _current_run_log_path: Path | None = None
 
-# Per-platform crawl logs and auto-heal logs live under logs/main/<folder>/.
+# Per-platform crawl / heal logs live under logs/main/<folder>/.
 CRAWL_LOG_FOLDERS = {
     "launch": "adobe_crawl",
     "adobe_launch": "adobe_crawl",
     "gtm": "gtm_crawl",
     "aep_websdk": "aep_crawl",
 }
+HEAL_LOG_FOLDERS = {
+    "launch": "adobe_heal",
+    "adobe_launch": "adobe_heal",
+    "gtm": "gtm_heal",
+    "aep_websdk": "aep_heal",
+    "aep": "aep_heal",
+}
+# Legacy alias — prefer HEAL_LOG_FOLDERS / get_heal_logs_dir.
 AUTO_HEAL_LOG_FOLDER = "auto_heal"
 
 
@@ -35,7 +43,7 @@ def is_interaction_log_enabled() -> bool:
 def is_detail_file_logging_enabled() -> bool:
     """True only when both ENABLE_LOGS and INTERACTION_LOG are true (default: false).
 
-    Gates creation of adobe/gtm/aep crawl and auto-heal .txt run files under logs/main/.
+    Gates creation of adobe/gtm/aep crawl and heal .txt run files under logs/main/.
     """
     return is_logs_enabled() and is_interaction_log_enabled()
 
@@ -73,17 +81,39 @@ def get_crawl_logs_dir(
     return path
 
 
-def get_auto_heal_logs_dir(
+def heal_log_folder_for_platform(platform: str | None) -> str:
+    """Map platform key to logs/main/<adobe|gtm|aep>_heal/ folder name."""
+    key = str(platform or "launch").strip().lower()
+    return HEAL_LOG_FOLDERS.get(key, "adobe_heal")
+
+
+def get_heal_logs_dir(
+    platform: str | None = None,
     kind: str = "deploy",
     *,
     base_dir: Path | None = None,
 ) -> Path:
-    """Return logs/main/auto_heal/<deploy|rollback>/ (or base_dir/auto_heal/<kind>/)."""
+    """Return logs/main/<adobe|gtm|aep>_heal/<deploy|rollback>/.
+
+    Mirrors crawl layout (``adobe_crawl`` / ``gtm_crawl`` / ``aep_crawl``) with a
+    deploy|rollback subfolder so heal vs rollback runs stay separate.
+    """
+    folder = heal_log_folder_for_platform(platform)
     heal_kind = "rollback" if str(kind).strip().lower() == "rollback" else "deploy"
     root = Path(base_dir) if base_dir is not None else get_main_logs_dir()
-    path = root / AUTO_HEAL_LOG_FOLDER / heal_kind
+    path = root / folder / heal_kind
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def get_auto_heal_logs_dir(
+    kind: str = "deploy",
+    *,
+    platform: str | None = "aep_websdk",
+    base_dir: Path | None = None,
+) -> Path:
+    """Return per-platform heal log dir (compat wrapper around ``get_heal_logs_dir``)."""
+    return get_heal_logs_dir(platform, kind=kind, base_dir=base_dir)
 
 
 def get_adobe_aep_logs_dir(base_logs_dir: Path | None = None) -> Path:
