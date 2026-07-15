@@ -4347,7 +4347,13 @@ class AdvancedAnalyticsAuditEngine:
 
                 detected_label = ""
                 if await first_field.is_visible() and not await first_field.is_disabled():
-                    await simulate_form_start_on_field(form, first_field, page)
+                    await simulate_form_start_on_field(
+                        form,
+                        first_field,
+                        page,
+                        hits_accessor=lambda: self.ga4_hits[before_start_len:],
+                        phase=GTM_FORM_PHASE_START,
+                    )
                     start_events = self.ga4_hits[before_start_len:]
                     matched = find_form_phase_events(start_events, GTM_FORM_PHASE_START)
                     if matched:
@@ -4402,7 +4408,11 @@ class AdvancedAnalyticsAuditEngine:
             before_validation = len(self.ga4_hits)
             try:
                 await gtm_submit_form(primary_form)
-                await gtm_wait_for_ga4(page)
+                await gtm_wait_for_ga4(
+                    page,
+                    hits_accessor=lambda: self.ga4_hits[before_validation:],
+                    phase=GTM_FORM_PHASE_VALIDATION,
+                )
             except Exception:
                 pass
             validation_hits = self.ga4_hits[before_validation:]
@@ -4434,7 +4444,11 @@ class AdvancedAnalyticsAuditEngine:
             try:
                 await gtm_fill_form_for_complete(primary_form)
                 await gtm_submit_form(primary_form)
-                await gtm_wait_for_ga4(page)
+                await gtm_wait_for_ga4(
+                    page,
+                    hits_accessor=lambda: self.ga4_hits[before_complete:],
+                    phase=GTM_FORM_PHASE_COMPLETE,
+                )
             except Exception:
                 pass
             complete_hits = self.ga4_hits[before_complete:]
