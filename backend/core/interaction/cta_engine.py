@@ -15,6 +15,8 @@ from core.platform.launch.analytics_beacon import (
 )
 from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
 from core.browser.web_proxy_settings import get_web_proxy_enabled, get_web_proxy_entries_raw
+from core.interaction.probes.probe_config import WHATSAPP_HOSTS, WHATSAPP_SCHEMES
+from core.interaction.probes.link_utils import resolve_link_kind
 
 logger = logging.getLogger(__name__)
 CTA_LOCATOR_SELECTOR = (
@@ -56,6 +58,39 @@ def _apply_cta_cap(buttons: List[Any], cap: int, audit_logger=None) -> List[Any]
             )
         return buttons[:cap]
     return buttons
+
+
+def specialized_exit_link_filter_key(href: str) -> str:
+    """tel:/WhatsApp hrefs are owned by phone/whatsapp probes — not CTA text_link rows."""
+    kind = resolve_link_kind(
+        str(href or ""),
+        whatsapp_hosts=tuple(WHATSAPP_HOSTS),
+        whatsapp_schemes=tuple(WHATSAPP_SCHEMES),
+    )
+    if kind == "tel":
+        return "click_phone"
+    if kind == "whatsapp":
+        return "click_whatsapp"
+    return ""
+
+
+async def _locator_href(el) -> str:
+    try:
+        href = await el.get_attribute("href")
+        if href:
+            return str(href)
+    except Exception:
+        pass
+    try:
+        href = await el.evaluate(
+            """(node) => {
+              const a = node && (node.closest ? node.closest('a[href]') : null);
+              return (a && a.getAttribute('href')) || '';
+            }"""
+        )
+        return str(href or "")
+    except Exception:
+        return ""
 
 
 # The click-family subtype keys the CTA engine can attribute a row to. Matches the CTA-family
@@ -476,6 +511,11 @@ async def _infer_cta_filter_key_from_locator(locator) -> str:
         class_has_search_pattern,
     )
 
+    # tel:/WhatsApp belong to dedicated probes — never as CTA text_link.
+    specialized = specialized_exit_link_filter_key(href)
+    if specialized:
+        return specialized
+
     # Nav / menu dropdown openers (nav-dropdown-toggle, *_dropdown_*, aria-haspopup).
     if (
         class_has_dropdown_pattern(cls)
@@ -674,6 +714,23 @@ async def collect_merged_cta_button_entries(
         if inv_item is None:
             inv_item = _synthetic_inventory_item(await _infer_cta_filter_key_from_locator(button))
         key = str((inv_item or {}).get("interaction_filter_key") or "").strip().lower()
+        href = ""
+        if isinstance(inv_item, dict):
+            element = inv_item.get("element") if isinstance(inv_item.get("element"), dict) else {}
+            meta = (
+                inv_item.get("element_metadata")
+                if isinstance(inv_item.get("element_metadata"), dict)
+                else {}
+            )
+            href = str(element.get("href") or meta.get("href") or "")
+        if not href:
+            href = await _locator_href(button)
+        specialized = specialized_exit_link_filter_key(href)
+        if specialized:
+            key = specialized
+            if isinstance(inv_item, dict):
+                inv_item = dict(inv_item)
+                inv_item["interaction_filter_key"] = specialized
         if key in _CTA_EXCLUDE_KEYS:
             continue
         seen[fp] = len(merged)
@@ -686,6 +743,28 @@ async def collect_merged_cta_button_entries(
         inv_key = ""
         if isinstance(inv_item, dict):
             inv_key = str(inv_item.get("interaction_filter_key") or "").strip().lower()
+        href = ""
+        if isinstance(inv_item, dict):
+            element = inv_item.get("element") if isinstance(inv_item.get("element"), dict) else {}
+            meta = (
+                inv_item.get("element_metadata")
+                if isinstance(inv_item.get("element_metadata"), dict)
+                else {}
+            )
+            href = str(element.get("href") or meta.get("href") or "")
+            if not href:
+                href = str(
+                    (inv_item.get("href") if isinstance(inv_item.get("href"), str) else "")
+                    or ""
+                )
+        if not href:
+            href = await _locator_href(locator)
+        specialized = specialized_exit_link_filter_key(href)
+        if specialized:
+            inv_key = specialized
+            if isinstance(inv_item, dict):
+                inv_item = dict(inv_item)
+                inv_item["interaction_filter_key"] = specialized
         if inv_key in _CTA_EXCLUDE_KEYS:
             continue
         if fp in seen:
@@ -3108,6 +3187,19 @@ async def run_cta_tracking_analysis_with_page(
                 t0 = time.time()
                 btn_selector_info: Dict[str, Any] = {}
                 btn_label = await _get_clean_cta_label(btn)
+                # Skip tel:/WhatsApp — specialized probes own those rows (avoids duplicate
+                # Text link click + Click to phone/WhatsApp for the same control).
+                try:
+                    btn_href = str(element_metadata.get("href") or "") or await _locator_href(btn)
+                except Exception:
+                    btn_href = ""
+                if specialized_exit_link_filter_key(btn_href):
+                    if audit_logger:
+                        audit_logger.info(
+                            f"AEP CTA button {i+1} skipped: exit-link '{btn_label}' "
+                            f"(owned by phone/whatsapp probe)"
+                        )
+                    continue
                 label_key = btn_label.strip().lower()
                 if _should_skip_repeat_failure(
                     label_key, last_failed_label, consecutive_same_label_failures
