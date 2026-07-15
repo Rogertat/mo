@@ -16,12 +16,14 @@ from core.heal.launch.core.runtime_proof import resolve_data_layer_path
 from core.contract.datalayer_event_matcher import filter_pushes_matching_event_key
 from core.platform.aep_websdk.xdm_utils import (
     aep_events_from_beacon,
+    aep_link_clicks_are_exit_only,
     has_web_interaction_link_click,
     push_is_xdm_interaction,
 )
 from core.platform.gtm.ga4_collect_utils import (
     ga4_events_from_beacon,
     gtm_click_proof_event_names,
+    gtm_click_proofs_are_outbound_exit_only,
     is_gtm_click_interaction_filter_key,
     normalize_ga4_event_name,
 )
@@ -40,6 +42,7 @@ GAP_MISSING_TRACKING = "missing_tracking"
 GAP_MISSING_DATALAYER = "missing_datalayer"
 GAP_WRONG_EVENT = "wrong_event"
 GAP_WRONG_BEACON_TYPE = "wrong_beacon_type"
+GAP_EXIT_LINK = "exit_link"
 GAP_MISSING_FIELD = "missing_field"
 GAP_DUPLICATE_TRACKING = "duplicate_tracking"
 GAP_UNCLASSIFIED_ELEMENT = "unclassified_element"
@@ -151,6 +154,23 @@ def build_cta_prescriptive_ui_details(
         return f"While clicking {target}, the wrong {nouns['event']} fired."
     if gap == GAP_WRONG_BEACON_TYPE:
         return f"While clicking {target}, the wrong beacon type fired."
+    if gap == GAP_EXIT_LINK:
+        plat = _normalize_ui_platform(platform)
+        if plat == PLATFORM_GTM:
+            return (
+                f"While clicking {target}, only automatic outbound/exit-style tracking "
+                "fired — mistracked; expected an intentional click event "
+                "(e.g. cta_click / phone_click)."
+            )
+        if plat == PLATFORM_AEP_WEBSDK:
+            return (
+                f"While clicking {target}, only webInteraction.type=exit fired — "
+                "mistracked; expected intentional linkClicks with type=other."
+            )
+        return (
+            f"While clicking {target}, only an automatic Exit Link (lnk_e) fired — "
+            "mistracked; expected Custom Link (lnk_o)."
+        )
     if gap == GAP_MISSING_FIELD:
         return f"While clicking {target}, the {nouns['call']} is missing required fields."
     if gap == GAP_DUPLICATE_TRACKING:
@@ -448,6 +468,22 @@ def _prescriptive_recommendation(
     if gap_code == GAP_WRONG_BEACON_TYPE:
         expected = contract.beacon_type or "link"
         return f"Interaction must send an Adobe {expected} beacon (s.tl for clicks), not a page view"
+    if gap_code == GAP_EXIT_LINK:
+        platform = str(contract.platform or "").strip().lower()
+        if platform == PLATFORM_GTM:
+            return (
+                "Replace automatic outbound/exit-style GA4 tracking with an intentional "
+                "click event (e.g. cta_click, phone_click) for this interaction"
+            )
+        if platform == PLATFORM_AEP_WEBSDK:
+            return (
+                "Replace automatic webInteraction.type=exit with intentional linkClicks "
+                "using type=other for this interaction"
+            )
+        return (
+            "Replace automatic exit-link (lnk_e) with intentional custom link "
+            "(lnk_o) click tracking for this interaction"
+        )
     if gap_code == GAP_MISSING_FIELD:
         paths = ", ".join(contract.required_field_paths or [])
         return f"Expected data layer fields missing: {paths}"
@@ -586,6 +622,26 @@ def _compare_adobe_launch(
             matched=True,
         )
 
+    # Automatic AA exit-link only (pe=lnk_e) → Mistracked (WARN), never Accurate (PASS).
+    # Exit links are tracking noise, not intentional CTA / custom-link proof.
+    if (
+        expected_kind == BEACON_KIND_INTERACTION
+        and exit_link_beacons
+        and not custom_link_beacons
+    ):
+        gap_details.append(
+            "Only automatic exit-link beacon(s) (pe=lnk_e) observed; "
+            "expected custom link tracking (pe=lnk_o)"
+            + (f" or data layer event '{event_name}'" if event_name else "")
+        )
+        return ComparisonResult(
+            status="WARN",
+            gap_code=GAP_EXIT_LINK,
+            gap_details=gap_details,
+            observed_contract=observed_contract,
+            matched=False,
+        )
+
     if event_name:
         if not matching_pushes:
             if has_dl_activity:
@@ -593,19 +649,6 @@ def _compare_adobe_launch(
                 gap_details.append(
                     f"Expected data layer event '{event_name}'"
                     + (f"; observed: {', '.join(observed_events[:5])}" if observed_events else "")
-                )
-                return ComparisonResult(
-                    status="FAIL",
-                    gap_code=GAP_WRONG_EVENT,
-                    gap_details=gap_details,
-                    observed_contract=observed_contract,
-                    matched=False,
-                )
-            if exit_link_beacons and not custom_link_beacons:
-                gap_details.append(
-                    "Only automatic exit-link beacon(s) (pe=lnk_e) observed; "
-                    "expected custom link tracking (pe=lnk_o) or data layer event "
-                    f"'{event_name}'"
                 )
                 return ComparisonResult(
                     status="FAIL",
@@ -722,6 +765,18 @@ def _compare_gtm(
         if is_gtm_click_interaction_filter_key(filter_key):
             click_proofs = gtm_click_proof_event_names(merged_pushes)
             if click_proofs:
+                if gtm_click_proofs_are_outbound_exit_only(merged_pushes):
+                    gap_details.append(
+                        "Only automatic outbound/exit-style GA4 tracking observed "
+                        f"({', '.join(click_proofs[:5])}); expected intentional click event"
+                    )
+                    return ComparisonResult(
+                        status="WARN",
+                        gap_code=GAP_EXIT_LINK,
+                        gap_details=gap_details,
+                        observed_contract=observed_contract,
+                        matched=False,
+                    )
                 expected_norm = normalize_ga4_event_name(event_name)
                 observed_norm = normalize_ga4_event_name(click_proofs[0])
                 if expected_norm and observed_norm != expected_norm:
@@ -767,6 +822,18 @@ def _compare_gtm(
     filter_key = str(expected.interaction_filter_key or "").strip().lower()
     if is_gtm_click_interaction_filter_key(filter_key):
         click_proofs = gtm_click_proof_event_names(merged_pushes)
+        if click_proofs and gtm_click_proofs_are_outbound_exit_only(merged_pushes):
+            gap_details.append(
+                "Only automatic outbound/exit-style GA4 tracking observed "
+                f"({', '.join(click_proofs[:5])}); expected intentional click event"
+            )
+            return ComparisonResult(
+                status="WARN",
+                gap_code=GAP_EXIT_LINK,
+                gap_details=gap_details,
+                observed_contract=observed_contract,
+                matched=False,
+            )
         if len(matching_pushes) > 1 or len(click_proofs) > 1:
             if len(click_proofs) > 1:
                 gap_details.append(
@@ -890,6 +957,21 @@ def _compare_aep(
         return ComparisonResult(
             status="FAIL",
             gap_code=GAP_MISSING_FIELD,
+            gap_details=gap_details,
+            observed_contract=observed_contract,
+            matched=False,
+        )
+
+    # Automatic Alloy exit link (webInteraction.type=exit) only → Mis-Track.
+    # Intentional CTA rules stamp type=other (blueprint / heal).
+    if aep_link_clicks_are_exit_only(merged_pushes):
+        gap_details.append(
+            "Only automatic exit-link XDM observed (webInteraction.type=exit); "
+            "expected intentional linkClicks with type=other"
+        )
+        return ComparisonResult(
+            status="WARN",
+            gap_code=GAP_EXIT_LINK,
             gap_details=gap_details,
             observed_contract=observed_contract,
             matched=False,

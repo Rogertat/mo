@@ -121,6 +121,18 @@ def test_per_form_start_rows_fail_when_sim_produced_no_aep_events():
         assert row["element_metadata"]["selector"]
 
 
+def test_per_form_start_passes_when_page_ee_has_form_start():
+    """Healed formStart appears in /ee; do not keep Dark Data if simulation alone missed it."""
+    detection = _detection()
+    detection["ee_classification_counts"] = {"form_start": 1}
+    scenarios = _engine()._generate_aep_scenario_results(
+        detection, None, _form_results({1: [], 2: [], 3: []}), None
+    )
+    rows = {s["scenario_id"]: s for s in scenarios}
+    for i in (1, 2, 3):
+        assert rows[f"aep_form_start_{i}"]["status"] == "PASS"
+
+
 def test_per_form_start_statuses_follow_per_form_evidence():
     scenarios = _engine()._generate_aep_scenario_results(
         _detection(),

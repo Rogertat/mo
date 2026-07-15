@@ -29,6 +29,7 @@ from typing import Any, Callable, Dict, List, Optional
 from core.audit.step_tracker import STATUS_FAILURE
 from core.contract.comparator import (
     GAP_DUPLICATE_TRACKING,
+    GAP_EXIT_LINK,
     GAP_MISSING_DATALAYER,
     GAP_MISSING_FIELD,
     GAP_MISSING_TRACKING,
@@ -61,6 +62,7 @@ class GapCode(str, Enum):
     MISSING_DATALAYER = GAP_MISSING_DATALAYER
     WRONG_EVENT = GAP_WRONG_EVENT
     WRONG_BEACON_TYPE = GAP_WRONG_BEACON_TYPE
+    EXIT_LINK = GAP_EXIT_LINK
     MISSING_FIELD = GAP_MISSING_FIELD
     DUPLICATE_TRACKING = GAP_DUPLICATE_TRACKING
     UNCLASSIFIED_ELEMENT = GAP_UNCLASSIFIED_ELEMENT
@@ -441,6 +443,9 @@ _LAUNCH_GAP_PLAN: Dict[GapCode, List[str]] = {
     GapCode.WRONG_BEACON_TYPE: [
         "launch_send_beacon",        # flip beacon type (link/page/other)
     ],
+    GapCode.EXIT_LINK: [
+        "launch_send_beacon",        # replace auto exit (lnk_e) with custom (lnk_o)
+    ],
     GapCode.MISSING_FIELD: [
         "launch_data_element",
         "launch_rule",
@@ -472,6 +477,11 @@ _GTM_GAP_PLAN: Dict[GapCode, List[str]] = {
     ],
     GapCode.WRONG_BEACON_TYPE: [
         # GA4 is event-based — no beacon_type concept.
+    ],
+    GapCode.EXIT_LINK: [
+        "datalayer_snippet",
+        "gtm_trigger",
+        "gtm_tag",
     ],
     GapCode.MISSING_FIELD: [
         "gtm_tag",
@@ -612,6 +622,7 @@ SEVERITY_WEIGHTS: Dict[GapCode, int] = {
     GapCode.MISSING_TRACKING: 5,
     GapCode.MISSING_DATALAYER: 4,
     GapCode.WRONG_BEACON_TYPE: 3,
+    GapCode.EXIT_LINK: 3,
     GapCode.WRONG_EVENT: 3,
     GapCode.MISSING_FIELD: 2,
     GapCode.DUPLICATE_TRACKING: 2,

@@ -2726,6 +2726,7 @@ async def run_cta_tracking_analysis_with_page(
     CTAs are ordered first, so the cap keeps the important ones."""
     from core.interaction.probes.prescriptive_probe import enrich_aep_cta_scenario_prescriptive
     from core.contract.comparator import (
+        GAP_EXIT_LINK,
         GAP_MISSING_FIELD,
         GAP_MISSING_TRACKING,
         GAP_WRONG_EVENT,
@@ -3137,7 +3138,50 @@ async def run_cta_tracking_analysis_with_page(
                 # without one heal grouped (shared rule) instead of per-element.
                 btn_selector_info = await build_element_selector(btn)
                 captured.clear()
-                await btn.scroll_into_view_if_needed(timeout=CTA_CLICK_TIMEOUT_MS)
+                # Prefer a quick JS scroll + visibility check over an 8s Playwright timeout on
+                # hidden overlay/toast buttons (multi-interaction AEP audits).
+                try:
+                    await btn.evaluate(
+                        "el => el.scrollIntoView({block: 'center', inline: 'nearest'})"
+                    )
+                except Exception:
+                    pass
+                await asyncio.sleep(0.3)
+                try:
+                    if not await btn.is_visible(timeout=1500):
+                        if detection_run is not None:
+                            detection_run.interaction_attempt(
+                                url=url,
+                                stage="cta_tracking",
+                                action="click",
+                                label=btn_label,
+                                index=i + 1,
+                                outcome="skipped",
+                                note="element not visible after scroll — skipped (not a fail)",
+                                interaction_type=filter_key,
+                            )
+                        if audit_logger:
+                            audit_logger.info(
+                                f"AEP CTA button {i+1} skipped: not visible ('{btn_label}')"
+                            )
+                        continue
+                except Exception:
+                    if detection_run is not None:
+                        detection_run.interaction_attempt(
+                            url=url,
+                            stage="cta_tracking",
+                            action="click",
+                            label=btn_label,
+                            index=i + 1,
+                            outcome="skipped",
+                            note="visibility check failed — skipped (not a fail)",
+                            interaction_type=filter_key,
+                        )
+                    continue
+                try:
+                    await btn.scroll_into_view_if_needed(timeout=CTA_CLICK_TIMEOUT_MS)
+                except Exception:
+                    pass
                 await asyncio.sleep(0.4)
                 btn_label = await _get_clean_cta_label(btn)
                 cta_ctx = await read_cta_context_fields(btn)
@@ -3312,6 +3356,22 @@ async def run_cta_tracking_analysis_with_page(
                     status = "PASS"
                     details = "Captured link-click XDM in /interact|/ee payload (web.webinteraction.linkClicks, linkClicks.value=1)"
                     recommendation = "CTA click tracking looks correct."
+                    # Automatic Alloy exit (type=exit) only → Mis-Track, not Accurate.
+                    link_types = {
+                        str(h.get("link_type") or "").strip().lower()
+                        for h in hits
+                        if str(h.get("link_type") or "").strip()
+                    }
+                    if "exit" in link_types and not link_types.intersection({"other", "download"}):
+                        status = "WARN"
+                        details = (
+                            "Exit-link XDM fired (webInteraction.type=exit) — mistracked; "
+                            "expected intentional linkClicks with type=other"
+                        )
+                        recommendation = (
+                            "Replace automatic webInteraction.type=exit with intentional "
+                            "linkClicks using type=other for this interaction"
+                        )
                 elif matched_link_clicks_value_1 or matched_event_type:
                     status = "WARN"
                     if matched_event_type and not matched_link_clicks_value_1:
@@ -3339,6 +3399,9 @@ async def run_cta_tracking_analysis_with_page(
                         if not has_call and not click_navigated and page_view_in_window
                         else GAP_MISSING_TRACKING
                         if not has_call
+                        else GAP_EXIT_LINK
+                        if status == "WARN"
+                        and "type=exit" in str(details or "").lower()
                         else GAP_WRONG_EVENT
                         if has_wi and not matched_event_type
                         else GAP_MISSING_FIELD
@@ -3705,7 +3768,8 @@ def _generate_cta_scenarios(
         
         # Determine result and status
         ui_details = ""  # Simple UI-friendly details
-        
+        exit_link = False
+
         if worker_result.success:
             # s.tl() link tracking call was fired
             from core.platform.launch.analytics_beacon import is_exit_link_tracking
@@ -3821,6 +3885,27 @@ def _generate_cta_scenarios(
                 session=session,
                 link_beacons=worker_result.link_beacons,
             )
+            # Safety net: exit-only must stay Mistracked even if enrich overwrote status.
+            if exit_link and worker_result.has_link_tracking:
+                from core.platform.launch.analytics_beacon import (
+                    ss_beacons_are_exit_link_only,
+                )
+
+                beacons = list(getattr(worker_result, "link_beacons", None) or [])
+                exit_only = (
+                    ss_beacons_are_exit_link_only(beacons) if beacons else True
+                )
+                if exit_only and str(scenario_dict.get("status") or "").upper() != "WARN":
+                    scenario_dict["status"] = "WARN"
+                    scenario_dict["gap_code"] = "exit_link"
+                    scenario_dict["ui_details"] = (
+                        "Exit Link (lnk_e) fired — mistracked; "
+                        "expected Custom Link (lnk_o) click tracking"
+                    )
+                    scenario_dict["recommendation"] = (
+                        "Replace automatic exit-link (lnk_e) with intentional custom link "
+                        "(lnk_o) click tracking for this interaction"
+                    )
         elif worker_result.link_beacons:
             from core.interaction.tracking_evidence import attach_observed_tracking_evidence
 

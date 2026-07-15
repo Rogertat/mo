@@ -8,9 +8,11 @@ carousel, and a click tracked with the wrong XDM shape PASSed too.
 The expected signal per key comes from the Phase-2 ground-truth call log
 (docs/aep-interaction-call-log/, captured 2026-07-12 on xerabankaep.xerago.com + Luma):
 
-* Every click-shaped interaction observed live — buttons, links, tel:/wa.me exit links, tabs,
+* Every click-shaped interaction observed live — buttons, links, tel:/wa.me exits,
   card/image anchors, form submit buttons, toast/dialog buttons — fires
   ``web.webinteraction.linkClicks`` with ``webInteraction.linkClicks.value = 1``.
+  When Alloy auto-collects those as ``webInteraction.type=exit`` only, treat as
+  Mis-Track (WARN), not Accurate — intentional CTAs use ``type=other``.
 * Search (Luma) resolves to the results page-view rather than a search-specific eventType, so a
   site-search XDM (``siteSearch`` / an eventType containing "search") OR any interaction XDM is
   acceptable — the search probe keeps its own dedicated payload check.
@@ -31,6 +33,7 @@ from typing import Dict, List, Optional
 
 from core.interaction.probes.beacon_capture import CaptureResult
 from util.aep_xdm_utils import (
+    aep_link_clicks_are_exit_only,
     has_web_interaction_link_click,
     parse_aep_post_data,
     push_is_xdm_interaction,
@@ -189,6 +192,12 @@ def aep_signal_verdict(
                     "Link-click XDM was captured but it names another element "
                     f"({', '.join(sorted(set(names))[:3])}) — no tracking attributable to this "
                     "control's interaction",
+                )
+            if aep_link_clicks_are_exit_only(pushes):
+                return (
+                    "WARN",
+                    "Exit-link XDM only (webInteraction.type=exit) — mistracked; "
+                    "expected intentional linkClicks with type=other",
                 )
         return ("PASS", f"Captured the expected AEP signal for this interaction ({signal})")
 
