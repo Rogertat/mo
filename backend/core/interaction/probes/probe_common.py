@@ -137,6 +137,52 @@ async def scroll_control_into_view_if_needed(locator, *, timeout: float = 3000) 
     await locator.scroll_into_view_if_needed(timeout=timeout)
 
 
+async def live_click_control_label(control, fallback: str = "") -> str:
+    """Human name for a control — mirrors alloy / AEP heal click-name resolution.
+
+    Prefer visible text, then aria-label/title, then img alt, then href leaf. Generic probe
+    stubs ("Image link") must not be used for AEP name attribution: alloy names the click
+    after alt/aria (e.g. "Xera Bank — Home"), and a stub label false-FAILs Dark Data.
+    """
+    try:
+        live = await control.evaluate(
+            """(el) => {
+              const clean = (v) => String(v || '').replace(/\\s+/g, ' ').trim();
+              let t = clean(el.textContent || el.innerText || '');
+              if (!t && el.getAttribute) {
+                t = clean(el.getAttribute('aria-label') || el.getAttribute('title') || '');
+              }
+              if (!t && el.tagName === 'IMG' && el.getAttribute) {
+                t = clean(el.getAttribute('alt') || '');
+              }
+              if (!t && el.querySelector) {
+                const img = el.querySelector('img[alt], img[title], img[aria-label]');
+                if (img) {
+                  t = clean(
+                    img.getAttribute('alt')
+                    || img.getAttribute('title')
+                    || img.getAttribute('aria-label')
+                    || ''
+                  );
+                }
+              }
+              if (!t && (el.href || (el.getAttribute && el.getAttribute('href')))) {
+                try {
+                  const href = String(el.href || el.getAttribute('href') || '');
+                  const parts = href.split('#')[0].split('?')[0].split('/');
+                  t = clean(parts.filter(Boolean).pop() || '');
+                } catch (e) {}
+              }
+              return t;
+            }"""
+        )
+        if str(live or "").strip():
+            return str(live).strip()[:120]
+    except Exception:
+        pass
+    return str(fallback or "").strip()[:120]
+
+
 async def restore_page_if_navigated(page, url_before: str, *, settle_ms: int = 1200) -> bool:
     """Navigate back to ``url_before`` when a probed click left the page.
 

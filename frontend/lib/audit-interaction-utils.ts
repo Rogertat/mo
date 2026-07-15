@@ -587,38 +587,22 @@ function resolveAepEventFromFilterKey(
   return null
 }
 
+function looksLikeAepXdmEventName(name: string): boolean {
+  const n = String(name || "").trim().toLowerCase()
+  if (!n) return false
+  return (
+    n.startsWith("web.") ||
+    n.includes("webinteraction") ||
+    n.includes("webpagedetails") ||
+    n.includes("commerce.")
+  )
+}
+
 /** Tracking Event column for AEP/GTM: expected event name (e.g. cta_click, form_start, scroll). */
 export function resolveExpectedEventNameForRow(
   row: AuditRowContext,
   auditType: string
 ): string {
-  const contract = readExpectedContract(row)
-  if (contract?.datalayer_event_name) {
-    return String(contract.datalayer_event_name).trim()
-  }
-
-  const raw = row.expected_contract
-  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-    const rec = raw as Record<string, unknown>
-    const direct = String(rec.datalayer_event_name || "").trim()
-    if (direct) return direct
-    const push = rec.expected_datalayer_push
-    if (push && typeof push === "object" && !Array.isArray(push)) {
-      const fromPush = String((push as Record<string, unknown>).event || "").trim()
-      if (fromPush) return fromPush
-    }
-  }
-
-  const gapDetailLines = (row.gap_details || []).map((item) =>
-    typeof item === "string" ? item : JSON.stringify(item)
-  )
-  const fromDetail = parseExpectedEventFromDetailText(
-    row.ui_details || "",
-    row.details || "",
-    ...gapDetailLines
-  )
-  if (fromDetail) return fromDetail
-
   const normalizedType = String(auditType || "").trim().toLowerCase()
   const isGtm = normalizedType === "gtm"
   const isAep = normalizedType === "aep_websdk" || normalizedType === "aep"
@@ -628,9 +612,55 @@ export function resolveExpectedEventNameForRow(
     resolveInteractionFilterKeySync(row.scenario_id, row.element_metadata) ||
     ""
 
+  const contractName = (() => {
+    const contract = readExpectedContract(row)
+    if (contract?.datalayer_event_name) {
+      return String(contract.datalayer_event_name).trim()
+    }
+    const raw = row.expected_contract
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      const rec = raw as Record<string, unknown>
+      const direct = String(rec.datalayer_event_name || "").trim()
+      if (direct) return direct
+      const push = rec.expected_datalayer_push
+      if (push && typeof push === "object" && !Array.isArray(push)) {
+        const fromPush = String((push as Record<string, unknown>).event || "").trim()
+        if (fromPush) return fromPush
+      }
+    }
+    return ""
+  })()
+
+  // AEP click/form contracts must show XDM eventTypes — never GA4-style
+  // names like internalcampaignClick from a stale blueprint / Launch goal.
   if (isAep && filterKey) {
     const aepEvent = resolveAepEventFromFilterKey(filterKey, row.scenario_id)
-    if (aepEvent) return aepEvent
+    if (aepEvent) {
+      if (contractName && looksLikeAepXdmEventName(contractName)) {
+        return contractName
+      }
+      return aepEvent
+    }
+  }
+
+  if (contractName) return contractName
+
+  const gapDetailLines = (row.gap_details || []).map((item) =>
+    typeof item === "string" ? item : JSON.stringify(item)
+  )
+  const fromDetail = parseExpectedEventFromDetailText(
+    row.ui_details || "",
+    row.details || "",
+    ...gapDetailLines
+  )
+  if (fromDetail) {
+    if (isAep && filterKey) {
+      const aepEvent = resolveAepEventFromFilterKey(filterKey, row.scenario_id)
+      if (aepEvent && !looksLikeAepXdmEventName(fromDetail)) {
+        return aepEvent
+      }
+    }
+    return fromDetail
   }
 
   if (isGtm && filterKey) {

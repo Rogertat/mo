@@ -698,6 +698,24 @@ describe("audit-interaction-utils", () => {
     ).toBe("scroll")
   })
 
+  it("AEP Tracking Event ignores GA4-style internalcampaignClick contracts", () => {
+    for (const key of ["click_to_top", "click_phone", "click_whatsapp", "text_link"]) {
+      expect(
+        resolveExpectedEventNameForRow(
+          {
+            scenario_id: `aep_${key}`,
+            interaction_filter_key: key,
+            expected_contract: {
+              interaction_filter_key: key,
+              datalayer_event_name: "internalcampaignClick",
+            },
+          },
+          "aep_websdk"
+        )
+      ).toBe("web.webinteraction.linkClicks")
+    }
+  })
+
   it("resolveExpectedEventNameForRow maps each AEP form phase to its eventType", () => {
     const cases: Array<[string, string]> = [
       ["aep_form_start_1", "web.webinteraction.formStart"],

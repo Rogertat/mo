@@ -107,7 +107,44 @@ def test_container_label_contains_submit_button_name():
     assert status == "PASS"
 
 
-def test_missing_name_or_label_does_not_manufacture_mismatch():
+def test_missing_name_with_known_control_label_fails_attribution():
+    """Anonymous linkClicks + a known control label must not false-PASS (click-to-top case)."""
     capture = _capture("web.webinteraction.linkClicks",
                        web_interaction={"linkClicks": {"value": 1}})
-    assert aep_signal_verdict("button_click", capture, control_label="Buy now")[0] == "PASS"
+    status, detail = aep_signal_verdict("button_click", capture, control_label="Buy now")
+    assert status == "FAIL"
+    assert "no webInteraction.name" in detail
+
+
+def test_missing_control_label_keeps_pass_when_name_absent():
+    """When the probe itself has no label, don't invent an attribution failure."""
+    capture = _capture("web.webinteraction.linkClicks",
+                       web_interaction={"linkClicks": {"value": 1}})
+    assert aep_signal_verdict("button_click", capture, control_label="")[0] == "PASS"
+
+
+def test_image_click_matches_img_alt_name():
+    """dom_locator used stub 'Image link'; alloy names the img alt — live label must match."""
+    capture = _capture(
+        "web.webinteraction.linkClicks",
+        web_interaction={"name": "Xera Bank — Home", "linkClicks": {"value": 1}},
+    )
+    assert (
+        aep_signal_verdict(
+            "image_click", capture, control_label="Xera Bank — Home"
+        )[0]
+        == "PASS"
+    )
+
+
+def test_image_click_stub_label_does_not_match_alt_name():
+    """Guard: generic stubs must not be treated as relating to a real alloy name."""
+    capture = _capture(
+        "web.webinteraction.linkClicks",
+        web_interaction={"name": "Xera Bank — Home", "linkClicks": {"value": 1}},
+    )
+    status, detail = aep_signal_verdict(
+        "image_click", capture, control_label="Image link"
+    )
+    assert status == "FAIL"
+    assert "Xera Bank" in detail
