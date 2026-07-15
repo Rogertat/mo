@@ -698,6 +698,27 @@ describe("audit-interaction-utils", () => {
     ).toBe("scroll")
   })
 
+  it("resolveExpectedEventNameForRow maps each AEP form phase to its eventType", () => {
+    const cases: Array<[string, string]> = [
+      ["aep_form_start_1", "web.webinteraction.formStart"],
+      ["aep_form_submit_1", "web.webinteraction.formSubmit"],
+      ["aep_form_field_error_1", "web.webinteraction.formError"],
+      ["aep_form_view_1", "web.webinteraction.formView"],
+      ["aep_form_abandon_1", "web.webinteraction.formAbandon"],
+    ]
+    for (const [scenarioId, expected] of cases) {
+      expect(
+        resolveExpectedEventNameForRow(
+          {
+            scenario_id: scenarioId,
+            interaction_filter_key: "form",
+          },
+          "aep_websdk"
+        )
+      ).toBe(expected)
+    }
+  })
+
   it("enrichAuditRow uses scoped metadata rules for GTM audits", () => {
     const enriched = enrichAuditRow(
       {

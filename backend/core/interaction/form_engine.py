@@ -1,7 +1,3 @@
-import sys, io
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
-
-
 import asyncio, json, re, time, urllib.parse as urlparse, os
 from typing import Dict, List, Tuple, Any, Optional
 from datetime import datetime
@@ -70,8 +66,10 @@ ADOBE_PATH_RE = re.compile(
     re.I
 )
 EVENT_REGEX = {
+    "formView":   [r"\bform\s*(view|load|impression)\b"],
     "formStart":  [r"\bform\s*(start|begin|interaction)\b", r"\bfirst\s*interact(ion)?\b"],
     "fieldError": [r"\b(form|field)\s*error\b", r"\bvalidation\s*error\b", r"\bform\s*validation\b", r"\brequired\b"],
+    "formAbandon": [r"\bform\s*abandon(ment)?\b", r"\babandon(ed)?\s*form\b"],
     "formSubmit": [r"\bform\s*(submit|complete|submitted)\b", r"\bapplication\s*submit\b"],
 }
 
@@ -104,7 +102,10 @@ def _platform(url: str):
     return "Adobe"
 
 def _classify_aep_event(payload: dict) -> Optional[str]:
-    """Classify AEP Web SDK XDM payload by eventType. Returns formStart, formSubmit, fieldError, or None."""
+    """Classify AEP Web SDK XDM payload by eventType.
+
+    Returns formStart | formSubmit | fieldError | formView | formAbandon | None.
+    """
     if not isinstance(payload, dict):
         return None
 
@@ -112,12 +113,35 @@ def _classify_aep_event(payload: dict) -> Optional[str]:
         if not isinstance(xdm, dict):
             return None
         et = (xdm.get("eventType") or "").strip().lower()
+        # Phase words first so formStart is not swallowed by a generic "form" submit bucket.
         if any(x in et for x in ["formstart", "form_start", "formbegin", "forminteract", "form_interact"]):
             return "formStart"
-        if any(x in et for x in ["formcomplete", "form_complete", "formsubmit", "form_submit", "formsubmitted"]):
-            return "formSubmit"
         if any(x in et for x in ["fielderror", "field_error", "validationerror", "validation_error", "formvalidation", "formerror"]):
             return "fieldError"
+        if any(x in et for x in ["formabandon", "form_abandon", "abandonment"]):
+            return "formAbandon"
+        if any(x in et for x in ["formview", "form_view", "formload", "form_load", "formimpression"]):
+            return "formView"
+        if any(x in et for x in ["formcomplete", "form_complete", "formsubmit", "form_submit", "formsubmitted"]):
+            return "formSubmit"
+
+        # Healed rules also stamp web.webInteraction.name ("Form start") — use as fallback
+        # when eventType is missing or nonstandard.
+        web = xdm.get("web") if isinstance(xdm.get("web"), dict) else {}
+        wi = web.get("webInteraction") if isinstance(web.get("webInteraction"), dict) else None
+        if wi is None and isinstance(web.get("webinteraction"), dict):
+            wi = web.get("webinteraction")
+        name = str((wi or {}).get("name") or "").strip().lower().replace(" ", "")
+        if name in ("formstart", "formbegin"):
+            return "formStart"
+        if name in ("formview", "formload"):
+            return "formView"
+        if name in ("formsubmit", "formcomplete"):
+            return "formSubmit"
+        if "error" in name or "invalid" in name:
+            return "fieldError"
+        if "abandon" in name:
+            return "formAbandon"
         return None
 
     events = payload.get("events")
@@ -225,9 +249,34 @@ def _phase_datalayer_pushes(
     pushes: List[Dict[str, Any]],
     phase: str,
 ) -> List[Dict[str, Any]]:
-    from core.platform.gtm.form_events import filter_form_phase_pushes
+    from core.platform.gtm.form_events import (
+        GTM_FORM_PHASE_COMPLETE,
+        GTM_FORM_PHASE_LOAD,
+        GTM_FORM_PHASE_START,
+        GTM_FORM_PHASE_VALIDATION,
+        filter_form_phase_pushes,
+    )
 
     real = [p for p in (pushes or []) if not _is_synthetic_form_trigger_push(p)]
+    # Map AEP simulation phase names onto GTM phase keys for adobeDataLayer matching.
+    aep_to_gtm = {
+        "formView": GTM_FORM_PHASE_LOAD,
+        "formStart": GTM_FORM_PHASE_START,
+        "fieldError": GTM_FORM_PHASE_VALIDATION,
+        "formSubmit": GTM_FORM_PHASE_COMPLETE,
+    }
+    gtm_phase = aep_to_gtm.get(phase)
+    if gtm_phase:
+        return filter_form_phase_pushes(real, gtm_phase)
+    if phase == "formAbandon":
+        matched: List[Dict[str, Any]] = []
+        for push in real:
+            if not isinstance(push, dict):
+                continue
+            event_name = str(push.get("event") or push.get("eventName") or "").strip().lower()
+            if "abandon" in event_name.replace(" ", "").replace("_", ""):
+                matched.append(dict(push))
+        return matched
     return filter_form_phase_pushes(real, phase)
 
 
@@ -241,28 +290,50 @@ async def _visible_forms(frame: Frame):
     """)
 
 async def _simulate_start(frame: Frame, sel: str):
+    """Engage a form field the way formStart is expected to fire.
+
+    Healed AEP form-start rules use Launch Core ``focus`` (cursor into a field).
+    Programmatic ``el.focus()`` / synthetic ``dispatchEvent('focus')`` do not fire
+    that delegate — a real Playwright click into the field does.
+    """
+    field_css = (
+        f"{sel} input:not([type='hidden']):not([type='submit']):not([type='button']), "
+        f"{sel} textarea, {sel} select"
+    )
+    try:
+        field = frame.locator(field_css).first
+        if await field.count() > 0:
+            try:
+                await field.scroll_into_view_if_needed(timeout=3000)
+            except Exception:
+                pass
+            # Blur first so a field already focused (CTA/nudge) still re-fires Core focus.
+            try:
+                await field.evaluate("el => { try { el.blur(); } catch (e) {} }")
+                await asyncio.sleep(0.15)
+            except Exception:
+                pass
+            try:
+                await field.click(timeout=5000)
+            except Exception:
+                # Covered / sticky overlays — force still yields a trusted focus.
+                await field.click(timeout=5000, force=True)
+            await asyncio.sleep(0.5)
+            return
+    except Exception:
+        pass
+
+    # Fallback for frames/selectors Playwright cannot click (may miss Core focus heals).
     await frame.evaluate("""
         sel=>{
           const f=document.querySelector(sel); if(!f) return;
-          
-          // Find the first interactive element
-          const el=f.querySelector('input:not([type="hidden"]):not([type="submit"]):not([type="button"]),textarea,select');
+          const el=f.querySelector(
+            'input:not([type="hidden"]):not([type="submit"]):not([type="button"]),textarea,select'
+          );
           if(!el) return;
-          
-          // Simulate realistic user interaction
-          el.focus();
-          el.dispatchEvent(new Event('focus', {bubbles: true}));
-          
-          // Type some text gradually (more realistic)
-          el.value = 'test';
-          el.dispatchEvent(new Event('input', {bubbles: true}));
-          el.dispatchEvent(new Event('change', {bubbles: true}));
-          
-          // Trigger additional events that might fire Adobe tracking
-          el.dispatchEvent(new Event('blur', {bubbles: true}));
-          el.dispatchEvent(new Event('keyup', {bubbles: true}));
-          
-          // Dispatch custom events that Adobe Launch might listen for
+          try { el.focus({preventScroll:false}); } catch (e) { try { el.focus(); } catch (e2) {} }
+          el.dispatchEvent(new FocusEvent('focus', {bubbles: true}));
+          el.dispatchEvent(new FocusEvent('focusin', {bubbles: true}));
           f.dispatchEvent(new Event('formstart', {bubbles: true}));
           f.dispatchEvent(new Event('forminteract', {bubbles: true}));
         }
@@ -314,6 +385,46 @@ async def _simulate_error(frame: Frame, sel: str):
           } catch (e) {}
         }
     """, sel)
+
+async def _simulate_view(frame: Frame, sel: str):
+    """Bring the form into view and fire load/view-style DOM events (form load / form view)."""
+    await frame.evaluate("""
+        sel=>{
+          const f=document.querySelector(sel); if(!f) return;
+          try { f.scrollIntoView({block:'center', inline:'nearest'}); } catch (e) {}
+          f.dispatchEvent(new Event('formview', {bubbles: true}));
+          f.dispatchEvent(new Event('formload', {bubbles: true}));
+          f.dispatchEvent(new CustomEvent('form-view', {bubbles: true}));
+          // IntersectionObserver-backed Launch rules often need a paint after scroll.
+          try {
+            window.dispatchEvent(new Event('scroll'));
+          } catch (e2) {}
+        }
+    """, sel)
+
+
+async def _simulate_abandon(frame: Frame, sel: str):
+    """Type into the form then signal page leave without submitting (form abandonment)."""
+    await frame.evaluate("""
+        sel=>{
+          const f=document.querySelector(sel); if(!f) return;
+          const el=f.querySelector('input:not([type="hidden"]):not([type="submit"]):not([type="button"]),textarea,select');
+          if (el) {
+            el.focus();
+            el.dispatchEvent(new Event('focus', {bubbles: true}));
+            el.value = (el.value || '') + 'abandon-test';
+            el.dispatchEvent(new Event('input', {bubbles: true}));
+            el.dispatchEvent(new Event('change', {bubbles: true}));
+          }
+          f.dispatchEvent(new Event('formabandon', {bubbles: true}));
+          f.dispatchEvent(new Event('formabandonment', {bubbles: true}));
+          try {
+            window.dispatchEvent(new Event('pagehide'));
+            window.dispatchEvent(new Event('beforeunload'));
+          } catch (e) {}
+        }
+    """, sel)
+
 
 async def _trigger_adobe_events(frame: Frame, sel: str, event_type: str):
     """Manually trigger Adobe events if they're not firing automatically"""
@@ -613,27 +724,39 @@ async def run_form_tracking_analysis(
             "tracking_beacons_captured": 0,
         }
     
-    # Per-form lifecycle: formStart → fieldError (incomplete submit) → formSubmit (filled submit)
+    # Per-form lifecycle against /ee:
+    # formView (load/seen) → formStart (type) → fieldError (empty submit) →
+    # formAbandon (leave without submit) → formSubmit (filled submit).
     scenario_results = []
     form_tracking_scenarios = []
 
     _PHASE_RECOMMENDATIONS = {
+        "formView": (
+            "Configure AEP Web SDK to fire formView/formLoad when the form is present "
+            "or enters the viewport."
+        ),
         "formStart": (
-            "Configure Adobe Launch/AA to fire formStart on first field interaction "
+            "Configure AEP Web SDK to fire formStart on first field interaction "
             "(focus/input/change)."
         ),
         "fieldError": (
-            "Configure Adobe Launch/AA to fire fieldError / formValidationError when "
+            "Configure AEP Web SDK to fire formError / formValidation when "
             "required fields fail validation on submit."
         ),
+        "formAbandon": (
+            "Configure AEP Web SDK to fire formAbandon when a visitor starts the form "
+            "and leaves without submitting."
+        ),
         "formSubmit": (
-            "Configure Adobe Launch/AA to fire formSubmit / formComplete after a "
+            "Configure AEP Web SDK to fire formSubmit / formComplete after a "
             "successful form submission."
         ),
     }
     _PHASE_TITLES = {
+        "formView": "Form Load / View",
         "formStart": "Form Start",
         "fieldError": "Form Validation Error",
+        "formAbandon": "Form Abandonment",
         "formSubmit": "Form Submit",
     }
 
@@ -685,8 +808,10 @@ async def run_form_tracking_analysis(
         sel = f["selector"]
         
         for phase, action_fn in [
+            ("formView", _simulate_view),
             ("formStart", _simulate_start),
             ("fieldError", _simulate_error),
+            ("formAbandon", _simulate_abandon),
             ("formSubmit", _simulate_submit),
         ]:
             attempt_started = time.time()
@@ -735,11 +860,15 @@ async def run_form_tracking_analysis(
                         }
                     )
                 found = False
-                # Prefer site adobeDataLayer proof over network classification.
+                # Prefer Edge/AEP beacons — AEP form rows require platform=="AEP".
+                # DataLayer-only matches were counting as PASS here but then FAIL in aep.py.
                 matched_hit = None
-                for h in hits:
-                    if h.get("platform") == "DataLayer" and h.get("etype") == phase:
-                        matched_hit = h
+                for prefer in ("AEP", "AA", "Adobe", "Launch", "Target/Edge", "DataLayer"):
+                    for h in hits:
+                        if h.get("etype") == phase and h.get("platform") == prefer:
+                            matched_hit = h
+                            break
+                    if matched_hit is not None:
                         break
                 if matched_hit is None:
                     for h in hits:
@@ -929,4 +1058,10 @@ async def audit():
 
 # ==================== RUN ====================
 if __name__ == "__main__":
+    import sys, io
+    if hasattr(sys.stdout, "buffer"):
+        try:
+            sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
+        except Exception:
+            pass
     asyncio.run(audit())

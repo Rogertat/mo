@@ -550,16 +550,34 @@ function parseExpectedEventFromDetailText(...sources: string[]): string {
   return ""
 }
 
+function resolveAepFormEventFromScenarioId(scenarioId?: string): string {
+  const id = String(scenarioId || "").toLowerCase()
+  // Order matters: more specific phase tokens before a generic form fallback.
+  if (id.includes("field_error") || id.includes("fielderror") || id.includes("validation")) {
+    return "web.webinteraction.formError"
+  }
+  if (id.includes("abandon")) {
+    return "web.webinteraction.formAbandon"
+  }
+  if (id.includes("view") || id.includes("load")) {
+    return "web.webinteraction.formView"
+  }
+  if (id.includes("complete")) {
+    return "web.webinteraction.formComplete"
+  }
+  if (id.includes("submit")) {
+    return "web.webinteraction.formSubmit"
+  }
+  return "web.webinteraction.formStart"
+}
+
 function resolveAepEventFromFilterKey(
   filterKey: string,
   scenarioId?: string
 ): string | null {
   const key = filterKey.toLowerCase()
   if (key === "form") {
-    const id = String(scenarioId || "").toLowerCase()
-    return id.includes("submit")
-      ? "web.webinteraction.formSubmit"
-      : "web.webinteraction.formStart"
+    return resolveAepFormEventFromScenarioId(scenarioId)
   }
   if (key === "scroll") return "web.webinteraction.scroll"
   if (key === "search") return "search"
@@ -641,9 +659,7 @@ export function resolveExpectedEventNameForRow(
   }
   if (scenarioId.includes("form")) {
     if (isAep) {
-      return scenarioId.includes("submit")
-        ? "web.webinteraction.formSubmit"
-        : "web.webinteraction.formStart"
+      return resolveAepFormEventFromScenarioId(scenarioId)
     }
     if (scenarioId.includes("load")) return "formLoad"
     if (scenarioId.includes("validation")) return "formValidationError"
