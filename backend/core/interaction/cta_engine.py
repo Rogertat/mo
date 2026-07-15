@@ -2820,10 +2820,11 @@ async def run_cta_tracking_analysis_with_page(
     SAME_PAGE_MODE = True
     PAGE_LOAD_WAIT_SECS = 5.0
     BUTTON_CLICK_WINDOW_SECS = 3.0
-    # Fail fast on actionability, then force-click — a full 8s wait on obscured carousel
-    # CTAs (e.g. "Open an Account") produced ~9s FAILED with no tracking attempt.
-    CTA_CLICK_TIMEOUT_MS = 3500
-    CTA_FORCE_CLICK_TIMEOUT_MS = 4000
+    # Fail fast on actionability, then force, then DOM click. Hero carousel CTAs
+    # (e.g. xerabank "Open an Account") often hang Playwright at locator.nth(N) while
+    # a real click / el.click() still fires alloy /ee linkClicks.
+    CTA_CLICK_TIMEOUT_MS = 2500
+    CTA_FORCE_CLICK_TIMEOUT_MS = 2500
     MAX_CTA_PROBES = 40
 
     def _is_aep_url(u: str) -> bool:
@@ -2863,39 +2864,82 @@ async def run_cta_tracking_analysis_with_page(
                 return None
         return ctx
 
+    async def _pause_page_carousels() -> None:
+        """Stop autoplay so hero CTAs stay on the active slide during the click."""
+        try:
+            await page.evaluate(
+                """() => {
+                  document.querySelectorAll('.swiper').forEach((el) => {
+                    try {
+                      if (el.swiper && el.swiper.autoplay && el.swiper.autoplay.stop) {
+                        el.swiper.autoplay.stop();
+                      }
+                    } catch (e) {}
+                  });
+                  if (window.jQuery) {
+                    try {
+                      window.jQuery('.slick-slider').slick('slickPause');
+                    } catch (e) {}
+                  }
+                  document.querySelectorAll(
+                    '[data-carousel], [class*="carousel"], [class*="slider"]'
+                  ).forEach((el) => {
+                    try { el.style.setProperty('animation-play-state', 'paused'); } catch (e) {}
+                  });
+                }"""
+            )
+        except Exception:
+            pass
+
     async def _reveal_cta_in_carousel(btn) -> None:
         """Activate the slide that owns this CTA so Playwright (and humans) can click it."""
         try:
             await btn.evaluate(
                 """(el) => {
                   const slide = el.closest(
-                    '.swiper-slide, .slick-slide, [data-swiper-slide-index], [data-slick-index]'
+                    '.swiper-slide, .slick-slide, [data-swiper-slide-index], [data-slick-index], '
+                    + '.carousel-item, [class*="carousel-item"], [class*="slide"]'
                   );
-                  if (!slide) {
-                    el.scrollIntoView({block: 'center', inline: 'nearest'});
-                    return;
-                  }
-                  const swiperHost = slide.closest('.swiper');
-                  const swiper = swiperHost && swiperHost.swiper;
-                  if (swiper && typeof swiper.slideTo === 'function') {
-                    let idx = -1;
-                    try {
-                      idx = Number(slide.getAttribute('data-swiper-slide-index'));
-                    } catch (e) {}
-                    if (!(idx >= 0) && slide.parentElement) {
-                      idx = Array.prototype.indexOf.call(slide.parentElement.children, slide);
+                  if (slide) {
+                    const swiperHost = slide.closest('.swiper');
+                    const swiper = swiperHost && swiperHost.swiper;
+                    if (swiper && typeof swiper.slideTo === 'function') {
+                      try { if (swiper.autoplay && swiper.autoplay.stop) swiper.autoplay.stop(); } catch (e) {}
+                      let idx = Number(slide.getAttribute('data-swiper-slide-index'));
+                      if (!(idx >= 0) && slide.parentElement) {
+                        idx = Array.prototype.indexOf.call(slide.parentElement.children, slide);
+                      }
+                      if (idx >= 0) swiper.slideTo(idx, 0);
                     }
-                    if (idx >= 0) swiper.slideTo(idx, 0);
-                  }
-                  const slickHost = slide.closest('.slick-slider');
-                  if (slickHost && window.jQuery) {
+                    const slickHost = slide.closest('.slick-slider');
+                    if (slickHost && window.jQuery) {
+                      try {
+                        const $ = window.jQuery;
+                        const idx = Number(slide.getAttribute('data-slick-index'));
+                        if (idx >= 0) $(slickHost).slick('slickGoTo', idx, true);
+                      } catch (e) {}
+                    }
                     try {
-                      const $ = window.jQuery;
-                      const idx = Number(slide.getAttribute('data-slick-index'));
-                      if (idx >= 0) $(slickHost).slick('slickGoTo', idx, true);
+                      slide.classList.add('active', 'is-active', 'swiper-slide-active');
+                      if (slide.parentElement) {
+                        Array.from(slide.parentElement.children).forEach((sib) => {
+                          if (sib !== slide) {
+                            sib.classList.remove('active', 'is-active', 'swiper-slide-active');
+                          }
+                        });
+                      }
                     } catch (e) {}
+                    try {
+                      const parent = slide.parentElement;
+                      if (parent) {
+                        parent.scrollLeft = Math.max(
+                          0,
+                          slide.offsetLeft - (parent.clientWidth - slide.clientWidth) / 2
+                        );
+                      }
+                    } catch (e) {}
+                    slide.scrollIntoView({block: 'center', inline: 'nearest'});
                   }
-                  slide.scrollIntoView({block: 'center', inline: 'nearest'});
                   el.scrollIntoView({block: 'center', inline: 'nearest'});
                 }"""
             )
@@ -2907,7 +2951,49 @@ async def run_cta_tracking_analysis_with_page(
             except Exception:
                 pass
 
-    async def _click_cta_same_page(btn, context_obj):
+    async def _js_dom_click(target, preferred_label: str = "") -> None:
+        """Fire a real DOM click — bypasses Playwright actionability (carousel overlays)."""
+        label = str(preferred_label or "").strip()
+        # Prefer clicking by visible text so we don't depend on a stale nth(N) locator.
+        if label:
+            clicked = await page.evaluate(
+                """(want) => {
+                  const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                  const wantN = norm(want);
+                  if (!wantN) return false;
+                  const nodes = Array.from(
+                    document.querySelectorAll('a, button, [role="button"], [role="link"]')
+                  );
+                  const nameOf = (node) => norm(
+                    node.getAttribute('aria-label')
+                    || node.innerText
+                    || node.textContent
+                    || ''
+                  );
+                  let el = nodes.find((node) => nameOf(node) === wantN);
+                  if (!el && wantN.length >= 8) {
+                    el = nodes.find((node) => nameOf(node).includes(wantN));
+                  }
+                  if (!el) return false;
+                  try {
+                    el.scrollIntoView({block: 'center', inline: 'nearest'});
+                  } catch (e) {}
+                  el.click();
+                  return true;
+                }""",
+                label,
+            )
+            if clicked:
+                return
+        await target.evaluate(
+            """(el) => {
+              try { el.scrollIntoView({block: 'center', inline: 'nearest'}); } catch (e) {}
+              const owner = (el.closest && el.closest('a,button,[role="button"],[role="link"]')) || el;
+              owner.click();
+            }"""
+        )
+
+    async def _click_cta_same_page(btn, context_obj, preferred_label: str = ""):
         errors: List[str] = []
         popup_page = None
         navigated = False
@@ -2929,9 +3015,23 @@ async def run_cta_tracking_analysis_with_page(
         href = str(meta.get("href") or "")
         target = str(meta.get("target") or "")
 
-        async def _try_click(*, force: bool, timeout_ms: int) -> None:
+        async def _after_click_navigate(before_url: str) -> bool:
+            await asyncio.sleep(1.0)
+            after_url = ""
+            try:
+                after_url = page.url or ""
+            except Exception:
+                after_url = ""
+            if before_url and after_url and after_url != before_url:
+                await page.goto(before_url, wait_until="domcontentloaded", timeout=30000)
+                # Absorb the restore's page-view beacon so it can't land in the next CTA window.
+                await asyncio.sleep(2.5)
+                return True
+            return False
+
+        async def _try_playwright_click(*, force: bool, timeout_ms: int) -> None:
             await _reveal_cta_in_carousel(btn)
-            await asyncio.sleep(0.25)
+            await asyncio.sleep(0.2)
             await btn.click(timeout=timeout_ms, force=force)
 
         if SAME_PAGE_MODE and tag == "a" and _anchor_navigates_document(href) and context_obj is not None:
@@ -2940,7 +3040,9 @@ async def run_cta_tracking_analysis_with_page(
                 try:
                     if target == "_blank":
                         async with context_obj.expect_page(timeout=10000) as new_page_event:
-                            await _try_click(force=False, timeout_ms=CTA_CLICK_TIMEOUT_MS)
+                            await _try_playwright_click(
+                                force=False, timeout_ms=CTA_CLICK_TIMEOUT_MS
+                            )
                     else:
                         async with context_obj.expect_page(timeout=10000) as new_page_event:
                             await btn.click(
@@ -2950,38 +3052,31 @@ async def run_cta_tracking_analysis_with_page(
                     return True, errors, popup_page, True
                 except Exception as e:
                     errors.append(f"same_page_new_tab_failed: {e}")
-            # AEP: mirror a real same-tab navigation click. Ctrl+new-tab let Luma-style demos
-            # false-PASS when alloy fires linkClicks only for the synthetic tab open while manual
-            # clicks only produce the destination page-view (web.webPageDetails.pageView).
-            # Fail fast, then force — carousel/hero CTAs are often covered by adjacent slides.
-            for force, timeout_ms in (
-                (False, CTA_CLICK_TIMEOUT_MS),
-                (True, CTA_FORCE_CLICK_TIMEOUT_MS),
-            ):
+            # AEP: real same-tab navigation click (not Ctrl+new-tab). Playwright often fails
+            # actionability on partially covered hero CTAs — finish with a DOM el.click() so
+            # alloy still emits the linkClicks /ee beacon the audit needs to score.
+            attempts = (
+                ("click", False, CTA_CLICK_TIMEOUT_MS),
+                ("force_click", True, CTA_FORCE_CLICK_TIMEOUT_MS),
+                ("js_click", None, 0),
+            )
+            for kind, force, timeout_ms in attempts:
                 try:
                     before_url = ""
                     try:
                         before_url = page.url or ""
                     except Exception:
                         before_url = ""
-                    await _try_click(force=force, timeout_ms=timeout_ms)
-                    await asyncio.sleep(1.0)
-                    after_url = ""
-                    try:
-                        after_url = page.url or ""
-                    except Exception:
-                        after_url = ""
-                    if before_url and after_url and after_url != before_url:
-                        navigated = True
-                        await page.goto(before_url, wait_until="domcontentloaded", timeout=30000)
-                        # Absorb the restore's page-view beacon here so it can't fall into the
-                        # NEXT candidate's click window and read as that CTA's tracking.
-                        await asyncio.sleep(2.5)
+                    if kind == "js_click":
+                        await _reveal_cta_in_carousel(btn)
+                        await asyncio.sleep(0.15)
+                        await _js_dom_click(btn, preferred_label=preferred_label)
+                    else:
+                        await _try_playwright_click(force=bool(force), timeout_ms=timeout_ms)
+                    navigated = await _after_click_navigate(before_url)
                     return True, errors, None, navigated
                 except Exception as e2:
-                    errors.append(
-                        f"{'force_' if force else ''}fallback_click_failed: {e2}"
-                    )
+                    errors.append(f"{kind}_failed: {e2}")
             return False, errors, None, False
 
         for force in (False, True):
@@ -2990,7 +3085,7 @@ async def run_cta_tracking_analysis_with_page(
                     before_click_url = page.url or ""
                 except Exception:
                     before_click_url = ""
-                await _try_click(
+                await _try_playwright_click(
                     force=force,
                     timeout_ms=CTA_FORCE_CLICK_TIMEOUT_MS if force else CTA_CLICK_TIMEOUT_MS,
                 )
@@ -3007,6 +3102,19 @@ async def run_cta_tracking_analysis_with_page(
                 return True, errors, None, navigated
             except Exception as e:
                 errors.append(f"click_failed{'_force' if force else ''}: {e}")
+        try:
+            before_url = ""
+            try:
+                before_url = page.url or ""
+            except Exception:
+                before_url = ""
+            await _reveal_cta_in_carousel(btn)
+            await _js_dom_click(btn, preferred_label=preferred_label)
+            if before_url:
+                navigated = await _after_click_navigate(before_url)
+            return True, errors, None, navigated
+        except Exception as e:
+            errors.append(f"js_click_failed: {e}")
         return False, errors, None, False
 
     async def _restore_page_after_cta_click(landing_url: str) -> None:
@@ -3130,6 +3238,7 @@ async def run_cta_tracking_analysis_with_page(
             cta_filter_keys=cta_filter_keys,
             max_entries=MAX_CTA_PROBES,
         )
+        await _pause_page_carousels()
         _cta_cap = _env_max_aep_cta_clicks() if max_ctas is None else max_ctas
         packed_button_entries = _apply_cta_cap(packed_button_entries, _cta_cap, audit_logger)
         successful = 0
@@ -3349,7 +3458,10 @@ async def run_cta_tracking_analysis_with_page(
                 )
                 if btn_label:
                     element_metadata["action_label"] = btn_label
-                clicked, click_errors, popup_page, click_navigated = await _click_cta_same_page(btn, page_context)
+                await _pause_page_carousels()
+                clicked, click_errors, popup_page, click_navigated = await _click_cta_same_page(
+                    btn, page_context, preferred_label=btn_label
+                )
                 if popup_page:
                     click_navigated = True
                 if audit_logger:
