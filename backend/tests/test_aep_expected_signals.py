@@ -121,3 +121,30 @@ def test_missing_control_label_keeps_pass_when_name_absent():
     capture = _capture("web.webinteraction.linkClicks",
                        web_interaction={"linkClicks": {"value": 1}})
     assert aep_signal_verdict("button_click", capture, control_label="")[0] == "PASS"
+
+
+def test_image_click_matches_img_alt_name():
+    """dom_locator used stub 'Image link'; alloy names the img alt — live label must match."""
+    capture = _capture(
+        "web.webinteraction.linkClicks",
+        web_interaction={"name": "Xera Bank — Home", "linkClicks": {"value": 1}},
+    )
+    assert (
+        aep_signal_verdict(
+            "image_click", capture, control_label="Xera Bank — Home"
+        )[0]
+        == "PASS"
+    )
+
+
+def test_image_click_stub_label_does_not_match_alt_name():
+    """Guard: generic stubs must not be treated as relating to a real alloy name."""
+    capture = _capture(
+        "web.webinteraction.linkClicks",
+        web_interaction={"name": "Xera Bank — Home", "linkClicks": {"value": 1}},
+    )
+    status, detail = aep_signal_verdict(
+        "image_click", capture, control_label="Image link"
+    )
+    assert status == "FAIL"
+    assert "Xera Bank" in detail

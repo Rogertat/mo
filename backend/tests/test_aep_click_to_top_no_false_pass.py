@@ -49,6 +49,29 @@ def test_click_to_top_matching_name_passes():
     )
 
 
+def test_click_to_top_scroll_vs_back_synonym_passes():
+    """Config/inventory may say 'Scroll to top' while alloy names aria-label 'Back to top'."""
+    capture = _capture("web.webinteraction.linkClicks", name="Back to top")
+    assert (
+        aep_signal_verdict("click_to_top", capture, control_label="Scroll to top")[0]
+        == "PASS"
+    )
+    capture2 = _capture("web.webinteraction.linkClicks", name="Scroll to top")
+    assert (
+        aep_signal_verdict("click_to_top", capture2, control_label="Back to top")[0]
+        == "PASS"
+    )
+
+
+def test_click_to_top_synonym_does_not_open_other_keys():
+    """Synonym family must not false-PASS unrelated text_link CTAs."""
+    capture = _capture("web.webinteraction.linkClicks", name="Back to top")
+    status, _ = aep_signal_verdict(
+        "text_link", capture, control_label="Scroll to top"
+    )
+    assert status == "FAIL"
+
+
 def test_enforce_fails_when_no_interact_beacons():
     scenario = {
         "status": "PASS",

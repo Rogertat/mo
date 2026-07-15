@@ -11,7 +11,7 @@ from core.interaction.probes.inventory_utils import (
     resolve_locator_from_discovery,
 )
 from core.interaction.probes.prescriptive_probe import evaluate_probe_interaction
-from core.interaction.probes.probe_common import restore_page_if_navigated
+from core.interaction.probes.probe_common import live_click_control_label, restore_page_if_navigated
 from core.interaction.discovery.collectors.image_link_collector import (
     IMAGE_LINK_SELECTOR,
 )
@@ -19,6 +19,17 @@ from core.interaction.discovery.collectors.image_link_collector import (
 logger = logging.getLogger(__name__)
 
 MAX_IMAGE_CLICK_PROBES = 3
+
+# Probe/config stubs that must never be used as AEP webInteraction.name attribution keys.
+_GENERIC_IMAGE_LABELS = frozenset(
+    {
+        "image link",
+        "image click",
+        "image",
+        "img",
+        "logo",
+    }
+)
 
 
 async def run_image_click_probe(
@@ -68,7 +79,12 @@ async def run_image_click_probe(
         if tested >= MAX_IMAGE_CLICK_PROBES:
             break
         matched_count += 1
-        label = discovery_label(item, fallback="Image link") if item else "Image link"
+        fallback = discovery_label(item, fallback="Image link") if item else "Image link"
+        label = await live_click_control_label(control, fallback=fallback)
+        # Never attribute AEP XDM against a generic stub — empty skips strict name matching.
+        attribution_label = (
+            "" if label.strip().lower() in _GENERIC_IMAGE_LABELS else label
+        )
         if len(samples) < 3:
             samples.append(
                 {
@@ -79,7 +95,10 @@ async def run_image_click_probe(
             )
 
         async def _click(target=control) -> None:
-            await target.click(timeout=4000)
+            try:
+                await target.click(timeout=2500)
+            except Exception:
+                await target.click(timeout=2500, force=True)
 
         url_before = page.url
         try:
@@ -95,7 +114,7 @@ async def run_image_click_probe(
                     platform=platform,
                     session=session,
                     interaction_kind="image_click",
-                    control_label=label,
+                    control_label=attribution_label,
                     evidence_lines=[f"Control: {label}", f"Method: {method}"],
                     audit_logger=audit_logger,
                     log_label=label,

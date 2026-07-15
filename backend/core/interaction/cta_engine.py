@@ -2820,7 +2820,10 @@ async def run_cta_tracking_analysis_with_page(
     SAME_PAGE_MODE = True
     PAGE_LOAD_WAIT_SECS = 5.0
     BUTTON_CLICK_WINDOW_SECS = 3.0
-    CTA_CLICK_TIMEOUT_MS = 8000
+    # Fail fast on actionability, then force-click — a full 8s wait on obscured carousel
+    # CTAs (e.g. "Open an Account") produced ~9s FAILED with no tracking attempt.
+    CTA_CLICK_TIMEOUT_MS = 3500
+    CTA_FORCE_CLICK_TIMEOUT_MS = 4000
     MAX_CTA_PROBES = 40
 
     def _is_aep_url(u: str) -> bool:
@@ -2860,6 +2863,50 @@ async def run_cta_tracking_analysis_with_page(
                 return None
         return ctx
 
+    async def _reveal_cta_in_carousel(btn) -> None:
+        """Activate the slide that owns this CTA so Playwright (and humans) can click it."""
+        try:
+            await btn.evaluate(
+                """(el) => {
+                  const slide = el.closest(
+                    '.swiper-slide, .slick-slide, [data-swiper-slide-index], [data-slick-index]'
+                  );
+                  if (!slide) {
+                    el.scrollIntoView({block: 'center', inline: 'nearest'});
+                    return;
+                  }
+                  const swiperHost = slide.closest('.swiper');
+                  const swiper = swiperHost && swiperHost.swiper;
+                  if (swiper && typeof swiper.slideTo === 'function') {
+                    let idx = -1;
+                    try {
+                      idx = Number(slide.getAttribute('data-swiper-slide-index'));
+                    } catch (e) {}
+                    if (!(idx >= 0) && slide.parentElement) {
+                      idx = Array.prototype.indexOf.call(slide.parentElement.children, slide);
+                    }
+                    if (idx >= 0) swiper.slideTo(idx, 0);
+                  }
+                  const slickHost = slide.closest('.slick-slider');
+                  if (slickHost && window.jQuery) {
+                    try {
+                      const $ = window.jQuery;
+                      const idx = Number(slide.getAttribute('data-slick-index'));
+                      if (idx >= 0) $(slickHost).slick('slickGoTo', idx, true);
+                    } catch (e) {}
+                  }
+                  slide.scrollIntoView({block: 'center', inline: 'nearest'});
+                  el.scrollIntoView({block: 'center', inline: 'nearest'});
+                }"""
+            )
+        except Exception:
+            try:
+                await btn.evaluate(
+                    "el => el.scrollIntoView({block: 'center', inline: 'nearest'})"
+                )
+            except Exception:
+                pass
+
     async def _click_cta_same_page(btn, context_obj):
         errors: List[str] = []
         popup_page = None
@@ -2882,16 +2929,23 @@ async def run_cta_tracking_analysis_with_page(
         href = str(meta.get("href") or "")
         target = str(meta.get("target") or "")
 
+        async def _try_click(*, force: bool, timeout_ms: int) -> None:
+            await _reveal_cta_in_carousel(btn)
+            await asyncio.sleep(0.25)
+            await btn.click(timeout=timeout_ms, force=force)
+
         if SAME_PAGE_MODE and tag == "a" and _anchor_navigates_document(href) and context_obj is not None:
             aep_real_nav_click = str(platform or "").strip().lower() == "aep_websdk"
             if not aep_real_nav_click:
                 try:
                     if target == "_blank":
                         async with context_obj.expect_page(timeout=10000) as new_page_event:
-                            await btn.click(timeout=CTA_CLICK_TIMEOUT_MS)
+                            await _try_click(force=False, timeout_ms=CTA_CLICK_TIMEOUT_MS)
                     else:
                         async with context_obj.expect_page(timeout=10000) as new_page_event:
-                            await btn.click(timeout=CTA_CLICK_TIMEOUT_MS, modifiers=["Control"])
+                            await btn.click(
+                                timeout=CTA_CLICK_TIMEOUT_MS, modifiers=["Control"]
+                            )
                     popup_page = await new_page_event.value
                     return True, errors, popup_page, True
                 except Exception as e:
@@ -2899,29 +2953,36 @@ async def run_cta_tracking_analysis_with_page(
             # AEP: mirror a real same-tab navigation click. Ctrl+new-tab let Luma-style demos
             # false-PASS when alloy fires linkClicks only for the synthetic tab open while manual
             # clicks only produce the destination page-view (web.webPageDetails.pageView).
-            try:
-                before_url = ""
+            # Fail fast, then force — carousel/hero CTAs are often covered by adjacent slides.
+            for force, timeout_ms in (
+                (False, CTA_CLICK_TIMEOUT_MS),
+                (True, CTA_FORCE_CLICK_TIMEOUT_MS),
+            ):
                 try:
-                    before_url = page.url or ""
-                except Exception:
                     before_url = ""
-                await btn.click(timeout=CTA_CLICK_TIMEOUT_MS if aep_real_nav_click else 3000)
-                await asyncio.sleep(1.0)
-                after_url = ""
-                try:
-                    after_url = page.url or ""
-                except Exception:
+                    try:
+                        before_url = page.url or ""
+                    except Exception:
+                        before_url = ""
+                    await _try_click(force=force, timeout_ms=timeout_ms)
+                    await asyncio.sleep(1.0)
                     after_url = ""
-                if before_url and after_url and after_url != before_url:
-                    navigated = True
-                    await page.goto(before_url, wait_until="domcontentloaded", timeout=30000)
-                    # Absorb the restore's page-view beacon here so it can't fall into the
-                    # NEXT candidate's click window and read as that CTA's tracking.
-                    await asyncio.sleep(2.5)
-                return True, errors, None, navigated
-            except Exception as e2:
-                errors.append(f"fallback_click_failed: {e2}")
-                return False, errors, None, False
+                    try:
+                        after_url = page.url or ""
+                    except Exception:
+                        after_url = ""
+                    if before_url and after_url and after_url != before_url:
+                        navigated = True
+                        await page.goto(before_url, wait_until="domcontentloaded", timeout=30000)
+                        # Absorb the restore's page-view beacon here so it can't fall into the
+                        # NEXT candidate's click window and read as that CTA's tracking.
+                        await asyncio.sleep(2.5)
+                    return True, errors, None, navigated
+                except Exception as e2:
+                    errors.append(
+                        f"{'force_' if force else ''}fallback_click_failed: {e2}"
+                    )
+            return False, errors, None, False
 
         for force in (False, True):
             try:
@@ -2929,7 +2990,10 @@ async def run_cta_tracking_analysis_with_page(
                     before_click_url = page.url or ""
                 except Exception:
                     before_click_url = ""
-                await btn.click(timeout=CTA_CLICK_TIMEOUT_MS, force=force)
+                await _try_click(
+                    force=force,
+                    timeout_ms=CTA_FORCE_CLICK_TIMEOUT_MS if force else CTA_CLICK_TIMEOUT_MS,
+                )
                 try:
                     after_click_url = page.url or ""
                 except Exception:
