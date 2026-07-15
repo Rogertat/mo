@@ -155,8 +155,12 @@ def _name_relates_to_control(name: str, control_label: str) -> bool:
     """
     beacon = _normalize_text(name)
     control = _normalize_text(control_label)
-    if not beacon or not control:
-        return True  # nothing to compare — don't manufacture a mismatch
+    if not control:
+        return True  # probe didn't supply a label — can't attribute further
+    if not beacon:
+        # Named control + anonymous linkClicks is how leftover beacons false-PASS click-to-top
+        # / CTA probes when the site never tracked that control.
+        return False
     return beacon in control or control in beacon
 
 
@@ -186,13 +190,21 @@ def aep_signal_verdict(
             # on the interactions bench 2026-07-12, where a hamburger button "passed" on the beacon
             # of a menu anchor clicked by the previous probe.
             names = _link_click_names(pushes)
-            if names and not any(_name_relates_to_control(n, control_label) for n in names):
-                return (
-                    "FAIL",
-                    "Link-click XDM was captured but it names another element "
-                    f"({', '.join(sorted(set(names))[:3])}) — no tracking attributable to this "
-                    "control's interaction",
-                )
+            control = _normalize_text(control_label)
+            if control:
+                if not names:
+                    return (
+                        "FAIL",
+                        "Link-click XDM was captured but has no webInteraction.name — "
+                        "cannot attribute tracking to this control",
+                    )
+                if not any(_name_relates_to_control(n, control_label) for n in names):
+                    return (
+                        "FAIL",
+                        "Link-click XDM was captured but it names another element "
+                        f"({', '.join(sorted(set(names))[:3])}) — no tracking attributable to this "
+                        "control's interaction",
+                    )
             if aep_link_clicks_are_exit_only(pushes):
                 return (
                     "WARN",
