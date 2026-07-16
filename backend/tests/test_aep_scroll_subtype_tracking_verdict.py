@@ -210,3 +210,80 @@ def test_vertical_patterns_do_not_finish_at_page_bottom(monkeypatch):
 
 async def _instant():
     return None
+
+
+def test_horizontal_without_dedicated_section_is_info():
+    """Hero carousels on inner pages must not surface horizontal_scroll as present."""
+    import asyncio
+
+    from core.interaction.scroll_probes.scroll_subtype_probes import _audit_horizontal_scroll
+
+    class FakePage:
+        async def evaluate(self, script, *args):
+            return {
+                "containers": 0,
+                "scrolled": 0,
+                "selector_hits": 0,
+                "vertical_scrolled": False,
+                "dedicated_present": False,
+            }
+
+    scenario = asyncio.new_event_loop().run_until_complete(_audit_horizontal_scroll(FakePage()))
+    assert scenario["status"] == "INFO"
+    assert scenario["interaction_filter_key"] == "horizontal_scroll"
+
+
+def test_horizontal_with_dedicated_section_but_no_movement_is_warn():
+    import asyncio
+
+    from core.interaction.scroll_probes.scroll_subtype_probes import _audit_horizontal_scroll
+
+    class FakePage:
+        async def evaluate(self, script, *args):
+            return {
+                "containers": 2,
+                "scrolled": 0,
+                "selector_hits": 1,
+                "vertical_scrolled": False,
+                "dedicated_present": True,
+            }
+
+    scenario = asyncio.new_event_loop().run_until_complete(_audit_horizontal_scroll(FakePage()))
+    assert scenario["status"] == "WARN"
+
+
+def test_sticky_probe_uses_depth_fraction_scroll(monkeypatch):
+    """Tall home pages need ~28% scroll to hit the same depth beacon as shorter pages."""
+    import asyncio
+
+    import core.interaction.probes.beacon_capture as beacon_capture
+    from core.interaction.scroll_probes.scroll_subtype_probes import run_scroll_subtype_audits
+
+    class FakePage:
+        def __init__(self):
+            self.evaluate_scripts = []
+
+        async def goto(self, url, **kwargs):
+            pass
+
+        async def evaluate(self, script, *args):
+            self.evaluate_scripts.append(str(script))
+            return {"count": 1, "stuck": 1, "before": [], "after": [], "scroll_target": 1400}
+
+    async def fake_capture(page, action, **kwargs):
+        await action()
+        return SimpleNamespace(interaction_count=0, beacons=[], datalayer_pushes=[])
+
+    monkeypatch.setattr(beacon_capture, "capture_tracking_during", fake_capture)
+    monkeypatch.setattr(asyncio, "sleep", lambda *_: _instant())
+
+    page = FakePage()
+    asyncio.new_event_loop().run_until_complete(
+        run_scroll_subtype_audits(
+            page, url="https://bench.local/index.html", subtype_keys={"sticky_scroll"},
+            audit_mode="aep_websdk",
+        )
+    )
+    sticky_script = page.evaluate_scripts[0]
+    assert "scrollTo" in sticky_script
+    assert "0.28" in sticky_script

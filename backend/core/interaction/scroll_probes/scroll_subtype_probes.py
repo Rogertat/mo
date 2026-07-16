@@ -69,27 +69,37 @@ async def _finish_with_depth_scroll(page) -> None:
 async def _audit_horizontal_scroll(page) -> Dict[str, Any]:
     result = await page.evaluate(
         """async () => {
-          const roots = Array.from(new Set([
-            ...Array.from(document.querySelectorAll(
-              '#product-scroll, .horizontal-scroll-section, [data-horizontal-scroll], [class*="horizontal-scroll" i], [class*="h-scroll" i], [class*="carousel" i]'
-            )),
-            document.body
-          ]));
+          // Horizontal scroll subtype is for dedicated sideways product strips — NOT site-wide
+          // hero carousels (.hero-carousel, .carousel-track) which exist on many pages.
+          const DEDICATED =
+            '#product-scroll, .horizontal-scroll-section, [data-horizontal-scroll], ' +
+            '[class*="horizontal-scroll" i], [class*="h-scroll" i]';
+          const dedicatedRoots = Array.from(document.querySelectorAll(DEDICATED));
+          if (!dedicatedRoots.length) {
+            return {
+              containers: 0,
+              scrolled: 0,
+              selector_hits: 0,
+              vertical_scrolled: false,
+              dedicated_present: false,
+            };
+          }
 
           const nodes = [];
-          let selectorHits = 0;
-          for (const root of roots) {
-            if (root !== document.body) selectorHits += 1;
-            const scoped = root === document.body ? root.querySelectorAll('*') : [root, ...root.querySelectorAll('*')];
+          const selectorHits = dedicatedRoots.length;
+          for (const root of dedicatedRoots) {
+            const scoped = [root, ...Array.from(root.querySelectorAll('*'))];
             for (const el of scoped) {
               if (nodes.length >= 8) break;
               try {
                 const st = window.getComputedStyle(el);
                 const ox = String(st.overflowX || st.overflow || '').toLowerCase();
-                const nativeScrollable = (ox === 'auto' || ox === 'scroll') && el.scrollWidth > el.clientWidth + 8;
+                const nativeScrollable =
+                  (ox === 'auto' || ox === 'scroll') && el.scrollWidth > el.clientWidth + 8;
                 const widthDelta = (el.scrollWidth - el.clientWidth) > 32;
                 const knownTrack = el.matches?.(
-                  '.carousel-track, .swiper-wrapper, .slick-track, .embla__container, [class*="track" i], [class*="slider" i]'
+                  '.carousel-track, .product-scroll-track, .horizontal-scroll-track, ' +
+                  '.swiper-wrapper, .slick-track, .embla__container, [data-horizontal-track]'
                 );
                 if (nativeScrollable || widthDelta || knownTrack) {
                   if (!nodes.includes(el)) nodes.push(el);
@@ -113,11 +123,10 @@ async def _audit_horizontal_scroll(page) -> Dict[str, Any]:
                 scrolled += 1;
                 continue;
               }
-              const root = el.closest?.(
-                '#product-scroll, .horizontal-scroll-section, [data-horizontal-scroll], [class*="carousel" i]'
-              ) || el.parentElement || document;
+              const root = el.closest?.(DEDICATED) || el.parentElement || document;
               const nextBtn = root.querySelector?.(
-                '.carousel-next, .swiper-button-next, .slick-next, [data-slide="next"], [aria-label*="next" i]'
+                '.carousel-next, .product-scroll-next, .horizontal-scroll-next, ' +
+                '.swiper-button-next, .slick-next, [data-slide="next"], [aria-label*="next" i]'
               );
               if (nextBtn && typeof nextBtn.click === 'function') {
                 const t0 = String(window.getComputedStyle(el).transform || '');
@@ -130,15 +139,23 @@ async def _audit_horizontal_scroll(page) -> Dict[str, Any]:
           }
           const afterY = (typeof window !== 'undefined' && window.scrollY) ? window.scrollY : 0;
           const vertical_scrolled = Math.abs(afterY - beforeY) > 60;
-          return { containers: nodes.length, scrolled, selector_hits: selectorHits, vertical_scrolled };
+          return {
+            containers: nodes.length,
+            scrolled,
+            selector_hits: selectorHits,
+            vertical_scrolled,
+            dedicated_present: true,
+          };
         }"""
     )
     containers = int((result or {}).get("containers") or 0)
     scrolled = int((result or {}).get("scrolled") or 0)
     selector_hits = int((result or {}).get("selector_hits") or 0)
     vertical_scrolled = bool((result or {}).get("vertical_scrolled"))
-    # Absent pattern → INFO (Not Present). Do not FAIL/Accurate empty pages.
-    if containers <= 0:
+    dedicated_present = bool((result or {}).get("dedicated_present"))
+    # Absent dedicated horizontal section → INFO (Not Present). Hero carousels on inner
+    # pages must not surface as horizontal_scroll Dark Data.
+    if not dedicated_present or selector_hits <= 0:
         status = "INFO"
     elif scrolled > 0:
         status = "PASS"
@@ -149,10 +166,12 @@ async def _audit_horizontal_scroll(page) -> Dict[str, Any]:
         status=status,
         details=(
             "Horizontal scroll "
-            f"containers={containers}, scrolled={scrolled}, selector_hits={selector_hits}, "
+            f"dedicated_present={dedicated_present}, containers={containers}, "
+            f"scrolled={scrolled}, selector_hits={selector_hits}, "
             f"vertical_scrolled={vertical_scrolled}"
         ),
         evidence=[
+            f"dedicated_present={dedicated_present}",
             f"containers={containers}",
             f"scrolled={scrolled}",
             f"selector_hits={selector_hits}",
@@ -184,19 +203,31 @@ async def _audit_sticky_scroll(page) -> Dict[str, Any]:
     result = await page.evaluate(
         """async () => {
           const candidates = Array.from(
-            document.querySelectorAll('header, nav, [class*="sticky"], [class*="fixed"]')
+            document.querySelectorAll(
+              'header, nav, [class*="sticky"], [class*="fixed"], [class*="navbar"], [class*="site-header"]'
+            )
           ).filter((el) => {
             try {
               const st = window.getComputedStyle(el);
-              return st.position === 'sticky' || st.position === 'fixed';
+              if (st.position === 'sticky' || st.position === 'fixed') return true;
+              const cls = String(el.className || '');
+              return /sticky|fixed-top|navbar-fixed|is-stuck|headroom/i.test(cls);
             } catch (e) { return false; }
-          }).slice(0, 2);
+          }).slice(0, 4);
           const before = candidates.map((el) => {
             const r = el.getBoundingClientRect();
             return { top: r.top, visible: r.height > 0 };
           });
-          window.scrollBy(0, 600);
-          await new Promise((r) => setTimeout(r, 400));
+          const docH = Math.max(
+            document.documentElement.scrollHeight || 0,
+            document.body.scrollHeight || 0,
+            window.innerHeight || 0
+          );
+          const maxScroll = Math.max(0, docH - window.innerHeight);
+          // Short fixed scroll (600px) misses the 25% milestone on tall pages (e.g. home).
+          const scrollTarget = Math.min(maxScroll, Math.max(600, Math.round(docH * 0.28)));
+          window.scrollTo(0, scrollTarget);
+          await new Promise((r) => setTimeout(r, 600));
           const after = candidates.map((el) => {
             const r = el.getBoundingClientRect();
             return { top: r.top, visible: r.height > 0 };
@@ -207,9 +238,20 @@ async def _audit_sticky_scroll(page) -> Dict[str, Any]:
             const b = before[i];
             const a = after[i];
             if (!a || !a.visible) continue;
-            if (Math.abs((a.top || 0) - (b.top || 0)) < 80) stuck += 1;
+            const delta = Math.abs((a.top || 0) - (b.top || 0));
+            if (delta < 80) stuck += 1;
+            // Fixed headers pinned to top: before≈0 and after≈0 counts as stuck even if
+            // the element never moved relative to the viewport.
+            else if ((b.top || 0) <= 24 && (a.top || 0) <= 24) stuck += 1;
           }
-          return { count: candidates.length, stuck, before, after };
+          return {
+            count: candidates.length,
+            stuck,
+            before,
+            after,
+            scroll_target: scrollTarget,
+            doc_height: docH,
+          };
         }"""
     )
     count = int((result or {}).get("count") or 0)
@@ -227,7 +269,10 @@ async def _audit_sticky_scroll(page) -> Dict[str, Any]:
     return _build_scenario(
         "sticky_scroll",
         status=status,
-        details=f"Sticky/fixed candidates={count}, stuck={stuck}",
+        details=(
+            f"Sticky/fixed candidates={count}, stuck={stuck}, "
+            f"scroll_target={int((result or {}).get('scroll_target') or 0)}"
+        ),
         evidence=[f"sticky_candidates={count}", f"stuck={stuck}"],
         debug=result,
     )
