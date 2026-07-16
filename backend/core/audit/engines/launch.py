@@ -1208,6 +1208,7 @@ class AdvancedAnalyticsAuditEngine:
                     cta_results={"total_interactions": len(cta_scenarios)} if cta_scenarios else None,
                     probe_scenarios=probe_scenarios,
                     scroll_results=scroll_results,
+                    scroll_subtype_scenarios=getattr(self, "_scroll_subtype_scenario_results", None) or None,
                     search_scenarios=search_scenarios,
                 )
 
@@ -1491,6 +1492,7 @@ class AdvancedAnalyticsAuditEngine:
                 form_results=form_results,
                 probe_scenarios=probe_scenarios,
                 scroll_results=scroll_results,
+                scroll_subtype_scenarios=getattr(self, "_scroll_subtype_scenario_results", None) or None,
                 search_scenarios=search_scenarios,
             )
 
@@ -6466,10 +6468,15 @@ class AdvancedAnalyticsAuditEngine:
 
     async def _run_scroll_depth_analysis(self, url: str) -> Optional[Dict[str, Any]]:
         """Run scroll depth analysis using the scroll depth analyzer on the existing page"""
-        try:
-            self.audit_logger.info("Starting scroll depth analysis...")
-            from .scroll_depth_analyzer import run_scroll_depth_analysis
+        from core.interaction.scroll_engine import run_scroll_depth_analysis
+        from core.interaction.scroll_probes.scroll_subtype_probes import (
+            run_scroll_subtype_audits,
+            scroll_subtype_keys_for_scope,
+        )
 
+        self.audit_logger.info("Starting scroll depth analysis...")
+
+        try:
             # Ensure URL has protocol
             if not url.startswith(('http://', 'https://')):
                 url = f"https://{url}"
@@ -6519,27 +6526,42 @@ class AdvancedAnalyticsAuditEngine:
             )
             results = None
             if run_vertical:
-                results = await run_scroll_depth_analysis(
-                    self.page, url, self.audit_logger, audit_mode=mode
-                )
-            from core.interaction.scroll_probes.scroll_subtype_probes import (
-                run_scroll_subtype_audits,
-                scroll_subtype_keys_for_scope,
-            )
+                try:
+                    results = await run_scroll_depth_analysis(
+                        self.page, url, self.audit_logger, audit_mode=mode
+                    )
+                except Exception as vertical_exc:
+                    self.audit_logger.error(
+                        f"Vertical scroll depth analysis failed: {vertical_exc}"
+                    )
+                    logger.error(f"Vertical scroll depth analysis failed: {vertical_exc}")
 
             subtype_keys = scroll_subtype_keys_for_scope(scope_keys)
             if scope_keys is not None:
                 subtype_keys = {k for k in subtype_keys if k in scope_keys}
             if subtype_keys:
-                self._scroll_subtype_scenario_results = await run_scroll_subtype_audits(
-                    self.page,
-                    url=url,
-                    audit_logger=self.audit_logger,
-                    subtype_keys=subtype_keys,
-                )
+                try:
+                    self._scroll_subtype_scenario_results = await run_scroll_subtype_audits(
+                        self.page,
+                        url=url,
+                        audit_logger=self.audit_logger,
+                        subtype_keys=subtype_keys,
+                        audit_mode=mode,
+                    )
+                except Exception as subtype_exc:
+                    self.audit_logger.error(
+                        f"Scroll subtype analysis failed: {subtype_exc}"
+                    )
+                    logger.error(f"Scroll subtype analysis failed: {subtype_exc}")
+
             if results is not None:
                 self.audit_logger.info(
                     f"Scroll depth analysis completed: result={results.get('result')} events={results.get('scroll_events_count', 0)}"
+                )
+            elif self._scroll_subtype_scenario_results:
+                self.audit_logger.info(
+                    "Scroll depth analysis: vertical scroll skipped or failed; "
+                    f"{len(self._scroll_subtype_scenario_results)} subtype probe(s) completed"
                 )
             return results
         except Exception as e:

@@ -246,6 +246,83 @@ _AUDIT_BY_KEY = {
 }
 
 
+def _count_adobe_launch_scroll_beacons(capture) -> tuple[int, int]:
+    """Return (aa_b_ss_count, aa_pev2_scroll_count) from a capture window."""
+    from core.interaction.scroll_engine import _aa_beacon_pev2, _aa_pev2_indicates_scroll
+
+    aa_scroll = 0
+    aa_pev2_scroll = 0
+    for beacon in getattr(capture, "beacons", None) or []:
+        url = str(getattr(beacon, "url", "") or "")
+        if "/b/ss/" not in url:
+            continue
+        aa_scroll += 1
+        pev2 = _aa_beacon_pev2(url, getattr(beacon, "post_data", "") or "")
+        if _aa_pev2_indicates_scroll(pev2):
+            aa_pev2_scroll += 1
+    return aa_scroll, aa_pev2_scroll
+
+
+def _apply_adobe_launch_tracking_verdict(scenario: Dict[str, Any], capture) -> Dict[str, Any]:
+    """Rebase a scroll-subtype verdict on captured Adobe Launch /b/ss/ scroll evidence.
+
+    PASS (Accurate) requires a classic Adobe Analytics ``/b/ss/`` beacon whose ``pev2``
+    indicates scroll (e.g. ``scroll 75``) — aligned with vertical ``scroll_depth_tracking``
+    in ``adobe_launch`` mode. Pattern-absent rows stay INFO (Not Present).
+    """
+    behavior_status = str(scenario.get("status") or "").upper()
+    aa_scroll, aa_pev2_scroll = _count_adobe_launch_scroll_beacons(capture)
+    evidence = list(scenario.get("evidence") or [])
+    evidence.append(f"Adobe Analytics /b/ss/ during pattern: {aa_scroll}")
+    evidence.append(f"Adobe Analytics pev2 scroll hits: {aa_pev2_scroll}")
+    scenario["evidence"] = evidence
+    scenario["tracking_count"] = aa_pev2_scroll
+    scenario["adobe_analytics_scroll_count"] = aa_scroll
+    scenario["adobe_analytics_scroll_pev2_count"] = aa_pev2_scroll
+
+    if behavior_status == "INFO":
+        scenario["status"] = "INFO"
+        scenario["details"] = (
+            f"{scenario.get('details', '')} — pattern not present on this page"
+        ).strip(" —")
+        scenario["recommendation"] = (
+            "This scroll subtype was not detected on the page; no tracking expected."
+        )
+        return scenario
+
+    if aa_pev2_scroll > 0:
+        scenario["status"] = "PASS"
+        scenario["details"] = (
+            f"{scenario.get('details', '')} — Adobe Launch scroll beacon captured "
+            f"(pev2 scroll on /b/ss/, hits={aa_pev2_scroll}) while exercising the pattern"
+        ).strip(" —")
+        return scenario
+
+    if aa_scroll > 0:
+        scenario["status"] = "FAIL"
+        scenario["details"] = (
+            f"{scenario.get('details', '')} — Adobe /b/ss/ fired during the pattern "
+            "but no beacon had pev2 indicating a scroll hit (e.g. pev2=scroll 75)"
+        ).strip(" —")
+        scenario["recommendation"] = (
+            "Configure Adobe Launch scroll rules to emit AppMeasurement scroll link hits "
+            "(pev2 scroll) when this pattern is exercised."
+        )
+        return scenario
+
+    if behavior_status in ("PASS", "WARN"):
+        scenario["status"] = "FAIL"
+        scenario["details"] = (
+            f"{scenario.get('details', '')} — pattern present and exercised but NO Adobe "
+            "Launch /b/ss/ scroll beacon fired"
+        ).strip(" —")
+        scenario["recommendation"] = (
+            "Deploy Adobe Launch scroll tracking for this pattern "
+            "(no /b/ss/ pev2 scroll beacon was captured while it ran)."
+        )
+    return scenario
+
+
 def _apply_aep_tracking_verdict(scenario: Dict[str, Any], capture) -> Dict[str, Any]:
     """Rebase a scroll-subtype verdict on captured AEP tracking evidence (fix plan F4).
 
@@ -310,6 +387,44 @@ def _apply_aep_tracking_verdict(scenario: Dict[str, Any], capture) -> Dict[str, 
     return scenario
 
 
+async def _reload_page_for_subtype_probe(page, url: str, subtype_key: str) -> None:
+    """Fresh navigation before a subtype capture window (scroll rules are per-pageview)."""
+    try:
+        await page.goto(url, wait_until="domcontentloaded", timeout=45000)
+        await asyncio.sleep(2.0)
+    except Exception as nav_exc:
+        logger.debug(
+            "scroll subtype %s: pre-probe reload failed (%s); continuing on the current page state",
+            subtype_key,
+            nav_exc,
+        )
+
+
+async def _audit_subtype_with_tracking_capture(
+    page,
+    *,
+    url: str,
+    subtype_key: str,
+    audit_fn,
+) -> tuple[Dict[str, Any], Any]:
+    from core.interaction.probes.beacon_capture import capture_tracking_during
+
+    await _reload_page_for_subtype_probe(page, url, subtype_key)
+    holder: Dict[str, Any] = {}
+
+    async def _action(fn=audit_fn) -> None:
+        holder["scenario"] = await fn(page)
+
+    capture = await capture_tracking_during(page, _action)
+    scenario = holder.get("scenario") or _build_scenario(
+        subtype_key,
+        status="FAIL",
+        details="subtype audit produced no scenario",
+        evidence=[],
+    )
+    return scenario, capture
+
+
 async def run_scroll_subtype_audits(
     page,
     *,
@@ -323,7 +438,9 @@ async def run_scroll_subtype_audits(
 
     keys = subtype_keys or set(_SCROLL_SUBTYPE_KEYS)
     scenarios: List[Dict[str, Any]] = []
-    aep_mode = str(audit_mode or "").strip().lower() == "aep_websdk"
+    mode = str(audit_mode or "").strip().lower()
+    aep_mode = mode == "aep_websdk"
+    launch_mode = mode == "adobe_launch"
 
     for subtype_key in sorted(keys):
         key = str(subtype_key or "").strip().lower()
@@ -332,9 +449,7 @@ async def run_scroll_subtype_audits(
             continue
         attempt_started = time.time()
         try:
-            if aep_mode:
-                from core.interaction.probes.beacon_capture import capture_tracking_during
-
+            if aep_mode or launch_mode:
                 # Per-subtype page reload (live-found, 2026-07-12 scroll closure run):
                 # deployed scroll rules fire once per pageview (enters-viewport
                 # frequency=firstEntry), so five subtype probes sharing one page load can
@@ -342,25 +457,13 @@ async def run_scroll_subtype_audits(
                 # navigation resets the rule's frequency state (and the scroll position) so
                 # each subtype's own scrolling can earn its own beacon. The settle keeps
                 # load-time beacons OUT of the capture window.
-                try:
-                    await page.goto(url, wait_until="domcontentloaded", timeout=45000)
-                    await asyncio.sleep(2.0)
-                except Exception as nav_exc:
-                    logger.debug(
-                        "scroll subtype %s: pre-probe reload failed (%s); continuing on the "
-                        "current page state", key, nav_exc,
-                    )
-
-                holder: Dict[str, Any] = {}
-
-                async def _action(fn=audit_fn) -> None:
-                    holder["scenario"] = await fn(page)
-
-                capture = await capture_tracking_during(page, _action)
-                scenario = holder.get("scenario") or _build_scenario(
-                    key, status="FAIL", details="subtype audit produced no scenario", evidence=[]
+                scenario, capture = await _audit_subtype_with_tracking_capture(
+                    page, url=url, subtype_key=key, audit_fn=audit_fn
                 )
-                scenario = _apply_aep_tracking_verdict(scenario, capture)
+                if aep_mode:
+                    scenario = _apply_aep_tracking_verdict(scenario, capture)
+                else:
+                    scenario = _apply_adobe_launch_tracking_verdict(scenario, capture)
             else:
                 scenario = await audit_fn(page)
             scenarios.append(scenario)
@@ -379,6 +482,13 @@ async def run_scroll_subtype_audits(
                     extra={"status": scenario.get("status")},
                 )
                 status = str(scenario.get("status") or "").upper()
+                tracking_summary = None
+                if launch_mode:
+                    aa = int(scenario.get("adobe_analytics_scroll_count") or 0)
+                    pev2 = int(scenario.get("adobe_analytics_scroll_pev2_count") or 0)
+                    tracking_summary = (
+                        f"AA={aa}, pev2_scroll={pev2}, verdict={status}"
+                    )
                 log_interaction_attempt(
                     audit_logger,
                     url=url,
@@ -393,7 +503,7 @@ async def run_scroll_subtype_audits(
                         else "failed"
                     ),
                     duration_s=max(0.0, time.time() - attempt_started),
-                    tracking=str(scenario.get("details") or status or None),
+                    tracking=tracking_summary or str(scenario.get("details") or status or None),
                     interaction_type=key,
                 )
         except Exception as exc:

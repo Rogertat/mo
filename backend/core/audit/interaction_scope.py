@@ -581,6 +581,7 @@ def should_emit_scroll_tracking_scenario(
 
 
 GAP_CODE_INTERACTION_NOT_ON_PAGE = "interaction_not_on_page"
+GAP_CODE_DISCOVERED_NOT_AUDITED = "discovered_not_audited"
 SCOPED_MISSING_SCENARIO_ID_PREFIX = "scoped_interaction_not_found_"
 LEGACY_AEP_MISSING_SCENARIO_ID_PREFIX = "aep_scoped_no_target_"
 
@@ -659,17 +660,39 @@ def _audited_interaction_filter_keys_from_scenarios(
     return covered
 
 
+def _discovered_filter_keys_from_inventory(
+    inventory: Optional[Sequence[Dict[str, Any]]],
+) -> set[str]:
+    """Collect interaction_filter_key values present in discovery inventory."""
+    discovered: set[str] = set()
+    for item in inventory or []:
+        if not isinstance(item, dict):
+            continue
+        fk = str(item.get("interaction_filter_key") or "").strip().lower()
+        if fk:
+            discovered.add(fk)
+            continue
+        meta = item.get("element_metadata")
+        if isinstance(meta, dict):
+            kind = str(meta.get("interaction_kind") or "").strip().lower()
+            if kind:
+                discovered.add(kind)
+    return discovered
+
+
 def emit_scoped_missing_interaction_rows(
     scenarios: Sequence[Dict[str, Any]],
     runner: Optional[InteractionScopeRunner],
     url: str,
     session=None,
+    inventory: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     """
     Add INFO rows for scoped interaction types that produced no audit scenario on this page.
 
-    Score-neutral (INFO). Discovery inventory alone does not surface "discovered but not
-    audited" — if a control cannot be resolved and clicked, it is treated as absent for this URL.
+    Score-neutral (INFO). When discovery inventory shows the pattern was present but no
+    audit scenario was emitted, the row is labeled discovered-not-audited rather than
+    not-found-on-page.
     """
     if not runner or not runner.is_scoped:
         return []
@@ -683,6 +706,7 @@ def emit_scoped_missing_interaction_rows(
         return []
 
     covered = _audited_interaction_filter_keys_from_scenarios(scenarios)
+    discovered = _discovered_filter_keys_from_inventory(inventory)
 
     from core.audit.interaction_filter_service import get_audit_interaction_filters
 
@@ -698,6 +722,32 @@ def emit_scoped_missing_interaction_rows(
         if key in covered:
             continue
         label = labels.get(key) or key.replace("_", " ").title()
+        if key in discovered:
+            gaps.append(
+                {
+                    "scenario_id": f"{SCOPED_MISSING_SCENARIO_ID_PREFIX}{key}",
+                    "scenario_title": f"{label} — discovered but not audited",
+                    "status": "INFO",
+                    "interaction_filter_key": key,
+                    "gap_code": GAP_CODE_DISCOVERED_NOT_AUDITED,
+                    "category": "Interaction Tracking Audit",
+                    "source_url": url,
+                    "details": (
+                        f"The audit discovered a '{label}' interaction pattern on this page "
+                        "but could not complete the scroll probe for it, so tracking was not "
+                        "verified in this run."
+                    ),
+                    "recommendation": (
+                        "Re-run the audit or inspect scroll probe logs. This row is "
+                        "informational and does not affect the score."
+                    ),
+                    "evidence": [
+                        f"Interaction scope included '{key}' and discovery classified it on this page.",
+                        "No audit scenario was emitted — the scroll probe did not complete for this subtype.",
+                    ],
+                }
+            )
+            continue
         gaps.append(
             {
                 "scenario_id": f"{SCOPED_MISSING_SCENARIO_ID_PREFIX}{key}",
@@ -733,12 +783,12 @@ def emit_scoped_interaction_coverage_gaps(
     session=None,
 ) -> List[Dict[str, Any]]:
     """Backward-compatible alias for emit_scoped_missing_interaction_rows."""
-    _ = inventory  # inventory alone must not affect gap emission
     return emit_scoped_missing_interaction_rows(
         scenarios,
         runner,
         url,
         session=session,
+        inventory=inventory,
     )
 
 

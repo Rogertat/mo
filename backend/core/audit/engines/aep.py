@@ -896,6 +896,7 @@ class AepWebSdkAuditEngine:
                 form_results=form_results,
                 probe_scenarios=probe_scenarios,
                 scroll_results=scroll_results,
+                scroll_subtype_scenarios=getattr(self, "_scroll_subtype_scenario_results", None) or None,
                 search_scenarios=search_scenarios,
                 scope_runner=scope_runner,
             )
