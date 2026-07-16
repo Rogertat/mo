@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from core.platform.aep_websdk.rules import CLICK_NAME_TOKEN
+from core.platform.aep_websdk.rules import CLICK_NAME_TOKEN, SCROLL_PERCENT_TOKEN
 
 # Recipe registry: detected scenario id -> the Web SDK fix to deploy.
 #   xdm_path           : the XDM field the data element targets.
@@ -155,7 +155,9 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
         "xdm_path": "web.webInteraction.linkClicks",
         "event_type": "web.webinteraction.scroll",
         "web_interaction_type": "other",
-        "web_interaction_name": "Scroll depth",
+        # Dynamic milestone (25% / 50% / 75% / 100%) from the Scroll Percent DE — matches the
+        # aep_websdk scroll contract (web.webInteraction.name = Scroll Milestone).
+        "web_interaction_name": SCROLL_PERCENT_TOKEN,
         "trigger": "scroll",
         "data_element_name": "AEP Heal - Scroll Depth XDM",
         "rule_name": "AEP Heal - Scroll Depth sendEvent",

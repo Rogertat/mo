@@ -46,7 +46,28 @@ def test_build_rule_event_component_payload_shape():
 def test_event_delegate_for_submit_and_scroll():
     # Hyphenated ids (live-verified against the Core package 2026-07-05); camelCase 400s.
     assert event_delegate_for_trigger("submit") == "core::events::submit"
-    assert event_delegate_for_trigger("scroll") == "core::events::enters-viewport"
+    # Scroll depth uses custom-code so each 25/50/75/100% milestone can fire with a percent name.
+    assert event_delegate_for_trigger("scroll") == "core::events::custom-code"
+
+
+def test_scroll_event_settings_are_milestone_custom_code():
+    from core.platform.aep_websdk.rules import event_settings_for, scroll_depth_event_source
+
+    settings = default_event_settings("scroll")
+    assert "source" in settings
+    assert "25" in settings["source"] and "100" in settings["source"]
+    assert "__aepHealScrollPercent" in settings["source"]
+    assert event_settings_for("scroll")["source"] == scroll_depth_event_source()
+    # elementSelector must NOT be present — custom-code schema is additionalProperties: false
+    assert "elementSelector" not in event_settings_for("scroll")
+
+
+def test_scroll_percent_resolver_reads_milestone_label():
+    from core.platform.aep_websdk.rules import scroll_percent_resolver_source
+
+    source = scroll_percent_resolver_source()
+    assert "scrollPercent" in source
+    assert "__aepHealScrollPercent" in source
 
 
 def test_submit_event_settings_target_form():

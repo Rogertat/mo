@@ -86,6 +86,15 @@ def test_tier1_recipe_shapes(scenario, event_type, trigger):
     assert fix["data_element_name"] and fix["rule_name"]
 
 
+def test_scroll_recipe_stamps_percent_milestone_token():
+    from core.platform.aep_websdk.rules import SCROLL_PERCENT_TOKEN
+
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_scroll_depth"]})
+    fix = plan["fixes"][0]
+    assert fix["web_interaction_name"] == SCROLL_PERCENT_TOKEN
+    assert fix["web_interaction_type"] == "other"
+
+
 def test_build_plan_multiple_tier1_scenarios():
     ids = ["aep_button_click_tracking", "aep_page_view", "aep_scroll_depth"]
     plan = build_aep_heal_plan({}, {"scenario_ids": ids})

@@ -310,7 +310,12 @@ async def run_aep_heal_fix(
     # controls (live 2026-07-12: the logo anchor's beacon carried name='' and failed the
     # contract's required-name check). Ensure it exists once per run and ride it into the
     # library attach (a build ships only what the library carries).
-    from core.platform.aep_websdk.rules import CLICK_NAME_DATA_ELEMENT, CLICK_NAME_TOKEN
+    from core.platform.aep_websdk.rules import (
+        CLICK_NAME_DATA_ELEMENT,
+        CLICK_NAME_TOKEN,
+        SCROLL_PERCENT_DATA_ELEMENT,
+        SCROLL_PERCENT_TOKEN,
+    )
 
     click_name_de_id = ""
     if any(str(f.get("web_interaction_name") or "") == CLICK_NAME_TOKEN for f in fixes):
@@ -336,6 +341,32 @@ async def run_aep_heal_fix(
             "data_element", "completed",
             {"data_element_id": click_name_de_id, "adopted_existing": not created_resolver,
              "name": CLICK_NAME_DATA_ELEMENT, "mock": is_mock},
+        )
+
+    scroll_percent_de_id = ""
+    if any(str(f.get("web_interaction_name") or "") == SCROLL_PERCENT_TOKEN for f in fixes):
+        await report("data_element", "running", {"name": SCROLL_PERCENT_DATA_ELEMENT})
+        created_scroll_pct = False
+        try:
+            scroll_pct = await tags_client.create_scroll_percent_data_element(property_id)
+            scroll_percent_de_id = str((scroll_pct or {}).get("data_element_id") or "")
+            created_scroll_pct = True
+        except Exception as exc:
+            if "has already been taken" not in str(exc):
+                raise
+        if not scroll_percent_de_id:
+            scroll_percent_de_id = await _resolve_data_element_id_for_publish(
+                tags_client, property_id, SCROLL_PERCENT_DATA_ELEMENT
+            )
+        if created_scroll_pct and scroll_percent_de_id:
+            record_created(
+                manifest, "data_elements", scroll_percent_de_id, SCROLL_PERCENT_DATA_ELEMENT
+            )
+            _reactivate_manifest_entry(manifest, "data_elements", scroll_percent_de_id)
+        await report(
+            "data_element", "completed",
+            {"data_element_id": scroll_percent_de_id, "adopted_existing": not created_scroll_pct,
+             "name": SCROLL_PERCENT_DATA_ELEMENT, "mock": is_mock},
         )
 
     for fix in fixes:
@@ -484,6 +515,7 @@ async def run_aep_heal_fix(
                  for a in applied
                  if str(a.get("data_element_id") or "").strip()]
                 + ([click_name_de_id] if click_name_de_id else [])
+                + ([scroll_percent_de_id] if scroll_percent_de_id else [])
             )),
         }
         publish = await tags_client.build_and_publish(

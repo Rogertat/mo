@@ -23,6 +23,7 @@ import json
 from typing import Any, Dict, List, Optional
 
 from core.platform.aep_websdk.rules import CLICK_NAME_DATA_ELEMENT, CLICK_NAME_TOKEN
+from core.platform.aep_websdk.rules import SCROLL_PERCENT_DATA_ELEMENT, SCROLL_PERCENT_TOKEN
 
 # The plan keys that define what a deploy will do. scenario_ids records the user's selection;
 # fixes/skipped/grouped are its resolution. Nothing else in the plan dict affects Adobe.
@@ -64,7 +65,7 @@ _TRIGGER_PHRASES: Dict[str, str] = {
     "click": "a visitor clicks a button or link",
     "pageload": "a page finishes loading",
     "submit": "a visitor submits a form",
-    "scroll": "a visitor scrolls to the bottom of the page",
+    "scroll": "a visitor reaches 25%, 50%, 75%, or 100% scroll depth",
     "mouseover": "a visitor rests the mouse on a highlighted element",
     "focus": "a visitor starts filling a form field",
     "change": "a visitor edits a form field",
@@ -176,6 +177,7 @@ async def build_aep_heal_preview(
     rule_items: List[Dict[str, Any]] = []
     de_names_wanted: List[str] = []
     any_click_name_token = False
+    any_scroll_percent_token = False
     for fix in fixes:
         rule_name = str(fix.get("rule_name") or "").strip()
         if fix.get("fix_type") == "correct_firing":
@@ -194,6 +196,8 @@ async def build_aep_heal_preview(
             continue
         if str(fix.get("web_interaction_name") or "") == CLICK_NAME_TOKEN:
             any_click_name_token = True
+        if str(fix.get("web_interaction_name") or "") == SCROLL_PERCENT_TOKEN:
+            any_scroll_percent_token = True
         de_name = str(fix.get("data_element_name") or "").strip()
         if de_name and de_name not in de_names_wanted:
             de_names_wanted.append(de_name)
@@ -230,13 +234,16 @@ async def build_aep_heal_preview(
     creating_rules = any(item["action"] == "create" for item in rule_items)
     if any_click_name_token and creating_rules and CLICK_NAME_DATA_ELEMENT not in de_names_wanted:
         de_names_wanted.append(CLICK_NAME_DATA_ELEMENT)
+    if any_scroll_percent_token and creating_rules and SCROLL_PERCENT_DATA_ELEMENT not in de_names_wanted:
+        de_names_wanted.append(SCROLL_PERCENT_DATA_ELEMENT)
     for de_name in de_names_wanted:
         existing_id = await _find_data_element_id(tags_client, property_id, de_name)
-        role = (
-            "a shared helper that captures the clicked control's name for the event"
-            if de_name == CLICK_NAME_DATA_ELEMENT
-            else "the payload the new rule(s) send to Adobe"
-        )
+        if de_name == CLICK_NAME_DATA_ELEMENT:
+            role = "a shared helper that captures the clicked control's name for the event"
+        elif de_name == SCROLL_PERCENT_DATA_ELEMENT:
+            role = "a shared helper that stamps scroll milestones (25%/50%/75%/100%) on the event"
+        else:
+            role = "the payload the new rule(s) send to Adobe"
         if existing_id:
             de_items.append({
                 "name": de_name,

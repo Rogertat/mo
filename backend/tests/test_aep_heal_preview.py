@@ -82,6 +82,7 @@ def test_readonly_client_allows_finds_and_blocks_everything_else():
         "create_websdk_rule",
         "create_xdm_data_element",
         "create_click_name_data_element",
+        "create_scroll_percent_data_element",
         "build_and_publish",
         "delete_resources",
         "correct_firing_rule",
