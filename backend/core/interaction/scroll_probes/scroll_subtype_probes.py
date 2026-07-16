@@ -69,24 +69,74 @@ async def _finish_with_depth_scroll(page) -> None:
 async def _audit_horizontal_scroll(page) -> Dict[str, Any]:
     result = await page.evaluate(
         """async () => {
-          const nodes = Array.from(document.querySelectorAll('*')).filter((el) => {
-            try {
-              const st = window.getComputedStyle(el);
-              const ox = st.overflowX || st.overflow;
-              return (ox === 'auto' || ox === 'scroll') && el.scrollWidth > el.clientWidth + 8;
-            } catch (e) { return false; }
-          }).slice(0, 3);
-          let scrolled = 0;
-          for (const el of nodes) {
-            const before = el.scrollLeft;
-            el.scrollLeft = Math.min(el.scrollWidth, el.scrollLeft + 200);
-            if (el.scrollLeft !== before) scrolled += 1;
+          const roots = Array.from(new Set([
+            ...Array.from(document.querySelectorAll(
+              '#product-scroll, .horizontal-scroll-section, [data-horizontal-scroll], [class*="horizontal-scroll" i], [class*="h-scroll" i], [class*="carousel" i]'
+            )),
+            document.body
+          ]));
+
+          const nodes = [];
+          let selectorHits = 0;
+          for (const root of roots) {
+            if (root !== document.body) selectorHits += 1;
+            const scoped = root === document.body ? root.querySelectorAll('*') : [root, ...root.querySelectorAll('*')];
+            for (const el of scoped) {
+              if (nodes.length >= 8) break;
+              try {
+                const st = window.getComputedStyle(el);
+                const ox = String(st.overflowX || st.overflow || '').toLowerCase();
+                const nativeScrollable = (ox === 'auto' || ox === 'scroll') && el.scrollWidth > el.clientWidth + 8;
+                const widthDelta = (el.scrollWidth - el.clientWidth) > 32;
+                const knownTrack = el.matches?.(
+                  '.carousel-track, .swiper-wrapper, .slick-track, .embla__container, [class*="track" i], [class*="slider" i]'
+                );
+                if (nativeScrollable || widthDelta || knownTrack) {
+                  if (!nodes.includes(el)) nodes.push(el);
+                }
+              } catch (e) {}
+            }
           }
-          return { containers: nodes.length, scrolled };
+
+          let scrolled = 0;
+          const beforeY = (typeof window !== 'undefined' && window.scrollY) ? window.scrollY : 0;
+          for (const el of nodes) {
+            try {
+              if (!el || !el.isConnected) continue;
+              const beforeLeft = Number(el.scrollLeft || 0);
+              const beforeTransform = String(window.getComputedStyle(el).transform || '');
+              el.scrollLeft = Math.min(el.scrollWidth, beforeLeft + 240);
+              await new Promise((r) => setTimeout(r, 220));
+              const afterLeft = Number(el.scrollLeft || 0);
+              const afterTransform = String(window.getComputedStyle(el).transform || '');
+              if (afterLeft !== beforeLeft || afterTransform !== beforeTransform) {
+                scrolled += 1;
+                continue;
+              }
+              const root = el.closest?.(
+                '#product-scroll, .horizontal-scroll-section, [data-horizontal-scroll], [class*="carousel" i]'
+              ) || el.parentElement || document;
+              const nextBtn = root.querySelector?.(
+                '.carousel-next, .swiper-button-next, .slick-next, [data-slide="next"], [aria-label*="next" i]'
+              );
+              if (nextBtn && typeof nextBtn.click === 'function') {
+                const t0 = String(window.getComputedStyle(el).transform || '');
+                nextBtn.click();
+                await new Promise((r) => setTimeout(r, 260));
+                const t1 = String(window.getComputedStyle(el).transform || '');
+                if (t0 !== t1) scrolled += 1;
+              }
+            } catch (e) {}
+          }
+          const afterY = (typeof window !== 'undefined' && window.scrollY) ? window.scrollY : 0;
+          const vertical_scrolled = Math.abs(afterY - beforeY) > 60;
+          return { containers: nodes.length, scrolled, selector_hits: selectorHits, vertical_scrolled };
         }"""
     )
     containers = int((result or {}).get("containers") or 0)
     scrolled = int((result or {}).get("scrolled") or 0)
+    selector_hits = int((result or {}).get("selector_hits") or 0)
+    vertical_scrolled = bool((result or {}).get("vertical_scrolled"))
     # Absent pattern → INFO (Not Present). Do not FAIL/Accurate empty pages.
     if containers <= 0:
         status = "INFO"
@@ -97,8 +147,17 @@ async def _audit_horizontal_scroll(page) -> Dict[str, Any]:
     return _build_scenario(
         "horizontal_scroll",
         status=status,
-        details=f"Horizontal scroll containers={containers}, scrolled={scrolled}",
-        evidence=[f"containers={containers}", f"scrolled={scrolled}"],
+        details=(
+            "Horizontal scroll "
+            f"containers={containers}, scrolled={scrolled}, selector_hits={selector_hits}, "
+            f"vertical_scrolled={vertical_scrolled}"
+        ),
+        evidence=[
+            f"containers={containers}",
+            f"scrolled={scrolled}",
+            f"selector_hits={selector_hits}",
+            f"vertical_scrolled={vertical_scrolled}",
+        ],
         debug=result,
     )
 
@@ -278,6 +337,27 @@ def _apply_aep_tracking_verdict(scenario: Dict[str, Any], capture) -> Dict[str, 
         return scenario
 
     if has_scroll_signal:
+        # Horizontal scroll is often revealed only after vertical scrolling into view.
+        # If *this probe* caused vertical movement, any observed scroll-depth beacon may
+        # have been emitted by the vertical scroll (not the horizontal engagement), so we
+        # downgrade to WARN instead of claiming Accurate tracking.
+        if str(scenario.get("interaction_filter_key") or "").lower() == "horizontal_scroll":
+            dbg = scenario.get("debug") or {}
+            vertical_scrolled = bool(dbg.get("vertical_scrolled"))
+            if vertical_scrolled:
+                scenario["status"] = "WARN"
+                scenario["details"] = (
+                    f"{scenario.get('details', '')} — AEP scroll tracking beacon captured, "
+                    "but probe vertical scrolling likely triggered the scroll-depth event; "
+                    "horizontal engagement tracking is not isolated."
+                ).strip(" —")
+                scenario["recommendation"] = (
+                    "To mark horizontal scroll Accurate, implement a dedicated horizontal "
+                    "AEP contract (e.g. event on scrollLeft/next button) rather than reusing "
+                    "vertical scroll-depth evidence."
+                )
+                return scenario
+
         scenario["status"] = "PASS"
         scenario["details"] = (
             f"{scenario.get('details', '')} — AEP scroll tracking captured "

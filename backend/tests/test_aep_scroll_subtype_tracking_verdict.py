@@ -50,6 +50,27 @@ def test_pattern_present_with_tracking_passes():
     assert out["tracking_count"] >= 1
 
 
+def test_horizontal_scroll_vertical_scrolled_downgrades_to_warn():
+    """Horizontal scroll PASS must not be claimed if the probe itself caused vertical
+    scrolling (e.g. scrollIntoView to reveal the widget). In that case, any captured
+    web.webinteraction.scroll beacon may be from vertical scroll-depth evidence."""
+    from core.interaction.probes.beacon_capture import CapturedBeacon, CaptureResult
+
+    capture = CaptureResult(
+        beacons=[
+            CapturedBeacon(
+                url="https://edge.adobedc.net/ee/v1/interact",
+                post_data='{"events":[{"xdm":{"eventType":"web.webinteraction.scroll","web":{"webInteraction":{"name":"25%"}}}}]}',
+            )
+        ]
+    )
+    s = _scenario("PASS")
+    s["debug"] = {"vertical_scrolled": True}
+    out = _apply_aep_tracking_verdict(s, capture)
+    assert out["status"] == "WARN"
+    assert "likely" in out["details"].lower() or "vertical" in out["details"].lower()
+
+
 def test_pattern_absent_stays_info_even_with_tracking():
     """No pattern on the page → Not Present; stray vertical scroll /ee must not Accurate it."""
     from core.interaction.probes.beacon_capture import CapturedBeacon, CaptureResult
@@ -83,7 +104,7 @@ def test_non_scroll_interaction_during_pattern_is_dark():
         beacons=[
             CapturedBeacon(
                 url="https://edge.adobedc.net/ee/v1/interact",
-                post_data='{"events":[{"xdm":{"eventType":"web.webinteraction.linkClicks","web":{"webInteraction":{"linkClicks":{"value":1}}}}}}]}',
+                post_data='{"events":[{"xdm":{"eventType":"web.webinteraction.linkClicks","web":{"webInteraction":{"linkClicks":{"value":1}}}}}]}',
             )
         ]
     )
