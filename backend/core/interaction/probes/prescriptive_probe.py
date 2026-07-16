@@ -200,7 +200,116 @@ AEP_SETTLE_SECONDS = 4.0
 
 def _is_aep(platform: str) -> bool:
     """AEP beacons can lag their interaction (identity handshake) — drain before each window."""
-    return str(platform or "").strip().lower() == "aep_websdk"
+    return str(platform or "").strip().lower() in {"aep_websdk", "aep", "websdk"}
+
+
+def _enforce_aep_probe_link_click_proof(
+    scenario: Dict[str, Any],
+    *,
+    capture,
+    interaction_filter_key: str,
+    control_label: str = "",
+) -> Dict[str, Any]:
+    """Block Accurate when click-to-top/CTA probes had no attributable linkClicks interact.
+
+    The AEP blueprint compare can PASS on a leftover linkClicks beacon from an earlier click
+    (or an anonymous residual). That made Click to top show Accurate while manual DevTools
+    inspection saw no interact for the control.
+    """
+    from core.interaction.probes.expected_signals import (
+        SIGNAL_LINK_CLICK,
+        aep_signal_verdict,
+        expected_signal_for,
+    )
+    from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
+
+    if expected_signal_for(interaction_filter_key) != SIGNAL_LINK_CLICK:
+        return scenario
+
+    status = str(scenario.get("status") or "").upper()
+    if status not in {"PASS", "WARN"}:
+        return scenario
+
+    label = str(control_label or scenario.get("control_label") or "").strip()
+    beacon_rows = []
+    edge_link_click_rows = []
+    for b in getattr(capture, "beacons", None) or []:
+        if isinstance(b, dict):
+            row = {
+                "url": str(b.get("url") or ""),
+                "post_data": str(b.get("post_data") or ""),
+            }
+        else:
+            row = {
+                "url": str(getattr(b, "url", "") or ""),
+                "post_data": str(getattr(b, "post_data", "") or ""),
+            }
+        beacon_rows.append(row)
+        if is_aep_tracking_url(row["url"]):
+            edge_link_click_rows.append(row)
+
+    # Accurate requires a real Edge /ee|/interact body — adobeDataLayer alone is not enough.
+    has_edge_link = aep_hits_have_link_click_evidence(edge_link_click_rows)
+    if getattr(capture, "interaction_count", 0) <= 0 or not has_edge_link:
+        scenario["status"] = "FAIL"
+        scenario["gap_code"] = GAP_MISSING_TRACKING
+        evidence = list(scenario.get("evidence") or [])
+        evidence.append(
+            "No attributable AEP /ee linkClicks interact in this probe window — "
+            "cannot mark Accurate"
+        )
+        scenario["evidence"] = evidence
+        scenario["details"] = (
+            f'While clicking "{label or interaction_filter_key}", no AEP /interact '
+            "linkClicks calls were observed."
+        )
+        scenario["ui_details"] = build_cta_prescriptive_ui_details(
+            status="FAIL",
+            gap_code=GAP_MISSING_TRACKING,
+            label=label or interaction_filter_key,
+            platform="aep_websdk",
+        )
+        scenario["recommendation"] = (
+            "Deploy an AEP Web SDK rule that fires sendEvent "
+            "(web.webinteraction.linkClicks) when this control is clicked."
+        )
+        return scenario
+
+    verdict = aep_signal_verdict(
+        interaction_filter_key, capture, control_label=label
+    )
+    if verdict is None:
+        return scenario
+    signal_status, signal_detail = verdict
+    if signal_status == "PASS":
+        evidence = list(scenario.get("evidence") or [])
+        evidence.append(signal_detail)
+        scenario["evidence"] = evidence
+        return scenario
+
+    scenario["status"] = signal_status
+    if signal_status == "WARN":
+        scenario["gap_code"] = (
+            GAP_EXIT_LINK if "exit" in signal_detail.lower() else "wrong_event"
+        )
+    else:
+        scenario["gap_code"] = GAP_MISSING_TRACKING
+    evidence = list(scenario.get("evidence") or [])
+    evidence.append(signal_detail)
+    scenario["evidence"] = evidence
+    scenario["details"] = signal_detail
+    scenario["ui_details"] = build_cta_prescriptive_ui_details(
+        status=signal_status,
+        gap_code=str(scenario.get("gap_code") or ""),
+        label=label or interaction_filter_key,
+        platform="aep_websdk",
+    )
+    if signal_status == "FAIL":
+        scenario["recommendation"] = (
+            "Deploy an AEP Web SDK rule that fires sendEvent "
+            "(web.webinteraction.linkClicks) when this control is clicked."
+        )
+    return scenario
 
 
 async def evaluate_probe_interaction(
@@ -575,6 +684,16 @@ async def _evaluate_probe_interaction_core(
         )
         scenario["expected_event_name"] = used_event
         scenario["expected_event_source"] = event_source
+        # Always require attributable Edge linkClicks for AEP click probes — leftover
+        # beacons / site DL matches must not mark Accurate (live: click-to-top Accurate
+        # while DevTools shows 0 /ee calls for the arrow).
+        if _is_aep(platform):
+            scenario = _enforce_aep_probe_link_click_proof(
+                scenario,
+                capture=capture,
+                interaction_filter_key=interaction_filter_key,
+                control_label=control_label,
+            )
         if capture.datalayer_pushes:
             scenario["observed_contract"] = {
                 "datalayer_pushes": list(capture.datalayer_pushes),
@@ -713,6 +832,13 @@ async def _evaluate_probe_interaction_core(
                 )
     except Exception:
         pass
+    if _is_aep(platform):
+        scenario = _enforce_aep_probe_link_click_proof(
+            scenario,
+            capture=capture,
+            interaction_filter_key=interaction_filter_key,
+            control_label=control_label,
+        )
     if audit_logger:
         audit_logger.info(
             f"{scenario_title} probe: {label} - tracking calls={tracking_count}"

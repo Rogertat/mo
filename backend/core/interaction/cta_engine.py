@@ -13,50 +13,10 @@ from core.platform.launch.analytics_beacon import (
     check_link_tracking_in_payload,
     classify_ss_beacon,
 )
-from core.platform.launch.miss_reason import (
-    REASON_ATTEMPT_TIMEOUT,
-    describe_launch_cta_miss_reason,
-    launch_window_has_qualifying_link,
-)
-from core.interaction.probes.tracking_wait import (
-    AttemptDeadlineExceeded,
-    attempt_deadline,
-    wait_until_tracking,
-)
 from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
 from core.browser.web_proxy_settings import get_web_proxy_enabled, get_web_proxy_entries_raw
-
-# Launch / AEP CTA post-click observation max (early-exit when qualifying beacon arrives).
-LAUNCH_CTA_POST_CLICK_MAX_SECS = 3.0
-LAUNCH_CTA_POST_CLICK_STEP_SECS = 0.2
-# Absolute wall around click + settle + restore (overlay / navigation hell).
-CTA_ATTEMPT_MAX_SECS = float(
-    os.getenv("AUDIT_CTA_ATTEMPT_MAX_SECS", os.getenv("AUDIT_ATTEMPT_MAX_SECS", "20"))
-)
-
-
-def _cta_adaptive_wait_enabled() -> bool:
-    """Phase 6 rollout flag — default ON. Set AUDIT_CTA_ADAPTIVE_WAIT=0 to force fixed sleep."""
-    return os.getenv("AUDIT_CTA_ADAPTIVE_WAIT", "1").strip().lower() not in (
-        "0",
-        "false",
-        "off",
-        "no",
-    )
-
-
-async def _wait_for_cta_tracking(predicate, *, max_seconds: float, step_seconds: float):
-    """Adaptive post-click wait, or fixed sleep when AUDIT_CTA_ADAPTIVE_WAIT is off."""
-    if _cta_adaptive_wait_enabled():
-        return await wait_until_tracking(
-            predicate,
-            max_seconds=max_seconds,
-            step_seconds=step_seconds,
-        )
-    await asyncio.sleep(max_seconds)
-    from core.interaction.probes.tracking_wait import WaitResult
-
-    return WaitResult(timed_out=True, elapsed_s=max_seconds, satisfied=False)
+from core.interaction.probes.probe_config import WHATSAPP_HOSTS, WHATSAPP_SCHEMES
+from core.interaction.probes.link_utils import resolve_link_kind
 
 logger = logging.getLogger(__name__)
 CTA_LOCATOR_SELECTOR = (
@@ -98,6 +58,39 @@ def _apply_cta_cap(buttons: List[Any], cap: int, audit_logger=None) -> List[Any]
             )
         return buttons[:cap]
     return buttons
+
+
+def specialized_exit_link_filter_key(href: str) -> str:
+    """tel:/WhatsApp hrefs are owned by phone/whatsapp probes — not CTA text_link rows."""
+    kind = resolve_link_kind(
+        str(href or ""),
+        whatsapp_hosts=tuple(WHATSAPP_HOSTS),
+        whatsapp_schemes=tuple(WHATSAPP_SCHEMES),
+    )
+    if kind == "tel":
+        return "click_phone"
+    if kind == "whatsapp":
+        return "click_whatsapp"
+    return ""
+
+
+async def _locator_href(el) -> str:
+    try:
+        href = await el.get_attribute("href")
+        if href:
+            return str(href)
+    except Exception:
+        pass
+    try:
+        href = await el.evaluate(
+            """(node) => {
+              const a = node && (node.closest ? node.closest('a[href]') : null);
+              return (a && a.getAttribute('href')) || '';
+            }"""
+        )
+        return str(href or "")
+    except Exception:
+        return ""
 
 
 # The click-family subtype keys the CTA engine can attribute a row to. Matches the CTA-family
@@ -401,12 +394,6 @@ class WorkerResult:
     link_beacons: List[Dict[str, str]] = field(default_factory=list)
     inventory_item: Optional[Dict[str, Any]] = None
     datalayer_pushes: List[Dict[str, Any]] = field(default_factory=list)
-    miss_reason_code: Optional[str] = None
-    miss_reason: Optional[str] = None
-    window_calls: List[Dict[str, Any]] = field(default_factory=list)
-    # Live durable CSS address from build_element_selector (Phase 1 Launch CTA).
-    # Keys: selector, source, unique — empty dict when capture failed.
-    selector_info: Dict[str, Any] = field(default_factory=dict)
 
 
 async def _snapshot_heal_proof_pushes(page) -> List[Dict[str, Any]]:
@@ -523,6 +510,11 @@ async def _infer_cta_filter_key_from_locator(locator) -> str:
         class_has_logo_pattern,
         class_has_search_pattern,
     )
+
+    # tel:/WhatsApp belong to dedicated probes — never as CTA text_link.
+    specialized = specialized_exit_link_filter_key(href)
+    if specialized:
+        return specialized
 
     # Nav / menu dropdown openers (nav-dropdown-toggle, *_dropdown_*, aria-haspopup).
     if (
@@ -722,6 +714,23 @@ async def collect_merged_cta_button_entries(
         if inv_item is None:
             inv_item = _synthetic_inventory_item(await _infer_cta_filter_key_from_locator(button))
         key = str((inv_item or {}).get("interaction_filter_key") or "").strip().lower()
+        href = ""
+        if isinstance(inv_item, dict):
+            element = inv_item.get("element") if isinstance(inv_item.get("element"), dict) else {}
+            meta = (
+                inv_item.get("element_metadata")
+                if isinstance(inv_item.get("element_metadata"), dict)
+                else {}
+            )
+            href = str(element.get("href") or meta.get("href") or "")
+        if not href:
+            href = await _locator_href(button)
+        specialized = specialized_exit_link_filter_key(href)
+        if specialized:
+            key = specialized
+            if isinstance(inv_item, dict):
+                inv_item = dict(inv_item)
+                inv_item["interaction_filter_key"] = specialized
         if key in _CTA_EXCLUDE_KEYS:
             continue
         seen[fp] = len(merged)
@@ -734,6 +743,28 @@ async def collect_merged_cta_button_entries(
         inv_key = ""
         if isinstance(inv_item, dict):
             inv_key = str(inv_item.get("interaction_filter_key") or "").strip().lower()
+        href = ""
+        if isinstance(inv_item, dict):
+            element = inv_item.get("element") if isinstance(inv_item.get("element"), dict) else {}
+            meta = (
+                inv_item.get("element_metadata")
+                if isinstance(inv_item.get("element_metadata"), dict)
+                else {}
+            )
+            href = str(element.get("href") or meta.get("href") or "")
+            if not href:
+                href = str(
+                    (inv_item.get("href") if isinstance(inv_item.get("href"), str) else "")
+                    or ""
+                )
+        if not href:
+            href = await _locator_href(locator)
+        specialized = specialized_exit_link_filter_key(href)
+        if specialized:
+            inv_key = specialized
+            if isinstance(inv_item, dict):
+                inv_item = dict(inv_item)
+                inv_item["interaction_filter_key"] = specialized
         if inv_key in _CTA_EXCLUDE_KEYS:
             continue
         if fp in seen:
@@ -1689,64 +1720,50 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                 navigation_occurred = False
                 popup_detected = False
                 error_msg = None
-                # Capture durable CSS address BEFORE click (navigating click may detach).
-                from core.interaction.element_selector import build_element_selector
-
-                btn_selector_info = await build_element_selector(button)
 
                 try:
-                    async with attempt_deadline(CTA_ATTEMPT_MAX_SECS):
-                        await button.scroll_into_view_if_needed()
-                        await asyncio.sleep(0.4)
-                        await button.click(timeout=4000)
-                        await _wait_for_cta_tracking(
-                            lambda: launch_window_has_qualifying_link(interaction_calls),
-                            max_seconds=LAUNCH_CTA_POST_CLICK_MAX_SECS,
-                            step_seconds=LAUNCH_CTA_POST_CLICK_STEP_SECS,
-                        )
+                    await button.scroll_into_view_if_needed()
+                    await asyncio.sleep(0.4)
+                    await button.click(timeout=4000)
+                    await asyncio.sleep(3)
 
-                        # Handle navigation/new tabs
-                        navigation_occurred = await handle_navigation_and_new_tabs(page, context, original_url)
+                    # Handle navigation/new tabs
+                    navigation_occurred = await handle_navigation_and_new_tabs(page, context, original_url)
 
-                        # Check for popup
-                        popup_detected = await check_popup_exists(page)
+                    # Check for popup
+                    popup_detected = await check_popup_exists(page)
 
-                        if popup_detected:
-                            # Try popup buttons
-                            popup_selectors = [
-                                'button:has-text("Continue")', 'button:has-text("continue")',
-                                'button:has-text("Proceed")', 'button:has-text("proceed")',
-                                'button:has-text("Yes")', 'button:has-text("OK")'
-                            ]
+                    if popup_detected:
+                        # Try popup buttons
+                        popup_selectors = [
+                            'button:has-text("Continue")', 'button:has-text("continue")',
+                            'button:has-text("Proceed")', 'button:has-text("proceed")',
+                            'button:has-text("Yes")', 'button:has-text("OK")'
+                        ]
 
-                            for selector in popup_selectors:
-                                try:
-                                    popup_button = page.locator(selector).first
-                                    if await popup_button.is_visible(timeout=800):
-                                        await popup_button.click()
-                                        await asyncio.sleep(1.5)
-                                        break
-                                except Exception as e:
-                                    logger.debug(f"Error clicking popup button with selector {selector}: {e}")
-                                    continue
-
-                            # Always dismiss overlays so later clicks are not blocked
-                            # (including after a successful beacon click opened a modal).
-                            escape_success, _ = await escape_popup(page)
-                            await asyncio.sleep(1.5 if escape_success else 0.5)
-                        else:
+                        for selector in popup_selectors:
                             try:
-                                await page.wait_for_load_state("networkidle", timeout=8000)
+                                popup_button = page.locator(selector).first
+                                if await popup_button.is_visible(timeout=800):
+                                    await popup_button.click()
+                                    await asyncio.sleep(1.5)
+                                    break
                             except Exception as e:
-                                logger.debug(f"Error waiting for networkidle state after popup: {e}")
-                                pass
-                            await asyncio.sleep(1.5)
+                                logger.debug(f"Error clicking popup button with selector {selector}: {e}")
+                                continue
 
-                except AttemptDeadlineExceeded:
-                    timeout_occurred = True
-                    error_msg = (
-                        f"CTA attempt exceeded {CTA_ATTEMPT_MAX_SECS:.0f}s (attempt_timeout)"
-                    )
+                        # Always dismiss overlays so later clicks are not blocked
+                        # (including after a successful beacon click opened a modal).
+                        escape_success, _ = await escape_popup(page)
+                        await asyncio.sleep(1.5 if escape_success else 0.5)
+                    else:
+                        try:
+                            await page.wait_for_load_state("networkidle", timeout=8000)
+                        except Exception as e:
+                            logger.debug(f"Error waiting for networkidle state after popup: {e}")
+                            pass
+                        await asyncio.sleep(1.5)
+
                 except Exception as e:
                     error_msg = str(e)
                     if 'timeout' in error_msg.lower():
@@ -1757,10 +1774,9 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
 
                 # Check for s.tl() link tracking across captured calls in this click window.
                 # Page-view beacons (s.t) must not count as interaction proof.
-                window_snapshot = list(interaction_calls)
                 link_calls = [
                     call
-                    for call in window_snapshot
+                    for call in interaction_calls
                     if call.get("classification", {}).get("kind") == "INTERACTION"
                 ]
                 has_link_tracking = False
@@ -1783,20 +1799,6 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                     for call in link_calls
                 ]
 
-                miss_reason_code = None
-                miss_reason = None
-                if not has_link_tracking:
-                    if timeout_occurred and error_msg and "attempt_timeout" in error_msg:
-                        miss_reason_code = REASON_ATTEMPT_TIMEOUT
-                        miss_reason = error_msg
-                    else:
-                        miss_reason_code, miss_reason = describe_launch_cta_miss_reason(
-                            window_snapshot,
-                            click_error=error_msg,
-                            timed_out=timeout_occurred,
-                            navigated=navigation_occurred,
-                        )
-
                 # Create result
                 result = WorkerResult(
                     worker_id=worker_id,
@@ -1813,10 +1815,6 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                     link_beacons=link_beacons,
                     inventory_item=inventory_item,
                     datalayer_pushes=datalayer_pushes,
-                    miss_reason_code=miss_reason_code,
-                    miss_reason=miss_reason,
-                    window_calls=window_snapshot,
-                    selector_info=dict(btn_selector_info or {}),
                 )
 
                 await result_queue.put(result)
@@ -2207,64 +2205,50 @@ async def run_launch_cta_tracking_with_page(
             popup_detected = False
             error_msg = None
             click_started = time.time()
-            # Capture durable CSS address BEFORE click (navigating click may detach).
-            from core.interaction.element_selector import build_element_selector
-
-            btn_selector_info = await build_element_selector(button)
 
             try:
-                async with attempt_deadline(CTA_ATTEMPT_MAX_SECS):
-                    await button.scroll_into_view_if_needed()
-                    await asyncio.sleep(0.4)
-                    await button.click(timeout=4000)
-                    await _wait_for_cta_tracking(
-                        lambda: launch_window_has_qualifying_link(interaction_calls),
-                        max_seconds=LAUNCH_CTA_POST_CLICK_MAX_SECS,
-                        step_seconds=LAUNCH_CTA_POST_CLICK_STEP_SECS,
-                    )
+                await button.scroll_into_view_if_needed()
+                await asyncio.sleep(0.4)
+                await button.click(timeout=4000)
+                await asyncio.sleep(3)
 
-                    navigation_occurred = await _restore_page_after_cta_click(
-                        page, original_url
-                    )
-                    popup_detected = await check_popup_exists(page)
-
-                    if popup_detected:
-                        popup_selectors = [
-                            'button:has-text("Continue")',
-                            'button:has-text("continue")',
-                            'button:has-text("Proceed")',
-                            'button:has-text("proceed")',
-                            'button:has-text("Yes")',
-                            'button:has-text("OK")',
-                        ]
-                        for selector in popup_selectors:
-                            try:
-                                popup_button = page.locator(selector).first
-                                if await popup_button.is_visible(timeout=800):
-                                    await popup_button.click()
-                                    await asyncio.sleep(1.5)
-                                    break
-                            except Exception as exc:
-                                logger.debug(
-                                    "Launch CTA popup click failed (%s): %s",
-                                    selector,
-                                    exc,
-                                )
-                        # Always dismiss overlays so later clicks are not blocked
-                        # (including after a successful beacon click opened a modal).
-                        await escape_popup(page)
-                        await asyncio.sleep(1.5)
-                    else:
-                        try:
-                            await page.wait_for_load_state("networkidle", timeout=8000)
-                        except Exception:
-                            pass
-                        await asyncio.sleep(1.5)
-            except AttemptDeadlineExceeded:
-                timeout_occurred = True
-                error_msg = (
-                    f"CTA attempt exceeded {CTA_ATTEMPT_MAX_SECS:.0f}s (attempt_timeout)"
+                navigation_occurred = await _restore_page_after_cta_click(
+                    page, original_url
                 )
+                popup_detected = await check_popup_exists(page)
+
+                if popup_detected:
+                    popup_selectors = [
+                        'button:has-text("Continue")',
+                        'button:has-text("continue")',
+                        'button:has-text("Proceed")',
+                        'button:has-text("proceed")',
+                        'button:has-text("Yes")',
+                        'button:has-text("OK")',
+                    ]
+                    for selector in popup_selectors:
+                        try:
+                            popup_button = page.locator(selector).first
+                            if await popup_button.is_visible(timeout=800):
+                                await popup_button.click()
+                                await asyncio.sleep(1.5)
+                                break
+                        except Exception as exc:
+                            logger.debug(
+                                "Launch CTA popup click failed (%s): %s",
+                                selector,
+                                exc,
+                            )
+                    # Always dismiss overlays so later clicks are not blocked
+                    # (including after a successful beacon click opened a modal).
+                    await escape_popup(page)
+                    await asyncio.sleep(1.5)
+                else:
+                    try:
+                        await page.wait_for_load_state("networkidle", timeout=8000)
+                    except Exception:
+                        pass
+                    await asyncio.sleep(1.5)
             except Exception as exc:
                 error_msg = str(exc)
                 if "timeout" in error_msg.lower():
@@ -2273,10 +2257,9 @@ async def run_launch_cta_tracking_with_page(
             pushes_after = await _snapshot_heal_proof_pushes(page)
             datalayer_pushes = _datalayer_push_delta(pushes_before, pushes_after)
 
-            window_snapshot = list(interaction_calls)
             link_calls = [
                 call
-                for call in window_snapshot
+                for call in interaction_calls
                 if call.get("classification", {}).get("kind") == "INTERACTION"
             ]
             has_link_tracking = False
@@ -2299,29 +2282,6 @@ async def run_launch_cta_tracking_with_page(
                 for call in link_calls
             ]
 
-            miss_reason_code = None
-            miss_reason = None
-            if not has_link_tracking:
-                if timeout_occurred and error_msg and "attempt_timeout" in error_msg:
-                    miss_reason_code = REASON_ATTEMPT_TIMEOUT
-                    miss_reason = error_msg
-                else:
-                    miss_reason_code, miss_reason = describe_launch_cta_miss_reason(
-                        window_snapshot,
-                        click_error=error_msg,
-                        timed_out=timeout_occurred,
-                        navigated=navigation_occurred,
-                    )
-
-            from core.interaction.element_selector import merge_live_selector_into_metadata
-
-            live_meta = merge_live_selector_into_metadata(
-                {},
-                selector_info=btn_selector_info,
-                inventory_item=inventory_item if isinstance(inventory_item, dict) else None,
-            )
-            launch_selector = str(live_meta.get("selector") or "") or None
-
             if detection_run is not None:
                 launch_notes = []
                 if error_msg:
@@ -2330,20 +2290,9 @@ async def run_launch_cta_tracking_with_page(
                     launch_notes.append("click navigated the page (restored)")
                 if popup_detected:
                     launch_notes.append("popup appeared")
-                if miss_reason:
-                    launch_notes.append(f"{miss_reason_code}: {miss_reason}")
-                if has_link_tracking:
-                    tracking_summary = (
-                        f"{len(link_calls)} Launch call(s), link_type={link_type}"
-                    )
-                elif miss_reason:
-                    tracking_summary = f"{miss_reason_code}: {miss_reason}"
-                elif link_calls:
-                    tracking_summary = (
-                        f"{len(link_calls)} call(s), none with link tracking"
-                    )
-                else:
-                    tracking_summary = "NONE"
+                launch_selector = None
+                if isinstance(inventory_item, dict):
+                    launch_selector = (inventory_item.get("element") or {}).get("selector")
                 detection_run.interaction_attempt(
                     url=url,
                     stage="cta_tracking",
@@ -2357,7 +2306,13 @@ async def run_launch_cta_tracking_with_page(
                     ),
                     duration_s=max(0.0, time.time() - click_started),
                     selector=launch_selector,
-                    tracking=tracking_summary,
+                    tracking=(
+                        f"{len(link_calls)} Launch call(s), link_type={link_type}"
+                        if has_link_tracking
+                        else f"{len(link_calls)} call(s), none with link tracking"
+                        if link_calls
+                        else "NONE"
+                    ),
                     note="; ".join(launch_notes) if launch_notes else None,
                     interaction_type=_entry_interaction_filter_key(entry),
                 )
@@ -2377,10 +2332,6 @@ async def run_launch_cta_tracking_with_page(
                     link_beacons=link_beacons,
                     inventory_item=inventory_item,
                     datalayer_pushes=datalayer_pushes,
-                    miss_reason_code=miss_reason_code,
-                    miss_reason=miss_reason,
-                    window_calls=window_snapshot,
-                    selector_info=dict(btn_selector_info or {}),
                 )
             )
             await asyncio.sleep(0.5)
@@ -2868,9 +2819,12 @@ async def run_cta_tracking_analysis_with_page(
     captured = []
     SAME_PAGE_MODE = True
     PAGE_LOAD_WAIT_SECS = 5.0
-    # Max post-click observation window; wait early-exits when link-click XDM arrives.
     BUTTON_CLICK_WINDOW_SECS = 3.0
-    CTA_CLICK_TIMEOUT_MS = 8000
+    # Fail fast on actionability, then force, then DOM click. Hero carousel CTAs
+    # (e.g. xerabank "Open an Account") often hang Playwright at locator.nth(N) while
+    # a real click / el.click() still fires alloy /ee linkClicks.
+    CTA_CLICK_TIMEOUT_MS = 2500
+    CTA_FORCE_CLICK_TIMEOUT_MS = 2500
     MAX_CTA_PROBES = 40
 
     def _is_aep_url(u: str) -> bool:
@@ -2910,7 +2864,136 @@ async def run_cta_tracking_analysis_with_page(
                 return None
         return ctx
 
-    async def _click_cta_same_page(btn, context_obj):
+    async def _pause_page_carousels() -> None:
+        """Stop autoplay so hero CTAs stay on the active slide during the click."""
+        try:
+            await page.evaluate(
+                """() => {
+                  document.querySelectorAll('.swiper').forEach((el) => {
+                    try {
+                      if (el.swiper && el.swiper.autoplay && el.swiper.autoplay.stop) {
+                        el.swiper.autoplay.stop();
+                      }
+                    } catch (e) {}
+                  });
+                  if (window.jQuery) {
+                    try {
+                      window.jQuery('.slick-slider').slick('slickPause');
+                    } catch (e) {}
+                  }
+                  document.querySelectorAll(
+                    '[data-carousel], [class*="carousel"], [class*="slider"]'
+                  ).forEach((el) => {
+                    try { el.style.setProperty('animation-play-state', 'paused'); } catch (e) {}
+                  });
+                }"""
+            )
+        except Exception:
+            pass
+
+    async def _reveal_cta_in_carousel(btn) -> None:
+        """Activate the slide that owns this CTA so Playwright (and humans) can click it."""
+        try:
+            await btn.evaluate(
+                """(el) => {
+                  const slide = el.closest(
+                    '.swiper-slide, .slick-slide, [data-swiper-slide-index], [data-slick-index], '
+                    + '.carousel-item, [class*="carousel-item"], [class*="slide"]'
+                  );
+                  if (slide) {
+                    const swiperHost = slide.closest('.swiper');
+                    const swiper = swiperHost && swiperHost.swiper;
+                    if (swiper && typeof swiper.slideTo === 'function') {
+                      try { if (swiper.autoplay && swiper.autoplay.stop) swiper.autoplay.stop(); } catch (e) {}
+                      let idx = Number(slide.getAttribute('data-swiper-slide-index'));
+                      if (!(idx >= 0) && slide.parentElement) {
+                        idx = Array.prototype.indexOf.call(slide.parentElement.children, slide);
+                      }
+                      if (idx >= 0) swiper.slideTo(idx, 0);
+                    }
+                    const slickHost = slide.closest('.slick-slider');
+                    if (slickHost && window.jQuery) {
+                      try {
+                        const $ = window.jQuery;
+                        const idx = Number(slide.getAttribute('data-slick-index'));
+                        if (idx >= 0) $(slickHost).slick('slickGoTo', idx, true);
+                      } catch (e) {}
+                    }
+                    try {
+                      slide.classList.add('active', 'is-active', 'swiper-slide-active');
+                      if (slide.parentElement) {
+                        Array.from(slide.parentElement.children).forEach((sib) => {
+                          if (sib !== slide) {
+                            sib.classList.remove('active', 'is-active', 'swiper-slide-active');
+                          }
+                        });
+                      }
+                    } catch (e) {}
+                    try {
+                      const parent = slide.parentElement;
+                      if (parent) {
+                        parent.scrollLeft = Math.max(
+                          0,
+                          slide.offsetLeft - (parent.clientWidth - slide.clientWidth) / 2
+                        );
+                      }
+                    } catch (e) {}
+                    slide.scrollIntoView({block: 'center', inline: 'nearest'});
+                  }
+                  el.scrollIntoView({block: 'center', inline: 'nearest'});
+                }"""
+            )
+        except Exception:
+            try:
+                await btn.evaluate(
+                    "el => el.scrollIntoView({block: 'center', inline: 'nearest'})"
+                )
+            except Exception:
+                pass
+
+    async def _js_dom_click(target, preferred_label: str = "") -> None:
+        """Fire a real DOM click — bypasses Playwright actionability (carousel overlays)."""
+        label = str(preferred_label or "").strip()
+        # Prefer clicking by visible text so we don't depend on a stale nth(N) locator.
+        if label:
+            clicked = await page.evaluate(
+                """(want) => {
+                  const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                  const wantN = norm(want);
+                  if (!wantN) return false;
+                  const nodes = Array.from(
+                    document.querySelectorAll('a, button, [role="button"], [role="link"]')
+                  );
+                  const nameOf = (node) => norm(
+                    node.getAttribute('aria-label')
+                    || node.innerText
+                    || node.textContent
+                    || ''
+                  );
+                  let el = nodes.find((node) => nameOf(node) === wantN);
+                  if (!el && wantN.length >= 8) {
+                    el = nodes.find((node) => nameOf(node).includes(wantN));
+                  }
+                  if (!el) return false;
+                  try {
+                    el.scrollIntoView({block: 'center', inline: 'nearest'});
+                  } catch (e) {}
+                  el.click();
+                  return true;
+                }""",
+                label,
+            )
+            if clicked:
+                return
+        await target.evaluate(
+            """(el) => {
+              try { el.scrollIntoView({block: 'center', inline: 'nearest'}); } catch (e) {}
+              const owner = (el.closest && el.closest('a,button,[role="button"],[role="link"]')) || el;
+              owner.click();
+            }"""
+        )
+
+    async def _click_cta_same_page(btn, context_obj, preferred_label: str = ""):
         errors: List[str] = []
         popup_page = None
         navigated = False
@@ -2932,46 +3015,69 @@ async def run_cta_tracking_analysis_with_page(
         href = str(meta.get("href") or "")
         target = str(meta.get("target") or "")
 
+        async def _after_click_navigate(before_url: str) -> bool:
+            await asyncio.sleep(1.0)
+            after_url = ""
+            try:
+                after_url = page.url or ""
+            except Exception:
+                after_url = ""
+            if before_url and after_url and after_url != before_url:
+                await page.goto(before_url, wait_until="domcontentloaded", timeout=30000)
+                # Absorb the restore's page-view beacon so it can't land in the next CTA window.
+                await asyncio.sleep(2.5)
+                return True
+            return False
+
+        async def _try_playwright_click(*, force: bool, timeout_ms: int) -> None:
+            await _reveal_cta_in_carousel(btn)
+            await asyncio.sleep(0.2)
+            await btn.click(timeout=timeout_ms, force=force)
+
         if SAME_PAGE_MODE and tag == "a" and _anchor_navigates_document(href) and context_obj is not None:
             aep_real_nav_click = str(platform or "").strip().lower() == "aep_websdk"
             if not aep_real_nav_click:
                 try:
                     if target == "_blank":
                         async with context_obj.expect_page(timeout=10000) as new_page_event:
-                            await btn.click(timeout=CTA_CLICK_TIMEOUT_MS)
+                            await _try_playwright_click(
+                                force=False, timeout_ms=CTA_CLICK_TIMEOUT_MS
+                            )
                     else:
                         async with context_obj.expect_page(timeout=10000) as new_page_event:
-                            await btn.click(timeout=CTA_CLICK_TIMEOUT_MS, modifiers=["Control"])
+                            await btn.click(
+                                timeout=CTA_CLICK_TIMEOUT_MS, modifiers=["Control"]
+                            )
                     popup_page = await new_page_event.value
                     return True, errors, popup_page, True
                 except Exception as e:
                     errors.append(f"same_page_new_tab_failed: {e}")
-            # AEP: mirror a real same-tab navigation click. Ctrl+new-tab let Luma-style demos
-            # false-PASS when alloy fires linkClicks only for the synthetic tab open while manual
-            # clicks only produce the destination page-view (web.webPageDetails.pageView).
-            try:
-                before_url = ""
+            # AEP: real same-tab navigation click (not Ctrl+new-tab). Playwright often fails
+            # actionability on partially covered hero CTAs — finish with a DOM el.click() so
+            # alloy still emits the linkClicks /ee beacon the audit needs to score.
+            attempts = (
+                ("click", False, CTA_CLICK_TIMEOUT_MS),
+                ("force_click", True, CTA_FORCE_CLICK_TIMEOUT_MS),
+                ("js_click", None, 0),
+            )
+            for kind, force, timeout_ms in attempts:
                 try:
-                    before_url = page.url or ""
-                except Exception:
                     before_url = ""
-                await btn.click(timeout=CTA_CLICK_TIMEOUT_MS if aep_real_nav_click else 3000)
-                await asyncio.sleep(1.0)
-                after_url = ""
-                try:
-                    after_url = page.url or ""
-                except Exception:
-                    after_url = ""
-                if before_url and after_url and after_url != before_url:
-                    navigated = True
-                    await page.goto(before_url, wait_until="domcontentloaded", timeout=30000)
-                    # Absorb the restore's page-view beacon here so it can't fall into the
-                    # NEXT candidate's click window and read as that CTA's tracking.
-                    await asyncio.sleep(2.5)
-                return True, errors, None, navigated
-            except Exception as e2:
-                errors.append(f"fallback_click_failed: {e2}")
-                return False, errors, None, False
+                    try:
+                        before_url = page.url or ""
+                    except Exception:
+                        before_url = ""
+                    if kind == "js_click":
+                        await _reveal_cta_in_carousel(btn)
+                        await asyncio.sleep(0.15)
+                        await _js_dom_click(btn, preferred_label=preferred_label)
+                    else:
+                        await _try_playwright_click(force=bool(force), timeout_ms=timeout_ms)
+                    navigated = await _after_click_navigate(before_url)
+                    return True, errors, None, navigated
+                except Exception as e2:
+                    errors.append(f"{kind}_failed: {e2}")
+            return False, errors, None, False
 
         for force in (False, True):
             try:
@@ -2979,7 +3085,10 @@ async def run_cta_tracking_analysis_with_page(
                     before_click_url = page.url or ""
                 except Exception:
                     before_click_url = ""
-                await btn.click(timeout=CTA_CLICK_TIMEOUT_MS, force=force)
+                await _try_playwright_click(
+                    force=force,
+                    timeout_ms=CTA_FORCE_CLICK_TIMEOUT_MS if force else CTA_CLICK_TIMEOUT_MS,
+                )
                 try:
                     after_click_url = page.url or ""
                 except Exception:
@@ -2993,6 +3102,19 @@ async def run_cta_tracking_analysis_with_page(
                 return True, errors, None, navigated
             except Exception as e:
                 errors.append(f"click_failed{'_force' if force else ''}: {e}")
+        try:
+            before_url = ""
+            try:
+                before_url = page.url or ""
+            except Exception:
+                before_url = ""
+            await _reveal_cta_in_carousel(btn)
+            await _js_dom_click(btn, preferred_label=preferred_label)
+            if before_url:
+                navigated = await _after_click_navigate(before_url)
+            return True, errors, None, navigated
+        except Exception as e:
+            errors.append(f"js_click_failed: {e}")
         return False, errors, None, False
 
     async def _restore_page_after_cta_click(landing_url: str) -> None:
@@ -3116,6 +3238,7 @@ async def run_cta_tracking_analysis_with_page(
             cta_filter_keys=cta_filter_keys,
             max_entries=MAX_CTA_PROBES,
         )
+        await _pause_page_carousels()
         _cta_cap = _env_max_aep_cta_clicks() if max_ctas is None else max_ctas
         packed_button_entries = _apply_cta_cap(packed_button_entries, _cta_cap, audit_logger)
         successful = 0
@@ -3237,6 +3360,19 @@ async def run_cta_tracking_analysis_with_page(
                 t0 = time.time()
                 btn_selector_info: Dict[str, Any] = {}
                 btn_label = await _get_clean_cta_label(btn)
+                # Skip tel:/WhatsApp — specialized probes own those rows (avoids duplicate
+                # Text link click + Click to phone/WhatsApp for the same control).
+                try:
+                    btn_href = str(element_metadata.get("href") or "") or await _locator_href(btn)
+                except Exception:
+                    btn_href = ""
+                if specialized_exit_link_filter_key(btn_href):
+                    if audit_logger:
+                        audit_logger.info(
+                            f"AEP CTA button {i+1} skipped: exit-link '{btn_label}' "
+                            f"(owned by phone/whatsapp probe)"
+                        )
+                    continue
                 label_key = btn_label.strip().lower()
                 if _should_skip_repeat_failure(
                     label_key, last_failed_label, consecutive_same_label_failures
@@ -3322,117 +3458,50 @@ async def run_cta_tracking_analysis_with_page(
                 )
                 if btn_label:
                     element_metadata["action_label"] = btn_label
-                try:
-                    async with attempt_deadline(CTA_ATTEMPT_MAX_SECS):
-                        clicked, click_errors, popup_page, click_navigated = await _click_cta_same_page(btn, page_context)
-                        if popup_page:
-                            click_navigated = True
-                        if audit_logger:
-                            for err in click_errors:
-                                audit_logger.info(f"AEP CTA button {i+1} click warning: {err}")
-                        if not clicked:
-                            if label_key and label_key == last_failed_label:
-                                consecutive_same_label_failures += 1
-                            else:
-                                last_failed_label = label_key
-                                consecutive_same_label_failures = 1
-                            scenarios.append(
-                                {
-                                    "scenario_id": f"aep_cta_{i+1}",
-                                    "scenario_title": f"AEP Button Click - {btn_label}",
-                                    "status": "FAIL",
-                                    "evidence": prepend_cta_metadata_evidence(
-                                        [
-                                            f"requested_url={requested_url}",
-                                            f"landed_url={landed_url or 'N/A'}",
-                                        ],
-                                        label=btn_label,
-                                        section_heading=cta_ctx.get("section_heading", ""),
-                                        placement_label=cta_ctx.get("placement_label", ""),
-                                    ),
-                                    "ui_details": build_cta_prescriptive_ui_details(
-                                        status="FAIL",
-                                        label=btn_label,
-                                        section=cta_ctx.get("section_heading", ""),
-                                        click_failed=True,
-                                        platform=platform,
-                                    ),
-                                    "details": (
-                                        "Could not simulate CTA click: "
-                                        + ("; ".join(click_errors) if click_errors else "click_failed")
-                                    ),
-                                    "recommendation": "Ensure the CTA is visible, enabled, and clickable in the audit browser.",
-                                    "interaction_filter_key": filter_key,
-                                    "element_metadata": element_metadata,
-                                    "source_url": requested_url,
-                                    "reason_code": "click_failed",
-                                }
-                            )
-                            if detection_run is not None:
-                                detection_run.interaction_attempt(
-                                    url=url,
-                                    stage="cta_tracking",
-                                    action="click",
-                                    label=btn_label,
-                                    index=i + 1,
-                                    outcome="failed",
-                                    duration_s=max(0.0, time.time() - t0),
-                                    selector=btn_selector_info.get("selector"),
-                                    tracking=None,
-                                    note="; ".join(click_errors) if click_errors else "click_failed",
-                                    interaction_type=filter_key,
-                                )
-                            await _dismiss_open_overlay(f"after failed click {i+1}")
-                            continue
-                        last_failed_label = ""
-                        consecutive_same_label_failures = 0
-                        from core.platform.aep_websdk.xdm_utils import (
-                            aep_hits_have_page_view_evidence,
-                            aep_post_data_is_link_click_evidence,
-                            dedupe_aep_hits_by_payload,
-                            describe_aep_cta_miss_reason,
-                            enrich_aep_cta_hits_link_click_fields,
-                        )
-
-                        def _aep_window_has_link_click() -> bool:
-                            return any(
-                                aep_post_data_is_link_click_evidence(str(c.get("post_data") or ""))
-                                for c in captured
-                                if isinstance(c, dict) and c.get("ts", 0) >= t0
-                            )
-
-                        await _wait_for_cta_tracking(
-                            _aep_window_has_link_click,
-                            max_seconds=BUTTON_CLICK_WINDOW_SECS,
-                            step_seconds=LAUNCH_CTA_POST_CLICK_STEP_SECS,
-                        )
-                        t1 = time.time()
-                        if popup_page:
-                            try:
-                                await popup_page.close()
-                            except Exception as e:
-                                if audit_logger:
-                                    audit_logger.info(f"AEP CTA button {i+1} popup close warning: {e}")
-                        await _restore_page_after_cta_click(landed_url or requested_url)
-                except AttemptDeadlineExceeded:
+                await _pause_page_carousels()
+                clicked, click_errors, popup_page, click_navigated = await _click_cta_same_page(
+                    btn, page_context, preferred_label=btn_label
+                )
+                if popup_page:
+                    click_navigated = True
+                if audit_logger:
+                    for err in click_errors:
+                        audit_logger.info(f"AEP CTA button {i+1} click warning: {err}")
+                if not clicked:
+                    if label_key and label_key == last_failed_label:
+                        consecutive_same_label_failures += 1
+                    else:
+                        last_failed_label = label_key
+                        consecutive_same_label_failures = 1
                     scenarios.append(
                         {
                             "scenario_id": f"aep_cta_{i+1}",
                             "scenario_title": f"AEP Button Click - {btn_label}",
                             "status": "FAIL",
-                            "evidence": [
-                                f"reason_code=attempt_timeout",
-                                f"requested_url={requested_url}",
-                            ],
-                            "details": (
-                                f"CTA attempt exceeded {CTA_ATTEMPT_MAX_SECS:.0f}s "
-                                "(attempt_timeout)."
+                            "evidence": prepend_cta_metadata_evidence(
+                                [
+                                    f"requested_url={requested_url}",
+                                    f"landed_url={landed_url or 'N/A'}",
+                                ],
+                                label=btn_label,
+                                section_heading=cta_ctx.get("section_heading", ""),
+                                placement_label=cta_ctx.get("placement_label", ""),
                             ),
-                            "recommendation": "Investigate overlays/navigation blocking the CTA click path.",
+                            "ui_details": build_cta_prescriptive_ui_details(
+                                status="FAIL",
+                                label=btn_label,
+                                section=cta_ctx.get("section_heading", ""),
+                                click_failed=True,
+                                platform=platform,
+                            ),
+                            "details": (
+                                "Could not simulate CTA click: "
+                                + ("; ".join(click_errors) if click_errors else "click_failed")
+                            ),
+                            "recommendation": "Ensure the CTA is visible, enabled, and clickable in the audit browser.",
                             "interaction_filter_key": filter_key,
                             "element_metadata": element_metadata,
                             "source_url": requested_url,
-                            "reason_code": "attempt_timeout",
                         }
                     )
                     if detection_run is not None:
@@ -3442,18 +3511,35 @@ async def run_cta_tracking_analysis_with_page(
                             action="click",
                             label=btn_label,
                             index=i + 1,
-                            outcome="timeout",
+                            outcome="failed",
                             duration_s=max(0.0, time.time() - t0),
                             selector=btn_selector_info.get("selector"),
-                            tracking="attempt_timeout",
-                            note=f"exceeded {CTA_ATTEMPT_MAX_SECS:.0f}s",
+                            tracking=None,
+                            note="; ".join(click_errors) if click_errors else "click_failed",
                             interaction_type=filter_key,
                         )
-                    await _dismiss_open_overlay(f"after attempt_timeout {i+1}")
+                    await _dismiss_open_overlay(f"after failed click {i+1}")
                     continue
+                last_failed_label = ""
+                consecutive_same_label_failures = 0
+                await asyncio.sleep(BUTTON_CLICK_WINDOW_SECS)
+                t1 = time.time()
+                if popup_page:
+                    try:
+                        await popup_page.close()
+                    except Exception as e:
+                        if audit_logger:
+                            audit_logger.info(f"AEP CTA button {i+1} popup close warning: {e}")
+                await _restore_page_after_cta_click(landed_url or requested_url)
                 # Recover sendBeacon /collect link-clicks (Blob bodies the network listener can't read)
                 # so a CTA tracked only via sendBeacon isn't a false negative. Shaped like network hits
                 # and time-windowed, so the filter below treats them identically.
+                captured.extend(await _read_sendbeacon_aep_hits(page, t0, t1))
+                raw_window_hits = [c for c in captured if t0 <= c["ts"] <= t1]
+                hits = list(raw_window_hits)
+                # Keep only beacons that positively carry link-click XDM. Page-view-only payloads
+                # (web.webPageDetails.pageView — common when a CTA navigates and alloy flushes a
+                # destination page-view into the click window, e.g. Luma demo) must not count.
                 from core.platform.aep_websdk.xdm_utils import (
                     aep_hits_have_page_view_evidence,
                     aep_post_data_is_link_click_evidence,
@@ -3461,12 +3547,7 @@ async def run_cta_tracking_analysis_with_page(
                     describe_aep_cta_miss_reason,
                     enrich_aep_cta_hits_link_click_fields,
                 )
-                captured.extend(await _read_sendbeacon_aep_hits(page, t0, t1))
-                raw_window_hits = [c for c in captured if t0 <= c["ts"] <= t1]
-                hits = list(raw_window_hits)
-                # Keep only beacons that positively carry link-click XDM. Page-view-only payloads
-                # (web.webPageDetails.pageView — common when a CTA navigates and alloy flushes a
-                # destination page-view into the click window, e.g. Luma demo) must not count.
+
                 raw_window_hits = dedupe_aep_hits_by_payload(raw_window_hits)
                 hits = [
                     h for h in hits
@@ -3956,8 +4037,6 @@ def _generate_cta_scenarios(
         # Determine result and status
         ui_details = ""  # Simple UI-friendly details
         exit_link = False
-        miss_code = None
-        miss_msg = None
 
         if worker_result.success:
             # s.tl() link tracking call was fired
@@ -4006,34 +4085,16 @@ def _generate_cta_scenarios(
                 recommendation = "Implement button click tracking properly"
             
         else:
-            # No s.tl() link tracking call fired — exact miss reason when available
-            miss_msg = getattr(worker_result, "miss_reason", None)
-            miss_code = getattr(worker_result, "miss_reason_code", None)
-            if not miss_msg:
-                window_calls = getattr(worker_result, "window_calls", None) or []
-                miss_code, miss_msg = describe_launch_cta_miss_reason(
-                    window_calls,
-                    click_error=worker_result.error,
-                    timed_out=worker_result.timeout_occurred,
-                    navigated=worker_result.navigation_occurred,
-                )
-            result_text = miss_msg or "No s.tl() link tracking call fired for button interaction"
+            # No s.tl() link tracking call fired
+            result_text = "No s.tl() link tracking call fired for button interaction"
             status = "FAIL"
             ui_details = "Button Click - No tracking call fired"  # Simple for UI
-            if miss_code == "tracking_not_interaction":
-                ui_details = "Button Click - Page-view only (no s.tl link)"
-            elif miss_code == "no_tracking_request":
-                ui_details = "Button Click - No `/b/ss/` call in window"
-            elif miss_code == "click_failed":
-                ui_details = "Button Click - Click failed"
-
+            
             details_parts.append(f"Result: {result_text}")
-            if miss_code:
-                details_parts.append(f"Reason code: {miss_code}")
-
+            
             if worker_result.error:
                 details_parts.append(f"Error: {worker_result.error}")
-
+            
             recommendation = "Implement button click tracking properly"
         
         # Create single comprehensive scenario per interaction
@@ -4063,79 +4124,23 @@ def _generate_cta_scenarios(
             "popup": "Popup Tracking",
         }
         subtype_label = subtype_titles.get(filter_key, "Button Click")
-        evidence_rows = [
-            f"Button: {worker_result.button_info}",
-            *( [f'Placement: "{placement_heading}"'] if placement_heading else [] ),
-            *( [f'Section: "{section_heading}"'] if section_heading else [] ),
-            f"Tracking calls: {worker_result.tracking_calls}",
-            f"Link tracking: {'Yes - ' + worker_result.link_type if worker_result.has_link_tracking else 'No'}"
-        ]
-        fail_miss_code = miss_code if status == "FAIL" else None
-        fail_miss_msg = miss_msg if status == "FAIL" else None
-        if status == "FAIL" and not fail_miss_code:
-            fail_miss_code = getattr(worker_result, "miss_reason_code", None)
-            fail_miss_msg = getattr(worker_result, "miss_reason", None)
-        if fail_miss_code:
-            evidence_rows.append(f"reason_code={fail_miss_code}")
-        if fail_miss_msg:
-            evidence_rows.append(f"miss_reason={fail_miss_msg}")
-
-        # Phase 1: stamp live durable selector on every Launch CTA scenario (not only
-        # prescriptive enrich). Inventory is fallback when live capture returned {}.
-        row_meta: Dict[str, Any] = {
-            "control_label": button_name,
-        }
-        if section_heading:
-            row_meta["section_heading"] = section_heading
-        if placement_heading:
-            row_meta["placement_id"] = placement_heading
-        if isinstance(inventory_item, dict):
-            inv_meta = inventory_item.get("element_metadata") or {}
-            inv_element = inventory_item.get("element") or {}
-            if inventory_item.get("discovery_id"):
-                row_meta["discovery_id"] = inventory_item.get("discovery_id")
-            for key in (
-                "link_kind",
-                "interaction_kind",
-                "tag",
-                "href",
-                "class",
-                "parent_container",
-                "aria_haspopup",
-                "id",
-                "data_attrs",
-            ):
-                value = inv_meta.get(key) if inv_meta.get(key) not in (None, "") else inv_element.get(key)
-                if value not in (None, "") and key not in row_meta:
-                    row_meta[key] = value
-            if inv_meta.get("placement_id") and not row_meta.get("placement_id"):
-                row_meta["placement_id"] = inv_meta["placement_id"]
-            if inv_meta.get("section_heading") and not row_meta.get("section_heading"):
-                row_meta["section_heading"] = inv_meta["section_heading"]
-        from core.interaction.element_selector import merge_live_selector_into_metadata
-
-        row_meta = merge_live_selector_into_metadata(
-            row_meta,
-            selector_info=getattr(worker_result, "selector_info", None),
-            inventory_item=inventory_item if isinstance(inventory_item, dict) else None,
-        )
-
         scenario_dict = {
             "scenario_id": f"{interaction_id}",
             "scenario_title": button_name or f"{subtype_label} - Interaction {i+1}",
             "status": status,
             "category": subtype_categories.get(filter_key, "Button Click Tracking"),
             "interaction_filter_key": filter_key,
-            "element_metadata": row_meta,
-            "evidence": evidence_rows,
+            "evidence": [
+                f"Button: {worker_result.button_info}",
+                *( [f'Placement: "{placement_heading}"'] if placement_heading else [] ),
+                *( [f'Section: "{section_heading}"'] if section_heading else [] ),
+                f"Tracking calls: {worker_result.tracking_calls}",
+                f"Link tracking: {'Yes - ' + worker_result.link_type if worker_result.has_link_tracking else 'No'}"
+            ],
             "details": "\n".join(details_parts),  # Full details for CSV
             "recommendation": recommendation
         }
-        if fail_miss_code:
-            scenario_dict["reason_code"] = fail_miss_code
-        if fail_miss_msg:
-            scenario_dict["miss_reason"] = fail_miss_msg
-
+        
         # Add simplified UI details for FAIL/WARN scenarios only
         if ui_details and status in ["FAIL", "WARN"]:
             scenario_dict["ui_details"] = ui_details

@@ -18,6 +18,28 @@ logger = logging.getLogger(__name__)
 MAX_BACK_TO_TOP_PROBES = 2
 
 
+async def _live_control_label(control, fallback: str = "Back to top") -> str:
+    """Prefer aria-label / visible text so XDM name attribution matches alloy."""
+    try:
+        live = await control.evaluate(
+            """(el) => {
+              const pick = (v) => String(v || '').replace(/\\s+/g, ' ').trim();
+              return (
+                pick(el.getAttribute('aria-label'))
+                || pick(el.getAttribute('title'))
+                || pick(el.innerText)
+                || pick(el.textContent)
+                || ''
+              );
+            }"""
+        )
+        if str(live or "").strip():
+            return str(live).strip()
+    except Exception:
+        pass
+    return fallback
+
+
 async def _config_click_to_top_targets(
     page,
     project_config: Optional[Dict[str, Any]] = None,
@@ -26,7 +48,7 @@ async def _config_click_to_top_targets(
     targets: List[Tuple[Any, Optional[Dict[str, Any]]]] = []
     for entry in cfg["back_to_top_controls"]:
         selector = str(entry.get("selector") or "").strip()
-        label = str(entry.get("label") or "Back to top").strip()
+        fallback_label = str(entry.get("label") or "Back to top").strip()
         if not selector:
             continue
         locator = page.locator(selector)
@@ -35,7 +57,10 @@ async def _config_click_to_top_targets(
             control = locator.nth(index)
             try:
                 if await control.is_visible():
-                    targets.append((control, {"element": {"text": label, "control_label": label}}))
+                    label = await _live_control_label(control, fallback_label)
+                    targets.append(
+                        (control, {"element": {"text": label, "control_label": label}})
+                    )
             except Exception:
                 continue
     return targets
@@ -100,7 +125,8 @@ async def run_click_to_top_probe(
     for control, item in targets:
         if tested >= MAX_BACK_TO_TOP_PROBES:
             break
-        label = discovery_label(item, fallback="Back to top") if item else "Back to top"
+        fallback = discovery_label(item, fallback="Back to top") if item else "Back to top"
+        label = await _live_control_label(control, fallback)
         matched_count += 1
         if len(matched_samples) < 3:
             matched_samples.append(
@@ -128,7 +154,12 @@ async def run_click_to_top_probe(
                 continue
 
             async def _click(target=control) -> None:
-                await target.click(timeout=5000)
+                # Prefer a short actionability wait, then force — overlays/sticky bars often
+                # cover back-to-top without blocking alloy's click handler.
+                try:
+                    await target.click(timeout=2500)
+                except Exception:
+                    await target.click(timeout=2500, force=True)
 
             from core.interaction.element_selector import stamp_live_selector_on_element
 

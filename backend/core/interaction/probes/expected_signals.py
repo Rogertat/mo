@@ -29,6 +29,7 @@ interaction-shaped fired at all.
 
 from __future__ import annotations
 
+import re
 from typing import Dict, List, Optional
 
 from core.interaction.probes.beacon_capture import CaptureResult
@@ -37,6 +38,14 @@ from util.aep_xdm_utils import (
     has_web_interaction_link_click,
     parse_aep_post_data,
     push_is_xdm_interaction,
+)
+
+# Probe config / inventory often labels the same control "Scroll to top" while alloy
+# names it after aria-label "Back to top" (and vice versa). Treat the family as one control.
+_CLICK_TO_TOP_LABEL_RE = re.compile(
+    r"^(?:(?:scroll|back|return|go)\s+)?(?:to\s+)?top"
+    r"(?:\s+of\s+(?:the\s+)?(?:page|site))?$",
+    re.IGNORECASE,
 )
 
 SIGNAL_LINK_CLICK = "link_click"
@@ -146,18 +155,38 @@ def _link_click_names(pushes: List[dict]) -> List[str]:
     return names
 
 
-def _name_relates_to_control(name: str, control_label: str) -> bool:
+def _is_click_to_top_label(value: str) -> bool:
+    return bool(_CLICK_TO_TOP_LABEL_RE.match(_normalize_text(value)))
+
+
+def _name_relates_to_control(
+    name: str,
+    control_label: str,
+    *,
+    interaction_filter_key: str = "",
+) -> bool:
     """True when a captured link-click's ``webInteraction.name`` plausibly IS this control.
 
     alloy names a link click after the element's text/aria-label, so the two normally coincide;
     container-based probes (a form) carry the container's text, which CONTAINS the submit button's
     name. Substring in either direction covers both without demanding an exact match.
+
+    For ``click_to_top``, also equate synonym labels (Scroll to top ↔ Back to top).
     """
     beacon = _normalize_text(name)
     control = _normalize_text(control_label)
-    if not beacon or not control:
-        return True  # nothing to compare — don't manufacture a mismatch
-    return beacon in control or control in beacon
+    if not control:
+        return True  # probe didn't supply a label — can't attribute further
+    if not beacon:
+        # Named control + anonymous linkClicks is how leftover beacons false-PASS click-to-top
+        # / CTA probes when the site never tracked that control.
+        return False
+    if beacon in control or control in beacon:
+        return True
+    key = str(interaction_filter_key or "").strip().lower()
+    if key == "click_to_top" and _is_click_to_top_label(beacon) and _is_click_to_top_label(control):
+        return True
+    return False
 
 
 def aep_signal_verdict(
@@ -186,13 +215,28 @@ def aep_signal_verdict(
             # on the interactions bench 2026-07-12, where a hamburger button "passed" on the beacon
             # of a menu anchor clicked by the previous probe.
             names = _link_click_names(pushes)
-            if names and not any(_name_relates_to_control(n, control_label) for n in names):
-                return (
-                    "FAIL",
-                    "Link-click XDM was captured but it names another element "
-                    f"({', '.join(sorted(set(names))[:3])}) — no tracking attributable to this "
-                    "control's interaction",
-                )
+            control = _normalize_text(control_label)
+            if control:
+                if not names:
+                    return (
+                        "FAIL",
+                        "Link-click XDM was captured but has no webInteraction.name — "
+                        "cannot attribute tracking to this control",
+                    )
+                if not any(
+                    _name_relates_to_control(
+                        n,
+                        control_label,
+                        interaction_filter_key=interaction_filter_key,
+                    )
+                    for n in names
+                ):
+                    return (
+                        "FAIL",
+                        "Link-click XDM was captured but it names another element "
+                        f"({', '.join(sorted(set(names))[:3])}) — no tracking attributable to this "
+                        "control's interaction",
+                    )
             if aep_link_clicks_are_exit_only(pushes):
                 return (
                     "WARN",
