@@ -162,6 +162,19 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
         "data_element_name": "AEP Heal - Scroll Depth XDM",
         "rule_name": "AEP Heal - Scroll Depth sendEvent",
     },
+    # Horizontal product-strip scroll (e.g. #product-scroll / .horizontal-scroll-track). Distinct
+    # from vertical scroll depth: listens to scrollLeft on dedicated tracks and stamps
+    # web.webInteraction.name as H-25% / H-50% / H-75% / H-100%.
+    "aep_horizontal_scroll": {
+        "issue": "Horizontal scroll engagement not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks",
+        "event_type": "web.webinteraction.scroll",
+        "web_interaction_type": "other",
+        "web_interaction_name": SCROLL_PERCENT_TOKEN,
+        "trigger": "horizontalscroll",
+        "data_element_name": "AEP Heal - Horizontal Scroll XDM",
+        "rule_name": "AEP Heal - Horizontal Scroll sendEvent",
+    },
     "aep_commerce_events_classified": {
         "issue": "Commerce events (product view / cart / purchase) not sent to AEP",
         "xdm_path": "commerce.productViews",
@@ -648,6 +661,7 @@ AEP_RECIPE_ALIASES = {
     "aep_click_tracking_classified": "aep_button_click_tracking",
     "aep_form_interaction_tracking": "aep_form_submit_classified",
     "aep_scroll_tracking_classified": "aep_scroll_depth",
+    "horizontal_scroll_tracking": "aep_horizontal_scroll",
     # Click-family probe ids that contain no healable keyword (so the keyword fallback misses them).
     # They map to DEDICATED dropdown/location recipes whose selectors actually fire on the real
     # controls — better than Adobe's generic Button/CTA mapping — and avoid the same-recipe dedup
@@ -685,6 +699,8 @@ _AEP_KEYWORD_RECIPE = (
     (("duplicate", "dedupe"), "aep_duplicate_events"),
     (("excessive", "throttle"), "aep_excessive_firing"),
     (("search",), "aep_internal_search_classified"),
+    # Horizontal before the generic ("scroll",) so horizontal_scroll_* scenario ids route right.
+    (("horizontal_scroll", "horizontalscroll"), "aep_horizontal_scroll"),
     (("scroll",), "aep_scroll_depth"),
     (("hover",), "aep_hover_tracking"),
     # Specific form PHASES before the generic ("form",) fallback, so phase variant labels route right
@@ -763,7 +779,7 @@ _AEP_FILTER_KEY_RECIPE: Dict[str, str] = {
     "click_to_top": "aep_button_click_tracking",
     "page_load": "aep_page_view",
     "scroll": "aep_scroll_depth",
-    "horizontal_scroll": "aep_scroll_depth",
+    "horizontal_scroll": "aep_horizontal_scroll",
     "infinite_scroll": "aep_scroll_depth",
     "sticky_scroll": "aep_scroll_depth",
     "scroll_reveal_animation": "aep_scroll_depth",

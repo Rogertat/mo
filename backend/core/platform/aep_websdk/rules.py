@@ -321,6 +321,8 @@ TRIGGER_EVENT_DELEGATES = {
     "pageload": CORE_PAGE_LOAD_EVENT_DELEGATE,
     "submit": CORE_SUBMIT_EVENT_DELEGATE,
     "scroll": CORE_CUSTOM_CODE_EVENT_DELEGATE,
+    # Horizontal product-strip scroll (scrollLeft on .horizontal-scroll-track / #product-scroll).
+    "horizontalscroll": CORE_CUSTOM_CODE_EVENT_DELEGATE,
     "mouseover": CORE_HOVER_EVENT_DELEGATE,
     "focus": CORE_FOCUS_EVENT_DELEGATE,
     "dropdown": CORE_CLICK_EVENT_DELEGATE,
@@ -461,6 +463,88 @@ def scroll_depth_event_source() -> str:
     )
 
 
+def horizontal_scroll_depth_event_source() -> str:
+    """Custom-code EVENT source for *horizontal* scroll milestones (25 / 50 / 75 / 100).
+
+    Listens on dedicated horizontal tracks (e.g. ``#product-scroll .horizontal-scroll-track``,
+    ``.horizontal-scroll-section``) — NOT the window vertical scroll. Fires once per
+    milestone as ``scrollLeft`` advances; stamps ``window.__aepHealScrollPercent`` as
+    ``H-25%`` / ``H-50%`` / … so reporting can distinguish from vertical depth.
+    """
+    return (
+        "var SELECTOR = '#product-scroll .horizontal-scroll-track, .horizontal-scroll-track, "
+        "#product-scroll, .horizontal-scroll-section .horizontal-scroll-track, "
+        "[data-horizontal-scroll], [class*=\"horizontal-scroll\" i]';\n"
+        "var milestones = [25, 50, 75, 100];\n"
+        "var attached = [];\n"
+        "function isTrack(el) {\n"
+        "  try {\n"
+        "    return el && el.isConnected && (el.scrollWidth > el.clientWidth + 8);\n"
+        "  } catch (e) { return false; }\n"
+        "}\n"
+        "function attach(el) {\n"
+        "  if (!el || attached.indexOf(el) >= 0) return;\n"
+        "  if (!isTrack(el) && !(el.querySelector && el.querySelector('*'))) {\n"
+        "    /* allow section roots; listener still only fires when scrollWidth grows */\n"
+        "  }\n"
+        "  attached.push(el);\n"
+        "  var fired = {};\n"
+        "  var ticking = false;\n"
+        "  function depthPct() {\n"
+        "    var max = (el.scrollWidth || 0) - (el.clientWidth || 0);\n"
+        "    if (max <= 0) return 0;\n"
+        "    return Math.min(100, Math.round(((el.scrollLeft || 0) / max) * 100));\n"
+        "  }\n"
+        "  function check() {\n"
+        "    ticking = false;\n"
+        "    var pct = depthPct();\n"
+        "    for (var i = 0; i < milestones.length; i++) {\n"
+        "      var m = milestones[i];\n"
+        "      if (pct >= m && !fired[m]) {\n"
+        "        fired[m] = true;\n"
+        "        var label = 'H-' + String(m) + '%';\n"
+        "        window.__aepHealScrollPercent = label;\n"
+        "        trigger({ scrollPercent: label });\n"
+        "      }\n"
+        "    }\n"
+        "  }\n"
+        "  function onScroll() {\n"
+        "    if (!ticking) {\n"
+        "      ticking = true;\n"
+        "      if (window.requestAnimationFrame) window.requestAnimationFrame(check);\n"
+        "      else setTimeout(check, 50);\n"
+        "    }\n"
+        "  }\n"
+        "  el.addEventListener('scroll', onScroll, { passive: true });\n"
+        "  check();\n"
+        "}\n"
+        "function scan() {\n"
+        "  var nodes = document.querySelectorAll(SELECTOR);\n"
+        "  for (var i = 0; i < nodes.length; i++) {\n"
+        "    var n = nodes[i];\n"
+        "    if (isTrack(n)) attach(n);\n"
+        "    else if (n && n.querySelectorAll) {\n"
+        "      var kids = n.querySelectorAll('*');\n"
+        "      for (var j = 0; j < kids.length; j++) {\n"
+        "        if (isTrack(kids[j])) attach(kids[j]);\n"
+        "      }\n"
+        "    }\n"
+        "  }\n"
+        "}\n"
+        "scan();\n"
+        "if (window.MutationObserver) {\n"
+        "  try {\n"
+        "    new MutationObserver(function () { scan(); }).observe(\n"
+        "      document.documentElement || document.body,\n"
+        "      { childList: true, subtree: true }\n"
+        "    );\n"
+        "  } catch (e) {}\n"
+        "}\n"
+        "setTimeout(scan, 1000);\n"
+        "setTimeout(scan, 3000);"
+    )
+
+
 def event_delegate_for_trigger(trigger: str) -> str:
     """Map a recipe trigger to a Core event delegate id (default: click)."""
     return TRIGGER_EVENT_DELEGATES.get(str(trigger or "").strip().lower(), CORE_CLICK_EVENT_DELEGATE)
@@ -483,6 +567,8 @@ def event_settings_for(trigger: str, element_selector: str = "") -> Dict[str, An
     if t == "scroll":
         # custom-code event: milestones live in the source; no elementSelector allowed.
         return {"source": scroll_depth_event_source()}
+    if t == "horizontalscroll":
+        return {"source": horizontal_scroll_depth_event_source()}
     if not sel:
         return default_event_settings(trigger)
     settings: Dict[str, Any] = {"elementSelector": sel}
@@ -505,6 +591,8 @@ def default_event_settings(trigger: str) -> Dict[str, Any]:
         return {"elementSelector": "form"}
     if t == "scroll":
         return {"source": scroll_depth_event_source()}
+    if t == "horizontalscroll":
+        return {"source": horizontal_scroll_depth_event_source()}
     if t == "mouseover":
         # Widened 2026-07-12 (hover closure run): the audited hover surfaces are not only
         # links/buttons — tooltip triggers, hover-dropdown wraps and zoomable images all

@@ -71,6 +71,28 @@ def test_horizontal_scroll_vertical_scrolled_downgrades_to_warn():
     assert "likely" in out["details"].lower() or "vertical" in out["details"].lower()
 
 
+def test_horizontal_scroll_h_milestone_passes_even_if_vertical_scrolled():
+    """Dedicated horizontal heal stamps H-25%… — that is enough for Accurate."""
+    from core.interaction.probes.beacon_capture import CapturedBeacon, CaptureResult
+
+    capture = CaptureResult(
+        beacons=[
+            CapturedBeacon(
+                url="https://edge.adobedc.net/ee/v1/interact",
+                post_data=(
+                    '{"events":[{"xdm":{"eventType":"web.webinteraction.scroll",'
+                    '"web":{"webInteraction":{"name":"H-50%"}}}}]}'
+                ),
+            )
+        ]
+    )
+    s = _scenario("PASS")
+    s["debug"] = {"vertical_scrolled": True}
+    out = _apply_aep_tracking_verdict(s, capture)
+    assert out["status"] == "PASS"
+    assert "horizontal" in out["details"].lower() or "H-" in out["details"]
+
+
 def test_pattern_absent_stays_info_even_with_tracking():
     """No pattern on the page → Not Present; stray vertical scroll /ee must not Accurate it."""
     from core.interaction.probes.beacon_capture import CapturedBeacon, CaptureResult

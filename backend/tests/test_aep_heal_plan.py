@@ -66,6 +66,7 @@ def test_build_plan_empty_context():
         ("aep_form_submit_classified", "web.webinteraction.formSubmit", "submit"),
         ("aep_internal_search_classified", "web.webinteraction.internalSearch", "submit"),
         ("aep_scroll_depth", "web.webinteraction.scroll", "scroll"),
+        ("aep_horizontal_scroll", "web.webinteraction.scroll", "horizontalscroll"),
         ("aep_commerce_events_classified", "commerce.productViews", "pageload"),
         ("aep_form_field_error_tracking", "web.webinteraction.formError", "change"),
         ("aep_form_load_tracking", "web.webinteraction.formView", "formview"),
@@ -93,6 +94,18 @@ def test_scroll_recipe_stamps_percent_milestone_token():
     fix = plan["fixes"][0]
     assert fix["web_interaction_name"] == SCROLL_PERCENT_TOKEN
     assert fix["web_interaction_type"] == "other"
+
+
+def test_horizontal_scroll_recipe_uses_horizontal_trigger():
+    from core.platform.aep_websdk.rules import SCROLL_PERCENT_TOKEN
+    from core.heal.aep.plan import resolve_aep_recipe
+
+    assert resolve_aep_recipe("horizontal_scroll_tracking") == "aep_horizontal_scroll"
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_horizontal_scroll"]})
+    fix = plan["fixes"][0]
+    assert fix["trigger"] == "horizontalscroll"
+    assert fix["web_interaction_name"] == SCROLL_PERCENT_TOKEN
+    assert "Horizontal" in fix["rule_name"]
 
 
 def test_build_plan_multiple_tier1_scenarios():

@@ -66,6 +66,10 @@ _TRIGGER_PHRASES: Dict[str, str] = {
     "pageload": "a page finishes loading",
     "submit": "a visitor submits a form",
     "scroll": "a visitor reaches 25%, 50%, 75%, or 100% scroll depth",
+    "horizontalscroll": (
+        "a visitor horizontally scrolls a product strip "
+        "(#product-scroll / .horizontal-scroll-track) to 25%, 50%, 75%, or 100%"
+    ),
     "mouseover": "a visitor rests the mouse on a highlighted element",
     "focus": "a visitor starts filling a form field",
     "change": "a visitor edits a form field",

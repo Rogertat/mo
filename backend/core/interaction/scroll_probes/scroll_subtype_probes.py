@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from typing import Any, Dict, List, Optional, Set
 
@@ -113,10 +114,20 @@ async def _audit_horizontal_scroll(page) -> Dict[str, Any]:
           for (const el of nodes) {
             try {
               if (!el || !el.isConnected) continue;
+              const max = Math.max(0, (el.scrollWidth || 0) - (el.clientWidth || 0));
               const beforeLeft = Number(el.scrollLeft || 0);
               const beforeTransform = String(window.getComputedStyle(el).transform || '');
-              el.scrollLeft = Math.min(el.scrollWidth, beforeLeft + 240);
-              await new Promise((r) => setTimeout(r, 220));
+              // Drive through horizontal milestones (25/50/75/100) so a dedicated horizontal
+              // AEP rule can fire H-25%…H-100% during the capture window.
+              if (max > 8) {
+                for (const frac of [0.25, 0.5, 0.75, 1.0]) {
+                  el.scrollLeft = Math.min(max, Math.round(max * frac));
+                  await new Promise((r) => setTimeout(r, 180));
+                }
+              } else {
+                el.scrollLeft = Math.min(el.scrollWidth, beforeLeft + 240);
+                await new Promise((r) => setTimeout(r, 220));
+              }
               const afterLeft = Number(el.scrollLeft || 0);
               const afterTransform = String(window.getComputedStyle(el).transform || '');
               if (afterLeft !== beforeLeft || afterTransform !== beforeTransform) {
@@ -394,13 +405,38 @@ def _apply_aep_tracking_verdict(scenario: Dict[str, Any], capture) -> Dict[str, 
         return scenario
 
     if has_scroll_signal:
-        # Horizontal scroll is often revealed only after vertical scrolling into view.
-        # If *this probe* caused vertical movement, any observed scroll-depth beacon may
-        # have been emitted by the vertical scroll (not the horizontal engagement), so we
-        # downgrade to WARN instead of claiming Accurate tracking.
+        # Horizontal scroll: only claim Accurate when we see a *horizontal* milestone
+        # (H-25%…H-100%) OR the probe did not vertically scroll (so a plain scroll
+        # beacon is unlikely to be stolen vertical depth).
         if str(scenario.get("interaction_filter_key") or "").lower() == "horizontal_scroll":
+            def _scroll_names(rows):
+                out = []
+                for push in rows or []:
+                    web = push.get("web") if isinstance(push, dict) else None
+                    if not isinstance(web, dict):
+                        continue
+                    wi = web.get("webInteraction")
+                    if isinstance(wi, dict):
+                        n = str(wi.get("name") or "").strip()
+                        if n:
+                            out.append(n)
+                return out
+
+            names = _scroll_names(pushes)
+            has_horizontal_milestone = any(
+                re.search(r"\bH[-_ ]?(25|50|75|100)\s*%", n, re.I)
+                or re.search(r"horizontal\s*(25|50|75|100)\s*%", n, re.I)
+                for n in names
+            )
             dbg = scenario.get("debug") or {}
             vertical_scrolled = bool(dbg.get("vertical_scrolled"))
+            if has_horizontal_milestone:
+                scenario["status"] = "PASS"
+                scenario["details"] = (
+                    f"{scenario.get('details', '')} — AEP horizontal scroll milestones "
+                    f"captured ({', '.join(names) or 'H-%'})"
+                ).strip(" —")
+                return scenario
             if vertical_scrolled:
                 scenario["status"] = "WARN"
                 scenario["details"] = (
@@ -409,9 +445,8 @@ def _apply_aep_tracking_verdict(scenario: Dict[str, Any], capture) -> Dict[str, 
                     "horizontal engagement tracking is not isolated."
                 ).strip(" —")
                 scenario["recommendation"] = (
-                    "To mark horizontal scroll Accurate, implement a dedicated horizontal "
-                    "AEP contract (e.g. event on scrollLeft/next button) rather than reusing "
-                    "vertical scroll-depth evidence."
+                    "Deploy the AEP Horizontal Scroll heal (H-25%/H-50%/H-75%/H-100% on "
+                    "#product-scroll / .horizontal-scroll-track), not vertical scroll depth alone."
                 )
                 return scenario
 
