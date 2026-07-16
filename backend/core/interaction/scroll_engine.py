@@ -237,7 +237,103 @@ def _compute_adobe_aa_pev2_milestones(scroll_events: list):
         "adobe_aa_scroll_milestones_met_count": met_count,
         "adobe_aa_scroll_milestones_all_met": met_count == 4,
         "adobe_aa_scroll_milestones_summary": summary,
+        "adobe_aa_scroll_percents": sorted(set(percents)),
     }
+
+
+def _compute_scroll_depth_milestones_from_percents(
+    percents: list,
+    *,
+    prefix: str,
+) -> dict:
+    """Shared 25/50/75/100 milestone shape for GA4, datalayer, and AA percent lists."""
+    ints: list[int] = []
+    for p in percents or []:
+        try:
+            ints.append(int(p))
+        except (TypeError, ValueError):
+            continue
+    m25 = any(p >= 25 for p in ints)
+    m50 = any(p >= 50 for p in ints)
+    m75 = any(p >= 75 for p in ints)
+    m100 = any(p >= 100 for p in ints)
+    milestones = {"25": m25, "50": m50, "75": m75, "100": m100}
+    met_count = sum(1 for v in milestones.values() if v)
+    yn = lambda ok: "yes" if ok else "no"
+    summary = f"25%={yn(m25)}, 50%={yn(m50)}, 75%={yn(m75)}, 100%={yn(m100)}"
+    return {
+        f"{prefix}_milestones": milestones,
+        f"{prefix}_milestones_met_count": met_count,
+        f"{prefix}_milestones_all_met": met_count == 4,
+        f"{prefix}_milestones_summary": summary,
+        f"{prefix}_percents": sorted(set(ints)),
+    }
+
+
+def _parse_datalayer_scroll_percent(push: dict) -> Optional[int]:
+    """Extract 0-100 scroll depth from a data-layer push (Launch or GTM shapes)."""
+    if not isinstance(push, dict):
+        return None
+
+    def _coerce(value) -> Optional[int]:
+        if value is None:
+            return None
+        try:
+            p = int(str(value).strip().rstrip("%"))
+            return p if 0 <= p <= 100 else None
+        except (TypeError, ValueError):
+            return None
+
+    scroll = push.get("scroll")
+    if isinstance(scroll, dict):
+        for key in ("percent", "depth", "scrollPercent", "scroll_depth", "percentage"):
+            p = _coerce(scroll.get(key))
+            if p is not None:
+                return p
+    for key in ("percent_scrolled", "scroll_percent", "scrollDepth", "percent"):
+        p = _coerce(push.get(key))
+        if p is not None:
+            return p
+    return None
+
+
+def _is_scroll_family_datalayer_push(push: dict) -> bool:
+    if not isinstance(push, dict):
+        return False
+    event_name = str(
+        push.get("event") or push.get("eventName") or push.get("eventKey") or ""
+    ).strip().lower()
+    if "scroll" in event_name:
+        return True
+    return isinstance(push.get("scroll"), dict)
+
+
+def compute_datalayer_scroll_milestones(
+    datalayer_pushes: Optional[list],
+) -> dict:
+    """25/50/75/100 coverage from scroll-shaped data-layer pushes on the page."""
+    percents: list[int] = []
+    for push in datalayer_pushes or []:
+        if not _is_scroll_family_datalayer_push(push):
+            continue
+        pct = _parse_datalayer_scroll_percent(push)
+        if pct is not None:
+            percents.append(pct)
+    return _compute_scroll_depth_milestones_from_percents(
+        percents, prefix="datalayer_scroll"
+    )
+
+
+def merge_scroll_datalayer_milestones(
+    scroll_results: Optional[dict],
+    datalayer_pushes: Optional[list],
+) -> Optional[dict]:
+    """Attach data-layer scroll depth milestones to scroll depth analyzer output."""
+    if not isinstance(scroll_results, dict):
+        return scroll_results
+    merged = dict(scroll_results)
+    merged.update(compute_datalayer_scroll_milestones(datalayer_pushes))
+    return merged
 
 
 def _bucket_scroll_percent(pct):
@@ -300,28 +396,14 @@ def _compute_ga4_scroll_milestones(ga4_percents):
     Infer whether 25%, 50%, 75%, and 100% scroll depth was reflected in GA4 payloads.
     Uses parsed percent values (>= threshold).
     """
-    percents = []
-    for p in ga4_percents or []:
-        try:
-            percents.append(int(p))
-        except (TypeError, ValueError):
-            continue
-
-    m25 = any(pct >= 25 for pct in percents)
-    m50 = any(pct >= 50 for pct in percents)
-    m75 = any(pct >= 75 for pct in percents)
-    m100 = any(pct >= 100 for pct in percents)
-
-    milestones = {"25": m25, "50": m50, "75": m75, "100": m100}
-    met_count = sum(1 for v in milestones.values() if v)
-    yn = lambda ok: "yes" if ok else "no"
-    summary = f"25%={yn(m25)}, 50%={yn(m50)}, 75%={yn(m75)}, 100%={yn(m100)}"
-
+    meta = _compute_scroll_depth_milestones_from_percents(
+        ga4_percents or [], prefix="ga4_scroll"
+    )
     return {
-        "ga4_scroll_milestones": milestones,
-        "ga4_scroll_milestones_met_count": met_count,
-        "ga4_scroll_milestones_all_met": met_count == 4,
-        "ga4_scroll_milestones_summary": summary,
+        "ga4_scroll_milestones": meta["ga4_scroll_milestones"],
+        "ga4_scroll_milestones_met_count": meta["ga4_scroll_milestones_met_count"],
+        "ga4_scroll_milestones_all_met": meta["ga4_scroll_milestones_all_met"],
+        "ga4_scroll_milestones_summary": meta["ga4_scroll_milestones_summary"],
     }
 
 
@@ -1143,12 +1225,31 @@ def _build_analysis_result(page_load_events: list, scroll_events: list, audit_mo
         # AEP: Accurate only when an /ee or /interact call carries scroll XDM during scroll.
         result = "PASS" if websdk_scroll > 0 else "FAIL"
     elif audit_mode == "adobe_launch":
-        # Adobe Launch audits: require classic /b/ss/ with pev2 scroll (not just any beacon)
-        result = "PASS" if adobe_scroll_pev2 > 0 else "FAIL"
+        # Adobe Launch: require /b/ss/ pev2 scroll hits AND 25/50/75/100 depth coverage.
+        # GA4 is never a Launch signal — absence of Adobe tracking is Not Present (INFO),
+        # not a GA4-informed failure.
+        aa_met = int(adobe_aa_milestone_meta.get("adobe_aa_scroll_milestones_met_count") or 0)
+        all_aa_ms = bool(adobe_aa_milestone_meta.get("adobe_aa_scroll_milestones_all_met"))
+        if adobe_scroll_pev2 > 0 and all_aa_ms:
+            result = "PASS"
+        elif adobe_scroll_pev2 > 0 or aa_met > 0:
+            result = "WARN"
+        elif adobe_scroll > 0:
+            # /b/ss/ fired without scroll pev2 — mistracked Launch beacon, not absent.
+            result = "FAIL"
+        else:
+            result = "INFO"
         if adobe_scroll > 0 and adobe_scroll_pev2 == 0:
             logger.info(
                 "scroll_depth adobe_launch: %s /b/ss/ during scroll without pev2 scroll",
                 adobe_scroll,
+            )
+        elif adobe_scroll_pev2 > 0 and not all_aa_ms:
+            logger.info(
+                "scroll_depth adobe_launch: pev2 scroll hits=%s milestones_met=%s all_met=%s",
+                adobe_scroll_pev2,
+                aa_met,
+                all_aa_ms,
             )
     else:
         # Adobe mode: PASS only when Adobe Analytics beacon fires during scroll
@@ -1203,6 +1304,9 @@ async def run_scroll_depth_analysis(
     def _is_ga4(u: str) -> bool:
         return _is_ga4_collect_url(u)
 
+    # Adobe Launch / classic Adobe audits must not capture or validate GA4.
+    capture_ga4 = (audit_mode or "").strip().lower() in {"gtm", "ga4"}
+
     async def _on_request(request):
         nonlocal page_loaded
         req_url = request.url
@@ -1239,7 +1343,7 @@ async def run_scroll_depth_analysis(
                 scroll_events.append(event)
             else:
                 page_load_events.append(event)
-        elif _is_ga4(req_url):
+        elif capture_ga4 and _is_ga4(req_url):
             pd = getattr(request, "post_data", None)
             ga4 = _parse_ga4_event_from_request(req_url, pd)
             event = {
@@ -1315,6 +1419,25 @@ async def run_scroll_depth_analysis(
                     scroll_result=result_dict,
                 )
                 status = str(result_dict.get("result") or "").upper()
+                mode = str(result_dict.get("audit_mode") or audit_mode or "").strip().lower()
+                if mode in {"adobe_launch", "adobe", "launch"}:
+                    tracking_summary = (
+                        f"AA={result_dict.get('adobe_analytics_scroll_count', 0)}, "
+                        f"pev2={result_dict.get('adobe_analytics_scroll_pev2_count', 0)}, "
+                        f"milestones={result_dict.get('adobe_aa_scroll_milestones_summary', 'n/a')}, "
+                        f"events={result_dict.get('scroll_events_count', 0)}, "
+                        f"verdict={status or 'N/A'}"
+                    )
+                else:
+                    tracking_summary = (
+                        f"AA={result_dict.get('adobe_analytics_scroll_count', 0)}, "
+                        f"pev2={result_dict.get('adobe_analytics_scroll_pev2_count', 0)}, "
+                        f"milestones={result_dict.get('adobe_aa_scroll_milestones_summary', 'n/a')}, "
+                        f"WebSDK={result_dict.get('websdk_scroll_count', 0)}, "
+                        f"GA4={result_dict.get('ga4_scroll_count', 0)}, "
+                        f"events={result_dict.get('scroll_events_count', 0)}, "
+                        f"verdict={status or 'N/A'}"
+                    )
                 log_interaction_attempt(
                     logger,
                     url=url,
@@ -1326,14 +1449,11 @@ async def run_scroll_depth_analysis(
                         if status == "PASS"
                         else "warn"
                         if status == "WARN"
+                        else "info"
+                        if status == "INFO"
                         else "failed"
                     ),
-                    tracking=(
-                        f"AA={result_dict.get('adobe_analytics_scroll_count', 0)}, "
-                        f"WebSDK={result_dict.get('websdk_scroll_count', 0)}, "
-                        f"events={result_dict.get('scroll_events_count', 0)}, "
-                        f"verdict={status or 'N/A'}"
-                    ),
+                    tracking=tracking_summary,
                     interaction_type="scroll",
                 )
             except Exception:

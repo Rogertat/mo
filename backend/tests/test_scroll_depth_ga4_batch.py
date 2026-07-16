@@ -9,7 +9,10 @@ from core.interaction.scroll_engine import (
     _ga4_request_contains_scroll_event,
     _ga4_scroll_events_include_depth_at_least,
     _is_ga4_scroll_hit,
+    _parse_datalayer_scroll_percent,
     _parse_ga4_event_from_request,
+    compute_datalayer_scroll_milestones,
+    merge_scroll_datalayer_milestones,
     session_scroll_evidence_from_ga4_hits,
 )
 from urllib.parse import parse_qs
@@ -207,8 +210,41 @@ def test_adobe_launch_pass_requires_pev2_scroll_on_b_ss():
         }
     ]
     r = _build_analysis_result([], scroll, audit_mode="adobe_launch")
-    assert r["result"] == "PASS"
+    assert r["result"] == "WARN"
     assert r["adobe_analytics_scroll_pev2_count"] == 1
+    assert r["adobe_aa_scroll_milestones_all_met"] is False
+
+
+def test_adobe_launch_pass_when_all_pev2_milestones_present():
+    scroll = [
+        {
+            "type": _AA,
+            "url": "https://metrics.example.com/b/ss/rsid/1",
+            "aa_pev2": "scroll 25",
+            "is_aa_scroll_beacon": True,
+        },
+        {
+            "type": _AA,
+            "url": "https://metrics.example.com/b/ss/rsid/1",
+            "aa_pev2": "scroll 50",
+            "is_aa_scroll_beacon": True,
+        },
+        {
+            "type": _AA,
+            "url": "https://metrics.example.com/b/ss/rsid/1",
+            "aa_pev2": "scroll 75",
+            "is_aa_scroll_beacon": True,
+        },
+        {
+            "type": _AA,
+            "url": "https://metrics.example.com/b/ss/rsid/1",
+            "aa_pev2": "scroll 100",
+            "is_aa_scroll_beacon": True,
+        },
+    ]
+    r = _build_analysis_result([], scroll, audit_mode="adobe_launch")
+    assert r["result"] == "PASS"
+    assert r["adobe_aa_scroll_milestones_all_met"] is True
 
 
 def test_adobe_launch_fail_when_b_ss_without_scroll_pev2():
@@ -224,6 +260,26 @@ def test_adobe_launch_fail_when_b_ss_without_scroll_pev2():
     assert r["result"] == "FAIL"
     assert r["adobe_analytics_scroll_count"] == 1
     assert r["adobe_analytics_scroll_pev2_count"] == 0
+
+
+def test_adobe_launch_no_adobe_beacon_is_not_present_info():
+    """Launch mode with only GA4 (or empty) evidence → INFO, not FAIL."""
+    ga4_only = [
+        {
+            "type": "GA4",
+            "url": "https://www.google-analytics.com/g/collect?v=2&en=scroll",
+            "event_name": "Scroll Depth",
+            "is_scroll_event": True,
+            "percent": 50,
+        }
+    ]
+    r = _build_analysis_result([], ga4_only, audit_mode="adobe_launch")
+    assert r["result"] == "INFO"
+    assert r["adobe_analytics_scroll_count"] == 0
+    assert r["adobe_analytics_scroll_pev2_count"] == 0
+
+    empty = _build_analysis_result([], [], audit_mode="adobe_launch")
+    assert empty["result"] == "INFO"
 
 
 def test_adobe_mode_still_passes_any_b_ss_without_pev2_check():
@@ -310,3 +366,28 @@ def test_adobe_aa_pev2_milestones_summary_matches_scroll_depths():
     r = _build_analysis_result([], scroll, audit_mode="adobe_launch")
     s = r["adobe_aa_scroll_milestones_summary"]
     assert "25%=yes" in s and "50%=yes" in s and "75%=yes" in s and "100%=yes" in s
+
+
+def test_parse_datalayer_scroll_percent_from_scroll_object():
+    push = {"event": "scrollInteraction", "scroll": {"percent": 75, "subtype": "Vertical scroll"}}
+    assert _parse_datalayer_scroll_percent(push) == 75
+
+
+def test_compute_datalayer_scroll_milestones_partial():
+    pushes = [
+        {"event": "scrollInteraction", "scroll": {"percent": 25}},
+        {"event": "scrollInteraction", "scroll": {"percent": 50}},
+    ]
+    meta = compute_datalayer_scroll_milestones(pushes)
+    assert meta["datalayer_scroll_milestones_all_met"] is False
+    assert meta["datalayer_scroll_milestones_met_count"] == 2
+
+
+def test_merge_scroll_datalayer_milestones_attaches_to_results():
+    base = {"result": "FAIL", "adobe_analytics_scroll_pev2_count": 0}
+    merged = merge_scroll_datalayer_milestones(
+        base,
+        [{"event": "scrollInteraction", "scroll": {"percent": 100}}],
+    )
+    assert merged["datalayer_scroll_milestones_all_met"] is True
+

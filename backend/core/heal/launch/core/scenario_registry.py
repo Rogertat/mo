@@ -74,7 +74,16 @@ def interaction_filter_key_for_scenario(scenario_id: str) -> str:
     sid = str(scenario_id or "").strip().lower()
     if not sid:
         return ""
-    return str(SCENARIO_INTERACTION_FILTER_KEYS.get(sid) or "").strip()
+    hardcoded = str(SCENARIO_INTERACTION_FILTER_KEYS.get(sid) or "").strip()
+    if hardcoded:
+        return hardcoded
+    try:
+        from core.audit.interaction_filter_service import get_audit_interaction_filters
+
+        resolved = get_audit_interaction_filters().resolve_filter_key(sid, {})
+        return str(resolved or "").strip()
+    except Exception:
+        return ""
 
 
 def is_cta_interaction_scenario_id(scenario_id: str) -> bool:

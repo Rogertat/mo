@@ -122,6 +122,8 @@ def scope_project_data_for_heal(
                     heal_rows,
                     deploy_all_goals=bool(heal_context.get("deploy_all_goals")),
                 )
+                if not heal_context.get("deploy_all_goals"):
+                    allowed_keys |= _blueprint_metric_selection_keys([goals], heal_rows)
                 if not allowed_keys:
                     scoped = copy.deepcopy(project_data)
                     if infrastructure_heal_requires_pageload_metric(heal_context):
@@ -189,7 +191,7 @@ def heal_selection_is_infrastructure_only(
 
 
 def _blueprint_metric_selection_keys(
-    scoped_goals: List[Any],
+    goals_sources: List[Any],
     heal_rows: List[Dict[str, Any]],
 ) -> Set[str]:
     """Keep blueprint/prescriptive metrics produced for the current heal rows."""
@@ -209,32 +211,48 @@ def _blueprint_metric_selection_keys(
     }
     heal_filter_keys.discard("")
 
+    heal_scenario_ids = {
+        str(row.get("scenario_id") or "").strip().lower()
+        for row in heal_rows
+        if isinstance(row, dict) and str(row.get("scenario_id") or "").strip()
+    }
+
     keys: Set[str] = set()
-    for goal in scoped_goals or []:
-        if not isinstance(goal, dict):
+    for goals in goals_sources:
+        if not isinstance(goals, list):
             continue
-        for category in goal.get("kpi_categories") or []:
-            if not isinstance(category, dict):
+        for goal in goals:
+            if not isinstance(goal, dict):
                 continue
-            for kpi in category.get("kpis") or []:
-                if not isinstance(kpi, dict):
+            for category in goal.get("kpi_categories") or []:
+                if not isinstance(category, dict):
                     continue
-                kpi_name = str(kpi.get("kpi_name") or kpi.get("name") or "")
-                for metric in kpi.get("metrics") or []:
-                    if not isinstance(metric, dict):
+                for kpi in category.get("kpis") or []:
+                    if not isinstance(kpi, dict):
                         continue
-                    meta = metric.get("metadata") if isinstance(metric.get("metadata"), dict) else {}
-                    filter_key = str(meta.get("interaction_filter_key") or "").strip().lower()
-                    source = str(meta.get("source") or "").strip().lower()
-                    stamped = bool(
-                        meta.get("element_selector") or meta.get("heal_datalayer_push_source")
-                    )
-                    if (
-                        source == SOURCE_BLUEPRINT_GENERATED
-                        or stamped
-                        or (filter_key and filter_key in heal_filter_keys)
-                    ):
-                        keys.add(_metric_selection_key(metric, kpi_name))
+                    kpi_name = str(kpi.get("kpi_name") or kpi.get("name") or "")
+                    for metric in kpi.get("metrics") or []:
+                        if not isinstance(metric, dict):
+                            continue
+                        meta = metric.get("metadata") if isinstance(metric.get("metadata"), dict) else {}
+                        filter_key = str(meta.get("interaction_filter_key") or "").strip().lower()
+                        scenario_id = str(meta.get("scenario_id") or "").strip().lower()
+                        source = str(meta.get("source") or "").strip().lower()
+                        stamped = bool(
+                            meta.get("element_selector") or meta.get("heal_datalayer_push_source")
+                        )
+                        if filter_key and filter_key in heal_filter_keys:
+                            keys.add(_metric_selection_key(metric, kpi_name))
+                            continue
+                        if stamped:
+                            keys.add(_metric_selection_key(metric, kpi_name))
+                            continue
+                        if (
+                            source == SOURCE_BLUEPRINT_GENERATED
+                            and scenario_id
+                            and scenario_id in heal_scenario_ids
+                        ):
+                            keys.add(_metric_selection_key(metric, kpi_name))
     return keys
 
 
@@ -262,7 +280,7 @@ def enforce_goals_match_heal_selection(
         heal_rows,
         deploy_all_goals=False,
     )
-    allowed_keys |= _blueprint_metric_selection_keys(scoped_goals, heal_rows)
+    allowed_keys |= _blueprint_metric_selection_keys([source_goals, scoped_goals], heal_rows)
     if heal_selection_is_infrastructure_only(heal_context):
         pageload_keys = collect_pageload_metric_selection_keys(goals_for_keys)
         if not pageload_keys:

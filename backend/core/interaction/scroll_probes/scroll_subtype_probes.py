@@ -464,6 +464,18 @@ async def run_scroll_subtype_audits(
                     scenario = _apply_aep_tracking_verdict(scenario, capture)
                 else:
                     scenario = _apply_adobe_launch_tracking_verdict(scenario, capture)
+                scenario["observed_contract"] = {
+                    "datalayer_pushes": list(
+                        getattr(capture, "datalayer_pushes", None) or []
+                    ),
+                    "beacons": [
+                        {
+                            "url": str(getattr(beacon, "url", "") or ""),
+                            "post_data": str(getattr(beacon, "post_data", "") or ""),
+                        }
+                        for beacon in getattr(capture, "beacons", None) or []
+                    ],
+                }
             else:
                 scenario = await audit_fn(page)
             scenarios.append(scenario)

@@ -1178,10 +1178,53 @@ def enrich_form_scenario_prescriptive(
     return scenario
 
 
+def _scroll_subtype_label(filter_key: str) -> str:
+    return " ".join(
+        part.capitalize()
+        for part in str(filter_key or "").strip().lower().split("_")
+    )
+
+
+def _select_scroll_subtype_site_push(
+    pushes: List[Dict[str, Any]],
+    filter_key: str,
+) -> Optional[Dict[str, Any]]:
+    """Pick a scrollInteraction push for a scroll subtype row."""
+    from core.audit.data_layer_logging import (
+        _filter_pushes_for_scenario_subtype,
+        _is_scroll_subtype_filter_key,
+    )
+
+    key = str(filter_key or "").strip().lower()
+    if not pushes or not _is_scroll_subtype_filter_key(key):
+        return None
+
+    matched = _filter_pushes_for_scenario_subtype(pushes, key)
+    if matched:
+        return dict(matched[-1])
+
+    subtype_label = _scroll_subtype_label(key)
+    for push in reversed(list(pushes)):
+        if not isinstance(push, dict):
+            continue
+        event_name = str(push.get("event") or push.get("eventName") or "").strip().lower()
+        if "scroll" not in event_name and not isinstance(push.get("scroll"), dict):
+            continue
+        clone = dict(push)
+        scroll_obj = dict(clone.get("scroll") or {})
+        scroll_obj["subtype"] = subtype_label
+        clone["scroll"] = scroll_obj
+        return clone
+    return None
+
+
 def enrich_scroll_scenario_prescriptive(
     scenario: Dict[str, Any],
     *,
     scroll_events: Optional[List[Dict[str, Any]]] = None,
+    datalayer_pushes: Optional[List[Dict[str, Any]]] = None,
+    beacons: Optional[List[Dict[str, str]]] = None,
+    interaction_filter_key: Optional[str] = None,
     platform: str = "adobe_launch",
     session=None,
 ) -> Dict[str, Any]:
@@ -1192,25 +1235,34 @@ def enrich_scroll_scenario_prescriptive(
         prefer_site_contract,
     )
 
-    filter_key = "scroll"
+    filter_key = str(
+        interaction_filter_key or scenario.get("interaction_filter_key") or "scroll"
+    ).strip().lower()
+    control_label = (
+        "Scroll depth" if filter_key == "scroll" else _scroll_subtype_label(filter_key)
+    )
     element = {
         "text": "<Scroll Percent>",
-        "control_label": "Scroll depth",
+        "control_label": control_label,
     }
     blueprint = generate_contract(filter_key, platform, element, session=session)
     # Blueprint event names (scrollDepth / scroll) are templates only — site push wins.
 
-    beacons: List[Dict[str, str]] = []
-    pushes: List[Dict[str, Any]] = []
+    beacons = list(beacons or [])
+    pushes: List[Dict[str, Any]] = list(datalayer_pushes or [])
+    beacon_rows: List[Dict[str, str]] = []
+    # Launch / AEP audits must not synthesize GA4 display-label pushes into the
+    # contract pool (e.g. event="Scroll Depth") — that pollutes site-event selection.
+    include_ga4_synthetic = str(platform or "").strip().lower() in {"gtm", "ga4"}
     for event in scroll_events or []:
         if not isinstance(event, dict):
             continue
         url = str(event.get("url") or "")
         post_data = str(event.get("post_data") or "")
         if url:
-            beacons.append({"url": url, "post_data": post_data})
+            beacon_rows.append({"url": url, "post_data": post_data})
         event_type = str(event.get("type") or "")
-        if event_type == "GA4" and event.get("is_scroll_event"):
+        if include_ga4_synthetic and event_type == "GA4" and event.get("is_scroll_event"):
             push: Dict[str, Any] = {"event": str(event.get("event_name") or "scroll")}
             for pct in event.get("percents") or []:
                 if pct is not None and str(pct).strip():
@@ -1231,8 +1283,20 @@ def enrich_scroll_scenario_prescriptive(
             if event.get("percent") is not None:
                 scroll_push["percent"] = str(event.get("percent"))
             pushes.append(scroll_push)
+    for row in beacons:
+        if isinstance(row, dict) and row.get("url"):
+            beacon_rows.append(
+                {
+                    "url": str(row.get("url") or ""),
+                    "post_data": str(row.get("post_data") or ""),
+                }
+            )
 
-    observed = build_observed_tracking(beacons=beacons, datalayer_pushes=pushes)
+    if filter_key != "scroll":
+        subtype_push = _select_scroll_subtype_site_push(pushes, filter_key)
+        pushes = [subtype_push] if subtype_push else pushes
+
+    observed = build_observed_tracking(beacons=beacon_rows, datalayer_pushes=pushes)
     site_expected = prefer_site_contract(
         blueprint,
         pushes,
@@ -1251,15 +1315,27 @@ def enrich_scroll_scenario_prescriptive(
         scenario["prescriptive_mode"] = True
         scenario["gap_code"] = GAP_MISSING_DATALAYER
         scenario["interaction_filter_key"] = filter_key
-        scenario["status"] = "FAIL"
+        # Launch audits: no Adobe site event → Not Present (INFO). GTM keeps FAIL.
+        platform_norm = str(platform or "").strip().lower()
+        if platform_norm in {"adobe_launch", "launch", "adobe"}:
+            scenario["status"] = "INFO"
+            scenario["recommendation"] = (
+                "Adobe Launch scroll tracking is Not Present for this interaction "
+                "(no adobeDataLayer scroll event observed). GA4/GTM is ignored."
+            )
+        else:
+            scenario["status"] = "FAIL"
+            scenario["recommendation"] = (
+                "Site must push a scroll data-layer event; blueprint scrollDepth/scroll "
+                "fallback is disabled."
+            )
         scenario["expected_event_source"] = SOURCE_NO_SITE_EVENT
         scenario["expected_event_name"] = ""
-        scenario["recommendation"] = (
-            "Site must push a scroll data-layer event; blueprint scrollDepth/scroll "
-            "fallback is disabled."
-        )
         if pushes:
-            scenario["observed_contract"] = {"datalayer_pushes": pushes, "beacons": beacons}
+            scenario["observed_contract"] = {
+                "datalayer_pushes": pushes,
+                "beacons": beacon_rows,
+            }
         return scenario
 
     expected = site_expected
@@ -1275,10 +1351,88 @@ def enrich_scroll_scenario_prescriptive(
     scenario["expected_event_source"] = (
         "aep_blueprint_contract" if aep_blueprint_contract else SOURCE_SITE_CRAWLED
     )
-    scenario["element_metadata"] = {"control_label": "Scroll depth"}
-    if pushes:
-        scenario["observed_contract"] = {"datalayer_pushes": pushes, "beacons": beacons}
+    scenario["element_metadata"] = {"control_label": control_label}
+    if pushes or beacon_rows:
+        scenario["observed_contract"] = {
+            "datalayer_pushes": pushes,
+            "beacons": beacon_rows,
+        }
+
+    if filter_key == "scroll":
+        from core.interaction.scroll_engine import compute_datalayer_scroll_milestones
+
+        dl_meta = compute_datalayer_scroll_milestones(pushes)
+        scenario.update(dl_meta)
+        evidence = list(scenario.get("evidence") or [])
+        dl_summary = str(dl_meta.get("datalayer_scroll_milestones_summary") or "").strip()
+        dl_percents = dl_meta.get("datalayer_scroll_percents") or []
+        if dl_summary:
+            evidence.append(f"Data layer scroll depth milestones: {dl_summary}")
+        if dl_percents:
+            evidence.append(
+                "Data layer scroll percents: "
+                + ", ".join(f"{p}%" for p in dl_percents)
+            )
+        scenario["evidence"] = evidence
+        if dl_meta.get("datalayer_scroll_milestones_met_count", 0) == 0 and pushes:
+            scenario["status"] = "FAIL"
+            scenario["details"] = (
+                f"{scenario.get('details', '')} — scroll data-layer event(s) were observed "
+                "but no scroll percentage (25/50/75/100) could be parsed"
+            ).strip(" —")
+        elif not dl_meta.get("datalayer_scroll_milestones_all_met") and dl_percents:
+            current = str(scenario.get("status") or "").upper()
+            if current == "PASS":
+                scenario["status"] = "WARN"
+            scenario["details"] = (
+                f"{scenario.get('details', '')} — data layer scroll percentage did not cover "
+                f"all depth milestones ({dl_summary})"
+            ).strip(" —")
+
     return scenario
+
+
+def enrich_scroll_subtype_scenarios_prescriptive(
+    scenarios: List[Dict[str, Any]],
+    *,
+    page_datalayer_pushes: Optional[List[Dict[str, Any]]] = None,
+    discovery_mode: str = "off",
+    audit_type: str = "launch",
+    session=None,
+) -> List[Dict[str, Any]]:
+    """Attach expected_contract (Technical Fix source) to scroll subtype audit rows."""
+    from core.interaction.discovery.platform_utils import prescriptive_probe_context
+
+    prescriptive_mode, platform = prescriptive_probe_context(discovery_mode, audit_type)
+    if not prescriptive_mode:
+        return scenarios
+
+    page_pushes = list(page_datalayer_pushes or [])
+    enriched: List[Dict[str, Any]] = []
+    for scenario in scenarios:
+        if not isinstance(scenario, dict):
+            continue
+        filter_key = str(scenario.get("interaction_filter_key") or "").strip().lower()
+        observed = (
+            scenario.get("observed_contract")
+            if isinstance(scenario.get("observed_contract"), dict)
+            else {}
+        )
+        capture_pushes = list(observed.get("datalayer_pushes") or [])
+        capture_beacons = list(observed.get("beacons") or [])
+        merged_pushes = capture_pushes + page_pushes
+        enriched.append(
+            enrich_scroll_scenario_prescriptive(
+                scenario,
+                scroll_events=[],
+                datalayer_pushes=merged_pushes,
+                beacons=capture_beacons,
+                interaction_filter_key=filter_key or None,
+                platform=platform,
+                session=session,
+            )
+        )
+    return enriched
 
 
 def _downgrade_aep_cta_without_link_click_evidence(

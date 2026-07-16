@@ -887,7 +887,18 @@ class AepWebSdkAuditEngine:
 
             extra_scroll = getattr(self, "_scroll_subtype_scenario_results", None) or []
             if extra_scroll:
-                scenario_results.extend(extra_scroll)
+                from core.interaction.probes.prescriptive_probe import (
+                    enrich_scroll_subtype_scenarios_prescriptive,
+                )
+
+                scenario_results.extend(
+                    enrich_scroll_subtype_scenarios_prescriptive(
+                        extra_scroll,
+                        page_datalayer_pushes=getattr(self, "_audit_data_layer_pushes", None) or [],
+                        discovery_mode=getattr(self, "discovery_mode", "off") or "off",
+                        audit_type="aep_websdk",
+                    )
+                )
 
             log_interaction_detection_step(
                 audit_logger,

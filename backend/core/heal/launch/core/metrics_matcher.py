@@ -244,16 +244,26 @@ def _collect_metric_event_path_roots(spec: Dict[str, Any]) -> Set[str]:
     return roots
 
 
+def _row_filter_key(row: Dict[str, Any]) -> str:
+    filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
+    if not filter_key:
+        filter_key = interaction_filter_key_for_scenario(str(row.get("scenario_id") or ""))
+    return filter_key
+
+
+def _metric_metadata_field(metric: Dict[str, Any], field: str) -> str:
+    meta = metric.get("metadata") if isinstance(metric.get("metadata"), dict) else {}
+    return str(meta.get(field) or "").strip().lower()
+
+
 def _expected_labels_for_heal_row(row: Dict[str, Any]) -> Set[str]:
     """Labels from interaction_filter_key / scenario registry (e.g. Click to Phone)."""
     from core.contract.goal_generator import FILTER_KEY_LABELS
 
     labels: Set[str] = set()
-    filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
-    if not filter_key:
-        filter_key = interaction_filter_key_for_scenario(str(row.get("scenario_id") or ""))
+    filter_key = _row_filter_key(row)
     if filter_key:
-        label = FILTER_KEY_LABELS.get(filter_key)
+        label = FILTER_KEY_LABELS.get(filter_key) or filter_key.replace("_", " ").title()
         if label:
             labels.add(label)
     return labels
@@ -282,12 +292,25 @@ def _heal_metric_match_score(spec: Dict[str, Any], row: Dict[str, Any]) -> Optio
     expected_labels = _expected_labels_for_heal_row(row)
     kpi_name = str(spec.get("kpi_name") or "").strip()
     metric_name = str(spec.get("metric_name") or "").strip()
-    filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
-    if not filter_key:
-        filter_key = interaction_filter_key_for_scenario(scenario_id)
+    row_filter_key = _row_filter_key(row)
+    metric = spec.get("metric") or {}
+    metric_filter_key = _metric_interaction_filter_key(metric)
+    metric_scenario_id = _metric_metadata_field(metric, "scenario_id")
+
+    if row_filter_key and metric_filter_key:
+        if row_filter_key == metric_filter_key:
+            score += 500
+        else:
+            return None
+
+    if scenario_id and metric_scenario_id:
+        if scenario_id == metric_scenario_id:
+            score += 500
+        else:
+            return None
 
     # Phone / WhatsApp / click-to-top must never heal via the catch-all CTA Clicks metric.
-    if expected_labels or filter_key in {
+    if expected_labels or row_filter_key in {
         "click_phone",
         "click_whatsapp",
         "click_to_top",
