@@ -70,11 +70,15 @@ async def _finish_with_depth_scroll(page) -> None:
 async def _audit_horizontal_scroll(page) -> Dict[str, Any]:
     result = await page.evaluate(
         """async () => {
-          // Horizontal scroll subtype is for dedicated sideways product strips — NOT site-wide
-          // hero carousels (.hero-carousel, .carousel-track) which exist on many pages.
+          // Dedicated horizontal strips only — do NOT use [class*="h-scroll"] (matches every
+          // .h-scroll-card and inflates selector_hits without a real track).
           const DEDICATED =
             '#product-scroll, .horizontal-scroll-section, [data-horizontal-scroll], ' +
-            '[class*="horizontal-scroll" i], [class*="h-scroll" i]';
+            '[class*="horizontal-scroll" i]';
+          const TRACK_SEL =
+            '.horizontal-scroll-track, [data-horizontal-track], ' +
+            '.product-scroll-track, .swiper-wrapper, .slick-track, .embla__container';
+
           const dedicatedRoots = Array.from(document.querySelectorAll(DEDICATED));
           if (!dedicatedRoots.length) {
             return {
@@ -83,79 +87,127 @@ async def _audit_horizontal_scroll(page) -> Dict[str, Any]:
               selector_hits: 0,
               vertical_scrolled: false,
               dedicated_present: false,
+              max_scroll: 0,
+              after_left: 0,
             };
           }
 
+          // Prefer real overflow-x tracks inside dedicated sections.
           const nodes = [];
-          const selectorHits = dedicatedRoots.length;
-          for (const root of dedicatedRoots) {
-            const scoped = [root, ...Array.from(root.querySelectorAll('*'))];
-            for (const el of scoped) {
-              if (nodes.length >= 8) break;
-              try {
-                const st = window.getComputedStyle(el);
-                const ox = String(st.overflowX || st.overflow || '').toLowerCase();
-                const nativeScrollable =
-                  (ox === 'auto' || ox === 'scroll') && el.scrollWidth > el.clientWidth + 8;
-                const widthDelta = (el.scrollWidth - el.clientWidth) > 32;
-                const knownTrack = el.matches?.(
-                  '.carousel-track, .product-scroll-track, .horizontal-scroll-track, ' +
-                  '.swiper-wrapper, .slick-track, .embla__container, [data-horizontal-track]'
-                );
-                if (nativeScrollable || widthDelta || knownTrack) {
-                  if (!nodes.includes(el)) nodes.push(el);
-                }
-              } catch (e) {}
-            }
+          const seen = new Set();
+          function pushNode(el) {
+            if (!el || seen.has(el)) return;
+            seen.add(el);
+            nodes.push(el);
           }
-
-          let scrolled = 0;
-          const beforeY = (typeof window !== 'undefined' && window.scrollY) ? window.scrollY : 0;
-          for (const el of nodes) {
+          for (const root of dedicatedRoots) {
+            root.querySelectorAll(TRACK_SEL).forEach(pushNode);
             try {
-              if (!el || !el.isConnected) continue;
-              const max = Math.max(0, (el.scrollWidth || 0) - (el.clientWidth || 0));
-              const beforeLeft = Number(el.scrollLeft || 0);
-              const beforeTransform = String(window.getComputedStyle(el).transform || '');
-              // Drive through horizontal milestones (25/50/75/100) so a dedicated horizontal
-              // AEP rule can fire H-25%…H-100% during the capture window.
-              if (max > 8) {
-                for (const frac of [0.25, 0.5, 0.75, 1.0]) {
-                  el.scrollLeft = Math.min(max, Math.round(max * frac));
-                  await new Promise((r) => setTimeout(r, 180));
-                }
-              } else {
-                el.scrollLeft = Math.min(el.scrollWidth, beforeLeft + 240);
-                await new Promise((r) => setTimeout(r, 220));
-              }
-              const afterLeft = Number(el.scrollLeft || 0);
-              const afterTransform = String(window.getComputedStyle(el).transform || '');
-              if (afterLeft !== beforeLeft || afterTransform !== beforeTransform) {
-                scrolled += 1;
-                continue;
-              }
-              const root = el.closest?.(DEDICATED) || el.parentElement || document;
-              const nextBtn = root.querySelector?.(
-                '.carousel-next, .product-scroll-next, .horizontal-scroll-next, ' +
-                '.swiper-button-next, .slick-next, [data-slide="next"], [aria-label*="next" i]'
-              );
-              if (nextBtn && typeof nextBtn.click === 'function') {
-                const t0 = String(window.getComputedStyle(el).transform || '');
-                nextBtn.click();
-                await new Promise((r) => setTimeout(r, 260));
-                const t1 = String(window.getComputedStyle(el).transform || '');
-                if (t0 !== t1) scrolled += 1;
+              const st = window.getComputedStyle(root);
+              const ox = String(st.overflowX || st.overflow || '').toLowerCase();
+              if ((ox === 'auto' || ox === 'scroll') && root.scrollWidth > root.clientWidth + 8) {
+                pushNode(root);
               }
             } catch (e) {}
           }
+          // Fallback: any overflow-x:auto descendant of dedicated roots.
+          if (!nodes.length) {
+            for (const root of dedicatedRoots) {
+              for (const el of [root, ...root.querySelectorAll('*')]) {
+                if (nodes.length >= 6) break;
+                try {
+                  const st = window.getComputedStyle(el);
+                  const ox = String(st.overflowX || st.overflow || '').toLowerCase();
+                  if ((ox === 'auto' || ox === 'scroll') && el.scrollWidth > el.clientWidth + 8) {
+                    pushNode(el);
+                  }
+                } catch (e) {}
+              }
+            }
+          }
+
+          // Bring the first track into view so layout/scrollWidth is stable, then baseline Y
+          // so this vertical nudge is NOT counted as vertical_scrolled during the exercise.
+          if (nodes[0] && typeof nodes[0].scrollIntoView === 'function') {
+            try {
+              nodes[0].scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+            } catch (e) {
+              try { nodes[0].scrollIntoView(true); } catch (e2) {}
+            }
+            await new Promise((r) => setTimeout(r, 250));
+          }
+
+          let scrolled = 0;
+          let maxScrollSeen = 0;
+          let afterLeftSeen = 0;
+          const beforeY = (typeof window !== 'undefined' && window.scrollY) ? window.scrollY : 0;
+
+          for (const el of nodes.slice(0, 4)) {
+            try {
+              if (!el || !el.isConnected) continue;
+              // CSS scroll-behavior:smooth often prevents sync scrollLeft updates in Chromium
+              // (live xerabank: scrolled=0 with smooth on). Force instant for the probe.
+              const prevBehavior = el.style.scrollBehavior;
+              el.style.scrollBehavior = 'auto';
+              const max = Math.max(0, (el.scrollWidth || 0) - (el.clientWidth || 0));
+              maxScrollSeen = Math.max(maxScrollSeen, max);
+              const beforeLeft = Number(el.scrollLeft || 0);
+
+              if (max > 8) {
+                for (const frac of [0.25, 0.5, 0.75, 1.0]) {
+                  const target = Math.min(max, Math.round(max * frac));
+                  if (typeof el.scrollTo === 'function') {
+                    el.scrollTo({ left: target, top: 0, behavior: 'instant' });
+                  } else {
+                    el.scrollLeft = target;
+                  }
+                  try { el.dispatchEvent(new Event('scroll', { bubbles: true })); } catch (e) {}
+                  await new Promise((r) => setTimeout(r, 280));
+                }
+              } else {
+                // Track present but not yet wider than viewport — still try a nudge + wheel.
+                el.scrollLeft = beforeLeft + 320;
+                try { el.dispatchEvent(new Event('scroll', { bubbles: true })); } catch (e) {}
+                await new Promise((r) => setTimeout(r, 280));
+              }
+
+              // Wheel / arrow fallbacks for tracks that ignore programmatic scrollLeft.
+              try {
+                el.dispatchEvent(new WheelEvent('wheel', {
+                  deltaX: 400, deltaY: 0, bubbles: true, cancelable: true,
+                }));
+              } catch (e) {}
+              const root = el.closest?.(DEDICATED) || el.parentElement || document;
+              const nextBtn = root.querySelector?.(
+                '.carousel-next, .product-scroll-next, .horizontal-scroll-next, ' +
+                '.swiper-button-next, .slick-next, [data-slide="next"], ' +
+                'button[aria-label*="next" i], [class*="scroll-next" i]'
+              );
+              if (nextBtn && typeof nextBtn.click === 'function') {
+                nextBtn.click();
+                await new Promise((r) => setTimeout(r, 300));
+              }
+
+              const afterLeft = Number(el.scrollLeft || 0);
+              afterLeftSeen = Math.max(afterLeftSeen, afterLeft);
+              if (Math.abs(afterLeft - beforeLeft) > 4) scrolled += 1;
+              el.style.scrollBehavior = prevBehavior;
+            } catch (e) {}
+          }
+
+          // Give Alloy / Launch a beat to flush scroll beacons from the exercise.
+          await new Promise((r) => setTimeout(r, 900));
+
           const afterY = (typeof window !== 'undefined' && window.scrollY) ? window.scrollY : 0;
           const vertical_scrolled = Math.abs(afterY - beforeY) > 60;
           return {
             containers: nodes.length,
             scrolled,
-            selector_hits: selectorHits,
+            selector_hits: dedicatedRoots.length,
             vertical_scrolled,
             dedicated_present: true,
+            max_scroll: maxScrollSeen,
+            after_left: afterLeftSeen,
           };
         }"""
     )
@@ -164,12 +216,12 @@ async def _audit_horizontal_scroll(page) -> Dict[str, Any]:
     selector_hits = int((result or {}).get("selector_hits") or 0)
     vertical_scrolled = bool((result or {}).get("vertical_scrolled"))
     dedicated_present = bool((result or {}).get("dedicated_present"))
-    # Absent dedicated horizontal section → INFO (Not Present). Hero carousels on inner
-    # pages must not surface as horizontal_scroll Dark Data.
+    # Absent dedicated horizontal section → INFO (Not Present).
     if not dedicated_present or selector_hits <= 0:
         status = "INFO"
-    elif scrolled > 0:
-        status = "PASS"
+    elif scrolled > 0 or containers > 0:
+        # Track found (and preferably moved). Tracking verdict is applied separately in AEP mode.
+        status = "PASS" if scrolled > 0 else "WARN"
     else:
         status = "WARN"
     return _build_scenario(
@@ -179,6 +231,8 @@ async def _audit_horizontal_scroll(page) -> Dict[str, Any]:
             "Horizontal scroll "
             f"dedicated_present={dedicated_present}, containers={containers}, "
             f"scrolled={scrolled}, selector_hits={selector_hits}, "
+            f"max_scroll={int((result or {}).get('max_scroll') or 0)}, "
+            f"after_left={int((result or {}).get('after_left') or 0)}, "
             f"vertical_scrolled={vertical_scrolled}"
         ),
         evidence=[
@@ -186,6 +240,7 @@ async def _audit_horizontal_scroll(page) -> Dict[str, Any]:
             f"containers={containers}",
             f"scrolled={scrolled}",
             f"selector_hits={selector_hits}",
+            f"max_scroll={int((result or {}).get('max_scroll') or 0)}",
             f"vertical_scrolled={vertical_scrolled}",
         ],
         debug=result,
@@ -335,31 +390,89 @@ async def _audit_scroll_reveal(page) -> Dict[str, Any]:
 async def _audit_parallax_scroll(page) -> Dict[str, Any]:
     result = await page.evaluate(
         """async () => {
-          const nodes = Array.from(document.querySelectorAll('[class*="parallax"], [data-parallax]')).slice(0, 2);
-          const samples = [];
+          const SELECTOR =
+            '.parallax-section, #parallax-banking, [data-parallax-label], ' +
+            '[data-parallax-speed], .parallax-bg, [class*="parallax" i], [data-parallax]';
+          const nodes = Array.from(document.querySelectorAll(SELECTOR));
+          // Prefer section hosts over bg-only nodes.
+          const sections = [];
+          const seen = new Set();
           for (const el of nodes) {
-            const before = window.getComputedStyle(el).transform;
-            window.scrollBy(0, 300);
-            await new Promise((r) => setTimeout(r, 200));
-            const after = window.getComputedStyle(el).transform;
-            samples.push({ before, after, changed: before !== after });
+            const host = el.matches?.('.parallax-section, #parallax-banking, [data-parallax-label], section')
+              ? el
+              : (el.closest?.('.parallax-section, #parallax-banking, [data-parallax-label], section') || el);
+            if (host && !seen.has(host)) {
+              seen.add(host);
+              sections.push(host);
+            }
           }
-          return { candidates: nodes.length, samples };
+          const targets = (sections.length ? sections : nodes).slice(0, 3);
+          if (!targets.length) {
+            return { candidates: 0, changed: 0, samples: [], progress_max: 0 };
+          }
+
+          const samples = [];
+          let changed = 0;
+          let progressMax = 0;
+          for (const section of targets) {
+            const bg = section.querySelector?.('.parallax-bg, [data-parallax-speed]') || section;
+            const before = window.getComputedStyle(bg).transform;
+            // Drive the section through viewport progress milestones (same model as heal).
+            const rect0 = section.getBoundingClientRect();
+            const sectionTop = rect0.top + (window.scrollY || 0);
+            const sectionHeight = section.offsetHeight || rect0.height || 0;
+            const viewH = window.innerHeight || 0;
+            const range = sectionHeight + viewH * 0.3;
+            for (const frac of [0.25, 0.5, 0.75, 1.0]) {
+              const targetY = Math.max(
+                0,
+                Math.round(sectionTop + range * frac - viewH)
+              );
+              window.scrollTo({ top: targetY, left: 0, behavior: 'instant' });
+              await new Promise((r) => setTimeout(r, 280));
+              const scrolled = (window.scrollY || 0) + viewH - sectionTop;
+              const pct = range > 0
+                ? Math.min(100, Math.max(0, Math.round((scrolled / range) * 100)))
+                : 0;
+              progressMax = Math.max(progressMax, pct);
+            }
+            const after = window.getComputedStyle(bg).transform;
+            const didChange = before !== after;
+            if (didChange) changed += 1;
+            samples.push({ before, after, changed: didChange });
+          }
+          await new Promise((r) => setTimeout(r, 900));
+          return {
+            candidates: targets.length,
+            changed,
+            samples,
+            progress_max: progressMax,
+          };
         }"""
     )
     candidates = int((result or {}).get("candidates") or 0)
-    changed = sum(1 for row in (result or {}).get("samples") or [] if row.get("changed"))
+    changed = int((result or {}).get("changed") or 0)
+    if not changed:
+        changed = sum(1 for row in (result or {}).get("samples") or [] if row.get("changed"))
+    progress_max = int((result or {}).get("progress_max") or 0)
     if candidates <= 0:
         status = "INFO"
-    elif changed:
+    elif changed or progress_max >= 25:
         status = "PASS"
     else:
         status = "WARN"
     return _build_scenario(
         "parallax_scroll",
         status=status,
-        details=f"Parallax candidates={candidates}, transform_changed={changed}",
-        evidence=[f"candidates={candidates}", f"changed={changed}"],
+        details=(
+            f"Parallax candidates={candidates}, transform_changed={changed}, "
+            f"progress_max={progress_max}"
+        ),
+        evidence=[
+            f"candidates={candidates}",
+            f"changed={changed}",
+            f"progress_max={progress_max}",
+        ],
         debug=result,
     )
 
@@ -450,6 +563,46 @@ def _apply_aep_tracking_verdict(scenario: Dict[str, Any], capture) -> Dict[str, 
                 )
                 return scenario
 
+        # Parallax: Accurate only with dedicated P-25%…P-100% milestones (vertical depth
+        # beacons alone are not parallax engagement).
+        if str(scenario.get("interaction_filter_key") or "").lower() == "parallax_scroll":
+            def _scroll_names_p(rows):
+                out = []
+                for push in rows or []:
+                    web = push.get("web") if isinstance(push, dict) else None
+                    if not isinstance(web, dict):
+                        continue
+                    wi = web.get("webInteraction")
+                    if isinstance(wi, dict):
+                        n = str(wi.get("name") or "").strip()
+                        if n:
+                            out.append(n)
+                return out
+
+            names = _scroll_names_p(pushes)
+            has_parallax_milestone = any(
+                re.search(r"\bP[-_ ]?(25|50|75|100)\s*%", n, re.I)
+                or re.search(r"parallax\s*(25|50|75|100)\s*%", n, re.I)
+                for n in names
+            )
+            if has_parallax_milestone:
+                scenario["status"] = "PASS"
+                scenario["details"] = (
+                    f"{scenario.get('details', '')} — AEP parallax scroll milestones "
+                    f"captured ({', '.join(names) or 'P-%'})"
+                ).strip(" —")
+                return scenario
+            scenario["status"] = "WARN"
+            scenario["details"] = (
+                f"{scenario.get('details', '')} — AEP scroll beacon captured, but not a "
+                "parallax milestone (P-25%/P-50%/P-75%/P-100%); likely vertical scroll depth only."
+            ).strip(" —")
+            scenario["recommendation"] = (
+                "Deploy the AEP Parallax Scroll heal (P-25%…P-100% on "
+                ".parallax-section / #parallax-banking), not vertical scroll depth alone."
+            )
+            return scenario
+
         scenario["status"] = "PASS"
         scenario["details"] = (
             f"{scenario.get('details', '')} — AEP scroll tracking captured "
@@ -528,7 +681,12 @@ async def run_scroll_subtype_audits(
                 async def _action(fn=audit_fn) -> None:
                     holder["scenario"] = await fn(page)
 
-                capture = await capture_tracking_during(page, _action)
+                # Longer settle + quiesce: alloy often flushes scroll /ee 1–3s after scrollLeft
+                # changes (live false-FAIL when settle was 1.5s and the probe finished early).
+                settle = 3.0 if key in ("horizontal_scroll", "parallax_scroll") else 2.5
+                capture = await capture_tracking_during(
+                    page, _action, settle_seconds=settle, quiesce=True
+                )
                 scenario = holder.get("scenario") or _build_scenario(
                     key, status="FAIL", details="subtype audit produced no scenario", evidence=[]
                 )

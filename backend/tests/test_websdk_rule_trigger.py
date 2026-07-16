@@ -76,8 +76,27 @@ def test_horizontal_scroll_event_settings_target_product_track():
     assert "product-scroll" in settings["source"]
     assert "H-" in settings["source"]
     assert "scrollLeft" in settings["source"]
+    assert "setInterval" in settings["source"]
     assert event_settings_for("horizontalscroll")["source"] == horizontal_scroll_depth_event_source()
     assert "elementSelector" not in event_settings_for("horizontalscroll")
+
+
+def test_parallax_scroll_event_settings_target_parallax_section():
+    from core.platform.aep_websdk.rules import (
+        event_delegate_for_trigger,
+        event_settings_for,
+        parallax_scroll_depth_event_source,
+    )
+
+    assert event_delegate_for_trigger("parallaxscroll") == "core::events::custom-code"
+    settings = default_event_settings("parallaxscroll")
+    assert "source" in settings
+    assert "parallax-section" in settings["source"]
+    assert "parallax-banking" in settings["source"]
+    assert "P-" in settings["source"]
+    assert "setInterval" in settings["source"]
+    assert event_settings_for("parallaxscroll")["source"] == parallax_scroll_depth_event_source()
+    assert "elementSelector" not in event_settings_for("parallaxscroll")
 
 
 def test_scroll_percent_resolver_reads_milestone_label():

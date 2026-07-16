@@ -52,8 +52,9 @@ Notes:
 
 ### Scroll Interactions (6/6)
 
-- `scroll`, `infinite_scroll`, `sticky_scroll`, `scroll_reveal_animation`, `parallax_scroll` → `aep_scroll_depth` (vertical 25/50/75/100%)
+- `scroll`, `infinite_scroll`, `sticky_scroll`, `scroll_reveal_animation` → `aep_scroll_depth` (vertical 25/50/75/100%)
 - `horizontal_scroll` → `aep_horizontal_scroll` (dedicated `#product-scroll` / `.horizontal-scroll-track` scrollLeft milestones `H-25%`…`H-100%`)
+- `parallax_scroll` → `aep_parallax_scroll` (dedicated `.parallax-section` / `#parallax-banking` viewport progress milestones `P-25%`…`P-100%`)
 
 ### Input Interactions (8/8)
 

@@ -175,6 +175,19 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
         "data_element_name": "AEP Heal - Horizontal Scroll XDM",
         "rule_name": "AEP Heal - Horizontal Scroll sendEvent",
     },
+    # Parallax section (e.g. #parallax-banking / .parallax-section). Distinct from plain
+    # vertical scroll depth: fires as the section travels through the viewport and stamps
+    # web.webInteraction.name as P-25% / P-50% / P-75% / P-100%.
+    "aep_parallax_scroll": {
+        "issue": "Parallax scroll engagement not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks",
+        "event_type": "web.webinteraction.scroll",
+        "web_interaction_type": "other",
+        "web_interaction_name": SCROLL_PERCENT_TOKEN,
+        "trigger": "parallaxscroll",
+        "data_element_name": "AEP Heal - Parallax Scroll XDM",
+        "rule_name": "AEP Heal - Parallax Scroll sendEvent",
+    },
     "aep_commerce_events_classified": {
         "issue": "Commerce events (product view / cart / purchase) not sent to AEP",
         "xdm_path": "commerce.productViews",
@@ -662,6 +675,7 @@ AEP_RECIPE_ALIASES = {
     "aep_form_interaction_tracking": "aep_form_submit_classified",
     "aep_scroll_tracking_classified": "aep_scroll_depth",
     "horizontal_scroll_tracking": "aep_horizontal_scroll",
+    "parallax_scroll_tracking": "aep_parallax_scroll",
     # Click-family probe ids that contain no healable keyword (so the keyword fallback misses them).
     # They map to DEDICATED dropdown/location recipes whose selectors actually fire on the real
     # controls — better than Adobe's generic Button/CTA mapping — and avoid the same-recipe dedup
@@ -699,8 +713,9 @@ _AEP_KEYWORD_RECIPE = (
     (("duplicate", "dedupe"), "aep_duplicate_events"),
     (("excessive", "throttle"), "aep_excessive_firing"),
     (("search",), "aep_internal_search_classified"),
-    # Horizontal before the generic ("scroll",) so horizontal_scroll_* scenario ids route right.
+    # Horizontal / parallax before the generic ("scroll",) so subtype scenario ids route right.
     (("horizontal_scroll", "horizontalscroll"), "aep_horizontal_scroll"),
+    (("parallax_scroll", "parallaxscroll", "parallax"), "aep_parallax_scroll"),
     (("scroll",), "aep_scroll_depth"),
     (("hover",), "aep_hover_tracking"),
     # Specific form PHASES before the generic ("form",) fallback, so phase variant labels route right
@@ -783,7 +798,7 @@ _AEP_FILTER_KEY_RECIPE: Dict[str, str] = {
     "infinite_scroll": "aep_scroll_depth",
     "sticky_scroll": "aep_scroll_depth",
     "scroll_reveal_animation": "aep_scroll_depth",
-    "parallax_scroll": "aep_scroll_depth",
+    "parallax_scroll": "aep_parallax_scroll",
     "search": "aep_internal_search_classified",
     "hover": "aep_hover_tracking",
     "hover_animation": "aep_hover_tracking",

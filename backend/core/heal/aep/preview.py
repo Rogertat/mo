@@ -70,6 +70,10 @@ _TRIGGER_PHRASES: Dict[str, str] = {
         "a visitor horizontally scrolls a product strip "
         "(#product-scroll / .horizontal-scroll-track) to 25%, 50%, 75%, or 100%"
     ),
+    "parallaxscroll": (
+        "a visitor scrolls through a parallax section "
+        "(.parallax-section / #parallax-banking) to 25%, 50%, 75%, or 100%"
+    ),
     "mouseover": "a visitor rests the mouse on a highlighted element",
     "focus": "a visitor starts filling a form field",
     "change": "a visitor edits a form field",
