@@ -11,7 +11,13 @@ COMPARE_MODE = False  # Set to True to compare manual vs automated events
 WINDOW_SECS = 7.0  # Max post-action settle; early-exits when phase beacon arrives
 POST_NAV_BUFFER_MS = 2000  # Increased buffer for page load
 # Absolute wall per form phase (action + settle + score). Stops pathological hangs.
-FORM_PHASE_ATTEMPT_MAX_SECS = float(os.getenv("AUDIT_FORM_PHASE_ATTEMPT_MAX_SECS", "22"))
+# Prefer form-specific env; fall back to shared AUDIT_ATTEMPT_MAX_SECS.
+FORM_PHASE_ATTEMPT_MAX_SECS = float(
+    os.getenv(
+        "AUDIT_FORM_PHASE_ATTEMPT_MAX_SECS",
+        os.getenv("AUDIT_ATTEMPT_MAX_SECS", "22"),
+    )
+)
 FORM_PHASE_WAIT_STEP_SECS = 0.2
 
 # ================== ADOBE NETWORK ENDPOINTS ==================
@@ -103,6 +109,60 @@ def _platform(url: str):
     if any(x in url for x in ["/delivery","/xdm","/event"]): return "Target/Edge"
     if "adobedtm.com" in url: return "Launch"
     return "Adobe"
+
+
+def describe_form_phase_miss_reason(
+    hits: List[Dict[str, Any]],
+    phase: str,
+) -> Tuple[str, str]:
+    """Exact FAIL reason for a form phase window (Launch/AEP shared path).
+
+    Distinguishes empty window vs Adobe calls present but wrong/unclassified event.
+    Does not change PASS/FAIL thresholds — only explains the miss.
+    """
+    rows = [h for h in (hits or []) if isinstance(h, dict)]
+    adobeish = [
+        h
+        for h in rows
+        if str(h.get("platform") or "") in {"AEP", "AA", "Adobe", "Launch", "Target/Edge"}
+    ]
+    if not adobeish:
+        other = [h for h in rows if str(h.get("url") or "").strip()]
+        if other:
+            return (
+                "tracking_not_interaction",
+                f"Non-Adobe tracking observed in the {phase} window but no Adobe {phase} event.",
+            )
+        return (
+            "no_tracking_request",
+            f"No Adobe Analytics `/b/ss/` or AEP Edge request classified as {phase} in the window.",
+        )
+
+    etypes = sorted(
+        {
+            str(h.get("etype") or "unknown").strip() or "unknown"
+            for h in adobeish
+        }
+    )
+    platforms = sorted({str(h.get("platform") or "Adobe") for h in adobeish})
+    # Phase-matched would already be PASS; remaining are wrong/unknown shape.
+    meaningful = [e for e in etypes if e not in {"unknown", "tracking_request", "None", "none"}]
+    if not meaningful:
+        edge = "AEP" in platforms
+        return (
+            "tracking_not_interaction",
+            (
+                f"Edge (/interact|/ee) call(s) observed but none classified as {phase}."
+                if edge
+                else f"Adobe `/b/ss/`/Launch call(s) observed but none classified as {phase}."
+            ),
+        )
+    return (
+        "tracking_wrong_shape",
+        f"Adobe tracking observed ({', '.join(platforms)}: {', '.join(meaningful[:5])}) "
+        f"but expected phase '{phase}'.",
+    )
+
 
 def _classify_aep_event(payload: dict) -> Optional[str]:
     """Classify AEP Web SDK XDM payload by eventType.
@@ -770,7 +830,19 @@ async def run_form_tracking_analysis(
         phase: str,
         hits: List[Dict[str, Any]],
         datalayer_pushes: Optional[List[Dict[str, Any]]] = None,
+        form_address: Optional[Dict[str, Any]] = None,
     ) -> None:
+        addr = form_address if isinstance(form_address, dict) else {}
+        if addr.get("selector"):
+            meta = dict(scenario.get("element_metadata") or {})
+            meta["selector"] = addr.get("selector")
+            if addr.get("selector_source"):
+                meta["selector_source"] = addr.get("selector_source")
+            if addr.get("selector_unique") is not None:
+                meta["selector_unique"] = addr.get("selector_unique")
+            meta["form_index"] = form_index
+            meta["phase"] = phase
+            scenario["element_metadata"] = meta
         if prescriptive_mode:
             from core.interaction.probes.prescriptive_probe import enrich_form_scenario_prescriptive
 
@@ -809,7 +881,24 @@ async def run_form_tracking_analysis(
     
     for i, f in enumerate(forms, 1):
         sel = f["selector"]
-        
+        form_address: Dict[str, Any] = {"selector": sel, "selector_source": "inventory"}
+        try:
+            from core.interaction.element_selector import stamp_live_selector_on_element
+
+            form_loc = page.locator(sel).first
+            if await form_loc.count() > 0:
+                stamped = await stamp_live_selector_on_element(
+                    form_loc, {"tag": "form", "control_label": f"Form {i}"}
+                )
+                if stamped.get("selector"):
+                    form_address = {
+                        "selector": stamped.get("selector"),
+                        "selector_source": stamped.get("selector_source") or "",
+                        "selector_unique": stamped.get("selector_unique"),
+                    }
+        except Exception:
+            pass
+
         for phase, action_fn in [
             ("formView", _simulate_view),
             ("formStart", _simulate_start),
@@ -842,7 +931,7 @@ async def run_form_tracking_analysis(
                     # Optional AA/Launch nudge — synthetic _satellite.track pushes are filtered out
                     await _trigger_adobe_events(page.main_frame, sel, phase)
 
-                    def _phase_beacon_seen() -> bool:
+                    async def _phase_evidence_seen() -> bool:
                         for b in beacons:
                             if (
                                 isinstance(b, dict)
@@ -850,10 +939,22 @@ async def run_form_tracking_analysis(
                                 and b.get("etype") == phase
                             ):
                                 return True
+                        # Phase 5 polish: also early-exit when adobeDataLayer/dataLayer
+                        # already has a matching phase push (common Launch path).
+                        try:
+                            pushes_now = await _snapshot_heal_proof_pushes(page)
+                            phase_now = _phase_datalayer_pushes(
+                                _datalayer_push_delta(pushes_before, pushes_now),
+                                phase,
+                            )
+                            if phase_now:
+                                return True
+                        except Exception:
+                            pass
                         return False
 
                     await wait_until_tracking(
-                        _phase_beacon_seen,
+                        _phase_evidence_seen,
                         max_seconds=WINDOW_SECS,
                         step_seconds=FORM_PHASE_WAIT_STEP_SECS,
                     )
@@ -943,11 +1044,13 @@ async def run_form_tracking_analysis(
                             phase=phase,
                             hits=hits,
                             datalayer_pushes=phase_pushes,
+                            form_address=form_address,
                         )
 
                     if not found:
                         attempt_outcome = "failed"
-                        attempt_tracking = "NONE"
+                        reason_code, miss_msg = describe_form_phase_miss_reason(hits, phase)
+                        attempt_tracking = f"{reason_code}: {miss_msg}"
                         result = {
                             "form": i,
                             "phase": phase,
@@ -960,16 +1063,21 @@ async def run_form_tracking_analysis(
                                 "scenario_id": f"form_tracking_{i}_{phase}",
                                 "scenario_title": f"Form {i} - {phase_title}",
                                 "status": "FAIL",
-                                "evidence": [],
-                                "details": f"Form {i} did not trigger {phase} tracking event",
+                                "evidence": [
+                                    f"reason_code={reason_code}",
+                                    f"miss_reason={miss_msg}",
+                                ],
+                                "details": miss_msg,
                                 "recommendation": fail_recommendation,
                                 "interaction_filter_key": "form",
-                                "reason_code": "no_tracking_request",
+                                "reason_code": reason_code,
+                                "miss_reason": miss_msg,
                             },
                             form_index=i,
                             phase=phase,
                             hits=hits,
                             datalayer_pushes=phase_pushes,
+                            form_address=form_address,
                         )
             except AttemptDeadlineExceeded as e:
                 attempt_outcome = "failed"
@@ -1007,6 +1115,7 @@ async def run_form_tracking_analysis(
                     form_index=i,
                     phase=phase,
                     hits=[],
+                    form_address=form_address,
                 )
             except Exception as e:
                 # CRITICAL: Always add FAIL scenario if exception occurs
@@ -1038,6 +1147,7 @@ async def run_form_tracking_analysis(
                     form_index=i,
                     phase=phase,
                     hits=[],
+                    form_address=form_address,
                 )
             finally:
                 try:

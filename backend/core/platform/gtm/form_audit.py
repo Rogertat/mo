@@ -194,6 +194,7 @@ def build_gtm_form_phase_scenario(
     }
     if not detected:
         row["reason_code"] = "no_tracking_request"
+        row["miss_reason"] = base_detail
     if forms_detected:
         row["element_metadata"] = {"forms_detected": forms_detected, "phase": canonical}
     return row

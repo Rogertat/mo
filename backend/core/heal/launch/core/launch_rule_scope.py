@@ -3,9 +3,51 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from core.contract.generator import TrackingContract
+
+# Suggested heal UI copy when audit could not prove CSS uniqueness (Phase 4).
+WEAK_SELECTOR_WARNING = (
+    "Auto Heal can update Launch rules for this interaction, but the CSS selector "
+    "could not be verified unique. The rule may match multiple elements."
+)
+
+# Phone / WhatsApp / back-to-top always use href/class family selectors.
+_FAMILY_FILTER_KEYS = frozenset({"click_phone", "click_whatsapp", "click_to_top"})
+
+
+def is_family_scoped_filter_key(interaction_filter_key: str) -> bool:
+    """True when heal intentionally uses a multi-element family CSS pattern."""
+    return str(interaction_filter_key or "").strip().lower() in _FAMILY_FILTER_KEYS
+
+
+def element_selector_is_weak(element: Optional[Dict[str, Any]] = None) -> bool:
+    """True when the audit stamped a non-unique or position-fallback CSS address."""
+    element = element or {}
+    if element.get("selector_unique") is False:
+        return True
+    source = str(element.get("selector_source") or "").strip().lower()
+    return source == "position"
+
+
+def should_stamp_scoped_element_selector(
+    interaction_filter_key: str,
+    element: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """
+    Whether to stamp ``element_selector`` onto a heal metric for Core Click scope.
+
+    Family keys always stamp. Per-element keys skip when uniqueness is explicitly
+    false (Phase 4) so Launch does not deploy a broad-firing CSS condition. Missing
+    uniqueness (legacy rows) still stamps for backward compatibility.
+    """
+    if is_family_scoped_filter_key(interaction_filter_key):
+        return True
+    element = element or {}
+    if element.get("selector_unique") is False:
+        return False
+    return True
 
 
 def resolve_element_selector_for_heal(
@@ -28,6 +70,9 @@ def resolve_element_selector_for_heal(
             'a[href="#"], a[href="#top"], .scroll-to-top, .back-to-top, '
             'button.scroll-top, [aria-label*="top" i], [title*="top" i]'
         )
+
+    if not should_stamp_scoped_element_selector(key, element):
+        return ""
 
     selector = str(element.get("selector") or "").strip()
     if selector and _looks_like_css_selector(selector):
@@ -195,23 +240,102 @@ def stamp_heal_rule_scope_on_metric(
     """Attach element selector and datalayer condition metadata to a heal metric."""
     result = dict(metric)
     meta = dict(result.get("metadata") or {}) if isinstance(result.get("metadata"), dict) else {}
-    selector = resolve_element_selector_for_heal(contract.interaction_filter_key, element)
+    element = element or {}
+    filter_key = str(contract.interaction_filter_key or "").strip().lower()
+    selector = resolve_element_selector_for_heal(filter_key, element)
     condition = build_datalayer_push_condition_source(contract, element)
+
+    if element.get("selector_unique") is not None:
+        meta["selector_unique"] = bool(element.get("selector_unique"))
+    source = str(element.get("selector_source") or "").strip()
+    if source:
+        meta["selector_source"] = source
+
+    weak = element_selector_is_weak(element) and not is_family_scoped_filter_key(filter_key)
+    if weak:
+        meta["heal_selector_weak"] = True
+        meta["heal_selector_warning"] = WEAK_SELECTOR_WARNING
+        # Keep the candidate CSS for preview UI even when we skip Core Click scoping.
+        candidate = str(element.get("selector") or "").strip()
+        if candidate and _looks_like_css_selector(candidate):
+            meta["heal_selector_candidate"] = candidate
+
     if selector:
         meta["element_selector"] = selector
+    elif "element_selector" in meta and not should_stamp_scoped_element_selector(
+        filter_key, element
+    ):
+        meta.pop("element_selector", None)
+
     if condition:
         meta["heal_condition_source"] = condition
     push_source = build_heal_click_push_source(contract, element)
     if selector and push_source:
         meta["heal_datalayer_push_source"] = push_source
+    elif not selector:
+        meta.pop("heal_datalayer_push_source", None)
     if meta:
         result["metadata"] = meta
     return result
 
 
+def collect_heal_selector_warnings(
+    heal_rows: Optional[List[Dict[str, Any]]] = None,
+) -> List[Dict[str, Any]]:
+    """Build Phase 4 preview warnings for weak / non-unique CSS addresses."""
+    warnings: List[Dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in heal_rows or []:
+        if not isinstance(row, dict):
+            continue
+        from core.heal.launch.core.contract_bridge import element_context_from_heal_row
+
+        element = element_context_from_heal_row(row)
+        filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
+        if is_family_scoped_filter_key(filter_key):
+            continue
+        if not element_selector_is_weak(element):
+            continue
+        scenario_id = str(row.get("scenario_id") or "").strip()
+        selector = str(element.get("selector") or "").strip()
+        dedupe = f"{scenario_id}|{selector}"
+        if dedupe in seen:
+            continue
+        seen.add(dedupe)
+        warnings.append(
+            {
+                "code": "selector_not_unique",
+                "scenario_id": scenario_id or None,
+                "selector": selector or None,
+                "selector_source": element.get("selector_source"),
+                "selector_unique": element.get("selector_unique"),
+                "message": WEAK_SELECTOR_WARNING,
+            }
+        )
+    return warnings
+
+
+def rule_deploy_action_summary(rule_name: str) -> Dict[str, str]:
+    """Plain-language create-or-update preview for Launch heal (reuse_existing path)."""
+    name = str(rule_name or "").strip() or "this rule"
+    return {
+        "deploy_action": "create_or_update",
+        "summary": (
+            f'Will update existing rule “{name}” if one already exists on the property; '
+            "otherwise create it."
+        ),
+    }
+
+
 __all__ = [
+    "WEAK_SELECTOR_WARNING",
     "build_datalayer_push_condition_source",
     "build_heal_click_push_source",
+    "collect_heal_selector_warnings",
+    "element_selector_is_weak",
+    "is_family_scoped_filter_key",
     "resolve_element_selector_for_heal",
+    "rule_deploy_action_summary",
+    "should_stamp_scoped_element_selector",
     "stamp_heal_rule_scope_on_metric",
 ]

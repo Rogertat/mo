@@ -324,6 +324,13 @@ CTA AEP already uses `describe_aep_cta_miss_reason` — leave scoring alone; onl
 
 # Phase 6 — Validation matrix & rollout
 
+### Status (implemented 2026-07-15)
+
+Phase 0–5 code is landed. This phase adds:
+- Rollout env flags (`AUDIT_CTA_ADAPTIVE_WAIT` default ON; shared `AUDIT_ATTEMPT_MAX_SECS`)
+- Contract pytest: `backend/tests/test_audit_timing_phase6_validation.py`
+- Form Phase 5 polish: early-exit also on matching adobeDataLayer/dataLayer pushes
+
 ### Per-platform checklist
 
 | Check | Launch | GTM | AEP |
@@ -339,15 +346,16 @@ CTA AEP already uses `describe_aep_cta_miss_reason` — leave scoring alone; onl
 
 | Suite | Focus |
 |---|---|
-| Unit | `tracking_wait`, Launch/AEP miss-reason helpers |
+| Unit | `tracking_wait`, miss-reason helpers, `test_audit_timing_phase6_validation` |
 | Existing | Launch/AEP/GTM CTA scenario tests — statuses unchanged |
 | Manual | XeraBank 1-page + 6-page Launch: wall clock ↓; FAIL reasons richer; interaction counts unchanged |
 
 ### Rollout
 
-1. Feature flags / env (optional):
-   - `AUDIT_CTA_ADAPTIVE_WAIT=1` (default on after soak)
-   - `AUDIT_ATTEMPT_MAX_SECS=20`
+1. Feature flags / env:
+   - `AUDIT_CTA_ADAPTIVE_WAIT=1` (default on; set `0` for fixed-sleep rollback)
+   - `AUDIT_ATTEMPT_MAX_SECS=20` (shared fallback wall)
+   - Optional: `AUDIT_CTA_ATTEMPT_MAX_SECS`, `AUDIT_SEARCH_ATTEMPT_MAX_SECS`, `AUDIT_FORM_PHASE_ATTEMPT_MAX_SECS`
 2. Ship Launch Phase 1+3A first (highest pain on current logs).
 3. Then AEP Phase 2.
 4. Then shared form/search Phase 4–5.

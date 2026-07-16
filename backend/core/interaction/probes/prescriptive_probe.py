@@ -123,6 +123,23 @@ def _attach_element_metadata(
     selector = str(element.get("selector") or "").strip()
     if selector:
         meta["selector"] = selector[:256]
+    source = str(element.get("selector_source") or "").strip()
+    if source:
+        meta["selector_source"] = source
+    if element.get("selector_unique") is not None:
+        meta["selector_unique"] = bool(element.get("selector_unique"))
+    tag = str(element.get("tag") or element.get("tag_name") or "").strip()
+    if tag and not meta.get("tag"):
+        meta["tag"] = tag
+    href = str(element.get("href") or "").strip()
+    if href and not meta.get("href"):
+        meta["href"] = href
+    element_id = str(element.get("id") or "").strip()
+    if element_id and not meta.get("id"):
+        meta["id"] = element_id[:120]
+    data_attrs = element.get("data_attrs")
+    if isinstance(data_attrs, dict) and data_attrs and not meta.get("data_attrs"):
+        meta["data_attrs"] = dict(data_attrs)
     aria = str(element.get("aria_label") or "").strip()
     if aria:
         meta["aria_label"] = aria
@@ -1017,6 +1034,15 @@ def enrich_form_scenario_prescriptive(
         element_metadata["section_heading"] = section
         element_metadata["nearest_heading"] = section
         element_metadata["form_heading"] = section
+    # Keep live/form address stamped before enrich (Phase 2).
+    preexisting = (
+        dict(scenario.get("element_metadata") or {})
+        if isinstance(scenario.get("element_metadata"), dict)
+        else {}
+    )
+    for key in ("selector", "selector_source", "selector_unique", "tag", "id", "data_attrs"):
+        if preexisting.get(key) not in (None, "") and key not in element_metadata:
+            element_metadata[key] = preexisting[key]
     scenario["element_metadata"] = element_metadata
     if phase_pushes or pushes:
         scenario["observed_contract"] = {
@@ -1293,21 +1319,54 @@ def enrich_cta_scenario_prescriptive(
                 inventory_item.get("interaction_filter_key") or ""
             ).strip().lower()
 
+    # Prefer live address already stamped on the scenario / WorkerResult (Phase 1).
+    preexisting_meta = (
+        dict(scenario.get("element_metadata") or {})
+        if isinstance(scenario.get("element_metadata"), dict)
+        else {}
+    )
+    live_selector_info = getattr(worker_result, "selector_info", None)
+    if not isinstance(live_selector_info, dict):
+        live_selector_info = {}
+    if not live_selector_info.get("selector") and preexisting_meta.get("selector"):
+        # Scenario already carries live fields from _generate_cta_scenarios.
+        live_selector_info = {
+            "selector": preexisting_meta.get("selector"),
+            "source": preexisting_meta.get("selector_source") or "",
+        }
+        if preexisting_meta.get("selector_unique") is not None:
+            live_selector_info["unique"] = preexisting_meta.get("selector_unique")
+
     element_metadata = {
         "control_label": button_name,
         "placement_id": placement or inv_meta.get("placement_id") or inv_element.get("placement_id") or "",
         "section_heading": section or inv_meta.get("section_heading") or "",
         "link_kind": inv_meta.get("link_kind"),
         "interaction_kind": inv_meta.get("interaction_kind"),
-        "discovery_id": discovery_id,
+        "discovery_id": discovery_id or preexisting_meta.get("discovery_id"),
         "selector": inv_element.get("selector"),
-        "tag": inv_element.get("tag") or inv_meta.get("tag"),
-        "href": inv_element.get("href") or inv_meta.get("href"),
-        "class": inv_element.get("class") or inv_meta.get("class"),
-        "parent_container": inv_element.get("parent_container") or inv_meta.get("parent_container"),
-        "aria_haspopup": inv_element.get("aria_haspopup") or inv_meta.get("aria_haspopup"),
+        "tag": inv_element.get("tag") or inv_meta.get("tag") or preexisting_meta.get("tag"),
+        "href": inv_element.get("href") or inv_meta.get("href") or preexisting_meta.get("href"),
+        "class": inv_element.get("class") or inv_meta.get("class") or preexisting_meta.get("class"),
+        "id": inv_element.get("id") or inv_meta.get("id") or preexisting_meta.get("id"),
+        "data_attrs": inv_element.get("data_attrs")
+        or inv_meta.get("data_attrs")
+        or preexisting_meta.get("data_attrs"),
+        "parent_container": inv_element.get("parent_container")
+        or inv_meta.get("parent_container")
+        or preexisting_meta.get("parent_container"),
+        "aria_haspopup": inv_element.get("aria_haspopup")
+        or inv_meta.get("aria_haspopup")
+        or preexisting_meta.get("aria_haspopup"),
     }
     element_metadata = {k: v for k, v in element_metadata.items() if v not in (None, "")}
+    from core.interaction.element_selector import merge_live_selector_into_metadata
+
+    element_metadata = merge_live_selector_into_metadata(
+        element_metadata,
+        selector_info=live_selector_info if live_selector_info.get("selector") else None,
+        inventory_item=inventory_item if isinstance(inventory_item, dict) else None,
+    )
 
     # Prefer the inventory/discovery key so footer links stay text_link and dropdowns stay hover_dropdown.
     if existing_filter_key and existing_filter_key not in {"", "cta"}:

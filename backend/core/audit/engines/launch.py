@@ -2463,6 +2463,18 @@ class AdvancedAnalyticsAuditEngine:
             if isinstance(meta, dict) and meta:
                 scenario["element_metadata"] = dict(meta)
             scenario["source_url"] = url
+            # Standardize FAIL/WARN reason_code (Phase 3B) without changing status thresholds.
+            status_u = str(scenario.get("status") or "").upper()
+            if status_u in ("FAIL", "WARN") and not scenario.get("reason_code"):
+                sid = str(scenario.get("scenario_id") or "")
+                if "delayed_collect" in sid:
+                    scenario["reason_code"] = "delayed_collect"
+                elif "unknown_event" in sid:
+                    scenario["reason_code"] = "unknown_event"
+                elif "missing" in sid:
+                    scenario["reason_code"] = "no_tracking_request"
+            if status_u in ("FAIL", "WARN") and scenario.get("reason_code") and not scenario.get("miss_reason"):
+                scenario["miss_reason"] = str(scenario.get("details") or "").strip() or None
             if prescriptive_mode:
                 scenario = enrich_gtm_cta_scenario_prescriptive(
                     scenario,
@@ -3946,6 +3958,7 @@ class AdvancedAnalyticsAuditEngine:
                         "scenario_id": "gtm_cta_tracking_missing",
                         "scenario_title": "GTM CTA tracking not configured",
                         "status": "FAIL",
+                        "reason_code": "no_tracking_request",
                         "evidence": [
                             f'CTA "{label}" appears to be a form submit control; click was tested without submitting the form.',
                             "No GA4 collect hit was detected within the audit window for this click.",
@@ -3966,6 +3979,7 @@ class AdvancedAnalyticsAuditEngine:
                         "scenario_id": "gtm_cta_tracking_missing",
                         "scenario_title": "GTM CTA tracking not configured",
                         "status": "FAIL",
+                        "reason_code": "no_tracking_request",
                         "evidence": [
                             (
                                 f'CTA "{label}" has navigation intent '
@@ -3988,6 +4002,7 @@ class AdvancedAnalyticsAuditEngine:
                         "scenario_id": "gtm_cta_tracking_delayed_collect",
                         "scenario_title": "GTM CTA tracking (queued, collect delayed)",
                         "status": "FAIL",
+                        "reason_code": "delayed_collect",
                         "evidence": [f'CTA "{label}" click queued tracking but no GA4 collect hit was detected within the audit window'] + (sig_lines or []),
                         "details": f'CTA "{label}" was clicked; dataLayer/gtag activity was observed but GA4 network collection did not appear in time',
                         "recommendation": (
@@ -4001,6 +4016,7 @@ class AdvancedAnalyticsAuditEngine:
                             "scenario_id": "gtm_cta_tracking_missing",
                             "scenario_title": "GTM CTA tracking not configured",
                             "status": "FAIL",
+                            "reason_code": "no_tracking_request",
                             "evidence": [
                                 f'CTA "{label}" appears to be a form submit control; click was tested without submitting the form.',
                                 "No GA4 collect hit was detected within the audit window for this click.",
@@ -4013,6 +4029,7 @@ class AdvancedAnalyticsAuditEngine:
                         "scenario_id": "gtm_cta_tracking_missing",
                         "scenario_title": "GTM CTA tracking not configured",
                         "status": "FAIL",
+                        "reason_code": "no_tracking_request",
                         "evidence": [f'CTA "{label}" click produced no GA4 event'] + (sig_lines or []),
                         "details": f'CTA "{label}" was clicked but no GA4 collect hit was detected',
                         "recommendation": (
@@ -4032,18 +4049,29 @@ class AdvancedAnalyticsAuditEngine:
                 e for e in new_events if _is_valid_cta_click_proof_norm(_ga4_hit_event_norm(e))
             ]
             if not proof_hits:
+                observed_norms = [_ga4_hit_event_norm(e) for e in new_events[:5]]
                 audit_log.info(
                     f"GTM CTA strict proof: no click/download/submit GA4 event after click for CTA={text!r}; "
-                    f"observed_non_baseline={[_ga4_hit_event_norm(e) for e in new_events[:5]]}"
+                    f"observed_non_baseline={observed_norms}"
+                )
+                miss_code = (
+                    "tracking_not_interaction" if new_events else "no_tracking_request"
+                )
+                miss_detail = (
+                    f'CTA "{label}" was clicked but only non-click GA4 event(s) were observed '
+                    f"({', '.join(observed_norms) or 'none'}); expected click-style CTA proof."
+                    if new_events
+                    else f'CTA "{label}" was clicked but no qualifying GA4 collect hit for CTA tracking was detected'
                 )
                 _append_gtm_cta_scenario({
                     "scenario_id": "gtm_cta_tracking_missing",
                     "scenario_title": "GTM CTA tracking not configured",
                     "status": "FAIL",
+                    "reason_code": miss_code,
                     "evidence": [
                         f'CTA "{label}" click produced no click-style GA4 event (scroll/page_view-only or non-click names do not count).',
                     ] + (sig_lines or []),
-                    "details": f'CTA "{label}" was clicked but no qualifying GA4 collect hit for CTA tracking was detected',
+                    "details": miss_detail,
                     "recommendation": (
                         "Configure a GTM GA4 Event tag with a click-style event name (e.g. cta_click, link_click) on CTA trigger; "
                         "do not rely on scroll or page_view as the primary CTA signal."
@@ -4062,6 +4090,7 @@ class AdvancedAnalyticsAuditEngine:
                     "scenario_id": "gtm_cta_tracking_unknown_event",
                     "scenario_title": "GTM CTA tracking - unknown event name",
                     "status": "WARN",
+                    "reason_code": "unknown_event",
                     "evidence": [f'CTA "{label}" click produced GA4 event but event name is unknown or blank'],
                     "details": f'CTA "{label}" click produced GA4 event but event name is unknown_event or blank',
                     "recommendation": "GA4 event fired but event name is not configured in GTM",

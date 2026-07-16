@@ -130,6 +130,13 @@ async def run_click_to_top_probe(
             async def _click(target=control) -> None:
                 await target.click(timeout=5000)
 
+            from core.interaction.element_selector import stamp_live_selector_on_element
+
+            # Evidence/proof address for this control; deploy still uses family selector.
+            element = await stamp_live_selector_on_element(
+                control,
+                {"text": label, "control_label": label},
+            )
             scenarios.append(
                 await evaluate_probe_interaction(
                     page,
@@ -137,7 +144,7 @@ async def run_click_to_top_probe(
                     scenario_id="click_to_top_tracking",
                     scenario_title="Click to Top Tracking",
                     interaction_filter_key="click_to_top",
-                    element={"text": label, "control_label": label},
+                    element=element,
                     prescriptive_mode=prescriptive_mode,
                     platform=platform,
                     session=session,

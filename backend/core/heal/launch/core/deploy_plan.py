@@ -654,6 +654,10 @@ def build_adobe_deploy_plan(
         }
     )
 
+    from core.heal.launch.core.launch_rule_scope import collect_heal_selector_warnings
+
+    selector_warnings = collect_heal_selector_warnings(heal_rows)
+
     return {
         "urls": urls,
         "scenario_ids": scenario_ids,
@@ -665,4 +669,5 @@ def build_adobe_deploy_plan(
         "scoped_project_data": scoped_data,
         "deployable_rule_count": count_deployable_rules(scoped_data.get("goals") or []),
         "heal_ready_rule_count": count_heal_ready_rules(scoped_data.get("goals") or []),
+        "warnings": selector_warnings,
     }

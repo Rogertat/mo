@@ -30,7 +30,33 @@ from core.browser.web_proxy_settings import get_web_proxy_enabled, get_web_proxy
 LAUNCH_CTA_POST_CLICK_MAX_SECS = 3.0
 LAUNCH_CTA_POST_CLICK_STEP_SECS = 0.2
 # Absolute wall around click + settle + restore (overlay / navigation hell).
-CTA_ATTEMPT_MAX_SECS = float(os.getenv("AUDIT_CTA_ATTEMPT_MAX_SECS", "20"))
+CTA_ATTEMPT_MAX_SECS = float(
+    os.getenv("AUDIT_CTA_ATTEMPT_MAX_SECS", os.getenv("AUDIT_ATTEMPT_MAX_SECS", "20"))
+)
+
+
+def _cta_adaptive_wait_enabled() -> bool:
+    """Phase 6 rollout flag — default ON. Set AUDIT_CTA_ADAPTIVE_WAIT=0 to force fixed sleep."""
+    return os.getenv("AUDIT_CTA_ADAPTIVE_WAIT", "1").strip().lower() not in (
+        "0",
+        "false",
+        "off",
+        "no",
+    )
+
+
+async def _wait_for_cta_tracking(predicate, *, max_seconds: float, step_seconds: float):
+    """Adaptive post-click wait, or fixed sleep when AUDIT_CTA_ADAPTIVE_WAIT is off."""
+    if _cta_adaptive_wait_enabled():
+        return await wait_until_tracking(
+            predicate,
+            max_seconds=max_seconds,
+            step_seconds=step_seconds,
+        )
+    await asyncio.sleep(max_seconds)
+    from core.interaction.probes.tracking_wait import WaitResult
+
+    return WaitResult(timed_out=True, elapsed_s=max_seconds, satisfied=False)
 
 logger = logging.getLogger(__name__)
 CTA_LOCATOR_SELECTOR = (
@@ -378,6 +404,9 @@ class WorkerResult:
     miss_reason_code: Optional[str] = None
     miss_reason: Optional[str] = None
     window_calls: List[Dict[str, Any]] = field(default_factory=list)
+    # Live durable CSS address from build_element_selector (Phase 1 Launch CTA).
+    # Keys: selector, source, unique — empty dict when capture failed.
+    selector_info: Dict[str, Any] = field(default_factory=dict)
 
 
 async def _snapshot_heal_proof_pushes(page) -> List[Dict[str, Any]]:
@@ -1660,13 +1689,17 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                 navigation_occurred = False
                 popup_detected = False
                 error_msg = None
+                # Capture durable CSS address BEFORE click (navigating click may detach).
+                from core.interaction.element_selector import build_element_selector
+
+                btn_selector_info = await build_element_selector(button)
 
                 try:
                     async with attempt_deadline(CTA_ATTEMPT_MAX_SECS):
                         await button.scroll_into_view_if_needed()
                         await asyncio.sleep(0.4)
                         await button.click(timeout=4000)
-                        await wait_until_tracking(
+                        await _wait_for_cta_tracking(
                             lambda: launch_window_has_qualifying_link(interaction_calls),
                             max_seconds=LAUNCH_CTA_POST_CLICK_MAX_SECS,
                             step_seconds=LAUNCH_CTA_POST_CLICK_STEP_SECS,
@@ -1783,6 +1816,7 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                     miss_reason_code=miss_reason_code,
                     miss_reason=miss_reason,
                     window_calls=window_snapshot,
+                    selector_info=dict(btn_selector_info or {}),
                 )
 
                 await result_queue.put(result)
@@ -2173,13 +2207,17 @@ async def run_launch_cta_tracking_with_page(
             popup_detected = False
             error_msg = None
             click_started = time.time()
+            # Capture durable CSS address BEFORE click (navigating click may detach).
+            from core.interaction.element_selector import build_element_selector
+
+            btn_selector_info = await build_element_selector(button)
 
             try:
                 async with attempt_deadline(CTA_ATTEMPT_MAX_SECS):
                     await button.scroll_into_view_if_needed()
                     await asyncio.sleep(0.4)
                     await button.click(timeout=4000)
-                    await wait_until_tracking(
+                    await _wait_for_cta_tracking(
                         lambda: launch_window_has_qualifying_link(interaction_calls),
                         max_seconds=LAUNCH_CTA_POST_CLICK_MAX_SECS,
                         step_seconds=LAUNCH_CTA_POST_CLICK_STEP_SECS,
@@ -2275,6 +2313,15 @@ async def run_launch_cta_tracking_with_page(
                         navigated=navigation_occurred,
                     )
 
+            from core.interaction.element_selector import merge_live_selector_into_metadata
+
+            live_meta = merge_live_selector_into_metadata(
+                {},
+                selector_info=btn_selector_info,
+                inventory_item=inventory_item if isinstance(inventory_item, dict) else None,
+            )
+            launch_selector = str(live_meta.get("selector") or "") or None
+
             if detection_run is not None:
                 launch_notes = []
                 if error_msg:
@@ -2285,9 +2332,6 @@ async def run_launch_cta_tracking_with_page(
                     launch_notes.append("popup appeared")
                 if miss_reason:
                     launch_notes.append(f"{miss_reason_code}: {miss_reason}")
-                launch_selector = None
-                if isinstance(inventory_item, dict):
-                    launch_selector = (inventory_item.get("element") or {}).get("selector")
                 if has_link_tracking:
                     tracking_summary = (
                         f"{len(link_calls)} Launch call(s), link_type={link_type}"
@@ -2336,6 +2380,7 @@ async def run_launch_cta_tracking_with_page(
                     miss_reason_code=miss_reason_code,
                     miss_reason=miss_reason,
                     window_calls=window_snapshot,
+                    selector_info=dict(btn_selector_info or {}),
                 )
             )
             await asyncio.sleep(0.5)
@@ -3356,7 +3401,7 @@ async def run_cta_tracking_analysis_with_page(
                                 if isinstance(c, dict) and c.get("ts", 0) >= t0
                             )
 
-                        await wait_until_tracking(
+                        await _wait_for_cta_tracking(
                             _aep_window_has_link_click,
                             max_seconds=BUTTON_CLICK_WINDOW_SECS,
                             step_seconds=LAUNCH_CTA_POST_CLICK_STEP_SECS,
@@ -4034,12 +4079,54 @@ def _generate_cta_scenarios(
             evidence_rows.append(f"reason_code={fail_miss_code}")
         if fail_miss_msg:
             evidence_rows.append(f"miss_reason={fail_miss_msg}")
+
+        # Phase 1: stamp live durable selector on every Launch CTA scenario (not only
+        # prescriptive enrich). Inventory is fallback when live capture returned {}.
+        row_meta: Dict[str, Any] = {
+            "control_label": button_name,
+        }
+        if section_heading:
+            row_meta["section_heading"] = section_heading
+        if placement_heading:
+            row_meta["placement_id"] = placement_heading
+        if isinstance(inventory_item, dict):
+            inv_meta = inventory_item.get("element_metadata") or {}
+            inv_element = inventory_item.get("element") or {}
+            if inventory_item.get("discovery_id"):
+                row_meta["discovery_id"] = inventory_item.get("discovery_id")
+            for key in (
+                "link_kind",
+                "interaction_kind",
+                "tag",
+                "href",
+                "class",
+                "parent_container",
+                "aria_haspopup",
+                "id",
+                "data_attrs",
+            ):
+                value = inv_meta.get(key) if inv_meta.get(key) not in (None, "") else inv_element.get(key)
+                if value not in (None, "") and key not in row_meta:
+                    row_meta[key] = value
+            if inv_meta.get("placement_id") and not row_meta.get("placement_id"):
+                row_meta["placement_id"] = inv_meta["placement_id"]
+            if inv_meta.get("section_heading") and not row_meta.get("section_heading"):
+                row_meta["section_heading"] = inv_meta["section_heading"]
+        from core.interaction.element_selector import merge_live_selector_into_metadata
+
+        row_meta = merge_live_selector_into_metadata(
+            row_meta,
+            selector_info=getattr(worker_result, "selector_info", None),
+            inventory_item=inventory_item if isinstance(inventory_item, dict) else None,
+        )
+
         scenario_dict = {
             "scenario_id": f"{interaction_id}",
             "scenario_title": button_name or f"{subtype_label} - Interaction {i+1}",
             "status": status,
             "category": subtype_categories.get(filter_key, "Button Click Tracking"),
             "interaction_filter_key": filter_key,
+            "element_metadata": row_meta,
             "evidence": evidence_rows,
             "details": "\n".join(details_parts),  # Full details for CSV
             "recommendation": recommendation
