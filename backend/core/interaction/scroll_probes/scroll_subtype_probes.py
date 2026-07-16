@@ -236,13 +236,25 @@ async def _audit_sticky_scroll(page) -> Dict[str, Any]:
 async def _audit_scroll_reveal(page) -> Dict[str, Any]:
     result = await page.evaluate(
         """async () => {
-          const nodes = Array.from(document.querySelectorAll('[data-aos], [class*="reveal"], [class*="fade-in"], [class*="scroll-reveal"]')).slice(0, 3);
+          const nodes = Array.from(document.querySelectorAll(
+            '[data-aos], [data-reveal-label], [data-reveal], [data-animate], ' +
+            '[class*="reveal" i], [class*="fade-in" i], [class*="scroll-reveal" i], ' +
+            '[class*="animate-on-scroll" i], [class*="aos" i]'
+          )).slice(0, 6);
           let revealed = 0;
           for (const el of nodes) {
             el.scrollIntoView({ block: 'center' });
             await new Promise((r) => setTimeout(r, 300));
             const cls = String(el.className || '');
-            if (/show|visible|in-view|aos-animate/i.test(cls)) revealed += 1;
+            const opacity = Number(window.getComputedStyle(el).opacity || 1);
+            const transformed = String(window.getComputedStyle(el).transform || '');
+            // Support common reveal naming styles used by sites (including xerabank's
+            // animate-on-scroll/data-reveal-label pattern), not only AOS-style classes.
+            if (/show|shown|visible|in-view|aos-animate|animate|animated|is-active|active/i.test(cls)) {
+              revealed += 1;
+              continue;
+            }
+            if (opacity > 0.02 && transformed !== 'none') revealed += 1;
           }
           return { candidates: nodes.length, revealed };
         }"""
