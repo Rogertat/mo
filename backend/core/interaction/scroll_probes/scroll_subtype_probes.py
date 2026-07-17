@@ -20,6 +20,11 @@ _SCROLL_SUBTYPE_KEYS = frozenset(
     }
 )
 
+# Parallax is exercised during vertical scroll; when the main scroll-depth audit already
+# captured web.webinteraction.scroll, inherit that evidence instead of requiring a second
+# beacon in this subtype's isolated pageview window.
+_VERTICAL_FAMILY_INHERIT_FROM_MAIN_SCROLL = frozenset({"parallax_scroll"})
+
 _SCENARIO_IDS = {
     "horizontal_scroll": "horizontal_scroll_tracking",
     "infinite_scroll": "infinite_scroll_tracking",
@@ -350,16 +355,31 @@ async def _audit_scroll_reveal(page) -> Dict[str, Any]:
 async def _audit_parallax_scroll(page) -> Dict[str, Any]:
     result = await page.evaluate(
         """async () => {
-          const nodes = Array.from(document.querySelectorAll('[class*="parallax"], [data-parallax]')).slice(0, 2);
+          const nodes = Array.from(
+            document.querySelectorAll('[class*="parallax"], [data-parallax]')
+          ).slice(0, 2);
+          const docH = Math.max(
+            document.documentElement.scrollHeight || 0,
+            document.body.scrollHeight || 0,
+            window.innerHeight || 0
+          );
+          const maxScroll = Math.max(0, docH - window.innerHeight);
+          // Match sticky/reveal depth so vertical scroll milestones can fire in-window.
+          const scrollTarget = Math.min(maxScroll, Math.max(600, Math.round(docH * 0.28)));
           const samples = [];
           for (const el of nodes) {
             const before = window.getComputedStyle(el).transform;
-            window.scrollBy(0, 300);
-            await new Promise((r) => setTimeout(r, 200));
-            const after = window.getComputedStyle(el).transform;
-            samples.push({ before, after, changed: before !== after });
+            samples.push({ before, after: before, changed: false, el });
           }
-          return { candidates: nodes.length, samples };
+          window.scrollTo(0, scrollTarget);
+          await new Promise((r) => setTimeout(r, 600));
+          for (const row of samples) {
+            const after = window.getComputedStyle(row.el).transform;
+            row.after = after;
+            row.changed = row.before !== after;
+            delete row.el;
+          }
+          return { candidates: nodes.length, samples, scroll_target: scrollTarget };
         }"""
     )
     candidates = int((result or {}).get("candidates") or 0)
@@ -388,7 +408,12 @@ _AUDIT_BY_KEY = {
 }
 
 
-def _apply_aep_tracking_verdict(scenario: Dict[str, Any], capture) -> Dict[str, Any]:
+def _apply_aep_tracking_verdict(
+    scenario: Dict[str, Any],
+    capture,
+    *,
+    vertical_scroll_evidence: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """Rebase a scroll-subtype verdict on captured AEP tracking evidence (fix plan F4).
 
     PASS (Accurate) requires ``web.webinteraction.scroll`` XDM on an /ee or /interact call —
@@ -487,6 +512,25 @@ def _apply_aep_tracking_verdict(scenario: Dict[str, Any], capture) -> Dict[str, 
         return scenario
 
     if behavior_status in ("PASS", "WARN"):
+        filter_key = str(scenario.get("interaction_filter_key") or "").lower()
+        vert = vertical_scroll_evidence or {}
+        if (
+            filter_key in _VERTICAL_FAMILY_INHERIT_FROM_MAIN_SCROLL
+            and vert.get("vertical_scroll_present")
+        ):
+            summary = str(vert.get("websdk_scroll_milestones_summary") or "").strip()
+            scenario["status"] = "PASS"
+            scenario["details"] = (
+                f"{scenario.get('details', '')} — vertical scroll depth tracking verified "
+                "on this page; parallax shares the same scroll contract"
+                + (f" ({summary})" if summary else "")
+            ).strip(" —")
+            evidence.append(
+                "Inherited vertical scroll tracking from main scroll-depth audit"
+            )
+            scenario["evidence"] = evidence
+            return scenario
+
         scenario["status"] = "FAIL"
         scenario["details"] = (
             f"{scenario.get('details', '')} — pattern present and exercised but NO AEP "
@@ -506,6 +550,7 @@ async def run_scroll_subtype_audits(
     audit_logger=None,
     subtype_keys: Optional[Set[str]] = None,
     audit_mode: str = "",
+    vertical_scroll_evidence: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     if page is None:
         return []
@@ -549,7 +594,11 @@ async def run_scroll_subtype_audits(
                 scenario = holder.get("scenario") or _build_scenario(
                     key, status="FAIL", details="subtype audit produced no scenario", evidence=[]
                 )
-                scenario = _apply_aep_tracking_verdict(scenario, capture)
+                scenario = _apply_aep_tracking_verdict(
+                    scenario,
+                    capture,
+                    vertical_scroll_evidence=vertical_scroll_evidence,
+                )
             else:
                 scenario = await audit_fn(page)
             scenarios.append(scenario)

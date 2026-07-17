@@ -173,6 +173,46 @@ def test_non_scroll_interaction_during_pattern_is_dark():
     assert "not as web.webinteraction.scroll" in out["details"]
 
 
+def test_parallax_inherits_vertical_scroll_when_main_audit_captured():
+    """Parallax shares vertical scroll depth — main audit evidence is enough for Accurate."""
+    s = _scenario("PASS", "Parallax candidates=1, transform_changed=1")
+    s["interaction_filter_key"] = "parallax_scroll"
+    s["scenario_id"] = "parallax_scroll_tracking"
+    vert = {
+        "vertical_scroll_present": True,
+        "websdk_scroll_count": 2,
+        "websdk_scroll_milestones_summary": "25%, 50%",
+    }
+    out = _apply_aep_tracking_verdict(
+        s,
+        SimpleNamespace(interaction_count=0, beacons=[]),
+        vertical_scroll_evidence=vert,
+    )
+    assert out["status"] == "PASS"
+    assert "vertical scroll" in out["details"].lower()
+    assert "Inherited vertical scroll" in out["evidence"][-1]
+
+
+def test_parallax_without_vertical_evidence_still_fails():
+    s = _scenario("PASS", "Parallax candidates=1, transform_changed=1")
+    s["interaction_filter_key"] = "parallax_scroll"
+    s["scenario_id"] = "parallax_scroll_tracking"
+    out = _apply_aep_tracking_verdict(
+        s, SimpleNamespace(interaction_count=0, beacons=[])
+    )
+    assert out["status"] == "FAIL"
+
+
+def test_parallax_absent_stays_info_without_vertical_inheritance():
+    vert = {"vertical_scroll_present": True, "websdk_scroll_count": 3}
+    out = _apply_aep_tracking_verdict(
+        _scenario("INFO", "Parallax candidates=0"),
+        SimpleNamespace(interaction_count=0, beacons=[]),
+        vertical_scroll_evidence=vert,
+    )
+    assert out["status"] == "INFO"
+
+
 def test_aep_mode_reloads_page_before_each_subtype(monkeypatch):
     """Live-found 2026-07-12 (scroll closure run): deployed scroll rules fire once per
     pageview (frequency=firstEntry), so five subtype probes sharing one page load starve
@@ -347,3 +387,44 @@ def test_sticky_probe_uses_depth_fraction_scroll(monkeypatch):
     sticky_script = page.evaluate_scripts[0]
     assert "scrollTo" in sticky_script
     assert "0.28" in sticky_script
+
+
+def test_parallax_probe_uses_depth_fraction_scroll(monkeypatch):
+    """Parallax exercise must scroll deep enough for vertical milestones in-window."""
+    import asyncio
+
+    import core.interaction.probes.beacon_capture as beacon_capture
+    from core.interaction.scroll_probes.scroll_subtype_probes import run_scroll_subtype_audits
+
+    class FakePage:
+        def __init__(self):
+            self.evaluate_scripts = []
+
+        async def goto(self, url, **kwargs):
+            pass
+
+        async def evaluate(self, script, *args):
+            self.evaluate_scripts.append(str(script))
+            return {"candidates": 1, "samples": [{"changed": True}], "scroll_target": 1400}
+
+    async def fake_capture(page, action, **kwargs):
+        await action()
+        return SimpleNamespace(interaction_count=0, beacons=[], datalayer_pushes=[])
+
+    monkeypatch.setattr(beacon_capture, "capture_tracking_during", fake_capture)
+    monkeypatch.setattr(asyncio, "sleep", lambda *_: _instant())
+
+    page = FakePage()
+    asyncio.new_event_loop().run_until_complete(
+        run_scroll_subtype_audits(
+            page,
+            url="https://bench.local/index.html",
+            subtype_keys={"parallax_scroll"},
+            audit_mode="aep_websdk",
+            vertical_scroll_evidence={"vertical_scroll_present": True, "websdk_scroll_count": 1},
+        )
+    )
+    parallax_script = page.evaluate_scripts[0]
+    assert "scrollTo" in parallax_script
+    assert "0.28" in parallax_script
+    assert "scrollBy(0, 300)" not in parallax_script

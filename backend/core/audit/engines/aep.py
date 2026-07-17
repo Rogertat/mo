@@ -2094,6 +2094,15 @@ class AepWebSdkAuditEngine:
             subtype_keys = scroll_subtype_keys_for_scope(scope_keys)
             if scope_keys is not None:
                 subtype_keys = {k for k in subtype_keys if k in scope_keys}
+            vertical_scroll_evidence = None
+            if results and int(results.get("websdk_scroll_count", 0) or 0) > 0:
+                vertical_scroll_evidence = {
+                    "vertical_scroll_present": True,
+                    "websdk_scroll_count": int(results.get("websdk_scroll_count", 0)),
+                    "websdk_scroll_milestones_summary": str(
+                        results.get("websdk_scroll_milestones_summary") or ""
+                    ),
+                }
             if subtype_keys:
                 self._scroll_subtype_scenario_results = await run_scroll_subtype_audits(
                     self.page,
@@ -2102,6 +2111,7 @@ class AepWebSdkAuditEngine:
                     subtype_keys=subtype_keys,
                     # F4: verdict from captured AEP tracking evidence, not DOM behavior alone
                     audit_mode="aep_websdk",
+                    vertical_scroll_evidence=vertical_scroll_evidence,
                 )
             return results
         except Exception as e:
