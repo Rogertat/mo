@@ -116,6 +116,25 @@ def test_searchsubmit_event_source_uses_delegation_for_dynamic_inputs():
     assert "isSearchInput" in source
     assert "fireSearch" in source
     assert "document.addEventListener('keydown'" in source
+    assert "__aepHealSearchTerm" in source
+    assert "searchTerm" in source
+
+
+def test_search_term_resolver_reads_stamped_term():
+    from core.platform.aep_websdk.rules import search_term_resolver_source
+
+    source = search_term_resolver_source()
+    assert "__aepHealSearchTerm" in source
+    assert "ev.searchTerm" in source
+    assert "input[type=\"search\"]" in source
+
+
+def test_internal_search_recipe_uses_search_term_token():
+    from core.heal.aep.plan import AEP_HEAL_RECIPES
+    from core.platform.aep_websdk.rules import SEARCH_TERM_TOKEN
+
+    recipe = AEP_HEAL_RECIPES["aep_internal_search_classified"]
+    assert recipe["web_interaction_name"] == SEARCH_TERM_TOKEN
 
 
 def test_run_internal_search_probe_stamps_selector_metadata(monkeypatch):

@@ -40,6 +40,12 @@ CLICK_NAME_TOKEN = f"%{CLICK_NAME_DATA_ELEMENT}%"
 SCROLL_PERCENT_DATA_ELEMENT = "AEP Heal - Scroll Percent"
 SCROLL_PERCENT_TOKEN = f"%{SCROLL_PERCENT_DATA_ELEMENT}%"
 
+# Internal-search term stamped into web.webInteraction.name (what the visitor typed).
+# The searchsubmit custom-code EVENT sets window.__aepHealSearchTerm + trigger({searchTerm})
+# immediately before fire; this DE reads it when the send-event rule resolves the XDM object.
+SEARCH_TERM_DATA_ELEMENT = "AEP Heal - Search Term"
+SEARCH_TERM_TOKEN = f"%{SEARCH_TERM_DATA_ELEMENT}%"
+
 
 def click_name_resolver_source() -> str:
     """Custom-code DATA ELEMENT source: the clicked control's human name, PII-conscious.
@@ -93,6 +99,43 @@ def scroll_percent_resolver_source() -> str:
         "}\n"
         "var w = typeof window !== 'undefined' ? window : null;\n"
         "return (w && w.__aepHealScrollPercent) ? String(w.__aepHealScrollPercent) : '';"
+    )
+
+
+def search_term_resolver_source() -> str:
+    """Custom-code DATA ELEMENT source: the search query the visitor just submitted.
+
+    Resolution order:
+      1. ``event.searchTerm`` from the searchsubmit custom-code EVENT
+      2. ``window.__aepHealSearchTerm`` stamped immediately before ``trigger()``
+      3. Value of the triggering input / nearest search field in a submit form
+    Truncated to 100 chars; empty outside a search-rule context."""
+    return (
+        "function clean(v) {\n"
+        "  return String(v == null ? '' : v).replace(/\\s+/g, ' ').trim().slice(0, 100);\n"
+        "}\n"
+        "var ev = typeof event !== 'undefined' ? event : null;\n"
+        "if (ev && ev.searchTerm != null && clean(ev.searchTerm)) {\n"
+        "  return clean(ev.searchTerm);\n"
+        "}\n"
+        "var w = typeof window !== 'undefined' ? window : null;\n"
+        "if (w && w.__aepHealSearchTerm && clean(w.__aepHealSearchTerm)) {\n"
+        "  return clean(w.__aepHealSearchTerm);\n"
+        "}\n"
+        "var el = ev && (ev.element || (ev.nativeEvent && ev.nativeEvent.target));\n"
+        "if (el) {\n"
+        "  if (el.value != null && clean(el.value)) return clean(el.value);\n"
+        "  var form = el.form || (el.closest && el.closest('form'));\n"
+        "  if (form && form.querySelector) {\n"
+        "    var input = form.querySelector(\n"
+        "      'input[type=\"search\"], input[name=\"q\"], input[name=\"query\"], '\n"
+        "      + 'input[name*=\"search\" i], input[placeholder*=\"search\" i], '\n"
+        "      + 'input[aria-label*=\"search\" i]'\n"
+        "    );\n"
+        "    if (input && input.value != null && clean(input.value)) return clean(input.value);\n"
+        "  }\n"
+        "}\n"
+        "return '';"
     )
 
 
@@ -433,11 +476,29 @@ def search_submit_event_source(input_selector: str = 'input[type="search"]') -> 
     return (
         "var SELECTOR = " + sel + ";\n"
         "var lastFire = 0;\n"
-        "function fireSearch() {\n"
+        "function termFrom(el) {\n"
+        "  if (!el) return '';\n"
+        "  if (el.value != null && String(el.value).trim()) {\n"
+        "    return String(el.value).replace(/\\s+/g, ' ').trim().slice(0, 100);\n"
+        "  }\n"
+        "  var form = el.form || (el.closest && el.closest('form'));\n"
+        "  if (form && form.querySelector) {\n"
+        "    try {\n"
+        "      var input = form.querySelector(SELECTOR);\n"
+        "      if (input && input.value != null) {\n"
+        "        return String(input.value).replace(/\\s+/g, ' ').trim().slice(0, 100);\n"
+        "      }\n"
+        "    } catch (e) {}\n"
+        "  }\n"
+        "  return '';\n"
+        "}\n"
+        "function fireSearch(el) {\n"
         "  var now = Date.now ? Date.now() : +new Date();\n"
         "  if (now - lastFire < 250) return;\n"
         "  lastFire = now;\n"
-        "  trigger();\n"
+        "  var term = termFrom(el);\n"
+        "  window.__aepHealSearchTerm = term;\n"
+        "  trigger({ searchTerm: term });\n"
         "}\n"
         "function isSearchInput(el) {\n"
         "  if (!el || el.nodeType !== 1) return false;\n"
@@ -445,13 +506,14 @@ def search_submit_event_source(input_selector: str = 'input[type="search"]') -> 
         "}\n"
         "document.addEventListener('keydown', function (e) {\n"
         "  if (!isSearchInput(e.target)) return;\n"
-        "  if (e.key === 'Enter' || e.keyCode === 13) { fireSearch(); }\n"
+        "  if (e.key === 'Enter' || e.keyCode === 13) { fireSearch(e.target); }\n"
         "}, true);\n"
         "document.addEventListener('submit', function (e) {\n"
         "  var form = e.target;\n"
         "  if (!form || !form.querySelector) return;\n"
         "  try {\n"
-        "    if (form.querySelector(SELECTOR)) { fireSearch(); }\n"
+        "    var input = form.querySelector(SELECTOR);\n"
+        "    if (input) { fireSearch(input); }\n"
         "  } catch (err) {}\n"
         "}, true);"
     )

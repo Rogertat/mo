@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Optional
 
 from core.platform.aep_websdk.rules import CLICK_NAME_DATA_ELEMENT, CLICK_NAME_TOKEN
 from core.platform.aep_websdk.rules import SCROLL_PERCENT_DATA_ELEMENT, SCROLL_PERCENT_TOKEN
+from core.platform.aep_websdk.rules import SEARCH_TERM_DATA_ELEMENT, SEARCH_TERM_TOKEN
 
 # The plan keys that define what a deploy will do. scenario_ids records the user's selection;
 # fixes/skipped/grouped are its resolution. Nothing else in the plan dict affects Adobe.
@@ -182,6 +183,7 @@ async def build_aep_heal_preview(
     de_names_wanted: List[str] = []
     any_click_name_token = False
     any_scroll_percent_token = False
+    any_search_term_token = False
     for fix in fixes:
         rule_name = str(fix.get("rule_name") or "").strip()
         if fix.get("fix_type") == "correct_firing":
@@ -202,6 +204,8 @@ async def build_aep_heal_preview(
             any_click_name_token = True
         if str(fix.get("web_interaction_name") or "") == SCROLL_PERCENT_TOKEN:
             any_scroll_percent_token = True
+        if str(fix.get("web_interaction_name") or "") == SEARCH_TERM_TOKEN:
+            any_search_term_token = True
         de_name = str(fix.get("data_element_name") or "").strip()
         if de_name and de_name not in de_names_wanted:
             de_names_wanted.append(de_name)
@@ -240,12 +244,16 @@ async def build_aep_heal_preview(
         de_names_wanted.append(CLICK_NAME_DATA_ELEMENT)
     if any_scroll_percent_token and creating_rules and SCROLL_PERCENT_DATA_ELEMENT not in de_names_wanted:
         de_names_wanted.append(SCROLL_PERCENT_DATA_ELEMENT)
+    if any_search_term_token and creating_rules and SEARCH_TERM_DATA_ELEMENT not in de_names_wanted:
+        de_names_wanted.append(SEARCH_TERM_DATA_ELEMENT)
     for de_name in de_names_wanted:
         existing_id = await _find_data_element_id(tags_client, property_id, de_name)
         if de_name == CLICK_NAME_DATA_ELEMENT:
             role = "a shared helper that captures the clicked control's name for the event"
         elif de_name == SCROLL_PERCENT_DATA_ELEMENT:
             role = "a shared helper that stamps scroll milestones (25%/50%/75%/100%) on the event"
+        elif de_name == SEARCH_TERM_DATA_ELEMENT:
+            role = "a shared helper that stamps the visitor's search query on the event"
         else:
             role = "the payload the new rule(s) send to Adobe"
         if existing_id:

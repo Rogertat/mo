@@ -315,6 +315,8 @@ async def run_aep_heal_fix(
         CLICK_NAME_TOKEN,
         SCROLL_PERCENT_DATA_ELEMENT,
         SCROLL_PERCENT_TOKEN,
+        SEARCH_TERM_DATA_ELEMENT,
+        SEARCH_TERM_TOKEN,
     )
 
     click_name_de_id = ""
@@ -367,6 +369,32 @@ async def run_aep_heal_fix(
             "data_element", "completed",
             {"data_element_id": scroll_percent_de_id, "adopted_existing": not created_scroll_pct,
              "name": SCROLL_PERCENT_DATA_ELEMENT, "mock": is_mock},
+        )
+
+    search_term_de_id = ""
+    if any(str(f.get("web_interaction_name") or "") == SEARCH_TERM_TOKEN for f in fixes):
+        await report("data_element", "running", {"name": SEARCH_TERM_DATA_ELEMENT})
+        created_search_term = False
+        try:
+            search_term = await tags_client.create_search_term_data_element(property_id)
+            search_term_de_id = str((search_term or {}).get("data_element_id") or "")
+            created_search_term = True
+        except Exception as exc:
+            if "has already been taken" not in str(exc):
+                raise
+        if not search_term_de_id:
+            search_term_de_id = await _resolve_data_element_id_for_publish(
+                tags_client, property_id, SEARCH_TERM_DATA_ELEMENT
+            )
+        if created_search_term and search_term_de_id:
+            record_created(
+                manifest, "data_elements", search_term_de_id, SEARCH_TERM_DATA_ELEMENT
+            )
+            _reactivate_manifest_entry(manifest, "data_elements", search_term_de_id)
+        await report(
+            "data_element", "completed",
+            {"data_element_id": search_term_de_id, "adopted_existing": not created_search_term,
+             "name": SEARCH_TERM_DATA_ELEMENT, "mock": is_mock},
         )
 
     for fix in fixes:

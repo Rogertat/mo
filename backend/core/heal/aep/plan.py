@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from core.platform.aep_websdk.rules import CLICK_NAME_TOKEN, SCROLL_PERCENT_TOKEN
+from core.platform.aep_websdk.rules import CLICK_NAME_TOKEN, SCROLL_PERCENT_TOKEN, SEARCH_TERM_TOKEN
 
 # Recipe registry: detected scenario id -> the Web SDK fix to deploy.
 #   xdm_path           : the XDM field the data element targets.
@@ -135,19 +135,18 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
         "rule_name": "AEP Heal - Form Abandon sendEvent",
     },
     # Internal search has no standard XDM event, so (per Plan §4.1) model it as a link-click
-    # interaction with its own eventType + type="other" + a descriptive name — a valid, standard shape
-    # the Edge accepts. (The old `siteSearch.term` / `search` shape was non-standard XDM and would
-    # likely be dropped.) Capturing the actual search TERM dynamically (into web.webInteraction.name or
-    # a tenant field) is a follow-up: it needs a value data element, and a dedicated term dimension
-    # would need a schema field (Tier-3, entitlement-gated).
+    # interaction with its own eventType + type="other" + the typed search term as name — a valid,
+    # standard shape the Edge accepts. (The old `siteSearch.term` / `search` shape was non-standard
+    # XDM and would likely be dropped.) The searchsubmit EVENT stamps the term onto
+    # window.__aepHealSearchTerm; %AEP Heal - Search Term% resolves it at send-event time.
     "aep_internal_search_classified": {
         "issue": "Internal site search not sent to AEP",
         "xdm_path": "web.webInteraction.linkClicks",
         "event_type": "web.webinteraction.internalSearch",
         "web_interaction_type": "other",
-        "web_interaction_name": "Internal search",
+        "web_interaction_name": SEARCH_TERM_TOKEN,
         "trigger": "submit",
-        "data_element_name": "AEP Heal - Site Search XDM",
+        "data_element_name": "AEP Heal - Internal Search XDM",
         "rule_name": "AEP Heal - Internal Search sendEvent",
     },
     "aep_scroll_depth": {
