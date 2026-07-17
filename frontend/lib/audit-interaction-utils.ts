@@ -873,6 +873,31 @@ function renderSimpleAuditDetail(
   }
 
   if (SCROLL_SCENARIO_RE.test(id)) {
+    if (id === "infinite_scroll_tracking") {
+      if (st === "INFO") {
+        return "This scroll pattern was not present on this page."
+      }
+      if (
+        st === "FAIL" &&
+        (/no scroll tracking call occurred|no aep \/ee or \/interact|no aep interaction tracking/i.test(
+          blob
+        ) ||
+          /no scroll-depth tracking beacons were detected/i.test(blob))
+      ) {
+        return "No scroll tracking call (/ee or /interact) occurred while scrolling this page."
+      }
+      if (
+        st === "WARN" ||
+        /vertical scroll depth milestones only|load-more\/batch contract|vertical depth alone is mistracked/i.test(
+          blob
+        )
+      ) {
+        return "Vertical scroll depth tracking fires (up to 100% page depth), but there is no dedicated infinite-scroll / load-more call."
+      }
+      if (st === "PASS") {
+        return "Dedicated infinite-scroll tracking fired when new content loaded."
+      }
+    }
     if (st === "INFO") {
       return "This scroll pattern was not present on this page."
     }
@@ -1035,6 +1060,8 @@ const AUDIT_DETAIL_EXPECTED_BY_SCENARIO: Record<string, string> = {
     "A single intentional GA4 measurement ID should be in use (unless multi-property is deliberate).",
   scroll_depth_tracking:
     "All scroll depth milestones (25%, 50%, 75%, 100%) should be observed in GA4 payloads.",
+  infinite_scroll_tracking:
+    "A dedicated infinite-scroll / load-more call (batch or page number) should fire when new content loads, not only vertical 25%/50%/75%/100% depth.",
 }
 
 function getExpectedDetailForScenario(

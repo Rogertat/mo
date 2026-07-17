@@ -25,6 +25,67 @@ _SCROLL_SUBTYPE_KEYS = frozenset(
 # beacon in this subtype's isolated pageview window.
 _VERTICAL_FAMILY_INHERIT_FROM_MAIN_SCROLL = frozenset({"parallax_scroll"})
 
+_VERTICAL_DEPTH_NAME_RE = re.compile(
+    r"^(25|50|75|100)\s*%$|scroll\s*depth|vertical\s*scroll",
+    re.I,
+)
+_INFINITE_SCROLL_MILESTONE_RE = re.compile(
+    r"\binfinite|load[- ]?more|\bbatch\s*[-_]?\s*\d+|\bI[-_ ]?\d+",
+    re.I,
+)
+
+
+def _scroll_interaction_names(pushes) -> List[str]:
+    out: List[str] = []
+    for push in pushes or []:
+        web = push.get("web") if isinstance(push, dict) else None
+        if isinstance(web, dict):
+            wi = web.get("webInteraction")
+            if isinstance(wi, dict):
+                n = str(wi.get("name") or "").strip()
+                if n:
+                    out.append(n)
+        n2 = str(push.get("name") or "").strip()
+        if n2:
+            out.append(n2)
+    return out
+
+
+def _has_infinite_scroll_milestone(names: List[str]) -> bool:
+    return any(_INFINITE_SCROLL_MILESTONE_RE.search(n) for n in names)
+
+
+def _names_are_vertical_depth_only(names: List[str]) -> bool:
+    if not names:
+        return True
+    return all(_VERTICAL_DEPTH_NAME_RE.search(n) for n in names)
+
+
+def _apply_infinite_scroll_vertical_only_mistracked(
+    scenario: Dict[str, Any],
+    evidence: List[str],
+    *,
+    names: Optional[List[str]] = None,
+    summary: str = "",
+) -> Dict[str, Any]:
+    unique = list(dict.fromkeys(names or []))
+    label = ", ".join(unique) if unique else summary or "25%/50%/75%/100%"
+    scenario["status"] = "WARN"
+    scenario["details"] = (
+        f"{scenario.get('details', '')} — vertical scroll depth milestones only "
+        f"({label}) — tracking stops at page depth (100%), not a dedicated infinite-scroll "
+        "/ load-more call"
+    ).strip(" —")
+    scenario["recommendation"] = (
+        "Deploy dedicated infinite-scroll tracking (batch or page number on each content load) "
+        "instead of relying on vertical 25%/50%/75%/100% depth alone."
+    )
+    evidence.append(
+        "Infinite scroll requires load-more/batch contract; vertical depth alone is mistracked"
+    )
+    scenario["evidence"] = evidence
+    return scenario
+
 _SCENARIO_IDS = {
     "horizontal_scroll": "horizontal_scroll_tracking",
     "infinite_scroll": "infinite_scroll_tracking",
@@ -444,29 +505,14 @@ def _apply_aep_tracking_verdict(
         )
         return scenario
 
+    filter_key = str(scenario.get("interaction_filter_key") or "").lower()
+
     if has_scroll_signal:
         # Horizontal scroll Accurate requires an explicit horizontal milestone name
         # (H-25% / Horizontal 25%, etc.). Plain vertical depth names (25%/50%) must NEVER
         # Accurate this row — vertical and horizontal contracts are distinct.
-        if str(scenario.get("interaction_filter_key") or "").lower() == "horizontal_scroll":
-            def _scroll_names(rows):
-                out = []
-                for push in rows or []:
-                    web = push.get("web") if isinstance(push, dict) else None
-                    if not isinstance(web, dict):
-                        continue
-                    wi = web.get("webInteraction")
-                    if isinstance(wi, dict):
-                        n = str(wi.get("name") or "").strip()
-                        if n:
-                            out.append(n)
-                    # Some parsers flatten name onto the push root.
-                    n2 = str(push.get("name") or "").strip()
-                    if n2:
-                        out.append(n2)
-                return out
-
-            names = _scroll_names(pushes)
+        if filter_key == "horizontal_scroll":
+            names = _scroll_interaction_names(pushes)
             has_horizontal_milestone = any(
                 re.search(r"\bH[-_ ]?(25|50|75|100)\s*%", n, re.I)
                 or re.search(r"horizontal\s*[-_]?\s*(25|50|75|100)\s*%", n, re.I)
@@ -492,6 +538,27 @@ def _apply_aep_tracking_verdict(
             )
             return scenario
 
+        # Infinite scroll needs a load-more / batch contract — vertical depth alone is Mistracked.
+        if filter_key == "infinite_scroll":
+            names = _scroll_interaction_names(pushes)
+            if _has_infinite_scroll_milestone(names):
+                scenario["status"] = "PASS"
+                scenario["details"] = (
+                    f"{scenario.get('details', '')} — AEP infinite-scroll milestones "
+                    f"captured ({', '.join(dict.fromkeys(names))})"
+                ).strip(" —")
+                return scenario
+            if _names_are_vertical_depth_only(names):
+                return _apply_infinite_scroll_vertical_only_mistracked(
+                    scenario, evidence, names=names
+                )
+            return _apply_infinite_scroll_vertical_only_mistracked(
+                scenario,
+                evidence,
+                names=names,
+                summary="non-infinite scroll name",
+            )
+
         scenario["status"] = "PASS"
         scenario["details"] = (
             f"{scenario.get('details', '')} — AEP scroll tracking captured "
@@ -512,8 +579,14 @@ def _apply_aep_tracking_verdict(
         return scenario
 
     if behavior_status in ("PASS", "WARN"):
-        filter_key = str(scenario.get("interaction_filter_key") or "").lower()
         vert = vertical_scroll_evidence or {}
+        if filter_key == "infinite_scroll" and vert.get("vertical_scroll_present"):
+            summary = str(vert.get("websdk_scroll_milestones_summary") or "").strip()
+            return _apply_infinite_scroll_vertical_only_mistracked(
+                scenario,
+                evidence,
+                summary=summary or "25%/50%/75%/100%",
+            )
         if (
             filter_key in _VERTICAL_FAMILY_INHERIT_FROM_MAIN_SCROLL
             and vert.get("vertical_scroll_present")
