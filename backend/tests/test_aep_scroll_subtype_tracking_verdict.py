@@ -53,8 +53,27 @@ def test_pattern_present_with_tracking_passes():
     assert out["tracking_count"] >= 1
 
 
+def test_sticky_pattern_present_with_plain_scroll_passes():
+    """Non-horizontal subtypes still Accurate on any web.webinteraction.scroll."""
+    from core.interaction.probes.beacon_capture import CapturedBeacon, CaptureResult
+
+    capture = CaptureResult(
+        beacons=[
+            CapturedBeacon(
+                url="https://edge.adobedc.net/ee/v1/interact",
+                post_data='{"events":[{"xdm":{"eventType":"web.webinteraction.scroll"}}]}',
+            )
+        ]
+    )
+    s = _scenario("PASS")
+    s["interaction_filter_key"] = "sticky_scroll"
+    s["scenario_id"] = "sticky_scroll_tracking"
+    out = _apply_aep_tracking_verdict(s, capture)
+    assert out["status"] == "PASS"
+
+
 def test_horizontal_scroll_vertical_scrolled_downgrades_to_warn():
-    """Horizontal Accurate requires H-% — bare vertical % is WARN even if probe scrolled."""
+    """Plain vertical 25% must NOT Accurate horizontal_scroll — need H-*%."""
     from core.interaction.probes.beacon_capture import CapturedBeacon, CaptureResult
 
     capture = CaptureResult(
@@ -68,8 +87,26 @@ def test_horizontal_scroll_vertical_scrolled_downgrades_to_warn():
     s = _scenario("PASS")
     s["debug"] = {"vertical_scrolled": True}
     out = _apply_aep_tracking_verdict(s, capture)
-    assert out["status"] == "WARN"
-    assert "likely" in out["details"].lower() or "horizontal" in out["details"].lower()
+    assert out["status"] == "FAIL"
+    assert "H-25%" in out["details"] or "horizontal" in out["details"].lower()
+
+
+def test_horizontal_scroll_plain_percent_never_passes():
+    """Even without vertical_scrolled, vertical depth name must not Accurate horizontal."""
+    from core.interaction.probes.beacon_capture import CapturedBeacon, CaptureResult
+
+    capture = CaptureResult(
+        beacons=[
+            CapturedBeacon(
+                url="https://edge.adobedc.net/ee/v1/interact",
+                post_data='{"events":[{"xdm":{"eventType":"web.webinteraction.scroll","web":{"webInteraction":{"name":"50%"}}}}]}',
+            )
+        ]
+    )
+    s = _scenario("PASS")
+    s["debug"] = {"vertical_scrolled": False}
+    out = _apply_aep_tracking_verdict(s, capture)
+    assert out["status"] == "FAIL"
 
 
 def test_horizontal_scroll_h_milestone_passes_even_if_vertical_scrolled():
@@ -92,87 +129,6 @@ def test_horizontal_scroll_h_milestone_passes_even_if_vertical_scrolled():
     out = _apply_aep_tracking_verdict(s, capture)
     assert out["status"] == "PASS"
     assert "horizontal" in out["details"].lower() or "H-" in out["details"]
-
-
-def test_parallax_scroll_p_milestone_passes():
-    from core.interaction.probes.beacon_capture import CapturedBeacon, CaptureResult
-
-    capture = CaptureResult(
-        beacons=[
-            CapturedBeacon(
-                url="https://edge.adobedc.net/ee/v1/interact",
-                post_data=(
-                    '{"events":[{"xdm":{"eventType":"web.webinteraction.scroll",'
-                    '"web":{"webInteraction":{"name":"P-75%"}}}}]}'
-                ),
-            )
-        ]
-    )
-    s = _scenario("PASS", details="Parallax candidates=1, transform_changed=1")
-    s["interaction_filter_key"] = "parallax_scroll"
-    s["scenario_id"] = "parallax_scroll_tracking"
-    out = _apply_aep_tracking_verdict(s, capture)
-    assert out["status"] == "PASS"
-    assert "parallax" in out["details"].lower() or "P-" in out["details"]
-
-
-def test_parallax_scroll_vertical_only_beacon_is_warn():
-    from core.interaction.probes.beacon_capture import CapturedBeacon, CaptureResult
-
-    capture = CaptureResult(
-        beacons=[
-            CapturedBeacon(
-                url="https://edge.adobedc.net/ee/v1/interact",
-                post_data='{"events":[{"xdm":{"eventType":"web.webinteraction.scroll","web":{"webInteraction":{"name":"50%"}}}}]}',
-            )
-        ]
-    )
-    s = _scenario("PASS", details="Parallax candidates=1, transform_changed=1")
-    s["interaction_filter_key"] = "parallax_scroll"
-    out = _apply_aep_tracking_verdict(s, capture)
-    assert out["status"] == "WARN"
-    assert "parallax" in out["details"].lower() or "vertical" in out["details"].lower()
-
-
-def test_sticky_infinite_reveal_require_typed_milestones():
-    from core.interaction.probes.beacon_capture import CapturedBeacon, CaptureResult
-
-    vertical_capture = CaptureResult(
-        beacons=[
-            CapturedBeacon(
-                url="https://edge.adobedc.net/ee/v1/interact",
-                post_data=(
-                    '{"events":[{"xdm":{"eventType":"web.webinteraction.scroll",'
-                    '"web":{"webInteraction":{"name":"V-50%"}}}}]}'
-                ),
-            )
-        ]
-    )
-    for filter_key, prefix, details in (
-        ("sticky_scroll", "S", "Sticky/fixed candidates=1"),
-        ("infinite_scroll", "I", "Infinite growth=1"),
-        ("scroll_reveal_animation", "R", "Reveal candidates=2, revealed=1"),
-    ):
-        s = _scenario("PASS", details=details)
-        s["interaction_filter_key"] = filter_key
-        warn = _apply_aep_tracking_verdict(dict(s), vertical_capture)
-        assert warn["status"] == "WARN", filter_key
-
-        typed_body = (
-            '{"events":[{"xdm":{"eventType":"web.webinteraction.scroll",'
-            '"web":{"webInteraction":{"name":"' + prefix + '-75%"}}}}]}'
-        )
-        typed = CaptureResult(
-            beacons=[
-                CapturedBeacon(
-                    url="https://edge.adobedc.net/ee/v1/interact",
-                    post_data=typed_body,
-                )
-            ]
-        )
-        ok = _apply_aep_tracking_verdict(dict(s), typed)
-        assert ok["status"] == "PASS", filter_key
-        assert prefix + "-" in ok["details"] or filter_key.split("_")[0] in ok["details"].lower()
 
 
 def test_pattern_absent_stays_info_even_with_tracking():

@@ -56,7 +56,6 @@ def test_scroll_event_settings_are_milestone_custom_code():
     settings = default_event_settings("scroll")
     assert "source" in settings
     assert "25" in settings["source"] and "100" in settings["source"]
-    assert "V-" in settings["source"]
     assert "__aepHealScrollPercent" in settings["source"]
     assert event_settings_for("scroll")["source"] == scroll_depth_event_source()
     # elementSelector must NOT be present — custom-code schema is additionalProperties: false
@@ -77,49 +76,9 @@ def test_horizontal_scroll_event_settings_target_product_track():
     assert "product-scroll" in settings["source"]
     assert "H-" in settings["source"]
     assert "scrollLeft" in settings["source"]
-    assert "setInterval" in settings["source"]
+    assert "isTrack" not in settings["source"]  # always attach; don't gate on overflow at load
     assert event_settings_for("horizontalscroll")["source"] == horizontal_scroll_depth_event_source()
     assert "elementSelector" not in event_settings_for("horizontalscroll")
-
-
-def test_parallax_scroll_event_settings_target_parallax_section():
-    from core.platform.aep_websdk.rules import (
-        event_delegate_for_trigger,
-        event_settings_for,
-        parallax_scroll_depth_event_source,
-    )
-
-    assert event_delegate_for_trigger("parallaxscroll") == "core::events::custom-code"
-    settings = default_event_settings("parallaxscroll")
-    assert "source" in settings
-    assert "parallax-section" in settings["source"]
-    assert "parallax-banking" in settings["source"]
-    assert "P-" in settings["source"]
-    assert "setInterval" in settings["source"]
-    assert event_settings_for("parallaxscroll")["source"] == parallax_scroll_depth_event_source()
-    assert "elementSelector" not in event_settings_for("parallaxscroll")
-
-
-def test_sticky_infinite_reveal_scroll_event_settings():
-    from core.platform.aep_websdk.rules import (
-        event_delegate_for_trigger,
-        event_settings_for,
-        sticky_scroll_depth_event_source,
-        infinite_scroll_depth_event_source,
-        scroll_reveal_depth_event_source,
-    )
-
-    for trigger, prefix, source_fn in (
-        ("stickyscroll", "S-", sticky_scroll_depth_event_source),
-        ("infinitescroll", "I-", infinite_scroll_depth_event_source),
-        ("scrollreveal", "R-", scroll_reveal_depth_event_source),
-    ):
-        assert event_delegate_for_trigger(trigger) == "core::events::custom-code"
-        settings = default_event_settings(trigger)
-        assert "source" in settings
-        assert prefix in settings["source"]
-        assert event_settings_for(trigger)["source"] == source_fn()
-        assert "elementSelector" not in event_settings_for(trigger)
 
 
 def test_scroll_percent_resolver_reads_milestone_label():

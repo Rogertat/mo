@@ -391,8 +391,8 @@ def _extract_websdk_scroll_percent_from_request(req_url: str, post_data: str = N
                 found_at = found_at3
                 break
 
-    # Pass 4: healed AEP vertical scroll stamps V-25%… (or legacy bare 25%) on
-    # web.webInteraction.name. Typed subtypes (H-/P-/S-/I-/R-) must NOT count as vertical.
+    # Pass 4: healed AEP scroll rules stamp the milestone on web.webInteraction.name
+    # (e.g. "25%", "50%", "75%", "100%") — contract Scroll Milestone path.
     if pct is None:
         def _dig_name(root, path):
             cur = root
@@ -416,18 +416,8 @@ def _extract_websdk_scroll_percent_from_request(req_url: str, post_data: str = N
             raw = str(val4).strip() if val4 is not None else ""
             if not raw:
                 continue
-            # Reject dedicated subtype prefixes (horizontal / parallax / sticky / infinite / reveal).
-            if re.match(r"^[HIPSRhipsr][-_ ]?\d", raw) or re.search(
-                r"\b(horizontal|parallax|sticky|infinite|reveal)\s*(25|50|75|100)\s*%",
-                raw,
-                re.I,
-            ):
-                continue
-            if (
-                re.fullmatch(r"\d{1,3}\s*%?", raw)
-                or re.fullmatch(r"V[-_ ]?(25|50|75|100)\s*%", raw, re.I)
-                or re.search(r"\bV[-_ ]?(25|50|75|100)\s*%", raw, re.I)
-                or re.search(r"\b(25|50|75|100)\s*%", raw, re.I)
+            if re.fullmatch(r"\d{1,3}\s*%?", raw) or re.search(
+                r"\b(25|50|75|100)\s*%", raw, re.I
             ):
                 pct4 = _parse_percent_int(raw)
                 if pct4 is not None:

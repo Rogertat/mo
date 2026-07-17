@@ -2,13 +2,13 @@
 
 Source of truth for the **70** interactions: `backend/core/constants/audit_interaction_registry.json`.
 
-Source of truth for Auto Heal: `backend/core/heal/aep/plan.py` — `_AEP_FILTER_KEY_RECIPE` (direct filter-key → recipe) and `AEP_HEAL_RECIPES` (53 recipes).
+Source of truth for Auto Heal: `backend/core/heal/aep/plan.py` — `_AEP_FILTER_KEY_RECIPE` (direct filter-key → recipe) and `AEP_HEAL_RECIPES` (48 recipes).
 
 ```mermaid
 flowchart LR
   registry["Registry: 70 filter keys"]
   healMap["_AEP_FILTER_KEY_RECIPE"]
-  recipes["AEP_HEAL_RECIPES: 53"]
+  recipes["AEP_HEAL_RECIPES: 48"]
   done["Heal completed: 59"]
   remaining["Heal remaining: 11"]
   registry --> healMap
@@ -52,14 +52,8 @@ Notes:
 
 ### Scroll Interactions (6/6)
 
-- `scroll` → `aep_scroll_depth` (vertical milestones `V-25%`…`V-100%`; rule **AEP Heal - Vertical Scroll sendEvent**)
-- `horizontal_scroll` → `aep_horizontal_scroll` (`H-25%`…`H-100%` on `#product-scroll` / `.horizontal-scroll-track`)
-- `parallax_scroll` → `aep_parallax_scroll` (`P-25%`…`P-100%` on `.parallax-section` / `#parallax-banking`)
-- `sticky_scroll` → `aep_sticky_scroll` (`S-25%`…`S-100%` while sticky/fixed header is stuck)
-- `infinite_scroll` → `aep_infinite_scroll` (`I-25%`…`I-100%` as list height grows near bottom)
-- `scroll_reveal_animation` → `aep_scroll_reveal` (`R-25%`…`R-100%` as reveal/animate-on-scroll nodes enter view)
-
-Audit Accurate requires the matching milestone prefix in `web.webInteraction.name` (e.g. sticky does not PASS on vertical `V-%` alone).
+- `scroll`, `infinite_scroll`, `sticky_scroll`, `scroll_reveal_animation`, `parallax_scroll` → `aep_scroll_depth` (vertical 25/50/75/100%)
+- `horizontal_scroll` → `aep_horizontal_scroll` (dedicated `#product-scroll` / `.horizontal-scroll-track` scrollLeft milestones `H-25%`…`H-100%`)
 
 ### Input Interactions (8/8)
 

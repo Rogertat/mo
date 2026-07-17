@@ -323,11 +323,6 @@ TRIGGER_EVENT_DELEGATES = {
     "scroll": CORE_CUSTOM_CODE_EVENT_DELEGATE,
     # Horizontal product-strip scroll (scrollLeft on .horizontal-scroll-track / #product-scroll).
     "horizontalscroll": CORE_CUSTOM_CODE_EVENT_DELEGATE,
-    # Parallax section progress (e.g. .parallax-section / #parallax-banking).
-    "parallaxscroll": CORE_CUSTOM_CODE_EVENT_DELEGATE,
-    "stickyscroll": CORE_CUSTOM_CODE_EVENT_DELEGATE,
-    "infinitescroll": CORE_CUSTOM_CODE_EVENT_DELEGATE,
-    "scrollreveal": CORE_CUSTOM_CODE_EVENT_DELEGATE,
     "mouseover": CORE_HOVER_EVENT_DELEGATE,
     "focus": CORE_FOCUS_EVENT_DELEGATE,
     "dropdown": CORE_CLICK_EVENT_DELEGATE,
@@ -424,10 +419,10 @@ def form_abandon_event_source(form_selector: str = "form") -> str:
 
 
 def scroll_depth_event_source() -> str:
-    """Custom-code EVENT source for *vertical* scroll-depth milestones (25 / 50 / 75 / 100).
+    """Custom-code EVENT source for scroll-depth milestones (25 / 50 / 75 / 100).
 
-    Fires ``trigger({ scrollPercent: 'V-N%' })`` once per milestone as the visitor scrolls
-    down (rAF-throttled). Short pages that already cover the full height fire V-100% once
+    Fires ``trigger({ scrollPercent: 'N%' })`` once per milestone as the visitor scrolls
+    down (rAF-throttled). Short pages that already cover the full height fire 100% once
     on load. Sets ``window.__aepHealScrollPercent`` so the Scroll Percent data element can
     stamp ``web.webInteraction.name`` even if the event detail is not forwarded."""
     return (
@@ -450,7 +445,7 @@ def scroll_depth_event_source() -> str:
         "    var m = milestones[i];\n"
         "    if (pct >= m && !fired[m]) {\n"
         "      fired[m] = true;\n"
-        "      var label = 'V-' + String(m) + '%';\n"
+        "      var label = String(m) + '%';\n"
         "      window.__aepHealScrollPercent = label;\n"
         "      trigger({ scrollPercent: label });\n"
         "    }\n"
@@ -471,30 +466,16 @@ def scroll_depth_event_source() -> str:
 def horizontal_scroll_depth_event_source() -> str:
     """Custom-code EVENT source for *horizontal* scroll milestones (25 / 50 / 75 / 100).
 
-    Listens on dedicated horizontal tracks (e.g. ``#product-scroll .horizontal-scroll-track``)
+    Listens on dedicated horizontal tracks (``.horizontal-scroll-track``, ``#product-scroll``)
     — NOT the window vertical scroll. Fires once per milestone as ``scrollLeft`` advances;
-    stamps ``window.__aepHealScrollPercent`` as ``H-25%`` / ``H-50%`` / … so reporting can
-    distinguish from vertical depth. Also polls scrollLeft (rAF + interval) because some
-    sites set ``scroll-behavior: smooth`` and programmatic updates can skip a scroll event.
+    stamps ``window.__aepHealScrollPercent`` as ``H-25%`` / ``H-50%`` / … so reporting and
+    the audit can distinguish from vertical depth (``25%`` / ``50%``).
     """
     return (
-        "var SELECTOR = '#product-scroll .horizontal-scroll-track, .horizontal-scroll-track, "
-        ".horizontal-scroll-section .horizontal-scroll-track, "
-        "[data-horizontal-scroll], [data-horizontal-track]';\n"
+        "var SELECTOR = '.horizontal-scroll-track, #product-scroll .horizontal-scroll-track, "
+        "#product-scroll, [data-horizontal-scroll]';\n"
         "var milestones = [25, 50, 75, 100];\n"
         "var attached = [];\n"
-        "function isTrack(el) {\n"
-        "  try {\n"
-        "    if (!el || !el.isConnected) return false;\n"
-        "    var st = window.getComputedStyle(el);\n"
-        "    var ox = String(st.overflowX || st.overflow || '').toLowerCase();\n"
-        "    var scrollable = (ox === 'auto' || ox === 'scroll') && "
-        "(el.scrollWidth > el.clientWidth + 8);\n"
-        "    var named = el.matches && el.matches("
-        "'.horizontal-scroll-track, [data-horizontal-track]');\n"
-        "    return !!(scrollable || named);\n"
-        "  } catch (e) { return false; }\n"
-        "}\n"
         "function attach(el) {\n"
         "  if (!el || attached.indexOf(el) >= 0) return;\n"
         "  attached.push(el);\n"
@@ -526,20 +507,19 @@ def horizontal_scroll_depth_event_source() -> str:
         "    }\n"
         "  }\n"
         "  el.addEventListener('scroll', onScroll, { passive: true });\n"
-        "  // Poll: smooth-scroll CSS + programmatic scrollLeft can miss scroll events.\n"
-        "  setInterval(check, 400);\n"
+        "  // Wheel with horizontal intent (trackpads / shift+wheel) also advances scrollLeft\n"
+        "  // on overflow-x tracks; listen so milestones still fire when scroll event is muted.\n"
+        "  el.addEventListener('wheel', function () { onScroll(); }, { passive: true });\n"
         "  check();\n"
         "}\n"
         "function scan() {\n"
         "  var nodes = document.querySelectorAll(SELECTOR);\n"
         "  for (var i = 0; i < nodes.length; i++) {\n"
         "    var n = nodes[i];\n"
-        "    if (isTrack(n)) attach(n);\n"
-        "    else if (n && n.querySelectorAll) {\n"
-        "      var kids = n.querySelectorAll('.horizontal-scroll-track, [data-horizontal-track], *');\n"
-        "      for (var j = 0; j < kids.length; j++) {\n"
-        "        if (isTrack(kids[j])) attach(kids[j]);\n"
-        "      }\n"
+        "    attach(n);\n"
+        "    if (n && n.querySelectorAll) {\n"
+        "      var kids = n.querySelectorAll('.horizontal-scroll-track');\n"
+        "      for (var j = 0; j < kids.length; j++) attach(kids[j]);\n"
         "    }\n"
         "  }\n"
         "}\n"
@@ -552,265 +532,9 @@ def horizontal_scroll_depth_event_source() -> str:
         "    );\n"
         "  } catch (e) {}\n"
         "}\n"
-        "setTimeout(scan, 1000);\n"
-        "setTimeout(scan, 3000);"
-    )
-
-
-def parallax_scroll_depth_event_source() -> str:
-    """Custom-code EVENT source for parallax-section milestones (25 / 50 / 75 / 100).
-
-    Mirrors the xerabank ``initParallax`` progress model: as a ``.parallax-section`` (or
-    ``#parallax-banking`` / ``[data-parallax-speed]`` host) travels through the viewport,
-    fire once per milestone. Stamps ``window.__aepHealScrollPercent`` as ``P-25%`` /
-    ``P-50%`` / … so reporting and the audit can distinguish from vertical page depth.
-    """
-    return (
-        "var SELECTOR = '.parallax-section, #parallax-banking, [data-parallax-label], "
-        "section[class*=\"parallax\" i]';\n"
-        "var milestones = [25, 50, 75, 100];\n"
-        "var attached = [];\n"
-        "function attach(section) {\n"
-        "  if (!section || attached.indexOf(section) >= 0) return;\n"
-        "  attached.push(section);\n"
-        "  var fired = {};\n"
-        "  var ticking = false;\n"
-        "  function depthPct() {\n"
-        "    var rect = section.getBoundingClientRect();\n"
-        "    var viewportHeight = window.innerHeight || 0;\n"
-        "    var sectionHeight = section.offsetHeight || rect.height || 0;\n"
-        "    var sectionTop = rect.top + (window.pageYOffset || window.scrollY || 0);\n"
-        "    var scrolled = (window.pageYOffset || window.scrollY || 0) + viewportHeight - sectionTop;\n"
-        "    var range = sectionHeight + viewportHeight * 0.3;\n"
-        "    if (range <= 0) return 0;\n"
-        "    return Math.min(100, Math.max(0, Math.round((scrolled / range) * 100)));\n"
-        "  }\n"
-        "  function check() {\n"
-        "    ticking = false;\n"
-        "    var pct = depthPct();\n"
-        "    for (var i = 0; i < milestones.length; i++) {\n"
-        "      var m = milestones[i];\n"
-        "      if (pct >= m && !fired[m]) {\n"
-        "        fired[m] = true;\n"
-        "        var label = 'P-' + String(m) + '%';\n"
-        "        window.__aepHealScrollPercent = label;\n"
-        "        trigger({ scrollPercent: label });\n"
-        "      }\n"
-        "    }\n"
-        "  }\n"
-        "  function onScroll() {\n"
-        "    if (!ticking) {\n"
-        "      ticking = true;\n"
-        "      if (window.requestAnimationFrame) window.requestAnimationFrame(check);\n"
-        "      else setTimeout(check, 50);\n"
-        "    }\n"
-        "  }\n"
-        "  window.addEventListener('scroll', onScroll, { passive: true });\n"
-        "  setInterval(check, 400);\n"
-        "  check();\n"
-        "}\n"
-        "function scan() {\n"
-        "  var nodes = document.querySelectorAll(SELECTOR);\n"
-        "  for (var i = 0; i < nodes.length; i++) attach(nodes[i]);\n"
-        "  var speeds = document.querySelectorAll('[data-parallax-speed], .parallax-bg');\n"
-        "  for (var j = 0; j < speeds.length; j++) {\n"
-        "    var host = speeds[j].closest('section, .parallax-section, [data-parallax-label]') || speeds[j].parentElement;\n"
-        "    if (host) attach(host);\n"
-        "  }\n"
-        "}\n"
-        "scan();\n"
-        "if (window.MutationObserver) {\n"
-        "  try {\n"
-        "    new MutationObserver(function () { scan(); }).observe(\n"
-        "      document.documentElement || document.body,\n"
-        "      { childList: true, subtree: true }\n"
-        "    );\n"
-        "  } catch (e) {}\n"
-        "}\n"
-        "setTimeout(scan, 1000);\n"
-        "setTimeout(scan, 3000);"
-    )
-
-
-def sticky_scroll_depth_event_source() -> str:
-    """Custom-code EVENT: page-scroll milestones while a sticky/fixed header is stuck.
-
-    Stamps ``S-25%`` / ``S-50%`` / … so sticky Accurate cannot be claimed from vertical
-    ``V-%`` or parallax ``P-%`` beacons alone.
-    """
-    return (
-        "var milestones = [25, 50, 75, 100];\n"
-        "var fired = {};\n"
-        "var ticking = false;\n"
-        "function stickyEls() {\n"
-        "  return Array.prototype.filter.call(\n"
-        "    document.querySelectorAll('header, nav, [class*=\"sticky\" i], [class*=\"fixed\" i], "
-        "[class*=\"navbar\" i], [class*=\"site-header\" i]'),\n"
-        "    function (el) {\n"
-        "      try {\n"
-        "        var st = window.getComputedStyle(el);\n"
-        "        return st.position === 'sticky' || st.position === 'fixed';\n"
-        "      } catch (e) { return false; }\n"
-        "    }\n"
-        "  );\n"
-        "}\n"
-        "function isStuck() {\n"
-        "  var els = stickyEls();\n"
-        "  for (var i = 0; i < els.length; i++) {\n"
-        "    var r = els[i].getBoundingClientRect();\n"
-        "    if (r.height > 0 && r.top <= 24 && r.bottom > 0) return true;\n"
-        "  }\n"
-        "  return stickyEls().length > 0;\n"
-        "}\n"
-        "function depthPct() {\n"
-        "  var doc = document.documentElement || {};\n"
-        "  var body = document.body || {};\n"
-        "  var scrollTop = window.pageYOffset || doc.scrollTop || body.scrollTop || 0;\n"
-        "  var view = window.innerHeight || doc.clientHeight || 0;\n"
-        "  var height = Math.max(doc.scrollHeight || 0, body.scrollHeight || 0) - view;\n"
-        "  if (height <= 0) return 100;\n"
-        "  return Math.min(100, Math.round((scrollTop / height) * 100));\n"
-        "}\n"
-        "function check() {\n"
-        "  ticking = false;\n"
-        "  if (!isStuck()) return;\n"
-        "  var pct = depthPct();\n"
-        "  for (var i = 0; i < milestones.length; i++) {\n"
-        "    var m = milestones[i];\n"
-        "    if (pct >= m && !fired[m]) {\n"
-        "      fired[m] = true;\n"
-        "      var label = 'S-' + String(m) + '%';\n"
-        "      window.__aepHealScrollPercent = label;\n"
-        "      trigger({ scrollPercent: label });\n"
-        "    }\n"
-        "  }\n"
-        "}\n"
-        "function onScroll() {\n"
-        "  if (!ticking) {\n"
-        "    ticking = true;\n"
-        "    if (window.requestAnimationFrame) window.requestAnimationFrame(check);\n"
-        "    else setTimeout(check, 50);\n"
-        "  }\n"
-        "}\n"
-        "window.addEventListener('scroll', onScroll, { passive: true });\n"
-        "setInterval(check, 400);\n"
-        "check();"
-    )
-
-
-def infinite_scroll_depth_event_source() -> str:
-    """Custom-code EVENT: milestones as infinite-list height grows near the page bottom.
-
-    Stamps ``I-25%`` / ``I-50%`` / … keyed to height-growth steps (not plain vertical depth).
-    """
-    return (
-        "var milestones = [25, 50, 75, 100];\n"
-        "var fired = {};\n"
-        "var baseH = Math.max(\n"
-        "  (document.documentElement && document.documentElement.scrollHeight) || 0,\n"
-        "  (document.body && document.body.scrollHeight) || 0\n"
-        ");\n"
-        "var growthSteps = 0;\n"
-        "var ticking = false;\n"
-        "function nearBottom() {\n"
-        "  var doc = document.documentElement || {};\n"
-        "  var body = document.body || {};\n"
-        "  var scrollTop = window.pageYOffset || doc.scrollTop || body.scrollTop || 0;\n"
-        "  var view = window.innerHeight || doc.clientHeight || 0;\n"
-        "  var height = Math.max(doc.scrollHeight || 0, body.scrollHeight || 0);\n"
-        "  return (scrollTop + view) >= (height - Math.max(240, view * 0.35));\n"
-        "}\n"
-        "function check() {\n"
-        "  ticking = false;\n"
-        "  var height = Math.max(\n"
-        "    (document.documentElement && document.documentElement.scrollHeight) || 0,\n"
-        "    (document.body && document.body.scrollHeight) || 0\n"
-        "  );\n"
-        "  if (nearBottom() && height > baseH + 50) {\n"
-        "    growthSteps += 1;\n"
-        "    baseH = height;\n"
-        "  }\n"
-        "  var pct = Math.min(100, growthSteps * 25);\n"
-        "  if (growthSteps <= 0) return;\n"
-        "  for (var i = 0; i < milestones.length; i++) {\n"
-        "    var m = milestones[i];\n"
-        "    if (pct >= m && !fired[m]) {\n"
-        "      fired[m] = true;\n"
-        "      var label = 'I-' + String(m) + '%';\n"
-        "      window.__aepHealScrollPercent = label;\n"
-        "      trigger({ scrollPercent: label });\n"
-        "    }\n"
-        "  }\n"
-        "}\n"
-        "function onScroll() {\n"
-        "  if (!ticking) {\n"
-        "    ticking = true;\n"
-        "    if (window.requestAnimationFrame) window.requestAnimationFrame(check);\n"
-        "    else setTimeout(check, 50);\n"
-        "  }\n"
-        "}\n"
-        "window.addEventListener('scroll', onScroll, { passive: true });\n"
-        "setInterval(check, 500);\n"
-        "check();"
-    )
-
-
-def scroll_reveal_depth_event_source() -> str:
-    """Custom-code EVENT: milestones as reveal/animate-on-scroll nodes enter view.
-
-    Stamps ``R-25%`` / ``R-50%`` / … based on the fraction of reveal candidates that have
-    become visible/animated.
-    """
-    return (
-        "var SELECTOR = '[data-aos], [data-reveal-label], [data-reveal], [data-animate], "
-        "[class*=\"reveal\" i], [class*=\"fade-in\" i], [class*=\"scroll-reveal\" i], "
-        "[class*=\"animate-on-scroll\" i], [class*=\"aos\" i]';\n"
-        "var milestones = [25, 50, 75, 100];\n"
-        "var fired = {};\n"
-        "var ticking = false;\n"
-        "function candidates() {\n"
-        "  return Array.prototype.slice.call(document.querySelectorAll(SELECTOR), 0, 40);\n"
-        "}\n"
-        "function isRevealed(el) {\n"
-        "  try {\n"
-        "    var cls = String(el.className || '');\n"
-        "    if (/show|shown|visible|in-view|aos-animate|animate|animated|is-active|active/i.test(cls)) {\n"
-        "      return true;\n"
-        "    }\n"
-        "    var r = el.getBoundingClientRect();\n"
-        "    var view = window.innerHeight || 0;\n"
-        "    return r.top < view * 0.92 && r.bottom > 0;\n"
-        "  } catch (e) { return false; }\n"
-        "}\n"
-        "function check() {\n"
-        "  ticking = false;\n"
-        "  var nodes = candidates();\n"
-        "  if (!nodes.length) return;\n"
-        "  var revealed = 0;\n"
-        "  for (var i = 0; i < nodes.length; i++) {\n"
-        "    if (isRevealed(nodes[i])) revealed += 1;\n"
-        "  }\n"
-        "  var pct = Math.min(100, Math.round((revealed / nodes.length) * 100));\n"
-        "  for (var j = 0; j < milestones.length; j++) {\n"
-        "    var m = milestones[j];\n"
-        "    if (pct >= m && !fired[m]) {\n"
-        "      fired[m] = true;\n"
-        "      var label = 'R-' + String(m) + '%';\n"
-        "      window.__aepHealScrollPercent = label;\n"
-        "      trigger({ scrollPercent: label });\n"
-        "    }\n"
-        "  }\n"
-        "}\n"
-        "function onScroll() {\n"
-        "  if (!ticking) {\n"
-        "    ticking = true;\n"
-        "    if (window.requestAnimationFrame) window.requestAnimationFrame(check);\n"
-        "    else setTimeout(check, 50);\n"
-        "  }\n"
-        "}\n"
-        "window.addEventListener('scroll', onScroll, { passive: true });\n"
-        "setInterval(check, 400);\n"
-        "check();"
+        "setTimeout(scan, 500);\n"
+        "setTimeout(scan, 2000);\n"
+        "setTimeout(scan, 5000);"
     )
 
 
@@ -838,14 +562,6 @@ def event_settings_for(trigger: str, element_selector: str = "") -> Dict[str, An
         return {"source": scroll_depth_event_source()}
     if t == "horizontalscroll":
         return {"source": horizontal_scroll_depth_event_source()}
-    if t == "parallaxscroll":
-        return {"source": parallax_scroll_depth_event_source()}
-    if t == "stickyscroll":
-        return {"source": sticky_scroll_depth_event_source()}
-    if t == "infinitescroll":
-        return {"source": infinite_scroll_depth_event_source()}
-    if t == "scrollreveal":
-        return {"source": scroll_reveal_depth_event_source()}
     if not sel:
         return default_event_settings(trigger)
     settings: Dict[str, Any] = {"elementSelector": sel}
@@ -870,14 +586,6 @@ def default_event_settings(trigger: str) -> Dict[str, Any]:
         return {"source": scroll_depth_event_source()}
     if t == "horizontalscroll":
         return {"source": horizontal_scroll_depth_event_source()}
-    if t == "parallaxscroll":
-        return {"source": parallax_scroll_depth_event_source()}
-    if t == "stickyscroll":
-        return {"source": sticky_scroll_depth_event_source()}
-    if t == "infinitescroll":
-        return {"source": infinite_scroll_depth_event_source()}
-    if t == "scrollreveal":
-        return {"source": scroll_reveal_depth_event_source()}
     if t == "mouseover":
         # Widened 2026-07-12 (hover closure run): the audited hover surfaces are not only
         # links/buttons — tooltip triggers, hover-dropdown wraps and zoomable images all

@@ -72,11 +72,8 @@ def test_bridge_click_family_fans_in():
 
 def test_bridge_page_load_and_scroll_and_hover():
     assert aep_fix_action_payload("page_load", "missing_tracking")["recipe_id"] == "aep_page_view"
-    assert aep_fix_action_payload("infinite_scroll", "missing_field")["recipe_id"] == "aep_infinite_scroll"
-    assert aep_fix_action_payload("sticky_scroll", "missing_tracking")["recipe_id"] == "aep_sticky_scroll"
-    assert aep_fix_action_payload("scroll_reveal_animation", "missing_tracking")["recipe_id"] == "aep_scroll_reveal"
+    assert aep_fix_action_payload("infinite_scroll", "missing_field")["recipe_id"] == "aep_scroll_depth"
     assert aep_fix_action_payload("horizontal_scroll", "missing_tracking")["recipe_id"] == "aep_horizontal_scroll"
-    assert aep_fix_action_payload("parallax_scroll", "missing_tracking")["recipe_id"] == "aep_parallax_scroll"
     assert aep_fix_action_payload("hover_dropdown", "wrong_event")["recipe_id"] == "aep_hover_tracking"
 
 
