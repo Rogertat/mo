@@ -340,6 +340,8 @@ TRIGGER_EVENT_DELEGATES = {
     # fires trigger() only when started && !submitted. This replaces the old blur/click
     # approximation, which over-fired on every field exit.
     "formabandon": CORE_CUSTOM_CODE_EVENT_DELEGATE,
+    # Standalone search boxes (no wrapping form): Enter in the scoped input fires sendEvent.
+    "searchsubmit": CORE_CUSTOM_CODE_EVENT_DELEGATE,
     # statusMessage family (WBS 9.1): message IMPRESSIONS via enters-viewport — covers both
     # static banners scrolled into view and dynamically-inserted ones (Core's poller sees new
     # elements); an insertion-only MutationObserver would miss static banners.
@@ -415,6 +417,43 @@ def form_abandon_event_source(form_selector: str = "form") -> str:
         "  window.addEventListener('pagehide', fire, { once: true });\n"
         "  window.addEventListener('beforeunload', fire, { once: true });\n"
         "})(forms[i]);"
+    )
+
+
+def search_submit_event_source(input_selector: str = 'input[type="search"]') -> str:
+    """Custom-code EVENT source for standalone search boxes (no wrapping ``<form>``).
+
+    Fires ``trigger()`` when the visitor presses Enter in the scoped search input — the same
+    interaction the internal-search probe exercises.
+
+    Uses document-level capture delegation (not ``querySelectorAll`` at rule load) so search
+    inputs revealed after a header toggle — Xerabank / Luma pattern — still receive listeners.
+    """
+    sel = json.dumps(str(input_selector or 'input[type="search"]'))
+    return (
+        "var SELECTOR = " + sel + ";\n"
+        "var lastFire = 0;\n"
+        "function fireSearch() {\n"
+        "  var now = Date.now ? Date.now() : +new Date();\n"
+        "  if (now - lastFire < 250) return;\n"
+        "  lastFire = now;\n"
+        "  trigger();\n"
+        "}\n"
+        "function isSearchInput(el) {\n"
+        "  if (!el || el.nodeType !== 1) return false;\n"
+        "  try { return el.matches && el.matches(SELECTOR); } catch (e) { return false; }\n"
+        "}\n"
+        "document.addEventListener('keydown', function (e) {\n"
+        "  if (!isSearchInput(e.target)) return;\n"
+        "  if (e.key === 'Enter' || e.keyCode === 13) { fireSearch(); }\n"
+        "}, true);\n"
+        "document.addEventListener('submit', function (e) {\n"
+        "  var form = e.target;\n"
+        "  if (!form || !form.querySelector) return;\n"
+        "  try {\n"
+        "    if (form.querySelector(SELECTOR)) { fireSearch(); }\n"
+        "  } catch (err) {}\n"
+        "}, true);"
     )
 
 
@@ -557,6 +596,8 @@ def event_settings_for(trigger: str, element_selector: str = "") -> Dict[str, An
         # custom-code event: the "scoping" lives INSIDE the source (schema allows ONLY
         # {source}; elementSelector would be rejected — additionalProperties: false).
         return {"source": form_abandon_event_source(sel or "form")}
+    if t == "searchsubmit":
+        return {"source": search_submit_event_source(sel or 'input[type="search"]')}
     if t == "scroll":
         # custom-code event: milestones live in the source; no elementSelector allowed.
         return {"source": scroll_depth_event_source()}
@@ -582,6 +623,8 @@ def default_event_settings(trigger: str) -> Dict[str, Any]:
         }
     if t == "submit":
         return {"elementSelector": "form"}
+    if t == "searchsubmit":
+        return {"source": search_submit_event_source()}
     if t == "scroll":
         return {"source": scroll_depth_event_source()}
     if t == "horizontalscroll":

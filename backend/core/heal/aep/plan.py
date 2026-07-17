@@ -685,6 +685,7 @@ AEP_RECIPE_ALIASES = {
     "otp_verification_tracking": "aep_otp_verification_tracking",
     "loading_indicators_tracking": "aep_loading_indicator_tracking",
     "progress_bars_tracking": "aep_progress_bar_tracking",
+    "internal_search_tracking": "aep_internal_search_classified",
 }
 
 # Explicitly NOT auto-healed (no native trigger / handled elsewhere). Empty now: form-start heals
@@ -883,10 +884,16 @@ def stamp_heal_supported(scenarios: List[Dict[str, Any]]) -> List[Dict[str, Any]
     (no flag) keep today's behavior.
     """
     for scenario in scenarios:
-        if isinstance(scenario, dict) and "heal_supported" not in scenario:
-            scenario["heal_supported"] = aep_scenario_is_healable(
-                str(scenario.get("scenario_id") or "")
-            )
+        if not isinstance(scenario, dict) or "heal_supported" in scenario:
+            continue
+        sid = str(scenario.get("scenario_id") or "")
+        healable = aep_scenario_is_healable(sid)
+        if healable and resolve_aep_recipe(sid) == "aep_internal_search_classified":
+            from core.interaction.probes.internal_search_probe import search_metadata_is_heal_ready
+
+            meta = scenario.get("element_metadata") if isinstance(scenario.get("element_metadata"), dict) else {}
+            healable = search_metadata_is_heal_ready(meta)
+        scenario["heal_supported"] = healable
     return scenarios
 
 
@@ -954,6 +961,7 @@ def _selector_hash(selector: str) -> str:
 _SCOPED_TRIGGER_KIND = {
     "click": "Click",
     "submit": "Form Submit",
+    "searchsubmit": "Search",
     "focus": "Form Start",
     "change": "Form Field Error",
     # enters-viewport watches the form ELEMENT itself (selector unchanged); the settings
@@ -975,6 +983,29 @@ def _scoped_event_selector(trigger: str, selector: str) -> str:
     if str(trigger or "") in ("focus", "change"):
         return f"{selector} input, {selector} textarea, {selector} select"
     return selector
+
+
+def _search_heal_trigger_and_selector(
+    recipe_id: str,
+    trigger: str,
+    selector: str,
+    meta: Dict[str, Any],
+) -> tuple[str, str, str]:
+    """Resolve the deployed trigger/selector/kind for internal-search scoped heals."""
+    if recipe_id != "aep_internal_search_classified":
+        return trigger, _scoped_event_selector(trigger, selector), _SCOPED_TRIGGER_KIND.get(trigger) or ""
+
+    effective_trigger = str(meta.get("search_trigger") or trigger).strip().lower()
+    if effective_trigger == "submit":
+        event_selector = str(meta.get("submit_selector") or selector).strip()
+    else:
+        event_selector = str(meta.get("input_selector") or selector).strip()
+    scoped_kind = "Search"
+    return (
+        effective_trigger,
+        _scoped_event_selector(effective_trigger, event_selector or selector),
+        scoped_kind,
+    )
 
 
 def build_scoped_rule_name(label: str, selector: str, kind: str = "Click") -> str:
@@ -1032,7 +1063,22 @@ def build_aep_heal_plan(
         meta = row.get("element_metadata") if isinstance(row.get("element_metadata"), dict) else {}
         selector = str((meta or {}).get("selector") or "").strip()
         trigger = str(recipe.get("trigger") or "")
-        scoped_kind = _SCOPED_TRIGGER_KIND.get(trigger)
+
+        if recipe_id == "aep_internal_search_classified":
+            from core.interaction.probes.internal_search_probe import search_metadata_is_heal_ready
+
+            if not search_metadata_is_heal_ready(meta or {}):
+                skipped.append(sid)
+                continue
+
+        effective_trigger, event_selector, scoped_kind = _search_heal_trigger_and_selector(
+            recipe_id,
+            trigger,
+            selector,
+            meta or {},
+        )
+        if not scoped_kind:
+            scoped_kind = _SCOPED_TRIGGER_KIND.get(trigger)
         if (
             selector
             and scoped_kind
@@ -1046,14 +1092,16 @@ def build_aep_heal_plan(
                 continue
             seen_selectors.add(dedup_key)
             label = (meta or {}).get("control_label") or row.get("scenario_title") or ""
+            fix_trigger = effective_trigger if recipe_id == "aep_internal_search_classified" else trigger
             fixes.append({
                 "scenario_id": sid,
                 "recipe_id": recipe_id,
                 **recipe,
+                "trigger": fix_trigger,
                 # Name hashes the ROW's selector (the element's identity); the deployed
                 # trigger may fire on a derived selector (focus -> fields inside the form).
                 "rule_name": build_scoped_rule_name(str(label), selector, scoped_kind),
-                "element_selector": _scoped_event_selector(trigger, selector),
+                "element_selector": event_selector,
                 "control_label": _clean_rule_label(label),
             })
             continue

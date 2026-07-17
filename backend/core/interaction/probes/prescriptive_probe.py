@@ -17,7 +17,12 @@ from core.contract.comparator import (
     build_observed_tracking,
     compare,
 )
-from core.platform.aep_websdk.xdm_utils import aep_hits_have_link_click_evidence, describe_aep_cta_miss_reason, dedupe_aep_hits_by_payload
+from core.platform.aep_websdk.xdm_utils import (
+    aep_hits_have_link_click_evidence,
+    aep_hits_have_search_evidence,
+    describe_aep_cta_miss_reason,
+    dedupe_aep_hits_by_payload,
+)
 from core.contract.generator import TrackingContract, generate_contract
 
 ProbeAction = Callable[[], Awaitable[None]]
@@ -291,6 +296,109 @@ def _enforce_aep_probe_link_click_proof(
         scenario["recommendation"] = (
             "Deploy an AEP Web SDK rule that fires sendEvent "
             "(web.webinteraction.linkClicks) when this control is clicked."
+        )
+    return scenario
+
+
+def _enforce_aep_probe_search_proof(
+    scenario: Dict[str, Any],
+    *,
+    capture,
+    interaction_filter_key: str,
+    control_label: str = "",
+) -> Dict[str, Any]:
+    """Block Accurate when search probes had no attributable internalSearch /ee interact.
+
+    The AEP blueprint compare can PASS on leftover interaction XDM from an earlier probe, or on
+    adobeDataLayer noise, while DevTools shows zero search-shaped Edge calls for the search action.
+    """
+    from core.interaction.probes.expected_signals import (
+        SIGNAL_SEARCH,
+        aep_signal_verdict,
+        expected_signal_for,
+    )
+    from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
+
+    if expected_signal_for(interaction_filter_key) != SIGNAL_SEARCH:
+        return scenario
+
+    status = str(scenario.get("status") or "").upper()
+    if status not in {"PASS", "WARN"}:
+        return scenario
+
+    label = str(control_label or scenario.get("control_label") or "").strip()
+    edge_search_rows = []
+    for b in getattr(capture, "beacons", None) or []:
+        if isinstance(b, dict):
+            row = {
+                "url": str(b.get("url") or ""),
+                "post_data": str(b.get("post_data") or ""),
+            }
+        else:
+            row = {
+                "url": str(getattr(b, "url", "") or ""),
+                "post_data": str(getattr(b, "post_data", "") or ""),
+            }
+        if is_aep_tracking_url(row["url"]):
+            edge_search_rows.append(row)
+
+    has_edge_search = aep_hits_have_search_evidence(edge_search_rows)
+    if getattr(capture, "interaction_count", 0) <= 0 or not has_edge_search:
+        scenario["status"] = "FAIL"
+        scenario["gap_code"] = GAP_MISSING_TRACKING
+        evidence = list(scenario.get("evidence") or [])
+        evidence.append(
+            "No attributable AEP /ee internalSearch interact in this probe window — "
+            "cannot mark Accurate"
+        )
+        scenario["evidence"] = evidence
+        scenario["details"] = (
+            f'While searching via "{label or interaction_filter_key}", no AEP /interact '
+            "internalSearch calls were observed."
+        )
+        scenario["ui_details"] = build_cta_prescriptive_ui_details(
+            status="FAIL",
+            gap_code=GAP_MISSING_TRACKING,
+            label=label or interaction_filter_key,
+            platform="aep_websdk",
+        )
+        scenario["recommendation"] = (
+            "Deploy an AEP Web SDK rule that fires sendEvent "
+            "(web.webinteraction.internalSearch) when a site search is submitted."
+        )
+        return scenario
+
+    verdict = aep_signal_verdict(
+        interaction_filter_key, capture, control_label=label
+    )
+    if verdict is None:
+        return scenario
+    signal_status, signal_detail = verdict
+    if signal_status == "PASS":
+        evidence = list(scenario.get("evidence") or [])
+        evidence.append(signal_detail)
+        scenario["evidence"] = evidence
+        return scenario
+
+    scenario["status"] = signal_status
+    if signal_status == "WARN":
+        scenario["gap_code"] = "wrong_event"
+    else:
+        scenario["gap_code"] = GAP_MISSING_TRACKING
+    evidence = list(scenario.get("evidence") or [])
+    evidence.append(signal_detail)
+    scenario["evidence"] = evidence
+    scenario["details"] = signal_detail
+    scenario["ui_details"] = build_cta_prescriptive_ui_details(
+        status=signal_status,
+        gap_code=str(scenario.get("gap_code") or ""),
+        label=label or interaction_filter_key,
+        platform="aep_websdk",
+    )
+    if signal_status == "FAIL":
+        scenario["recommendation"] = (
+            "Deploy an AEP Web SDK rule that fires sendEvent "
+            "(web.webinteraction.internalSearch) when a site search is submitted."
         )
     return scenario
 
@@ -677,6 +785,12 @@ async def _evaluate_probe_interaction_core(
                 interaction_filter_key=interaction_filter_key,
                 control_label=control_label,
             )
+            scenario = _enforce_aep_probe_search_proof(
+                scenario,
+                capture=capture,
+                interaction_filter_key=interaction_filter_key,
+                control_label=control_label,
+            )
         if capture.datalayer_pushes:
             scenario["observed_contract"] = {
                 "datalayer_pushes": list(capture.datalayer_pushes),
@@ -817,6 +931,12 @@ async def _evaluate_probe_interaction_core(
         pass
     if _is_aep(platform):
         scenario = _enforce_aep_probe_link_click_proof(
+            scenario,
+            capture=capture,
+            interaction_filter_key=interaction_filter_key,
+            control_label=control_label,
+        )
+        scenario = _enforce_aep_probe_search_proof(
             scenario,
             capture=capture,
             interaction_filter_key=interaction_filter_key,
