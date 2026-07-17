@@ -486,11 +486,93 @@ _AUDIT_BY_KEY = {
 }
 
 
+def _scroll_interaction_names(pushes) -> list:
+    out = []
+    for push in pushes or []:
+        web = push.get("web") if isinstance(push, dict) else None
+        if not isinstance(web, dict):
+            continue
+        wi = web.get("webInteraction")
+        if isinstance(wi, dict):
+            n = str(wi.get("name") or "").strip()
+            if n:
+                out.append(n)
+    return out
+
+
+# Dedicated subtype milestones — Accurate only when the matching prefix appears in
+# web.webInteraction.name (vertical V-% / bare % must not Accurate these rows).
+_TYPED_SCROLL_MILESTONES = {
+    "horizontal_scroll": {
+        "label": "horizontal",
+        "prefix": "H",
+        "patterns": (
+            r"\bH[-_ ]?(25|50|75|100)\s*%",
+            r"horizontal\s*(25|50|75|100)\s*%",
+        ),
+        "heal": (
+            "Deploy the AEP Horizontal Scroll heal (H-25%/H-50%/H-75%/H-100% on "
+            "#product-scroll / .horizontal-scroll-track), not vertical scroll depth alone."
+        ),
+    },
+    "parallax_scroll": {
+        "label": "parallax",
+        "prefix": "P",
+        "patterns": (
+            r"\bP[-_ ]?(25|50|75|100)\s*%",
+            r"parallax\s*(25|50|75|100)\s*%",
+        ),
+        "heal": (
+            "Deploy the AEP Parallax Scroll heal (P-25%…P-100% on "
+            ".parallax-section / #parallax-banking), not vertical scroll depth alone."
+        ),
+    },
+    "sticky_scroll": {
+        "label": "sticky",
+        "prefix": "S",
+        "patterns": (
+            r"\bS[-_ ]?(25|50|75|100)\s*%",
+            r"sticky\s*(25|50|75|100)\s*%",
+        ),
+        "heal": (
+            "Deploy the AEP Sticky Scroll heal (S-25%…S-100% while a sticky/fixed header "
+            "is stuck), not vertical scroll depth alone."
+        ),
+    },
+    "infinite_scroll": {
+        "label": "infinite",
+        "prefix": "I",
+        "patterns": (
+            r"\bI[-_ ]?(25|50|75|100)\s*%",
+            r"infinite\s*(25|50|75|100)\s*%",
+        ),
+        "heal": (
+            "Deploy the AEP Infinite Scroll heal (I-25%…I-100% as list height grows near "
+            "the bottom), not vertical scroll depth alone."
+        ),
+    },
+    "scroll_reveal_animation": {
+        "label": "scroll reveal",
+        "prefix": "R",
+        "patterns": (
+            r"\bR[-_ ]?(25|50|75|100)\s*%",
+            r"reveal\s*(25|50|75|100)\s*%",
+        ),
+        "heal": (
+            "Deploy the AEP Scroll Reveal heal (R-25%…R-100% as reveal/animate-on-scroll "
+            "nodes enter view), not vertical scroll depth alone."
+        ),
+    },
+}
+
+
 def _apply_aep_tracking_verdict(scenario: Dict[str, Any], capture) -> Dict[str, Any]:
     """Rebase a scroll-subtype verdict on captured AEP tracking evidence (fix plan F4).
 
     PASS (Accurate) requires ``web.webinteraction.scroll`` XDM on an /ee or /interact call —
     not any incidental Edge beacon, and not DOM presence alone.
+    Typed subtypes (horizontal / parallax / sticky / infinite / reveal) additionally require
+    their milestone prefix (H-/P-/S-/I-/R-) in ``web.webInteraction.name``.
     Pattern-absent rows stay INFO (Not Present).
     """
     from core.interaction.probes.expected_signals import SIGNAL_SCROLL, _matches, _pushes
@@ -518,89 +600,27 @@ def _apply_aep_tracking_verdict(scenario: Dict[str, Any], capture) -> Dict[str, 
         return scenario
 
     if has_scroll_signal:
-        # Horizontal scroll: only claim Accurate when we see a *horizontal* milestone
-        # (H-25%…H-100%) OR the probe did not vertically scroll (so a plain scroll
-        # beacon is unlikely to be stolen vertical depth).
-        if str(scenario.get("interaction_filter_key") or "").lower() == "horizontal_scroll":
-            def _scroll_names(rows):
-                out = []
-                for push in rows or []:
-                    web = push.get("web") if isinstance(push, dict) else None
-                    if not isinstance(web, dict):
-                        continue
-                    wi = web.get("webInteraction")
-                    if isinstance(wi, dict):
-                        n = str(wi.get("name") or "").strip()
-                        if n:
-                            out.append(n)
-                return out
-
-            names = _scroll_names(pushes)
-            has_horizontal_milestone = any(
-                re.search(r"\bH[-_ ]?(25|50|75|100)\s*%", n, re.I)
-                or re.search(r"horizontal\s*(25|50|75|100)\s*%", n, re.I)
-                for n in names
+        filter_key = str(scenario.get("interaction_filter_key") or "").lower()
+        typed = _TYPED_SCROLL_MILESTONES.get(filter_key)
+        if typed:
+            names = _scroll_interaction_names(pushes)
+            has_typed_milestone = any(
+                re.search(pat, n, re.I) for n in names for pat in typed["patterns"]
             )
-            dbg = scenario.get("debug") or {}
-            vertical_scrolled = bool(dbg.get("vertical_scrolled"))
-            if has_horizontal_milestone:
+            if has_typed_milestone:
                 scenario["status"] = "PASS"
                 scenario["details"] = (
-                    f"{scenario.get('details', '')} — AEP horizontal scroll milestones "
-                    f"captured ({', '.join(names) or 'H-%'})"
-                ).strip(" —")
-                return scenario
-            if vertical_scrolled:
-                scenario["status"] = "WARN"
-                scenario["details"] = (
-                    f"{scenario.get('details', '')} — AEP scroll tracking beacon captured, "
-                    "but probe vertical scrolling likely triggered the scroll-depth event; "
-                    "horizontal engagement tracking is not isolated."
-                ).strip(" —")
-                scenario["recommendation"] = (
-                    "Deploy the AEP Horizontal Scroll heal (H-25%/H-50%/H-75%/H-100% on "
-                    "#product-scroll / .horizontal-scroll-track), not vertical scroll depth alone."
-                )
-                return scenario
-
-        # Parallax: Accurate only with dedicated P-25%…P-100% milestones (vertical depth
-        # beacons alone are not parallax engagement).
-        if str(scenario.get("interaction_filter_key") or "").lower() == "parallax_scroll":
-            def _scroll_names_p(rows):
-                out = []
-                for push in rows or []:
-                    web = push.get("web") if isinstance(push, dict) else None
-                    if not isinstance(web, dict):
-                        continue
-                    wi = web.get("webInteraction")
-                    if isinstance(wi, dict):
-                        n = str(wi.get("name") or "").strip()
-                        if n:
-                            out.append(n)
-                return out
-
-            names = _scroll_names_p(pushes)
-            has_parallax_milestone = any(
-                re.search(r"\bP[-_ ]?(25|50|75|100)\s*%", n, re.I)
-                or re.search(r"parallax\s*(25|50|75|100)\s*%", n, re.I)
-                for n in names
-            )
-            if has_parallax_milestone:
-                scenario["status"] = "PASS"
-                scenario["details"] = (
-                    f"{scenario.get('details', '')} — AEP parallax scroll milestones "
-                    f"captured ({', '.join(names) or 'P-%'})"
+                    f"{scenario.get('details', '')} — AEP {typed['label']} scroll milestones "
+                    f"captured ({', '.join(names) or typed['prefix'] + '-%'})"
                 ).strip(" —")
                 return scenario
             scenario["status"] = "WARN"
             scenario["details"] = (
                 f"{scenario.get('details', '')} — AEP scroll beacon captured, but not a "
-                "parallax milestone (P-25%/P-50%/P-75%/P-100%); likely vertical scroll depth only."
+                f"{typed['label']} milestone ({typed['prefix']}-25%/{typed['prefix']}-50%/"
+                f"{typed['prefix']}-75%/{typed['prefix']}-100%); likely another scroll type."
             ).strip(" —")
-            scenario["recommendation"] = (
-                "Deploy the AEP Parallax Scroll heal (P-25%…P-100% on "
-                ".parallax-section / #parallax-banking), not vertical scroll depth alone."
-            )
+            scenario["recommendation"] = typed["heal"]
             return scenario
 
         scenario["status"] = "PASS"

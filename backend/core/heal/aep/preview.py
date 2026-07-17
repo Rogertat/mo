@@ -65,14 +65,26 @@ _TRIGGER_PHRASES: Dict[str, str] = {
     "click": "a visitor clicks a button or link",
     "pageload": "a page finishes loading",
     "submit": "a visitor submits a form",
-    "scroll": "a visitor reaches 25%, 50%, 75%, or 100% scroll depth",
+    "scroll": "a visitor reaches 25%, 50%, 75%, or 100% vertical scroll depth (V-%)",
     "horizontalscroll": (
         "a visitor horizontally scrolls a product strip "
-        "(#product-scroll / .horizontal-scroll-track) to 25%, 50%, 75%, or 100%"
+        "(#product-scroll / .horizontal-scroll-track) to 25%, 50%, 75%, or 100% (H-%)"
     ),
     "parallaxscroll": (
         "a visitor scrolls through a parallax section "
-        "(.parallax-section / #parallax-banking) to 25%, 50%, 75%, or 100%"
+        "(.parallax-section / #parallax-banking) to 25%, 50%, 75%, or 100% (P-%)"
+    ),
+    "stickyscroll": (
+        "a visitor scrolls the page while a sticky/fixed header is stuck "
+        "to 25%, 50%, 75%, or 100% (S-%)"
+    ),
+    "infinitescroll": (
+        "a visitor loads more content via infinite scroll near the page bottom "
+        "(I-25% / I-50% / I-75% / I-100%)"
+    ),
+    "scrollreveal": (
+        "a visitor reveals animate-on-scroll / reveal elements "
+        "to 25%, 50%, 75%, or 100% (R-%)"
     ),
     "mouseover": "a visitor rests the mouse on a highlighted element",
     "focus": "a visitor starts filling a form field",

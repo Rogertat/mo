@@ -151,16 +151,15 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
         "rule_name": "AEP Heal - Internal Search sendEvent",
     },
     "aep_scroll_depth": {
-        "issue": "Scroll depth not sent to AEP",
+        "issue": "Vertical scroll depth not sent to AEP",
         "xdm_path": "web.webInteraction.linkClicks",
         "event_type": "web.webinteraction.scroll",
         "web_interaction_type": "other",
-        # Dynamic milestone (25% / 50% / 75% / 100%) from the Scroll Percent DE — matches the
-        # aep_websdk scroll contract (web.webInteraction.name = Scroll Milestone).
+        # Dynamic milestone (V-25% / V-50% / V-75% / V-100%) from the Scroll Percent DE.
         "web_interaction_name": SCROLL_PERCENT_TOKEN,
         "trigger": "scroll",
-        "data_element_name": "AEP Heal - Scroll Depth XDM",
-        "rule_name": "AEP Heal - Scroll Depth sendEvent",
+        "data_element_name": "AEP Heal - Vertical Scroll XDM",
+        "rule_name": "AEP Heal - Vertical Scroll sendEvent",
     },
     # Horizontal product-strip scroll (e.g. #product-scroll / .horizontal-scroll-track). Distinct
     # from vertical scroll depth: listens to scrollLeft on dedicated tracks and stamps
@@ -187,6 +186,39 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
         "trigger": "parallaxscroll",
         "data_element_name": "AEP Heal - Parallax Scroll XDM",
         "rule_name": "AEP Heal - Parallax Scroll sendEvent",
+    },
+    # Sticky/fixed header engagement while the visitor scrolls the page (S-25%…S-100%).
+    "aep_sticky_scroll": {
+        "issue": "Sticky scroll engagement not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks",
+        "event_type": "web.webinteraction.scroll",
+        "web_interaction_type": "other",
+        "web_interaction_name": SCROLL_PERCENT_TOKEN,
+        "trigger": "stickyscroll",
+        "data_element_name": "AEP Heal - Sticky Scroll XDM",
+        "rule_name": "AEP Heal - Sticky Scroll sendEvent",
+    },
+    # Infinite-list height growth near the bottom (I-25%…I-100%).
+    "aep_infinite_scroll": {
+        "issue": "Infinite scroll engagement not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks",
+        "event_type": "web.webinteraction.scroll",
+        "web_interaction_type": "other",
+        "web_interaction_name": SCROLL_PERCENT_TOKEN,
+        "trigger": "infinitescroll",
+        "data_element_name": "AEP Heal - Infinite Scroll XDM",
+        "rule_name": "AEP Heal - Infinite Scroll sendEvent",
+    },
+    # Reveal / animate-on-scroll nodes entering view (R-25%…R-100%).
+    "aep_scroll_reveal": {
+        "issue": "Scroll reveal animation engagement not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks",
+        "event_type": "web.webinteraction.scroll",
+        "web_interaction_type": "other",
+        "web_interaction_name": SCROLL_PERCENT_TOKEN,
+        "trigger": "scrollreveal",
+        "data_element_name": "AEP Heal - Scroll Reveal XDM",
+        "rule_name": "AEP Heal - Scroll Reveal sendEvent",
     },
     "aep_commerce_events_classified": {
         "issue": "Commerce events (product view / cart / purchase) not sent to AEP",
@@ -676,6 +708,9 @@ AEP_RECIPE_ALIASES = {
     "aep_scroll_tracking_classified": "aep_scroll_depth",
     "horizontal_scroll_tracking": "aep_horizontal_scroll",
     "parallax_scroll_tracking": "aep_parallax_scroll",
+    "infinite_scroll_tracking": "aep_infinite_scroll",
+    "sticky_scroll_tracking": "aep_sticky_scroll",
+    "scroll_reveal_animation_tracking": "aep_scroll_reveal",
     # Click-family probe ids that contain no healable keyword (so the keyword fallback misses them).
     # They map to DEDICATED dropdown/location recipes whose selectors actually fire on the real
     # controls — better than Adobe's generic Button/CTA mapping — and avoid the same-recipe dedup
@@ -713,9 +748,12 @@ _AEP_KEYWORD_RECIPE = (
     (("duplicate", "dedupe"), "aep_duplicate_events"),
     (("excessive", "throttle"), "aep_excessive_firing"),
     (("search",), "aep_internal_search_classified"),
-    # Horizontal / parallax before the generic ("scroll",) so subtype scenario ids route right.
+    # Scroll subtypes before the generic ("scroll",) so scenario ids route to dedicated recipes.
     (("horizontal_scroll", "horizontalscroll"), "aep_horizontal_scroll"),
     (("parallax_scroll", "parallaxscroll", "parallax"), "aep_parallax_scroll"),
+    (("infinite_scroll", "infinitescroll"), "aep_infinite_scroll"),
+    (("sticky_scroll", "stickyscroll"), "aep_sticky_scroll"),
+    (("scroll_reveal", "reveal_animation", "scrollreveal"), "aep_scroll_reveal"),
     (("scroll",), "aep_scroll_depth"),
     (("hover",), "aep_hover_tracking"),
     # Specific form PHASES before the generic ("form",) fallback, so phase variant labels route right
@@ -795,9 +833,9 @@ _AEP_FILTER_KEY_RECIPE: Dict[str, str] = {
     "page_load": "aep_page_view",
     "scroll": "aep_scroll_depth",
     "horizontal_scroll": "aep_horizontal_scroll",
-    "infinite_scroll": "aep_scroll_depth",
-    "sticky_scroll": "aep_scroll_depth",
-    "scroll_reveal_animation": "aep_scroll_depth",
+    "infinite_scroll": "aep_infinite_scroll",
+    "sticky_scroll": "aep_sticky_scroll",
+    "scroll_reveal_animation": "aep_scroll_reveal",
     "parallax_scroll": "aep_parallax_scroll",
     "search": "aep_internal_search_classified",
     "hover": "aep_hover_tracking",
