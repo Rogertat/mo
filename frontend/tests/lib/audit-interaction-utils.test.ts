@@ -340,35 +340,6 @@ describe("audit-interaction-utils", () => {
     )
   })
 
-  it("shows infinite scroll vertical-only as mistracked detail", () => {
-    expect(
-      getAuditDetailDisplay(
-        "infinite_scroll_tracking",
-        undefined,
-        "Page height before=4000 — vertical scroll depth milestones only (25%, 50%) — tracking stops at page depth (100%)",
-        undefined,
-        undefined,
-        undefined,
-        "WARN"
-      )
-    ).toBe(
-      "Vertical scroll depth tracking fires (up to 100% page depth), but there is no dedicated infinite-scroll / load-more call."
-    )
-  })
-
-  it("formats infinite scroll mistracked as Current vs Expected", () => {
-    const out = getMistrackedDetailDisplay(
-      "infinite_scroll_tracking",
-      undefined,
-      "vertical scroll depth milestones only (50%)",
-      "Deploy dedicated infinite-scroll tracking",
-      "WARN"
-    )
-    expect(out).toContain("Current:")
-    expect(out).toContain("Expected:")
-    expect(out).toContain("load-more")
-  })
-
   it("prefers selector over fallback hover label in structured metadata", () => {
     const md = buildStructuredElementMetadata({
       element_metadata: {

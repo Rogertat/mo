@@ -20,71 +20,10 @@ _SCROLL_SUBTYPE_KEYS = frozenset(
     }
 )
 
-# Parallax is exercised during vertical scroll; when the main scroll-depth audit already
-# captured web.webinteraction.scroll, inherit that evidence instead of requiring a second
-# beacon in this subtype's isolated pageview window.
-_VERTICAL_FAMILY_INHERIT_FROM_MAIN_SCROLL = frozenset({"parallax_scroll"})
-
-_VERTICAL_DEPTH_NAME_RE = re.compile(
-    r"^(25|50|75|100)\s*%$|scroll\s*depth|vertical\s*scroll",
-    re.I,
-)
-_INFINITE_SCROLL_MILESTONE_RE = re.compile(
-    r"\binfinite|load[- ]?more|\bbatch\s*[-_]?\s*\d+|\bI[-_ ]?\d+",
-    re.I,
-)
-
-
-def _scroll_interaction_names(pushes) -> List[str]:
-    out: List[str] = []
-    for push in pushes or []:
-        web = push.get("web") if isinstance(push, dict) else None
-        if isinstance(web, dict):
-            wi = web.get("webInteraction")
-            if isinstance(wi, dict):
-                n = str(wi.get("name") or "").strip()
-                if n:
-                    out.append(n)
-        n2 = str(push.get("name") or "").strip()
-        if n2:
-            out.append(n2)
-    return out
-
-
-def _has_infinite_scroll_milestone(names: List[str]) -> bool:
-    return any(_INFINITE_SCROLL_MILESTONE_RE.search(n) for n in names)
-
-
-def _names_are_vertical_depth_only(names: List[str]) -> bool:
-    if not names:
-        return True
-    return all(_VERTICAL_DEPTH_NAME_RE.search(n) for n in names)
-
-
-def _apply_infinite_scroll_vertical_only_mistracked(
-    scenario: Dict[str, Any],
-    evidence: List[str],
-    *,
-    names: Optional[List[str]] = None,
-    summary: str = "",
-) -> Dict[str, Any]:
-    unique = list(dict.fromkeys(names or []))
-    label = ", ".join(unique) if unique else summary or "25%/50%/75%/100%"
-    scenario["status"] = "WARN"
-    scenario["details"] = (
-        f"{scenario.get('details', '')} — vertical scroll depth milestones only "
-        f"({label}) — tracking stops at page depth (100%), not a dedicated infinite-scroll "
-        "/ load-more call"
-    ).strip(" —")
-    scenario["recommendation"] = (
-        "Deploy dedicated infinite-scroll tracking (batch or page number on each content load) "
-        "instead of relying on vertical 25%/50%/75%/100% depth alone."
-    )
-    evidence.append(
-        "Infinite scroll requires load-more/batch contract; vertical depth alone is mistracked"
-    )
-    scenario["evidence"] = evidence
-    return scenario
+# Parallax / infinite scroll are exercised during vertical scroll; when the main
+# scroll-depth audit already captured web.webinteraction.scroll, inherit that evidence
+# instead of requiring a second beacon in this subtype's isolated pageview window.
+_VERTICAL_FAMILY_INHERIT_FROM_MAIN_SCROLL = frozenset({"parallax_scroll", "infinite_scroll"})
 
 _SCENARIO_IDS = {
     "horizontal_scroll": "horizontal_scroll_tracking",
@@ -274,20 +213,160 @@ async def _audit_horizontal_scroll(page) -> Dict[str, Any]:
 
 
 async def _audit_infinite_scroll(page) -> Dict[str, Any]:
-    before = await page.evaluate("() => document.body.scrollHeight")
-    await page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
-    await asyncio.sleep(2)
-    await page.evaluate("() => window.scrollBy(0, window.innerHeight)")
-    await asyncio.sleep(2)
-    after = await page.evaluate("() => document.body.scrollHeight")
-    grew = int(after or 0) > int(before or 0) + 50
-    status = "PASS" if grew else "INFO"
+    result = await page.evaluate(
+        """async () => {
+          const DEDICATED_SELECTORS = [
+            '.infinite-scroll-section',
+            '#blog-infinite',
+            '[data-infinite-scroll]',
+            '[data-infinite-label]',
+            '.infinite-scroll-container',
+            '[id*="infinite"][class*="section"]',
+          ];
+          const dedicatedRoots = [];
+          for (const sel of DEDICATED_SELECTORS) {
+            try {
+              document.querySelectorAll(sel).forEach((el) => {
+                if (!dedicatedRoots.includes(el)) dedicatedRoots.push(el);
+              });
+            } catch (e) {}
+          }
+
+          const sections = dedicatedRoots.filter((el) => {
+            try {
+              const grid = el.querySelector(
+                '.cards-grid, [id*="grid"], .blog-card, article, .infinite-scroll-item'
+              );
+              return !!grid;
+            } catch (e) { return false; }
+          });
+          const roots = sections.length ? sections : dedicatedRoots;
+
+          const heightBefore = document.body.scrollHeight || 0;
+          if (!roots.length) {
+            window.scrollTo(0, heightBefore);
+            await new Promise((r) => setTimeout(r, 2000));
+            window.scrollBy(0, window.innerHeight || 800);
+            await new Promise((r) => setTimeout(r, 2000));
+            const heightAfter = document.body.scrollHeight || 0;
+            return {
+              dedicated_present: false,
+              selector_hits: 0,
+              height_before: heightBefore,
+              height_after: heightAfter,
+              height_grew: heightAfter > heightBefore + 50,
+              items_before: 0,
+              items_after: 0,
+              items_loaded: 0,
+              load_more_clicked: false,
+            };
+          }
+
+          const section = roots[0];
+          try { section.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (e) {}
+          await new Promise((r) => setTimeout(r, 600));
+
+          const grid =
+            section.querySelector(
+              '.cards-grid, #blog-infinite-grid, [data-infinite-grid], .infinite-scroll-list'
+            ) || section;
+          const countItems = () => {
+            const cards = grid.querySelectorAll(
+              'article, .blog-card, .infinite-scroll-item, [data-infinite-item]'
+            );
+            return cards.length || grid.children.length || 0;
+          };
+          const itemsBefore = countItems();
+
+          const loadMoreSelectors = [
+            '.load-more',
+            '[data-load-more]',
+            '.infinite-load-more',
+            'button[class*="load-more"]',
+            'a.load-more',
+            '[data-infinite-load]',
+          ];
+          let loadMoreClicked = false;
+          for (const sel of loadMoreSelectors) {
+            const btn = section.querySelector(sel) || document.querySelector(sel);
+            if (!btn) continue;
+            try {
+              btn.click();
+              loadMoreClicked = true;
+              await new Promise((r) => setTimeout(r, 1500));
+              break;
+            } catch (e) {}
+          }
+
+          try {
+            const rect = section.getBoundingClientRect();
+            const sectionBottom = (window.scrollY || 0) + rect.bottom;
+            window.scrollTo(0, Math.max(0, sectionBottom - (window.innerHeight || 800) + 120));
+            window.dispatchEvent(new Event('scroll', { bubbles: true }));
+            await new Promise((r) => setTimeout(r, 800));
+          } catch (e) {}
+
+          window.scrollTo(0, document.body.scrollHeight || 0);
+          window.dispatchEvent(new Event('scroll', { bubbles: true }));
+          await new Promise((r) => setTimeout(r, 2000));
+          window.scrollBy(0, window.innerHeight || 800);
+          window.dispatchEvent(new Event('scroll', { bubbles: true }));
+          await new Promise((r) => setTimeout(r, 1500));
+
+          const itemsAfter = countItems();
+          const heightAfter = document.body.scrollHeight || 0;
+          return {
+            dedicated_present: true,
+            selector_hits: roots.length,
+            height_before: heightBefore,
+            height_after: heightAfter,
+            height_grew: heightAfter > heightBefore + 50,
+            items_before: itemsBefore,
+            items_after: itemsAfter,
+            items_loaded: Math.max(0, itemsAfter - itemsBefore),
+            load_more_clicked: loadMoreClicked,
+            section_id: section.id || '',
+            section_label: section.getAttribute('data-infinite-label') || '',
+          };
+        }"""
+    )
+    dedicated_present = bool((result or {}).get("dedicated_present"))
+    selector_hits = int((result or {}).get("selector_hits") or 0)
+    items_loaded = int((result or {}).get("items_loaded") or 0)
+    height_grew = bool((result or {}).get("height_grew"))
+    load_more_clicked = bool((result or {}).get("load_more_clicked"))
+    height_before = int((result or {}).get("height_before") or 0)
+    height_after = int((result or {}).get("height_after") or 0)
+
+    if not dedicated_present:
+        status = "PASS" if height_grew else "INFO"
+    elif items_loaded > 0 or height_grew or load_more_clicked:
+        status = "PASS"
+    else:
+        status = "WARN"
+
+    section_label = str((result or {}).get("section_label") or "").strip()
+    label_bit = f", label={section_label!r}" if section_label else ""
     return _build_scenario(
         "infinite_scroll",
         status=status,
-        details=f"Page height before={before}, after={after}",
-        evidence=[f"height_growth={after - before}"],
-        debug={"before": before, "after": after},
+        details=(
+            "Infinite scroll "
+            f"dedicated_present={dedicated_present}, selector_hits={selector_hits}, "
+            f"items_before={int((result or {}).get('items_before') or 0)}, "
+            f"items_after={int((result or {}).get('items_after') or 0)}, "
+            f"items_loaded={items_loaded}, height_before={height_before}, "
+            f"height_after={height_after}, load_more_clicked={load_more_clicked}"
+            f"{label_bit}"
+        ),
+        evidence=[
+            f"dedicated_present={dedicated_present}",
+            f"selector_hits={selector_hits}",
+            f"items_loaded={items_loaded}",
+            f"height_growth={height_after - height_before}",
+            f"load_more_clicked={load_more_clicked}",
+        ],
+        debug=result,
     )
 
 
@@ -505,14 +584,29 @@ def _apply_aep_tracking_verdict(
         )
         return scenario
 
-    filter_key = str(scenario.get("interaction_filter_key") or "").lower()
-
     if has_scroll_signal:
         # Horizontal scroll Accurate requires an explicit horizontal milestone name
         # (H-25% / Horizontal 25%, etc.). Plain vertical depth names (25%/50%) must NEVER
         # Accurate this row — vertical and horizontal contracts are distinct.
-        if filter_key == "horizontal_scroll":
-            names = _scroll_interaction_names(pushes)
+        if str(scenario.get("interaction_filter_key") or "").lower() == "horizontal_scroll":
+            def _scroll_names(rows):
+                out = []
+                for push in rows or []:
+                    web = push.get("web") if isinstance(push, dict) else None
+                    if not isinstance(web, dict):
+                        continue
+                    wi = web.get("webInteraction")
+                    if isinstance(wi, dict):
+                        n = str(wi.get("name") or "").strip()
+                        if n:
+                            out.append(n)
+                    # Some parsers flatten name onto the push root.
+                    n2 = str(push.get("name") or "").strip()
+                    if n2:
+                        out.append(n2)
+                return out
+
+            names = _scroll_names(pushes)
             has_horizontal_milestone = any(
                 re.search(r"\bH[-_ ]?(25|50|75|100)\s*%", n, re.I)
                 or re.search(r"horizontal\s*[-_]?\s*(25|50|75|100)\s*%", n, re.I)
@@ -538,27 +632,6 @@ def _apply_aep_tracking_verdict(
             )
             return scenario
 
-        # Infinite scroll needs a load-more / batch contract — vertical depth alone is Mistracked.
-        if filter_key == "infinite_scroll":
-            names = _scroll_interaction_names(pushes)
-            if _has_infinite_scroll_milestone(names):
-                scenario["status"] = "PASS"
-                scenario["details"] = (
-                    f"{scenario.get('details', '')} — AEP infinite-scroll milestones "
-                    f"captured ({', '.join(dict.fromkeys(names))})"
-                ).strip(" —")
-                return scenario
-            if _names_are_vertical_depth_only(names):
-                return _apply_infinite_scroll_vertical_only_mistracked(
-                    scenario, evidence, names=names
-                )
-            return _apply_infinite_scroll_vertical_only_mistracked(
-                scenario,
-                evidence,
-                names=names,
-                summary="non-infinite scroll name",
-            )
-
         scenario["status"] = "PASS"
         scenario["details"] = (
             f"{scenario.get('details', '')} — AEP scroll tracking captured "
@@ -579,23 +652,20 @@ def _apply_aep_tracking_verdict(
         return scenario
 
     if behavior_status in ("PASS", "WARN"):
+        filter_key = str(scenario.get("interaction_filter_key") or "").lower()
         vert = vertical_scroll_evidence or {}
-        if filter_key == "infinite_scroll" and vert.get("vertical_scroll_present"):
-            summary = str(vert.get("websdk_scroll_milestones_summary") or "").strip()
-            return _apply_infinite_scroll_vertical_only_mistracked(
-                scenario,
-                evidence,
-                summary=summary or "25%/50%/75%/100%",
-            )
         if (
             filter_key in _VERTICAL_FAMILY_INHERIT_FROM_MAIN_SCROLL
             and vert.get("vertical_scroll_present")
         ):
             summary = str(vert.get("websdk_scroll_milestones_summary") or "").strip()
             scenario["status"] = "PASS"
+            family_name = "parallax"
+            if filter_key == "infinite_scroll":
+                family_name = "infinite scroll"
             scenario["details"] = (
                 f"{scenario.get('details', '')} — vertical scroll depth tracking verified "
-                "on this page; parallax shares the same scroll contract"
+                f"on this page; {family_name} shares the same scroll contract"
                 + (f" ({summary})" if summary else "")
             ).strip(" —")
             evidence.append(

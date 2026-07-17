@@ -131,67 +131,6 @@ def test_horizontal_scroll_h_milestone_passes_even_if_vertical_scrolled():
     assert "horizontal" in out["details"].lower() or "H-" in out["details"]
 
 
-def test_infinite_scroll_vertical_percent_is_mistracked():
-    """Plain vertical 25%/50% must NOT Accurate infinite_scroll — need load-more contract."""
-    from core.interaction.probes.beacon_capture import CapturedBeacon, CaptureResult
-
-    capture = CaptureResult(
-        beacons=[
-            CapturedBeacon(
-                url="https://edge.adobedc.net/ee/v1/interact",
-                post_data='{"events":[{"xdm":{"eventType":"web.webinteraction.scroll","web":{"webInteraction":{"name":"50%"}}}}]}',
-            )
-        ]
-    )
-    s = _scenario("PASS", "Page height before=4000, after=4200")
-    s["interaction_filter_key"] = "infinite_scroll"
-    s["scenario_id"] = "infinite_scroll_tracking"
-    out = _apply_aep_tracking_verdict(s, capture)
-    assert out["status"] == "WARN"
-    assert "vertical scroll depth" in out["details"].lower()
-    assert "100%" in out["details"] or "50%" in out["details"]
-
-
-def test_infinite_scroll_inherited_vertical_is_mistracked():
-    s = _scenario("PASS", "Page height before=4000, after=4200")
-    s["interaction_filter_key"] = "infinite_scroll"
-    s["scenario_id"] = "infinite_scroll_tracking"
-    vert = {
-        "vertical_scroll_present": True,
-        "websdk_scroll_count": 3,
-        "websdk_scroll_milestones_summary": "25%, 50%, 75%",
-    }
-    out = _apply_aep_tracking_verdict(
-        s,
-        SimpleNamespace(interaction_count=0, beacons=[]),
-        vertical_scroll_evidence=vert,
-    )
-    assert out["status"] == "WARN"
-    assert "vertical scroll depth" in out["details"].lower()
-
-
-def test_infinite_scroll_batch_milestone_passes():
-    from core.interaction.probes.beacon_capture import CapturedBeacon, CaptureResult
-
-    capture = CaptureResult(
-        beacons=[
-            CapturedBeacon(
-                url="https://edge.adobedc.net/ee/v1/interact",
-                post_data=(
-                    '{"events":[{"xdm":{"eventType":"web.webinteraction.scroll",'
-                    '"web":{"webInteraction":{"name":"infiniteScroll batch-2"}}}}]}'
-                ),
-            )
-        ]
-    )
-    s = _scenario("PASS", "Page height before=4000, after=4200")
-    s["interaction_filter_key"] = "infinite_scroll"
-    s["scenario_id"] = "infinite_scroll_tracking"
-    out = _apply_aep_tracking_verdict(s, capture)
-    assert out["status"] == "PASS"
-    assert "infinite-scroll" in out["details"].lower()
-
-
 def test_pattern_absent_stays_info_even_with_tracking():
     """No pattern on the page → Not Present; stray vertical scroll /ee must not Accurate it."""
     from core.interaction.probes.beacon_capture import CapturedBeacon, CaptureResult
@@ -272,6 +211,34 @@ def test_parallax_absent_stays_info_without_vertical_inheritance():
         vertical_scroll_evidence=vert,
     )
     assert out["status"] == "INFO"
+
+
+def test_infinite_inherits_vertical_scroll_when_main_audit_captured():
+    s = _scenario("WARN", "Infinite scroll dedicated_present=True, items_loaded=0")
+    s["interaction_filter_key"] = "infinite_scroll"
+    s["scenario_id"] = "infinite_scroll_tracking"
+    vert = {
+        "vertical_scroll_present": True,
+        "websdk_scroll_count": 1,
+        "websdk_scroll_milestones_summary": "25%",
+    }
+    out = _apply_aep_tracking_verdict(
+        s,
+        SimpleNamespace(interaction_count=0, beacons=[]),
+        vertical_scroll_evidence=vert,
+    )
+    assert out["status"] == "PASS"
+    assert "infinite scroll shares the same scroll contract" in out["details"].lower()
+
+
+def test_infinite_without_vertical_evidence_still_fails():
+    s = _scenario("PASS", "Infinite scroll dedicated_present=True, items_loaded=0")
+    s["interaction_filter_key"] = "infinite_scroll"
+    s["scenario_id"] = "infinite_scroll_tracking"
+    out = _apply_aep_tracking_verdict(
+        s, SimpleNamespace(interaction_count=0, beacons=[])
+    )
+    assert out["status"] == "FAIL"
 
 
 def test_aep_mode_reloads_page_before_each_subtype(monkeypatch):
@@ -411,6 +378,32 @@ def test_horizontal_with_dedicated_section_but_no_movement_is_warn():
 
     scenario = asyncio.new_event_loop().run_until_complete(_audit_horizontal_scroll(FakePage()))
     assert scenario["status"] == "WARN"
+
+
+def test_infinite_with_dedicated_section_but_no_growth_is_warn():
+    import asyncio
+
+    from core.interaction.scroll_probes.scroll_subtype_probes import _audit_infinite_scroll
+
+    class FakePage:
+        async def evaluate(self, script, *args):
+            return {
+                "dedicated_present": True,
+                "selector_hits": 1,
+                "height_before": 3000,
+                "height_after": 3000,
+                "height_grew": False,
+                "items_before": 6,
+                "items_after": 6,
+                "items_loaded": 0,
+                "load_more_clicked": False,
+                "section_id": "blog-infinite",
+                "section_label": "Blog Listing",
+            }
+
+    scenario = asyncio.new_event_loop().run_until_complete(_audit_infinite_scroll(FakePage()))
+    assert scenario["status"] == "WARN"
+    assert "dedicated_present=True" in scenario["details"]
 
 
 def test_sticky_probe_uses_depth_fraction_scroll(monkeypatch):
