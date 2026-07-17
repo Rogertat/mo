@@ -571,6 +571,17 @@ function resolveAepFormEventFromScenarioId(scenarioId?: string): string {
   return "web.webinteraction.formStart"
 }
 
+/** AEP XDM eventTypes for input-interaction filter keys (mirrors aep/plan.py heal recipes). */
+const AEP_INPUT_FILTER_KEY_EVENTS: Readonly<Record<string, string>> = {
+  text_input: "web.webinteraction.fieldChange",
+  checkbox_selection: "web.webinteraction.fieldChange",
+  radio_button_selection: "web.webinteraction.fieldChange",
+  date_picker: "web.webinteraction.fieldChange",
+  otp_input: "web.webinteraction.fieldChange",
+  file_upload: "web.webinteraction.fileUpload",
+  search: "web.webinteraction.internalSearch",
+}
+
 function resolveAepEventFromFilterKey(
   filterKey: string,
   scenarioId?: string
@@ -580,7 +591,9 @@ function resolveAepEventFromFilterKey(
     return resolveAepFormEventFromScenarioId(scenarioId)
   }
   if (key === "scroll") return "web.webinteraction.scroll"
-  if (key === "search") return "search"
+  if (AEP_INPUT_FILTER_KEY_EVENTS[key]) {
+    return AEP_INPUT_FILTER_KEY_EVENTS[key]
+  }
   if (key === "hover") return "hover"
   if (key === "page_load") return "web.webpagedetails.pageViews"
   if (AEP_CLICK_FILTER_KEYS.has(key)) return "web.webinteraction.linkClicks"
