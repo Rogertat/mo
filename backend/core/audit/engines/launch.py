@@ -1502,30 +1502,9 @@ class AdvancedAnalyticsAuditEngine:
                 await self._cleanup_browser()
                 return self._create_cancelled_result(url)
             
-            # Run 404 tracking analysis ONLY for base URL
-            # Normalize both URLs for comparison to handle trailing slashes, protocol differences, etc.
-            page404_results = None
-            attempted_404 = False
-            if base_url:
-                # Normalize both URLs for comparison
-                normalized_current = url.replace('https://', '').replace('http://', '').rstrip('/')
-                normalized_base = base_url.replace('https://', '').replace('http://', '').rstrip('/')
-                
-                if normalized_current == normalized_base:
-                    audit_logger.info("Running 404 error page tagging analysis (base URL only)...")
-                    attempted_404 = True
-                    page404_results = await self._run_timed_stage(
-                        "page404_tracking",
-                        self._run_404_tracking_analysis(base_url),
-                    )
-                else:
-                    self._skip_timed_stage("page404_tracking")
-                
-                # Check for cancellation after 404 tracking analysis
-                if audit_session_id and self._is_audit_cancelled(audit_session_id):
-                    audit_logger.info("Audit cancelled after 404 tracking analysis")
-                    await self._cleanup_browser()
-                    return self._create_cancelled_result(url)
+            # 404 error page tagging analysis is disabled for Adobe Launch audits
+            # (still runs in GTM mode above).
+            self._skip_timed_stage("page404_tracking", reason="disabled_for_adobe")
 
             # Merge late runtime evidence (captured during CTA/form/scroll) before scoring.
             detection_results = await self._reconcile_late_detection_signals(detection_results)
@@ -1582,26 +1561,6 @@ class AdvancedAnalyticsAuditEngine:
                         "recommendation": "Re-run with a stable session (consent accepted/authenticated) or validate form beacons manually for this page.",
                     })
             
-            # Add 404 tracking scenario (only for base URL)
-            if run_infrastructure and attempted_404:
-                scenario_results.append(
-                    page404_results
-                    or {
-                        "scenario_id": "page404_error_tagging",
-                        "scenario_title": "404 Error Page Tagging",
-                        "status": "FAIL",
-                        "evidence": [
-                            "404 tracking analysis did not return a result (timeout/error)."
-                        ],
-                        "details": "404 tracking ran but did not produce a result in the automated session.",
-                        "recommendation": (
-                            "Re-run the audit and verify the 404 page manually; if this persists, "
-                            "increase timeouts or adjust cookie-consent handling for the 404 flow."
-                        ),
-                        "source_url": base_url,
-                    }
-                )
-
             scenario_results = self._apply_interaction_filter_keys(scenario_results)
             from core.audit.interaction_scope import emit_scoped_interaction_coverage_gaps
 
