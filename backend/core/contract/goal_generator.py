@@ -26,6 +26,11 @@ FILTER_KEY_LABELS: Dict[str, str] = {
     "form": "Form Interaction",
     "search": "Site Search",
     "scroll": "Scroll Depth",
+    "horizontal_scroll": "Horizontal Scroll",
+    "infinite_scroll": "Infinite Scroll",
+    "parallax_scroll": "Parallax Scroll",
+    "scroll_reveal_animation": "Scroll Reveal Animation",
+    "sticky_scroll": "Sticky Scroll",
     "hover": "Hover Interaction",
     "page_load": "Page Load",
 }

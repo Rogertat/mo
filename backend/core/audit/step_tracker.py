@@ -120,13 +120,15 @@ def summarize_interaction_detection(
     form_results: Optional[Dict[str, Any]] = None,
     probe_scenarios: Optional[List[Dict[str, Any]]] = None,
     scroll_results: Optional[Dict[str, Any]] = None,
+    scroll_subtype_scenarios: Optional[List[Dict[str, Any]]] = None,
     search_scenarios: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Build a compact interaction-detection summary for audit step logs."""
+    scroll_ran = scroll_results is not None or bool(scroll_subtype_scenarios)
     summary: Dict[str, Any] = {
         "cta_ran": cta_results is not None,
         "form_ran": form_results is not None,
-        "scroll_ran": scroll_results is not None,
+        "scroll_ran": scroll_ran,
         "probe_count": len(probe_scenarios or []),
         "search_probe_count": len(search_scenarios or []),
     }
@@ -149,6 +151,8 @@ def summarize_interaction_detection(
         )
     if scroll_results:
         summary["scroll_result"] = scroll_results.get("result")
+    if scroll_subtype_scenarios:
+        summary["scroll_subtype_probe_count"] = len(scroll_subtype_scenarios)
     return summary
 
 
@@ -381,6 +385,7 @@ def log_interaction_detection_step(
     form_results=None,
     probe_scenarios=None,
     scroll_results=None,
+    scroll_subtype_scenarios=None,
     search_scenarios=None,
     skipped: bool = False,
     scope_runner=None,
@@ -391,6 +396,7 @@ def log_interaction_detection_step(
         form_results=form_results,
         probe_scenarios=probe_scenarios,
         scroll_results=scroll_results,
+        scroll_subtype_scenarios=scroll_subtype_scenarios,
         search_scenarios=search_scenarios,
     )
     if not skipped and scope_runner is not None:
@@ -411,6 +417,7 @@ def log_interaction_detection_step(
                 cta_results is not None,
                 form_results is not None,
                 scroll_results is not None,
+                bool(scroll_subtype_scenarios),
                 bool(probe_scenarios),
                 bool(search_scenarios),
             ]

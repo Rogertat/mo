@@ -14,11 +14,22 @@ JS_WAIT_TIMEOUT_MS = int(os.getenv("JS_WAIT_TIMEOUT_MS", "3000"))
 # false-negative. Give the Web SDK global a bounded chance to appear before the final JS check. No-op if
 # already present; bounded extra latency only on non-Web-SDK sites. Set 0 to disable.
 WEBSDK_PROBE_TIMEOUT_MS = int(os.getenv("WEBSDK_PROBE_TIMEOUT_MS", "4000"))
+# Consent-gated Google tags can attach several seconds after the user accepts the banner.
+# This probe runs only when Quick Scan actually clicked a consent control.
+POST_CONSENT_GOOGLE_TAG_TIMEOUT_MS = int(
+    os.getenv("POST_CONSENT_GOOGLE_TAG_TIMEOUT_MS", "12000")
+)
 
 # Feature flags
 QUICK_SCAN_EVENT_WAITS = os.getenv("QUICK_SCAN_EVENT_WAITS", "true").lower() in ("true", "1", "yes")
 QUICK_SCAN_LEGACY_MODE = os.getenv("QUICK_SCAN_LEGACY_MODE", "false").lower() in ("true", "1", "yes")
-SKIP_COOKIES_IF_DETECTED = os.getenv("SKIP_COOKIES_IF_DETECTED", "true").lower() in ("true", "1", "yes")
+# An early Adobe signal does not prove that consent-gated Google tags are absent.
+# Default to checking consent even after another platform has been detected.
+SKIP_COOKIES_IF_DETECTED = os.getenv("SKIP_COOKIES_IF_DETECTED", "false").lower() in (
+    "true",
+    "1",
+    "yes",
+)
 SKIP_FINAL_WAIT_IF_DETECTED = os.getenv("SKIP_FINAL_WAIT_IF_DETECTED", "true").lower() in ("true", "1", "yes")
 
 # Resource blocking — empty env disables blocking
@@ -31,7 +42,15 @@ BLOCKED_RESOURCE_TYPES: set[str] = (
 
 # Cookie consent
 COOKIE_SELECTOR_TIMEOUT_MS = int(os.getenv("COOKIE_SELECTOR_TIMEOUT_MS", "500"))
-MAX_COOKIE_SELECTORS = int(os.getenv("MAX_COOKIE_SELECTORS", "5"))
+COOKIE_BANNER_WAIT_TIMEOUT_MS = int(
+    os.getenv("COOKIE_BANNER_WAIT_TIMEOUT_MS", "5000")
+)
+COOKIE_BANNER_POLL_INTERVAL_MS = int(
+    os.getenv("COOKIE_BANNER_POLL_INTERVAL_MS", "250")
+)
+# The registry currently has 12 vendor-specific and generic selectors. Checking visibility
+# is non-blocking during each poll, so including all of them does not multiply the wait budget.
+MAX_COOKIE_SELECTORS = int(os.getenv("MAX_COOKIE_SELECTORS", "12"))
 COOKIE_SELECTORS = [
     'button:has-text("Accept")',
     'button:has-text("Agree")',

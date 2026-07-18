@@ -284,16 +284,14 @@ Registered on `page.on("request")`. Every request is appended to `all_requests`;
 | **RSID extraction** | Regex `/b/ss/([^/]+)/` — supports comma-separated suites |
 | **Adobe Launch** | Regex `launch-[a-zA-Z0-9]+\.min\.js` |
 | **Adobe DTM** | Regex `satelliteLib-[a-zA-Z0-9]+(?:\.min)?\.js` |
-| **AEP Web SDK** | URL contains `/interact`, `/ee/`, or `/ee` |
+| **AEP Web SDK** | Strict Adobe Edge `/ee/.../vN/(interact\|collect)` URL |
 | **Tealium** | `tags.tiqcdn.com` or `utag.js` / `utag.sync.js` |
-| **Google Tag Manager** | `googletagmanager.com` + `gtm.js` |
-| **Google Analytics 4** | `/gtag/js` + `?id=G-` |
-
-Constants: `AEP_WEBSDK_PATHS = ["/interact", "/ee/", "/ee"]`
+| **Google Tag Manager** | `/gtm.js` loader request |
+| **Google tag / GA4 / Ads** | `/gtag/js` with any `id` value (`G-*`, `AW-*`, `DC-*`, etc.) |
 
 ### 7.2 DOM script fallback
 
-After navigation, `document.querySelectorAll('script[src]')` is evaluated. Catches Launch scripts served from `assets.adobedtm.com` when headless mode misses network events.
+After navigation, `document.querySelectorAll('script[src]')` is evaluated. It catches Launch, DTM, GTM, and gtag loader scripts when headless mode misses network events.
 
 ### 7.3 JavaScript globals
 
@@ -316,12 +314,14 @@ After navigation, `document.querySelectorAll('script[src]')` is evaluated. Catch
 |--------------|-------|
 | `adobe_beacons_detected` | `len(beacon_urls) > 0` |
 | `launch_container_detected` | Launch script in network/DOM **or** `hasSatellite` |
-| `websdk_detected` | `(Launch OR _satellite OR alloy) AND (/interact or /ee request)` |
+| `websdk_detected` | `hasAlloy/hasAlloyNS` **or** (`Launch` and a strict Edge request) |
 | `tealium_detected` | Tealium network **or** `hasUtag` |
-| `gtm_detected` | GTM network **or** `hasDataLayer` **or** `hasGoogleTagManager` |
-| `ga_detected` | GA network **or** `hasGtag` |
+| `gtm_detected` | GTM network/global **or** Google-tag/GA evidence. `hasDataLayer` alone is NOT proof. |
+| `ga_detected` | Any gtag loader request **or** `hasGtag`; maps to the single `gtm` audit category |
 
-**Important:** `websdk_detected` is intentionally strict. A site with Launch + AppMeasurement but no Edge `/interact` or `/ee` calls reports `websdk_detected: false` — this matches observed behavior on `xerabank.xerago.com` (Launch=1, `_satellite=True`, no Edge requests).
+Consent handling polls briefly for late-rendered banners. When Quick Scan accepts
+consent, it performs a bounded post-consent probe for `google_tag_manager` or
+`gtag`, because consent-gated Google libraries can attach several seconds later.
 
 ### 7.5 Early-exit optimization (partial)
 

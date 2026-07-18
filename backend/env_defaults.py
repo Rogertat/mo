@@ -172,6 +172,28 @@ def env_scheduled_recheck_interval_seconds() -> int:
         return 86400
 
 
+def env_audit_cta_adaptive_wait_enabled() -> bool:
+    """Whether Launch/AEP CTA post-click wait early-exits on beacon (default ON).
+
+    Set ``AUDIT_CTA_ADAPTIVE_WAIT=0`` to force the legacy fixed sleep window.
+    """
+    value = _first_non_blank(os.getenv("AUDIT_CTA_ADAPTIVE_WAIT"), "true").lower()
+    return value not in ("0", "false", "off", "no")
+
+
+def env_audit_attempt_max_secs() -> float:
+    """Shared fail-fast wall for CTA/search/form attempts (default 20s).
+
+    Overridable per path via ``AUDIT_CTA_ATTEMPT_MAX_SECS``,
+    ``AUDIT_SEARCH_ATTEMPT_MAX_SECS``, or ``AUDIT_FORM_PHASE_ATTEMPT_MAX_SECS``.
+    """
+    raw = _first_non_blank(os.getenv("AUDIT_ATTEMPT_MAX_SECS"), "20")
+    try:
+        return max(1.0, float(raw))
+    except ValueError:
+        return 20.0
+
+
 def env_application_url() -> str:
     return _first_non_blank(os.getenv("APPLICATION_URL"), _DEFAULT_APPLICATION_URL).rstrip("/")
 

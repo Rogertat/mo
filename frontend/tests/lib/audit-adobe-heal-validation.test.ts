@@ -491,4 +491,39 @@ describe("audit-adobe-heal-validation", () => {
     expect(result.hasBlockers).toBe(false)
     expect(result.blockers).toHaveLength(0)
   })
+
+  it("surfaces weak selector warnings without blocking heal", () => {
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://example.com/contact",
+      rows: [
+        {
+          scenario_id: "form_tracking_1_formStart",
+          interaction_filter_key: "form_start",
+          status: "FAIL",
+          element_metadata: {
+            selector: "form.shared",
+            selector_unique: false,
+            selector_source: "class",
+          },
+        } as AdobeHealValidationRow,
+      ],
+      scenarioIds: ["form_tracking_1_formStart"],
+      urlGroups: [
+        {
+          url: "https://example.com/contact",
+          allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [baseMetric],
+      goalsLoaded: true,
+      goalsConfigured: true,
+    })
+
+    expect(result.selectorWarnings?.length).toBeGreaterThan(0)
+    expect(result.selectorWarnings?.[0]).toContain("could not be verified unique")
+    // Advisory only — never folded into prerequisite checks/blockers.
+    expect(
+      result.checks.some((c) => c.message.includes("could not be verified unique"))
+    ).toBe(false)
+  })
 })

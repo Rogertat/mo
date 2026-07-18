@@ -737,6 +737,31 @@ describe("audit-interaction-utils", () => {
     }
   })
 
+  it("resolveExpectedEventNameForRow maps AEP input subtypes including Not Present rows", () => {
+    const cases: Array<[string, string]> = [
+      ["radio_button_selection", "web.webinteraction.fieldChange"],
+      ["checkbox_selection", "web.webinteraction.fieldChange"],
+      ["text_input", "web.webinteraction.fieldChange"],
+      ["date_picker", "web.webinteraction.fieldChange"],
+      ["otp_input", "web.webinteraction.fieldChange"],
+      ["file_upload", "web.webinteraction.fileUpload"],
+      ["search", "web.webinteraction.internalSearch"],
+    ]
+    for (const [filterKey, expected] of cases) {
+      expect(
+        resolveExpectedEventNameForRow(
+          {
+            scenario_id: `${filterKey}_tracking`,
+            interaction_filter_key: filterKey,
+            status: "INFO",
+            details: "No control was found on this page to exercise.",
+          },
+          "aep_websdk"
+        )
+      ).toBe(expected)
+    }
+  })
+
   it("enrichAuditRow uses scoped metadata rules for GTM audits", () => {
     const enriched = enrichAuditRow(
       {

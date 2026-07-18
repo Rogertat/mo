@@ -16,6 +16,7 @@ from core.quick_scan.config import (
     GOTO_TIMEOUT_MS,
     JS_WAIT_TIMEOUT_MS,
     POST_COOKIE_SIGNAL_TIMEOUT_S,
+    POST_CONSENT_GOOGLE_TAG_TIMEOUT_MS,
     POST_LOAD_SIGNAL_TIMEOUT_S,
     QUICK_SCAN_BROWSER_POOL,
     QUICK_SCAN_EVENT_WAITS,
@@ -29,6 +30,7 @@ from core.quick_scan.cookies import handle_cookies
 from core.quick_scan.detection import (
     AnalyticsDetectionState,
     DOM_SCRIPT_SOURCES_EVAL,
+    GOOGLE_TAG_PRESENT_JS,
     JS_OBJECTS_EVAL,
     JS_WAIT_FUNCTION,
     WEBSDK_PRESENT_JS,
@@ -316,14 +318,37 @@ class QuickAnalyticsScanService:
             and not QUICK_SCAN_LEGACY_MODE
         )
         cookies_attempted = not skip_cookies
+        consent_accepted = False
         if cookies_attempted:
-            await handle_cookies(self.page)
+            consent_accepted = await handle_cookies(self.page)
         else:
             logger.info(
                 "Quick scan skipped cookie consent for %s (analytics signal already present)",
                 url,
             )
         self._mark("cookies_ms", t_cookies)
+
+        # Some CMPs release Google tags asynchronously several seconds after the
+        # consent click. Wait specifically for the GTM/gtag global, but only when
+        # Quick Scan clicked consent; all other sites pay no probe cost.
+        if consent_accepted and POST_CONSENT_GOOGLE_TAG_TIMEOUT_MS > 0:
+            try:
+                await self.page.wait_for_function(
+                    GOOGLE_TAG_PRESENT_JS,
+                    timeout=POST_CONSENT_GOOGLE_TAG_TIMEOUT_MS,
+                )
+                logger.info("Google tag global appeared after cookie consent")
+            except Exception as exc:
+                if (
+                    "timeout" in str(exc).lower()
+                    or "wait_for_function" in str(exc)
+                ):
+                    logger.debug(
+                        "No Google tag global appeared within %sms after consent",
+                        POST_CONSENT_GOOGLE_TAG_TIMEOUT_MS,
+                    )
+                else:
+                    logger.debug("Post-consent Google tag probe failed: %s", exc)
 
         if QUICK_SCAN_LEGACY_MODE:
             await asyncio.sleep(3)
@@ -457,11 +482,12 @@ class QuickAnalyticsScanService:
             dom_script_count = -1
         logger.info(
             "Quick scan detection context url=%s final_url=%s dom_script_count=%s "
-            "cookies_attempted=%s network_requests=%s",
+            "cookies_attempted=%s consent_accepted=%s network_requests=%s",
             url,
             final_url,
             dom_script_count,
             cookies_attempted,
+            consent_accepted,
             len(state.all_requests),
         )
 

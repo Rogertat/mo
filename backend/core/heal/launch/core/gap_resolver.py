@@ -14,6 +14,7 @@ Public API:
   * ``decide_beacon_type(contract, element) -> str``
   * ``is_heal_blocked(gap_code, key) -> Optional[str]``
   * ``build_fix_payload(contract, element) -> Dict[str, Any]``
+  * ``build_datalayer_push_statement(...) -> str``
   * ``new_correlation_id() -> str``
 
 See ``tests/test_heal_gap_resolver.py`` for the parametric matrix.
@@ -21,6 +22,7 @@ See ``tests/test_heal_gap_resolver.py`` for the parametric matrix.
 
 from __future__ import annotations
 
+import json
 import secrets
 from dataclasses import dataclass, field
 from enum import Enum
@@ -241,16 +243,52 @@ def _action_classify_only(ctx: ResolveContext) -> HealFixAction:
     )
 
 
+def build_datalayer_push_statement(
+    *,
+    push_event: str,
+    datalayer_root: str,
+    expected_push: Any,
+) -> str:
+    """
+    Build a CMS-ready ``dataLayer.push(...)`` snippet from the contract.
+
+    When ``expected_push`` already contains the nested root object (e.g.
+    ``{event, scroll: {...}}``), use it as-is. Flat field maps are nested
+    under ``datalayer_root`` so paths like ``scroll.subtype`` stay correct.
+    """
+    expected = dict(expected_push) if isinstance(expected_push, dict) else {}
+    root = str(datalayer_root or "").strip()
+    event_name = str(push_event or "").strip()
+
+    if root and isinstance(expected.get(root), dict):
+        push_obj: Dict[str, Any] = dict(expected)
+        if event_name:
+            push_obj.setdefault("event", event_name)
+    elif root:
+        nested = {k: v for k, v in expected.items() if k != "event"}
+        push_obj = {"event": event_name, root: nested} if event_name else {root: nested}
+    else:
+        push_obj = dict(expected)
+        if event_name:
+            push_obj.setdefault("event", event_name)
+
+    serialized = json.dumps(push_obj, ensure_ascii=False)
+    return (
+        "window.dataLayer = window.dataLayer || [];\n"
+        f"window.dataLayer.push({serialized});"
+    )
+
+
 def _action_datalayer_snippet(ctx: ResolveContext) -> HealFixAction:
     contract = ctx.expected_contract
     element = ctx.element_context
     push_event = contract.datalayer_event_name
     root = contract.datalayer_root
     payload = build_fix_payload(contract, element)
-    push_statement = (
-        f"window.dataLayer = window.dataLayer || [];\n"
-        f"window.dataLayer.push({{ event: '{push_event}', "
-        f"{root}: {payload['expected_push']} }});"
+    push_statement = build_datalayer_push_statement(
+        push_event=str(push_event or ""),
+        datalayer_root=str(root or ""),
+        expected_push=payload.get("expected_push"),
     )
     rationale = (
         f"Site must push dataLayer event '{push_event}' on this interaction. "
@@ -652,6 +690,7 @@ __all__ = [
     "decide_beacon_type",
     "is_heal_blocked",
     "build_fix_payload",
+    "build_datalayer_push_statement",
     "new_correlation_id",
     "resolve_heal_actions",
     "rollback",

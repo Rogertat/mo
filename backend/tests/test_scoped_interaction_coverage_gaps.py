@@ -1,6 +1,7 @@
 """Tests for scoped interaction coverage gap rows."""
 
 from core.audit.interaction_scope import (
+    GAP_CODE_DISCOVERED_NOT_AUDITED,
     GAP_CODE_INTERACTION_NOT_ON_PAGE,
     InteractionScopeRunner,
     _audited_interaction_filter_keys_from_scenarios,
@@ -57,7 +58,7 @@ def test_emit_coverage_gap_info_when_type_not_discovered():
 
 
 def test_emit_coverage_gap_info_when_discovered_but_not_audited():
-    """Discovery inventory alone does not emit a gap row."""
+    """Discovery inventory marks the row as discovered-not-audited, not absent."""
     runner = InteractionScopeRunner(["card_click", "click_phone"])
     scenarios = [
         {
@@ -81,8 +82,9 @@ def test_emit_coverage_gap_info_when_discovered_but_not_audited():
     assert len(gaps) == 1
     assert gaps[0]["interaction_filter_key"] == "card_click"
     assert gaps[0]["status"] == "INFO"
-    assert "not found on page" in gaps[0]["scenario_title"].lower()
-    assert "discovered but not audited" not in gaps[0]["scenario_title"].lower()
+    assert gaps[0]["gap_code"] == GAP_CODE_DISCOVERED_NOT_AUDITED
+    assert "discovered but not audited" in gaps[0]["scenario_title"].lower()
+    assert "not found on page" not in gaps[0]["scenario_title"].lower()
 
 
 def test_covered_keys_include_card_click_from_team_card_metadata():

@@ -121,11 +121,15 @@ def element_context_from_heal_row(row: Dict[str, Any]) -> Dict[str, Any]:
             "tag_name",
             "href",
             "selector",
+            "selector_source",
+            "selector_unique",
             "class",
             "placement_id",
             "parent_container",
             "text",
             "control_label",
+            "id",
+            "data_attrs",
         ):
             value = meta.get(key)
             if value not in (None, "") and key not in context:

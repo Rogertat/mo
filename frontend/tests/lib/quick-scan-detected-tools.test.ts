@@ -115,6 +115,44 @@ describe("getDetectedTools — AEP Web SDK mapping", () => {
   })
 })
 
+describe("getDetectedTools — GTM signal rules", () => {
+  it("does not treat window.dataLayer alone as GTM", () => {
+    const result = getDetectedTools(
+      baseScan({ js_objects: { hasDataLayer: true } as any })
+    )
+    expect(result.hasGtm).toBe(false)
+    expect(result.tools).toEqual([])
+  })
+
+  it("detects GTM from the google_tag_manager global", () => {
+    const result = getDetectedTools(
+      baseScan({ js_objects: { hasGoogleTagManager: true } as any })
+    )
+    expect(result.hasGtm).toBe(true)
+  })
+
+  it("maps a GA4 or Google-tag-only signal to the single GTM tool category", () => {
+    const result = getDetectedTools(baseScan({ ga_detected: true }))
+    expect(result.hasGa).toBe(true)
+    expect(result.hasGtm).toBe(true)
+    expect(result.tools).toEqual([
+      {
+        id: "gtm",
+        label: "Google Tag Manager / Google Analytics",
+        value: "Google Tag Manager",
+      },
+    ])
+  })
+
+  it("does not duplicate the Google tool when GTM and GA4 are both present", () => {
+    const result = getDetectedTools(
+      baseScan({ gtm_detected: true, ga_detected: true })
+    )
+    expect(result.tools).toHaveLength(1)
+    expect(result.tools[0].id).toBe("gtm")
+  })
+})
+
 describe("resolveDetectedToolsString", () => {
   it("joins all detected tool values incl. AEP", () => {
     const value = resolveDetectedToolsString(
@@ -141,6 +179,19 @@ describe("detectedAuditTypeKeys", () => {
 
   it("returns empty when nothing was detected", () => {
     expect(detectedAuditTypeKeys(scan({}))).toEqual([])
+  })
+
+  it("maps GA4-only detection to the gtm audit category", () => {
+    expect(detectedAuditTypeKeys(baseScan({ ga_detected: true }))).toEqual(["gtm"])
+    expect(
+      detectedAuditTypeKeys(baseScan({ js_objects: { hasGtag: true } as any }))
+    ).toEqual(["gtm"])
+  })
+
+  it("does not duplicate the gtm key when both GTM and GA4 are present", () => {
+    expect(
+      detectedAuditTypeKeys(baseScan({ gtm_detected: true, ga_detected: true }))
+    ).toEqual(["gtm"])
   })
 })
 

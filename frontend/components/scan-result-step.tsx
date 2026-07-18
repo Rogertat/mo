@@ -137,7 +137,6 @@ function calculateScanStatus(
   const hasGtmOrGa =
     !!scanResults.gtm_detected ||
     !!scanResults.ga_detected ||
-    !!scanResults.js_objects?.hasDataLayer ||
     !!scanResults.js_objects?.hasGoogleTagManager ||
     !!scanResults.js_objects?.hasGtag
 
@@ -154,8 +153,11 @@ function getImplementationLabel(scanResults: QuickScanResponse) {
   const hasTealium = !!scanResults.tealium_detected || !!scanResults.js_objects?.hasUtag
   const hasLaunch = !!scanResults.launch_container_detected || !!scanResults.js_objects?.hasSatellite
   const hasWebSdk = !!scanResults.websdk_detected || !!scanResults.js_objects?.hasAlloy
-  const hasGtm = !!scanResults.gtm_detected || !!scanResults.js_objects?.hasDataLayer || !!scanResults.js_objects?.hasGoogleTagManager
   const hasGa = !!scanResults.ga_detected || !!scanResults.js_objects?.hasGtag
+  const hasGtm =
+    !!scanResults.gtm_detected ||
+    !!scanResults.js_objects?.hasGoogleTagManager ||
+    hasGa
 
   // Check for combinations with GTM/GA first (most specific)
   if (hasGtm && hasLaunch && hasWebSdk) {

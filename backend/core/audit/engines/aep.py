@@ -675,6 +675,28 @@ class AepWebSdkAuditEngine:
             return scenarios
         return list(scenarios) + gaps
 
+    @staticmethod
+    def _dedupe_aep_internal_search_scenarios(
+        scenarios: List[Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        """Drop passive /ee search classification when the active search probe emitted a row."""
+        has_active_probe = any(
+            isinstance(s, dict)
+            and str(s.get("scenario_id") or "").strip().lower() == "internal_search_tracking"
+            for s in scenarios or []
+        )
+        if not has_active_probe:
+            return list(scenarios or [])
+        return [
+            s
+            for s in scenarios or []
+            if not (
+                isinstance(s, dict)
+                and str(s.get("scenario_id") or "").strip().lower()
+                == "aep_internal_search_classified"
+            )
+        ]
+
     async def _run_timed_stage(self, stage: str, coro):
         if self._stage_timer is None:
             self._init_stage_timer()
@@ -887,7 +909,18 @@ class AepWebSdkAuditEngine:
 
             extra_scroll = getattr(self, "_scroll_subtype_scenario_results", None) or []
             if extra_scroll:
-                scenario_results.extend(extra_scroll)
+                from core.interaction.probes.prescriptive_probe import (
+                    enrich_scroll_subtype_scenarios_prescriptive,
+                )
+
+                scenario_results.extend(
+                    enrich_scroll_subtype_scenarios_prescriptive(
+                        extra_scroll,
+                        page_datalayer_pushes=getattr(self, "_audit_data_layer_pushes", None) or [],
+                        discovery_mode=getattr(self, "discovery_mode", "off") or "off",
+                        audit_type="aep_websdk",
+                    )
+                )
 
             log_interaction_detection_step(
                 audit_logger,
@@ -896,11 +929,13 @@ class AepWebSdkAuditEngine:
                 form_results=form_results,
                 probe_scenarios=probe_scenarios,
                 scroll_results=scroll_results,
+                scroll_subtype_scenarios=getattr(self, "_scroll_subtype_scenario_results", None) or None,
                 search_scenarios=search_scenarios,
                 scope_runner=scope_runner,
             )
 
             scenario_results = self._apply_interaction_filter_keys(scenario_results)
+            scenario_results = self._dedupe_aep_internal_search_scenarios(scenario_results)
             scenario_results = filter_out_of_scope_interaction_scenarios(
                 scenario_results,
                 scope_runner,
@@ -2094,6 +2129,15 @@ class AepWebSdkAuditEngine:
             subtype_keys = scroll_subtype_keys_for_scope(scope_keys)
             if scope_keys is not None:
                 subtype_keys = {k for k in subtype_keys if k in scope_keys}
+            vertical_scroll_evidence = None
+            if results and int(results.get("websdk_scroll_count", 0) or 0) > 0:
+                vertical_scroll_evidence = {
+                    "vertical_scroll_present": True,
+                    "websdk_scroll_count": int(results.get("websdk_scroll_count", 0)),
+                    "websdk_scroll_milestones_summary": str(
+                        results.get("websdk_scroll_milestones_summary") or ""
+                    ),
+                }
             if subtype_keys:
                 self._scroll_subtype_scenario_results = await run_scroll_subtype_audits(
                     self.page,
@@ -2102,6 +2146,7 @@ class AepWebSdkAuditEngine:
                     subtype_keys=subtype_keys,
                     # F4: verdict from captured AEP tracking evidence, not DOM behavior alone
                     audit_mode="aep_websdk",
+                    vertical_scroll_evidence=vertical_scroll_evidence,
                 )
             return results
         except Exception as e:
@@ -2913,31 +2958,27 @@ class AepWebSdkAuditEngine:
                         form_reco = "Form start tracking via AEP Web SDK is implemented correctly."
 
             form_addresses = form_results.get("form_addresses") or []
-            if form_addresses:
-                # Per-form rows (emitted below) carry the healable verdicts; the aggregate
-                # becomes a neutral summary. Otherwise the UI would offer BOTH the grouped
-                # aggregate heal AND the per-form scoped heals for the same forms — deploying
-                # both would double-fire (the grouped rule's field selector covers every form).
-                form_status = "INFO"
-                form_details += " Per-form rows below carry the verdicts."
-
-            scenarios.append({
-                "scenario_id": "aep_form_start_tracking",
-                "scenario_title": "AEP Form Start Tracking",
-                "status": form_status,
-                "evidence": [
-                    f"Forms detected (formStart attempts): {total_forms}",
-                    f"AEP-tracked forms (formStart): {forms_with_aep_count}",
-                    f"AEP formStart result entries: {len(aep_formstart_results)}",
-                ],
-                "details": form_details,
-                "recommendation": form_reco,
-                "interaction_filter_key": "form",
-                "expected_contract": {
-                    "datalayer_event_name": "web.webinteraction.formStart",
+            # Per-form aep_form_start_{idx} rows carry healable verdicts + metadata.
+            # Skip the aggregate when addresses exist — same dedupe as form_submit_classified
+            # so the UI does not show two formStart rows (INFO summary + per-form Dark Data).
+            if not form_addresses:
+                scenarios.append({
+                    "scenario_id": "aep_form_start_tracking",
+                    "scenario_title": "AEP Form Start Tracking",
+                    "status": form_status,
+                    "evidence": [
+                        f"Forms detected (formStart attempts): {total_forms}",
+                        f"AEP-tracked forms (formStart): {forms_with_aep_count}",
+                        f"AEP formStart result entries: {len(aep_formstart_results)}",
+                    ],
+                    "details": form_details,
+                    "recommendation": form_reco,
                     "interaction_filter_key": "form",
-                },
-            })
+                    "expected_contract": {
+                        "datalayer_event_name": "web.webinteraction.formStart",
+                        "interaction_filter_key": "form",
+                    },
+                })
 
             # Per-form START + SUBMIT + validation + load/view + abandon rows.
             # Simulation phases in form_engine produce per-form AEP hits in scenario_results;

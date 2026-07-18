@@ -1,0 +1,145 @@
+"""Phase 4: weak-selector gate, preview warnings, and selector drift helpers."""
+
+from core.contract.generator import TrackingContract
+from core.heal.launch.core.launch_rule_scope import (
+    WEAK_SELECTOR_WARNING,
+    collect_heal_selector_warnings,
+    resolve_element_selector_for_heal,
+    rule_deploy_action_summary,
+    should_stamp_scoped_element_selector,
+    stamp_heal_rule_scope_on_metric,
+)
+from core.platform.launch.rule_components import (
+    DELEGATE_CORE_CLICK,
+    extract_condition_source_from_components,
+    extract_element_selector_from_components,
+)
+
+
+def _cta_contract(**kwargs) -> TrackingContract:
+    base = {
+        "interaction_filter_key": "cta",
+        "platform": "adobe_launch",
+        "datalayer_event_name": "clickInteraction",
+        "datalayer_root": "clickInteraction",
+        "event_trigger_type": "click",
+        "beacon_type": "link",
+        "expected_datalayer_push": {
+            "event": "clickInteraction",
+            "clickInteraction": {"category": "cta", "subtype": "cta"},
+        },
+    }
+    base.update(kwargs)
+    return TrackingContract(**base)
+
+
+def test_weak_selector_not_stamped_for_scoped_cta():
+    element = {
+        "selector": "button.cta",
+        "selector_source": "class",
+        "selector_unique": False,
+    }
+    assert should_stamp_scoped_element_selector("cta", element) is False
+    assert resolve_element_selector_for_heal("cta", element) == ""
+
+    metric = stamp_heal_rule_scope_on_metric(
+        {"metric_name": "CTA"},
+        _cta_contract(),
+        element,
+    )
+    meta = metric["metadata"]
+    assert "element_selector" not in meta
+    assert meta["heal_selector_weak"] is True
+    assert meta["heal_selector_warning"] == WEAK_SELECTOR_WARNING
+    assert meta["heal_selector_candidate"] == "button.cta"
+    assert meta["selector_unique"] is False
+
+
+def test_unique_selector_still_stamped():
+    element = {
+        "selector": "#hero-cta",
+        "selector_source": "id",
+        "selector_unique": True,
+    }
+    assert resolve_element_selector_for_heal("cta", element) == "#hero-cta"
+    metric = stamp_heal_rule_scope_on_metric(
+        {"metric_name": "CTA"},
+        _cta_contract(),
+        element,
+    )
+    assert metric["metadata"]["element_selector"] == "#hero-cta"
+    assert metric["metadata"].get("heal_selector_weak") is not True
+
+
+def test_family_phone_selector_stamped_even_without_unique_flag():
+    element = {"selector": "a.header-phone", "selector_unique": False}
+    assert resolve_element_selector_for_heal("click_phone", element) == 'a[href^="tel:"]'
+    metric = stamp_heal_rule_scope_on_metric(
+        {"metric_name": "Phone"},
+        _cta_contract(interaction_filter_key="click_phone"),
+        element,
+    )
+    assert metric["metadata"]["element_selector"] == 'a[href^="tel:"]'
+    assert metric["metadata"].get("heal_selector_weak") is not True
+
+
+def test_legacy_row_without_unique_flag_still_stamps():
+    element = {"selector": "#legacy-cta"}
+    assert resolve_element_selector_for_heal("cta", element) == "#legacy-cta"
+
+
+def test_collect_heal_selector_warnings_from_rows():
+    warnings = collect_heal_selector_warnings(
+        [
+            {
+                "scenario_id": "cta_1",
+                "interaction_filter_key": "cta",
+                "element_metadata": {
+                    "selector": "button.shared",
+                    "selector_unique": False,
+                },
+            },
+            {
+                "scenario_id": "phone_1",
+                "interaction_filter_key": "click_phone",
+                "element_metadata": {
+                    "selector": "a[href^=\"tel:\"]",
+                    "selector_unique": False,
+                },
+            },
+        ]
+    )
+    assert len(warnings) == 1
+    assert warnings[0]["code"] == "selector_not_unique"
+    assert warnings[0]["scenario_id"] == "cta_1"
+    assert warnings[0]["message"] == WEAK_SELECTOR_WARNING
+
+
+def test_rule_deploy_action_summary():
+    summary = rule_deploy_action_summary("01|Global|Click|CTA")
+    assert summary["deploy_action"] == "create_or_update"
+    assert "update existing rule" in summary["summary"].lower()
+
+
+def test_extract_element_selector_from_components():
+    components = [
+        {
+            "attributes": {
+                "delegate_descriptor_id": DELEGATE_CORE_CLICK,
+                "settings": '{"elementSelector":"#hero-cta","bubbleFireIfParent":true}',
+            }
+        }
+    ]
+    assert extract_element_selector_from_components(components) == "#hero-cta"
+
+
+def test_extract_condition_source_from_components():
+    components = [
+        {
+            "attributes": {
+                "delegate_descriptor_id": "core::conditions::custom-code",
+                "settings": {"source": "return true;"},
+            }
+        }
+    ]
+    assert extract_condition_source_from_components(components) == "return true;"

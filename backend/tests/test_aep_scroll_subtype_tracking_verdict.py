@@ -41,13 +41,94 @@ def test_pattern_present_with_tracking_passes():
         beacons=[
             CapturedBeacon(
                 url="https://edge.adobedc.net/ee/v1/interact",
-                post_data='{"events":[{"xdm":{"eventType":"web.webinteraction.scroll"}}]}',
+                post_data=(
+                    '{"events":[{"xdm":{"eventType":"web.webinteraction.scroll",'
+                    '"web":{"webInteraction":{"name":"H-25%"}}}}]}'
+                ),
             )
         ]
     )
     out = _apply_aep_tracking_verdict(_scenario("PASS"), capture)
     assert out["status"] == "PASS"
     assert out["tracking_count"] >= 1
+
+
+def test_sticky_pattern_present_with_plain_scroll_passes():
+    """Non-horizontal subtypes still Accurate on any web.webinteraction.scroll."""
+    from core.interaction.probes.beacon_capture import CapturedBeacon, CaptureResult
+
+    capture = CaptureResult(
+        beacons=[
+            CapturedBeacon(
+                url="https://edge.adobedc.net/ee/v1/interact",
+                post_data='{"events":[{"xdm":{"eventType":"web.webinteraction.scroll"}}]}',
+            )
+        ]
+    )
+    s = _scenario("PASS")
+    s["interaction_filter_key"] = "sticky_scroll"
+    s["scenario_id"] = "sticky_scroll_tracking"
+    out = _apply_aep_tracking_verdict(s, capture)
+    assert out["status"] == "PASS"
+
+
+def test_horizontal_scroll_vertical_scrolled_downgrades_to_warn():
+    """Plain vertical 25% must NOT Accurate horizontal_scroll — need H-*%."""
+    from core.interaction.probes.beacon_capture import CapturedBeacon, CaptureResult
+
+    capture = CaptureResult(
+        beacons=[
+            CapturedBeacon(
+                url="https://edge.adobedc.net/ee/v1/interact",
+                post_data='{"events":[{"xdm":{"eventType":"web.webinteraction.scroll","web":{"webInteraction":{"name":"25%"}}}}]}',
+            )
+        ]
+    )
+    s = _scenario("PASS")
+    s["debug"] = {"vertical_scrolled": True}
+    out = _apply_aep_tracking_verdict(s, capture)
+    assert out["status"] == "FAIL"
+    assert "H-25%" in out["details"] or "horizontal" in out["details"].lower()
+
+
+def test_horizontal_scroll_plain_percent_never_passes():
+    """Even without vertical_scrolled, vertical depth name must not Accurate horizontal."""
+    from core.interaction.probes.beacon_capture import CapturedBeacon, CaptureResult
+
+    capture = CaptureResult(
+        beacons=[
+            CapturedBeacon(
+                url="https://edge.adobedc.net/ee/v1/interact",
+                post_data='{"events":[{"xdm":{"eventType":"web.webinteraction.scroll","web":{"webInteraction":{"name":"50%"}}}}]}',
+            )
+        ]
+    )
+    s = _scenario("PASS")
+    s["debug"] = {"vertical_scrolled": False}
+    out = _apply_aep_tracking_verdict(s, capture)
+    assert out["status"] == "FAIL"
+
+
+def test_horizontal_scroll_h_milestone_passes_even_if_vertical_scrolled():
+    """Dedicated horizontal heal stamps H-25%… — that is enough for Accurate."""
+    from core.interaction.probes.beacon_capture import CapturedBeacon, CaptureResult
+
+    capture = CaptureResult(
+        beacons=[
+            CapturedBeacon(
+                url="https://edge.adobedc.net/ee/v1/interact",
+                post_data=(
+                    '{"events":[{"xdm":{"eventType":"web.webinteraction.scroll",'
+                    '"web":{"webInteraction":{"name":"H-50%"}}}}]}'
+                ),
+            )
+        ]
+    )
+    s = _scenario("PASS")
+    s["debug"] = {"vertical_scrolled": True}
+    out = _apply_aep_tracking_verdict(s, capture)
+    assert out["status"] == "PASS"
+    assert "horizontal" in out["details"].lower() or "H-" in out["details"]
 
 
 def test_pattern_absent_stays_info_even_with_tracking():
@@ -83,13 +164,81 @@ def test_non_scroll_interaction_during_pattern_is_dark():
         beacons=[
             CapturedBeacon(
                 url="https://edge.adobedc.net/ee/v1/interact",
-                post_data='{"events":[{"xdm":{"eventType":"web.webinteraction.linkClicks","web":{"webInteraction":{"linkClicks":{"value":1}}}}}}]}',
+                post_data='{"events":[{"xdm":{"eventType":"web.webinteraction.linkClicks","web":{"webInteraction":{"linkClicks":{"value":1}}}}}]}',
             )
         ]
     )
     out = _apply_aep_tracking_verdict(_scenario("PASS"), capture)
     assert out["status"] == "FAIL"
     assert "not as web.webinteraction.scroll" in out["details"]
+
+
+def test_parallax_inherits_vertical_scroll_when_main_audit_captured():
+    """Parallax shares vertical scroll depth — main audit evidence is enough for Accurate."""
+    s = _scenario("PASS", "Parallax candidates=1, transform_changed=1")
+    s["interaction_filter_key"] = "parallax_scroll"
+    s["scenario_id"] = "parallax_scroll_tracking"
+    vert = {
+        "vertical_scroll_present": True,
+        "websdk_scroll_count": 2,
+        "websdk_scroll_milestones_summary": "25%, 50%",
+    }
+    out = _apply_aep_tracking_verdict(
+        s,
+        SimpleNamespace(interaction_count=0, beacons=[]),
+        vertical_scroll_evidence=vert,
+    )
+    assert out["status"] == "PASS"
+    assert "vertical scroll" in out["details"].lower()
+    assert "Inherited vertical scroll" in out["evidence"][-1]
+
+
+def test_parallax_without_vertical_evidence_still_fails():
+    s = _scenario("PASS", "Parallax candidates=1, transform_changed=1")
+    s["interaction_filter_key"] = "parallax_scroll"
+    s["scenario_id"] = "parallax_scroll_tracking"
+    out = _apply_aep_tracking_verdict(
+        s, SimpleNamespace(interaction_count=0, beacons=[])
+    )
+    assert out["status"] == "FAIL"
+
+
+def test_parallax_absent_stays_info_without_vertical_inheritance():
+    vert = {"vertical_scroll_present": True, "websdk_scroll_count": 3}
+    out = _apply_aep_tracking_verdict(
+        _scenario("INFO", "Parallax candidates=0"),
+        SimpleNamespace(interaction_count=0, beacons=[]),
+        vertical_scroll_evidence=vert,
+    )
+    assert out["status"] == "INFO"
+
+
+def test_infinite_inherits_vertical_scroll_when_main_audit_captured():
+    s = _scenario("WARN", "Infinite scroll dedicated_present=True, items_loaded=0")
+    s["interaction_filter_key"] = "infinite_scroll"
+    s["scenario_id"] = "infinite_scroll_tracking"
+    vert = {
+        "vertical_scroll_present": True,
+        "websdk_scroll_count": 1,
+        "websdk_scroll_milestones_summary": "25%",
+    }
+    out = _apply_aep_tracking_verdict(
+        s,
+        SimpleNamespace(interaction_count=0, beacons=[]),
+        vertical_scroll_evidence=vert,
+    )
+    assert out["status"] == "PASS"
+    assert "infinite scroll shares the same scroll contract" in out["details"].lower()
+
+
+def test_infinite_without_vertical_evidence_still_fails():
+    s = _scenario("PASS", "Infinite scroll dedicated_present=True, items_loaded=0")
+    s["interaction_filter_key"] = "infinite_scroll"
+    s["scenario_id"] = "infinite_scroll_tracking"
+    out = _apply_aep_tracking_verdict(
+        s, SimpleNamespace(interaction_count=0, beacons=[])
+    )
+    assert out["status"] == "FAIL"
 
 
 def test_aep_mode_reloads_page_before_each_subtype(monkeypatch):
@@ -189,3 +338,147 @@ def test_vertical_patterns_do_not_finish_at_page_bottom(monkeypatch):
 
 async def _instant():
     return None
+
+
+def test_horizontal_without_dedicated_section_is_info():
+    """Hero carousels on inner pages must not surface horizontal_scroll as present."""
+    import asyncio
+
+    from core.interaction.scroll_probes.scroll_subtype_probes import _audit_horizontal_scroll
+
+    class FakePage:
+        async def evaluate(self, script, *args):
+            return {
+                "containers": 0,
+                "scrolled": 0,
+                "selector_hits": 0,
+                "vertical_scrolled": False,
+                "dedicated_present": False,
+            }
+
+    scenario = asyncio.new_event_loop().run_until_complete(_audit_horizontal_scroll(FakePage()))
+    assert scenario["status"] == "INFO"
+    assert scenario["interaction_filter_key"] == "horizontal_scroll"
+
+
+def test_horizontal_with_dedicated_section_but_no_movement_is_warn():
+    import asyncio
+
+    from core.interaction.scroll_probes.scroll_subtype_probes import _audit_horizontal_scroll
+
+    class FakePage:
+        async def evaluate(self, script, *args):
+            return {
+                "containers": 2,
+                "scrolled": 0,
+                "selector_hits": 1,
+                "vertical_scrolled": False,
+                "dedicated_present": True,
+            }
+
+    scenario = asyncio.new_event_loop().run_until_complete(_audit_horizontal_scroll(FakePage()))
+    assert scenario["status"] == "WARN"
+
+
+def test_infinite_with_dedicated_section_but_no_growth_is_warn():
+    import asyncio
+
+    from core.interaction.scroll_probes.scroll_subtype_probes import _audit_infinite_scroll
+
+    class FakePage:
+        async def evaluate(self, script, *args):
+            return {
+                "dedicated_present": True,
+                "selector_hits": 1,
+                "height_before": 3000,
+                "height_after": 3000,
+                "height_grew": False,
+                "items_before": 6,
+                "items_after": 6,
+                "items_loaded": 0,
+                "load_more_clicked": False,
+                "section_id": "blog-infinite",
+                "section_label": "Blog Listing",
+            }
+
+    scenario = asyncio.new_event_loop().run_until_complete(_audit_infinite_scroll(FakePage()))
+    assert scenario["status"] == "WARN"
+    assert "dedicated_present=True" in scenario["details"]
+
+
+def test_sticky_probe_uses_depth_fraction_scroll(monkeypatch):
+    """Tall home pages need ~28% scroll to hit the same depth beacon as shorter pages."""
+    import asyncio
+
+    import core.interaction.probes.beacon_capture as beacon_capture
+    from core.interaction.scroll_probes.scroll_subtype_probes import run_scroll_subtype_audits
+
+    class FakePage:
+        def __init__(self):
+            self.evaluate_scripts = []
+
+        async def goto(self, url, **kwargs):
+            pass
+
+        async def evaluate(self, script, *args):
+            self.evaluate_scripts.append(str(script))
+            return {"count": 1, "stuck": 1, "before": [], "after": [], "scroll_target": 1400}
+
+    async def fake_capture(page, action, **kwargs):
+        await action()
+        return SimpleNamespace(interaction_count=0, beacons=[], datalayer_pushes=[])
+
+    monkeypatch.setattr(beacon_capture, "capture_tracking_during", fake_capture)
+    monkeypatch.setattr(asyncio, "sleep", lambda *_: _instant())
+
+    page = FakePage()
+    asyncio.new_event_loop().run_until_complete(
+        run_scroll_subtype_audits(
+            page, url="https://bench.local/index.html", subtype_keys={"sticky_scroll"},
+            audit_mode="aep_websdk",
+        )
+    )
+    sticky_script = page.evaluate_scripts[0]
+    assert "scrollTo" in sticky_script
+    assert "0.28" in sticky_script
+
+
+def test_parallax_probe_uses_depth_fraction_scroll(monkeypatch):
+    """Parallax exercise must scroll deep enough for vertical milestones in-window."""
+    import asyncio
+
+    import core.interaction.probes.beacon_capture as beacon_capture
+    from core.interaction.scroll_probes.scroll_subtype_probes import run_scroll_subtype_audits
+
+    class FakePage:
+        def __init__(self):
+            self.evaluate_scripts = []
+
+        async def goto(self, url, **kwargs):
+            pass
+
+        async def evaluate(self, script, *args):
+            self.evaluate_scripts.append(str(script))
+            return {"candidates": 1, "samples": [{"changed": True}], "scroll_target": 1400}
+
+    async def fake_capture(page, action, **kwargs):
+        await action()
+        return SimpleNamespace(interaction_count=0, beacons=[], datalayer_pushes=[])
+
+    monkeypatch.setattr(beacon_capture, "capture_tracking_during", fake_capture)
+    monkeypatch.setattr(asyncio, "sleep", lambda *_: _instant())
+
+    page = FakePage()
+    asyncio.new_event_loop().run_until_complete(
+        run_scroll_subtype_audits(
+            page,
+            url="https://bench.local/index.html",
+            subtype_keys={"parallax_scroll"},
+            audit_mode="aep_websdk",
+            vertical_scroll_evidence={"vertical_scroll_present": True, "websdk_scroll_count": 1},
+        )
+    )
+    parallax_script = page.evaluate_scripts[0]
+    assert "scrollTo" in parallax_script
+    assert "0.28" in parallax_script
+    assert "scrollBy(0, 300)" not in parallax_script

@@ -80,6 +80,19 @@ async def run_dropdown_probe(
                     await target.click(timeout=3000)
 
             expanded = await control.get_attribute("aria-expanded")
+            from core.interaction.element_selector import stamp_live_selector_on_element
+
+            element = await stamp_live_selector_on_element(
+                control,
+                {
+                    "text": control_label,
+                    "control_label": control_label,
+                    "aria_label": aria,
+                    "section_heading": section_heading,
+                    "nearest_heading": section_heading,
+                    "tag": tag,
+                },
+            )
             scenarios.append(
                 await evaluate_probe_interaction(
                     page,
@@ -87,13 +100,7 @@ async def run_dropdown_probe(
                     scenario_id="dropdown_menu_tracking",
                     scenario_title="Dropdown Menu Tracking",
                     interaction_filter_key="dropdown",
-                    element={
-                        "text": control_label,
-                        "control_label": control_label,
-                        "aria_label": aria,
-                        "section_heading": section_heading,
-                        "nearest_heading": section_heading,
-                    },
+                    element=element,
                     prescriptive_mode=prescriptive_mode,
                     platform=platform,
                     session=session,

@@ -13,6 +13,7 @@ from core.heal.launch.core.deploy_plan import (
     resolve_scoped_project_data_for_heal,
     validate_heal_deploy_project_data,
 )
+from core.heal.launch.core.launch_rule_scope import rule_deploy_action_summary
 from core.platform.launch.rule_components import (
     build_rule_component_payloads,
     build_send_beacon_settings,
@@ -153,6 +154,12 @@ def preview_adobe_send_beacon_heal(
                     else {}
                 ),
                 "components": components,
+                **rule_deploy_action_summary(str(rule.get("name") or "")),
+                "element_selector": str(rule.get("element_selector") or "").strip() or None,
+                "selector_unique": rule.get("selector_unique"),
+                "heal_selector_weak": bool(rule.get("heal_selector_weak")),
+                "heal_selector_warning": str(rule.get("heal_selector_warning") or "").strip()
+                or None,
             }
         )
     return {
@@ -169,6 +176,8 @@ def preview_adobe_send_beacon_heal(
             "scenario_ids": heal_plan.get("scenario_ids"),
             "form_contexts": heal_plan.get("form_contexts"),
             "actions": heal_plan.get("actions"),
+            "warnings": heal_plan.get("warnings") or [],
         },
+        "warnings": heal_plan.get("warnings") or [],
         "rules": rule_previews,
     }

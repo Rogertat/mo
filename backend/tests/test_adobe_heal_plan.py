@@ -684,3 +684,251 @@ def test_scope_click_to_phone_collapses_duplicate_goals_to_one_rule():
     metric = goals[0]["kpi_categories"][0]["kpis"][0]["metrics"][0]
     assert metric["metadata"]["source"] == SOURCE_BLUEPRINT_GENERATED
     assert metric["events"][0]["datalayer_event_name"] == "internalcampaignClick"
+
+
+def _scroll_heal_project_data():
+    scroll_subtype_kpis = [
+        (
+            "Horizontal Scroll",
+            -109723,
+            "horizontal_scroll",
+            "horizontal_scroll_tracking",
+        ),
+        (
+            "Infinite Scroll",
+            -200001,
+            "infinite_scroll",
+            "infinite_scroll_tracking",
+        ),
+        (
+            "Parallax Scroll",
+            -200002,
+            "parallax_scroll",
+            "parallax_scroll_tracking",
+        ),
+        (
+            "Scroll Reveal Animation",
+            -200003,
+            "scroll_reveal_animation",
+            "scroll_reveal_animation_tracking",
+        ),
+        (
+            "Sticky Scroll",
+            -200004,
+            "sticky_scroll",
+            "sticky_scroll_tracking",
+        ),
+    ]
+    return {
+        "goals": [
+            {
+                "goal_name": "Engagement Tracking",
+                "kpi_categories": [
+                    {
+                        "kpi_category_name": "CTA & Interaction Tracking",
+                        "kpis": [
+                            {
+                                "kpi_name": "Internal Campaign Click",
+                                "metrics": [
+                                    {
+                                        "metric_id": 11,
+                                        "metric_name": "CTA Clicks",
+                                        "events": [
+                                            {
+                                                "event_name": "internalcampaignClick",
+                                                "datalayer_event_name": "internalcampaignClick",
+                                                "event_trigger_type": "click",
+                                            }
+                                        ],
+                                    }
+                                ],
+                                "dimensions": [],
+                            },
+                            {
+                                "kpi_name": "Hover Engagement",
+                                "metrics": [
+                                    {
+                                        "metric_id": 12,
+                                        "metric_name": "Hover Events",
+                                        "events": [
+                                            {
+                                                "event_name": "hoverInteraction",
+                                                "datalayer_event_name": "hoverInteraction",
+                                                "event_trigger_type": "mouseover",
+                                            }
+                                        ],
+                                    }
+                                ],
+                                "dimensions": [],
+                            },
+                        ],
+                    },
+                    {
+                        "kpi_category_name": "Button / CTA",
+                        "kpis": [
+                            {
+                                "kpi_name": "Scroll Depth",
+                                "metrics": [
+                                    {
+                                        "metric_id": -303343,
+                                        "metric_name": "Scroll Depth",
+                                        "metadata": {
+                                            "source": "blueprint_generated",
+                                            "interaction_filter_key": "scroll",
+                                            "scenario_id": "scroll_depth_tracking",
+                                        },
+                                        "events": [
+                                            {
+                                                "event_name": "Scroll Depth",
+                                                "datalayer_event_name": "Scroll Depth",
+                                                "event_trigger_type": "Scroll",
+                                            }
+                                        ],
+                                    }
+                                ],
+                                "dimensions": [],
+                            }
+                        ],
+                    },
+                    {
+                        "kpi_category_name": "Scroll depth",
+                        "kpis": [
+                            {
+                                "kpi_name": name,
+                                "metrics": [
+                                    {
+                                        "metric_id": mid,
+                                        "metric_name": name,
+                                        "metadata": {
+                                            "source": "blueprint_generated",
+                                            "interaction_filter_key": fkey,
+                                            "scenario_id": sid,
+                                        },
+                                        "events": [
+                                            {
+                                                "event_name": name,
+                                                "datalayer_event_name": "scrollInteraction",
+                                                "event_trigger_type": "Scroll",
+                                                "datalayer_path": ["scroll", "scroll.subtype"],
+                                            }
+                                        ],
+                                    }
+                                ],
+                                "dimensions": [],
+                            }
+                            for name, mid, fkey, sid in scroll_subtype_kpis
+                        ]
+                        + [
+                            {
+                                "kpi_name": "Form Interaction",
+                                "metrics": [
+                                    {
+                                        "metric_id": -200005,
+                                        "metric_name": "Form Interaction",
+                                        "metadata": {
+                                            "source": "blueprint_generated",
+                                            "interaction_filter_key": "form",
+                                            "scenario_id": "form_tracking_1_formStart",
+                                        },
+                                        "events": [
+                                            {
+                                                "event_name": "Form Interaction",
+                                                "datalayer_event_name": "scrollInteraction",
+                                                "event_trigger_type": "Scroll",
+                                            }
+                                        ],
+                                    }
+                                ],
+                                "dimensions": [],
+                            }
+                        ],
+                    },
+                ],
+            }
+        ]
+    }
+
+
+def _scroll_heal_context(*, deploy_all_goals: bool = False):
+    scenario_ids = [
+        "scroll_depth_tracking",
+        "horizontal_scroll_tracking",
+        "infinite_scroll_tracking",
+        "parallax_scroll_tracking",
+        "scroll_reveal_animation_tracking",
+        "sticky_scroll_tracking",
+    ]
+    filter_map = {
+        "scroll_depth_tracking": "scroll",
+        "horizontal_scroll_tracking": "horizontal_scroll",
+        "infinite_scroll_tracking": "infinite_scroll",
+        "parallax_scroll_tracking": "parallax_scroll",
+        "scroll_reveal_animation_tracking": "scroll_reveal_animation",
+        "sticky_scroll_tracking": "sticky_scroll",
+    }
+    return {
+        "scenario_ids": scenario_ids,
+        "issue_types": ["Scroll depth"],
+        "deploy_all_goals": deploy_all_goals,
+        "heal_rows": [
+            {
+                "scenario_id": sid,
+                "category": "Form & Engagement Tracking Audit",
+                "interaction_filter_key": filter_map[sid],
+            }
+            for sid in scenario_ids
+        ],
+    }
+
+
+def test_scope_scroll_subtypes_excludes_cta_hover_and_form():
+    scoped = scope_project_data_for_heal(
+        _scroll_heal_project_data(),
+        _scroll_heal_context(deploy_all_goals=False),
+    )
+    metric_names = []
+    for goal in scoped.get("goals") or []:
+        for category in goal.get("kpi_categories") or []:
+            for kpi in category.get("kpis") or []:
+                for metric in kpi.get("metrics") or []:
+                    metric_names.append(metric["metric_name"])
+    assert metric_names == [
+        "Scroll Depth",
+        "Horizontal Scroll",
+        "Infinite Scroll",
+        "Parallax Scroll",
+        "Scroll Reveal Animation",
+        "Sticky Scroll",
+    ]
+
+
+def test_build_adobe_deploy_plan_scoped_scroll_subtypes_only():
+    from core.heal.launch.core.deploy_plan import filter_rules_for_heal_selection
+
+    plan = build_adobe_deploy_plan(
+        _scroll_heal_project_data(),
+        _scroll_heal_context(deploy_all_goals=False),
+    )
+    rule_actions = [a for a in plan["actions"] if a.get("type") == "rule"]
+    assert plan["deployable_rule_count"] == 6
+    assert [a["metric"] for a in rule_actions] == [
+        "Scroll Depth",
+        "Horizontal Scroll",
+        "Infinite Scroll",
+        "Parallax Scroll",
+        "Scroll Reveal Animation",
+        "Sticky Scroll",
+    ]
+    assert {a["trigger"] for a in rule_actions} == {"Scroll"}
+    assert "Form Interaction" not in {a["metric"] for a in rule_actions}
+
+    filtered = filter_rules_for_heal_selection(
+        [
+            {"rule_name": "CTA", "trigger_type": "click"},
+            {"rule_name": "Hover", "trigger_type": "mouseover"},
+            {"rule_name": "Scroll Depth", "trigger_type": "scroll"},
+        ],
+        _scroll_heal_context(deploy_all_goals=False),
+    )
+    assert [r["rule_name"] for r in filtered] == ["Scroll Depth"]
+

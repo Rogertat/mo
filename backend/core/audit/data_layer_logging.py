@@ -79,6 +79,60 @@ def _read_trigger_type_display(spec: Dict[str, Any]) -> str:
     return "Unknown"
 
 
+def _infer_trigger_type_for_scenario(
+    scenario: Dict[str, Any],
+    matched_spec: Optional[Dict[str, Any]],
+) -> str:
+    if matched_spec:
+        return _read_trigger_type_display(matched_spec)
+    filter_key = str(scenario.get("interaction_filter_key") or "").strip().lower()
+    if filter_key == "scroll" or filter_key.startswith("scroll") or "scroll" in filter_key:
+        return "Scroll"
+    if filter_key.startswith("hover"):
+        return "Hover"
+    if filter_key == "form" or filter_key.startswith("form"):
+        return "Form"
+    if filter_key in {"page_load", "pageload"} or filter_key.startswith("page_"):
+        return "Page Load"
+    return "Click"
+
+
+def _scroll_subtype_label(filter_key: str) -> str:
+    return " ".join(part.capitalize() for part in str(filter_key or "").strip().lower().split("_"))
+
+
+def _is_scroll_subtype_filter_key(filter_key: str) -> bool:
+    key = str(filter_key or "").strip().lower()
+    return bool(key) and key != "scroll" and ("scroll" in key or key.endswith("_scroll"))
+
+
+def _push_matches_scroll_subtype(push: Dict[str, Any], filter_key: str) -> bool:
+    scroll = push.get("scroll")
+    if not isinstance(scroll, dict):
+        return False
+    subtype = str(scroll.get("subtype") or "").strip().lower()
+    if not subtype:
+        return False
+    key = str(filter_key or "").strip().lower()
+    label = _scroll_subtype_label(key).lower()
+    normalized = subtype.replace(" ", "_")
+    return normalized == key or subtype == label
+
+
+def _filter_pushes_for_scenario_subtype(
+    pushes: List[Dict[str, Any]],
+    filter_key: str,
+) -> List[Dict[str, Any]]:
+    if not _is_scroll_subtype_filter_key(filter_key):
+        return pushes
+    matched = [
+        push
+        for push in pushes
+        if isinstance(push, dict) and _push_matches_scroll_subtype(push, filter_key)
+    ]
+    return matched
+
+
 def _observed_event_names(pushes: List[Dict[str, Any]]) -> List[str]:
     observed: List[str] = []
     for push in pushes:
@@ -141,6 +195,10 @@ def format_data_layer_audit_log(
         site_push = select_site_interaction_push(
             pushes, interaction_filter_key=filter_key
         )
+    if site_push is not None and _is_scroll_subtype_filter_key(filter_key):
+        if not _push_matches_scroll_subtype(site_push, filter_key):
+            subtype_pushes = _filter_pushes_for_scenario_subtype(pushes, filter_key)
+            site_push = subtype_pushes[-1] if subtype_pushes else None
     if site_push is not None:
         site_event = _event_name_from_push(site_push)
         if site_event:
@@ -166,8 +224,10 @@ def format_data_layer_audit_log(
         pushes,
         expected,
         event_paths=list(dict.fromkeys(expected_paths or (matched or {}).get("event_paths") or [])),
+        interaction_filter_key=filter_key or None,
     )
-    trigger_type = _read_trigger_type_display(matched) if matched else "Click"
+    matching_pushes = _filter_pushes_for_scenario_subtype(matching_pushes, filter_key)
+    trigger_type = _infer_trigger_type_for_scenario(scenario, matched)
     paths = list(dict.fromkeys(expected_paths or (matched or {}).get("event_paths") or []))
     path_label = ", ".join(paths) if paths else "(from site push)"
 

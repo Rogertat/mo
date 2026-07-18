@@ -77,6 +77,20 @@ class TagsClient(ABC):
         resolves empty for image-wrapped controls (live-found 2026-07-12)."""
 
     @abstractmethod
+    async def create_scroll_percent_data_element(self, property_id: str) -> Dict[str, Any]:
+        """Create the scroll-milestone percent data element (Core custom-code).
+
+        Scroll recipes reference it as %AEP Heal - Scroll Percent% so each sendEvent
+        carries web.webInteraction.name like ``25%`` / ``50%`` / ``75%`` / ``100%``."""
+
+    @abstractmethod
+    async def create_search_term_data_element(self, property_id: str) -> Dict[str, Any]:
+        """Create the internal-search term data element (Core custom-code).
+
+        Search recipes reference it as %AEP Heal - Search Term% so each sendEvent
+        carries web.webInteraction.name = the visitor's typed query."""
+
+    @abstractmethod
     async def create_websdk_rule(
         self, property_id: str, name: str, data_element_refs: Optional[List[str]] = None,
         trigger: str = "click", element_selector: str = "", condition_source: str = "",
@@ -221,6 +235,24 @@ class MockTagsClient(TagsClient):
         return {
             "data_element_id": f"DE{_stable_hex(f'de:{property_id}:{CLICK_NAME_DATA_ELEMENT}')}",
             "name": CLICK_NAME_DATA_ELEMENT,
+            "mock": True,
+        }
+
+    async def create_scroll_percent_data_element(self, property_id: str) -> Dict[str, Any]:
+        from core.platform.aep_websdk.rules import SCROLL_PERCENT_DATA_ELEMENT
+
+        return {
+            "data_element_id": f"DE{_stable_hex(f'de:{property_id}:{SCROLL_PERCENT_DATA_ELEMENT}')}",
+            "name": SCROLL_PERCENT_DATA_ELEMENT,
+            "mock": True,
+        }
+
+    async def create_search_term_data_element(self, property_id: str) -> Dict[str, Any]:
+        from core.platform.aep_websdk.rules import SEARCH_TERM_DATA_ELEMENT
+
+        return {
+            "data_element_id": f"DE{_stable_hex(f'de:{property_id}:{SEARCH_TERM_DATA_ELEMENT}')}",
+            "name": SEARCH_TERM_DATA_ELEMENT,
             "mock": True,
         }
 
@@ -376,6 +408,28 @@ class RealTagsClient(TagsClient):
         return await self._service.create_custom_code_data_element(
             self._token, self._credentials, property_id,
             CLICK_NAME_DATA_ELEMENT, click_name_resolver_source(),
+        )
+
+    async def create_scroll_percent_data_element(self, property_id: str) -> Dict[str, Any]:
+        from core.platform.aep_websdk.rules import (
+            SCROLL_PERCENT_DATA_ELEMENT,
+            scroll_percent_resolver_source,
+        )
+
+        return await self._service.create_custom_code_data_element(
+            self._token, self._credentials, property_id,
+            SCROLL_PERCENT_DATA_ELEMENT, scroll_percent_resolver_source(),
+        )
+
+    async def create_search_term_data_element(self, property_id: str) -> Dict[str, Any]:
+        from core.platform.aep_websdk.rules import (
+            SEARCH_TERM_DATA_ELEMENT,
+            search_term_resolver_source,
+        )
+
+        return await self._service.create_custom_code_data_element(
+            self._token, self._credentials, property_id,
+            SEARCH_TERM_DATA_ELEMENT, search_term_resolver_source(),
         )
 
     async def create_websdk_rule(

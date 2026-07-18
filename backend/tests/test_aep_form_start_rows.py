@@ -146,13 +146,15 @@ def test_per_form_start_statuses_follow_per_form_evidence():
     assert rows["aep_form_start_3"]["status"] == "FAIL"
 
 
-def test_aggregate_form_start_demotes_to_info_summary_when_addresses_exist():
+def test_aggregate_form_start_omitted_when_per_form_addresses_exist():
     scenarios = _engine()._generate_aep_scenario_results(
         _detection(), None, _form_results(), None
     )
-    aggregate = next(s for s in scenarios if s["scenario_id"] == "aep_form_start_tracking")
-    assert aggregate["status"] == "INFO"
-    assert "Per-form rows" in aggregate["details"]
+    ids = {s["scenario_id"] for s in scenarios}
+    assert "aep_form_start_tracking" not in ids
+    assert "aep_form_start_1" in ids
+    assert "aep_form_start_2" in ids
+    assert "aep_form_start_3" in ids
 
 
 def test_aggregate_form_start_keeps_verdict_without_addresses():

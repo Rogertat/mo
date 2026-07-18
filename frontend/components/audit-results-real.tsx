@@ -4726,6 +4726,22 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                       {adobeHealValidation.healScope.warningMessage}
                     </div>
                   ) : null}
+                  {deployPlatform === "adobe_launch" &&
+                  adobeHealValidation?.selectorWarnings?.length ? (
+                    <div className="mt-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+                      <div className="font-medium">CSS selector warnings</div>
+                      <ul className="mt-1 list-disc space-y-1 pl-4">
+                        {adobeHealValidation.selectorWarnings.slice(0, 5).map((message) => (
+                          <li key={message}>{message}</li>
+                        ))}
+                      </ul>
+                      {adobeHealValidation.selectorWarnings.length > 5 ? (
+                        <div className="mt-1 text-xs">
+                          +{adobeHealValidation.selectorWarnings.length - 5} more
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
                   {deployPlatform === "adobe_launch" && adobeHealValidation?.checks?.length ? (
                     <div className="mt-4 rounded-md border bg-background px-4 py-3">
                       <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-foreground">

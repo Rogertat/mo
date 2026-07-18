@@ -89,6 +89,14 @@ def test_summarize_interaction_detection_counts_probes():
     assert summary["probe_count"] == 1
 
 
+def test_summarize_interaction_detection_scroll_ran_with_subtype_only():
+    summary = summarize_interaction_detection(
+        scroll_subtype_scenarios=[{"scenario_id": "sticky_scroll_tracking", "status": "PASS"}],
+    )
+    assert summary["scroll_ran"] is True
+    assert summary["scroll_subtype_probe_count"] == 1
+
+
 def test_log_data_layer_capture_step_marks_failure_without_pushes():
     logger = AuditLogger("test-session-3", project_id=1)
     log_data_layer_capture_step(logger, "https://example.com", [], capture_required=True)

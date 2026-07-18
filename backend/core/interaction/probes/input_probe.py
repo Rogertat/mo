@@ -7,7 +7,11 @@ import os
 import tempfile
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
 
-from core.audit.interaction_scope import InteractionScopeRunner, scope_includes_key
+from core.audit.interaction_scope import (
+    GAP_CODE_INTERACTION_NOT_ON_PAGE,
+    InteractionScopeRunner,
+    scope_includes_key,
+)
 from core.interaction.probes.prescriptive_probe import evaluate_probe_interaction
 from core.interaction.probes.probe_common import (
     log_subtype_probe_crawls,
@@ -54,7 +58,50 @@ _SCENARIO_IDS = {
     "otp_input": "otp_input_tracking",
 }
 
+# Mirrors AEP heal recipe event_type values in core/heal/aep/plan.py.
+_AEP_EXPECTED_EVENT_BY_SUBTYPE: Dict[str, str] = {
+    "text_input": "web.webinteraction.fieldChange",
+    "checkbox_selection": "web.webinteraction.fieldChange",
+    "radio_button_selection": "web.webinteraction.fieldChange",
+    "date_picker": "web.webinteraction.fieldChange",
+    "otp_input": "web.webinteraction.fieldChange",
+    "file_upload": "web.webinteraction.fileUpload",
+}
+
 InteractBuilder = Callable[[Any], Callable[[], Awaitable[None]]]
+
+
+def _subtype_label(subtype_key: str) -> str:
+    return subtype_key.replace("_", " ").title()
+
+
+def _build_absent_input_subtype_scenario(subtype_key: str) -> Dict[str, Any]:
+    """INFO row when a scoped input subtype has no exercisable control on the page."""
+    label = _subtype_label(subtype_key)
+    expected_event = _AEP_EXPECTED_EVENT_BY_SUBTYPE.get(subtype_key, "")
+    row: Dict[str, Any] = {
+        "scenario_id": _SCENARIO_IDS.get(subtype_key, f"{subtype_key}_tracking"),
+        "scenario_title": f"{label} Tracking",
+        "status": "INFO",
+        "interaction_filter_key": subtype_key,
+        "gap_code": GAP_CODE_INTERACTION_NOT_ON_PAGE,
+        "category": "Interaction Tracking Audit",
+        "details": (
+            f"No {label.lower()} control was found on this page to exercise, "
+            "so tracking could not be verified here."
+        ),
+        "recommendation": (
+            "Verify this page contains the interaction, or audit a page that does. "
+            "This row is informational and does not affect the score."
+        ),
+        "evidence": [
+            f"Subtype: {subtype_key}",
+            "No matching visible control was found for this input interaction subtype.",
+        ],
+    }
+    if expected_event:
+        row["expected_event_name"] = expected_event
+    return row
 
 
 async def _probe_control(
@@ -302,6 +349,11 @@ async def run_input_probe(
         rows = await runner()
         scenarios.extend(rows)
         probed_counts[subtype_key] = len(rows)
+
+    for subtype_key in sorted(subtypes):
+        if probed_counts.get(subtype_key, 0) > 0:
+            continue
+        scenarios.append(_build_absent_input_subtype_scenario(subtype_key))
 
     await log_subtype_probe_crawls(
         audit_logger,

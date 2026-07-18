@@ -5,12 +5,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 from typing import Any, Callable, Dict, List, Optional
 
 from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
 from core.interaction.probes.beacon_capture import count_tracking_during
 from core.interaction.probes.prescriptive_probe import evaluate_probe_interaction
 from core.interaction.probes.probe_common import build_probe_scenario
+from core.interaction.probes.tracking_wait import AttemptDeadlineExceeded, attempt_deadline
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +32,134 @@ SEARCH_SELECTORS = [
     "input[aria-label*='search' i]",
     "input[title*='search' i]",
 ]
+
+# Post-Enter settle is short because count_tracking_during / GA4 slice / AEP capture
+# already wait for beacons after try_internal_search returns.
+SEARCH_POST_ENTER_WAIT_MS = 300
+SEARCH_ATTEMPT_MAX_SECS = float(
+    os.getenv("AUDIT_SEARCH_ATTEMPT_MAX_SECS", os.getenv("AUDIT_ATTEMPT_MAX_SECS", "20"))
+)
+
+# Xerabank / Luma-style sites hide the search field behind a header toggle (`.search-toggle`).
+SEARCH_TOGGLE_SELECTORS = [
+    ".search-toggle",
+    "button.search-toggle",
+    "button[class*='search-toggle' i]",
+    "button[aria-label*='search' i]",
+    "[role='search'] button",
+    "button[class*='site-search' i]",
+]
+
+_FORM_IS_NEWSLETTER_JS = """
+(form) => {
+  if (!form) return false;
+  const s = (v) => (typeof v === 'string' ? v.toLowerCase() : '');
+  const id = s(form.id);
+  const name = s(form.getAttribute && form.getAttribute('name'));
+  const cls = s(form.className);
+  if (id.indexOf('newsletter') >= 0 || name.indexOf('newsletter') >= 0 || cls.indexOf('newsletter') >= 0) {
+    return true;
+  }
+  const hasSearchInput = !!form.querySelector(
+    'input[type="search"], input[name="q"], input[name="query"], ' +
+    'input[name*="search" i], input[placeholder*="search" i], input[aria-label*="search" i]'
+  );
+  const hasEmail = !!form.querySelector('input[type="email"]');
+  if (hasEmail && !hasSearchInput) {
+    const labels = Array.from(form.querySelectorAll('button, input[type="submit"]'))
+      .map((el) => s(el.innerText || el.textContent || el.value || el.getAttribute('aria-label')))
+      .join(' ');
+    if (labels.indexOf('subscribe') >= 0 || labels.indexOf('newsletter') >= 0) {
+      return true;
+    }
+  }
+  return false;
+}
+"""
+
+
+async def _first_visible_locator(page, selectors: List[str], *, timeout: int = 500):
+    for selector in selectors:
+        try:
+            loc = page.locator(selector).first
+            if await loc.count() > 0 and await loc.is_visible(timeout=timeout):
+                return loc
+        except Exception:
+            continue
+    return None
+
+
+async def _open_search_panel(page) -> bool:
+    toggle = await _first_visible_locator(page, SEARCH_TOGGLE_SELECTORS, timeout=1000)
+    if toggle is None:
+        return False
+    try:
+        await toggle.scroll_into_view_if_needed(timeout=2000)
+        await toggle.click(timeout=2000)
+        await page.wait_for_timeout(600)
+        return True
+    except Exception:
+        return False
+
+
+def selector_looks_like_newsletter(selector: str) -> bool:
+    low = str(selector or "").strip().lower()
+    return "newsletter" in low
+
+
+async def _form_is_newsletter(form_handle: Any) -> bool:
+    try:
+        return bool(await form_handle.evaluate(_FORM_IS_NEWSLETTER_JS))
+    except Exception:
+        return False
+
+
+async def resolve_visible_search_locator(
+    page,
+    *,
+    interaction_inventory: Optional[List[Dict[str, Any]]] = None,
+):
+    """Return the first visible search locator on the page, without exercising it."""
+    if page is None:
+        return None
+
+    if interaction_inventory:
+        from core.interaction.probes.inventory_utils import (
+            filter_inventory_for_search,
+            resolve_locator_from_discovery,
+        )
+
+        for item in filter_inventory_for_search(interaction_inventory):
+            locator = await resolve_locator_from_discovery(page, item)
+            if locator is None:
+                continue
+            try:
+                if await locator.is_visible(timeout=500):
+                    return locator
+            except Exception:
+                continue
+
+    for selector in SEARCH_SELECTORS:
+        try:
+            loc = page.locator(selector).first
+            if await loc.count() > 0 and await loc.is_visible(timeout=500):
+                return loc
+        except Exception:
+            continue
+
+    if await _open_search_panel(page):
+        return await _first_visible_locator(page, SEARCH_SELECTORS, timeout=1000)
+    return None
+
+async def _resolve_search_locator(
+    page,
+    *,
+    interaction_inventory: Optional[List[Dict[str, Any]]] = None,
+):
+    """Return the first visible search input handle, or None."""
+    return await resolve_visible_search_locator(
+        page, interaction_inventory=interaction_inventory
+    )
 
 
 async def _has_visible_search_control(
@@ -60,7 +190,9 @@ async def _has_visible_search_control(
                 return True
         except Exception:
             continue
-    return False
+
+    toggle = await _first_visible_locator(page, SEARCH_TOGGLE_SELECTORS, timeout=500)
+    return toggle is not None
 
 
 async def try_internal_search_on_locator(page, locator) -> bool:
@@ -73,31 +205,154 @@ async def try_internal_search_on_locator(page, locator) -> bool:
         await locator.fill("test", timeout=2000)
         await page.wait_for_timeout(300)
         await locator.press("Enter", timeout=2000)
-        await page.wait_for_timeout(2000)
+        await page.wait_for_timeout(SEARCH_POST_ENTER_WAIT_MS)
         return True
     except Exception:
         return False
+
+
+async def _read_search_control_label(element_handle: Any) -> str:
+    try:
+        label = await element_handle.evaluate(
+            """(el) => {
+              const s = (x) => (typeof x === 'string' ? x.trim() : '');
+              return s(el.getAttribute('aria-label'))
+                || s(el.getAttribute('placeholder'))
+                || s(el.getAttribute('title'))
+                || s(el.getAttribute('name'))
+                || s(el.getAttribute('id'))
+                || 'Site search';
+            }"""
+        )
+        return str(label or "Site search")[:120]
+    except Exception:
+        return "Site search"
+
+
+async def _closest_form_handle(element_handle: Any):
+    try:
+        form_handle = await element_handle.evaluate_handle("(el) => el.closest('form')")
+        return form_handle.as_element() if form_handle else None
+    except Exception:
+        return None
+
+
+async def capture_search_control_metadata(locator) -> Dict[str, Any]:
+    """Capture heal-ready selector metadata for the search control the probe exercised."""
+    from core.interaction.element_selector import build_element_selector
+
+    try:
+        handle = await locator.element_handle()
+    except Exception:
+        return {}
+    if not handle:
+        return {}
+
+    input_info = await build_element_selector(handle)
+    input_selector = str(input_info.get("selector") or "").strip()
+    meta: Dict[str, Any] = {
+        "interaction_kind": "search",
+        "control_label": await _read_search_control_label(handle),
+        "input_selector": input_selector,
+        "selector_source": str(input_info.get("source") or ""),
+        "selector_unique": bool(input_info.get("unique")),
+    }
+
+    form_el = await _closest_form_handle(handle)
+
+    if form_el:
+        if await _form_is_newsletter(form_el):
+            if input_selector:
+                meta["selector"] = input_selector
+                meta["search_trigger"] = "searchsubmit"
+            return meta
+        form_info = await build_element_selector(form_el)
+        form_selector = str(form_info.get("selector") or "").strip()
+        if form_selector and not selector_looks_like_newsletter(form_selector):
+            meta["submit_selector"] = form_selector
+            meta["selector"] = form_selector
+            meta["search_trigger"] = "submit"
+            return meta
+
+    if input_selector:
+        meta["selector"] = input_selector
+        meta["search_trigger"] = "searchsubmit"
+    return meta
+
+
+def search_metadata_is_heal_ready(meta: Dict[str, Any]) -> bool:
+    """True when captured search metadata is safe to deploy as a scoped heal rule."""
+    if not isinstance(meta, dict):
+        return False
+    selector = str(meta.get("selector") or "").strip()
+    if not selector or selector_looks_like_newsletter(selector):
+        return False
+    trigger = str(meta.get("search_trigger") or "").strip().lower()
+    if trigger not in ("submit", "searchsubmit"):
+        return False
+    if trigger == "submit":
+        submit_selector = str(meta.get("submit_selector") or selector).strip()
+        if not submit_selector or selector_looks_like_newsletter(submit_selector):
+            return False
+    input_selector = str(meta.get("input_selector") or "").strip()
+    if trigger == "searchsubmit" and not input_selector:
+        return False
+    return True
+
+
+async def find_and_try_internal_search(
+    page,
+    *,
+    interaction_inventory: Optional[List[Dict[str, Any]]] = None,
+) -> tuple[bool, Any]:
+    """Find a search input, type a query, and press Enter.
+
+    Returns ``(attempted, locator)`` where ``locator`` is the control that was exercised.
+    """
+    if page is None:
+        return False, None
+
+    if interaction_inventory:
+        from core.interaction.probes.inventory_utils import (
+            filter_inventory_for_search,
+            resolve_locator_from_discovery,
+        )
+
+        for item in filter_inventory_for_search(interaction_inventory):
+            locator = await resolve_locator_from_discovery(page, item)
+            if locator is None:
+                continue
+            if await try_internal_search_on_locator(page, locator):
+                return True, locator
+
+    for selector in SEARCH_SELECTORS:
+        try:
+            loc = page.locator(selector).first
+            if await loc.count() > 0 and await try_internal_search_on_locator(page, loc):
+                return True, loc
+        except Exception:
+            continue
+
+    if await _open_search_panel(page):
+        for selector in SEARCH_SELECTORS:
+            try:
+                loc = page.locator(selector).first
+                if await loc.count() > 0 and await try_internal_search_on_locator(page, loc):
+                    return True, loc
+            except Exception:
+                continue
+    return False, None
 
 
 async def try_internal_search_from_inventory(
     page,
     inventory: Optional[List[Dict[str, Any]]],
 ) -> bool:
-    if page is None or not inventory:
-        return False
-
-    from core.interaction.probes.inventory_utils import (
-        filter_inventory_for_search,
-        resolve_locator_from_discovery,
+    attempted, _locator = await find_and_try_internal_search(
+        page,
+        interaction_inventory=inventory,
     )
-
-    for item in filter_inventory_for_search(inventory):
-        locator = await resolve_locator_from_discovery(page, item)
-        if locator is None:
-            continue
-        if await try_internal_search_on_locator(page, locator):
-            return True
-    return False
+    return attempted
 
 
 async def try_internal_search(
@@ -106,20 +361,11 @@ async def try_internal_search(
     interaction_inventory: Optional[List[Dict[str, Any]]] = None,
 ) -> bool:
     """Find a search input, type a query, and press Enter. Returns True if attempted."""
-    if page is None:
-        return False
-
-    if interaction_inventory and await try_internal_search_from_inventory(page, interaction_inventory):
-        return True
-
-    for selector in SEARCH_SELECTORS:
-        try:
-            loc = page.locator(selector).first
-            if await try_internal_search_on_locator(page, loc):
-                return True
-        except Exception:
-            continue
-    return False
+    attempted, _locator = await find_and_try_internal_search(
+        page,
+        interaction_inventory=interaction_inventory,
+    )
+    return attempted
 
 
 def ga4_hit_looks_like_search(hit: Dict[str, Any]) -> bool:
@@ -273,7 +519,12 @@ async def run_internal_search_probe(
 
     audit = str(audit_type or "launch").strip().lower()
     attempted = False
+    search_locator = None
     tracking_count = 0
+    attempt_timed_out = False
+    search_action_ok = False
+    control_present = False
+    search_metadata: Dict[str, Any] = {}
 
     inventory = list(interaction_inventory or [])
 
@@ -300,81 +551,206 @@ async def run_internal_search_probe(
             },
         )
 
+    async def _run_search_probe() -> None:
+        nonlocal attempted, search_locator, search_action_ok
+        attempted, search_locator = await find_and_try_internal_search(
+            page,
+            interaction_inventory=inventory,
+        )
+        search_action_ok = attempted
+
     if audit == "gtm" and ga4_hits is not None:
-        attempted = await try_internal_search(page, interaction_inventory=inventory)
-        tracking_count = count_search_ga4_hits(ga4_hits, after_index=int(ga4_hits_before or 0))
+        try:
+            async with attempt_deadline(SEARCH_ATTEMPT_MAX_SECS):
+                await _run_search_probe()
+                tracking_count = count_search_ga4_hits(
+                    ga4_hits, after_index=int(ga4_hits_before or 0)
+                )
+        except AttemptDeadlineExceeded:
+            attempted = True
+            tracking_count = 0
+            attempt_timed_out = True
     elif audit == "aep_websdk":
-
-        async def _search() -> None:
-            nonlocal attempted
-            attempted = await try_internal_search(page, interaction_inventory=inventory)
-
-        tracking_count = await count_aep_search_hits_during(page, _search)
+        try:
+            async with attempt_deadline(SEARCH_ATTEMPT_MAX_SECS):
+                tracking_count = await count_aep_search_hits_during(page, _run_search_probe)
+        except AttemptDeadlineExceeded:
+            attempted = True
+            tracking_count = 0
+            attempt_timed_out = True
     else:
+        # Adobe Launch / classic analytics path — keep separate from AEP.
+        try:
+            async with attempt_deadline(SEARCH_ATTEMPT_MAX_SECS):
+                tracking_count = await count_tracking_during(page, _run_search_probe)
+        except AttemptDeadlineExceeded:
+            attempted = True
+            tracking_count = 0
+            attempt_timed_out = True
 
-        async def _search() -> None:
-            nonlocal attempted
-            attempted = await try_internal_search(page, interaction_inventory=inventory)
-
-        tracking_count = await count_tracking_during(page, _search)
+    if search_locator is not None:
+        search_metadata = await capture_search_control_metadata(search_locator)
 
     if not attempted:
-        attempted = await _has_visible_search_control(page, interaction_inventory=inventory)
+        control_present = await _has_visible_search_control(
+            page, interaction_inventory=inventory
+        )
+        attempted = control_present
+
+    if not search_metadata and attempted:
+        visible_locator = await resolve_visible_search_locator(
+            page,
+            interaction_inventory=inventory,
+        )
+        if visible_locator is not None:
+            search_metadata = await capture_search_control_metadata(visible_locator)
 
     if not attempted:
         if audit_logger:
             audit_logger.info("Internal search probe: no search control found on page")
         return []
 
+    control_label = str(search_metadata.get("control_label") or "Site search")
+    search_element: Dict[str, Any] = {
+        "text": "test",
+        "control_label": control_label,
+    }
+    try:
+        from core.interaction.element_selector import stamp_live_selector_on_element
+
+        search_handle = await _resolve_search_locator(
+            page, interaction_inventory=inventory
+        )
+        if search_handle is not None:
+            search_element = await stamp_live_selector_on_element(
+                search_handle, search_element
+            )
+    except Exception:
+        pass
+
     evidence = [
         "Search interaction attempted (query: test)",
         f"Search-related analytics events: {tracking_count}",
     ]
+    if attempt_timed_out:
+        evidence.append(
+            f"reason_code=attempt_timeout (exceeded {SEARCH_ATTEMPT_MAX_SECS:.0f}s)"
+        )
+    elif not search_action_ok and control_present:
+        evidence.append("reason_code=click_failed (search fill/Enter did not complete)")
 
-    if prescriptive_mode:
-
-        async def _search() -> None:
-            await try_internal_search(page, interaction_inventory=inventory)
-
+    if prescriptive_mode and not attempt_timed_out and search_action_ok:
         scenario = await evaluate_probe_interaction(
             page,
-            _search,
+            _run_search_probe,
             scenario_id="internal_search_tracking",
             scenario_title="Internal Search Tracking",
             interaction_filter_key="search",
-            element={"text": "test", "control_label": "Site search"},
+            element=search_element,
             prescriptive_mode=True,
             platform=platform,
             session=session,
             interaction_kind="search",
-            control_label="Site search",
+            control_label=control_label,
             evidence_lines=evidence,
             audit_logger=audit_logger,
             log_label="Site search",
         )
+        if search_metadata:
+            scenario.setdefault("element_metadata", {})
+            if isinstance(scenario["element_metadata"], dict):
+                scenario["element_metadata"].update(search_metadata)
         return [scenario]
 
     status = "PASS" if tracking_count > 0 else "FAIL"
-    recommendation = (
-        "Internal search tracking is firing"
-        if tracking_count > 0
-        else (
-            "Search interaction was attempted but no search analytics event was detected; "
-            "ensure search triggers the correct GA4/Adobe/AEP event."
-        )
-    )
+    if status == "FAIL":
+        if attempt_timed_out:
+            reason_code = "attempt_timeout"
+            miss_reason = (
+                f"Internal search attempt exceeded {SEARCH_ATTEMPT_MAX_SECS:.0f}s "
+                "(attempt_timeout)."
+            )
+            recommendation = (
+                "Search interaction timed out before analytics could be verified."
+            )
+        elif not search_action_ok:
+            reason_code = "click_failed"
+            miss_reason = (
+                "Search control was present but fill/Enter could not be completed."
+            )
+            recommendation = (
+                "Ensure the site search input is visible, enabled, and accepts keyboard input."
+            )
+        elif audit == "aep_websdk":
+            reason_code = "no_tracking_request"
+            miss_reason = (
+                "Search was attempted but no Edge (/interact|/ee) search-shaped XDM "
+                "was detected in the capture window."
+            )
+            recommendation = (
+                "Configure AEP Web SDK to fire a search eventType (or webInteraction "
+                "with search context) on internal search submit."
+            )
+        elif audit == "gtm":
+            reason_code = "no_tracking_request"
+            miss_reason = (
+                "Search was attempted but no GA4 search-related collect event was detected."
+            )
+            recommendation = (
+                "Configure GTM/GA4 to fire a search event (e.g. search / view_search_results) "
+                "with search_term when site search is submitted."
+            )
+        else:
+            # Adobe Launch / AppMeasurement path
+            reason_code = "no_tracking_request"
+            miss_reason = (
+                "Search was attempted but no Adobe Analytics `/b/ss/` search signal "
+                "was detected in the capture window."
+            )
+            recommendation = (
+                "Ensure search triggers the correct Adobe Analytics / Launch search event."
+            )
+    else:
+        reason_code = None
+        miss_reason = None
+        recommendation = "Internal search tracking is firing"
+
     scenario = build_probe_scenario(
         "internal_search_tracking",
         "Internal Search Tracking",
         interaction_kind="search",
-        control_label="Site search",
+        control_label=control_label,
         evidence=evidence,
         tracking_count=tracking_count,
         status=status,
     )
+    scenario["interaction_filter_key"] = "search"
+    if search_metadata:
+        scenario.setdefault("element_metadata", {})
+        if isinstance(scenario["element_metadata"], dict):
+            scenario["element_metadata"].update(search_metadata)
     scenario["recommendation"] = recommendation
+    if search_element.get("selector"):
+        meta = dict(scenario.get("element_metadata") or {})
+        meta["selector"] = search_element.get("selector")
+        if search_element.get("selector_source"):
+            meta["selector_source"] = search_element.get("selector_source")
+        if search_element.get("selector_unique") is not None:
+            meta["selector_unique"] = search_element.get("selector_unique")
+        scenario["element_metadata"] = meta
+    if status == "FAIL":
+        scenario["reason_code"] = reason_code
+        scenario["miss_reason"] = miss_reason
+        scenario["details"] = miss_reason
+        if reason_code:
+            evidence.append(f"reason_code={reason_code}")
+        if miss_reason:
+            evidence.append(f"miss_reason={miss_reason}")
+        scenario["evidence"] = evidence
     if audit_logger:
         audit_logger.info(
             f"Internal search probe: attempted={attempted}, tracking_count={tracking_count}"
+            + (f", timed_out={attempt_timed_out}" if attempt_timed_out else "")
+            + (f", action_ok={search_action_ok}" if not attempt_timed_out else "")
         )
     return [scenario]

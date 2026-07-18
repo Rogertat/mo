@@ -50,6 +50,7 @@ _INTERACTION_EVENT_MARKER = {
     "web.webinteraction.linkclicks": "link_interaction",
     "web.webinteraction.formsubmit": "form_interaction",
     "web.webinteraction.scroll": "scroll_interaction",
+    "web.webinteraction.internalsearch": "search_interaction",
     "commerce.productviews": "commerce_interaction",
     "search": "search_interaction",
 }
@@ -100,9 +101,36 @@ async def _act_pageload(page: Any, _payload: Dict[str, Any]) -> None:
 
 
 async def _act_submit(page: Any, _payload: Dict[str, Any]) -> None:
+    selector = str(_payload.get("element_selector") or "").strip()
+    if selector:
+        await page.evaluate(
+            """(sel) => {
+              var f = document.querySelector(sel);
+              if (f) { f.requestSubmit ? f.requestSubmit() : f.submit(); }
+            }""",
+            selector,
+        )
+        return
     await page.evaluate(
         "var f=document.querySelector('form'); if(f){ f.requestSubmit ? f.requestSubmit() : f.submit(); }"
     )
+
+
+async def _act_searchsubmit(page: Any, payload: Dict[str, Any]) -> None:
+    selector = str(payload.get("element_selector") or 'input[type="search"]').strip()
+    loc = page.locator(selector).first
+    visible = False
+    try:
+        visible = await loc.is_visible(timeout=800)
+    except Exception:
+        pass
+    if not visible:
+        from core.interaction.probes.internal_search_probe import _open_search_panel
+
+        await _open_search_panel(page)
+    await loc.click(timeout=5000)
+    await loc.fill("test", timeout=5000)
+    await loc.press("Enter", timeout=5000)
 
 
 _DEFAULT_ACTIONS: Dict[str, Action] = {
@@ -114,6 +142,7 @@ _DEFAULT_ACTIONS: Dict[str, Action] = {
     "scroll": _act_scroll,
     "pageload": _act_pageload,
     "submit": _act_submit,
+    "searchsubmit": _act_searchsubmit,
 }
 
 

@@ -42,8 +42,17 @@ async def _visible_items(locator, limit: int) -> List[Any]:
 
 async def _element_snapshot(link, *, page_url: str) -> dict:
     try:
-        return await link.evaluate(
+        from core.interaction.discovery.snapshot_attrs import (
+            SNAPSHOT_ATTRS_FN_JS,
+            merge_attrs_into_element,
+        )
+
+        _ = page_url
+        raw = await link.evaluate(
             """(el) => {
+"""
+            + SNAPSHOT_ATTRS_FN_JS
+            + """
                 const clean = (t) => String(t || '').replace(/\\s+/g, ' ').trim();
                 const href = el.href || el.getAttribute('href') || '';
                 const text = clean(el.innerText || el.textContent || '');
@@ -66,6 +75,7 @@ async def _element_snapshot(link, *, page_url: str) -> dict:
                     if (cls) selector += '.' + cls;
                 }
                 const img = el.querySelector && el.querySelector('img[src]');
+                const __aaAttrs = __aaCaptureAttrs(el);
                 return {
                     tag: (el.tagName || '').toLowerCase(),
                     text: text || aria,
@@ -76,9 +86,12 @@ async def _element_snapshot(link, *, page_url: str) -> dict:
                     role: role,
                     parent_container: parentContainer,
                     has_image: Boolean(img),
+                    id: __aaAttrs.id,
+                    data_attrs: __aaAttrs.data_attrs,
                 };
             }"""
         )
+        return merge_attrs_into_element(raw if isinstance(raw, dict) else {})
     except Exception:
         return {"tag": "a", "text": "", "href": "", "selector": "a"}
 

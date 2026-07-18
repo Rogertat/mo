@@ -461,6 +461,16 @@ def filter_inventory_for_search(
                 subtype = str(meta.get("subtype") or meta.get("input_type") or "").lower()
                 if subtype == "search" or "search" in discovery_selector(item).lower():
                     matched.append(item)
+            elif tag == "button":
+                cls = str(element.get("class") or element.get("cls") or "").lower()
+                aria = str(element.get("aria-label") or element.get("ariaLabel") or "").lower()
+                try:
+                    from core.interaction.discovery.gtm_click_segregation import class_has_search_pattern
+                    is_search_button = class_has_search_pattern(cls) or "search" in aria
+                except Exception:
+                    is_search_button = "search" in cls or "search" in aria
+                if is_search_button or "search" in discovery_selector(item).lower():
+                    matched.append(item)
         if len(matched) >= limit:
             break
     return matched
