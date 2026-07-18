@@ -5230,7 +5230,7 @@ class AdvancedAnalyticsAuditEngine:
         title_lower = scenario_title.lower()
         
         # Tag Presence Audit (1.5×)
-        if id_lower in ['adobe_analytics_beacons', 'adobe_analytics_js', 'adobe_launch', 'gtm_tag_presence']:
+        if id_lower in ['adobe_page_view', 'adobe_analytics_beacons', 'adobe_analytics_js', 'adobe_launch', 'gtm_tag_presence']:
             return 'Tag Presence Audit'
 
         # GTM / GA4 mappings
@@ -5557,246 +5557,70 @@ class AdvancedAnalyticsAuditEngine:
         challenge_detected = bool(detection_results.get("challenge_detected", False))
         challenge_reason = detection_results.get("challenge_reason") or "Automated session likely hit anti-bot/interstitial content."
         
-        # Adobe Analytics Beacons
-        scenarios.append({
-            "scenario_id": "adobe_analytics_beacons",
-            "scenario_title": "Adobe Analytics Beacons Detection",
-            "status": (
-                "PASS"
-                if detection_results['adobe_analytics_beacons']
-                else ("WARN" if challenge_detected else "FAIL")
-            ),
-            # Strictly use /b/ss/ calls for Adobe Analytics beacons (Launch/AppMeasurement).
-            "evidence": (
-                detection_results.get('ss_beacon_urls', [])
-                if detection_results['adobe_analytics_beacons']
-                else (detection_results.get("challenge_signals", []) if challenge_detected else [])
-            ),
-            "details": (
-                f"Found {len(detection_results.get('ss_beacon_urls', []))} Adobe Analytics beacons"
-                if detection_results['adobe_analytics_beacons']
-                else (
-                    f"Beacon detection inconclusive due to challenge/interstitial response. {challenge_reason}"
-                    if challenge_detected
-                    else "No Adobe Analytics beacons found"
-                )
-            ),
-            "recommendation": (
-                "Adobe Analytics beacons are properly configured"
-                if detection_results['adobe_analytics_beacons']
-                else (
-                    "Re-run this page with lower concurrency or retry manually; likely anti-bot/interstitial response."
-                    if challenge_detected
-                    else "Implement Adobe Analytics beacon tracking"
-                )
-            )
-        })
-        
-        # Adobe Analytics JavaScript
-        scenarios.append({
-            "scenario_id": "adobe_analytics_js",
-            "scenario_title": "Adobe Analytics JavaScript Objects",
-            "status": (
-                "PASS"
-                if detection_results['adobe_analytics_js']
-                else ("WARN" if challenge_detected else "FAIL")
-            ),
-            "evidence": (
-                [
-                    f"window.s: {detection_results['js_objects'].get('hasS', False)}",
-                    f"AppMeasurement: {detection_results['js_objects'].get('hasAppMeasurement', False)}",
-                ]
-                if detection_results['adobe_analytics_js']
-                else (detection_results.get("challenge_signals", []) if challenge_detected else [])
-            ),
-            "details": (
-                f"JavaScript objects detected: s={detection_results['js_objects'].get('hasS', False)}, AppMeasurement={detection_results['js_objects'].get('hasAppMeasurement', False)}"
-                if detection_results['adobe_analytics_js']
-                else (
-                    f"JavaScript object detection inconclusive due to challenge/interstitial response. {challenge_reason}"
-                    if challenge_detected
-                    else "No Adobe Analytics JavaScript objects found"
-                )
-            ),
-            "recommendation": (
-                "Adobe Analytics JavaScript is properly loaded"
-                if detection_results['adobe_analytics_js']
-                else (
-                    "Re-run this page with lower concurrency or retry manually; likely anti-bot/interstitial response."
-                    if challenge_detected
-                    else "Load Adobe Analytics JavaScript library"
-                )
-            )
-        })
-        
-        launch_script_count = len(detection_results.get("launch_scripts") or [])
-        js_objects = detection_results.get("js_objects") or {}
-        launch_via_satellite = bool(js_objects.get("hasSatellite"))
-        # Adobe Launch Container
-        scenarios.append({
-            "scenario_id": "adobe_launch",
-            "scenario_title": "Adobe Launch Container",
-            "status": (
-                "PASS"
-                if detection_results['adobe_launch']
-                else ("WARN" if challenge_detected else "FAIL")
-            ),
-            "evidence": (
-                detection_results['launch_scripts']
-                if detection_results['adobe_launch']
-                else (detection_results.get("challenge_signals", []) if challenge_detected else [])
-            ),
-            "details": (
-                (
-                    f"Found {launch_script_count} Launch script(s)"
-                    if launch_script_count > 0
-                    else "Adobe Launch container detected via _satellite (Launch script loaded at runtime)"
-                    if launch_via_satellite
-                    else "Adobe Launch container detected"
-                )
-                if detection_results['adobe_launch']
-                else (
-                    f"Launch container detection inconclusive due to challenge/interstitial response. {challenge_reason}"
-                    if challenge_detected
-                    else "No Adobe Launch container found"
-                )
-            ),
-            "recommendation": (
-                "Adobe Launch container is properly configured"
-                if detection_results['adobe_launch']
-                else (
-                    "Re-run this page with lower concurrency or retry manually; likely anti-bot/interstitial response."
-                    if challenge_detected
-                    else "Implement Adobe Launch container"
-                )
-            )
-        })
-        
-        # Adobe DTM (Legacy)
-        scenarios.append({
-            "scenario_id": "adobe_dtm",
-            "scenario_title": "Adobe DTM (Legacy)",
-            "status": "FAIL" if detection_results['adobe_dtm'] else "PASS",
-            "evidence": detection_results['dtm_scripts'] if detection_results['adobe_dtm'] else [],
-            "details": f"Found {len(detection_results['dtm_scripts'])} DTM scripts - DTM is deprecated" if detection_results['adobe_dtm'] else "No Adobe DTM detected - using modern implementation",
-            "recommendation": "Migrate from Adobe DTM to Adobe Launch" if detection_results['adobe_dtm'] else "Adobe DTM not detected - good"
-        })
-        
-        # Multiple Server Call Analysis
-        if detection_results['multiple_server_call_analysis'] and detection_results['multiple_server_call_analysis']['has_issue']:
-            msc = detection_results['multiple_server_call_analysis']
-            scenarios.append({
-                "scenario_id": "multiple_server_calls",
-                "scenario_title": "Multiple Server Call Analysis",
-                "status": "FAIL" if msc['severity'] == 'CRITICAL' else "WARN",
-                "evidence": [
-                    f"Total beacons: {msc['total_beacons']}",
-                    f"Page-view beacons (s.t): {msc.get('page_view_beacons', 0)}",
-                    f"Link beacons (s.tl): {msc.get('link_beacons', 0)}",
-                ],
-                "details": f"Root cause: {msc['root_cause']}",
-                "recommendation": "; ".join(msc['recommendations'][:2])
-            })
-        else:
-            msc = detection_results.get('multiple_server_call_analysis') or {}
-            page_view_count = msc.get('page_view_beacons', 0)
-            link_count = msc.get('link_beacons', 0)
-            scenarios.append({
-                "scenario_id": "multiple_server_calls",
-                "scenario_title": "Multiple Server Call Analysis",
-                "status": "PASS",
-                "evidence": [
-                    f"Page-view beacons (s.t): {page_view_count}",
-                    f"Link beacons (s.tl): {link_count}",
-                ],
-                "details": msc.get(
-                    'message',
-                    'No duplicate page-view beacons detected',
-                ),
-                "recommendation": "Adobe Analytics page-view beacon configuration is optimal"
-            })
-        
-        # RSID Detection
-        scenarios.append({
-            "scenario_id": "rsid_detection",
-            "scenario_title": "RSID Detection and Validation",
-            "status": "PASS" if len(detection_results['rsids_found']) > 0 else "FAIL",
-            "evidence": detection_results['rsids_found'],
-            "details": f"Found {len(detection_results['rsids_found'])} RSID(s): {', '.join(detection_results['rsids_found'])}" if detection_results['rsids_found'] else "No RSID found in beacons",
-            "recommendation": "RSID is properly configured" if detection_results['rsids_found'] else "Add RSID to Adobe Analytics configuration"
-        })
+        # Single combined Adobe page-view check: one /b/ss/ page-view beacon that
+        # carries an RSID and a PageName. Replaces the former separate infrastructure
+        # rows (beacons / JS objects / Launch container / DTM / multiple calls / RSID /
+        # multiple report suite / PageName).
+        ss_beacon_urls = detection_results.get('ss_beacon_urls') or []
+        rsids_found = detection_results.get('rsids_found') or []
+        pagenames_found = [
+            str(p).strip()
+            for p in (detection_results.get('pagenames_found') or [])
+            if str(p or "").strip()
+        ]
+        unique_pagenames = list(dict.fromkeys(pagenames_found))
 
-        # Multiple Report Suite (MRS) Detection - explicit per-URL scenario
-        try:
-            rsids = detection_results.get('rsids_found', []) or []
-            mrs_status = "FAIL" if len(rsids) > 1 else "PASS"
-            mrs_details = (
-                f"Multiple report suites detected on the same page: {', '.join(rsids)}"
-                if len(rsids) > 1
-                else "Single (or no) report suite detected"
-            )
-            # normalize url: ensure https, strip fragments/query
-            normalized_url = (
-                detection_results.get("url")
-                or detection_results.get("page_url")
-                or detection_results.get("final_url")
-                or ""
-            )
-            if normalized_url and not normalized_url.startswith(("http://", "https://")):
-                normalized_url = f"https://{normalized_url}"
-            mrs_evidence = [
-                f"RSIDs: {', '.join(rsids) if rsids else 'none'}",
-                f"__METADATA_SOURCE_URL__:{normalized_url}__"
-            ]
+        has_beacon = len(ss_beacon_urls) > 0
+        has_rsid = len(rsids_found) > 0
+        has_pagename = len(unique_pagenames) > 0
 
-            scenarios.append({
-                "scenario_id": "multiple_report_suite",
-                "scenario_title": "Multiple Report Suite",
-                "status": mrs_status,
-                "evidence": mrs_evidence,
-                "details": mrs_details,
-                "recommendation": "Ensure only one report suite is active per page" if mrs_status == "FAIL" else "No action required",
-                "source_url": normalized_url
-            })
-        except Exception:
-            # Do not block audit if MRS scenario creation fails
-            pass
-        
-        # PageName Detection
-        # Deduplicate pagenames AFTER all beacons have been analyzed
-        # This happens at scenario creation time, not during beacon collection
-        all_pagenames = detection_results['pagenames_found']  # Contains all pagenames from all beacons
-        
-        # Deduplicate while preserving order (first occurrence kept)
-        unique_pagenames = []
-        seen_pagenames = set()
-        for pagename in all_pagenames:
-            # Normalize pagename for comparison (strip whitespace, handle URL encoding)
-            normalized = pagename.strip() if pagename else ""
-            if normalized and normalized not in seen_pagenames:
-                unique_pagenames.append(normalized)
-                seen_pagenames.add(normalized)
-        
-        # Calculate counts
-        unique_count = len(unique_pagenames)
-        total_count = len(all_pagenames)
-        
-        # Build details string showing unique count and names
-        if unique_pagenames:
-            details_text = f"Found {unique_count} unique PageName(s)"
-            if total_count > unique_count:
-                details_text += f" (from {total_count} total beacon(s))"
-            details_text += f": {', '.join(unique_pagenames)}"
+        missing_parts = []
+        if not has_beacon:
+            missing_parts.append("page-view beacon (/b/ss/)")
+        if not has_rsid:
+            missing_parts.append("RSID")
+        if not has_pagename:
+            missing_parts.append("PageName")
+
+        if not missing_parts:
+            page_view_status = "PASS"
+            page_view_details = (
+                f"Adobe Analytics page view captured — RSID: {', '.join(rsids_found)}; "
+                f"PageName: {', '.join(unique_pagenames)}"
+            )
+            page_view_recommendation = "Adobe Analytics page-view tracking is properly configured"
+        elif challenge_detected and not has_beacon:
+            page_view_status = "WARN"
+            page_view_details = (
+                f"Page-view detection inconclusive due to challenge/interstitial response. {challenge_reason}"
+            )
+            page_view_recommendation = (
+                "Re-run this page with lower concurrency or retry manually; likely anti-bot/interstitial response."
+            )
         else:
-            details_text = "No PageName found in beacons"
-        
+            page_view_status = "FAIL"
+            page_view_details = (
+                "Adobe Analytics page view incomplete — missing: " + ", ".join(missing_parts)
+            )
+            page_view_recommendation = (
+                "Send one Adobe Analytics page-view beacon on load with the report suite (RSID) "
+                "and pageName set"
+            )
+
+        page_view_evidence = list(ss_beacon_urls)
+        page_view_evidence.extend(f"RSID: {rsid}" for rsid in rsids_found)
+        page_view_evidence.extend(f"PageName: {name}" for name in unique_pagenames)
+        if not page_view_evidence and challenge_detected:
+            page_view_evidence = list(detection_results.get("challenge_signals") or [])
+
         scenarios.append({
-            "scenario_id": "pagename_detection",
-            "scenario_title": "PageName Detection and Validation",
-            "status": "PASS" if unique_count > 0 else "FAIL",
-            "evidence": all_pagenames,  # Keep all pagenames in evidence for debugging
-            "details": details_text,  # Display only unique pagenames
-            "recommendation": "PageName is properly configured" if unique_count > 0 else "Add PageName to Adobe Analytics configuration"
+            "scenario_id": "adobe_page_view",
+            "scenario_title": "Adobe Analytics Page View",
+            "status": page_view_status,
+            "evidence": page_view_evidence,
+            "details": page_view_details,
+            "recommendation": page_view_recommendation,
+            "interaction_filter_key": "page_load",
         })
         
         # Button Click Tracking (CTA Analysis)

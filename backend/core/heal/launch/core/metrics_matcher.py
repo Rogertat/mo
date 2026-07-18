@@ -25,6 +25,7 @@ EVENT_NAME_KEYS = ("datalayer_event_name", "event_datalayer_event_name")
 
 # Path-root hints for infrastructure audit scenarios (instance-agnostic).
 INFRASTRUCTURE_SCENARIO_PREFERRED_PATH_ROOTS: Dict[str, Set[str]] = {
+    "adobe_page_view": {"page"},
     "pagename_detection": {"page"},
     "adobe_analytics_beacons": {"page"},
     "aep_page_view": {"page"},

@@ -1366,6 +1366,7 @@ function isInfrastructureScenarioId(scenarioId?: string): boolean {
   const sid = String(scenarioId || "").trim().toLowerCase()
   if (!sid) return false
   const infrastructureIds = new Set([
+    "adobe_page_view",
     "adobe_launch",
     "aep_alloy_launch",
     "adobe_analytics_beacons",

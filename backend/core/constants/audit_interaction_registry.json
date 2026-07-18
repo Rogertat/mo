@@ -840,6 +840,14 @@
     },
     {
       "mapping_kind": "scenario_filter_key",
+      "source_key": "adobe_page_view",
+      "target_key": "page_load",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
       "source_key": "adobe_analytics_js",
       "target_key": "page_load",
       "canonical_trigger": null,

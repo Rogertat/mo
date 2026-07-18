@@ -88,6 +88,7 @@ def default_heal_interaction_mapping_rows() -> List[Dict[str, Any]]:
         add(MAPPING_KIND_PATH_ROOT_TO_INTERACTION, path_root, target=interaction)
 
     for scenario_id, issue_types in {
+        "adobe_page_view": ["Tag presence"],
         "adobe_launch": ["Tag presence"],
         "aep_alloy_launch": ["Tag presence"],
         "adobe_analytics_beacons": ["Tag presence"],
@@ -176,6 +177,7 @@ def default_heal_interaction_mapping_rows() -> List[Dict[str, Any]]:
             add(MAPPING_KIND_SCENARIO_ISSUE_TYPE, scenario_id, target=issue_type)
 
     for scenario_id in (
+        "adobe_page_view",
         "adobe_launch",
         "aep_alloy_launch",
         "adobe_analytics_beacons",

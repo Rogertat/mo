@@ -40,6 +40,7 @@ export const DEFAULT_HEAL_INTERACTION_MAPPINGS_API: HealInteractionMappingsApiPa
     "Page Load": ["page"],
   },
   scenario_issue_types: {
+    adobe_page_view: ["Tag presence"],
     adobe_launch: ["Tag presence"],
     aep_alloy_launch: ["Tag presence"],
     adobe_analytics_beacons: ["Tag presence"],
@@ -74,6 +75,7 @@ export const DEFAULT_HEAL_INTERACTION_MAPPINGS_API: HealInteractionMappingsApiPa
     gtm_error_detection: ["Error page"],
   },
   launch_infrastructure_scenario_ids: [
+    "adobe_page_view",
     "adobe_launch",
     "aep_alloy_launch",
     "adobe_analytics_beacons",
