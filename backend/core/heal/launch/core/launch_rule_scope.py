@@ -124,12 +124,27 @@ def _expected_category_literal(contract: TrackingContract) -> str:
     return str(expected.get("category") or expected.get("subtype") or "").strip()
 
 
-def _click_subtype_from_event_js(category_json: str) -> str:
-    """JS that resolves subtype from nested or flat clickInteraction pushes."""
+def _nested_root_js_expr(datalayer_root: str = "") -> str:
+    """
+    JS expression that resolves the nested payload object from a dataLayer push.
+
+    Prefers the contract ``datalayer_root`` (e.g. ``scroll``, ``clickInteraction``),
+    then legacy click/campaign shapes, then the event object itself for flat pushes.
+    """
+    root = str(datalayer_root or "").strip()
+    preferred = f"data[{json.dumps(root)}] || " if root else ""
+    return (
+        f"({preferred}data.clickInteraction || data.internalCampaign || data)"
+    )
+
+
+def _subtype_from_event_js(category_json: str, datalayer_root: str = "") -> str:
+    """JS that resolves subtype/category from nested or flat dataLayer pushes."""
+    root_expr = _nested_root_js_expr(datalayer_root)
     return (
         "var data = event && (event.detail || event);\n"
         "if (!data) return false;\n"
-        "var root = data.clickInteraction || data.internalCampaign || data;\n"
+        f"var root = {root_expr};\n"
         "var subtype = String(\n"
         "  (root && (root.category || root.subtype)) ||\n"
         "  data.category || data.subtype || ''\n"
@@ -145,23 +160,25 @@ def build_datalayer_push_condition_source(
     """
     Custom-code condition body for gcoe datalayer-push rules.
 
-    Filters clickInteraction (and legacy internalcampaignClick) so only the heal
-    row's subtype/category passes — prevents every rule sharing the same eventKey
-    from firing together.
+    Filters dataLayer pushes (clickInteraction, scroll, internalCampaign, etc.)
+    so only the heal row's subtype/category passes — prevents every rule sharing
+    the same eventKey from firing together.
     """
     category = _expected_category_literal(contract)
     filter_key = str(contract.interaction_filter_key or "").strip().lower()
+    datalayer_root = str(contract.datalayer_root or "").strip()
     element = element or {}
 
     if category:
-        return _click_subtype_from_event_js(category)
+        return _subtype_from_event_js(category, datalayer_root)
 
     href = str(element.get("href") or "").strip().lower()
+    root_expr = _nested_root_js_expr(datalayer_root or "clickInteraction")
     if filter_key == "click_phone" or href.startswith("tel:"):
         return (
             "var data = event && (event.detail || event);\n"
             "if (!data) return false;\n"
-            "var root = data.clickInteraction || data.internalCampaign || data;\n"
+            f"var root = {root_expr};\n"
             "var subtype = String(\n"
             "  (root && (root.category || root.subtype)) ||\n"
             "  data.category || data.subtype || ''\n"
@@ -180,7 +197,7 @@ def build_datalayer_push_condition_source(
         return (
             "var data = event && (event.detail || event);\n"
             "if (!data) return false;\n"
-            "var root = data.clickInteraction || data.internalCampaign || data;\n"
+            f"var root = {root_expr};\n"
             "var subtype = String(\n"
             "  (root && (root.category || root.subtype)) ||\n"
             "  data.category || data.subtype || ''\n"
