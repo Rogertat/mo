@@ -52,10 +52,13 @@ JS_OBJECTS_EVAL = """
 })
 """
 
+# Waits for a STRONG platform global. window.dataLayer is deliberately excluded: it is not
+# proof of GTM (any site can create it), so exiting the wait on dataLayer alone could snapshot
+# before window.google_tag_manager attaches and produce a false negative.
 JS_WAIT_FUNCTION = (
     "typeof window._satellite !== 'undefined' || typeof window.s !== 'undefined' || "
     "typeof window.AppMeasurement !== 'undefined' || typeof window.alloy !== 'undefined' || "
-    "typeof window.dataLayer !== 'undefined' || typeof window.google_tag_manager !== 'undefined' || "
+    "typeof window.google_tag_manager !== 'undefined' || "
     "typeof window.gtag !== 'undefined'"
 )
 
@@ -73,6 +76,25 @@ WEBSDK_PRESENT_JS = (
     "() => (typeof window.alloy !== 'undefined') || "
     "(Array.isArray(window.__alloyNS) && window.__alloyNS.length > 0)"
 )
+
+GOOGLE_TAG_PRESENT_JS = (
+    "() => (typeof window.google_tag_manager !== 'undefined') || "
+    "(typeof window.gtag !== 'undefined')"
+)
+
+# Google tags use the same gtag.js loader for GA4 (G-*), Google Ads (AW-*),
+# Floodlight (DC-*), and other destinations. They all map to the product's
+# single GTM/GA audit category, so do not restrict this pattern to G-* IDs.
+def _is_gtag_loader_url(url: str) -> bool:
+    url_lower = url.lower()
+    return bool(
+        re.search(r"/gtag/js(?:\?|$)", url_lower)
+        and re.search(r"[?&]id=[^&]+", url_lower)
+    )
+
+
+def _is_gtm_loader_url(url: str) -> bool:
+    return bool(re.search(r"/gtm\.js(?:\?|$)", url.lower()))
 
 
 class AnalyticsDetectionState:
@@ -157,14 +179,12 @@ class AnalyticsDetectionState:
             if url_str not in self.tealium_requests:
                 self.tealium_requests.append(url_str)
 
-        if ("googletagmanager.com" in url_str and "gtm.js" in url_str) or (
-            "gtm.js" in url_str.lower()
-        ):
+        if _is_gtm_loader_url(url_str):
             self.gtm_seen = True
             if url_str not in self.gtm_requests:
                 self.gtm_requests.append(url_str)
 
-        if "/gtag/js" in url_str and "?id=G-" in url_str:
+        if _is_gtag_loader_url(url_str):
             self.ga_seen = True
             if url_str not in self.ga_requests:
                 self.ga_requests.append(url_str)
@@ -181,7 +201,7 @@ class AnalyticsDetectionState:
         return handle_request
 
     def process_dom_script_src(self, src: str) -> None:
-        """DOM fallback for Launch/DTM script tags."""
+        """DOM fallback for analytics loader script tags."""
         if not isinstance(src, str):
             return
         src_lower = src.lower()
@@ -197,6 +217,16 @@ class AnalyticsDetectionState:
             if src not in self.dtm_scripts:
                 self.dtm_scripts.append(src)
                 self._notify_signal()
+        if _is_gtm_loader_url(src):
+            self.gtm_seen = True
+            if src not in self.gtm_requests:
+                self.gtm_requests.append(src)
+                self._notify_signal()
+        if _is_gtag_loader_url(src):
+            self.ga_seen = True
+            if src not in self.ga_requests:
+                self.ga_requests.append(src)
+                self._notify_signal()
 
     def second_pass_all_requests(self) -> None:
         """Re-scan captured requests for patterns missed in live handler."""
@@ -208,17 +238,10 @@ class AnalyticsDetectionState:
             if is_aep_tracking_url(req_url):
                 if req_url not in self.websdk_edge_requests:
                     self.websdk_edge_requests.append(req_url)
-            if (
-                ("googletagmanager.com" in req_url and "gtm.js" in req_url)
-                or ("gtm.js" in req_url.lower())
-            ) and req_url not in self.gtm_requests:
+            if _is_gtm_loader_url(req_url) and req_url not in self.gtm_requests:
                 self.gtm_requests.append(req_url)
                 self.gtm_seen = True
-            if (
-                "/gtag/js" in req_url
-                and "?id=G-" in req_url
-                and req_url not in self.ga_requests
-            ):
+            if _is_gtag_loader_url(req_url) and req_url not in self.ga_requests:
                 self.ga_requests.append(req_url)
                 self.ga_seen = True
 
@@ -232,13 +255,14 @@ class AnalyticsDetectionState:
             return True
         if not js_check:
             return False
+        # hasDataLayer intentionally excluded: it is not a platform verdict signal, so exiting
+        # early on it could snapshot before the real GTM/gtag globals attach.
         return bool(
             js_check.get("hasS")
             or js_check.get("hasSatellite")
             or js_check.get("hasAppMeasurement")
             or js_check.get("hasAlloy")
             or js_check.get("hasUtag")
-            or js_check.get("hasDataLayer")
             or js_check.get("hasGoogleTagManager")
             or js_check.get("hasGtag")
         )
@@ -277,12 +301,15 @@ def compile_results(
     )
 
     tealium_detected = bool(state.tealium_seen) or bool(js_check.get("hasUtag", False))
+    ga_detected = bool(state.ga_seen) or bool(js_check.get("hasGtag", False))
+    # GTM requires a strong signal: the gtm.js script (network) or the google_tag_manager global.
+    # Google tag/GA4 evidence maps to the same product platform category. window.dataLayer
+    # alone is NOT proof — many non-GTM implementations create it.
     gtm_detected = (
         bool(state.gtm_seen)
-        or bool(js_check.get("hasDataLayer", False))
         or bool(js_check.get("hasGoogleTagManager", False))
+        or ga_detected
     )
-    ga_detected = bool(state.ga_seen) or bool(js_check.get("hasGtag", False))
     launch_detected = len(state.launch_scripts) > 0 or js_check.get("hasSatellite")
 
     logger.info(
