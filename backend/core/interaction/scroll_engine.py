@@ -473,6 +473,40 @@ def _extract_websdk_scroll_percent_from_request(req_url: str, post_data: str = N
                 found_at = found_at3
                 break
 
+    # Pass 4: healed AEP scroll rules stamp the milestone on web.webInteraction.name
+    # (e.g. "25%", "50%", "75%", "100%") — contract Scroll Milestone path.
+    if pct is None:
+        def _dig_name(root, path):
+            cur = root
+            for k in path:
+                if isinstance(k, int):
+                    if not isinstance(cur, list) or k < 0 or k >= len(cur):
+                        return None
+                    cur = cur[k]
+                    continue
+                if not isinstance(cur, dict):
+                    return None
+                cur = cur.get(k)
+            return cur
+
+        for path in (
+            ["events", 0, "xdm", "web", "webInteraction", "name"],
+            ["xdm", "web", "webInteraction", "name"],
+            ["web", "webInteraction", "name"],
+        ):
+            val4 = _dig_name(payload, path)
+            raw = str(val4).strip() if val4 is not None else ""
+            if not raw:
+                continue
+            if re.fullmatch(r"\d{1,3}\s*%?", raw) or re.search(
+                r"\b(25|50|75|100)\s*%", raw, re.I
+            ):
+                pct4 = _parse_percent_int(raw)
+                if pct4 is not None:
+                    pct = pct4
+                    found_at = "$." + ".".join(str(p) for p in path)
+                    break
+
     bucket = _bucket_scroll_percent(pct)
 
     def _dig_any(root, path):

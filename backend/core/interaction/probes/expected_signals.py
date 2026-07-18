@@ -203,6 +203,12 @@ def aep_signal_verdict(
     if not signal:
         return None
     if capture.interaction_count <= 0:
+        if signal == SIGNAL_SEARCH:
+            return (
+                "FAIL",
+                "No AEP interaction tracking captured after search — "
+                "cannot mark Accurate",
+            )
         return None  # nothing tracked at all — legacy FAIL already says exactly that
 
     pushes = _pushes(capture)

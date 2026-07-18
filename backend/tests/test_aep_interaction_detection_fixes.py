@@ -164,6 +164,38 @@ def test_scoped_mixed_keys_only_missing_added():
     assert [s["interaction_filter_key"] for s in added] == ["location"]
 
 
+def test_dedupe_drops_classified_search_when_probe_row_exists():
+    engine = _engine()
+    scenarios = [
+        {
+            "scenario_id": "aep_internal_search_classified",
+            "interaction_filter_key": "search",
+            "status": "INFO",
+        },
+        {
+            "scenario_id": "internal_search_tracking",
+            "interaction_filter_key": "search",
+            "status": "FAIL",
+        },
+    ]
+    out = engine._dedupe_aep_internal_search_scenarios(scenarios)
+    assert {s["scenario_id"] for s in out} == {"internal_search_tracking"}
+
+
+def test_dedupe_keeps_classified_search_when_probe_absent():
+    engine = _engine()
+    scenarios = [
+        {
+            "scenario_id": "aep_internal_search_classified",
+            "interaction_filter_key": "search",
+            "status": "INFO",
+        },
+    ]
+    out = engine._dedupe_aep_internal_search_scenarios(scenarios)
+    assert len(out) == 1
+    assert out[0]["scenario_id"] == "aep_internal_search_classified"
+
+
 def test_unscoped_run_is_unchanged():
     engine = _engine()
     scenarios = [{"scenario_id": "x", "interaction_filter_key": "cta", "status": "PASS"}]

@@ -1,5 +1,7 @@
 """Tests for GA4 batched collect scroll detection (scroll_depth_analyzer)."""
 
+import json
+
 from core.interaction.scroll_engine import (
     GA4_TYPE,
     _aa_beacon_pev2,
@@ -391,3 +393,21 @@ def test_merge_scroll_datalayer_milestones_attaches_to_results():
     )
     assert merged["datalayer_scroll_milestones_all_met"] is True
 
+
+def test_websdk_extract_scroll_percent_from_web_interaction_name():
+    """Healed AEP scroll rules stamp milestones on web.webInteraction.name (25%/50%/…)."""
+    from core.interaction.scroll_engine import _extract_websdk_scroll_percent_from_request
+
+    post = json.dumps({
+        "events": [{
+            "xdm": {
+                "eventType": "web.webinteraction.scroll",
+                "web": {"webInteraction": {"name": "75%", "type": "other"}},
+            }
+        }]
+    })
+    out = _extract_websdk_scroll_percent_from_request(
+        "https://edge.adobedc.net/ee/v1/interact", post
+    )
+    assert out["scroll_percent"] == 75
+    assert out["scroll_bucket"] == 75

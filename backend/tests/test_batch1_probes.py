@@ -1,5 +1,7 @@
 """Tests for Batch 1 planned subtype probes (input, selection, popup overlay)."""
 
+import asyncio
+
 from core.audit.diagnosis_capabilities import get_diagnosis_capabilities
 from core.audit.interaction_filter_defaults import clear_interaction_registry_cache
 from core.audit.interaction_filter_service import sync_registry_audit_interaction_filters
@@ -13,6 +15,7 @@ from core.audit.interaction_scope import (
 from core.interaction.probes.input_probe import (
     INPUT_SUBTYPE_KEYS,
     input_subtype_keys_for_scope,
+    run_input_probe,
 )
 from core.interaction.probes.popup_overlay_probe import (
     POPUP_OVERLAY_SUBTYPE_KEYS,
@@ -39,6 +42,27 @@ def _sync_registry():
 def test_input_subtype_scope_filters():
     runner = InteractionScopeRunner(interaction_scope=["text_input", "cta"])
     assert input_subtype_keys_for_scope(runner) == {"text_input"}
+
+
+def test_input_probe_emits_info_for_absent_radio_in_scope():
+    class _Locator:
+        first = None
+
+        async def count(self):
+            return 0
+
+    class _Page:
+        def locator(self, _selector):
+            return _Locator()
+
+    runner = InteractionScopeRunner(interaction_scope=["radio_button_selection"])
+    scenarios = asyncio.run(run_input_probe(_Page(), scope_runner=runner))
+    assert len(scenarios) == 1
+    row = scenarios[0]
+    assert row["interaction_filter_key"] == "radio_button_selection"
+    assert row["status"] == "INFO"
+    assert row["scenario_id"] == "radio_button_selection_tracking"
+    assert row.get("expected_event_name") == "web.webinteraction.fieldChange"
 
 
 def test_selection_subtype_scope_unrestricted():

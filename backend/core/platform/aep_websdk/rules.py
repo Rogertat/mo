@@ -34,6 +34,18 @@ CUSTOM_CODE_DATA_ELEMENT_DELEGATE = "core::dataElements::custom-code"
 CLICK_NAME_DATA_ELEMENT = "AEP Heal - Click Name"
 CLICK_NAME_TOKEN = f"%{CLICK_NAME_DATA_ELEMENT}%"
 
+# Scroll-depth milestone name (25% / 50% / 75% / 100%) stamped into web.webInteraction.name.
+# The custom-code scroll EVENT sets window.__aepHealScrollPercent immediately before trigger();
+# this DE reads it when the send-event rule resolves the XDM object.
+SCROLL_PERCENT_DATA_ELEMENT = "AEP Heal - Scroll Percent"
+SCROLL_PERCENT_TOKEN = f"%{SCROLL_PERCENT_DATA_ELEMENT}%"
+
+# Internal-search term stamped into web.webInteraction.name (what the visitor typed).
+# The searchsubmit custom-code EVENT sets window.__aepHealSearchTerm + trigger({searchTerm})
+# immediately before fire; this DE reads it when the send-event rule resolves the XDM object.
+SEARCH_TERM_DATA_ELEMENT = "AEP Heal - Search Term"
+SEARCH_TERM_TOKEN = f"%{SEARCH_TERM_DATA_ELEMENT}%"
+
 
 def click_name_resolver_source() -> str:
     """Custom-code DATA ELEMENT source: the clicked control's human name, PII-conscious.
@@ -71,6 +83,59 @@ def click_name_resolver_source() -> str:
         "  } catch (e) { t = 'link'; }\n"
         "}\n"
         "return String(t).slice(0, 100);"
+    )
+
+
+def scroll_percent_resolver_source() -> str:
+    """Custom-code DATA ELEMENT source: the scroll milestone just fired (e.g. ``25%``).
+
+    Prefers ``event.scrollPercent`` when the custom-code EVENT passed it to ``trigger()``,
+    otherwise falls back to ``window.__aepHealScrollPercent`` set by the scroll EVENT source
+    immediately before ``trigger()``. Empty outside a scroll-rule context."""
+    return (
+        "var ev = typeof event !== 'undefined' ? event : null;\n"
+        "if (ev && ev.scrollPercent != null && String(ev.scrollPercent).trim()) {\n"
+        "  return String(ev.scrollPercent).trim();\n"
+        "}\n"
+        "var w = typeof window !== 'undefined' ? window : null;\n"
+        "return (w && w.__aepHealScrollPercent) ? String(w.__aepHealScrollPercent) : '';"
+    )
+
+
+def search_term_resolver_source() -> str:
+    """Custom-code DATA ELEMENT source: the search query the visitor just submitted.
+
+    Resolution order:
+      1. ``event.searchTerm`` from the searchsubmit custom-code EVENT
+      2. ``window.__aepHealSearchTerm`` stamped immediately before ``trigger()``
+      3. Value of the triggering input / nearest search field in a submit form
+    Truncated to 100 chars; empty outside a search-rule context."""
+    return (
+        "function clean(v) {\n"
+        "  return String(v == null ? '' : v).replace(/\\s+/g, ' ').trim().slice(0, 100);\n"
+        "}\n"
+        "var ev = typeof event !== 'undefined' ? event : null;\n"
+        "if (ev && ev.searchTerm != null && clean(ev.searchTerm)) {\n"
+        "  return clean(ev.searchTerm);\n"
+        "}\n"
+        "var w = typeof window !== 'undefined' ? window : null;\n"
+        "if (w && w.__aepHealSearchTerm && clean(w.__aepHealSearchTerm)) {\n"
+        "  return clean(w.__aepHealSearchTerm);\n"
+        "}\n"
+        "var el = ev && (ev.element || (ev.nativeEvent && ev.nativeEvent.target));\n"
+        "if (el) {\n"
+        "  if (el.value != null && clean(el.value)) return clean(el.value);\n"
+        "  var form = el.form || (el.closest && el.closest('form'));\n"
+        "  if (form && form.querySelector) {\n"
+        "    var input = form.querySelector(\n"
+        "      'input[type=\"search\"], input[name=\"q\"], input[name=\"query\"], '\n"
+        "      + 'input[name*=\"search\" i], input[placeholder*=\"search\" i], '\n"
+        "      + 'input[aria-label*=\"search\" i]'\n"
+        "    );\n"
+        "    if (input && input.value != null && clean(input.value)) return clean(input.value);\n"
+        "  }\n"
+        "}\n"
+        "return '';"
     )
 
 
@@ -285,19 +350,22 @@ CORE_FOCUS_EVENT_DELEGATE = "core::events::focus"
 CORE_CUSTOM_CODE_EVENT_DELEGATE = "core::events::custom-code"
 
 # Trigger -> Core extension event delegate. click / submit / window-loaded / enters-viewport /
-# hover are confirmed Core events. Scroll depth has no native Core event, so it maps to
-# enters-viewport (fire when a near-bottom element scrolls into view). "focus" (form-start) uses
-# the REAL Core focus event — live-verified 2026-07-05 against the demo-org Core package v3.3.0:
-# core::events::focus (and ::blur) EXIST with the same settings schema as click (elementSelector,
-# elementProperties, bubble flags); the earlier "Core has no focus event" belief was wrong.
-# "dropdown" and "location" have no distinct Core event — they are clicks on specific controls,
-# so they map to a Core CLICK scoped to the exact controls dropdown_probe / location_probe detect
-# (so the deployed rule actually fires on them, not just resolves to a recipe).
+# hover are confirmed Core events. Scroll depth has no native Core milestone event, so it maps
+# to a custom-code EVENT that fires once per 25/50/75/100% depth (mirrors Adobe Analytics Scroll
+# Depth). "focus" (form-start) uses the REAL Core focus event — live-verified 2026-07-05 against
+# the demo-org Core package v3.3.0: core::events::focus (and ::blur) EXIST with the same settings
+# schema as click (elementSelector, elementProperties, bubble flags); the earlier "Core has no
+# focus event" belief was wrong. "dropdown" and "location" have no distinct Core event — they are
+# clicks on specific controls, so they map to a Core CLICK scoped to the exact controls
+# dropdown_probe / location_probe detect (so the deployed rule actually fires on them, not just
+# resolves to a recipe).
 TRIGGER_EVENT_DELEGATES = {
     "click": CORE_CLICK_EVENT_DELEGATE,
     "pageload": CORE_PAGE_LOAD_EVENT_DELEGATE,
     "submit": CORE_SUBMIT_EVENT_DELEGATE,
-    "scroll": CORE_ENTERS_VIEWPORT_EVENT_DELEGATE,
+    "scroll": CORE_CUSTOM_CODE_EVENT_DELEGATE,
+    # Horizontal product-strip scroll (scrollLeft on .horizontal-scroll-track / #product-scroll).
+    "horizontalscroll": CORE_CUSTOM_CODE_EVENT_DELEGATE,
     "mouseover": CORE_HOVER_EVENT_DELEGATE,
     "focus": CORE_FOCUS_EVENT_DELEGATE,
     "dropdown": CORE_CLICK_EVENT_DELEGATE,
@@ -315,6 +383,8 @@ TRIGGER_EVENT_DELEGATES = {
     # fires trigger() only when started && !submitted. This replaces the old blur/click
     # approximation, which over-fired on every field exit.
     "formabandon": CORE_CUSTOM_CODE_EVENT_DELEGATE,
+    # Standalone search boxes (no wrapping form): Enter in the scoped input fires sendEvent.
+    "searchsubmit": CORE_CUSTOM_CODE_EVENT_DELEGATE,
     # statusMessage family (WBS 9.1): message IMPRESSIONS via enters-viewport — covers both
     # static banners scrolled into view and dynamically-inserted ones (Core's poller sees new
     # elements); an insertion-only MutationObserver would miss static banners.
@@ -393,6 +463,182 @@ def form_abandon_event_source(form_selector: str = "form") -> str:
     )
 
 
+def search_submit_event_source(input_selector: str = 'input[type="search"]') -> str:
+    """Custom-code EVENT source for standalone search boxes (no wrapping ``<form>``).
+
+    Fires ``trigger()`` when the visitor presses Enter in the scoped search input — the same
+    interaction the internal-search probe exercises.
+
+    Uses document-level capture delegation (not ``querySelectorAll`` at rule load) so search
+    inputs revealed after a header toggle — Xerabank / Luma pattern — still receive listeners.
+    """
+    sel = json.dumps(str(input_selector or 'input[type="search"]'))
+    return (
+        "var SELECTOR = " + sel + ";\n"
+        "var lastFire = 0;\n"
+        "function termFrom(el) {\n"
+        "  if (!el) return '';\n"
+        "  if (el.value != null && String(el.value).trim()) {\n"
+        "    return String(el.value).replace(/\\s+/g, ' ').trim().slice(0, 100);\n"
+        "  }\n"
+        "  var form = el.form || (el.closest && el.closest('form'));\n"
+        "  if (form && form.querySelector) {\n"
+        "    try {\n"
+        "      var input = form.querySelector(SELECTOR);\n"
+        "      if (input && input.value != null) {\n"
+        "        return String(input.value).replace(/\\s+/g, ' ').trim().slice(0, 100);\n"
+        "      }\n"
+        "    } catch (e) {}\n"
+        "  }\n"
+        "  return '';\n"
+        "}\n"
+        "function fireSearch(el) {\n"
+        "  var now = Date.now ? Date.now() : +new Date();\n"
+        "  if (now - lastFire < 250) return;\n"
+        "  lastFire = now;\n"
+        "  var term = termFrom(el);\n"
+        "  window.__aepHealSearchTerm = term;\n"
+        "  trigger({ searchTerm: term });\n"
+        "}\n"
+        "function isSearchInput(el) {\n"
+        "  if (!el || el.nodeType !== 1) return false;\n"
+        "  try { return el.matches && el.matches(SELECTOR); } catch (e) { return false; }\n"
+        "}\n"
+        "document.addEventListener('keydown', function (e) {\n"
+        "  if (!isSearchInput(e.target)) return;\n"
+        "  if (e.key === 'Enter' || e.keyCode === 13) { fireSearch(e.target); }\n"
+        "}, true);\n"
+        "document.addEventListener('submit', function (e) {\n"
+        "  var form = e.target;\n"
+        "  if (!form || !form.querySelector) return;\n"
+        "  try {\n"
+        "    var input = form.querySelector(SELECTOR);\n"
+        "    if (input) { fireSearch(input); }\n"
+        "  } catch (err) {}\n"
+        "}, true);"
+    )
+
+
+def scroll_depth_event_source() -> str:
+    """Custom-code EVENT source for scroll-depth milestones (25 / 50 / 75 / 100).
+
+    Fires ``trigger({ scrollPercent: 'N%' })`` once per milestone as the visitor scrolls
+    down (rAF-throttled). Short pages that already cover the full height fire 100% once
+    on load. Sets ``window.__aepHealScrollPercent`` so the Scroll Percent data element can
+    stamp ``web.webInteraction.name`` even if the event detail is not forwarded."""
+    return (
+        "var milestones = [25, 50, 75, 100];\n"
+        "var fired = {};\n"
+        "var ticking = false;\n"
+        "function depthPct() {\n"
+        "  var doc = document.documentElement || {};\n"
+        "  var body = document.body || {};\n"
+        "  var scrollTop = window.pageYOffset || doc.scrollTop || body.scrollTop || 0;\n"
+        "  var view = window.innerHeight || doc.clientHeight || 0;\n"
+        "  var height = Math.max(doc.scrollHeight || 0, body.scrollHeight || 0) - view;\n"
+        "  if (height <= 0) return 100;\n"
+        "  return Math.min(100, Math.round((scrollTop / height) * 100));\n"
+        "}\n"
+        "function check() {\n"
+        "  ticking = false;\n"
+        "  var pct = depthPct();\n"
+        "  for (var i = 0; i < milestones.length; i++) {\n"
+        "    var m = milestones[i];\n"
+        "    if (pct >= m && !fired[m]) {\n"
+        "      fired[m] = true;\n"
+        "      var label = String(m) + '%';\n"
+        "      window.__aepHealScrollPercent = label;\n"
+        "      trigger({ scrollPercent: label });\n"
+        "    }\n"
+        "  }\n"
+        "}\n"
+        "function onScroll() {\n"
+        "  if (!ticking) {\n"
+        "    ticking = true;\n"
+        "    if (window.requestAnimationFrame) window.requestAnimationFrame(check);\n"
+        "    else setTimeout(check, 50);\n"
+        "  }\n"
+        "}\n"
+        "window.addEventListener('scroll', onScroll, { passive: true });\n"
+        "check();"
+    )
+
+
+def horizontal_scroll_depth_event_source() -> str:
+    """Custom-code EVENT source for *horizontal* scroll milestones (25 / 50 / 75 / 100).
+
+    Listens on dedicated horizontal tracks (``.horizontal-scroll-track``, ``#product-scroll``)
+    — NOT the window vertical scroll. Fires once per milestone as ``scrollLeft`` advances;
+    stamps ``window.__aepHealScrollPercent`` as ``H-25%`` / ``H-50%`` / … so reporting and
+    the audit can distinguish from vertical depth (``25%`` / ``50%``).
+    """
+    return (
+        "var SELECTOR = '.horizontal-scroll-track, #product-scroll .horizontal-scroll-track, "
+        "#product-scroll, [data-horizontal-scroll]';\n"
+        "var milestones = [25, 50, 75, 100];\n"
+        "var attached = [];\n"
+        "function attach(el) {\n"
+        "  if (!el || attached.indexOf(el) >= 0) return;\n"
+        "  attached.push(el);\n"
+        "  var fired = {};\n"
+        "  var ticking = false;\n"
+        "  function depthPct() {\n"
+        "    var max = (el.scrollWidth || 0) - (el.clientWidth || 0);\n"
+        "    if (max <= 0) return 0;\n"
+        "    return Math.min(100, Math.round(((el.scrollLeft || 0) / max) * 100));\n"
+        "  }\n"
+        "  function check() {\n"
+        "    ticking = false;\n"
+        "    var pct = depthPct();\n"
+        "    for (var i = 0; i < milestones.length; i++) {\n"
+        "      var m = milestones[i];\n"
+        "      if (pct >= m && !fired[m]) {\n"
+        "        fired[m] = true;\n"
+        "        var label = 'H-' + String(m) + '%';\n"
+        "        window.__aepHealScrollPercent = label;\n"
+        "        trigger({ scrollPercent: label });\n"
+        "      }\n"
+        "    }\n"
+        "  }\n"
+        "  function onScroll() {\n"
+        "    if (!ticking) {\n"
+        "      ticking = true;\n"
+        "      if (window.requestAnimationFrame) window.requestAnimationFrame(check);\n"
+        "      else setTimeout(check, 50);\n"
+        "    }\n"
+        "  }\n"
+        "  el.addEventListener('scroll', onScroll, { passive: true });\n"
+        "  // Wheel with horizontal intent (trackpads / shift+wheel) also advances scrollLeft\n"
+        "  // on overflow-x tracks; listen so milestones still fire when scroll event is muted.\n"
+        "  el.addEventListener('wheel', function () { onScroll(); }, { passive: true });\n"
+        "  check();\n"
+        "}\n"
+        "function scan() {\n"
+        "  var nodes = document.querySelectorAll(SELECTOR);\n"
+        "  for (var i = 0; i < nodes.length; i++) {\n"
+        "    var n = nodes[i];\n"
+        "    attach(n);\n"
+        "    if (n && n.querySelectorAll) {\n"
+        "      var kids = n.querySelectorAll('.horizontal-scroll-track');\n"
+        "      for (var j = 0; j < kids.length; j++) attach(kids[j]);\n"
+        "    }\n"
+        "  }\n"
+        "}\n"
+        "scan();\n"
+        "if (window.MutationObserver) {\n"
+        "  try {\n"
+        "    new MutationObserver(function () { scan(); }).observe(\n"
+        "      document.documentElement || document.body,\n"
+        "      { childList: true, subtree: true }\n"
+        "    );\n"
+        "  } catch (e) {}\n"
+        "}\n"
+        "setTimeout(scan, 500);\n"
+        "setTimeout(scan, 2000);\n"
+        "setTimeout(scan, 5000);"
+    )
+
+
 def event_delegate_for_trigger(trigger: str) -> str:
     """Map a recipe trigger to a Core event delegate id (default: click)."""
     return TRIGGER_EVENT_DELEGATES.get(str(trigger or "").strip().lower(), CORE_CLICK_EVENT_DELEGATE)
@@ -412,6 +658,13 @@ def event_settings_for(trigger: str, element_selector: str = "") -> Dict[str, An
         # custom-code event: the "scoping" lives INSIDE the source (schema allows ONLY
         # {source}; elementSelector would be rejected — additionalProperties: false).
         return {"source": form_abandon_event_source(sel or "form")}
+    if t == "searchsubmit":
+        return {"source": search_submit_event_source(sel or 'input[type="search"]')}
+    if t == "scroll":
+        # custom-code event: milestones live in the source; no elementSelector allowed.
+        return {"source": scroll_depth_event_source()}
+    if t == "horizontalscroll":
+        return {"source": horizontal_scroll_depth_event_source()}
     if not sel:
         return default_event_settings(trigger)
     settings: Dict[str, Any] = {"elementSelector": sel}
@@ -421,8 +674,8 @@ def event_settings_for(trigger: str, element_selector: str = "") -> Dict[str, An
 
 
 def default_event_settings(trigger: str) -> Dict[str, Any]:
-    """Default Core event settings for a trigger. Click/submit need an element selector; scroll
-    (enters-viewport) targets a near-bottom sentinel. Best-effort to spec, not live-validated."""
+    """Default Core event settings for a trigger. Click/submit need an element selector;
+    scroll uses a custom-code milestone source (25/50/75/100)."""
     t = str(trigger or "").strip().lower()
     if t == "click":
         return {
@@ -432,9 +685,12 @@ def default_event_settings(trigger: str) -> Dict[str, Any]:
         }
     if t == "submit":
         return {"elementSelector": "form"}
+    if t == "searchsubmit":
+        return {"source": search_submit_event_source()}
     if t == "scroll":
-        # enters-viewport: fire when a near-bottom element scrolls into view.
-        return {"elementSelector": "footer, .footer, [data-scroll-sentinel]", "frequency": "firstEntry"}
+        return {"source": scroll_depth_event_source()}
+    if t == "horizontalscroll":
+        return {"source": horizontal_scroll_depth_event_source()}
     if t == "mouseover":
         # Widened 2026-07-12 (hover closure run): the audited hover surfaces are not only
         # links/buttons — tooltip triggers, hover-dropdown wraps and zoomable images all
