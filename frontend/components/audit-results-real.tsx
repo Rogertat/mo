@@ -3073,6 +3073,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           healUrl: pendingHeal.url !== "__all__" ? pendingHeal.url : undefined,
           publishEnvironment: healPublishEnvironment,
           originalAuditId: auditData?.id,
+          auditSessionId: auditSessionId || auditData?.audit_session_id,
         }
       )
       setHealPreview(preview)
@@ -3136,6 +3137,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             healUrl: pendingHeal.url !== "__all__" ? pendingHeal.url : undefined,
             publishEnvironment: healPublishEnvironment,
             originalAuditId: auditData?.id,
+            auditSessionId: auditSessionId || auditData?.audit_session_id,
+            defineGoalsContractConfirmed: deployPlatform === "adobe_launch",
           }
         )
         setHealConfirmOpen(false)
@@ -3208,6 +3211,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           healUrl: pendingHeal.url !== "__all__" ? pendingHeal.url : undefined,
           publishEnvironment: healPublishEnvironment,
           originalAuditId: auditData?.id,
+          auditSessionId: auditSessionId || auditData?.audit_session_id,
+          defineGoalsContractConfirmed: deployPlatform === "adobe_launch",
           previewFingerprint:
             deployPlatform === "aep_websdk"
               ? healPreview?.preview_fingerprint

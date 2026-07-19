@@ -480,9 +480,14 @@ async def run_runtime_proof_for_contract(
     interaction_wait_ms: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Execute one heal row proof session on an open Playwright page."""
+    proof_identity = {
+        "contract_source": contract.get("contract_source"),
+        "contract_provenance": dict(contract.get("contract_provenance") or {}),
+    }
     url = normalize_heal_proof_url(contract.get("source_url"))
     if not url:
         return {
+            **proof_identity,
             "storage_key": contract.get("storage_key"),
             "scenario_id": contract.get("scenario_id"),
             "source_url": "",
@@ -520,6 +525,7 @@ async def run_runtime_proof_for_contract(
         await page.wait_for_timeout(wait_ms)
     except Exception as exc:
         return {
+            **proof_identity,
             "storage_key": contract.get("storage_key"),
             "scenario_id": contract.get("scenario_id"),
             "source_url": url,
@@ -535,8 +541,12 @@ async def run_runtime_proof_for_contract(
         }
 
     pushes: List[Any] = []
+    capture_entries: List[Any] = []
     try:
         pushes = await page.evaluate("() => window.__healProofPushes || []")
+        capture_entries = await page.evaluate(
+            "() => window.__healProofCaptureEntries || []"
+        )
     except Exception as exc:
         message = str(exc).lower()
         if "execution context was destroyed" in message or "navigation" in message:
@@ -548,6 +558,8 @@ async def run_runtime_proof_for_contract(
             raise
     if not isinstance(pushes, list):
         pushes = []
+    if not isinstance(capture_entries, list):
+        capture_entries = []
 
     data_layer_paths = _data_layer_paths_from_contract(contract)
     requires_data_layer = bool(contract.get("requires_data_layer_runtime"))
@@ -582,6 +594,7 @@ async def run_runtime_proof_for_contract(
     )
 
     return {
+        **proof_identity,
         "storage_key": contract.get("storage_key"),
         "scenario_id": contract.get("scenario_id"),
         "source_url": url,
@@ -594,6 +607,7 @@ async def run_runtime_proof_for_contract(
         "errors": errors,
         "beacon_urls": beacon_urls,
         "data_layer_pushes": pushes[-5:],
+        "data_layer_candidates": capture_entries[-20:],
     }
 
 

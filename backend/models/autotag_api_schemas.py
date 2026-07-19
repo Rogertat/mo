@@ -54,6 +54,7 @@ class GtmTriggerImplementationRequest(BaseModel):
     heal_rows: List[Dict[str, Any]] = Field(default_factory=list)
     scoped_project_data: Optional[Dict[str, Any]] = None
     original_audit_id: Optional[int] = None
+    audit_session_id: Optional[str] = None
     deploy_request_id: Optional[int] = None  # approval being executed (consume-once)
 
 class AdobeTriggerImplementationRequest(BaseModel):
@@ -70,6 +71,8 @@ class AdobeTriggerImplementationRequest(BaseModel):
     auto_verify: bool = True
     publish_environment: str = "staging"
     original_audit_id: Optional[int] = None
+    audit_session_id: Optional[str] = None
+    define_goals_contract_confirmed: bool = False
     heal_url: Optional[str] = None
     deploy_request_id: Optional[int] = None  # approval being executed (consume-once)
 

@@ -396,6 +396,8 @@ class WorkerResult:
     link_beacons: List[Dict[str, str]] = field(default_factory=list)
     inventory_item: Optional[Dict[str, Any]] = None
     datalayer_pushes: List[Dict[str, Any]] = field(default_factory=list)
+    datalayer_candidates: List[Dict[str, Any]] = field(default_factory=list)
+    capture_window: Dict[str, Any] = field(default_factory=dict)
     selector_info: Dict[str, Any] = field(default_factory=dict)
     miss_reason_code: Optional[str] = None
     miss_reason: Optional[str] = None
@@ -413,6 +415,45 @@ async def _snapshot_heal_proof_pushes(page) -> List[Dict[str, Any]]:
     except Exception:
         pass
     return []
+
+
+async def _snapshot_heal_proof_capture_state(page) -> Dict[str, Any]:
+    """Read namespace-aware capture entries and sequence for one interaction boundary."""
+    try:
+        state = await page.evaluate(
+            """() => {
+              if (typeof window.__healProofResyncLayers === "function") {
+                window.__healProofResyncLayers();
+              }
+              return {
+                sequence: Number(window.__healProofCaptureSequence || 0),
+                monotonic_ms:
+                  window.performance && typeof window.performance.now === "function"
+                    ? window.performance.now()
+                    : 0,
+                entries: Array.isArray(window.__healProofCaptureEntries)
+                  ? window.__healProofCaptureEntries.map((entry) => entry)
+                  : [],
+              };
+            }"""
+        )
+        return dict(state) if isinstance(state, dict) else {}
+    except Exception:
+        return {}
+
+
+def _capture_entry_delta(before: Dict[str, Any], after: Dict[str, Any]) -> List[Dict[str, Any]]:
+    start = int(before.get("sequence") or 0)
+    end = int(after.get("sequence") or 0)
+    entries = after.get("entries") if isinstance(after.get("entries"), list) else []
+    return [
+        dict(entry)
+        for entry in entries
+        if isinstance(entry, dict)
+        and start <= int(entry.get("index", -1)) < end
+        and entry.get("capture_kind") != "existing"
+        and isinstance(entry.get("payload"), dict)
+    ]
 
 
 def _datalayer_push_delta(
@@ -1741,6 +1782,7 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                 interaction_calls.clear()
                 original_url = page.url
                 pushes_before = await _snapshot_heal_proof_pushes(page)
+                capture_before = await _snapshot_heal_proof_capture_state(page)
 
                 # Perform click
                 timeout_occurred = False
@@ -1798,6 +1840,25 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
 
                 pushes_after = await _snapshot_heal_proof_pushes(page)
                 datalayer_pushes = _datalayer_push_delta(pushes_before, pushes_after)
+                capture_after = await _snapshot_heal_proof_capture_state(page)
+                datalayer_candidates = _capture_entry_delta(
+                    capture_before,
+                    capture_after,
+                )
+                capture_window = {
+                    "before_count": int(capture_before.get("sequence") or 0),
+                    "after_count": int(capture_after.get("sequence") or 0),
+                    "start_monotonic_ms": float(
+                        capture_before.get("monotonic_ms") or 0
+                    ),
+                    "end_monotonic_ms": float(
+                        capture_after.get("monotonic_ms") or 0
+                    ),
+                    "navigation_occurred": navigation_occurred,
+                    "popup_occurred": popup_detected,
+                    "route_before": original_url,
+                    "route_after": page.url,
+                }
 
                 # Check for s.tl() link tracking across captured calls in this click window.
                 # Page-view beacons (s.t) must not count as interaction proof.
@@ -1842,6 +1903,8 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                     link_beacons=link_beacons,
                     inventory_item=inventory_item,
                     datalayer_pushes=datalayer_pushes,
+                    datalayer_candidates=datalayer_candidates,
+                    capture_window=capture_window,
                     selector_info=selector_info,
                 )
 
@@ -2232,6 +2295,7 @@ async def run_launch_cta_tracking_with_page(
             interaction_calls.clear()
             original_url = page.url
             pushes_before = await _snapshot_heal_proof_pushes(page)
+            capture_before = await _snapshot_heal_proof_capture_state(page)
 
             timeout_occurred = False
             navigation_occurred = False
@@ -2289,6 +2353,20 @@ async def run_launch_cta_tracking_with_page(
 
             pushes_after = await _snapshot_heal_proof_pushes(page)
             datalayer_pushes = _datalayer_push_delta(pushes_before, pushes_after)
+            capture_after = await _snapshot_heal_proof_capture_state(page)
+            datalayer_candidates = _capture_entry_delta(capture_before, capture_after)
+            capture_window = {
+                "before_count": int(capture_before.get("sequence") or 0),
+                "after_count": int(capture_after.get("sequence") or 0),
+                "start_monotonic_ms": float(
+                    capture_before.get("monotonic_ms") or 0
+                ),
+                "end_monotonic_ms": float(capture_after.get("monotonic_ms") or 0),
+                "navigation_occurred": navigation_occurred,
+                "popup_occurred": popup_detected,
+                "route_before": original_url,
+                "route_after": page.url,
+            }
 
             link_calls = [
                 call
@@ -2365,6 +2443,8 @@ async def run_launch_cta_tracking_with_page(
                     link_beacons=link_beacons,
                     inventory_item=inventory_item,
                     datalayer_pushes=datalayer_pushes,
+                    datalayer_candidates=datalayer_candidates,
+                    capture_window=capture_window,
                     selector_info=selector_info,
                 )
             )

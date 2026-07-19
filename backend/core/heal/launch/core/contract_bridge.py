@@ -35,12 +35,16 @@ HEAL_ROW_CONTRACT_FIELDS = (
     "scenario_title",
     "row_key",
     "storage_key",
+    "audit_session_id",
+    "audit_id",
+    "discovery_id",
     "source_url",
     "url",
     "interaction_filter_key",
     "gap_code",
     "expected_contract",
     "observed_contract",
+    "contract_provenance",
     "element_context",
     "element_metadata",
     "prescriptive_mode",
@@ -705,7 +709,13 @@ def contract_runtime_proof_row(
         "proof_driver_key": proof_driver_key,
         "proof_wait_ms": proof_wait_ms,
         "requires_data_layer_runtime": False,
-        "contract_source": SOURCE_BLUEPRINT_GENERATED,
+        "contract_source": (
+            contract.provenance.get("contract_source")
+            if isinstance(contract.provenance, dict)
+            else None
+        )
+        or SOURCE_BLUEPRINT_GENERATED,
+        "contract_provenance": dict(contract.provenance),
     }
 
 

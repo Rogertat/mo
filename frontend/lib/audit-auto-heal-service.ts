@@ -183,6 +183,8 @@ export type AuditAutoHealOptions = {
   rows?: HealScenarioRow[]
   publishEnvironment?: AdobeLaunchEmbedEnvironment
   originalAuditId?: number
+  auditSessionId?: string
+  defineGoalsContractConfirmed?: boolean
   healUrl?: string
   /** Set when an admin executes an approved request (consume-once binding). */
   deployRequestId?: number
@@ -259,6 +261,14 @@ function buildAepHealRequestBody(
       source_url: row.source_url,
       interaction_filter_key: row.interaction_filter_key,
       element_metadata: row.element_metadata,
+      expected_contract: row.expected_contract,
+      observed_contract: row.observed_contract,
+      contract_provenance: row.contract_provenance,
+      audit_id: options?.originalAuditId,
+      audit_session_id: options?.auditSessionId,
+      discovery_id:
+        row.discovery_id ||
+        (row.element_metadata as { discovery_id?: string } | undefined)?.discovery_id,
     })),
     publish_environment: options?.publishEnvironment || "staging",
     original_audit_id: options?.originalAuditId,
@@ -360,6 +370,8 @@ export async function submitAuditAutoHealRequest(
       deploy_all_goals: options?.deployAllGoals === true,
       publish_environment: options?.publishEnvironment || null,
       original_audit_id: options?.originalAuditId ?? null,
+      audit_session_id: options?.auditSessionId ?? null,
+      define_goals_contract_confirmed: options?.defineGoalsContractConfirmed === true,
       heal_url: healUrl || null,
     },
   })
@@ -429,6 +441,12 @@ export async function runAuditAutoHealDeploy(
             gap_code: row.gap_code,
             expected_contract: row.expected_contract,
             observed_contract: row.observed_contract,
+            contract_provenance: row.contract_provenance,
+            audit_id: options?.originalAuditId,
+            audit_session_id: options?.auditSessionId,
+            discovery_id:
+              row.discovery_id ||
+              (row.element_metadata as { discovery_id?: string } | undefined)?.discovery_id,
             element_context: row.element_context,
             element_metadata: row.element_metadata,
             prescriptive_mode: row.prescriptive_mode,
@@ -438,6 +456,8 @@ export async function runAuditAutoHealDeploy(
           auto_verify: false,
           publish_environment: options?.publishEnvironment || "development",
           original_audit_id: options?.originalAuditId,
+          audit_session_id: options?.auditSessionId,
+          define_goals_contract_confirmed: options?.defineGoalsContractConfirmed === true,
           heal_url: options?.healUrl || healRows.find((row) => row.source_url)?.source_url,
           deploy_request_id: options?.deployRequestId,
         }),

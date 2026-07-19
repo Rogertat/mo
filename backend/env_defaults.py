@@ -61,6 +61,15 @@ def env_tags_mode() -> str:
     return value if value in _VALID_TAGS_MODES else _DEFAULT_TAGS_MODE
 
 
+def env_adobe_heal_legacy_contract_publish_enabled() -> bool:
+    """Compatibility escape hatch; default-off and recorded in each manifest."""
+    value = _first_non_blank(
+        os.getenv("ADOBE_HEAL_ALLOW_LEGACY_CONTRACT_PUBLISH"),
+        "false",
+    ).lower()
+    return value in {"1", "true", "yes", "on"}
+
+
 def env_deploy_notifications_enabled() -> bool:
     """Whether deploy-request approval emails actually send (default OFF).
 

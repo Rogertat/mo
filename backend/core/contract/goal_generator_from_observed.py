@@ -114,6 +114,35 @@ def _read_observed_pushes(row: Dict[str, Any]) -> List[Dict[str, Any]]:
     return []
 
 
+def _read_observed_candidates(row: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Read namespace-aware capture envelopes, falling back to legacy raw pushes."""
+    for source in (
+        row,
+        row.get("element_metadata") if isinstance(row.get("element_metadata"), dict) else None,
+    ):
+        if not isinstance(source, dict):
+            continue
+        observed = source.get("observed_contract")
+        if not isinstance(observed, dict):
+            continue
+        for key in ("datalayer_candidates", "capture_entries"):
+            entries = observed.get(key)
+            if isinstance(entries, list):
+                return [
+                    dict(item)
+                    for item in entries
+                    if isinstance(item, dict) and isinstance(item.get("payload"), dict)
+                ]
+        pushes = observed.get("datalayer_pushes")
+        if isinstance(pushes, list):
+            return [
+                {"index": index, "payload": dict(item)}
+                for index, item in enumerate(pushes)
+                if isinstance(item, dict)
+            ]
+    return []
+
+
 def _infer_interaction_filter_key(row: Dict[str, Any]) -> str:
     explicit = str(row.get("interaction_filter_key") or "").strip()
     if explicit:
@@ -138,6 +167,71 @@ def _infer_interaction_filter_key(row: Dict[str, Any]) -> str:
     if "page load" in category or "pageload" in category:
         return "page_load"
     return "cta"
+
+
+def _build_row_provenance(
+    row: Dict[str, Any],
+    classification: Dict[str, Any],
+    interaction_filter_key: str,
+) -> Dict[str, Any]:
+    from core.contract.provenance import (
+        build_site_observed_provenance,
+        legacy_provenance,
+    )
+
+    selected = classification.get("selected_candidate")
+    payload = classification.get("selected_payload")
+    if not isinstance(selected, dict) or not isinstance(payload, dict):
+        return legacy_provenance()
+    observed = row.get("observed_contract")
+    if not isinstance(observed, dict):
+        metadata = row.get("element_metadata")
+        observed = metadata.get("observed_contract") if isinstance(metadata, dict) else {}
+    observed = observed if isinstance(observed, dict) else {}
+    metadata = row.get("element_metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    capture_window = observed.get("capture_window")
+    if not isinstance(capture_window, dict):
+        capture_window = {}
+    selection = dict(classification.get("selection") or {})
+    element_context = row.get("element_context")
+    element_context = element_context if isinstance(element_context, dict) else {}
+    selector = str(
+        metadata.get("selector")
+        or element_context.get("selector")
+        or ""
+    ).strip()
+    if selector:
+        selection["selector"] = selector
+    return build_site_observed_provenance(
+        payload=payload,
+        audit_session_id=str(
+            row.get("audit_session_id") or observed.get("audit_session_id") or ""
+        ),
+        audit_id=row.get("audit_id", observed.get("audit_id")),
+        scenario_id=str(row.get("scenario_id") or observed.get("scenario_id") or ""),
+        row_key=str(
+            row.get("row_key")
+            or row.get("storage_key")
+            or observed.get("row_key")
+            or ""
+        ),
+        discovery_id=str(
+            row.get("discovery_id")
+            or metadata.get("discovery_id")
+            or observed.get("discovery_id")
+            or ""
+        ),
+        source_url=str(
+            row.get("source_url") or row.get("url") or observed.get("source_url") or ""
+        ),
+        interaction_filter_key=interaction_filter_key,
+        data_layer_namespace=str(selected.get("namespace") or ""),
+        captured_at=str(selected.get("captured_at") or ""),
+        capture_window=capture_window,
+        candidate_evidence=list(classification.get("candidates") or []),
+        selection=selection,
+    )
 
 
 def _event_name_from_push(push: Dict[str, Any]) -> str:
@@ -312,6 +406,89 @@ def select_site_interaction_push(
     return best
 
 
+def classify_site_interaction_candidates(
+    candidates: List[Dict[str, Any]],
+    interaction_filter_key: str = "",
+) -> Dict[str, Any]:
+    """Preserve and score every capture candidate with deterministic explanations."""
+    family = _interaction_family(interaction_filter_key)
+    from core.contract.provenance import sanitize_capture_value
+
+    evidence: List[Dict[str, Any]] = []
+    best_position: Optional[int] = None
+    best_score: Optional[Tuple[int, int, int]] = None
+
+    for position, candidate in enumerate(candidates or []):
+        if not isinstance(candidate, dict):
+            continue
+        payload = candidate.get("payload")
+        if not isinstance(payload, dict):
+            payload = candidate
+        payload = sanitize_capture_value(payload)
+        if not isinstance(payload, dict):
+            continue
+        event_name = _event_name_from_push(payload)
+        preexisting = candidate.get("capture_kind") == "existing"
+        skipped = preexisting or _is_skipped_site_event(
+            event_name, interaction_filter_key
+        )
+        recency = int(candidate.get("index", position) or 0)
+        score = _site_push_priority(
+            payload,
+            interaction_filter_key,
+            recency_index=recency,
+        )
+        item = {
+            "index": recency,
+            "namespace": candidate.get("namespace"),
+            "captured_at": candidate.get("captured_at"),
+            "monotonic_ms": candidate.get("monotonic_ms"),
+            "capture_kind": candidate.get("capture_kind"),
+            "payload": payload,
+            "event_name": event_name,
+            "scores": {
+                "family_match": not skipped,
+                "structured_root": score[0],
+                "event_name_quality": score[1],
+                "recency": score[2],
+            },
+            "selected": False,
+            "rejection_reason": (
+                "preexisting_outside_interaction_window"
+                if preexisting
+                else ("cross_family_or_noise" if skipped else None)
+            ),
+        }
+        evidence.append(item)
+        if not skipped and (best_score is None or score > best_score):
+            best_score = score
+            best_position = len(evidence) - 1
+
+    if best_position is not None:
+        evidence[best_position]["selected"] = True
+        evidence[best_position]["rejection_reason"] = None
+        for position, item in enumerate(evidence):
+            if position != best_position and item["rejection_reason"] is None:
+                item["rejection_reason"] = "lower_deterministic_score"
+
+    selected = evidence[best_position] if best_position is not None else None
+    return {
+        "selected_payload": dict(selected["payload"]) if selected else None,
+        "selected_candidate": dict(selected) if selected else None,
+        "candidates": evidence,
+        "selection": {
+            "policy_version": "launch-contract-v1",
+            "interaction_family": family,
+            "selected_index": selected.get("index") if selected else None,
+            "score_order": [
+                "structured_root",
+                "event_name_quality",
+                "recency",
+            ],
+        },
+    }
+
+
 def prefer_site_contract(
     blueprint_contract: Optional[TrackingContract],
     pushes: List[Dict[str, Any]],
@@ -478,8 +655,8 @@ def apply_site_observed_to_heal_row(row: Dict[str, Any]) -> Dict[str, Any]:
     """
     if not isinstance(row, dict):
         return row
-    pushes = _read_observed_pushes(row)
-    if not pushes:
+    candidates = _read_observed_candidates(row)
+    if not candidates:
         return row
 
     from core.contract.goal_generator import contract_from_dict
@@ -491,9 +668,14 @@ def apply_site_observed_to_heal_row(row: Dict[str, Any]) -> Dict[str, Any]:
         else None
     )
     filter_key = _infer_interaction_filter_key(row)
+    classification = classify_site_interaction_candidates(
+        candidates,
+        interaction_filter_key=filter_key,
+    )
+    selected_payload = classification.get("selected_payload")
     preferred = prefer_site_contract(
         existing,
-        pushes,
+        [selected_payload] if isinstance(selected_payload, dict) else [],
         interaction_filter_key=filter_key,
         scenario_id=str(row.get("scenario_id") or "").strip() or None,
         audit_logger=None,
@@ -508,7 +690,9 @@ def apply_site_observed_to_heal_row(row: Dict[str, Any]) -> Dict[str, Any]:
         return enriched
     enriched = dict(row)
     enriched["interaction_filter_key"] = filter_key or preferred.interaction_filter_key
+    preferred.provenance = _build_row_provenance(row, classification, filter_key)
     enriched["expected_contract"] = preferred.to_api_dict()
+    enriched["contract_provenance"] = dict(preferred.provenance)
     return enriched
 
 
@@ -610,8 +794,8 @@ def infer_contracts_from_heal_rows(
     for row in heal_rows:
         if not isinstance(row, dict):
             continue
-        pushes = _read_observed_pushes(row)
-        if not pushes:
+        candidates = _read_observed_candidates(row)
+        if not candidates:
             continue
 
         filter_key = _infer_interaction_filter_key(row)
@@ -620,9 +804,12 @@ def infer_contracts_from_heal_rows(
         category = str(row.get("category") or "").strip() or None
         issue_types = [category] if category else []
 
-        # One best site push per heal row — avoid GA4/display-label synthetics
-        # generating parallel contracts alongside the real client data-layer event.
-        selected = select_site_interaction_push(pushes, interaction_filter_key=filter_key)
+        # One best site push per heal row, while retaining the full scored evidence.
+        classification = classify_site_interaction_candidates(
+            candidates,
+            interaction_filter_key=filter_key,
+        )
+        selected = classification.get("selected_payload")
         candidate_pushes = [selected] if selected is not None else []
 
         for push in candidate_pushes:
@@ -637,6 +824,11 @@ def infer_contracts_from_heal_rows(
             )
             if contract is None:
                 continue
+            contract.provenance = _build_row_provenance(
+                row,
+                classification,
+                filter_key,
+            )
             dedupe_key = (
                 str(contract.interaction_filter_key or "").lower(),
                 str(contract.datalayer_event_name or "").lower(),
@@ -690,6 +882,6 @@ def generate_from_observed_heal_rows(
 def heal_rows_have_observed_pushes(heal_rows: List[Dict[str, Any]]) -> bool:
     """Return True when any heal row carries non-empty observed datalayer_pushes."""
     for row in heal_rows:
-        if _read_observed_pushes(row):
+        if _read_observed_candidates(row):
             return True
     return False

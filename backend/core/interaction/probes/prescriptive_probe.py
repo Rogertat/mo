@@ -689,6 +689,8 @@ async def _evaluate_probe_interaction_core(
                 if capture.datalayer_pushes or capture.beacons:
                     healed["observed_contract"] = {
                         "datalayer_pushes": list(capture.datalayer_pushes),
+                        "datalayer_candidates": list(capture.datalayer_candidates),
+                        "capture_window": dict(capture.capture_window),
                         "beacons": [
                             {"url": b.url, "post_data": b.post_data} for b in capture.beacons
                         ],
@@ -727,6 +729,8 @@ async def _evaluate_probe_interaction_core(
             if capture.datalayer_pushes:
                 scenario["observed_contract"] = {
                     "datalayer_pushes": list(capture.datalayer_pushes),
+                    "datalayer_candidates": list(capture.datalayer_candidates),
+                    "capture_window": dict(capture.capture_window),
                     "beacons": [
                         {"url": b.url, "post_data": b.post_data} for b in capture.beacons
                     ],
@@ -811,6 +815,8 @@ async def _evaluate_probe_interaction_core(
         if capture.datalayer_pushes:
             scenario["observed_contract"] = {
                 "datalayer_pushes": list(capture.datalayer_pushes),
+                "datalayer_candidates": list(capture.datalayer_candidates),
+                "capture_window": dict(capture.capture_window),
                 "beacons": [
                     {"url": b.url, "post_data": b.post_data} for b in capture.beacons
                 ],
@@ -1169,6 +1175,8 @@ def enrich_form_scenario_prescriptive(
 
     beacons: List[Dict[str, str]] = []
     pushes: List[Dict[str, Any]] = []
+    capture_candidates: List[Dict[str, Any]] = []
+    capture_window: Dict[str, Any] = {}
     for hit in hits or []:
         if not isinstance(hit, dict):
             continue
@@ -1184,6 +1192,13 @@ def enrich_form_scenario_prescriptive(
         hit_event = str(hit.get("event") or hit.get("eventName") or "").strip()
         if hit_event:
             pushes.append({"event": hit_event})
+        raw_candidates = hit.get("datalayer_candidates")
+        if isinstance(raw_candidates, list):
+            capture_candidates.extend(
+                dict(item) for item in raw_candidates if isinstance(item, dict)
+            )
+        if isinstance(hit.get("capture_window"), dict):
+            capture_window.update(hit["capture_window"])
 
     for push in datalayer_pushes or []:
         if isinstance(push, dict):
@@ -1254,7 +1269,12 @@ def enrich_form_scenario_prescriptive(
             "fallback is disabled."
         )
         if pushes:
-            scenario["observed_contract"] = {"datalayer_pushes": pushes, "beacons": beacons}
+            scenario["observed_contract"] = {
+                "datalayer_pushes": pushes,
+                "datalayer_candidates": capture_candidates,
+                "capture_window": capture_window,
+                "beacons": beacons,
+            }
         return scenario
 
     expected = site_expected
@@ -1293,6 +1313,8 @@ def enrich_form_scenario_prescriptive(
     if phase_pushes or pushes:
         scenario["observed_contract"] = {
             "datalayer_pushes": phase_pushes or pushes,
+            "datalayer_candidates": capture_candidates,
+            "capture_window": capture_window,
             "beacons": beacons,
         }
     return scenario
@@ -1803,6 +1825,14 @@ def enrich_cta_scenario_prescriptive(
 
     beacons = list(link_beacons or [])
     pushes = list(getattr(worker_result, "datalayer_pushes", None) or [])
+    candidates = list(getattr(worker_result, "datalayer_candidates", None) or [])
+    capture_window = dict(getattr(worker_result, "capture_window", None) or {})
+    if candidates:
+        pushes = [
+            dict(candidate["payload"])
+            for candidate in candidates
+            if isinstance(candidate, dict) and isinstance(candidate.get("payload"), dict)
+        ]
     observed = build_observed_tracking(beacons=beacons, datalayer_pushes=pushes)
     if observed.tracking_count == 0 and int(getattr(worker_result, "tracking_calls", 0) or 0) == 0:
         observed = build_observed_tracking(datalayer_pushes=pushes)
@@ -1844,6 +1874,8 @@ def enrich_cta_scenario_prescriptive(
             if pushes or beacons:
                 healed["observed_contract"] = {
                     "datalayer_pushes": pushes,
+                    "datalayer_candidates": candidates,
+                    "capture_window": capture_window,
                     "beacons": beacons,
                 }
             return healed
@@ -1907,6 +1939,8 @@ def enrich_cta_scenario_prescriptive(
     if pushes:
         scenario["observed_contract"] = {
             "datalayer_pushes": pushes,
+            "datalayer_candidates": candidates,
+            "capture_window": capture_window,
             "beacons": beacons,
         }
     return scenario

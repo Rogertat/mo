@@ -62,6 +62,7 @@ def build_heal_manifest_from_completion(
         "rolled_back": False,
         "created": manifest_source.get("created") or {"rules": [], "data_elements": []},
         "updated": manifest_source.get("updated") or {"rules": [], "data_elements": []},
+        "contract_provenance": manifest_source.get("contract_provenance") or {},
     }
     if resolved_property_id:
         heal_manifest["property_id"] = resolved_property_id

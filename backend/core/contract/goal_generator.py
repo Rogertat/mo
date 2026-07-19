@@ -128,6 +128,8 @@ def contract_from_dict(payload: Dict[str, Any]) -> Optional[TrackingContract]:
     key = str(payload.get("interaction_filter_key") or "").strip()
     if not key:
         return None
+    from core.contract.provenance import normalize_provenance
+
     return TrackingContract(
         discovery_id=payload.get("discovery_id"),
         interaction_filter_key=key,
@@ -142,6 +144,7 @@ def contract_from_dict(payload: Dict[str, Any]) -> Optional[TrackingContract]:
         scenario_id=payload.get("scenario_id"),
         coarse_interaction=payload.get("coarse_interaction"),
         issue_types=list(payload.get("issue_types") or []),
+        provenance=normalize_provenance(payload.get("provenance")),
     )
 
 
@@ -203,6 +206,7 @@ def generate_metric_from_contract(contract: TrackingContract) -> Dict[str, Any]:
             "interaction_filter_key": contract.interaction_filter_key,
             "scenario_id": contract.scenario_id,
             "platform": contract.platform,
+            "contract_provenance": dict(contract.provenance),
             "push_target": (
                 "dataLayer"
                 if str(contract.platform or "").strip().lower() == "gtm"

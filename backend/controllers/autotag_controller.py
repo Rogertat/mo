@@ -3752,7 +3752,17 @@ async def trigger_adobe_implementation(
                 heal_url=request.heal_url,
             ),
             "heal_url": request.heal_url,
+            "define_goals_contract_confirmed": bool(
+                request.define_goals_contract_confirmed
+            ),
         }
+        for heal_row in heal_context_preview["heal_rows"]:
+            if not isinstance(heal_row, dict):
+                continue
+            if request.original_audit_id and not heal_row.get("audit_id"):
+                heal_row["audit_id"] = request.original_audit_id
+            if request.audit_session_id and not heal_row.get("audit_session_id"):
+                heal_row["audit_session_id"] = request.audit_session_id
 
         complete_details = db.exec(
             select(ProjectCompleteDetailsDB).where(
@@ -3814,6 +3824,8 @@ async def trigger_adobe_implementation(
         }
         if request.original_audit_id:
             heal_context["original_audit_id"] = request.original_audit_id
+        if request.audit_session_id:
+            heal_context["audit_session_id"] = request.audit_session_id
         heal_plan = build_adobe_deploy_plan(project_data, heal_context)
         scoped_project_data = heal_plan.get("scoped_project_data") or resolve_scoped_project_data_for_heal(
             project_data, heal_context

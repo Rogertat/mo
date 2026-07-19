@@ -1,0 +1,283 @@
+"""Phase 1 contract provenance unit tests."""
+
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+
+from core.contract.goal_generator_from_observed import (
+    apply_site_observed_to_heal_row,
+    classify_site_interaction_candidates,
+)
+from core.contract.provenance import (
+    assess_contract_provenance,
+    build_site_observed_provenance,
+    canonical_payload_json,
+    evaluate_staleness,
+    normalize_provenance,
+    payload_hash,
+    verify_payload_hash,
+    validate_heal_rows_for_publish,
+)
+from core.heal.launch.deploy.deploy_orchestrator import (
+    prepare_heal_deploy_context,
+    run_heal_library_publish,
+)
+
+
+def _complete_provenance(payload):
+    return build_site_observed_provenance(
+        payload=payload,
+        audit_session_id="audit_session_1",
+        audit_id=123,
+        scenario_id="button_click_1",
+        row_key="row-1",
+        discovery_id="discovery-1",
+        source_url="https://example.com/products/",
+        interaction_filter_key="button_click",
+        data_layer_namespace="adobeDataLayer",
+        captured_at="2026-07-19T12:00:00Z",
+        capture_window={
+            "before_count": 4,
+            "after_count": 6,
+            "start_monotonic_ms": 1000,
+            "end_monotonic_ms": 1800,
+        },
+        candidate_evidence=[
+            {
+                "index": 5,
+                "namespace": "adobeDataLayer",
+                "payload": payload,
+                "selected": True,
+            }
+        ],
+    )
+
+
+def test_canonical_hash_is_stable_across_key_order():
+    first = {"event": "ctaClick", "click": {"label": "Buy", "count": 1}}
+    second = {"click": {"count": 1, "label": "Buy"}, "event": "ctaClick"}
+    assert canonical_payload_json(first) == canonical_payload_json(second)
+    assert payload_hash(first) == payload_hash(second)
+    assert verify_payload_hash(second, payload_hash(first)) is True
+
+
+def test_missing_provenance_is_legacy_unverified():
+    provenance = normalize_provenance(None)
+    assert provenance["contract_source"] == "legacy_unverified"
+    assert provenance["publish_authorized"] is False
+
+
+def test_staleness_reports_all_changed_identity_fields():
+    provenance = _complete_provenance({"event": "ctaClick"})
+    result = evaluate_staleness(
+        provenance,
+        audit_id=124,
+        source_url="https://example.com/checkout",
+        discovery_id="different",
+        data_layer_namespace="dataLayer",
+    )
+    assert result["stale"] is True
+    assert set(result["reasons"]) >= {
+        "audit_revision_changed",
+        "source_route_changed",
+        "discovery_identity_changed",
+        "data_layer_namespace_changed",
+    }
+
+
+def test_candidate_classification_retains_selected_and_rejected_pushes():
+    result = classify_site_interaction_candidates(
+        [
+            {
+                "index": 4,
+                "namespace": "dataLayer",
+                "payload": {"event": "pageLoad", "page": {"name": "Home"}},
+            },
+            {
+                "index": 5,
+                "namespace": "adobeDataLayer",
+                "payload": {
+                    "event": "ctaClick",
+                    "clickInteraction": {"label": "Buy"},
+                },
+            },
+        ],
+        interaction_filter_key="button_click",
+    )
+    assert result["selected_payload"]["event"] == "ctaClick"
+    assert len(result["candidates"]) == 2
+    assert result["candidates"][0]["rejection_reason"] == "cross_family_or_noise"
+    assert result["candidates"][1]["selected"] is True
+
+
+def test_complete_capture_builds_site_observed_contract_provenance():
+    payload = {
+        "event": "ctaClick",
+        "clickInteraction": {"label": "Buy", "category": "button_click"},
+    }
+    row = {
+        "audit_session_id": "audit_session_1",
+        "audit_id": 123,
+        "scenario_id": "button_click_1",
+        "row_key": "row-1",
+        "discovery_id": "discovery-1",
+        "source_url": "https://example.com/products",
+        "interaction_filter_key": "button_click",
+        "observed_contract": {
+            "datalayer_pushes": [payload],
+            "datalayer_candidates": [
+                {
+                    "index": 4,
+                    "namespace": "adobeDataLayer",
+                    "captured_at": "2026-07-19T12:00:00Z",
+                    "monotonic_ms": 1400,
+                    "payload": payload,
+                }
+            ],
+            "capture_window": {
+                "before_count": 4,
+                "after_count": 5,
+                "start_monotonic_ms": 1000,
+                "end_monotonic_ms": 1800,
+            },
+        },
+    }
+    enriched = apply_site_observed_to_heal_row(row)
+    provenance = enriched["expected_contract"]["provenance"]
+    assert provenance["contract_source"] == "site_observed"
+    assert provenance["publish_authorized"] is True
+    assert verify_payload_hash(payload, provenance["payload_hash"])
+    assert provenance["candidate_evidence"][0]["namespace"] == "adobeDataLayer"
+
+
+def test_publish_assessment_recomputes_hash_and_ignores_stored_authorization():
+    payload = {"event": "ctaClick", "clickInteraction": {"label": "Buy"}}
+    provenance = _complete_provenance(payload)
+    provenance["publish_authorized"] = True
+    contract = {"provenance": provenance}
+
+    accepted = assess_contract_provenance(
+        contract,
+        audit_id=123,
+        source_url="https://example.com/products?campaign=summer",
+        discovery_id="discovery-1",
+        data_layer_namespace="adobeDataLayer",
+    )
+    assert accepted["publish_authorized"] is True
+
+    contract["provenance"]["candidate_evidence"][0]["payload"]["event"] = "tampered"
+    rejected = assess_contract_provenance(
+        contract,
+        audit_id=123,
+        source_url="https://example.com/products",
+        discovery_id="discovery-1",
+        data_layer_namespace="adobeDataLayer",
+    )
+    assert rejected["publish_authorized"] is False
+    assert "payload_hash_mismatch" in rejected["reasons"]
+
+
+def test_legacy_publish_requires_confirmation_or_feature_flag_exception():
+    contract = {"provenance": None}
+    assert not assess_contract_provenance(contract)["publish_authorized"]
+    exception = assess_contract_provenance(
+        contract,
+        allow_legacy_exception=True,
+    )
+    assert exception["publish_authorized"] is True
+    assert exception["authorization_basis"] == "legacy_feature_flag_exception"
+    accepted = assess_contract_provenance(
+        contract,
+        allow_legacy_exception=True,
+        define_goals_confirmed=True,
+    )
+    assert accepted["publish_authorized"] is True
+
+
+def test_heal_row_validation_enriches_retained_capture_before_publish():
+    payload = {"event": "ctaClick", "clickInteraction": {"label": "Buy"}}
+    row = {
+        "scenario_id": "button_click_1",
+        "row_key": "row-1",
+        "discovery_id": "discovery-1",
+        "source_url": "https://example.com/products",
+        "interaction_filter_key": "button_click",
+        "observed_contract": {
+            "datalayer_candidates": [
+                {
+                    "index": 1,
+                    "namespace": "adobeDataLayer",
+                    "captured_at": "2026-07-19T12:00:00Z",
+                    "monotonic_ms": 1200,
+                    "payload": payload,
+                }
+            ],
+            "capture_window": {
+                "before_count": 1,
+                "after_count": 2,
+                "start_monotonic_ms": 1000,
+                "end_monotonic_ms": 1500,
+            },
+        },
+    }
+    rows, validation = validate_heal_rows_for_publish(
+        [row],
+        audit_id=123,
+        audit_session_id="audit_session_1",
+    )
+    assert validation["publish_authorized"] is True
+    assert rows[0]["expected_contract"]["provenance"]["audit_id"] == 123
+
+
+def test_deploy_mutation_is_blocked_for_unverified_contract():
+    request = SimpleNamespace(
+        heal_context={
+            "scenario_ids": ["button_click_1"],
+            "heal_rows": [
+                {
+                    "scenario_id": "button_click_1",
+                    "expected_contract": {
+                        "interaction_filter_key": "button_click",
+                        "datalayer_event_name": "ctaClick",
+                    },
+                }
+            ],
+        },
+        xdr_config={},
+        existing_property_id="PR123",
+    )
+    service = SimpleNamespace(_get_config_data=lambda _: {"goals": []})
+    with pytest.raises(HTTPException) as exc_info:
+        prepare_heal_deploy_context(request, service)
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.detail["code"] == "contract_provenance_not_authorized"
+
+
+@pytest.mark.asyncio
+async def test_library_publish_rechecks_manifest_provenance_gate():
+    class _Service:
+        async def publish_launch_library(self, *args, **kwargs):
+            raise AssertionError("publish API must not be called")
+
+    with pytest.raises(HTTPException) as exc_info:
+        await run_heal_library_publish(
+            _Service(),
+            access_token="token",
+            credentials=object(),
+            property_id="PR123",
+            environments_result=[],
+            heal_context={},
+            deploy_manifest={
+                "contract_provenance": {
+                    "validation": {
+                        "publish_authorized": False,
+                        "blockers": [{"reasons": ["payload_hash_mismatch"]}],
+                    }
+                }
+            },
+            rules_to_create=[],
+            rules_results=[],
+            data_element_results=[],
+        )
+    assert exc_info.value.status_code == 409

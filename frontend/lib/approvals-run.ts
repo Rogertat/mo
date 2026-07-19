@@ -51,6 +51,10 @@ export async function runApprovedDeployRequest(
         (payload.publish_environment as AdobeLaunchEmbedEnvironment | null) || undefined,
       originalAuditId:
         typeof payload.original_audit_id === "number" ? payload.original_audit_id : undefined,
+      auditSessionId:
+        typeof payload.audit_session_id === "string" ? payload.audit_session_id : undefined,
+      defineGoalsContractConfirmed:
+        payload.define_goals_contract_confirmed === true,
       healUrl: typeof payload.heal_url === "string" ? payload.heal_url : undefined,
       deployRequestId: request.id,
     }

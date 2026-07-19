@@ -100,6 +100,20 @@ def prepare_heal_deploy_context(
     heal_context = request.heal_context or {}
     config_data = autotag_service._get_config_data(request.xdr_config)
     heal_plan = build_adobe_deploy_plan(config_data, heal_context)
+    provenance_validation = heal_plan.get("provenance_validation") or {}
+    if not provenance_validation.get("publish_authorized", False):
+        blockers = provenance_validation.get("blockers") or []
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "contract_provenance_not_authorized",
+                "message": (
+                    "Auto Heal cannot mutate or publish Launch resources because "
+                    "one or more selected contracts lack fresh, verifiable provenance."
+                ),
+                "blockers": blockers,
+            },
+        )
     scoped_data = heal_plan.get("scoped_project_data") or resolve_scoped_project_data_for_heal(
         config_data, heal_context
     )
@@ -116,6 +130,9 @@ def prepare_heal_deploy_context(
         row_keys=list(heal_context.get("row_keys") or []),
         property_id=str(request.existing_property_id or "").strip() or None,
     )
+    deploy_manifest["contract_provenance"] = {
+        "validation": provenance_validation,
+    }
     logger.info(
         "Adobe heal deploy scoped to scenario_ids=%s issue_types=%s",
         heal_context.get("scenario_ids"),
@@ -170,6 +187,20 @@ async def run_heal_library_publish(
     data_element_results: List[Any],
 ) -> Dict[str, Any]:
     """Publish a heal library to the configured Launch environment."""
+    contract_provenance = deploy_manifest.get("contract_provenance")
+    if isinstance(contract_provenance, dict):
+        validation = contract_provenance.get("validation")
+        if isinstance(validation, dict) and not validation.get(
+            "publish_authorized", False
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "contract_provenance_not_authorized",
+                    "message": "Launch library publish blocked by provenance validation.",
+                    "blockers": validation.get("blockers") or [],
+                },
+            )
     library_name = f"Auto Heal {datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
     heal_publish_resource_ids = collect_heal_publish_resource_ids(deploy_manifest)
     logger.info(
