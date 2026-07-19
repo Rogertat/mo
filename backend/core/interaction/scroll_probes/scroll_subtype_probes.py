@@ -774,6 +774,11 @@ async def _reload_page_for_subtype_probe(page, url: str, subtype_key: str) -> No
             subtype_key,
             nav_exc,
         )
+    # css scroll-behavior:smooth animates (and lets rapid jumps cancel) the plain
+    # window.scrollTo(0, y) calls the probes use — the page never reaches depth.
+    from core.interaction.scroll_engine import disable_css_smooth_scroll
+
+    await disable_css_smooth_scroll(page)
 
 
 async def _audit_subtype_with_tracking_capture(
@@ -859,6 +864,9 @@ async def run_scroll_subtype_audits(
                     ],
                 }
             else:
+                from core.interaction.scroll_engine import disable_css_smooth_scroll
+
+                await disable_css_smooth_scroll(page)
                 scenario = await audit_fn(page)
             scenarios.append(scenario)
             if audit_logger:

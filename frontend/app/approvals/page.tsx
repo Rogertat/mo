@@ -19,13 +19,10 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
-import { DeployCredentialsDialog } from "@/components/deploy-credentials-dialog"
 import { GtmDeployProgressDialog } from "@/components/gtm-deploy-progress-dialog"
 import {
   approveDeployRequest,
   cancelDeployRequest,
-  getDeployCredentialsSession,
-  isCredentialsRequiredError,
   listDeployRequests,
   normalizeDeployRequestPlatform,
   rejectDeployRequest,
@@ -111,9 +108,6 @@ export default function ApprovalsPage() {
   const [rejecting, setRejecting] = React.useState(false)
   const [rejectError, setRejectError] = React.useState<string | null>(null)
 
-  const [credsOpen, setCredsOpen] = React.useState(false)
-  const pendingRunRef = React.useRef<DeployRequest | null>(null)
-
   const [progressImplementationId, setProgressImplementationId] = React.useState<string | null>(null)
   const [progressPlatform, setProgressPlatform] = React.useState("GTM")
   const [progressOpen, setProgressOpen] = React.useState(false)
@@ -147,15 +141,6 @@ export default function ApprovalsPage() {
           setNotice(`Rollback for request #${request.id} completed.${warningSuffix}`)
         }
       } catch (err) {
-        // AEP uses the saved project connection — never open the session dialog.
-        if (
-          isCredentialsRequiredError(err) &&
-          normalizeDeployRequestPlatform(request.deployment_type) !== "aep"
-        ) {
-          pendingRunRef.current = request
-          setCredsOpen(true)
-          return
-        }
         setError(err instanceof Error ? err.message : "The run failed to start.")
       } finally {
         void refresh()
@@ -171,19 +156,8 @@ export default function ApprovalsPage() {
       setError(null)
       setNotice(null)
       try {
-        // Adobe Launch: pre-check session credentials. AEP hydrates from the
-        // saved project connection; GTM uses its stored refresh token.
-        try {
-          const session = await getDeployCredentialsSession()
-          const platform = normalizeDeployRequestPlatform(request.deployment_type)
-          if (!session.present && platform === "adobe") {
-            pendingRunRef.current = request
-            setCredsOpen(true)
-            return
-          }
-        } catch {
-          // Probe is best-effort; a real 428 from the run reopens the dialog.
-        }
+        // Credentials come from the project's saved Configuration connection
+        // (hydrated server-side). GTM uses its stored refresh token.
         let approved = request
         if (request.status === "pending") {
           approved = { ...request, ...(await approveDeployRequest(request.id)) }
@@ -297,7 +271,7 @@ export default function ApprovalsPage() {
           <h1 className="text-xl font-semibold">{isAdmin ? "Approvals" : "My Requests"}</h1>
           <p className="text-sm text-muted-foreground">
             {isAdmin
-              ? "Review what each request will change, then Approve & Run it with your session credentials — or reject it with a reason."
+              ? "Review what each request will change, then Approve & Run it — or reject it with a reason."
               : "Every Auto Heal / Rollback you request is listed here with its live outcome. An admin reviews, approves and runs each one."}
           </p>
         </div>
@@ -410,7 +384,7 @@ export default function ApprovalsPage() {
                             disabled={busy || !request.project_connected}
                             title={
                               request.project_connected
-                                ? "Approve this request and run it now with your session credentials"
+                                ? "Approve this request and run it now"
                                 : undefined
                             }
                             onClick={() => void handleApproveAndRun(request)}
@@ -574,19 +548,6 @@ export default function ApprovalsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
-      <DeployCredentialsDialog
-        open={credsOpen}
-        onOpenChange={(open) => {
-          setCredsOpen(open)
-          if (!open) pendingRunRef.current = null
-        }}
-        onSaved={() => {
-          const pending = pendingRunRef.current
-          pendingRunRef.current = null
-          if (pending) void handleApproveAndRun(pending)
-        }}
-      />
 
       <GtmDeployProgressDialog
         open={progressOpen}

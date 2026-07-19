@@ -50,6 +50,7 @@ import {
   resolveProjectAnalyticsToolFromSelection,
 } from "@/lib/project-analytics-tool"
 import { useDuplicateProjectToolDialog } from "@/hooks/use-duplicate-project-tool-dialog"
+import { playCompletionSound } from "@/lib/play-completion-sound"
 
 function normalizeProjectProductionUrl(project: {
   project_domain_url?: string
@@ -872,8 +873,12 @@ export default function AuditPage() {
   const handleCompletionNavigation = useCallback(
     (finalAuditId?: number | null) => {
       // Audit finished: this is no longer a "live" partial view.
+      const firstTransition = !hasSwitchedToResultsRef.current
       setIsLiveResults(false)
       switchToResultsOnce(finalAuditId ?? null)
+      if (firstTransition) {
+        playCompletionSound()
+      }
       void loadProjects()
     },
     [switchToResultsOnce, loadProjects]

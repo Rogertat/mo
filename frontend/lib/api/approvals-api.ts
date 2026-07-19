@@ -73,7 +73,7 @@ export interface DeployCredentialsSessionStatus {
   saved_at: string | null;
 }
 
-/** True when a failed call means "admin must enter session credentials". */
+/** True when a failed call means Adobe credentials are missing/invalid (use Configuration). */
 export function isCredentialsRequiredError(error: unknown): boolean {
   return error instanceof ApiError && error.status === 428;
 }

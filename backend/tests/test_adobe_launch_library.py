@@ -1839,6 +1839,20 @@ def test_collect_heal_publish_resource_ids_uses_manifest_buckets_only():
     }
 
 
+def test_collect_heal_publish_resource_ids_includes_updated_extensions():
+    # Extension settings patches (linkInternalFilters, dataLayerName) must ride
+    # the heal library or the built runtime never sees them.
+    manifest = {
+        "created": {"rules": [{"id": "RL1", "name": "New Rule"}]},
+        "updated": {"extensions": [{"id": "EX1", "name": "client-data-layer"}]},
+    }
+    assert collect_heal_publish_resource_ids(manifest) == {
+        "rules": ["RL1"],
+        "data_elements": [],
+        "extensions": ["EX1"],
+    }
+
+
 def test_heal_manifest_has_publishable_changes():
     from core.deploy.orchestrator import heal_manifest_has_publishable_changes
 
@@ -1849,6 +1863,15 @@ def test_heal_manifest_has_publishable_changes():
     )
     assert not heal_manifest_has_publishable_changes(
         {"created": {"rules": []}, "updated": {"data_elements": []}}
+    )
+    # An extension-only patch is publishable — the library build must run.
+    assert heal_manifest_has_publishable_changes(
+        {
+            "created": {},
+            "updated": {
+                "extensions": [{"id": "EX1", "name": "adobe-analytics"}]
+            },
+        }
     )
 
 

@@ -297,8 +297,8 @@ async function resolveAepHealConfigId(projectId: number): Promise<number> {
 
 /**
  * Read-only preview of an AEP Auto Heal (Phase 4 "Preview first"): what will be created,
- * reused or skipped — WITHOUT writing anything to Adobe. Throws ApiError so a 428 flows
- * into the session-credentials dialog exactly like the deploy itself.
+ * reused or skipped — WITHOUT writing anything to Adobe. Throws ApiError so callers can
+ * surface status-specific failures (e.g. 428 when Configuration credentials are missing).
  */
 export async function previewAepAutoHeal(
   projectId: number,
@@ -716,9 +716,7 @@ export async function runAuditAutoHealDeploy(
 
     if (!triggerResp.ok) {
       const errorData = await triggerResp.json().catch(() => ({}))
-      // ApiError (not bare Error) so callers can act on the status — notably the
-      // 428 that means "enter the Adobe session credentials", which the audit
-      // page answers by opening the credentials dialog and retrying.
+      // ApiError (not bare Error) so callers can act on the status (e.g. 409 plan drift).
       throw new ApiError(
         (errorData as { detail?: string }).detail ||
           `Failed to start AEP Web SDK Auto-Heal: ${triggerResp.status}`,

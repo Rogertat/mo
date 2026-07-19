@@ -49,6 +49,12 @@ HEAL_ROW_CONTRACT_FIELDS = (
     "element_metadata",
     "prescriptive_mode",
     "status",
+    # Phase 2 trigger-mode decision inputs.
+    "trigger_mode",
+    "duplicate_risk_preflight",
+    "event_name_approved",
+    "observed_pushes_ambiguous",
+    "data_layer_namespace",
 )
 
 
@@ -66,6 +72,26 @@ def read_expected_contract(row: Dict[str, Any]) -> Optional[TrackingContract]:
     return contract_from_dict(raw)
 
 
+def read_contract_with_row_identity(row: Dict[str, Any]) -> Optional[TrackingContract]:
+    """Read the row contract, backfilling discovery/scenario identity from the row."""
+    contract = read_expected_contract(row)
+    if contract is None:
+        return None
+    # Prefer identity stamped on the heal row when the contract payload omitted it.
+    if not contract.discovery_id:
+        meta = row.get("element_metadata") if isinstance(row.get("element_metadata"), dict) else {}
+        discovery_id = str(
+            row.get("discovery_id") or meta.get("discovery_id") or ""
+        ).strip()
+        if discovery_id:
+            contract.discovery_id = discovery_id
+    if not contract.scenario_id:
+        scenario_id = str(row.get("scenario_id") or "").strip()
+        if scenario_id:
+            contract.scenario_id = scenario_id
+    return contract
+
+
 def extract_contracts_from_heal_rows(
     heal_rows: List[Dict[str, Any]],
 ) -> List[TrackingContract]:
@@ -77,21 +103,9 @@ def extract_contracts_from_heal_rows(
     contracts: List[TrackingContract] = []
     seen: Set[Tuple[str, str, str, str, str]] = set()
     for row in heal_rows:
-        contract = read_expected_contract(row)
+        contract = read_contract_with_row_identity(row)
         if contract is None:
             continue
-        # Prefer identity stamped on the heal row when the contract payload omitted it.
-        if not contract.discovery_id:
-            meta = row.get("element_metadata") if isinstance(row.get("element_metadata"), dict) else {}
-            discovery_id = str(
-                row.get("discovery_id") or meta.get("discovery_id") or ""
-            ).strip()
-            if discovery_id:
-                contract.discovery_id = discovery_id
-        if not contract.scenario_id:
-            scenario_id = str(row.get("scenario_id") or "").strip()
-            if scenario_id:
-                contract.scenario_id = scenario_id
         key = _contract_dedupe_key(contract)
         if key in seen:
             continue
@@ -337,7 +351,10 @@ def merge_contract_goals_into_scoped_data(
     for row in heal_rows:
         if not isinstance(row, dict):
             continue
-        contract = read_expected_contract(row)
+        # Same identity backfill as extract_contracts_from_heal_rows, otherwise the
+        # dedupe keys diverge and metrics get stamped against an empty row (losing
+        # gap_code / observed pushes for the trigger-mode decision).
+        contract = read_contract_with_row_identity(row)
         if contract is None:
             continue
         rows_by_key.setdefault(_contract_dedupe_key(contract), []).append(row)
@@ -385,6 +402,7 @@ def merge_contract_goals_into_scoped_data(
                             patched,
                             matched_contract,
                             element,
+                            row,
                         )
                         patched_meta = (
                             dict(patched.get("metadata") or {})
@@ -675,6 +693,14 @@ def contract_runtime_proof_row(
                 }
             )
 
+    from core.heal.launch.core.launch_rule_scope import (
+        HEAL_CORRELATION_FIELD,
+        contract_prohibits_extra_payload_fields,
+    )
+    from core.heal.launch.core.trigger_mode import decide_trigger_mode
+
+    trigger_decision = decide_trigger_mode(row, contract, element)
+
     profile_row = {
         "scenario_id": str(row.get("scenario_id") or contract.scenario_id or "").strip(),
         "category": str(row.get("category") or "").strip(),
@@ -709,6 +735,14 @@ def contract_runtime_proof_row(
         "proof_driver_key": proof_driver_key,
         "proof_wait_ms": proof_wait_ms,
         "requires_data_layer_runtime": False,
+        "trigger_mode": trigger_decision["trigger_mode"],
+        "trigger_mode_reason": trigger_decision["trigger_mode_reason"],
+        "heal_correlation_field": (
+            HEAL_CORRELATION_FIELD
+            if trigger_decision["trigger_mode"] == "inject"
+            and not contract_prohibits_extra_payload_fields(contract)
+            else None
+        ),
         "contract_source": (
             contract.provenance.get("contract_source")
             if isinstance(contract.provenance, dict)

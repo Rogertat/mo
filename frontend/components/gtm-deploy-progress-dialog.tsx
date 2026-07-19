@@ -16,6 +16,7 @@ import {
   type ImplementationStatus,
 } from "@/lib/api/autotag-api"
 import { isImplementationDeployComplete } from "@/lib/implementation-deploy-status"
+import { playCompletionSound } from "@/lib/play-completion-sound"
 
 export type DeployProgressSnapshot = {
   progress: number
@@ -259,6 +260,7 @@ export function GtmDeployProgressDialog({
             setFailed(false)
             setError(null)
             publishSnapshot(response, true, false, null)
+            playCompletionSound()
             onComplete?.()
           } else {
             publishSnapshot(response, true, false, null)

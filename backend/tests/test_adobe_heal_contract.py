@@ -138,7 +138,7 @@ def test_merge_contract_goals_produces_deployable_metrics():
     assert event["launch_link_type"] == "o"
 
 
-def test_merge_contract_goals_stamps_phone_rule_scope():
+def test_merge_contract_goals_blocks_unapproved_phone_injection():
     heal_rows = [
         {
             "scenario_id": "click_to_phone_tracking",
@@ -153,9 +153,9 @@ def test_merge_contract_goals_stamps_phone_rule_scope():
     metric = scoped["goals"][0]["kpi_categories"][0]["kpis"][0]["metrics"][0]
     meta = metric["metadata"]
     assert meta["element_selector"] == 'a[href^="tel:"]'
-    assert "click to phone" in meta["heal_condition_source"].lower()
-    assert "adobeDataLayer.push" in meta["heal_datalayer_push_source"]
-    assert "clickInteraction" in meta["heal_datalayer_push_source"]
+    assert meta["trigger_mode"] == "blocked"
+    assert meta["trigger_mode_reason"] == "event_name_not_approved"
+    assert "heal_datalayer_push_source" not in meta
 
 
 def test_merge_contract_goals_fans_out_same_contract_by_element_selector():

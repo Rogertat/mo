@@ -288,6 +288,67 @@ def adobe_analytics_settings_need_link_internal_filters(settings: Dict[str, Any]
     return merge_link_internal_filters(current) != current
 
 
+DEFAULT_ADOBE_CLIENT_DATA_LAYER_NAME = "adobeDataLayer"
+
+
+def client_data_layer_settings_need_data_layer_name(
+    settings: Dict[str, Any],
+    data_layer_name: Optional[str],
+) -> bool:
+    """True when the ACDL extension is not watching the site-observed data layer global."""
+    target = str(data_layer_name or "").strip()
+    if not target:
+        return False
+    current = str(
+        (settings or {}).get("dataLayerName") or DEFAULT_ADOBE_CLIENT_DATA_LAYER_NAME
+    ).strip()
+    return current != target
+
+
+def resolve_observed_data_layer_name(config_data: Any) -> Optional[str]:
+    """Return the site-observed data layer global name from contract provenance.
+
+    The Adobe Client Data Layer extension only sees pushes made into its configured
+    ``dataLayerName``. When audit evidence shows the site pushes into a different
+    global (e.g. ``window.dataLayer``), datalayer-push rule triggers never fire and
+    heal Send Beacon actions are silently lost. Returns None when no namespace was
+    captured or when captured namespaces conflict across metrics.
+    """
+    if not isinstance(config_data, dict):
+        return None
+    names: Set[str] = set()
+    for goal in config_data.get("goals") or []:
+        if not isinstance(goal, dict):
+            continue
+        for category in goal.get("kpi_categories") or []:
+            if not isinstance(category, dict):
+                continue
+            for kpi in category.get("kpis") or []:
+                if not isinstance(kpi, dict):
+                    continue
+                for metric in kpi.get("metrics") or []:
+                    if not isinstance(metric, dict):
+                        continue
+                    metadata = metric.get("metadata")
+                    if not isinstance(metadata, dict):
+                        continue
+                    provenance = metadata.get("contract_provenance")
+                    if not isinstance(provenance, dict):
+                        continue
+                    name = str(provenance.get("data_layer_namespace") or "").strip()
+                    if name:
+                        names.add(name)
+    if len(names) == 1:
+        return next(iter(names))
+    if len(names) > 1:
+        logger.warning(
+            "Conflicting observed data layer namespaces in contract provenance %s; "
+            "keeping the extension's configured dataLayerName.",
+            sorted(names),
+        )
+    return None
+
+
 LAUNCH_PROPERTY_NOT_FOUND_DETAIL = (
     "Adobe Launch property was not found or is not accessible with the configured credentials. "
     "Open Auto-Tag configuration, confirm Company ID and Organization ID match the property account, "
@@ -1231,6 +1292,14 @@ class AutotagService:
                                 "metric_id": metric.get('metric_id'),
                                 "event_id": event.get('event_id'),
                             }
+                            for trigger_field in (
+                                "trigger_mode",
+                                "trigger_mode_reason",
+                                "trigger_mode_inputs",
+                                "contract_source",
+                            ):
+                                if trigger_field in metric_meta:
+                                    rule_payload[trigger_field] = metric_meta[trigger_field]
                             element_selector = str(metric_meta.get("element_selector") or "").strip()
                             condition_source = str(metric_meta.get("heal_condition_source") or "").strip()
                             push_source = str(metric_meta.get("heal_datalayer_push_source") or "").strip()
@@ -3311,6 +3380,7 @@ class AutotagService:
         report_suite_prod: Optional[str] = None,
         *,
         skip_adobe_analytics: bool = False,
+        data_layer_name: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Return Launch extension install specs for the current deploy path."""
         dev_suite = (report_suite_dev or "").strip()
@@ -3356,7 +3426,12 @@ class AutotagService:
                 "delegate_descriptor_id": "gcoe-adobe-client-data-layer::extensionConfiguration::config",
                 "extension_package_id": "EP6e4c031a8b7640d7ac3fab013fa28b17",
                 "settings": json.dumps({
-                    "dataLayerName": "adobeDataLayer",
+                    # Watch the site-observed data layer global so datalayer-push
+                    # triggers fire for pushes the website actually makes.
+                    "dataLayerName": (
+                        str(data_layer_name or "").strip()
+                        or DEFAULT_ADOBE_CLIENT_DATA_LAYER_NAME
+                    ),
                     "injectLibrary": True,
                 }),
             },
@@ -3473,8 +3548,14 @@ class AutotagService:
         report_suite_prod: Optional[str] = None,
         *,
         skip_adobe_analytics: bool = False,
+        data_layer_name: Optional[str] = None,
+        deploy_manifest: Optional[Dict[str, Any]] = None,
     ) -> tuple[Dict[str, str], List[Dict[str, Any]]]:
-        """Ensure required Launch extensions are installed before later workflow steps."""
+        """Ensure required Launch extensions are installed before later workflow steps.
+
+        When ``deploy_manifest`` is provided (heal deploys), extensions patched here are
+        recorded under ``updated.extensions`` so the library publish scope includes them.
+        """
         existing_list = await self.list_property_extensions(access_token, credentials, property_id)
         extension_ids = build_extension_ids_from_property(existing_list)
 
@@ -3488,6 +3569,7 @@ class AutotagService:
             report_suite_staging,
             report_suite_prod,
             skip_adobe_analytics=skip_adobe_analytics,
+            data_layer_name=data_layer_name,
         )
 
         created_extensions: List[Dict[str, Any]] = []
@@ -3523,68 +3605,87 @@ class AutotagService:
         if still_missing:
             logger.warning("Required Launch extensions still missing after install: %s", still_missing)
 
-        if not skip_adobe_analytics and extension_ids.get("adobe-analytics"):
-            await self._ensure_adobe_analytics_link_internal_filters(
+        extension_rows = refreshed_list if refreshed_list else existing_list
+
+        # Patch whenever the Analytics extension is installed (reused heal properties
+        # included) — automatic exit links (lnk_e) otherwise steal tel:/wa.me clicks.
+        if extension_ids.get("adobe-analytics"):
+            patched_analytics_id = await self._ensure_adobe_analytics_link_internal_filters(
                 access_token,
                 credentials,
                 property_id,
-                refreshed_list if refreshed_list else existing_list,
+                extension_rows,
+            )
+            self._record_patched_extension(
+                deploy_manifest, patched_analytics_id, "adobe-analytics"
+            )
+
+        if data_layer_name and extension_ids.get("client-data-layer"):
+            patched_data_layer_id = await self._ensure_client_data_layer_extension_name(
+                access_token,
+                credentials,
+                extension_rows,
+                data_layer_name,
+            )
+            self._record_patched_extension(
+                deploy_manifest, patched_data_layer_id, "client-data-layer"
             )
 
         return extension_ids, created_extensions
 
-    async def _ensure_adobe_analytics_link_internal_filters(
-        self,
-        access_token: str,
-        credentials: AdobeCredentials,
-        property_id: str,
-        extension_rows: List[Dict[str, Any]],
-    ) -> bool:
-        """
-        Merge heal linkInternalFilters into an already-installed Adobe Analytics extension.
+    @staticmethod
+    def _record_patched_extension(
+        deploy_manifest: Optional[Dict[str, Any]],
+        extension_id: Optional[str],
+        name: str,
+    ) -> None:
+        """Record a patched extension on the heal manifest so publish scope includes it."""
+        if not extension_id or not isinstance(deploy_manifest, dict):
+            return
+        from core.platform.launch.manifest import record_updated
 
-        Without tel:/wa.me filters, AppMeasurement auto exit-link (lnk_e) steals phone /
-        WhatsApp clicks before heal custom-link rules can prove Accurate.
-        """
-        target: Optional[Dict[str, Any]] = None
+        record_updated(deploy_manifest, "extensions", extension_id, name, is_global=True)
+
+    @staticmethod
+    def _find_property_extension_row(
+        extension_rows: List[Dict[str, Any]],
+        canonical_key: str,
+    ) -> Optional[Dict[str, Any]]:
         for row in extension_rows or []:
             if not isinstance(row, dict):
                 continue
             attrs = row.get("attributes") if isinstance(row.get("attributes"), dict) else {}
-            if canonical_extension_key_from_attributes(attrs) == "adobe-analytics":
-                target = row
-                break
-        if target is None:
-            return False
+            if canonical_extension_key_from_attributes(attrs) == canonical_key:
+                return row
+        return None
 
-        attrs = target.get("attributes") if isinstance(target.get("attributes"), dict) else {}
+    @staticmethod
+    def _parse_extension_settings(extension_row: Dict[str, Any]) -> Dict[str, Any]:
+        attrs = (
+            extension_row.get("attributes")
+            if isinstance(extension_row.get("attributes"), dict)
+            else {}
+        )
         raw_settings = attrs.get("settings")
-        settings: Dict[str, Any]
         if isinstance(raw_settings, dict):
-            settings = dict(raw_settings)
-        elif isinstance(raw_settings, str) and raw_settings.strip():
+            return dict(raw_settings)
+        if isinstance(raw_settings, str) and raw_settings.strip():
             try:
                 parsed = json.loads(raw_settings)
-                settings = parsed if isinstance(parsed, dict) else {}
+                return parsed if isinstance(parsed, dict) else {}
             except json.JSONDecodeError:
-                settings = {}
-        else:
-            settings = {}
+                return {}
+        return {}
 
-        if not adobe_analytics_settings_need_link_internal_filters(settings):
-            return False
-
-        tracker = dict(settings.get("trackerProperties") or {})
-        tracker["linkInternalFilters"] = merge_link_internal_filters(
-            str(tracker.get("linkInternalFilters") or "")
-        )
-        if "trackExternalLinks" not in tracker:
-            tracker["trackExternalLinks"] = True
-        settings["trackerProperties"] = tracker
-
-        ext_id = str(target.get("id") or "").strip()
-        if not ext_id:
-            return False
+    async def _patch_extension_settings(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        ext_id: str,
+        settings: Dict[str, Any],
+        *,
+        log_label: str,
+    ) -> bool:
         url = f"{self.base_url}/extensions/{ext_id}"
         headers = self._reactor_request_headers(
             access_token, credentials, include_content_type=True
@@ -3602,18 +3703,116 @@ class AutotagService:
             response = await client.patch(url, json=payload, headers=headers)
         if response.status_code not in (200, 201):
             logger.warning(
-                "Failed to patch Adobe Analytics linkInternalFilters on %s (%s): %s",
+                "Failed to patch %s on extension %s (%s): %s",
+                log_label,
                 ext_id,
                 response.status_code,
                 response.text,
             )
             return False
+        return True
+
+    async def _ensure_adobe_analytics_link_internal_filters(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        extension_rows: List[Dict[str, Any]],
+    ) -> Optional[str]:
+        """
+        Merge heal linkInternalFilters into an already-installed Adobe Analytics extension.
+
+        Without tel:/wa.me filters, AppMeasurement auto exit-link (lnk_e) steals phone /
+        WhatsApp clicks before heal custom-link rules can prove Accurate.
+        Returns the patched extension id, or None when nothing was changed.
+        """
+        target = self._find_property_extension_row(extension_rows, "adobe-analytics")
+        if target is None:
+            return None
+
+        settings = self._parse_extension_settings(target)
+        if not adobe_analytics_settings_need_link_internal_filters(settings):
+            return None
+
+        tracker = dict(settings.get("trackerProperties") or {})
+        tracker["linkInternalFilters"] = merge_link_internal_filters(
+            str(tracker.get("linkInternalFilters") or "")
+        )
+        if "trackExternalLinks" not in tracker:
+            tracker["trackExternalLinks"] = True
+        settings["trackerProperties"] = tracker
+
+        ext_id = str(target.get("id") or "").strip()
+        if not ext_id:
+            return None
+        patched = await self._patch_extension_settings(
+            access_token,
+            credentials,
+            ext_id,
+            settings,
+            log_label="Adobe Analytics linkInternalFilters",
+        )
+        if not patched:
+            return None
         logger.info(
             "Updated Adobe Analytics extension %s linkInternalFilters for heal "
             "(exclude tel:/wa.me from automatic exit links).",
             ext_id,
         )
-        return True
+        return ext_id
+
+    async def _ensure_client_data_layer_extension_name(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        extension_rows: List[Dict[str, Any]],
+        data_layer_name: str,
+    ) -> Optional[str]:
+        """
+        Point the Adobe Client Data Layer extension at the site-observed data layer global.
+
+        Rules trigger on gcoe datalayer-push events, which only fire for pushes into the
+        extension's configured dataLayerName. When the audited site pushes into a
+        different global (e.g. window.dataLayer), heal rules never fire and no beacons
+        are sent. Returns the patched extension id, or None when nothing was changed.
+        """
+        target_name = str(data_layer_name or "").strip()
+        if not target_name:
+            return None
+        target = self._find_property_extension_row(extension_rows, "client-data-layer")
+        if target is None:
+            return None
+
+        settings = self._parse_extension_settings(target)
+        if not client_data_layer_settings_need_data_layer_name(settings, target_name):
+            return None
+
+        previous_name = str(
+            settings.get("dataLayerName") or DEFAULT_ADOBE_CLIENT_DATA_LAYER_NAME
+        )
+        settings["dataLayerName"] = target_name
+        settings.setdefault("injectLibrary", True)
+
+        ext_id = str(target.get("id") or "").strip()
+        if not ext_id:
+            return None
+        patched = await self._patch_extension_settings(
+            access_token,
+            credentials,
+            ext_id,
+            settings,
+            log_label="Adobe Client Data Layer dataLayerName",
+        )
+        if not patched:
+            return None
+        logger.info(
+            "Updated Adobe Client Data Layer extension %s dataLayerName %s -> %s "
+            "(match site-observed data layer pushes).",
+            ext_id,
+            previous_name,
+            target_name,
+        )
+        return ext_id
 
     async def create_extensions(self, access_token: str, credentials: AdobeCredentials, 
                               property_id: str, report_suite_dev: str = None, 
@@ -8907,6 +9106,14 @@ async def execute_implementation(
         # Step 3: Extension Creation — install any missing required extensions before continuing
         await update_step_status(config_id, implementation_id, 2, StepStatus.RUNNING)
         logger.info(f"Starting Extension Creation for implementation {implementation_id}")
+        observed_data_layer_name = resolve_observed_data_layer_name(
+            autotag_service._get_config_data(deploy_xdr_config)
+        )
+        if observed_data_layer_name:
+            logger.info(
+                "Site-observed data layer global from contract provenance: %s",
+                observed_data_layer_name,
+            )
         extension_ids, extensions_result = await autotag_service.ensure_required_launch_extensions(
             access_token,
             request.credentials,
@@ -8915,7 +9122,16 @@ async def execute_implementation(
             request.report_suite_staging,
             request.report_suite_prod,
             skip_adobe_analytics=skip_adobe_analytics,
+            data_layer_name=observed_data_layer_name,
+            deploy_manifest=deploy_manifest,
         )
+        if launch_heal_run_logger is not None and isinstance(deploy_manifest, dict):
+            updated_extensions = (deploy_manifest.get("updated") or {}).get("extensions") or []
+            if updated_extensions:
+                launch_heal_run_logger.note(
+                    "extensions patched for heal: "
+                    f"{[str(item.get('name') or item.get('id')) for item in updated_extensions]}"
+                )
 
         logger.info(f"🔧 Extensions created/verified: {len(extensions_result)} newly installed")
         logger.info(f"🔧 Extension IDs mapping: {extension_ids}")

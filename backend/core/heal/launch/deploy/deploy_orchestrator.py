@@ -114,6 +114,34 @@ def prepare_heal_deploy_context(
                 "blockers": blockers,
             },
         )
+    trigger_mode_validation = heal_plan.get("trigger_mode_validation") or {}
+    if not trigger_mode_validation.get("publish_authorized", True):
+        blockers = trigger_mode_validation.get("blockers") or []
+        duplicate_blockers = [
+            blocker
+            for blocker in blockers
+            if str(blocker.get("trigger_mode_reason") or "")
+            == "duplicate_risk_preflight_required"
+        ]
+        code = (
+            "duplicate_risk_blocked"
+            if duplicate_blockers and len(duplicate_blockers) == len(blockers)
+            else "trigger_mode_blocked"
+        )
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": code,
+                "message": (
+                    "Auto Heal blocked one or more interactions: trigger mode "
+                    "requirements are not met (duplicate risk, missing approval, "
+                    "or contradictory evidence)."
+                ),
+                "blockers": blockers,
+                "duplicate_risk_preflight": heal_plan.get("duplicate_risk_preflight"),
+            },
+        )
+
     scoped_data = heal_plan.get("scoped_project_data") or resolve_scoped_project_data_for_heal(
         config_data, heal_context
     )
@@ -132,6 +160,10 @@ def prepare_heal_deploy_context(
     )
     deploy_manifest["contract_provenance"] = {
         "validation": provenance_validation,
+    }
+    deploy_manifest["trigger_mode"] = {
+        "validation": trigger_mode_validation,
+        "duplicate_risk_preflight": heal_plan.get("duplicate_risk_preflight"),
     }
     logger.info(
         "Adobe heal deploy scoped to scenario_ids=%s issue_types=%s",

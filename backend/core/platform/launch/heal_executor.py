@@ -395,8 +395,14 @@ class LaunchHealExecutor:
             out["heal_plan"] = cfg.get("heal_plan") or completion.get("heal_plan")
 
         except Exception as e:
+            # str(HTTPException) is empty; surface the structured detail so the
+            # blocked-deploy reason (e.g. trigger_mode blockers) reaches logs/UI.
+            error_text = str(e) or repr(e)
+            detail = getattr(e, "detail", None)
+            if detail is not None:
+                error_text = f"{type(e).__name__}: {detail}"
             out["status"] = "failed"
-            out["error"] = str(e)
+            out["error"] = error_text
             if original_audit_id:
                 try:
                     from core.audit.workflow_timing import complete_auto_heal_stage
@@ -425,13 +431,13 @@ class LaunchHealExecutor:
                         "config_id": config_id,
                         "implementation_id": implementation_id,
                         "platform": "adobe",
-                        "error": str(e),
+                        "error": error_text,
                     },
                 )
             logger.error(
                 "Adobe deploy failed for config %s: %s",
                 config_id,
-                e,
+                error_text,
                 exc_info=True,
             )
         finally:

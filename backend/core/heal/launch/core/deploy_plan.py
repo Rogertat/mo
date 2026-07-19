@@ -630,6 +630,29 @@ def build_adobe_deploy_plan(
             "not_applicable": True,
         }
 
+    # Phase 2 — duplicate-risk preflight must run before trigger-mode decisions
+    # so inject candidates see observed pushes, existing rules, and batch overlap.
+    from core.heal.launch.core.duplicate_preflight import (
+        collect_trigger_mode_decisions,
+        run_duplicate_risk_preflight,
+    )
+
+    preflight_rows = heal_rows_from_context(heal_context)
+    if preflight_rows:
+        duplicate_preflight = run_duplicate_risk_preflight(
+            preflight_rows,
+            existing_rules=heal_context.get("existing_launch_rules"),
+            high_risk_override=bool(heal_context.get("duplicate_risk_override")),
+        )
+        heal_context = dict(heal_context)
+        heal_context["heal_rows"] = duplicate_preflight["stamped_rows"]
+    else:
+        duplicate_preflight = {
+            "passed": True,
+            "rows": {},
+            "not_applicable": True,
+        }
+
     scoped_data = resolve_scoped_project_data_for_heal(project_data, heal_context)
     heal_rows = heal_rows_from_context(heal_context)
     contract_actions = resolve_contract_heal_actions(heal_rows)
@@ -719,6 +742,9 @@ def build_adobe_deploy_plan(
     from core.heal.launch.core.launch_rule_scope import collect_heal_selector_warnings
 
     selector_warnings = collect_heal_selector_warnings(heal_rows)
+    trigger_mode_validation = collect_trigger_mode_decisions(
+        scoped_data.get("goals") or []
+    )
 
     return {
         "urls": urls,
@@ -733,4 +759,6 @@ def build_adobe_deploy_plan(
         "heal_ready_rule_count": count_heal_ready_rules(scoped_data.get("goals") or []),
         "warnings": selector_warnings,
         "provenance_validation": provenance_validation,
+        "duplicate_risk_preflight": duplicate_preflight,
+        "trigger_mode_validation": trigger_mode_validation,
     }

@@ -54,6 +54,52 @@ _FAMILY_STRUCTURED_ROOTS: Dict[str, frozenset] = {
     "page_load": frozenset({"pageinfo", "page", "pageview"}),
 }
 
+# Scroll filter key → subtype keywords the sample push must carry. Keeps the
+# vertical scroll_depth contract from adopting a reveal/parallax push that
+# happened to be captured last (its subtype gets baked into the Launch rule
+# scope condition, which would then never match real vertical scrolling).
+_SCROLL_FILTER_SUBTYPE_KEYWORDS: Dict[str, Tuple[str, ...]] = {
+    "scroll": ("vertical", "depth"),
+    "horizontal_scroll": ("horizontal",),
+    "infinite_scroll": ("infinite",),
+    "sticky_scroll": ("sticky",),
+    "scroll_reveal_animation": ("reveal",),
+    "parallax_scroll": ("parallax",),
+}
+
+
+def _push_subtype_text(push: Dict[str, Any]) -> str:
+    """Extract the subtype/category literal from a nested or flat push payload."""
+    for key, value in push.items():
+        key_text = str(key or "").strip().lower()
+        if not key_text or key_text in _EVENT_META_KEYS:
+            continue
+        if isinstance(value, dict) and value:
+            nested = str(value.get("subtype") or value.get("category") or "").strip()
+            if nested:
+                return nested
+    return str(push.get("subtype") or push.get("category") or "").strip()
+
+
+def _scroll_subtype_match_score(
+    push: Dict[str, Any],
+    interaction_filter_key: str,
+) -> int:
+    """Score subtype fit for scroll-family pushes: 2 match, 1 neutral, 0 mismatch.
+
+    Non-scroll filter keys always return a constant so their ordering is untouched.
+    """
+    keywords = _SCROLL_FILTER_SUBTYPE_KEYWORDS.get(
+        str(interaction_filter_key or "").strip().lower()
+    )
+    if not keywords:
+        return 1
+    subtype = _push_subtype_text(push).lower()
+    if not subtype:
+        return 1
+    return 2 if any(keyword in subtype for keyword in keywords) else 0
+
+
 # Family-tagged events — skipped only when selecting a *different* interaction family.
 _PAGE_FAMILY_EVENTS = frozenset({"pageload", "pageview", "page_view"})
 _SCROLL_FAMILY_EVENTS = frozenset(
@@ -364,12 +410,13 @@ def _site_push_priority(
     interaction_filter_key: str,
     *,
     recency_index: int,
-) -> Tuple[int, int, int]:
-    """Rank candidate pushes; higher tuple wins (structured root > name quality > recency)."""
+) -> Tuple[int, int, int, int]:
+    """Rank candidate pushes; higher tuple wins (structured root > subtype match > name quality > recency)."""
     family = _interaction_family(interaction_filter_key)
     event_name = _event_name_from_push(push)
     return (
         _push_structured_root_score(push, family),
+        _scroll_subtype_match_score(push, interaction_filter_key),
         _event_name_quality_score(event_name),
         int(recency_index),
     )
@@ -388,7 +435,7 @@ def select_site_interaction_push(
     if not pushes:
         return None
     best: Optional[Dict[str, Any]] = None
-    best_score: Optional[Tuple[int, int, int]] = None
+    best_score: Optional[Tuple[int, int, int, int]] = None
     for index, push in enumerate(pushes):
         if not isinstance(push, dict):
             continue
@@ -416,7 +463,7 @@ def classify_site_interaction_candidates(
 
     evidence: List[Dict[str, Any]] = []
     best_position: Optional[int] = None
-    best_score: Optional[Tuple[int, int, int]] = None
+    best_score: Optional[Tuple[int, int, int, int]] = None
 
     for position, candidate in enumerate(candidates or []):
         if not isinstance(candidate, dict):
@@ -449,8 +496,9 @@ def classify_site_interaction_candidates(
             "scores": {
                 "family_match": not skipped,
                 "structured_root": score[0],
-                "event_name_quality": score[1],
-                "recency": score[2],
+                "subtype_match": score[1],
+                "event_name_quality": score[2],
+                "recency": score[3],
             },
             "selected": False,
             "rejection_reason": (
@@ -482,6 +530,7 @@ def classify_site_interaction_candidates(
             "selected_index": selected.get("index") if selected else None,
             "score_order": [
                 "structured_root",
+                "subtype_match",
                 "event_name_quality",
                 "recency",
             ],
