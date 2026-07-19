@@ -1535,11 +1535,26 @@ class AdvancedAnalyticsAuditEngine:
             # GA4/GTM scenarios are already produced in GTM mode branch above.
             
             if cta_results:
-                # Filter out PASS scenarios and CSV-only scenarios for UI display
+                # Every tested element is an audit row. PASS rows remain visible for
+                # complete coverage; only implementation-only CSV rows are excluded.
                 ui_cta_scenarios = [
                     scenario for scenario in cta_results['cta_scenarios'] 
-                    if scenario['status'] in ['FAIL', 'WARN', 'ORPHAN'] and not scenario.get('csv_only', False)
+                    if not scenario.get('csv_only', False)
                 ]
+                if any(
+                    str(scenario.get("scenario_id") or "").startswith(
+                        "cta_interaction_"
+                    )
+                    for scenario in ui_cta_scenarios
+                ):
+                    # Per-element rows replace the legacy aggregate bulb. Keeping both
+                    # inflates totals and gives heal an ambiguous unscoped summary row.
+                    scenario_results = [
+                        scenario
+                        for scenario in scenario_results
+                        if str(scenario.get("scenario_id") or "")
+                        != "button_click_tracking"
+                    ]
                 scenario_results.extend(ui_cta_scenarios)
             
             # Add form tracking scenarios
@@ -6291,6 +6306,7 @@ class AdvancedAnalyticsAuditEngine:
                 url,
                 self.audit_logger,
                 self.audit_session_id,
+                emit_interaction_scenarios_on_zero_success=True,
                 include_nav_ctas=include_nav_ctas,
                 prescriptive_mode=prescriptive_mode,
                 platform=platform,

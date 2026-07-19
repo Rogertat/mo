@@ -56,8 +56,11 @@ def test_enrich_cta_scenario_hero_banner_missing_tracking():
     assert enriched["interaction_filter_key"] == "hero_banner"
     assert enriched["status"] == "FAIL"
     assert enriched["gap_code"] == GAP_MISSING_DATALAYER
-    # No site-crawled event and blueprint fallback disabled → no expected contract.
-    assert enriched.get("expected_contract") is None
+    # Audit stays FAIL without a site event, but blueprint contract is kept so
+    # per-element Launch heal can still deploy a scoped rule.
+    contract = enriched.get("expected_contract") or {}
+    assert contract.get("interaction_filter_key") == "hero_banner"
+    assert contract.get("scenario_id") == "cta_interaction_1"
     assert enriched.get("ui_details") == (
         'While clicking "Shop Now" in "Hero banner", no data layer event was observed.'
     )

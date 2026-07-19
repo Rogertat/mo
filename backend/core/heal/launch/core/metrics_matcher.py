@@ -616,6 +616,11 @@ def _metric_contract_dedupe_key(metric: Dict[str, Any]) -> tuple[str, str]:
     return _metric_interaction_filter_key(metric), event_name
 
 
+def _metric_element_selector(metric: Dict[str, Any]) -> str:
+    meta = metric.get("metadata") if isinstance(metric.get("metadata"), dict) else {}
+    return str(meta.get("element_selector") or "").strip()
+
+
 def collapse_metric_to_primary_event(metric: Dict[str, Any]) -> Dict[str, Any]:
     """Keep a single deployable event per metric (heal creates one Launch rule per metric)."""
     events = _metric_events(metric)
@@ -637,16 +642,17 @@ def collapse_metric_to_primary_event(metric: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def dedupe_metrics_by_contract_key(metrics: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Collapse duplicate metrics that share interaction_filter_key + datalayer event."""
+    """Collapse duplicate metrics while preserving independently scoped elements."""
     deduped: List[Dict[str, Any]] = []
-    seen: Set[tuple[str, str]] = set()
+    seen: Set[tuple[str, str, str]] = set()
     for metric in metrics:
         if not isinstance(metric, dict):
             continue
-        key = _metric_contract_dedupe_key(metric)
-        if key != ("", "") and key in seen:
+        contract_key = _metric_contract_dedupe_key(metric)
+        key = (*contract_key, _metric_element_selector(metric))
+        if contract_key != ("", "") and key in seen:
             continue
-        if key != ("", ""):
+        if contract_key != ("", ""):
             seen.add(key)
         deduped.append(metric)
     return deduped
@@ -688,6 +694,16 @@ def _metrics_share_heal_collapse_bucket(
     """True when two metrics should deploy as a single Launch rule."""
     left_fk, left_ev = _metric_contract_dedupe_key(left)
     right_fk, right_ev = _metric_contract_dedupe_key(right)
+    left_selector = _metric_element_selector(left)
+    right_selector = _metric_element_selector(right)
+
+    # The selector is the physical interaction identity. Different sibling
+    # elements must produce different Launch rules even when their contracts match.
+    if left_selector or right_selector:
+        if not left_selector or not right_selector:
+            return False
+        if left_selector != right_selector:
+            return False
 
     if left_fk and left_fk == right_fk:
         if not left_ev or not right_ev:

@@ -98,18 +98,20 @@ def _event_paths(contract: TrackingContract) -> List[str]:
     return paths
 
 
-def _dedupe_key(contract: TrackingContract) -> Tuple[str, str, str]:
+def _dedupe_key(contract: TrackingContract) -> Tuple[str, str, str, str, str]:
     paths = tuple(sorted(_event_paths(contract)))
     return (
         str(contract.interaction_filter_key or "").strip().lower(),
         str(contract.datalayer_event_name or "").strip().lower(),
         "|".join(paths),
+        str(contract.discovery_id or "").strip().lower(),
+        str(contract.scenario_id or "").strip().lower(),
     )
 
 
 def dedupe_contracts(contracts: List[TrackingContract]) -> List[TrackingContract]:
-    """Keep one contract per subtype + event + path signature."""
-    seen: Set[Tuple[str, str, str]] = set()
+    """Keep one contract per subtype/event/paths, or per-element identity when present."""
+    seen: Set[Tuple[str, str, str, str, str]] = set()
     deduped: List[TrackingContract] = []
     for contract in contracts:
         key = _dedupe_key(contract)
@@ -146,8 +148,12 @@ def contract_from_dict(payload: Dict[str, Any]) -> Optional[TrackingContract]:
 def generate_metric_from_contract(contract: TrackingContract) -> Dict[str, Any]:
     """Build one Define Goals metric dict from a tracking contract."""
     label = _contract_label(contract)
+    identity = (
+        str(contract.discovery_id or "").strip()
+        or str(contract.scenario_id or "").strip()
+    )
     metric_id = _synthetic_id(
-        f"{contract.interaction_filter_key}|{contract.datalayer_event_name}"
+        f"{contract.interaction_filter_key}|{contract.datalayer_event_name}|{identity}"
     )
     event_paths = _event_paths(contract)
     trigger_label = _trigger_label(contract)

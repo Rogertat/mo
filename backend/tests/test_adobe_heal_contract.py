@@ -64,6 +64,17 @@ def _scroll_contract_dict() -> dict:
     }
 
 
+def _button_contract_dict() -> dict:
+    contract = _phone_contract_dict()
+    contract.update(
+        {
+            "interaction_filter_key": "button_click",
+            "scenario_id": "button_click_tracking",
+        }
+    )
+    return contract
+
+
 def test_normalize_heal_row_preserves_contract_fields():
     row = normalize_heal_row(
         {
@@ -145,6 +156,58 @@ def test_merge_contract_goals_stamps_phone_rule_scope():
     assert "click to phone" in meta["heal_condition_source"].lower()
     assert "adobeDataLayer.push" in meta["heal_datalayer_push_source"]
     assert "clickInteraction" in meta["heal_datalayer_push_source"]
+
+
+def test_merge_contract_goals_fans_out_same_contract_by_element_selector():
+    first_contract = dict(_button_contract_dict())
+    first_contract["discovery_id"] = "disc-first"
+    first_contract["scenario_id"] = "cta_interaction_first"
+    second_contract = dict(_button_contract_dict())
+    second_contract["discovery_id"] = "disc-second"
+    second_contract["scenario_id"] = "cta_interaction_second"
+    heal_rows = [
+        {
+            "scenario_id": "cta_interaction_first",
+            "interaction_filter_key": "button_click",
+            "gap_code": GAP_MISSING_TRACKING,
+            "expected_contract": first_contract,
+            "element_metadata": {
+                "discovery_id": "disc-first",
+                "selector": "div.team-card:nth-of-type(1)",
+                "selector_source": "position",
+                "selector_unique": True,
+                "control_label": "First profile",
+            },
+        },
+        {
+            "scenario_id": "cta_interaction_second",
+            "interaction_filter_key": "button_click",
+            "gap_code": GAP_MISSING_TRACKING,
+            "expected_contract": second_contract,
+            "element_metadata": {
+                "discovery_id": "disc-second",
+                "selector": "div.team-card:nth-of-type(2)",
+                "selector_source": "position",
+                "selector_unique": True,
+                "control_label": "Second profile",
+            },
+        },
+    ]
+
+    scoped = merge_contract_goals_into_scoped_data({"goals": []}, heal_rows)
+    metrics = scoped["goals"][0]["kpi_categories"][0]["kpis"][0]["metrics"]
+
+    assert len(metrics) == 2
+    assert {
+        metric["metadata"]["element_selector"] for metric in metrics
+    } == {
+        "div.team-card:nth-of-type(1)",
+        "div.team-card:nth-of-type(2)",
+    }
+    assert {
+        metric["metadata"]["scenario_id"] for metric in metrics
+    } == {"cta_interaction_first", "cta_interaction_second"}
+    assert len({metric["metric_name"] for metric in metrics}) == 2
 
 
 def test_scope_phone_whatsapp_does_not_deploy_cta_clicks_metric():

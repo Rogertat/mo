@@ -1849,7 +1849,8 @@ def enrich_cta_scenario_prescriptive(
             return healed
         evidence = list(scenario.get("evidence") or [])
         evidence.append(
-            "No usable site interaction event crawled; blueprint fallback disabled"
+            "No usable site interaction event crawled; attaching blueprint "
+            "expected_contract for per-element heal only"
         )
         scenario["evidence"] = evidence
         scenario["status"] = "FAIL"
@@ -1859,9 +1860,21 @@ def enrich_cta_scenario_prescriptive(
         scenario["expected_event_source"] = SOURCE_NO_SITE_EVENT
         scenario["interaction_filter_key"] = filter_key
         scenario["element_metadata"] = element_metadata
+        # Keep audit FAIL (no site event), but expose the blueprint contract so
+        # Launch heal can still create a selector-scoped rule for this element.
+        try:
+            contract_payload = expected.to_api_dict()
+            if discovery_id:
+                contract_payload["discovery_id"] = discovery_id
+            scenario_id = str(scenario.get("scenario_id") or "").strip()
+            if scenario_id:
+                contract_payload["scenario_id"] = scenario_id
+            scenario["expected_contract"] = contract_payload
+        except Exception:
+            pass
         scenario["recommendation"] = (
             "Site must push a data-layer interaction event on this click; "
-            "blueprint fallback is disabled."
+            "heal can deploy the blueprint contract scoped to this element."
         )
         scenario["ui_details"] = build_cta_prescriptive_ui_details(
             status="FAIL",

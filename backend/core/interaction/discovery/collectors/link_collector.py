@@ -6,15 +6,16 @@ import logging
 from typing import Any, List
 from urllib.parse import urlparse
 
+from core.constants.discovery import interaction_discovery_limit
 from core.interaction.discovery.models import RawInteractionCandidate
 from util.link_utils import resolve_link_kind
 from core.interaction.probes.probe_config import probe_config_for_project
 
 logger = logging.getLogger(__name__)
 
-MAX_TEL_LINKS = 3
-MAX_WHATSAPP_LINKS = 3
-MAX_GENERIC_LINKS = 15
+MAX_TEL_LINKS = interaction_discovery_limit("TEL_LINKS", 50)
+MAX_WHATSAPP_LINKS = interaction_discovery_limit("WHATSAPP_LINKS", 50)
+MAX_GENERIC_LINKS = interaction_discovery_limit("GENERIC_LINKS", 200)
 
 # Any anchor with an href — including RELATIVE hrefs ("shop.html", "product.html?id=1"), which the
 # previous prefix list (tel:/whatsapp/http/"/"/"#") silently excluded: on sites built with relative
@@ -29,7 +30,7 @@ async def _visible_items(locator, limit: int) -> List[Any]:
     count = await locator.count()
     found: List[Any] = []
     for index in range(count):
-        if len(found) >= limit:
+        if limit > 0 and len(found) >= limit:
             break
         item = locator.nth(index)
         try:
@@ -164,6 +165,9 @@ async def collect_link_candidates(
     for link in items:
         try:
             element = await _element_snapshot(link, page_url=page_url)
+            from core.interaction.element_selector import stamp_live_selector_on_element
+
+            element = await stamp_live_selector_on_element(link, element)
             href = str(element.get("href") or "").strip()
             if not href:
                 continue
@@ -176,20 +180,26 @@ async def collect_link_candidates(
                 whatsapp_schemes=whatsapp_schemes,
             )
             metadata: dict = {"control_label": element.get("text") or href}
+            if element.get("selector"):
+                metadata["selector"] = element["selector"]
+            if element.get("selector_source"):
+                metadata["selector_source"] = element["selector_source"]
+            if element.get("selector_unique") is not None:
+                metadata["selector_unique"] = element["selector_unique"]
             signals: dict = {}
 
             if link_kind == "tel":
-                if tel_count >= MAX_TEL_LINKS:
+                if MAX_TEL_LINKS > 0 and tel_count >= MAX_TEL_LINKS:
                     continue
                 tel_count += 1
                 metadata["link_kind"] = "tel"
             elif link_kind == "whatsapp":
-                if wa_count >= MAX_WHATSAPP_LINKS:
+                if MAX_WHATSAPP_LINKS > 0 and wa_count >= MAX_WHATSAPP_LINKS:
                     continue
                 wa_count += 1
                 metadata["link_kind"] = "whatsapp"
             else:
-                if generic_count >= MAX_GENERIC_LINKS:
+                if MAX_GENERIC_LINKS > 0 and generic_count >= MAX_GENERIC_LINKS:
                     continue
                 generic_count += 1
                 from core.interaction.cta_placement import read_cta_placement
