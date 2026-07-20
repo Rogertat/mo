@@ -16,6 +16,7 @@ from core.interaction.probes.probe_common import (
 logger = logging.getLogger(__name__)
 
 MAX_PROBES_PER_SUBTYPE = 2
+MAX_TAB_PROBES = 6
 
 SELECTION_SUBTYPE_KEYS = frozenset(
     {
@@ -70,10 +71,15 @@ async def _probe_control(
     audit_logger,
     interact,
     extra_evidence: Optional[List[str]] = None,
+    element: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     evidence = [f"Control: {label}", f"Subtype: {subtype_key}", f"Selector: {selector}"]
     if extra_evidence:
         evidence.extend(extra_evidence)
+
+    element_payload = dict(element or {})
+    element_payload.setdefault("text", label)
+    element_payload.setdefault("control_label", label)
 
     return await evaluate_probe_interaction(
         page,
@@ -81,7 +87,7 @@ async def _probe_control(
         scenario_id=_SCENARIO_IDS.get(subtype_key, "selection_tracking"),
         scenario_title=f"{subtype_key.replace('_', ' ').title()} Tracking",
         interaction_filter_key=subtype_key,
-        element={"text": label, "control_label": label},
+        element=element_payload,
         prescriptive_mode=prescriptive_mode,
         platform=platform,
         session=session,
@@ -103,6 +109,7 @@ async def _run_selector_subtype(
     session,
     audit_logger,
     build_interact: InteractBuilder,
+    max_probes: int = MAX_PROBES_PER_SUBTYPE,
 ) -> List[Dict[str, Any]]:
     scenarios: List[Dict[str, Any]] = []
     locator = page.locator(selector)
@@ -110,7 +117,7 @@ async def _run_selector_subtype(
     tested = 0
 
     for index in range(total):
-        if tested >= MAX_PROBES_PER_SUBTYPE:
+        if tested >= max_probes:
             break
         control = locator.nth(index)
         try:
@@ -146,6 +153,143 @@ async def _run_selector_subtype(
     return scenarios
 
 
+_SWITCH_AWAY_FROM_SELECTED_TAB_JS = """
+(el) => {
+  const list = el.closest('[role="tablist"]');
+  if (!list) return false;
+  const tabs = list.querySelectorAll('[role="tab"]');
+  for (let i = 0; i < tabs.length; i++) {
+    const tab = tabs[i];
+    if (tab !== el && tab.getAttribute('aria-selected') !== 'true') {
+      tab.click();
+      return true;
+    }
+  }
+  return false;
+}
+"""
+
+
+async def _run_tabs_subtype(
+    page,
+    *,
+    selector: str,
+    prescriptive_mode: bool,
+    platform: str,
+    session,
+    audit_logger,
+) -> List[Dict[str, Any]]:
+    """Probe tab controls — up to MAX_TAB_PROBES, unselected tabs first.
+
+    The old path capped at 2 tabs and walked DOM order, so a 4-tab widget on
+    contact.html never reached Loans / Digital Banking. It also probed the
+    already-active tab with a deliberate no-op click, producing a false FAIL.
+    """
+    scenarios: List[Dict[str, Any]] = []
+    locator = page.locator(selector)
+    total = await locator.count()
+    candidates: List[Dict[str, Any]] = []
+    seen_labels: set[str] = set()
+
+    for index in range(total):
+        control = locator.nth(index)
+        try:
+            if not await control.is_visible():
+                continue
+            tag = (await control.evaluate("el => (el.tagName || '').toLowerCase()") or "").strip()
+            label = (await control.inner_text() or "").strip()
+            aria = (await control.get_attribute("aria-label") or "").strip()
+            control_label = label or aria or f"{tag} control"
+            label_key = " ".join(control_label.split()).casefold()
+            if label_key and label_key in seen_labels:
+                continue
+
+            aria_selected = (await control.get_attribute("aria-selected") or "").strip().lower()
+
+            selector_str = ""
+            try:
+                handle = await control.element_handle()
+                if handle:
+                    from core.interaction.element_selector import build_element_selector
+
+                    sel_info = await build_element_selector(handle)
+                    selector_str = str(sel_info.get("selector") or "").strip()
+            except Exception:
+                selector_str = ""
+
+            section_heading = ""
+            try:
+                from core.interaction.cta_engine import read_cta_context_fields
+
+                cta_ctx = await read_cta_context_fields(control)
+                section_heading = str(cta_ctx.get("section_heading") or "").strip()
+            except Exception:
+                section_heading = ""
+
+            candidates.append(
+                {
+                    "control": control,
+                    "tag": tag,
+                    "control_label": control_label,
+                    "label_key": label_key,
+                    "aria_selected": aria_selected,
+                    "selector": selector_str,
+                    "section_heading": section_heading,
+                }
+            )
+            if label_key:
+                seen_labels.add(label_key)
+        except Exception as exc:
+            logger.debug("Tab candidate scan failed at index %s: %s", index, exc)
+            continue
+
+    # Exercise unselected tabs first — clicking the already-active tab is a no-op.
+    candidates.sort(key=lambda row: (row["aria_selected"] == "true", row["control_label"].casefold()))
+
+    for cand in candidates[:MAX_TAB_PROBES]:
+        control = cand["control"]
+        try:
+            await scroll_control_into_view_if_needed(control, timeout=3000)
+
+            async def _interact(target=control, selected=cand["aria_selected"]) -> None:
+                if selected == "true":
+                    try:
+                        await target.evaluate(_SWITCH_AWAY_FROM_SELECTED_TAB_JS)
+                        await page.wait_for_timeout(150)
+                    except Exception:
+                        pass
+                await target.click(timeout=3000)
+
+            element = {
+                "text": cand["control_label"],
+                "control_label": cand["control_label"],
+                "section_heading": cand["section_heading"],
+                "nearest_heading": cand["section_heading"],
+                "selector": cand["selector"],
+                "interaction_kind": "tabs",
+            }
+            scenarios.append(
+                await _probe_control(
+                    page,
+                    subtype_key="tabs",
+                    label=cand["control_label"],
+                    selector=selector,
+                    prescriptive_mode=prescriptive_mode,
+                    platform=platform,
+                    session=session,
+                    audit_logger=audit_logger,
+                    interact=_interact,
+                    extra_evidence=[f"Tag: {cand['tag']}", f"aria-selected: {cand['aria_selected'] or 'n/a'}"],
+                    element=element,
+                )
+            )
+        except Exception as exc:
+            logger.debug("Tab probe failed for %r: %s", cand["control_label"][:80], exc)
+            continue
+
+    return scenarios
+
+
 def selection_subtype_keys_for_scope(
     scope_runner: Optional[InteractionScopeRunner],
 ) -> Set[str]:
@@ -174,14 +318,6 @@ async def run_selection_probe(
     def _click_interact(target, _tag=""):
         async def _action() -> None:
             await target.click(timeout=3000)
-
-        return _action
-
-    def _tab_interact(target, _tag=""):
-        async def _action() -> None:
-            selected = await target.get_attribute("aria-selected")
-            if selected != "true":
-                await target.click(timeout=3000)
 
         return _action
 
@@ -226,15 +362,13 @@ async def run_selection_probe(
             audit_logger=audit_logger,
             build_interact=_multi_select_interact,
         ),
-        "tabs": lambda: _run_selector_subtype(
+        "tabs": lambda: _run_tabs_subtype(
             page,
-            subtype_key="tabs",
             selector=_SUBTYPE_SELECTORS["tabs"],
             prescriptive_mode=prescriptive_mode,
             platform=platform,
             session=session,
             audit_logger=audit_logger,
-            build_interact=_tab_interact,
         ),
         "filters": lambda: _run_selector_subtype(
             page,
