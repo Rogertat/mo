@@ -156,10 +156,21 @@ async def _run_selector_subtype(
     return scenarios
 
 
+_POPUP_OVERLAY_SUBTYPES = frozenset({"modal_interaction", "alert_popup"})
+
+
 def popup_overlay_subtype_keys_for_scope(
     scope_runner: Optional[InteractionScopeRunner],
 ) -> Set[str]:
-    return subtype_keys_for_scope(POPUP_OVERLAY_SUBTYPE_KEYS, scope_runner)
+    subtypes = subtype_keys_for_scope(POPUP_OVERLAY_SUBTYPE_KEYS, scope_runner)
+    # Pop up interaction covers modal + alert overlays; keep legacy scope keys working too.
+    if scope_runner and scope_runner.is_scoped:
+        scoped = set(scope_runner.interaction_scope or [])
+        if "popup" in scoped:
+            subtypes.update(_POPUP_OVERLAY_SUBTYPES)
+        elif scoped.intersection(_POPUP_OVERLAY_SUBTYPES):
+            subtypes.update(scoped.intersection(_POPUP_OVERLAY_SUBTYPES))
+    return subtypes
 
 
 async def run_popup_overlay_probe(

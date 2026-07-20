@@ -93,8 +93,11 @@ function startBackgroundRevalidate(): void {
 }
 
 function normalizeApiPayload(payload: AuditInteractionFiltersApiPayload): AuditInteractionFiltersState {
-  const normalizeKeyAlias = (key: string): string =>
-    key === "category_selection" ? "filters" : key
+  const normalizeKeyAlias = (key: string): string => {
+    if (key === "category_selection") return "filters"
+    if (key === "modal_interaction" || key === "alert_popup") return "popup"
+    return key
+  }
 
   const mergedFilterKeys = new Map<string, AuditInteractionFilterKeySpec>()
   for (const item of payload.filter_keys || []) {
@@ -106,7 +109,9 @@ function normalizeApiPayload(payload: AuditInteractionFiltersApiPayload): AuditI
       label:
         key === "filters"
           ? "Filters / Category"
-          : String(item.label || item.key || "").trim(),
+          : key === "popup"
+            ? "Pop up interaction"
+            : String(item.label || item.key || "").trim(),
       description: item.description ?? null,
       engine_gate: item.engine_gate ?? null,
       taxonomy_category_key: item.taxonomy_category_key ?? null,
@@ -124,7 +129,7 @@ function normalizeApiPayload(payload: AuditInteractionFiltersApiPayload): AuditI
     }
     mergedFilterKeys.set(key, {
       ...existing,
-      label: key === "filters" ? "Filters / Category" : existing.label,
+      label: key === "filters" ? "Filters / Category" : key === "popup" ? "Pop up interaction" : existing.label,
       is_active: existing.is_active || normalized.is_active,
       sort_order: Math.min(existing.sort_order, normalized.sort_order),
       heal_issue_types: [...new Set([...(existing.heal_issue_types || []), ...(normalized.heal_issue_types || [])])],

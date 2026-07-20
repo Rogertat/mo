@@ -56,7 +56,11 @@ export function AuditWizardInteractionPicker({
   className,
 }: AuditWizardInteractionPickerProps) {
   const normalizeScopeKeys = (scope: string[]): string[] => {
-    const mapped = scope.map((key) => (key === "category_selection" ? "filters" : key))
+    const mapped = scope.map((key) => {
+      if (key === "category_selection") return "filters"
+      if (key === "modal_interaction" || key === "alert_popup") return "popup"
+      return key
+    })
     return [...new Set(mapped)]
   }
 
