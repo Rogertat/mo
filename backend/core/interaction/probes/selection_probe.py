@@ -225,6 +225,32 @@ async def _run_tabs_subtype(
                 section_heading = str(cta_ctx.get("section_heading") or "").strip()
             except Exception:
                 section_heading = ""
+            if not section_heading:
+                try:
+                    section_heading = str(
+                        await control.evaluate(
+                            """(el) => {
+                              const list = el.closest('[role="tablist"]');
+                              if (!list) return '';
+                              const labelled = (list.getAttribute('aria-label') || '').trim();
+                              if (labelled) return labelled;
+                              const refId = list.getAttribute('aria-labelledby');
+                              if (refId) {
+                                const ref = document.getElementById(refId);
+                                if (ref) return (ref.innerText || ref.textContent || '').trim();
+                              }
+                              const card = list.closest('section, article, [class*="card" i], .panel, .widget');
+                              if (card) {
+                                const h = card.querySelector('h1,h2,h3,h4,h5,h6');
+                                if (h) return (h.innerText || h.textContent || '').trim();
+                              }
+                              return '';
+                            }"""
+                        )
+                        or ""
+                    ).strip()
+                except Exception:
+                    section_heading = ""
 
             candidates.append(
                 {

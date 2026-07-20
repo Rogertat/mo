@@ -133,10 +133,41 @@ async def _act_searchsubmit(page: Any, payload: Dict[str, Any]) -> None:
     await loc.press("Enter", timeout=5000)
 
 
+async def _act_tabclick(page: Any, payload: Dict[str, Any]) -> None:
+    selector = str(payload.get("element_selector") or "").strip()
+    if not selector:
+        await _act_click(page, payload)
+        return
+    loc = page.locator(selector).first
+    try:
+        selected = await loc.get_attribute("aria-selected")
+        if selected == "true":
+            await loc.evaluate(
+                """(el) => {
+                  const list = el.closest('[role="tablist"]');
+                  if (!list) return false;
+                  const tabs = list.querySelectorAll('[role="tab"]');
+                  for (let i = 0; i < tabs.length; i++) {
+                    const tab = tabs[i];
+                    if (tab !== el && tab.getAttribute('aria-selected') !== 'true') {
+                      tab.click();
+                      return true;
+                    }
+                  }
+                  return false;
+                }"""
+            )
+            await page.wait_for_timeout(150)
+    except Exception:
+        pass
+    await loc.click(timeout=5000)
+
+
 _DEFAULT_ACTIONS: Dict[str, Action] = {
     "click": _act_click,
     "dropdown": _act_click,
     "location": _act_click,
+    "tabclick": _act_tabclick,
     "focus": _act_click,
     "mouseover": _act_hover,
     "scroll": _act_scroll,

@@ -667,6 +667,7 @@ AEP_RECIPE_ALIASES = {
     # collapse in build_aep_heal_plan.
     "dropdown_menu_tracking": "aep_dropdown_tracking",
     "location_interaction_tracking": "aep_location_tracking",
+    "tabs_tracking": "aep_tab_tracking",
     # Backlog 13 (2026-07-13): the EXACT scenario ids the audit emits for these rows
     # (verified against the bench audit artifacts — every one is <filter_key>_tracking).
     # Exact aliases beat keyword matching, so ordering hazards ("otp" vs "otp_verification",
@@ -966,15 +967,20 @@ def _scoped_heal_display_name(label: str, section_heading: str = "") -> str:
 
 
 # Per-element click-family heals need selector + labels so scoped rules can be named and deployed.
-_SCOPED_CLICK_METADATA_TRIGGERS = frozenset({"click", "dropdown", "location", "mouseover"})
+_SCOPED_CLICK_METADATA_TRIGGERS = frozenset({"click", "dropdown", "location", "mouseover", "tabclick"})
 
-
-def scoped_click_metadata_is_heal_ready(meta: Dict[str, Any]) -> bool:
-    """True when a click-family row has the address + labels required for scoped heal."""
-    selector = str(meta.get("selector") or "").strip()
-    control_label = str(meta.get("control_label") or "").strip()
-    section = str(meta.get("section_heading") or meta.get("nearest_heading") or "").strip()
-    return bool(selector and control_label and section)
+# Human-readable category labels stamped on heal payloads (UI + scoped rule names).
+_INTERACTION_FILTER_CATEGORY = {
+    "tabs": "Tab",
+    "dropdown": "Dropdown",
+    "location": "Location",
+    "hover": "Hover",
+    "hover_dropdown": "Hover",
+    "button_click": "Click",
+    "click": "Click",
+    "cta": "Click",
+    "text_link": "Click",
+}
 
 
 def _selector_hash(selector: str) -> str:
@@ -992,6 +998,7 @@ _SCOPED_TRIGGER_KIND = {
     "dropdown": "Dropdown",
     "location": "Location",
     "mouseover": "Hover",
+    "tabclick": "Tab",
     "submit": "Form Submit",
     "searchsubmit": "Search",
     "focus": "Form Start",
@@ -1003,6 +1010,54 @@ _SCOPED_TRIGGER_KIND = {
     # event_settings_for — element_selector still carries the form's identity for naming.
     "formabandon": "Form Abandon",
 }
+
+
+def enrich_scoped_heal_element_metadata(
+    meta: Dict[str, Any],
+    *,
+    filter_key: str = "",
+    trigger: str = "",
+) -> Dict[str, Any]:
+    """Ensure scoped heal rows carry category + control label in element_metadata."""
+    enriched = dict(meta or {})
+    key = str(filter_key or enriched.get("interaction_kind") or "").strip().lower()
+    category = str(enriched.get("interaction_category") or "").strip()
+    if not category:
+        category = _INTERACTION_FILTER_CATEGORY.get(key) or _SCOPED_TRIGGER_KIND.get(str(trigger or "").strip(), "")
+    if category:
+        enriched["interaction_category"] = category
+    if key and not str(enriched.get("interaction_kind") or "").strip():
+        enriched["interaction_kind"] = key
+    label = str(enriched.get("control_label") or enriched.get("text") or "").strip()
+    if label:
+        enriched["control_label"] = label
+    return enriched
+
+
+def enrich_heal_row_element_metadata(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Merge interaction category + labels onto a heal_rows[] entry (request payload)."""
+    if not isinstance(row, dict):
+        return row
+    enriched_row = dict(row)
+    meta = enriched_row.get("element_metadata") if isinstance(enriched_row.get("element_metadata"), dict) else {}
+    filter_key = str(enriched_row.get("interaction_filter_key") or "").strip().lower()
+    sid = str(enriched_row.get("scenario_id") or "").strip()
+    recipe_id = resolve_aep_recipe(sid) if sid else None
+    trigger = str(AEP_HEAL_RECIPES[recipe_id].get("trigger") or "") if recipe_id else ""
+    enriched_row["element_metadata"] = enrich_scoped_heal_element_metadata(
+        meta,
+        filter_key=filter_key,
+        trigger=trigger,
+    )
+    return enriched_row
+
+
+def scoped_click_metadata_is_heal_ready(meta: Dict[str, Any]) -> bool:
+    """True when a click-family row has the address + labels required for scoped heal."""
+    selector = str(meta.get("selector") or "").strip()
+    control_label = str(meta.get("control_label") or "").strip()
+    section = str(meta.get("section_heading") or meta.get("nearest_heading") or "").strip()
+    return bool(selector and control_label and section)
 
 
 def _scoped_event_selector(trigger: str, selector: str) -> str:
@@ -1060,6 +1115,35 @@ def build_scoped_rule_name(
     return f"AEP Heal - {kind}: {display} [{_selector_hash(selector)}]"
 
 
+def _heal_plan_work_items(heal_context: Dict[str, Any]) -> List[tuple[str, Dict[str, Any]]]:
+    """Rows to plan fixes for — one item per heal row when rows are supplied.
+
+    Multiple audited elements can share the same ``scenario_id`` (e.g. four tab bulbs all
+    emit ``tabs_tracking``). Iterating deduped ``scenario_ids`` alone would deploy only
+    the first tab/dropdown; fan-out must walk ``heal_rows`` instead.
+    """
+    scenario_filter = {
+        str(s).strip()
+        for s in (heal_context.get("scenario_ids") or [])
+        if str(s).strip()
+    }
+    heal_rows = [
+        row
+        for row in (heal_context.get("heal_rows") or [])
+        if isinstance(row, dict) and str(row.get("scenario_id") or "").strip()
+    ]
+    if heal_rows:
+        items: List[tuple[str, Dict[str, Any]]] = []
+        for row in heal_rows:
+            sid = str(row["scenario_id"]).strip()
+            if scenario_filter and sid not in scenario_filter:
+                continue
+            items.append((sid, enrich_heal_row_element_metadata(row)))
+        if items:
+            return items
+    return [(sid, {}) for sid in sorted(scenario_filter)]
+
+
 def build_aep_heal_plan(
     config_data: Optional[Dict[str, Any]],
     heal_context: Optional[Dict[str, Any]],
@@ -1078,31 +1162,25 @@ def build_aep_heal_plan(
     """
     heal_context = heal_context or {}
     scenario_ids = [str(s).strip() for s in (heal_context.get("scenario_ids") or []) if str(s).strip()]
-    rows_by_scenario: Dict[str, Dict[str, Any]] = {}
-    for row in heal_context.get("heal_rows") or []:
-        if isinstance(row, dict) and str(row.get("scenario_id") or "").strip():
-            rows_by_scenario.setdefault(str(row["scenario_id"]).strip(), row)
+    work_items = _heal_plan_work_items(heal_context)
 
     fixes: List[Dict[str, Any]] = []
     skipped: List[str] = []
     grouped: List[str] = []
-    seen = set()
     seen_recipes = set()
     seen_selectors = set()
-    for sid in scenario_ids:
-        if sid in seen:
-            continue
-        seen.add(sid)
+    for sid, row in work_items:
         recipe_id = resolve_aep_recipe(sid)
         if recipe_id is None:
             skipped.append(sid)
             continue
         recipe = AEP_HEAL_RECIPES[recipe_id]
 
-        row = rows_by_scenario.get(sid) or {}
-        meta = row.get("element_metadata") if isinstance(row.get("element_metadata"), dict) else {}
-        selector = str((meta or {}).get("selector") or "").strip()
+        meta_raw = row.get("element_metadata") if isinstance(row.get("element_metadata"), dict) else {}
+        filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
         trigger = str(recipe.get("trigger") or "")
+        meta = enrich_scoped_heal_element_metadata(meta_raw, filter_key=filter_key, trigger=trigger)
+        selector = str((meta or {}).get("selector") or "").strip()
 
         if recipe_id == "aep_internal_search_classified":
             from core.interaction.probes.internal_search_probe import search_metadata_is_heal_ready

@@ -147,6 +147,76 @@ def test_plan_skips_click_rows_missing_section():
     assert plan["skipped_scenarios"] == ["aep_cta_1"]
 
 
+def test_plan_fans_out_four_tabs_same_scenario_id():
+    rows = [
+        {
+            "scenario_id": "tabs_tracking",
+            "interaction_filter_key": "tabs",
+            "element_metadata": {
+                "control_label": label,
+                "selector": selector,
+                "section_heading": "Product Tabs",
+                "interaction_kind": "tabs",
+            },
+        }
+        for label, selector in (
+            ("General", '[role="tab"]:nth-of-type(1)'),
+            ("Accounts", '[role="tab"]:nth-of-type(2)'),
+            ("Loans", '[role="tab"]:nth-of-type(3)'),
+            ("Digital Banking", '[role="tab"]:nth-of-type(4)'),
+        )
+    ]
+    plan = build_aep_heal_plan(
+        {},
+        {"scenario_ids": ["tabs_tracking"], "heal_rows": rows},
+    )
+    assert len(plan["fixes"]) == 4
+    names = [f["rule_name"] for f in plan["fixes"]]
+    assert all(n.startswith("AEP Heal - Tab: ") for n in names)
+    assert all("Product Tabs" in n for n in names)
+    assert len(set(names)) == 4
+    assert plan["fixes"][0]["interaction_category"] == "Tab"
+    assert plan["fixes"][0]["control_label"] == "General"
+
+
+def test_plan_dropdown_scoped_rule_includes_category_and_button():
+    rows = [
+        {
+            "scenario_id": "dropdown_menu_tracking",
+            "interaction_filter_key": "dropdown",
+            "element_metadata": {
+                "control_label": "Products",
+                "selector": ".nav-dropdown-toggle:nth-of-type(1)",
+                "section_heading": "Navigation",
+                "interaction_kind": "dropdown",
+            },
+        },
+    ]
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["dropdown_menu_tracking"], "heal_rows": rows})
+    fix = plan["fixes"][0]
+    assert fix["recipe_id"] == "aep_dropdown_tracking"
+    assert "Products | Navigation" in fix["rule_name"]
+    assert fix["rule_name"].startswith("AEP Heal - Dropdown: ")
+    assert fix["interaction_category"] == "Dropdown"
+    assert fix["control_label"] == "Products"
+
+
+def test_enrich_heal_row_element_metadata_stamps_category():
+    from core.heal.aep.plan import enrich_heal_row_element_metadata
+
+    row = enrich_heal_row_element_metadata(
+        {
+            "scenario_id": "tabs_tracking",
+            "interaction_filter_key": "tabs",
+            "element_metadata": {"control_label": "Loans", "selector": "#tab-loans"},
+        }
+    )
+    meta = row["element_metadata"]
+    assert meta["interaction_category"] == "Tab"
+    assert meta["interaction_kind"] == "tabs"
+    assert meta["control_label"] == "Loans"
+
+
 async def test_heal_fix_creates_n_rules_one_shared_de():
     rows = [
         _row("aep_cta_1", 'a[href="/blog/a.html"]'),

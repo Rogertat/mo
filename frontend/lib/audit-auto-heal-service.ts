@@ -194,6 +194,42 @@ export type AuditAutoHealOptions = {
   previewFingerprint?: string
 }
 
+const AEP_HEAL_INTERACTION_CATEGORY: Record<string, string> = {
+  tabs: "Tab",
+  dropdown: "Dropdown",
+  location: "Location",
+  hover: "Hover",
+  hover_dropdown: "Hover",
+  button_click: "Click",
+  click: "Click",
+  cta: "Click",
+  text_link: "Click",
+}
+
+/** Stamp interaction category + control label onto element_metadata for scoped AEP heals. */
+function enrichAepHealRowElementMetadata(row: HealScenarioRow): Record<string, unknown> {
+  const meta = {
+    ...(row.element_metadata && typeof row.element_metadata === "object"
+      ? row.element_metadata
+      : {}),
+  } as Record<string, unknown>
+  const filterKey = String(row.interaction_filter_key || meta.interaction_kind || "")
+    .trim()
+    .toLowerCase()
+  if (!String(meta.interaction_category || "").trim()) {
+    const category = AEP_HEAL_INTERACTION_CATEGORY[filterKey]
+    if (category) meta.interaction_category = category
+  }
+  if (filterKey && !String(meta.interaction_kind || "").trim()) {
+    meta.interaction_kind = filterKey
+  }
+  const label = String(meta.control_label || meta.text || row.scenario_title || "").trim()
+  if (label && !String(meta.control_label || "").trim()) {
+    meta.control_label = label
+  }
+  return meta
+}
+
 /** One preview line item (a rule / data element the heal will create, reuse or skip). */
 export type AepHealPreviewItem = {
   name: string
@@ -260,7 +296,7 @@ function buildAepHealRequestBody(
       row_key: row.row_key,
       source_url: row.source_url,
       interaction_filter_key: row.interaction_filter_key,
-      element_metadata: row.element_metadata,
+      element_metadata: enrichAepHealRowElementMetadata(row),
     })),
     publish_environment: options?.publishEnvironment || "staging",
     original_audit_id: options?.originalAuditId,
