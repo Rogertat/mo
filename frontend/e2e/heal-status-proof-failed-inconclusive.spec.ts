@@ -1,5 +1,6 @@
 import { test, expect } from "./fixtures/auth"
 import { installE2eApiMocks } from "./fixtures/vendor-api"
+import type { Route } from "@playwright/test"
 
 /**
  * Release 5A heal proof — failed/inconclusive must not look Verified.
@@ -14,7 +15,7 @@ test.describe("Release 5A heal proof failed/inconclusive", () => {
   ) {
     await installE2eApiMocks(page)
 
-    await page.route("http://localhost:8000/api/**", async (route) => {
+    await page.route("http://localhost:8000/api/**", async (route: Route) => {
       const url = route.request().url()
       if (url.includes("/autotag") || url.includes("/configure")) {
         await route.fulfill({
@@ -84,7 +85,11 @@ test.describe("Release 5A heal proof failed/inconclusive", () => {
           if (!raw) return null
           const parsed = JSON.parse(raw) as Record<
             string,
-            { verificationStatus?: string; history?: Array<{ verificationStatus?: string; action?: string }> }
+            {
+              verificationStatus?: string
+              rolledBack?: boolean
+              history?: Array<{ verificationStatus?: string; action?: string }>
+            }
           >
           const record = Object.values(parsed)[0]
           const healed = record?.history?.find((e) => e.action === "healed")
