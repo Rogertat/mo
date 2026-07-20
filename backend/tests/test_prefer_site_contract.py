@@ -139,6 +139,63 @@ def test_select_scroll_family_prefers_scroll_event():
     assert selected["event"] == "scrollDepth"
 
 
+def test_select_prefers_structured_site_push_over_ga4_display_label():
+    """Real adobeDataLayer payload wins over GA4-synthesized 'Scroll Depth' label."""
+    pushes = [
+        {
+            "event": "scrollInteraction",
+            "scroll": {"subtype": "Vertical scroll", "percent": 25},
+        },
+        {"event": "Scroll Depth", "percent_scrolled": "50"},
+    ]
+    selected = select_site_interaction_push(pushes, interaction_filter_key="scroll")
+    assert selected is not None
+    assert selected["event"] == "scrollInteraction"
+    assert selected["scroll"]["percent"] == 25
+
+
+def test_prefer_site_contract_scroll_ignores_ga4_label_when_site_push_exists():
+    blueprint = TrackingContract(
+        interaction_filter_key="scroll",
+        platform="adobe_launch",
+        expected_datalayer_push={"event": "Scroll Depth"},
+        datalayer_event_name="Scroll Depth",
+        datalayer_root="",
+        event_trigger_type="Scroll",
+        beacon_type="link",
+        required_field_paths=[],
+        scenario_id="scroll_depth_tracking",
+    )
+    preferred = prefer_site_contract(
+        blueprint,
+        [
+            {
+                "event": "scrollInteraction",
+                "scroll": {"subtype": "Vertical scroll", "percent": 75},
+            },
+            {"event": "Scroll Depth", "percent_scrolled": "100"},
+        ],
+        interaction_filter_key="scroll",
+        scenario_id="scroll_depth_tracking",
+    )
+    assert preferred is not None
+    assert preferred.datalayer_event_name == "scrollInteraction"
+    assert preferred.datalayer_root == "scroll"
+
+
+def test_select_click_prefers_structured_root_over_display_label():
+    pushes = [
+        {
+            "event": "clickInteraction",
+            "clickInteraction": {"label": "Subscribe", "category": "Button click"},
+        },
+        {"event": "Button Click", "label": "Subscribe"},
+    ]
+    selected = select_site_interaction_push(pushes, interaction_filter_key="button_click")
+    assert selected is not None
+    assert selected["event"] == "clickInteraction"
+
+
 def test_prefer_site_contract_form_uses_site_event():
     blueprint = TrackingContract(
         interaction_filter_key="form",

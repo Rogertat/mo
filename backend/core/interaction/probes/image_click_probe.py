@@ -102,6 +102,12 @@ async def run_image_click_probe(
 
         url_before = page.url
         try:
+            from core.interaction.element_selector import stamp_live_selector_on_element
+
+            element = await stamp_live_selector_on_element(
+                control,
+                {"text": label, "control_label": label},
+            )
             scenarios.append(
                 await evaluate_probe_interaction(
                     page,
@@ -109,7 +115,7 @@ async def run_image_click_probe(
                     scenario_id="image_click_tracking",
                     scenario_title="Image Click Tracking",
                     interaction_filter_key="image_click",
-                    element={"text": label, "control_label": label},
+                    element=element,
                     prescriptive_mode=prescriptive_mode,
                     platform=platform,
                     session=session,

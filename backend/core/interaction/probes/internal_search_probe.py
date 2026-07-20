@@ -5,12 +5,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 from typing import Any, Callable, Dict, List, Optional
 
 from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
 from core.interaction.probes.beacon_capture import count_tracking_during
 from core.interaction.probes.prescriptive_probe import evaluate_probe_interaction
 from core.interaction.probes.probe_common import build_probe_scenario
+from core.interaction.probes.tracking_wait import AttemptDeadlineExceeded, attempt_deadline
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +32,13 @@ SEARCH_SELECTORS = [
     "input[aria-label*='search' i]",
     "input[title*='search' i]",
 ]
+
+# Post-Enter settle is short because count_tracking_during / GA4 slice / AEP capture
+# already wait for beacons after try_internal_search returns.
+SEARCH_POST_ENTER_WAIT_MS = 300
+SEARCH_ATTEMPT_MAX_SECS = float(
+    os.getenv("AUDIT_SEARCH_ATTEMPT_MAX_SECS", os.getenv("AUDIT_ATTEMPT_MAX_SECS", "20"))
+)
 
 # Xerabank / Luma-style sites hide the search field behind a header toggle (`.search-toggle`).
 SEARCH_TOGGLE_SELECTORS = [
@@ -142,6 +151,16 @@ async def resolve_visible_search_locator(
         return await _first_visible_locator(page, SEARCH_SELECTORS, timeout=1000)
     return None
 
+async def _resolve_search_locator(
+    page,
+    *,
+    interaction_inventory: Optional[List[Dict[str, Any]]] = None,
+):
+    """Return the first visible search input handle, or None."""
+    return await resolve_visible_search_locator(
+        page, interaction_inventory=interaction_inventory
+    )
+
 
 async def _has_visible_search_control(
     page,
@@ -186,7 +205,7 @@ async def try_internal_search_on_locator(page, locator) -> bool:
         await locator.fill("test", timeout=2000)
         await page.wait_for_timeout(300)
         await locator.press("Enter", timeout=2000)
-        await page.wait_for_timeout(2000)
+        await page.wait_for_timeout(SEARCH_POST_ENTER_WAIT_MS)
         return True
     except Exception:
         return False
@@ -502,6 +521,9 @@ async def run_internal_search_probe(
     attempted = False
     search_locator = None
     tracking_count = 0
+    attempt_timed_out = False
+    search_action_ok = False
+    control_present = False
     search_metadata: Dict[str, Any] = {}
 
     inventory = list(interaction_inventory or [])
@@ -530,25 +552,50 @@ async def run_internal_search_probe(
         )
 
     async def _run_search_probe() -> None:
-        nonlocal attempted, search_locator
+        nonlocal attempted, search_locator, search_action_ok
         attempted, search_locator = await find_and_try_internal_search(
             page,
             interaction_inventory=inventory,
         )
+        search_action_ok = attempted
 
     if audit == "gtm" and ga4_hits is not None:
-        await _run_search_probe()
-        tracking_count = count_search_ga4_hits(ga4_hits, after_index=int(ga4_hits_before or 0))
+        try:
+            async with attempt_deadline(SEARCH_ATTEMPT_MAX_SECS):
+                await _run_search_probe()
+                tracking_count = count_search_ga4_hits(
+                    ga4_hits, after_index=int(ga4_hits_before or 0)
+                )
+        except AttemptDeadlineExceeded:
+            attempted = True
+            tracking_count = 0
+            attempt_timed_out = True
     elif audit == "aep_websdk":
-        tracking_count = await count_aep_search_hits_during(page, _run_search_probe)
+        try:
+            async with attempt_deadline(SEARCH_ATTEMPT_MAX_SECS):
+                tracking_count = await count_aep_search_hits_during(page, _run_search_probe)
+        except AttemptDeadlineExceeded:
+            attempted = True
+            tracking_count = 0
+            attempt_timed_out = True
     else:
-        tracking_count = await count_tracking_during(page, _run_search_probe)
+        # Adobe Launch / classic analytics path — keep separate from AEP.
+        try:
+            async with attempt_deadline(SEARCH_ATTEMPT_MAX_SECS):
+                tracking_count = await count_tracking_during(page, _run_search_probe)
+        except AttemptDeadlineExceeded:
+            attempted = True
+            tracking_count = 0
+            attempt_timed_out = True
 
     if search_locator is not None:
         search_metadata = await capture_search_control_metadata(search_locator)
 
     if not attempted:
-        attempted = await _has_visible_search_control(page, interaction_inventory=inventory)
+        control_present = await _has_visible_search_control(
+            page, interaction_inventory=inventory
+        )
+        attempted = control_present
 
     if not search_metadata and attempted:
         visible_locator = await resolve_visible_search_locator(
@@ -563,24 +610,48 @@ async def run_internal_search_probe(
             audit_logger.info("Internal search probe: no search control found on page")
         return []
 
+    control_label = str(search_metadata.get("control_label") or "Site search")
+    search_element: Dict[str, Any] = {
+        "text": "test",
+        "control_label": control_label,
+    }
+    try:
+        from core.interaction.element_selector import stamp_live_selector_on_element
+
+        search_handle = await _resolve_search_locator(
+            page, interaction_inventory=inventory
+        )
+        if search_handle is not None:
+            search_element = await stamp_live_selector_on_element(
+                search_handle, search_element
+            )
+    except Exception:
+        pass
+
     evidence = [
         "Search interaction attempted (query: test)",
         f"Search-related analytics events: {tracking_count}",
     ]
+    if attempt_timed_out:
+        evidence.append(
+            f"reason_code=attempt_timeout (exceeded {SEARCH_ATTEMPT_MAX_SECS:.0f}s)"
+        )
+    elif not search_action_ok and control_present:
+        evidence.append("reason_code=click_failed (search fill/Enter did not complete)")
 
-    if prescriptive_mode:
+    if prescriptive_mode and not attempt_timed_out and search_action_ok:
         scenario = await evaluate_probe_interaction(
             page,
             _run_search_probe,
             scenario_id="internal_search_tracking",
             scenario_title="Internal Search Tracking",
             interaction_filter_key="search",
-            element={"text": "test", "control_label": search_metadata.get("control_label") or "Site search"},
+            element=search_element,
             prescriptive_mode=True,
             platform=platform,
             session=session,
             interaction_kind="search",
-            control_label=search_metadata.get("control_label") or "Site search",
+            control_label=control_label,
             evidence_lines=evidence,
             audit_logger=audit_logger,
             log_label="Site search",
@@ -592,19 +663,63 @@ async def run_internal_search_probe(
         return [scenario]
 
     status = "PASS" if tracking_count > 0 else "FAIL"
-    recommendation = (
-        "Internal search tracking is firing"
-        if tracking_count > 0
-        else (
-            "Search interaction was attempted but no search analytics event was detected; "
-            "ensure search triggers the correct GA4/Adobe/AEP event."
-        )
-    )
+    if status == "FAIL":
+        if attempt_timed_out:
+            reason_code = "attempt_timeout"
+            miss_reason = (
+                f"Internal search attempt exceeded {SEARCH_ATTEMPT_MAX_SECS:.0f}s "
+                "(attempt_timeout)."
+            )
+            recommendation = (
+                "Search interaction timed out before analytics could be verified."
+            )
+        elif not search_action_ok:
+            reason_code = "click_failed"
+            miss_reason = (
+                "Search control was present but fill/Enter could not be completed."
+            )
+            recommendation = (
+                "Ensure the site search input is visible, enabled, and accepts keyboard input."
+            )
+        elif audit == "aep_websdk":
+            reason_code = "no_tracking_request"
+            miss_reason = (
+                "Search was attempted but no Edge (/interact|/ee) search-shaped XDM "
+                "was detected in the capture window."
+            )
+            recommendation = (
+                "Configure AEP Web SDK to fire a search eventType (or webInteraction "
+                "with search context) on internal search submit."
+            )
+        elif audit == "gtm":
+            reason_code = "no_tracking_request"
+            miss_reason = (
+                "Search was attempted but no GA4 search-related collect event was detected."
+            )
+            recommendation = (
+                "Configure GTM/GA4 to fire a search event (e.g. search / view_search_results) "
+                "with search_term when site search is submitted."
+            )
+        else:
+            # Adobe Launch / AppMeasurement path
+            reason_code = "no_tracking_request"
+            miss_reason = (
+                "Search was attempted but no Adobe Analytics `/b/ss/` search signal "
+                "was detected in the capture window."
+            )
+            recommendation = (
+                "Ensure search triggers the correct Adobe Analytics / Launch search event."
+            )
+    else:
+        reason_code = None
+        miss_reason = None
+        recommendation = "Internal search tracking is firing"
+
     scenario = build_probe_scenario(
         "internal_search_tracking",
         "Internal Search Tracking",
         interaction_kind="search",
-        control_label=str(search_metadata.get("control_label") or "Site search"),
+        control_label=control_label,
         evidence=evidence,
         tracking_count=tracking_count,
         status=status,
@@ -615,8 +730,27 @@ async def run_internal_search_probe(
         if isinstance(scenario["element_metadata"], dict):
             scenario["element_metadata"].update(search_metadata)
     scenario["recommendation"] = recommendation
+    if search_element.get("selector"):
+        meta = dict(scenario.get("element_metadata") or {})
+        meta["selector"] = search_element.get("selector")
+        if search_element.get("selector_source"):
+            meta["selector_source"] = search_element.get("selector_source")
+        if search_element.get("selector_unique") is not None:
+            meta["selector_unique"] = search_element.get("selector_unique")
+        scenario["element_metadata"] = meta
+    if status == "FAIL":
+        scenario["reason_code"] = reason_code
+        scenario["miss_reason"] = miss_reason
+        scenario["details"] = miss_reason
+        if reason_code:
+            evidence.append(f"reason_code={reason_code}")
+        if miss_reason:
+            evidence.append(f"miss_reason={miss_reason}")
+        scenario["evidence"] = evidence
     if audit_logger:
         audit_logger.info(
             f"Internal search probe: attempted={attempted}, tracking_count={tracking_count}"
+            + (f", timed_out={attempt_timed_out}" if attempt_timed_out else "")
+            + (f", action_ok={search_action_ok}" if not attempt_timed_out else "")
         )
     return [scenario]

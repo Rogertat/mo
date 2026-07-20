@@ -17,7 +17,7 @@ them (their hrefs). Returns {} on any failure: capture must never break an audit
 """
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 # Runs in the page. Must stay dependency-free and defensive; returns
 # {selector, source, unique} or {selector: ""} when no address could be built.
@@ -119,3 +119,77 @@ async def build_element_selector(element: Any) -> Dict[str, Any]:
         "source": str(result.get("source") or ""),
         "unique": bool(result.get("unique")),
     }
+
+
+def merge_live_selector_into_metadata(
+    meta: Optional[Dict[str, Any]],
+    *,
+    selector_info: Optional[Dict[str, Any]] = None,
+    inventory_item: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Prefer live unique selector; fall back to discovery inventory crude selector.
+
+    Used by Launch CTA scenarios so heal gets a durable ``elementSelector`` when
+    live capture succeeded, without inventing uniqueness for inventory fallbacks.
+    """
+    out = dict(meta or {})
+    info = selector_info if isinstance(selector_info, dict) else {}
+    live_sel = str(info.get("selector") or "").strip()
+    if live_sel:
+        out["selector"] = live_sel[:_MAX_SELECTOR_LEN]
+        out["selector_source"] = str(info.get("source") or "")
+        # ``unique`` may be absent when reconstructing from a stamped scenario row.
+        if info.get("unique") is not None:
+            out["selector_unique"] = bool(info.get("unique"))
+        elif info.get("selector_unique") is not None:
+            out["selector_unique"] = bool(info.get("selector_unique"))
+        return out
+    if out.get("selector"):
+        # Preserve caller-stamped uniqueness; otherwise mark inventory crude fallback.
+        if "selector_unique" not in out and "selector_source" not in out:
+            out["selector_source"] = "inventory"
+        return out
+    inv = inventory_item if isinstance(inventory_item, dict) else {}
+    inv_el = inv.get("element") if isinstance(inv.get("element"), dict) else {}
+    inv_meta = (
+        inv.get("element_metadata")
+        if isinstance(inv.get("element_metadata"), dict)
+        else {}
+    )
+    crude = str(inv_el.get("selector") or inv_meta.get("selector") or "").strip()
+    if crude:
+        out["selector"] = crude[:_MAX_SELECTOR_LEN]
+        out["selector_source"] = "inventory"
+    return out
+
+
+async def stamp_live_selector_on_element(
+    handle: Any,
+    element: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Merge ``build_element_selector`` (+ Phase 3 id/data_attrs) into an element dict.
+
+    Capture must run while the handle is still attached (before click/hover that
+    may navigate). Failures yield the original element unchanged.
+    """
+    out = dict(element or {})
+    info = await build_element_selector(handle)
+    if info.get("selector"):
+        out["selector"] = str(info["selector"])
+        out["selector_source"] = str(info.get("source") or "")
+        out["selector_unique"] = bool(info.get("unique"))
+    # Discovery-style attrs from the live node (probe remains source of truth).
+    try:
+        from core.interaction.discovery.snapshot_attrs import (
+            SNAPSHOT_ATTRS_FN_JS,
+            merge_attrs_into_element,
+        )
+
+        attrs_raw = await handle.evaluate(
+            "(el) => {\n" + SNAPSHOT_ATTRS_FN_JS + "\nreturn __aaCaptureAttrs(el);\n}"
+        )
+        if isinstance(attrs_raw, dict):
+            out = merge_attrs_into_element({**out, **attrs_raw})
+    except Exception:
+        pass
+    return out

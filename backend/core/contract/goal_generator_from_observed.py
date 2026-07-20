@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from core.platform.launch.trigger_types import PATH_ROOT_DEFAULT_TRIGGER_LABEL, canonicalize_trigger_type
@@ -35,6 +36,23 @@ _GTM_NOISE_EVENTS = frozenset(
         "gtm.click",
     }
 )
+
+# Top-level keys that identify an event, not a payload root.
+_EVENT_META_KEYS = frozenset({"event", "eventkey", "eventname", "event_name"})
+
+# Identifier-style event names (camelCase / snake_case). Display labels like
+# "Scroll Depth" score lower so beacon-synthesized GA4 names lose to real DL pushes.
+_IDENTIFIER_EVENT_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+
+# Family → preferred nested payload roots (generic across interaction types).
+_FAMILY_STRUCTURED_ROOTS: Dict[str, frozenset] = {
+    "scroll": frozenset({"scroll"}),
+    "click": frozenset({"click", "clickinteraction", "internalcampaign", "cta"}),
+    "form": frozenset({"form"}),
+    "hover": frozenset({"hover", "hoverinteraction"}),
+    "search": frozenset({"search", "input", "inputinteraction"}),
+    "page_load": frozenset({"pageinfo", "page", "pageview"}),
+}
 
 # Family-tagged events — skipped only when selecting a *different* interaction family.
 _PAGE_FAMILY_EVENTS = frozenset({"pageload", "pageview", "page_view"})
@@ -219,21 +237,79 @@ def _is_skipped_site_event(
     )
 
 
+def _push_structured_root_score(push: Dict[str, Any], family: str) -> int:
+    """Higher score for nested client data-layer payload roots (not flat beacon synthetics)."""
+    preferred = _FAMILY_STRUCTURED_ROOTS.get(family) or frozenset()
+    has_any_root = False
+    for key, value in push.items():
+        key_text = str(key or "").strip()
+        if not key_text or key_text.lower() in _EVENT_META_KEYS:
+            continue
+        if not isinstance(value, dict) or not value:
+            continue
+        has_any_root = True
+        if key_text.lower() in preferred:
+            return 100
+    return 50 if has_any_root else 0
+
+
+def _event_name_quality_score(event_name: str) -> int:
+    """Prefer identifier event names over human display labels (e.g. 'Scroll Depth')."""
+    name = str(event_name or "").strip()
+    if not name:
+        return 0
+    if " " in name:
+        return 0
+    if _IDENTIFIER_EVENT_RE.match(name):
+        return 20
+    return 10
+
+
+def _site_push_priority(
+    push: Dict[str, Any],
+    interaction_filter_key: str,
+    *,
+    recency_index: int,
+) -> Tuple[int, int, int]:
+    """Rank candidate pushes; higher tuple wins (structured root > name quality > recency)."""
+    family = _interaction_family(interaction_filter_key)
+    event_name = _event_name_from_push(push)
+    return (
+        _push_structured_root_score(push, family),
+        _event_name_quality_score(event_name),
+        int(recency_index),
+    )
+
+
 def select_site_interaction_push(
     pushes: List[Dict[str, Any]],
     interaction_filter_key: str = "",
 ) -> Optional[Dict[str, Any]]:
-    """Pick the most recent site interaction push for this interaction family."""
+    """Pick the best site interaction push for this interaction family.
+
+    Prefers structured client data-layer payloads (nested roots + identifier event
+    names) over flat beacon-synthesized labels such as GA4 ``Scroll Depth``.
+    Recency breaks ties so the most recent equally-qualified push wins.
+    """
     if not pushes:
         return None
-    for push in reversed(list(pushes)):
+    best: Optional[Dict[str, Any]] = None
+    best_score: Optional[Tuple[int, int, int]] = None
+    for index, push in enumerate(pushes):
         if not isinstance(push, dict):
             continue
         event_name = _event_name_from_push(push)
         if _is_skipped_site_event(event_name, interaction_filter_key):
             continue
-        return dict(push)
-    return None
+        score = _site_push_priority(
+            push,
+            interaction_filter_key,
+            recency_index=index,
+        )
+        if best_score is None or score > best_score:
+            best_score = score
+            best = dict(push)
+    return best
 
 
 def prefer_site_contract(
@@ -544,7 +620,12 @@ def infer_contracts_from_heal_rows(
         category = str(row.get("category") or "").strip() or None
         issue_types = [category] if category else []
 
-        for push in pushes:
+        # One best site push per heal row — avoid GA4/display-label synthetics
+        # generating parallel contracts alongside the real client data-layer event.
+        selected = select_site_interaction_push(pushes, interaction_filter_key=filter_key)
+        candidate_pushes = [selected] if selected is not None else []
+
+        for push in candidate_pushes:
             contract = infer_contract_from_push(
                 push,
                 interaction_filter_key=filter_key,

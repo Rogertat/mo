@@ -13,6 +13,26 @@ MAX_PER_KIND = 4
 
 _HOVER_SUBTYPE_JS = """() => {
   const clean = (t) => String(t || '').replace(/\\s+/g, ' ').trim();
+  const __aaCaptureAttrs = (node) => {
+    const id = (node && node.id && String(node.id)) || '';
+    const PREFERRED = ['data-testid', 'data-test', 'data-qa', 'data-tracking', 'data-analytics'];
+    const raw = [];
+    try {
+      for (const a of Array.from((node && node.attributes) || [])) {
+        if (!a || !a.name || a.name.indexOf('data-') !== 0) continue;
+        const val = String(a.value || '');
+        if (!val || val.length > 80) continue;
+        raw.push({ name: a.name, value: val });
+      }
+    } catch (e) {}
+    raw.sort((x, y) => {
+      const px = PREFERRED.indexOf(x.name); const py = PREFERRED.indexOf(y.name);
+      return (px === -1 ? 99 : px) - (py === -1 ? 99 : py);
+    });
+    const data_attrs = {};
+    for (const a of raw.slice(0, 8)) data_attrs[a.name] = a.value;
+    return { id, data_attrs };
+  };
   const out = [];
   const seen = new Set();
   const push = (el, interaction_kind, extra) => {
@@ -26,11 +46,14 @@ _HOVER_SUBTYPE_JS = """() => {
       if (cls) selector += '.' + cls;
     }
     const text = clean(el.innerText || el.textContent || el.getAttribute('aria-label') || '');
+    const attrs = __aaCaptureAttrs(el);
     out.push({
       tag,
       text: text.slice(0, 120),
       selector,
       interaction_kind,
+      id: attrs.id,
+      data_attrs: attrs.data_attrs,
       ...extra,
     });
   };
@@ -93,6 +116,15 @@ async def collect_hover_subtype_candidates(
             "text": text,
             "selector": selector,
         }
+        from core.interaction.discovery.snapshot_attrs import merge_attrs_into_element
+
+        element = merge_attrs_into_element(
+            {
+                **element,
+                "id": row.get("id"),
+                "data_attrs": row.get("data_attrs"),
+            }
+        )
         metadata = {
             "interaction_kind": kind,
             "control_label": text or selector or "",
@@ -100,6 +132,10 @@ async def collect_hover_subtype_candidates(
         }
         if selector:
             metadata["selector"] = selector[:256]
+        if element.get("id"):
+            metadata["id"] = element["id"]
+        if element.get("data_attrs"):
+            metadata["data_attrs"] = element["data_attrs"]
         candidates.append(
             RawInteractionCandidate(
                 element=element,

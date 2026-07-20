@@ -34,8 +34,16 @@ async def _visible_items(locator, limit: int) -> List[Any]:
 
 async def _element_snapshot(node) -> dict:
     try:
-        return await node.evaluate(
+        from core.interaction.discovery.snapshot_attrs import (
+            SNAPSHOT_ATTRS_FN_JS,
+            merge_attrs_into_element,
+        )
+
+        raw = await node.evaluate(
             """(el) => {
+"""
+            + SNAPSHOT_ATTRS_FN_JS
+            + """
                 const clean = (t) => String(t || '').replace(/\\s+/g, ' ').trim();
                 const tag = (el.tagName || '').toLowerCase();
                 const href = el.href || el.getAttribute('href') || '';
@@ -49,6 +57,7 @@ async def _element_snapshot(node) -> dict:
                     const cls = el.className.trim().split(/\\s+/).slice(0, 2).join('.');
                     if (cls) selector += '.' + cls;
                 }
+                const __aaAttrs = __aaCaptureAttrs(el);
                 return {
                     tag,
                     text: text || aria || imgAlt,
@@ -56,9 +65,12 @@ async def _element_snapshot(node) -> dict:
                     aria_label: aria || imgAlt,
                     selector,
                     has_image: Boolean(img),
+                    id: __aaAttrs.id,
+                    data_attrs: __aaAttrs.data_attrs,
                 };
             }"""
         )
+        return merge_attrs_into_element(raw if isinstance(raw, dict) else {})
     except Exception:
         return {"tag": "a", "text": "", "href": "", "selector": "a", "has_image": True}
 

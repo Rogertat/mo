@@ -16,8 +16,10 @@ from core.platform.gtm.form_events import (
     find_form_phase_events,
     first_form_phase_event_name,
 )
+from core.interaction.probes.tracking_wait import wait_until_tracking
 
 FORM_GA4_WAIT_MS = 10000
+FORM_GA4_WAIT_STEP_MS = 200
 
 
 async def gtm_submit_form(form) -> None:
@@ -89,8 +91,43 @@ async def gtm_fill_form_for_complete(form) -> None:
             continue
 
 
-async def gtm_wait_for_ga4(page, wait_ms: int = FORM_GA4_WAIT_MS) -> None:
-    await page.wait_for_timeout(wait_ms)
+async def gtm_wait_for_ga4(
+    page,
+    wait_ms: int = FORM_GA4_WAIT_MS,
+    *,
+    hits_accessor: Optional[Callable[[], List[Dict[str, Any]]]] = None,
+    phase: Optional[str] = None,
+    step_ms: int = FORM_GA4_WAIT_STEP_MS,
+) -> None:
+    """Wait up to ``wait_ms`` for GA4 traffic after a form action.
+
+    When ``hits_accessor`` + ``phase`` are provided, early-exits once
+    ``detect_form_phase_in_hits`` finds the expected event (same idea as GTM CTA).
+    """
+    max_seconds = max(0.0, float(wait_ms) / 1000.0)
+    step_seconds = max(0.05, float(step_ms) / 1000.0)
+
+    if hits_accessor is not None and phase:
+        def _seen() -> bool:
+            try:
+                hits = hits_accessor() or []
+            except Exception:
+                hits = []
+            return detect_form_phase_in_hits(list(hits), phase)
+
+        await wait_until_tracking(
+            _seen,
+            max_seconds=max_seconds,
+            step_seconds=step_seconds,
+        )
+    else:
+        # Blind settle (legacy callers); still capped at wait_ms.
+        await wait_until_tracking(
+            lambda: False,
+            max_seconds=max_seconds,
+            step_seconds=step_seconds,
+        )
+
     try:
         await page.wait_for_load_state("networkidle", timeout=3000)
     except Exception:
@@ -155,12 +192,22 @@ def build_gtm_form_phase_scenario(
         "recommendation": recommendations.get(phase, ""),
         "interaction_filter_key": "form",
     }
+    if not detected:
+        row["reason_code"] = "no_tracking_request"
+        row["miss_reason"] = base_detail
     if forms_detected:
         row["element_metadata"] = {"forms_detected": forms_detected, "phase": canonical}
     return row
 
 
-async def simulate_form_start_on_field(form, first_field, page) -> None:
+async def simulate_form_start_on_field(
+    form,
+    first_field,
+    page,
+    *,
+    hits_accessor: Optional[Callable[[], List[Dict[str, Any]]]] = None,
+    phase: Optional[str] = None,
+) -> None:
     """Simulate first-field interaction to trigger formStart."""
     try:
         await first_field.click(timeout=2000)
@@ -224,4 +271,8 @@ async def simulate_form_start_on_field(form, first_field, page) -> None:
     except Exception:
         pass
 
-    await gtm_wait_for_ga4(page)
+    await gtm_wait_for_ga4(
+        page,
+        hits_accessor=hits_accessor,
+        phase=phase or GTM_FORM_PHASE_START,
+    )

@@ -83,6 +83,8 @@ __all__ = [
     "components_for_deploy_manifest",
     "components_from_rule_payloads",
     "build_desired_rule_component_manifest",
+    "extract_condition_source_from_components",
+    "extract_element_selector_from_components",
     "rule_component_manifests_match",
     "inspect_rule_send_beacon_structure",
     "interaction_rule_requires_send_beacon",
@@ -675,6 +677,38 @@ def _component_settings(component: Dict[str, Any]) -> Dict[str, Any]:
         except json.JSONDecodeError:
             return {}
     return {}
+
+
+def extract_element_selector_from_components(
+    components: List[Dict[str, Any]],
+) -> str:
+    """Return Core Click ``elementSelector`` from Reactor rule components (if any)."""
+    for component in components or []:
+        if not isinstance(component, dict):
+            continue
+        if _component_delegate_id(component) != DELEGATE_CORE_CLICK:
+            continue
+        settings = _component_settings(component)
+        selector = str(settings.get("elementSelector") or "").strip()
+        if selector:
+            return selector
+    return ""
+
+
+def extract_condition_source_from_components(
+    components: List[Dict[str, Any]],
+) -> str:
+    """Return custom-code condition ``source`` from Reactor rule components (if any)."""
+    for component in components or []:
+        if not isinstance(component, dict):
+            continue
+        if _component_delegate_id(component) != "core::conditions::custom-code":
+            continue
+        settings = _component_settings(component)
+        source = str(settings.get("source") or "").strip()
+        if source:
+            return source
+    return ""
 
 
 def validate_rule_components_from_payloads(

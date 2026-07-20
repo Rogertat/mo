@@ -12,6 +12,8 @@ from core.platform.launch.rule_components import (
     build_desired_rule_component_manifest,
     build_rule_component_payloads,
     components_for_deploy_manifest,
+    extract_condition_source_from_components,
+    extract_element_selector_from_components,
     inspect_rule_send_beacon_structure,
     match_rules_by_name,
     resolve_global_page_event_name,
@@ -155,6 +157,29 @@ async def heal_update_existing_rule(
         "attributes": dict((existing_rule.get("attributes") or {})),
         "components": list(existing_manifest),
     }
+    # Phase 4: log elementSelector / condition drift before refresh (no crawl-time check).
+    existing_selector = extract_element_selector_from_components(existing_components)
+    desired_selector = str(rule.get("element_selector") or "").strip()
+    if existing_selector or desired_selector:
+        if existing_selector != desired_selector:
+            logger.warning(
+                "Heal selector drift on rule '%s' (%s): existing=%r desired=%r",
+                rule_name,
+                rule_id,
+                existing_selector or None,
+                desired_selector or None,
+            )
+    existing_condition = extract_condition_source_from_components(existing_components)
+    desired_condition = str(rule.get("condition_source") or "").strip()
+    if existing_condition or desired_condition:
+        if existing_condition != desired_condition:
+            logger.warning(
+                "Heal condition drift on rule '%s' (%s): existing length=%s desired length=%s",
+                rule_name,
+                rule_id,
+                len(existing_condition),
+                len(desired_condition),
+            )
     if rule_component_manifests_match(existing_manifest, desired_manifest):
         if launch_working_copy_is_dirty(existing_rule) or enabled_changed:
             if enabled_changed and not launch_working_copy_is_dirty(existing_rule):

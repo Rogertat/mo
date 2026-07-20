@@ -1240,6 +1240,20 @@ class AutotagService:
                                 rule_payload["condition_source"] = condition_source
                             if push_source:
                                 rule_payload["heal_datalayer_push_source"] = push_source
+                            if metric_meta.get("heal_selector_weak"):
+                                rule_payload["heal_selector_weak"] = True
+                                warning = str(metric_meta.get("heal_selector_warning") or "").strip()
+                                if warning:
+                                    rule_payload["heal_selector_warning"] = warning
+                                candidate = str(
+                                    metric_meta.get("heal_selector_candidate") or ""
+                                ).strip()
+                                if candidate:
+                                    rule_payload["heal_selector_candidate"] = candidate
+                            if metric_meta.get("selector_unique") is not None:
+                                rule_payload["selector_unique"] = bool(
+                                    metric_meta.get("selector_unique")
+                                )
                             rules.append(rule_payload)
                             counter += 1
                             logger.info(f"          Created rule: {rule_name}")

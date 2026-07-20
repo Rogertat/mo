@@ -38,8 +38,16 @@ async def collect_form_candidates(page, *, page_url: str) -> List[RawInteraction
 
     for index, form in enumerate(forms):
         try:
+            from core.interaction.discovery.snapshot_attrs import (
+                SNAPSHOT_ATTRS_FN_JS,
+                merge_attrs_into_element,
+            )
+
             element = await form.evaluate(
                 """(el, idx) => {
+"""
+                + SNAPSHOT_ATTRS_FN_JS
+                + """
                     const clean = (t) => String(t || '').replace(/\\s+/g, ' ').trim();
                     const name = clean(el.getAttribute('name') || el.id || '');
                     const action = el.action || el.getAttribute('action') || '';
@@ -47,6 +55,7 @@ async def collect_form_candidates(page, *, page_url: str) -> List[RawInteraction
                     let selector = 'form';
                     if (el.id) selector += '#' + el.id;
                     else if (name) selector += '[name=\"' + name + '\"]';
+                    const __aaAttrs = __aaCaptureAttrs(el);
                     return {
                         tag: 'form',
                         text: name || ('form-' + idx),
@@ -54,18 +63,26 @@ async def collect_form_candidates(page, *, page_url: str) -> List[RawInteraction
                         form_index: idx,
                         field_count: inputs,
                         action: action,
+                        id: __aaAttrs.id,
+                        data_attrs: __aaAttrs.data_attrs,
                     };
                 }""",
                 index,
             )
+            element = merge_attrs_into_element(element if isinstance(element, dict) else {})
+            meta = {
+                "interaction_kind": "form",
+                "form_index": index,
+                "control_label": element.get("text") or f"form-{index}",
+            }
+            if element.get("id"):
+                meta["id"] = element["id"]
+            if element.get("data_attrs"):
+                meta["data_attrs"] = element["data_attrs"]
             candidates.append(
                 RawInteractionCandidate(
                     element=element,
-                    element_metadata={
-                        "interaction_kind": "form",
-                        "form_index": index,
-                        "control_label": element.get("text") or f"form-{index}",
-                    },
+                    element_metadata=meta,
                     discovery_source="form_collector",
                 )
             )

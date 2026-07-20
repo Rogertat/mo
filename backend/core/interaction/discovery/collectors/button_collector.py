@@ -35,8 +35,16 @@ async def _visible_items(locator, limit: int) -> List[Any]:
 
 async def _element_snapshot(button) -> dict:
     try:
-        return await button.evaluate(
+        from core.interaction.discovery.snapshot_attrs import (
+            SNAPSHOT_ATTRS_FN_JS,
+            merge_attrs_into_element,
+        )
+
+        raw = await button.evaluate(
             """(el) => {
+"""
+            + SNAPSHOT_ATTRS_FN_JS
+            + """
                 const clean = (t) => String(t || '').replace(/\\s+/g, ' ').trim();
                 const text = clean(el.innerText || el.textContent || el.value || '');
                 const aria = clean(el.getAttribute('aria-label') || '');
@@ -77,6 +85,7 @@ async def _element_snapshot(button) -> dict:
                     else if (el.closest('[class*="card" i], article, [class*="product" i]')) parentContainer = 'card';
                     else if (el.closest('[class*="floating" i], [class*="fixed" i]')) parentContainer = 'floating_widget';
                 } catch (e) {}
+                const __aaAttrs = __aaCaptureAttrs(el);
                 return {
                     tag: (el.tagName || '').toLowerCase(),
                     text: text || aria,
@@ -89,9 +98,12 @@ async def _element_snapshot(button) -> dict:
                     aria_haspopup: ariaHaspopup,
                     nearest_heading: nearestHeading,
                     parent_container: parentContainer,
+                    id: __aaAttrs.id,
+                    data_attrs: __aaAttrs.data_attrs,
                 };
             }"""
         )
+        return merge_attrs_into_element(raw if isinstance(raw, dict) else {})
     except Exception:
         return {"tag": "button", "text": "", "selector": "button"}
 
@@ -119,6 +131,10 @@ async def collect_button_candidates(page, *, page_url: str) -> List[RawInteracti
                 "parent_container": element.get("parent_container") or "",
                 "aria_haspopup": element.get("aria_haspopup") or "",
             }
+            if element.get("id"):
+                metadata["id"] = element["id"]
+            if element.get("data_attrs"):
+                metadata["data_attrs"] = element["data_attrs"]
             selector = str(element.get("selector") or "").lower()
             class_name = str(element.get("class") or "").lower()
             href = str(element.get("href") or "").lower()
