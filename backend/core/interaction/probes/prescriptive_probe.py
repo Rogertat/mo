@@ -14,6 +14,7 @@ from core.contract.comparator import (
     GAP_NO_BLUEPRINT,
     apply_comparison_to_scenario,
     build_cta_prescriptive_ui_details,
+    build_scoped_prescriptive_ui_details,
     build_observed_tracking,
     compare,
 )
@@ -162,6 +163,43 @@ def _attach_element_metadata(
             meta["section_heading"] = form_heading[:120]
             meta["nearest_heading"] = form_heading[:120]
     scenario["element_metadata"] = {k: v for k, v in meta.items() if v not in (None, "")}
+    return scenario
+
+
+def _apply_scoped_probe_ui_details(
+    scenario: Dict[str, Any],
+    *,
+    interaction_filter_key: str,
+    control_label: str,
+    element: Dict[str, Any],
+    tracking_count: int,
+    platform: str,
+) -> Dict[str, Any]:
+    """Set plain-language ui_details for tab/dropdown/selection probe rows."""
+    key = str(interaction_filter_key or "").strip().lower()
+    if key not in {
+        "tabs",
+        "dropdown",
+        "filters",
+        "location",
+        "mouseover",
+        "search",
+    }:
+        return scenario
+    section = ""
+    if isinstance(element, dict):
+        section = str(
+            element.get("section_heading") or element.get("nearest_heading") or ""
+        ).strip()
+    scenario["ui_details"] = build_scoped_prescriptive_ui_details(
+        status=str(scenario.get("status") or ""),
+        gap_code=scenario.get("gap_code"),
+        label=control_label,
+        section=section,
+        interaction_filter_key=key,
+        tracking_count=tracking_count,
+        platform=platform,
+    )
     return scenario
 
 
@@ -964,12 +1002,21 @@ async def _evaluate_probe_interaction_core(
             f"{scenario_title} probe: {label} - tracking calls={tracking_count}"
             f" status={scenario.get('status')}"
         )
-    return _attach_element_metadata(
+    scenario = _attach_element_metadata(
         scenario,
         element=element,
         control_label=control_label,
         interaction_kind=interaction_kind,
         link_kind=link_kind,
+    )
+    scenario["interaction_filter_key"] = interaction_filter_key
+    return _apply_scoped_probe_ui_details(
+        scenario,
+        interaction_filter_key=interaction_filter_key,
+        control_label=control_label,
+        element=element,
+        tracking_count=tracking_count,
+        platform=platform,
     )
 
 

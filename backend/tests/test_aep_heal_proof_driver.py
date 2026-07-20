@@ -53,6 +53,7 @@ class FakePage:
         self.goto_calls = []
         self.reloaded = 0
         self.click_emit = click_emit
+        self.last_click_selector = None
 
     async def goto(self, url, **_kw):
         self.goto_calls.append(url)
@@ -80,6 +81,8 @@ class FakePage:
         return None
 
     async def click(self, *_a, **_kw):
+        if _a:
+            self.last_click_selector = _a[0]
         if self.click_emit is not None:
             self.emit(self.click_emit)
 
@@ -220,3 +223,16 @@ async def test_verify_aep_heal_passes_when_correlated_beacon_fires():
     assert out["proof"]["all_pass"] is True
     assert out["negative_control"]["ok"] is True
     assert out["proof"]["summary"]["PASS"] == 1
+
+
+async def test_filterselect_trigger_uses_filter_selector_when_row_selector_missing():
+    page = FakePage(url="https://site.com")
+
+    async def capture_fn(_page, do, *, settle_seconds):
+        await do()
+        return {"beacons": [], "responses": []}
+
+    driver = build_aep_proof_driver(page, settle_seconds=0, navigate=False, capture=capture_fn)
+    await driver(_payload(trigger="filterselect", element_selector=""))
+    assert page.last_click_selector is not None
+    assert "[data-filter]" in page.last_click_selector

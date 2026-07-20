@@ -25,3 +25,17 @@ def test_selector_still_targets_triggers():
     for fragment in ("select", "[role='combobox']", "[aria-haspopup='true']",
                      ".nav-dropdown-toggle"):
         assert fragment in DROPDOWN_SELECTOR
+
+
+def test_selector_does_not_match_nav_dropdown_wrappers():
+    """Broad ``nav-dropdown`` class substring matched wrappers AND toggles → duplicate rows."""
+    assert "[class*='nav-dropdown']" not in DROPDOWN_SELECTOR
+    assert "[role='menu']" not in DROPDOWN_SELECTOR
+    assert "[role='listbox']" not in DROPDOWN_SELECTOR
+
+
+def test_container_roles_are_skipped():
+    from core.interaction.probes.dropdown_probe import _CONTAINER_ROLES
+
+    for role in ("menu", "listbox", "menubar"):
+        assert role in _CONTAINER_ROLES

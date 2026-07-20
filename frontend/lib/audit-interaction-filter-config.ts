@@ -93,30 +93,92 @@ function startBackgroundRevalidate(): void {
 }
 
 function normalizeApiPayload(payload: AuditInteractionFiltersApiPayload): AuditInteractionFiltersState {
+  const normalizeKeyAlias = (key: string): string => {
+    if (key === "category_selection") return "filters"
+    if (key === "modal_interaction" || key === "alert_popup") return "popup"
+    return key
+  }
+
+  const mergedFilterKeys = new Map<string, AuditInteractionFilterKeySpec>()
+  for (const item of payload.filter_keys || []) {
+    const rawKey = String(item.key || "").trim()
+    const key = normalizeKeyAlias(rawKey)
+    if (!key) continue
+    const normalized: AuditInteractionFilterKeySpec = {
+      key,
+      label:
+        key === "filters"
+          ? "Filters / Category"
+          : key === "popup"
+            ? "Pop up interaction"
+            : String(item.label || item.key || "").trim(),
+      description: item.description ?? null,
+      engine_gate: item.engine_gate ?? null,
+      taxonomy_category_key: item.taxonomy_category_key ?? null,
+      taxonomy_category_label: item.taxonomy_category_label ?? null,
+      taxonomy_category_sort_order: Number(item.taxonomy_category_sort_order || 0),
+      execution_profile: item.execution_profile ?? null,
+      is_active: item.is_active !== false,
+      sort_order: Number(item.sort_order || 0),
+      heal_issue_types: item.heal_issue_types || [],
+    }
+    const existing = mergedFilterKeys.get(key)
+    if (!existing) {
+      mergedFilterKeys.set(key, normalized)
+      continue
+    }
+    mergedFilterKeys.set(key, {
+      ...existing,
+      label: key === "filters" ? "Filters / Category" : key === "popup" ? "Pop up interaction" : existing.label,
+      is_active: existing.is_active || normalized.is_active,
+      sort_order: Math.min(existing.sort_order, normalized.sort_order),
+      heal_issue_types: [...new Set([...(existing.heal_issue_types || []), ...(normalized.heal_issue_types || [])])],
+    })
+  }
+
+  const scenarioFilterKey: Record<string, string> = {}
+  for (const [scenarioId, target] of Object.entries(payload.scenario_filter_key || {})) {
+    scenarioFilterKey[scenarioId] = normalizeKeyAlias(String(target || ""))
+  }
+
+  const scenarioFilterKeyPrefix: Record<string, string> = {}
+  for (const [prefix, target] of Object.entries(payload.scenario_filter_key_prefix || {})) {
+    scenarioFilterKeyPrefix[prefix] = normalizeKeyAlias(String(target || ""))
+  }
+
+  const linkKindFilterKey: Record<string, string> = {}
+  for (const [kind, target] of Object.entries(payload.link_kind_filter_key || {})) {
+    linkKindFilterKey[kind] = normalizeKeyAlias(String(target || ""))
+  }
+
+  const placementFilterKey: Record<string, string> = {}
+  for (const [placement, target] of Object.entries(payload.placement_filter_key || {})) {
+    placementFilterKey[placement] = normalizeKeyAlias(String(target || ""))
+  }
+
+  const interactionKindFilterKey: Record<string, string> = {}
+  for (const [kind, target] of Object.entries(payload.interaction_kind_filter_key || {})) {
+    interactionKindFilterKey[kind] = normalizeKeyAlias(String(target || ""))
+  }
+
+  const filterKeyToIssueTypes: Record<string, readonly string[]> = {}
+  for (const [rawKey, values] of Object.entries(payload.filter_key_to_issue_types || {})) {
+    const key = normalizeKeyAlias(String(rawKey || ""))
+    if (!key) continue
+    const existing = filterKeyToIssueTypes[key] || []
+    filterKeyToIssueTypes[key] = [...new Set([...(existing || []), ...(values || [])])]
+  }
+
   return {
-    filterKeys: (payload.filter_keys || [])
-      .map((item) => ({
-        key: String(item.key || "").trim(),
-        label: String(item.label || item.key || "").trim(),
-        description: item.description ?? null,
-        engine_gate: item.engine_gate ?? null,
-        taxonomy_category_key: item.taxonomy_category_key ?? null,
-        taxonomy_category_label: item.taxonomy_category_label ?? null,
-        taxonomy_category_sort_order: Number(item.taxonomy_category_sort_order || 0),
-        execution_profile: item.execution_profile ?? null,
-        is_active: item.is_active !== false,
-        sort_order: Number(item.sort_order || 0),
-        heal_issue_types: item.heal_issue_types || [],
-      }))
-      .filter((item) => Boolean(item.key)),
-    scenarioFilterKey: { ...(payload.scenario_filter_key || {}) },
-    scenarioFilterKeyPrefix: { ...(payload.scenario_filter_key_prefix || {}) },
-    linkKindFilterKey: { ...(payload.link_kind_filter_key || {}) },
-    placementFilterKey: { ...(payload.placement_filter_key || {}) },
-    interactionKindFilterKey: { ...(payload.interaction_kind_filter_key || {}) },
+    filterKeys: [...mergedFilterKeys.values()].filter((item) => Boolean(item.key)),
+    scenarioFilterKey,
+    scenarioFilterKeyPrefix,
+    linkKindFilterKey,
+    placementFilterKey,
+    interactionKindFilterKey,
     logoHomeRule: { ...(payload.logo_home_rule || {}) },
     defaultClickFilterKey: payload.default_click_filter_key ?? null,
-    filterKeyToIssueTypes: { ...(payload.filter_key_to_issue_types || {}) },
+    filterKeyToIssueTypes,
   }
 }
 

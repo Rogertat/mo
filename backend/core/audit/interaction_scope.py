@@ -7,6 +7,8 @@ from typing import Any, Dict, List, Optional, Sequence, Set
 from core.audit.interaction_filter_service import get_audit_interaction_filters
 from core.interaction.legacy_click_filter_keys import normalize_legacy_click_filter_key
 
+_POPUP_FAMILY_PROBE_KEYS = frozenset({"modal_interaction", "alert_popup"})
+
 # Known engine gate ids (see Module 4 in filter_implementation.md)
 GATE_INFRASTRUCTURE = "infrastructure_audit"
 GATE_FORM_TRACKING = "form_tracking"
@@ -297,10 +299,16 @@ def engine_gates_for_scope(
 
     key_to_gate = _filter_key_to_gate(session)
     gates: Set[str] = set()
-    for key in interaction_scope:
+    normalized_scope = {
+        normalize_legacy_click_filter_key(key) or str(key or "").strip()
+        for key in interaction_scope
+    }
+    for key in normalized_scope:
         gate = key_to_gate.get(key)
         if gate:
             gates.add(gate)
+    if "popup" in normalized_scope:
+        gates.add(GATE_POPUP_OVERLAY_PROBE)
     return gates
 
 
@@ -462,12 +470,15 @@ def interaction_probes_enabled(
     key_to_gate = _filter_key_to_gate(session)
     if not runner or not runner.is_scoped:
         return True
-    matched = set(runner.interaction_scope or []).intersection(probe_keys)
-    if matched:
+    scope_keys = set(runner.interaction_scope or [])
+    matched = scope_keys.intersection(probe_keys)
+    if matched or "popup" in scope_keys:
         for probe_key in sorted(matched):
             gate = key_to_gate.get(probe_key)
             if gate:
                 runner.record_run(gate)
+        if "popup" in scope_keys:
+            runner.record_run(GATE_POPUP_OVERLAY_PROBE)
         return True
     if audit_logger is not None:
         audit_logger.info(
@@ -677,6 +688,8 @@ def _discovered_filter_keys_from_inventory(
             kind = str(meta.get("interaction_kind") or "").strip().lower()
             if kind:
                 discovered.add(kind)
+    if discovered.intersection({"hover_dropdown", "dropdown"}):
+        discovered.add("popup")
     return discovered
 
 
@@ -806,6 +819,8 @@ def filter_out_of_scope_interaction_scenarios(
     from core.audit.interaction_filter_service import get_audit_interaction_filters
 
     allowed = set(runner.interaction_scope or [])
+    if "popup" in allowed:
+        allowed.update(_POPUP_FAMILY_PROBE_KEYS)
     keep_ids = always_keep_scenario_ids or frozenset()
     filters = get_audit_interaction_filters(session)
     filtered: List[Dict[str, Any]] = []

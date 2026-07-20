@@ -235,7 +235,11 @@ def test_plan_mixed_click_and_submit_fan_out():
         "scenario_ids": ["aep_cta_1", "aep_form_submit_1"],
         "heal_rows": [
             {"scenario_id": "aep_cta_1",
-             "element_metadata": {"selector": "#openAccount", "control_label": "Open an Account"}},
+             "element_metadata": {
+                 "selector": "#openAccount",
+                 "control_label": "Open an Account",
+                 "section_heading": "Hero",
+             }},
             {"scenario_id": "aep_form_submit_1",
              "element_metadata": {"selector": "#contactForm", "control_label": "contactForm"}},
         ],

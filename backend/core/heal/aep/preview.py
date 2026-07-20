@@ -103,6 +103,12 @@ _TRIGGER_PHRASES: Dict[str, str] = {
 
 def _fires_when(fix: Dict[str, Any]) -> str:
     label = str(fix.get("control_label") or "").strip()
+    section = str(fix.get("section_heading") or "").strip()
+    category = str(fix.get("interaction_category") or "").strip()
+    if label and section and section.lower() != label.lower():
+        if category:
+            return f"a visitor uses the “{label}” {category.lower()} control in “{section}”"
+        return f"a visitor interacts with the “{label}” control in “{section}”"
     if label:
         return f"a visitor interacts with the “{label}” element"
     return _TRIGGER_PHRASES.get(
@@ -230,6 +236,8 @@ async def build_aep_heal_preview(
             "trigger": fix.get("trigger") or "",
             "event_type": fix.get("event_type") or "",
             "control_label": str(fix.get("control_label") or ""),
+            "section_heading": str(fix.get("section_heading") or ""),
+            "interaction_category": str(fix.get("interaction_category") or ""),
             "issue": fix.get("issue") or "",
             "summary": (
                 f"Add tracking rule “{rule_name}” — sends an event to Adobe when {_fires_when(fix)}."
