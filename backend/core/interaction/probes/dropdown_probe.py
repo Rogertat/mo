@@ -11,10 +11,14 @@ logger = logging.getLogger(__name__)
 
 MAX_DROPDOWN_PROBES = 4
 
+# Trigger controls only — not menu containers and not vague wrappers.
+# ``[class*='nav-dropdown']`` used to match BOTH ``.nav-dropdown`` (wrapper) and
+# ``.nav-dropdown-toggle`` (button), so Products / Help & Support each produced two
+# Accurate rows with "Tracking calls after interaction: 2".
 DROPDOWN_SELECTOR = (
     "[aria-expanded], [aria-haspopup='true'], [aria-haspopup='menu'], "
-    "select, [role='combobox'], [role='menu'], [role='listbox'], "
-    ".nav-dropdown-toggle, [class*='nav-dropdown'], [class*='dropdown-toggle']"
+    "select, [role='combobox'], "
+    ".nav-dropdown-toggle, [class*='dropdown-toggle' i]"
 )
 
 # A dropdown's MENU CONTAINER is not a control. Clicking a <ul role="menu"> lands the click on
@@ -23,6 +27,26 @@ DROPDOWN_SELECTOR = (
 # on a container with zero deployed rules (live-verified false PASS on the interactions bench,
 # 2026-07-12). Probe the trigger (toggle button / select / combobox), never the list itself.
 _CONTAINER_TAGS = frozenset({"ul", "ol", "menu", "nav", "dl"})
+_CONTAINER_ROLES = frozenset({"menu", "listbox", "menubar"})
+
+# Nested-trigger check uses the same trigger set so a wrapper that only matches a broad class
+# (or contains the real toggle) is skipped in favour of the leaf control.
+_NESTED_TRIGGER_JS = """
+(el) => {
+  if (!el || !el.querySelectorAll) return false;
+  const sel =
+    "[aria-expanded], [aria-haspopup='true'], [aria-haspopup='menu'], " +
+    "select, [role='combobox'], " +
+    ".nav-dropdown-toggle, [class*='dropdown-toggle' i]";
+  try {
+    const nodes = el.querySelectorAll(sel);
+    for (let i = 0; i < nodes.length; i++) {
+      if (nodes[i] !== el) return true;
+    }
+  } catch (e) {}
+  return false;
+}
+"""
 
 
 async def run_dropdown_probe(
@@ -39,6 +63,7 @@ async def run_dropdown_probe(
     scenarios: List[Dict[str, Any]] = []
     locator = page.locator(DROPDOWN_SELECTOR)
     total = await locator.count()
+    seen_labels: set[str] = set()
 
     tested = 0
     for index in range(total):
@@ -52,9 +77,28 @@ async def run_dropdown_probe(
             if tag in _CONTAINER_TAGS:
                 logger.debug("dropdown probe: skipping menu container <%s>", tag)
                 continue
+            role = (await control.get_attribute("role") or "").strip().lower()
+            if role in _CONTAINER_ROLES:
+                logger.debug("dropdown probe: skipping menu container role=%s", role)
+                continue
+            # Prefer the leaf toggle: skip wrappers that contain another dropdown trigger.
+            try:
+                if await control.evaluate(_NESTED_TRIGGER_JS):
+                    logger.debug("dropdown probe: skipping wrapper with nested trigger")
+                    continue
+            except Exception:
+                pass
+
             label = (await control.inner_text() or "").strip()
             aria = (await control.get_attribute("aria-label") or "").strip()
             control_label = label or aria or f"{tag} control"
+            # Collapse whitespace / chevron noise so "Products ▾ section" == second match.
+            label_key = " ".join(control_label.split()).casefold()
+            if label_key and label_key in seen_labels:
+                logger.debug(
+                    "dropdown probe: skipping duplicate control label %r", control_label[:80]
+                )
+                continue
 
             section_heading = ""
             try:
@@ -108,6 +152,8 @@ async def run_dropdown_probe(
                     log_label=control_label,
                 )
             )
+            if label_key:
+                seen_labels.add(label_key)
             tested += 1
         except Exception as exc:
             logger.debug("Dropdown probe failed: %s", exc)
