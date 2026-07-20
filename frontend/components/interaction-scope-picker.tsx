@@ -39,6 +39,11 @@ export function InteractionScopePicker({
   showInfrastructureIssues = false,
   onShowInfrastructureIssuesChange,
 }: InteractionScopePickerProps) {
+  const normalizeScopeKeys = (scope: string[]): string[] => {
+    const mapped = scope.map((key) => (key === "category_selection" ? "filters" : key))
+    return [...new Set(mapped)]
+  }
+
   const [filterOptions, setFilterOptions] = useState<AuditInteractionFilterKeySpec[]>([])
   const [filtersLoading, setFiltersLoading] = useState(false)
   const [capabilities, setCapabilities] = useState<DiagnosisCapabilitiesResponse | null>(null)
@@ -72,6 +77,13 @@ export function InteractionScopePicker({
       cancelled = true
     }
   }, [auditType])
+
+  useEffect(() => {
+    const normalized = normalizeScopeKeys(value)
+    if (normalized.length !== value.length || normalized.some((k, i) => k !== value[i])) {
+      onChange(normalized)
+    }
+  }, [value, onChange])
 
   const capabilityByKey = useMemo(() => {
     const map = new Map<
@@ -109,8 +121,9 @@ export function InteractionScopePicker({
   }
 
   const applyScope = (nextScope: string[]) => {
-    syncInfrastructureToggle(nextScope, value)
-    onChange(nextScope)
+    const normalized = normalizeScopeKeys(nextScope)
+    syncInfrastructureToggle(normalized, value)
+    onChange(normalized)
   }
 
   const toggleInteraction = (key: string) => {

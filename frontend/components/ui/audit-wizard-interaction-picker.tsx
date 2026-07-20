@@ -55,6 +55,11 @@ export function AuditWizardInteractionPicker({
   onShowInfrastructureIssuesChange,
   className,
 }: AuditWizardInteractionPickerProps) {
+  const normalizeScopeKeys = (scope: string[]): string[] => {
+    const mapped = scope.map((key) => (key === "category_selection" ? "filters" : key))
+    return [...new Set(mapped)]
+  }
+
   const [filterOptions, setFilterOptions] = useState<AuditInteractionFilterKeySpec[]>([])
   const [capabilities, setCapabilities] = useState<DiagnosisCapabilitiesResponse | null>(null)
   const [filtersLoading, setFiltersLoading] = useState(false)
@@ -90,6 +95,13 @@ export function AuditWizardInteractionPicker({
       cancelled = true
     }
   }, [auditType])
+
+  useEffect(() => {
+    const normalized = normalizeScopeKeys(value)
+    if (normalized.length !== value.length || normalized.some((k, i) => k !== value[i])) {
+      onChange(normalized)
+    }
+  }, [value, onChange])
 
   const capabilityByKey = useMemo(() => {
     const map = new Map<string, { supported: boolean; notes?: string }>()
@@ -170,8 +182,9 @@ export function AuditWizardInteractionPicker({
   }
 
   const applyScope = (nextScope: string[]) => {
-    syncInfrastructureToggle(nextScope, value)
-    onChange(nextScope)
+    const normalized = normalizeScopeKeys(nextScope)
+    syncInfrastructureToggle(normalized, value)
+    onChange(normalized)
   }
 
   const toggleInteraction = (key: string) => {

@@ -15,8 +15,8 @@ from core.interaction.probes.probe_common import (
 
 logger = logging.getLogger(__name__)
 
-MAX_PROBES_PER_SUBTYPE = 2
-MAX_TAB_PROBES = 6
+MAX_PROBES_PER_SUBTYPE = 12
+MAX_TAB_PROBES = 12
 
 SELECTION_SUBTYPE_KEYS = frozenset(
     {
@@ -24,7 +24,6 @@ SELECTION_SUBTYPE_KEYS = frozenset(
         "tabs",
         "filters",
         "sort_selection",
-        "category_selection",
     }
 )
 
@@ -35,8 +34,12 @@ _SUBTYPE_SELECTORS: Dict[str, str] = {
     ),
     "tabs": "[role='tab'], .tab, [class*='tab-item'], [data-tab]",
     "filters": (
-        "[aria-pressed], [data-filter], .filter, [class*='facet'], "
-        "button[class*='filter'], input[type='checkbox'][name*='filter' i]"
+        "[data-filter], [data-filter-group] [role='tab'], [data-filter-group] button, "
+        "[data-filter-target] [role='tab'], [data-filter-target] button, "
+        "[data-category], [class*='category' i][role='tab'], [class*='category' i] button, "
+        "[class*='filter' i][role='tab'], [class*='filter' i] button, "
+        "button[aria-label*='filter' i], [aria-pressed], .filter, [class*='facet' i], "
+        "button[class*='filter' i], input[type='checkbox'][name*='filter' i]"
     ),
     "sort_selection": (
         "select[aria-label*='sort' i], [class*='sort'] select, "
@@ -53,7 +56,7 @@ _SCENARIO_IDS = {
     "tabs": "tabs_tracking",
     "filters": "filters_tracking",
     "sort_selection": "sort_selection_tracking",
-    "category_selection": "category_selection_tracking",
+    "category_selection": "filters_tracking",
 }
 
 InteractBuilder = Callable[[Any], Callable[[], Awaitable[None]]]
@@ -319,7 +322,13 @@ async def _run_tabs_subtype(
 def selection_subtype_keys_for_scope(
     scope_runner: Optional[InteractionScopeRunner],
 ) -> Set[str]:
-    return subtype_keys_for_scope(SELECTION_SUBTYPE_KEYS, scope_runner)
+    subtypes = subtype_keys_for_scope(SELECTION_SUBTYPE_KEYS, scope_runner)
+    # Backward compatibility: historical scopes may still send category_selection.
+    if scope_runner and scope_runner.is_scoped:
+        scoped = set(scope_runner.interaction_scope or [])
+        if "category_selection" in scoped:
+            subtypes.add("filters")
+    return subtypes
 
 
 async def run_selection_probe(
@@ -415,16 +424,6 @@ async def run_selection_probe(
             session=session,
             audit_logger=audit_logger,
             build_interact=_sort_interact,
-        ),
-        "category_selection": lambda: _run_selector_subtype(
-            page,
-            subtype_key="category_selection",
-            selector=_SUBTYPE_SELECTORS["category_selection"],
-            prescriptive_mode=prescriptive_mode,
-            platform=platform,
-            session=session,
-            audit_logger=audit_logger,
-            build_interact=_click_interact,
         ),
     }
 

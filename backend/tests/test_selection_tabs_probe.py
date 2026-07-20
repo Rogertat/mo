@@ -98,7 +98,8 @@ def test_tabs_probe_covers_all_four_controls():
 def test_tabs_probe_respects_max_but_exceeds_old_limit_of_two():
     controls = [_FakeControl(label=f"Tab {i}") for i in range(1, 8)]
     rows = _run(controls)
-    assert len(rows) == MAX_TAB_PROBES
+    assert len(rows) == len(controls)
+    assert len(rows) <= MAX_TAB_PROBES
 
 
 def test_tabs_probe_dedupes_duplicate_labels():
