@@ -163,11 +163,48 @@ async def _act_tabclick(page: Any, payload: Dict[str, Any]) -> None:
     await loc.click(timeout=5000)
 
 
+async def _act_filterselect(page: Any, payload: Dict[str, Any]) -> None:
+    selector = str(payload.get("element_selector") or "").strip()
+    if selector:
+        try:
+            await page.click(selector, timeout=5000)
+            return
+        except Exception:
+            pass
+    await page.click(
+        '[data-filter], [data-filter-group] [role="tab"], [data-filter-group] button, '
+        '[data-filter-target] [role="tab"], [data-filter-target] button, '
+        '[data-category], [class*="category" i][role="tab"], [class*="category" i] button',
+        timeout=5000,
+    )
+
+
+async def _act_sortselect(page: Any, payload: Dict[str, Any]) -> None:
+    selector = str(payload.get("element_selector") or "").strip() or (
+        'select[id*="sort" i], select[name*="sort" i], select[class*="sort" i], [data-sort]'
+    )
+    try:
+        loc = page.locator(selector).first
+        tag = str(await loc.evaluate("el => (el.tagName || '').toLowerCase()") or "").strip()
+        if tag == "select":
+            options = loc.locator("option")
+            if await options.count() > 1:
+                value = await options.nth(1).get_attribute("value")
+                if value:
+                    await loc.select_option(value=value, timeout=5000)
+                    return
+        await loc.click(timeout=5000)
+    except Exception:
+        await _act_click(page, payload)
+
+
 _DEFAULT_ACTIONS: Dict[str, Action] = {
     "click": _act_click,
     "dropdown": _act_click,
     "location": _act_click,
     "tabclick": _act_tabclick,
+    "filterselect": _act_filterselect,
+    "sortselect": _act_sortselect,
     "focus": _act_click,
     "mouseover": _act_hover,
     "scroll": _act_scroll,
