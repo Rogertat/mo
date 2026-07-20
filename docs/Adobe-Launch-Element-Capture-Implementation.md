@@ -64,7 +64,7 @@ Captured on the Playwright page while discovering / probing. Stored on inventory
 | **Element** | `tag` / `tag_name` | **Yes** (DOM-scoped) | Beacon type: `<a href>` → link vs button/`o` |
 | | `id` | Recommended | Prefer `#id` selectors; debug |
 | | `class` | Recommended | Classification + class-based fallback selectors |
-| | `data_attrs` (map of `data-*`) | Recommended | Prefer `data-testid` / `data-tracking` selectors |
+| | `data_attrs` (map of `data-*`) | Recommended | Prefer `data-adobe-id` / `data-analytics-id` / `data-track` / `data-tracking` (then `data-testid`) |
 | | `text` / `control_label` | **Yes** | Link name, UI label, proof match |
 | | `href` | **Yes** when `<a>` | Family heal (`tel:`, WhatsApp); beacon link URL |
 | | `aria_label` | Optional | Selector ladder + accessibility labels |

@@ -24,7 +24,8 @@ CTA_LOCATOR_SELECTOR = (
     "button, input[type='button'], input[type='submit'], [role='button'], "
     "a.button, a.btn, a[class*='btn'], a[class*='button'], a[class*='cta'], "
     "a[role='link'], a[href], [onclick], [data-action], [data-click], "
-    "[data-track-click]"
+    "[data-track-click], [data-track], [data-adobe-id], [data-analytics-id], "
+    "[data-tracking], [data-analytics]"
 )
 
 # ============================================================================

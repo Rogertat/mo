@@ -3,45 +3,56 @@
 Captures explicit ``id`` and a capped ``data_attrs`` map. Probe-time live
 selectors remain the heal source of truth; discovery attrs support
 classification and inventory fallbacks.
+
+Prefer unique, stable identifiers (``id`` / dedicated tracking ``data-*``)
+over shared parents, generic classes, or positional selectors when building
+Adobe Launch ``elementSelector`` values.
 """
 from __future__ import annotations
 
 from typing import Any, Dict, Mapping, Optional
 
 # Keep in sync with element_selector ladder preferred data-* names.
+# Tracking-purpose attrs first, then common test harness attrs.
 PREFERRED_DATA_ATTRS = (
+    "data-adobe-id",
+    "data-analytics-id",
+    "data-track",
+    "data-tracking",
+    "data-analytics",
+    "data-track-click",
     "data-testid",
     "data-test",
     "data-qa",
-    "data-tracking",
-    "data-analytics",
 )
 MAX_DATA_ATTRS = 8
 MAX_DATA_ATTR_VALUE_LEN = 80
 
+_PREFERRED_JS = ", ".join(f"'{name}'" for name in PREFERRED_DATA_ATTRS)
+
 # Function source to prepend inside ``(el) => { ... }`` evaluate bodies.
 # Call as: ``const __aaAttrs = __aaCaptureAttrs(el);`` then spread into the return.
-SNAPSHOT_ATTRS_FN_JS = r"""
-  const __aaCaptureAttrs = (node) => {
+SNAPSHOT_ATTRS_FN_JS = f"""
+  const __aaCaptureAttrs = (node) => {{
     const id = (node && node.id && String(node.id)) || '';
-    const PREFERRED = ['data-testid', 'data-test', 'data-qa', 'data-tracking', 'data-analytics'];
+    const PREFERRED = [{_PREFERRED_JS}];
     const raw = [];
-    try {
-      for (const a of Array.from((node && node.attributes) || [])) {
+    try {{
+      for (const a of Array.from((node && node.attributes) || [])) {{
         if (!a || !a.name || a.name.indexOf('data-') !== 0) continue;
         const val = String(a.value || '');
         if (!val || val.length > 80) continue;
-        raw.push({ name: a.name, value: val });
-      }
-    } catch (e) {}
-    raw.sort((x, y) => {
+        raw.push({{ name: a.name, value: val }});
+      }}
+    }} catch (e) {{}}
+    raw.sort((x, y) => {{
       const px = PREFERRED.indexOf(x.name); const py = PREFERRED.indexOf(y.name);
       return (px === -1 ? 99 : px) - (py === -1 ? 99 : py);
-    });
-    const data_attrs = {};
+    }});
+    const data_attrs = {{}};
     for (const a of raw.slice(0, 8)) data_attrs[a.name] = a.value;
-    return { id, data_attrs };
-  };
+    return {{ id, data_attrs }};
+  }};
 """
 
 

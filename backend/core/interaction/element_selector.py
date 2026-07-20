@@ -4,11 +4,15 @@ Per-issue heal/rollback needs each audited element's address so one Launch rule 
 scoped to exactly that element (`elementSelector` on the Core click event). Captured at
 audit time FROM THE LIVE ELEMENT the audit exercised — the most truthful moment.
 
+Adobe Launch rules MUST target a unique, stable identifier on the interacting element
+itself — never a shared parent, generic class, dynamic framework class, nth-child /
+positional path, or XPath when a stable id / data-* attribute is available.
+
 Ladder (first candidate that matches EXACTLY ONE element on the page wins):
-  #id  ->  tag[data-*]  (test-ish attributes first)  ->  a[href="…"]  ->
-  tag[aria-label="…"]  ->  tag.class1.class2.class3  ->  positional nth-of-type chain
-  anchored at the nearest ancestor with an id (last resort — works, but fragile on
-  re-rendered DOMs; flagged via source="position").
+  #id  ->  tag[data-*]  (tracking attrs first: data-adobe-id, data-analytics-id,
+  data-track, …)  ->  a[href="…"]  ->  tag[aria-label="…"]  ->  tag.class1.class2
+  ->  positional nth-of-type chain anchored at the nearest ancestor with an id
+  (last resort — fragile on re-rendered DOMs; flagged via source="position").
 
 Uniqueness is verified in the page (`querySelectorAll(sel).length === 1` AND the match is
 the element itself), so a selector that would cover several elements — e.g. three identical
@@ -19,79 +23,84 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
+from core.interaction.discovery.snapshot_attrs import PREFERRED_DATA_ATTRS
+
+_PREFERRED_JS = ", ".join(f"'{name}'" for name in PREFERRED_DATA_ATTRS)
+
 # Runs in the page. Must stay dependency-free and defensive; returns
 # {selector, source, unique} or {selector: ""} when no address could be built.
-ELEMENT_SELECTOR_JS = r"""
-(el) => {
-  const esc = (v) => {
-    try {
+ELEMENT_SELECTOR_JS = f"""
+(el) => {{
+  const esc = (v) => {{
+    try {{
       return (window.CSS && CSS.escape)
         ? CSS.escape(v)
-        : String(v).replace(/[^a-zA-Z0-9_-]/g, '\\$&');
-    } catch (e) { return String(v); }
-  };
-  const q = (v) => '"' + String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
-  const unique = (sel) => {
-    try {
+        : String(v).replace(/[^a-zA-Z0-9_-]/g, '\\\\$&');
+    }} catch (e) {{ return String(v); }}
+  }};
+  const q = (v) => '"' + String(v).replace(/\\\\/g, '\\\\\\\\').replace(/"/g, '\\\\"') + '"';
+  const unique = (sel) => {{
+    try {{
       const found = document.querySelectorAll(sel);
       return found.length === 1 && found[0] === el;
-    } catch (e) { return false; }
-  };
+    }} catch (e) {{ return false; }}
+  }};
 
   const tag = (el.tagName || '').toLowerCase();
   const cands = [];
 
-  if (el.id) cands.push({ sel: '#' + esc(el.id), source: 'id' });
+  if (el.id) cands.push({{ sel: '#' + esc(el.id), source: 'id' }});
 
-  const PREFERRED = ['data-testid', 'data-test', 'data-qa', 'data-tracking', 'data-analytics'];
+  const PREFERRED = [{_PREFERRED_JS}];
   const dataAttrs = [];
-  for (const a of Array.from(el.attributes || [])) {
+  for (const a of Array.from(el.attributes || [])) {{
     if (a.name.indexOf('data-') === 0 && a.value && a.value.length <= 80) dataAttrs.push(a);
-  }
-  dataAttrs.sort((x, y) => {
+  }}
+  dataAttrs.sort((x, y) => {{
     const px = PREFERRED.indexOf(x.name); const py = PREFERRED.indexOf(y.name);
     return (px === -1 ? 99 : px) - (py === -1 ? 99 : py);
-  });
-  for (const a of dataAttrs) cands.push({ sel: tag + '[' + a.name + '=' + q(a.value) + ']', source: 'data' });
+  }});
+  for (const a of dataAttrs) cands.push({{ sel: tag + '[' + a.name + '=' + q(a.value) + ']', source: 'data' }});
 
   const hrefAttr = el.getAttribute ? (el.getAttribute('href') || '') : '';
-  if (tag === 'a' && hrefAttr && hrefAttr !== '#') {
-    cands.push({ sel: 'a[href=' + q(hrefAttr) + ']', source: 'href' });
-  }
+  if (tag === 'a' && hrefAttr && hrefAttr !== '#') {{
+    cands.push({{ sel: 'a[href=' + q(hrefAttr) + ']', source: 'href' }});
+  }}
 
   const aria = el.getAttribute ? (el.getAttribute('aria-label') || '') : '';
-  if (aria) cands.push({ sel: tag + '[aria-label=' + q(aria) + ']', source: 'aria' });
+  if (aria) cands.push({{ sel: tag + '[aria-label=' + q(aria) + ']', source: 'aria' }});
 
-  if (el.classList && el.classList.length) {
+  if (el.classList && el.classList.length) {{
     const cls = Array.from(el.classList).slice(0, 3).map(esc).join('.');
-    if (cls) cands.push({ sel: tag + '.' + cls, source: 'class' });
-  }
+    if (cls) cands.push({{ sel: tag + '.' + cls, source: 'class' }});
+  }}
 
-  for (const c of cands) {
-    if (unique(c.sel)) return { selector: c.sel, source: c.source, unique: true };
-  }
+  for (const c of cands) {{
+    if (unique(c.sel)) return {{ selector: c.sel, source: c.source, unique: true }};
+  }}
 
   // Positional fallback: nth-of-type chain anchored at the nearest ancestor with an id.
+  // Weak — shared-parent / layout-fragile; heal treats source="position" as unsafe.
   let anchor = null, anchorSel = 'body';
   let cur = el.parentElement, depth = 0;
-  while (cur && depth < 12) {
-    if (cur.id) { anchor = cur; anchorSel = '#' + esc(cur.id); break; }
+  while (cur && depth < 12) {{
+    if (cur.id) {{ anchor = cur; anchorSel = '#' + esc(cur.id); break; }}
     cur = cur.parentElement; depth++;
-  }
+  }}
   if (!anchor) anchor = document.body;
   const parts = [];
   cur = el; depth = 0;
-  while (cur && cur !== anchor && cur.nodeType === 1 && depth < 14) {
+  while (cur && cur !== anchor && cur.nodeType === 1 && depth < 14) {{
     const t = cur.tagName.toLowerCase();
     let n = 1, sib = cur;
-    while ((sib = sib.previousElementSibling)) { if (sib.tagName === cur.tagName) n++; }
+    while ((sib = sib.previousElementSibling)) {{ if (sib.tagName === cur.tagName) n++; }}
     parts.unshift(t + ':nth-of-type(' + n + ')');
     cur = cur.parentElement; depth++;
-  }
-  if (cur !== anchor || parts.length === 0) return { selector: '', source: 'none', unique: false };
+  }}
+  if (cur !== anchor || parts.length === 0) return {{ selector: '', source: 'none', unique: false }};
   const sel = anchorSel + ' > ' + parts.join(' > ');
-  return { selector: sel, source: 'position', unique: unique(sel) };
-}
+  return {{ selector: sel, source: 'position', unique: unique(sel) }};
+}}
 """
 
 _MAX_SELECTOR_LEN = 400

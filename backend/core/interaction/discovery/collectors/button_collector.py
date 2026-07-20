@@ -16,7 +16,8 @@ MAX_BUTTONS = interaction_discovery_limit("BUTTONS", 200)
 BUTTON_SELECTOR = (
     "button, input[type='button'], input[type='submit'], "
     "[role='button'], a.button, a.btn, [onclick], [data-action], "
-    "[data-click], [data-track-click]"
+    "[data-click], [data-track-click], [data-track], [data-adobe-id], "
+    "[data-analytics-id], [data-tracking], [data-analytics]"
 )
 
 
@@ -50,11 +51,19 @@ async def _element_snapshot(button) -> dict:
                 const clean = (t) => String(t || '').replace(/\\s+/g, ' ').trim();
                 const text = clean(el.innerText || el.textContent || el.value || '');
                 const aria = clean(el.getAttribute('aria-label') || '');
+                const __aaAttrs = __aaCaptureAttrs(el);
                 let selector = el.tagName.toLowerCase();
-                if (el.id) selector += '#' + el.id;
-                else if (el.className && typeof el.className === 'string') {
-                    const cls = el.className.trim().split(/\\s+/).slice(0, 2).join('.');
-                    if (cls) selector += '.' + cls;
+                if (__aaAttrs.id) selector += '#' + __aaAttrs.id;
+                else {
+                    const preferred = Object.keys(__aaAttrs.data_attrs || {});
+                    if (preferred.length) {
+                        const name = preferred[0];
+                        const val = String(__aaAttrs.data_attrs[name]).replace(/\\\\/g, '\\\\\\\\').replace(/"/g, '\\\\"');
+                        selector = selector + '[' + name + '="' + val + '"]';
+                    } else if (el.className && typeof el.className === 'string') {
+                        const cls = el.className.trim().split(/\\s+/).slice(0, 2).join('.');
+                        if (cls) selector += '.' + cls;
+                    }
                 }
                 const headingSelector = 'h1,h2,h3,h4,h5,h6';
                 let nearestHeading = '';
@@ -87,7 +96,6 @@ async def _element_snapshot(button) -> dict:
                     else if (el.closest('[class*="card" i], article, [class*="product" i]')) parentContainer = 'card';
                     else if (el.closest('[class*="floating" i], [class*="fixed" i]')) parentContainer = 'floating_widget';
                 } catch (e) {}
-                const __aaAttrs = __aaCaptureAttrs(el);
                 return {
                     tag: (el.tagName || '').toLowerCase(),
                     text: text || aria,

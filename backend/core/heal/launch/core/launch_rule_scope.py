@@ -8,9 +8,13 @@ from typing import Any, Dict, List, Optional
 from core.contract.generator import TrackingContract
 
 # Suggested heal UI copy when audit could not prove CSS uniqueness (Phase 4).
+# Prefer #id or dedicated data-* (data-adobe-id / data-analytics-id / data-track)
+# on the interacting element — never shared parents or generic class selectors.
 WEAK_SELECTOR_WARNING = (
     "Auto Heal can update Launch rules for this interaction, but the CSS selector "
-    "could not be verified unique. The rule may match multiple elements."
+    "could not be verified unique. Prefer a unique id or data-adobe-id / "
+    "data-analytics-id / data-track attribute on the element so the Launch rule "
+    "targets only that interaction."
 )
 
 # Phone / WhatsApp / back-to-top always use href/class family selectors.

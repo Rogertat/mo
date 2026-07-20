@@ -70,13 +70,20 @@ async def _element_snapshot(link, *, page_url: str) -> dict:
                     else if (el.closest('[class*="floating" i], [class*="fixed" i]')) parentContainer = 'floating_widget';
                 } catch (e) {}
                 let selector = el.tagName.toLowerCase();
-                if (el.id) selector += '#' + el.id;
-                else if (className) {
-                    const cls = className.trim().split(/\\s+/).slice(0, 2).join('.');
-                    if (cls) selector += '.' + cls;
+                const __aaAttrs = __aaCaptureAttrs(el);
+                if (__aaAttrs.id) selector += '#' + __aaAttrs.id;
+                else {
+                    const preferred = Object.keys(__aaAttrs.data_attrs || {});
+                    if (preferred.length) {
+                        const name = preferred[0];
+                        const val = String(__aaAttrs.data_attrs[name]).replace(/\\\\/g, '\\\\\\\\').replace(/"/g, '\\\\"');
+                        selector = selector + '[' + name + '="' + val + '"]';
+                    } else if (className) {
+                        const cls = className.trim().split(/\\s+/).slice(0, 2).join('.');
+                        if (cls) selector += '.' + cls;
+                    }
                 }
                 const img = el.querySelector && el.querySelector('img[src]');
-                const __aaAttrs = __aaCaptureAttrs(el);
                 return {
                     tag: (el.tagName || '').toLowerCase(),
                     text: text || aria,
