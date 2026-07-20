@@ -174,7 +174,8 @@ async def _act_filterselect(page: Any, payload: Dict[str, Any]) -> None:
     await page.click(
         '[data-filter], [data-filter-group] [role="tab"], [data-filter-group] button, '
         '[data-filter-target] [role="tab"], [data-filter-target] button, '
-        '[data-category], [class*="category" i][role="tab"], [class*="category" i] button',
+        '[data-category][role="tab"], button[data-category], a[data-category], '
+        '[class*="category" i][role="tab"]',
         timeout=5000,
     )
 

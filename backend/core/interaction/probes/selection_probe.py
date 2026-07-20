@@ -36,7 +36,8 @@ _SUBTYPE_SELECTORS: Dict[str, str] = {
     "filters": (
         "[data-filter], [data-filter-group] [role='tab'], [data-filter-group] button, "
         "[data-filter-target] [role='tab'], [data-filter-target] button, "
-        "[data-category], [class*='category' i][role='tab'], [class*='category' i] button, "
+        "[data-category][role='tab'], button[data-category], a[data-category], "
+        "[class*='category' i][role='tab'], "
         "[class*='filter' i][role='tab'], [class*='filter' i] button, "
         "button[aria-label*='filter' i], [aria-pressed], .filter, [class*='facet' i], "
         "button[class*='filter' i], input[type='checkbox'][name*='filter' i]"
@@ -60,6 +61,32 @@ _SCENARIO_IDS = {
 }
 
 InteractBuilder = Callable[[Any], Callable[[], Awaitable[None]]]
+
+
+async def _is_filter_like_control(control) -> bool:
+    """True when an element looks like a real filter/category control, not content cards."""
+    try:
+        return bool(
+            await control.evaluate(
+                """(el) => {
+                  if (!el || el.nodeType !== 1) return false;
+                  const role = (el.getAttribute('role') || '').toLowerCase();
+                  const ariaPressed = (el.getAttribute('aria-pressed') || '').toLowerCase();
+                  const cls = (el.className || '').toString().toLowerCase();
+                  const hasDataFilter = el.hasAttribute('data-filter');
+                  const hasCategoryAttr = el.hasAttribute('data-category');
+                  const inFilterGroup = !!el.closest('[data-filter-group], [data-filter-target]');
+                  const filterishClass = /(\\bfilter\\b|filter-|facet|category-pill|filter-chip)/i.test(cls);
+                  const isSelectorControl = ['button', 'a', 'input', 'select'].includes((el.tagName || '').toLowerCase());
+                  if (hasDataFilter || inFilterGroup) return true;
+                  if (role === 'tab' || ariaPressed === 'true' || ariaPressed === 'false') return true;
+                  if (hasCategoryAttr && isSelectorControl) return true;
+                  return filterishClass && isSelectorControl;
+                }"""
+            )
+        )
+    except Exception:
+        return False
 
 
 async def _probe_control(
@@ -125,6 +152,8 @@ async def _run_selector_subtype(
         control = locator.nth(index)
         try:
             if not await control.is_visible():
+                continue
+            if subtype_key in {"filters", "category_selection"} and not await _is_filter_like_control(control):
                 continue
             tag = (await control.evaluate("el => (el.tagName || '').toLowerCase()") or "").strip()
             label = (await control.inner_text() or "").strip()
