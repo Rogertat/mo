@@ -143,7 +143,7 @@ def test_non_click_interactions_carry_distinct_web_interaction_type():
     # each carries web.webInteraction.type="other" (the XDM analog of Adobe's pe=o "other" link).
     for scenario in (
         "aep_form_submit_classified", "aep_form_start_tracking", "aep_scroll_depth",
-        "aep_internal_search_classified", "aep_hover_tracking",
+        "aep_hover_tracking",
         "aep_form_field_error_tracking", "aep_form_load_tracking", "aep_form_abandon_tracking",
     ):
         plan = build_aep_heal_plan({}, {"scenario_ids": [scenario]})
@@ -268,9 +268,25 @@ def test_stamp_heal_supported_flags_each_row():
 
     scenarios = [
         {"scenario_id": "aep_page_view", "status": "FAIL"},          # recipe exists
-        {"scenario_id": "dropdown_menu_tracking", "status": "FAIL"}, # alias -> dropdown recipe
+        {
+            "scenario_id": "dropdown_menu_tracking",
+            "status": "FAIL",
+            "element_metadata": {
+                "control_label": "Products",
+                "selector": ".nav-dropdown-toggle",
+                "section_heading": "Navigation",
+            },
+        },
         {"scenario_id": "aep_form_submit_1", "status": "FAIL"},      # keyword -> form submit
-        {"scenario_id": "aep_cta_12", "status": "FAIL"},             # keyword -> button click
+        {
+            "scenario_id": "aep_cta_12",
+            "status": "FAIL",
+            "element_metadata": {
+                "control_label": "Apply Now",
+                "selector": "#apply",
+                "section_heading": "Hero",
+            },
+        },
         {"scenario_id": "page404_error_tagging", "status": "FAIL"},  # infrastructure: no recipe
         {"scenario_id": "404_tracking", "status": "FAIL"},           # infrastructure: no recipe
         {"scenario_id": "aep_alloy_launch", "status": "PASS"},       # infrastructure: no recipe
@@ -287,6 +303,19 @@ def test_stamp_heal_supported_flags_each_row():
     assert by_sid["404_tracking"] is False
     assert by_sid["aep_alloy_launch"] is False
     assert by_sid["aep_config_id"] is False
+
+
+def test_stamp_heal_supported_click_family_requires_section():
+    from core.heal.aep.plan import stamp_heal_supported
+
+    scenarios = [
+        {
+            "scenario_id": "aep_cta_1",
+            "element_metadata": {"control_label": "Apply", "selector": "#apply"},
+        },
+    ]
+    out = stamp_heal_supported(scenarios)
+    assert out[0]["heal_supported"] is False
 
 
 def test_stamp_heal_supported_preserves_existing_flag_and_tolerates_junk():

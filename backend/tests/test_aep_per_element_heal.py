@@ -25,10 +25,16 @@ def _ctx(rows):
     }
 
 
-def _row(sid, selector=None, label="Read More"):
+def _row(sid, selector=None, label="Read More", section="Hero"):
     row = {"scenario_id": sid, "category": "Interaction Tracking Audit", "scenario_title": f"AEP Button Click - {label}"}
     if selector is not None:
-        row["element_metadata"] = {"control_label": label, "selector": selector, "selector_unique": True}
+        row["element_metadata"] = {
+            "control_label": label,
+            "selector": selector,
+            "selector_unique": True,
+            "section_heading": section,
+            "nearest_heading": section,
+        }
     return row
 
 
@@ -86,12 +92,59 @@ def test_plan_without_heal_rows_behaves_like_before():
 
 
 def test_scoped_rule_name_is_stable_and_clean():
-    a = build_scoped_rule_name("Read More →", 'a[href="/blog/a.html"]')
-    b = build_scoped_rule_name("Read More →", 'a[href="/blog/a.html"]')
-    c = build_scoped_rule_name("Read More →", 'a[href="/blog/b.html"]')
+    a = build_scoped_rule_name("Read More →", 'a[href="/blog/a.html"]', section_heading="Blog")
+    b = build_scoped_rule_name("Read More →", 'a[href="/blog/a.html"]', section_heading="Blog")
+    c = build_scoped_rule_name("Read More →", 'a[href="/blog/b.html"]', section_heading="Blog")
     assert a == b            # same element -> same switch name (re-heal collides, not dupes)
     assert a != c            # different element -> different switch
     assert "→" not in a      # labels sanitized to printable ascii
+    assert "Read More | Blog" in a
+
+
+def test_scoped_rule_name_includes_dropdown_category_and_section():
+    name = build_scoped_rule_name(
+        "Products",
+        ".nav-dropdown-toggle:nth-of-type(1)",
+        kind="Dropdown",
+        section_heading="Navigation",
+    )
+    assert name.startswith("AEP Heal - Dropdown: ")
+    assert "Products | Navigation" in name
+
+
+def test_plan_dropdown_fans_out_with_section():
+    rows = [
+        {
+            "scenario_id": "dropdown_menu_tracking",
+            "scenario_title": "Dropdown Menu Tracking",
+            "element_metadata": {
+                "control_label": "Products",
+                "selector": ".nav-dropdown-toggle:nth-of-type(1)",
+                "section_heading": "Navigation",
+            },
+        },
+    ]
+    plan = build_aep_heal_plan({}, _ctx(rows))
+    assert len(plan["fixes"]) == 1
+    fix = plan["fixes"][0]
+    assert fix["recipe_id"] == "aep_dropdown_tracking"
+    assert fix["trigger"] == "dropdown"
+    assert "Products | Navigation" in fix["rule_name"]
+    assert fix["rule_name"].startswith("AEP Heal - Dropdown: ")
+    assert fix["section_heading"] == "Navigation"
+    assert fix["interaction_category"] == "Dropdown"
+
+
+def test_plan_skips_click_rows_missing_section():
+    rows = [
+        {
+            "scenario_id": "aep_cta_1",
+            "element_metadata": {"control_label": "Apply", "selector": "#apply"},
+        },
+    ]
+    plan = build_aep_heal_plan({}, _ctx(rows))
+    assert plan["fixes"] == []
+    assert plan["skipped_scenarios"] == ["aep_cta_1"]
 
 
 async def test_heal_fix_creates_n_rules_one_shared_de():

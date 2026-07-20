@@ -109,6 +109,17 @@ async def run_dropdown_probe(
             except Exception:
                 section_heading = ""
 
+            selector = ""
+            try:
+                handle = await control.element_handle()
+                if handle:
+                    from core.interaction.element_selector import build_element_selector
+
+                    sel_info = await build_element_selector(handle)
+                    selector = str(sel_info.get("selector") or "").strip()
+            except Exception:
+                selector = ""
+
             async def _interact(target=control, target_tag=tag) -> None:
                 if target_tag == "select":
                     options = target.locator("option")
@@ -137,6 +148,8 @@ async def run_dropdown_probe(
                         "aria_label": aria,
                         "section_heading": section_heading,
                         "nearest_heading": section_heading,
+                        "selector": selector,
+                        "interaction_kind": "dropdown",
                     },
                     prescriptive_mode=prescriptive_mode,
                     platform=platform,

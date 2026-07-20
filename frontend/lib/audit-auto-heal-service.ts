@@ -204,6 +204,8 @@ export type AepHealPreviewItem = {
   trigger?: string
   issue?: string
   control_label?: string
+  section_heading?: string
+  interaction_category?: string
   data_element_id?: string
 }
 

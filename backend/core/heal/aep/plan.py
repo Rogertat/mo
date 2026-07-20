@@ -887,11 +887,17 @@ def stamp_heal_supported(scenarios: List[Dict[str, Any]]) -> List[Dict[str, Any]
             continue
         sid = str(scenario.get("scenario_id") or "")
         healable = aep_scenario_is_healable(sid)
-        if healable and resolve_aep_recipe(sid) == "aep_internal_search_classified":
+        recipe_id = resolve_aep_recipe(sid) if healable else None
+        meta = scenario.get("element_metadata") if isinstance(scenario.get("element_metadata"), dict) else {}
+        if healable and recipe_id == "aep_internal_search_classified":
             from core.interaction.probes.internal_search_probe import search_metadata_is_heal_ready
 
-            meta = scenario.get("element_metadata") if isinstance(scenario.get("element_metadata"), dict) else {}
             healable = search_metadata_is_heal_ready(meta)
+        elif healable and recipe_id and str(AEP_HEAL_RECIPES[recipe_id].get("trigger") or "") in _SCOPED_CLICK_METADATA_TRIGGERS:
+            # Per-element click rows from audit carry selector + labels; grouped heals
+            # (no element context) keep today's healable=True behavior.
+            if str(meta.get("selector") or "").strip() or str(meta.get("control_label") or "").strip():
+                healable = scoped_click_metadata_is_heal_ready(meta)
         scenario["heal_supported"] = healable
     return scenarios
 
@@ -939,12 +945,36 @@ def aep_fix_action_payload(
     }
 
 
-def _clean_rule_label(raw: Any) -> str:
+def _clean_rule_label(raw: Any, *, max_len: int = 40) -> str:
     """Printable, compact label for a scoped rule name (audit labels can carry arrows etc.)."""
     text = " ".join(str(raw or "").split())
     text = "".join(ch for ch in text if ch.isascii() and ch.isprintable())
     text = " ".join(text.split()).strip(" -–—>")
-    return text[:40].strip() or "element"
+    return text[:max_len].strip() or "element"
+
+
+def _scoped_heal_display_name(label: str, section_heading: str = "") -> str:
+    """Combine control label + section so duplicate button names stay distinguishable."""
+    clean_label = _clean_rule_label(label, max_len=28)
+    section_raw = str(section_heading or "").strip()
+    clean_section = _clean_rule_label(section_raw, max_len=28) if section_raw else ""
+    if clean_section and clean_section.lower() != clean_label.lower():
+        combined = f"{clean_label} | {clean_section}"
+    else:
+        combined = clean_label
+    return _clean_rule_label(combined, max_len=50)
+
+
+# Per-element click-family heals need selector + labels so scoped rules can be named and deployed.
+_SCOPED_CLICK_METADATA_TRIGGERS = frozenset({"click", "dropdown", "location", "mouseover"})
+
+
+def scoped_click_metadata_is_heal_ready(meta: Dict[str, Any]) -> bool:
+    """True when a click-family row has the address + labels required for scoped heal."""
+    selector = str(meta.get("selector") or "").strip()
+    control_label = str(meta.get("control_label") or "").strip()
+    section = str(meta.get("section_heading") or meta.get("nearest_heading") or "").strip()
+    return bool(selector and control_label and section)
 
 
 def _selector_hash(selector: str) -> str:
@@ -959,6 +989,9 @@ def _selector_hash(selector: str) -> str:
 # demo-org Core package: settings schema allows elementSelector).
 _SCOPED_TRIGGER_KIND = {
     "click": "Click",
+    "dropdown": "Dropdown",
+    "location": "Location",
+    "mouseover": "Hover",
     "submit": "Form Submit",
     "searchsubmit": "Search",
     "focus": "Form Start",
@@ -1007,16 +1040,24 @@ def _search_heal_trigger_and_selector(
     )
 
 
-def build_scoped_rule_name(label: str, selector: str, kind: str = "Click") -> str:
+def build_scoped_rule_name(
+    label: str,
+    selector: str,
+    kind: str = "Click",
+    section_heading: str = "",
+) -> str:
     """Unique per-element rule name — the bulb's own switch (Phase 3, 2026-07-05).
 
     The hash comes from the element's SELECTOR (its identity), so the same element always
     maps to the same rule name: a re-heal of an already-healed element collides on the name
     and is skipped as already-healed instead of deploying a duplicate double-firing rule.
-    ``kind`` names the interaction in the rule ("Click" / "Form Submit"), keyed off the
-    recipe trigger via _SCOPED_TRIGGER_KIND.
+    ``kind`` names the interaction category in the rule ("Click" / "Dropdown" / "Form Submit"),
+    keyed off the recipe trigger via _SCOPED_TRIGGER_KIND. When ``section_heading`` differs
+    from the control label it is appended so two "Apply Now" buttons in different sections
+    get distinct rule names.
     """
-    return f"AEP Heal - {kind}: {_clean_rule_label(label)} [{_selector_hash(selector)}]"
+    display = _scoped_heal_display_name(label, section_heading)
+    return f"AEP Heal - {kind}: {display} [{_selector_hash(selector)}]"
 
 
 def build_aep_heal_plan(
@@ -1069,6 +1110,10 @@ def build_aep_heal_plan(
             if not search_metadata_is_heal_ready(meta or {}):
                 skipped.append(sid)
                 continue
+        elif trigger in _SCOPED_CLICK_METADATA_TRIGGERS and selector:
+            if not scoped_click_metadata_is_heal_ready(meta or {}):
+                skipped.append(sid)
+                continue
 
         effective_trigger, event_selector, scoped_kind = _search_heal_trigger_and_selector(
             recipe_id,
@@ -1091,6 +1136,9 @@ def build_aep_heal_plan(
                 continue
             seen_selectors.add(dedup_key)
             label = (meta or {}).get("control_label") or row.get("scenario_title") or ""
+            section = str(
+                (meta or {}).get("section_heading") or (meta or {}).get("nearest_heading") or ""
+            ).strip()
             fix_trigger = effective_trigger if recipe_id == "aep_internal_search_classified" else trigger
             fixes.append({
                 "scenario_id": sid,
@@ -1099,9 +1147,11 @@ def build_aep_heal_plan(
                 "trigger": fix_trigger,
                 # Name hashes the ROW's selector (the element's identity); the deployed
                 # trigger may fire on a derived selector (focus -> fields inside the form).
-                "rule_name": build_scoped_rule_name(str(label), selector, scoped_kind),
+                "rule_name": build_scoped_rule_name(str(label), selector, scoped_kind, section),
                 "element_selector": event_selector,
                 "control_label": _clean_rule_label(label),
+                "section_heading": section,
+                "interaction_category": scoped_kind,
             })
             continue
 
