@@ -243,7 +243,14 @@ async def run_aep_heal_fix(
             await on_step(step_id, status, result)
 
     from core.platform.aep_websdk.config import is_placeholder_datastream_id
+    from core.platform.aep_websdk.execution_mode import (
+        assert_live_binding_allowed,
+        heal_requires_live_platform_binding,
+        resolve_execution_mode,
+    )
 
+    execution_mode = resolve_execution_mode(aep_client=aep_client, tags_client=tags_client)
+    manifest["execution_mode"] = execution_mode
     datastream_binding: Dict[str, Any] = {}
     needs_datastream_binding = (
         not is_placeholder_datastream_id(datastream_id)
@@ -263,11 +270,20 @@ async def run_aep_heal_fix(
         from core.platform.aep_websdk.cloud_setup import ensure_property_datastream_aep_binding
 
         try:
+            assert_live_binding_allowed(
+                aep_client=aep_client,
+                datastream_id=datastream_id,
+                dataset_id=dataset_id,
+            )
             datastream_binding = await ensure_property_datastream_aep_binding(
                 aep_client=aep_client,
                 datastream_id=datastream_id,
                 dataset_id=dataset_id,
                 schema_id=schema_id,
+                strict_live=heal_requires_live_platform_binding(
+                    datastream_id=datastream_id,
+                    dataset_id=dataset_id,
+                ),
             )
         except Exception as exc:
             await report("datastream_bind", "failed", {"error": str(exc)})
@@ -401,13 +417,44 @@ async def run_aep_heal_fix(
         sid = fix.get("scenario_id")
 
         if fix.get("fix_type") == "correct_firing":
+            from core.heal.aep.tier2_policy import aep_tier2_correction_available
+
+            if fix.get("manual_fix_required") or not aep_tier2_correction_available(
+                tags_client=tags_client
+            ):
+                applied.append({
+                    "scenario_id": sid,
+                    "fix_type": "correct_firing",
+                    "skipped": True,
+                    "reason": "manual_fix_required",
+                    "rule_name": fix.get("rule_name"),
+                })
+                await report(
+                    "rule",
+                    "completed",
+                    {
+                        "scenario_id": sid,
+                        "rule_name": fix.get("rule_name"),
+                        "manual_fix_required": True,
+                        "mock": is_mock,
+                    },
+                )
+                continue
             # Tier-2: correct an EXISTING rule's firing (de-dupe / throttle) — no new rule created.
             await report("rule", "running", {"scenario_id": sid, "rule_name": fix["rule_name"]})
             correction = await tags_client.correct_firing_rule(
                 property_id, fix["rule_name"], fix.get("correction", "dedupe")
             )
             corrected_rule_id = str((correction or {}).get("rule_id") or "")
-            record_updated(manifest, "rules", corrected_rule_id, fix["rule_name"], scenario_id=sid)
+            prior_state = (correction or {}).get("prior_state")
+            record_updated(
+                manifest,
+                "rules",
+                corrected_rule_id,
+                str((correction or {}).get("rule_name") or fix["rule_name"]),
+                scenario_id=sid,
+                prior_state=prior_state if isinstance(prior_state, dict) else None,
+            )
             await report(
                 "rule", "completed",
                 {"rule_id": corrected_rule_id, "corrected": True, "mock": is_mock},
@@ -589,6 +636,8 @@ async def run_aep_heal_fix(
 
     return {
         "flow": "aep_websdk_heal",
+        "mode": execution_mode,
+        "execution_mode": execution_mode,
         "mock": is_mock,
         "property_id": property_id,
         "extension_id": extension_id,
@@ -687,7 +736,35 @@ async def run_aep_heal_rollback(
         )
     ]
 
-    # 1) Disable FIRST so healed rules stop firing even if the library strip is delayed.
+    # 1) Restore Tier-2 corrected rules FIRST so the library republish ships the pre-heal firing.
+    restored: List[str] = []
+    restore_errors: List[str] = []
+    restore_results: List[Dict[str, Any]] = []
+    if updated_rule_ids:
+        await report("restore", "running")
+        prior_by_id = {
+            str(item.get("id") or "").strip(): item.get("prior_state")
+            for item in (manifest.get("updated") or {}).get("rules") or []
+            if isinstance(item, dict) and str(item.get("id") or "").strip()
+        }
+        for rid in updated_rule_ids:
+            prior_state = prior_by_id.get(rid)
+            try:
+                result = await tags_client.restore_firing_rule(
+                    property_id, rid, prior_state=prior_state
+                )
+                restore_results.append(dict(result or {}))
+                restored.append(rid)
+            except Exception as exc:  # noqa: BLE001 — collect and continue where possible
+                restore_errors.append(f"{rid}: {exc}")
+                logger.warning("AEP Tier-2 restore failed for rule %s: %s", rid, exc)
+        await report(
+            "restore",
+            "completed" if not restore_errors else "failed",
+            {"restored": restored, "errors": restore_errors, "results": restore_results},
+        )
+
+    # 2) Disable FIRST so healed rules stop firing even if the library strip is delayed.
     #    Mirrors Adobe Launch heal rollback (disable → publish → delete).
     disable: Dict[str, Any] = {}
     disable_error = ""
@@ -706,16 +783,11 @@ async def run_aep_heal_rollback(
             logger.warning("AEP rollback disable failed (continuing to republish): %s", exc)
             await report("disable", "failed", {"error": disable_error})
 
-    # 2) Republish: remove our revisions from the library (incl. the extension deps the
-    #    deploy attached) and rebuild — restores the served bundle AND unblocks the deletes
-    #    (live-verified 2026-07-04: Reactor refuses to delete a resource while its upstream
-    #    revisions sit in a library — "invalid-deleted_at"). BEST-EFFORT: if it fails (e.g. a
-    #    partial deploy that never built, so there's nothing published to strip, or an env still
-    #    clogged), STILL proceed to delete — created resources that aren't in any built library
-    #    are directly deletable, and skipping the delete would leave orphans (observed live).
+    # 3) Republish: strip created resources and attach restored Tier-2 rules so Adobe serves
+    #    the pre-correction firing again.
     publish: Dict[str, Any] = {}
     publish_error = ""
-    if created_total + len(updated_rule_ids):
+    if created_total or restored:
         # Phase 2 manifests record the exact relationship rows the deploy added — strip ONLY
         # those (mandatory on a joined library: the occupant's own rows must survive).
         # Pre-Phase-2 manifests have no rows recorded → legacy strip-everything, which is
@@ -732,35 +804,42 @@ async def run_aep_heal_rollback(
         # extension(s) …").
         await report("library_build", "running")
         try:
+            publish_common: Dict[str, Any] = {
+                "environment_id": environment_id,
+                "library_id": str(manifest.get("library_id") or ""),
+                "library_name": "AEP Auto-Heal Rollback",
+            }
+            if restored:
+                publish_common["resource_ids"] = {"rules": list(restored)}
             if partial:
-                # Per-row strip: remove only the library rows whose ORIGIN is a resource
-                # being rolled back — every other row (our remaining rules, the occupant's
-                # content) stays published.
                 publish = await tags_client.build_and_publish(
-                    property_id, environment,
-                    environment_id=environment_id,
-                    library_id=str(manifest.get("library_id") or ""),
+                    property_id,
+                    environment,
+                    **publish_common,
                     remove_rows_by_origin={
                         "rules": list(resource_ids["rules"]),
                         "data_elements": list(resource_ids["data_elements"]),
                     },
-                    library_name="AEP Auto-Heal Rollback",
                 ) or {}
             elif revision_rows:
                 publish = await tags_client.build_and_publish(
-                    property_id, environment,
-                    environment_id=environment_id,
-                    library_id=str(manifest.get("library_id") or ""),
+                    property_id,
+                    environment,
+                    **publish_common,
                     remove_revision_rows=revision_rows,
-                    library_name="AEP Auto-Heal Rollback",
+                ) or {}
+            elif created_total:
+                publish = await tags_client.build_and_publish(
+                    property_id,
+                    environment,
+                    **publish_common,
+                    remove_resource_ids=remove_ids,
                 ) or {}
             else:
                 publish = await tags_client.build_and_publish(
-                    property_id, environment,
-                    environment_id=environment_id,
-                    library_id=str(manifest.get("library_id") or ""),
-                    remove_resource_ids=remove_ids,
-                    library_name="AEP Auto-Heal Rollback",
+                    property_id,
+                    environment,
+                    **publish_common,
                 ) or {}
             await report("library_build", "completed", dict(publish))
         except Exception as exc:  # noqa: BLE001 — never let a republish failure skip the deletes
@@ -768,29 +847,35 @@ async def run_aep_heal_rollback(
             logger.warning("AEP rollback republish failed (continuing to delete): %s", exc)
             await report("library_build", "failed", {"error": publish_error})
 
-    # 3) Now the created resources can be deleted (delete_resources collects errors, never raises).
+    # 4) Now the created resources can be deleted (delete_resources collects errors, never raises).
     await report("delete", "running")
     delete_result = await tags_client.delete_resources(property_id, resource_ids)
     await report("delete", "completed", dict(delete_result))
 
-    # 4) Tier-2: restore any corrected (updated) rules to their prior firing config.
-    restored: List[str] = []
-    if updated_rule_ids:
-        await report("restore", "running")
-        for rid in updated_rule_ids:
-            await tags_client.restore_firing_rule(property_id, rid)
-            restored.append(rid)
-        await report("restore", "completed", {"restored": restored})
-
-    # 5) Book-keeping: flag exactly what this run removed; the manifest counts as fully
-    #    rolled back only when nothing active remains (per-bulb rollback leaves it live).
+    # 5) Book-keeping: flag rolled-back entities; manifest is fully rolled back when nothing
+    #    active remains in created OR updated buckets.
     for item in rules_to_remove + des_to_remove:
         item["rolled_back"] = True
+    restored_set = set(restored)
+    for item in (manifest.get("updated") or {}).get("rules") or []:
+        if not isinstance(item, dict):
+            continue
+        rid = str(item.get("id") or "").strip()
+        if rid and rid in restored_set:
+            item["rolled_back"] = True
+
+    def _updated_active(item: Dict[str, Any]) -> bool:
+        return not item.get("rolled_back")
+
     manifest["rolled_back"] = all(
         not _active(item) for item in created_rules_all + created_des_all
+    ) and all(
+        not _updated_active(item)
+        for item in (manifest.get("updated") or {}).get("rules") or []
+        if isinstance(item, dict)
     )
 
-    errors = list(delete_result.get("errors") or [])
+    errors = list(delete_result.get("errors") or []) + restore_errors
     warnings: List[str] = []
     if disable_error:
         # Disable is belt-and-braces (stop the rule firing while the strip is
@@ -808,6 +893,7 @@ async def run_aep_heal_rollback(
         "deleted": delete_result.get("deleted"),
         "disabled": (disable or {}).get("disabled"),
         "restored": restored,
+        "restore_results": restore_results,
         "errors": errors,
         "warnings": warnings,
         "publish_status": publish.get("status"),

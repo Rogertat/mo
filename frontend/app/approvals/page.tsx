@@ -23,9 +23,12 @@ import { GtmDeployProgressDialog } from "@/components/gtm-deploy-progress-dialog
 import {
   approveDeployRequest,
   cancelDeployRequest,
+  listDeployRequestRechecks,
   listDeployRequests,
   normalizeDeployRequestPlatform,
+  recheckDeployRequest,
   rejectDeployRequest,
+  type DeployRecheckResponse,
   type DeployRequest,
 } from "@/lib/api/approvals-api"
 import { runApprovedDeployRequest } from "@/lib/approvals-run"
@@ -41,6 +44,7 @@ import { submitAuditRollbackRequest } from "@/lib/audit-auto-heal-service"
 import { getStoredUserRole, isAdminRole, isViewerRole } from "@/lib/user-roles"
 import { useVisibleInterval } from "@/hooks/use-visible-interval"
 import { ApiError } from "@/lib/api-config"
+import { formatRecheckSummary, recheckMethodLabel } from "@/lib/heal-recheck"
 
 const TONE_CLASSES: Record<string, string> = {
   pending: "border-amber-200 bg-amber-50 text-amber-800",
@@ -84,8 +88,8 @@ function scopeLines(request: DeployRequest): string[] {
       lines.push("Also removes the base deployment (include_base)")
     }
   }
-  if (summary.categories.length) lines.push(`Categories: ${summary.categories.join(", ")}`)
-  if (summary.scenario_ids.length) lines.push(`Scenarios: ${summary.scenario_ids.length}`)
+  if (summary.categories?.length) lines.push(`Categories: ${summary.categories.join(", ")}`)
+  if (summary.scenario_ids?.length) lines.push(`Scenarios: ${summary.scenario_ids.length}`)
   if (summary.row_count) lines.push(`Audited rows: ${summary.row_count}`)
   if (summary.publish_environment) lines.push(`Publish to: ${summary.publish_environment}`)
   return lines
@@ -111,6 +115,10 @@ export default function ApprovalsPage() {
   const [progressImplementationId, setProgressImplementationId] = React.useState<string | null>(null)
   const [progressPlatform, setProgressPlatform] = React.useState("GTM")
   const [progressOpen, setProgressOpen] = React.useState(false)
+  const [recheckBusyId, setRecheckBusyId] = React.useState<number | null>(null)
+  const [recheckByRequest, setRecheckByRequest] = React.useState<
+    Record<number, DeployRecheckResponse[]>
+  >({})
 
   const refresh = React.useCallback(async () => {
     if (isViewer) return
@@ -124,6 +132,52 @@ export default function ApprovalsPage() {
     }
   }, [isViewer])
   useVisibleInterval(refresh, 30_000)
+
+  React.useEffect(() => {
+    if (isViewer) return
+    const approvedHealIds = requests
+      .filter(
+        (request) =>
+          request.status === "approved" &&
+          request.action === "heal" &&
+          request.run_status === "completed"
+      )
+      .map((request) => request.id)
+    if (!approvedHealIds.length) return
+    void Promise.all(
+      approvedHealIds.map(async (id) => {
+        try {
+          const rows = await listDeployRequestRechecks(id)
+          return [id, rows] as const
+        } catch {
+          return [id, []] as const
+        }
+      })
+    ).then((entries) => {
+      setRecheckByRequest(Object.fromEntries(entries))
+    })
+  }, [isViewer, requests])
+
+  const handleRecheck = React.useCallback(
+    async (request: DeployRequest) => {
+      if (recheckBusyId != null) return
+      setRecheckBusyId(request.id)
+      setError(null)
+      try {
+        const result = await recheckDeployRequest(request.id)
+        const listed = await listDeployRequestRechecks(request.id)
+        setRecheckByRequest((prev) => ({ ...prev, [request.id]: listed }))
+        setNotice(
+          `Re-check for request #${request.id}: ${formatRecheckSummary(result)}`
+        )
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Re-check failed.")
+      } finally {
+        setRecheckBusyId(null)
+      }
+    },
+    [recheckBusyId]
+  )
 
   const executeRun = React.useCallback(
     async (request: DeployRequest) => {
@@ -322,6 +376,12 @@ export default function ApprovalsPage() {
             const busy = busyId === request.id
             const stranded = isStrandedApproval(request)
             const lines = scopeLines(request)
+            const rechecks = recheckByRequest[request.id] || []
+            const latestRecheck = rechecks.length ? rechecks[rechecks.length - 1] : null
+            const canRecheck =
+              request.status === "approved" &&
+              request.action === "heal" &&
+              request.run_status === "completed"
             return (
               <li key={request.id} className="rounded-lg border bg-background p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -364,8 +424,38 @@ export default function ApprovalsPage() {
                     {description.comment && description.tone === "failure" ? (
                       <div className="mt-1 text-xs text-red-700">{description.comment}</div>
                     ) : null}
+                    {latestRecheck ? (
+                      <div
+                        className={`mt-2 rounded border px-2 py-1 text-xs ${
+                          latestRecheck.regression_detected
+                            ? "border-red-200 bg-red-50 text-red-800"
+                            : "border-gray-200 bg-gray-50 text-gray-700"
+                        }`}
+                      >
+                        <span className="font-medium">
+                          {recheckMethodLabel(latestRecheck.recheck_method)}:
+                        </span>{" "}
+                        {formatRecheckSummary(latestRecheck)}
+                        {latestRecheck.last_verified_at ? (
+                          <span className="block text-[0.65rem] text-muted-foreground">
+                            Last verified {new Date(latestRecheck.last_verified_at).toLocaleString()}
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-2">
+                    {canRecheck ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={recheckBusyId === request.id}
+                        onClick={() => void handleRecheck(request)}
+                      >
+                        {recheckBusyId === request.id ? "Re-checking…" : "Re-check heal"}
+                      </Button>
+                    ) : null}
                     {isAdmin && request.status === "pending" && request.runnable ? (
                       <>
                         {/* Disabled buttons get pointer-events-none, so the

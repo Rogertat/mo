@@ -165,4 +165,18 @@ describe("preview → apply body parity (the no-drift contract)", () => {
 
     expect(calls[0].body.preview_fingerprint).toBeUndefined()
   })
+
+  it("characterization: approvals replay includes deploy_request_id when provided", async () => {
+    const calls = installFetchRecorder([
+      { status: 200, body: { implementation_id: "aep_impl_61_3", status: "started" } },
+    ])
+
+    await runAuditAutoHealDeploy(396, ["Selection Interactions"], ["Selection"], "aep_websdk", {
+      ...HEAL_OPTIONS,
+      deployRequestId: 88,
+    })
+
+    expect(calls[0].body.deploy_request_id).toBe(88)
+    expect(calls[0].body.preview_fingerprint).toBeUndefined()
+  })
 })

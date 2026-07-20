@@ -383,4 +383,34 @@ describe("canonical flat-list manifests (develop step3 refactor, §13.5)", () =>
     ])
     expect(healedEvent?.createdDataElementCount).toBe(1)
   })
+
+  it("characterization: legacy completion_details without proof fields still merge", () => {
+    const completion_details = {
+      implementation_completed_at: "2026-07-11T10:00:00+00:00",
+      flow: "aep_websdk_heal",
+      heal_plan: { fixes: [{ scenario_id: "aep_page_view" }] },
+      correlation_id: "heal-legacy",
+      heal_url: URL,
+      aep_heal_manifest: manifest(),
+      // Intentionally omit proof / recheck_proof / verification_status
+    }
+    expect(completion_details).not.toHaveProperty("proof")
+    expect(completion_details).not.toHaveProperty("recheck_proof")
+    expect(completion_details).not.toHaveProperty("verification_status")
+
+    const merged = mergeAepHealRecordsFromBackend(
+      PROJECT_ID,
+      backendResponse([
+        {
+          id: 52,
+          implementation_id: "aep_impl_legacy",
+          completion_details,
+        },
+      ])
+    )
+
+    expect(merged[KEY_PAGE_VIEW]).toBeDefined()
+    expect(merged[KEY_PAGE_VIEW].implementationId).toBe("aep_impl_legacy")
+    expect(merged[KEY_PAGE_VIEW].verificationStatus).toBeUndefined()
+  })
 })

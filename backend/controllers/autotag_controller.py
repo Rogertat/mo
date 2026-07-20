@@ -3583,7 +3583,19 @@ async def trigger_gtm_implementation(
             "row_keys": list(request.row_keys or []),
             "heal_rows": list(request.heal_rows or []),
             "scoped_project_data": request.scoped_project_data,
+            "proof_requested": bool(request.auto_verify),
         }
+        from core.heal.gtm.heal_url import resolve_gtm_heal_url
+
+        heal_url = str(getattr(request, "heal_url", "") or "").strip()
+        if not heal_url:
+            heal_url = resolve_gtm_heal_url(
+                heal_context,
+                request.scoped_project_data if isinstance(request.scoped_project_data, dict) else {},
+            )
+        if heal_url:
+            heal_context["heal_url"] = heal_url
+            heal_context["url"] = heal_url
         if request.original_audit_id:
             heal_context["original_audit_id"] = request.original_audit_id
             from core.audit.workflow_timing import start_auto_heal_stage
@@ -3621,6 +3633,8 @@ async def trigger_gtm_implementation(
                 "project_id": request.project_id,
                 "skip_activity_log": True,
                 "skip_publish_proof": True,
+                "skip_proof": True,
+                "heal_url": heal_url,
             },
         )
         from core.jobs.types import JOB_HEAL
@@ -3817,6 +3831,7 @@ async def trigger_adobe_implementation(
         heal_context = {
             **heal_context_preview,
             "scoped_project_data": request.scoped_project_data,
+            "proof_requested": bool(request.auto_verify),
             "auto_verify": bool(request.auto_verify) and env_adobe_heal_post_reaudit_enabled(),
             "publish_environment": normalize_launch_publish_environment(
                 request.publish_environment
@@ -4084,17 +4099,22 @@ async def run_adobe_heal_runtime_proof(
     Modules 4, 5, 7 — prove data layer pushes and /b/ss/ beacons after heal deploy.
 
     Uses Define Goals contracts + heal row scenario identity (not per-site regex).
+    Routed through the canonical proof adapter (Release 4) while preserving the
+    existing ``skipped`` / ``row_results`` response fields.
     """
     try:
-        from core.heal.launch.core.runtime_proof import run_heal_runtime_proof
         from core.audit.step_tracker import log_verification_step, resolve_audit_logger_for_original_audit
+        from core.proof.adapters import run_adobe_runtime_proof_via_canonical
 
-        result = await run_heal_runtime_proof(
-            request.project_data,
-            list(request.heal_rows or []),
+        result = await run_adobe_runtime_proof_via_canonical(
+            project_data=request.project_data,
+            heal_rows=list(request.heal_rows or []),
             library_build_skipped=bool(request.library_build_skipped),
             row_keys=list(request.row_keys or []),
             heal_url=request.heal_url,
+            project_id=request.project_id,
+            # Manual UI proof remains read-only unless callers supply ids later.
+            persist=False,
         )
         verify_logger = resolve_audit_logger_for_original_audit(
             request.original_audit_id,
@@ -4398,6 +4418,21 @@ async def preview_aep_heal(
         tags_client = ReadOnlyTagsClient(
             get_tags_client(service=service, access_token=access_token, credentials=deploy_credentials)
         )
+        from core.heal.aep.tier2_policy import apply_aep_tier2_gate
+
+        heal_plan = apply_aep_tier2_gate(heal_plan, tags_client=tags_client)
+
+        from core.platform.aep_websdk.config import resolve_sandbox_name
+        from core.platform.aep_websdk.aep_client import resolve_aep_client
+
+        sandbox_name = resolve_sandbox_name(schema_details)
+        aep_client = await resolve_aep_client(
+            deploy_credentials,
+            sandbox_name,
+            service=service,
+            access_token=access_token,
+            mock_datastream_id=str(heal_context.get("datastream_id") or "") or None,
+        )
 
         preview = await build_aep_heal_preview(
             tags_client,
@@ -4408,6 +4443,7 @@ async def preview_aep_heal(
             datastream_id=str(heal_context.get("datastream_id") or ""),
             dataset_id=str(heal_context.get("aep_dataset_id") or ""),
             schema_id=str(heal_context.get("aep_schema_id") or ""),
+            aep_client=aep_client,
         )
         preview["config_id"] = request.config_id
         preview["project_id"] = request.project_id
@@ -4460,21 +4496,25 @@ async def trigger_aep_implementation(
         property_id = resolve_configured_launch_property_id(schema_details)
 
         heal_context = _build_aep_heal_context(request, schema_details, config.completion_details)
+        heal_context["proof_requested"] = bool(getattr(request, "auto_verify", False))
 
-        if request.preview_fingerprint:
-            # Preview-then-apply (Phase 4): the run must execute EXACTLY the plan the user saw.
-            # Recompute the plan from the same inputs through the same code path and verify the
-            # fingerprint the UI echoed back — BEFORE anything is consumed or stamped. On match,
-            # thread the verified plan into the deploy so the orchestrator applies this object
-            # verbatim instead of rebuilding it.
-            from core.heal.aep.plan import build_aep_heal_plan
-            from core.heal.aep.preview import plan_fingerprint
+        from core.heal.aep.plan import build_aep_heal_plan
+        from core.heal.aep.preview import plan_fingerprint
+        from core.heal.aep.preview_policy import aep_heal_preview_required
+        from core.heal.aep.tier2_policy import apply_aep_tier2_gate
 
-            previewed_plan = build_aep_heal_plan(
-                project_details if isinstance(project_details, dict) else {}, heal_context
+        fingerprint = str(request.preview_fingerprint or "").strip()
+        if fingerprint:
+            # Preview-then-apply (Phase 4 / Release 3): the run must execute EXACTLY the plan
+            # the user saw. Recompute through the same code path and verify the fingerprint
+            # BEFORE anything is consumed or stamped. On match, thread the verified plan.
+            previewed_plan = apply_aep_tier2_gate(
+                build_aep_heal_plan(
+                    project_details if isinstance(project_details, dict) else {}, heal_context
+                )
             )
             computed_fingerprint = plan_fingerprint(previewed_plan)
-            if computed_fingerprint != str(request.preview_fingerprint).strip():
+            if computed_fingerprint != fingerprint:
                 raise HTTPException(
                     status_code=409,
                     detail=(
@@ -4484,6 +4524,40 @@ async def trigger_aep_implementation(
                 )
             previewed_plan["preview_fingerprint"] = computed_fingerprint
             heal_context["preview_plan"] = previewed_plan
+        elif request.deploy_request_id:
+            # Approval replay: never trust a frontend-only plan. Regenerate server-side
+            # immediately before apply so Approve & Run runs a current plan.
+            previewed_plan = apply_aep_tier2_gate(
+                build_aep_heal_plan(
+                    project_details if isinstance(project_details, dict) else {}, heal_context
+                )
+            )
+            previewed_plan["preview_fingerprint"] = plan_fingerprint(previewed_plan)
+            heal_context["preview_plan"] = previewed_plan
+            logger.info(
+                "AEP heal approval replay regenerated preview_plan "
+                "(deploy_request_id=%s, fingerprint=%s…)",
+                request.deploy_request_id,
+                str(previewed_plan["preview_fingerprint"])[:12],
+            )
+        elif aep_heal_preview_required():
+            # Stage B: direct apply requires a reviewed fingerprint.
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "AEP Auto Heal requires a current preview fingerprint. "
+                    "Open Preview, review the plan, then Confirm & Apply."
+                ),
+            )
+        else:
+            # Stage A (default): legacy clients may omit the fingerprint; warn so
+            # operators can measure adoption before flipping Stage B.
+            logger.warning(
+                "AEP heal trigger accepted without preview_fingerprint "
+                "(config_id=%s, project_id=%s) — Stage A compatibility mode",
+                request.config_id,
+                getattr(request, "project_id", None),
+            )
 
         implementation_id = f"aep_impl_{request.config_id}_{int(datetime.now(timezone.utc).timestamp())}"
 
@@ -4545,12 +4619,12 @@ async def trigger_aep_implementation(
         # Deploy still uses execute_implementation for progress UI + DB; proof is
         # available via AepProofDriver when run_proof/auto_verify is set (or
         # /aep/heal-runtime-proof). Inline proof after deploy stays off by default.
-        heal_url = str(
-            (project_details if isinstance(project_details, dict) else {}).get("project_domain_url")
-            or (project_details if isinstance(project_details, dict) else {}).get("project_url")
-            or (project_details if isinstance(project_details, dict) else {}).get("project_domain")
-            or ""
-        ).strip()
+        from core.heal.aep.heal_url import resolve_aep_heal_url
+
+        heal_url = resolve_aep_heal_url(
+            heal_context,
+            project_details if isinstance(project_details, dict) else {},
+        )
         start_heal_kwargs = dict(
             platform="aep_websdk",
             heal_rows=list(heal_context.get("heal_rows") or []),
@@ -4623,6 +4697,10 @@ async def run_aep_heal_runtime_proof(
     ``completion_details``) and drives a headless browser to capture the live Edge beacons. Writes
     NOTHING to Adobe and never rolls back — invoke it after allowing publish/propagation time.
     Mirrors ``/adobe/heal/runtime-proof`` for the Web SDK path.
+
+    Release 4: routed through the canonical proof orchestrator (registry driver + status
+    normalization). Persistence of VERIFYING/result is opt-in via completion updates when
+    an implementation id is present on the config.
     """
     try:
         config = db.get(AutotagConfigureDB, request.config_id)
@@ -4638,12 +4716,19 @@ async def run_aep_heal_runtime_proof(
                 detail="No AEP Web SDK heal found for this configuration; nothing to verify.",
             )
 
-        from core.platform.aep_websdk.heal_proof_driver import AepProofDriver
+        from core.proof.adapters import run_aep_runtime_proof_via_canonical
 
-        # Read-only: drives a headless browser + reads beacons; no Reactor writes, no rollback.
-        return await AepProofDriver().verify(
-            str(completion.get("heal_url") or ""),
-            dict(completion),
+        # Persist additive verification_status onto completion_details when we have
+        # an implementation id; still never rolls back from this manual endpoint.
+        impl_id = str(getattr(config, "implementation_id", None) or completion.get("implementation_id") or "").strip()
+        return await run_aep_runtime_proof_via_canonical(
+            config_id=request.config_id,
+            project_id=request.project_id,
+            completion={
+                **dict(completion),
+                "implementation_id": impl_id or completion.get("implementation_id"),
+            },
+            persist=bool(impl_id),
         )
     except HTTPException:
         raise

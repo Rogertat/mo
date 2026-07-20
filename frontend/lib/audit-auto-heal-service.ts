@@ -16,6 +16,7 @@ import { getKpiRelationships } from "@/app/actions"
 import { KpiApi, type Kpi, type KpiCategory } from "@/lib/api/kpi-api"
 import { ProjectsApi } from "@/lib/api/projects-api"
 import { API_CONFIG, ApiError, getAuthRequestHeaders } from "@/lib/api-config"
+import { shouldRequestHealProof } from "@/lib/heal-proof-policy"
 import {
   getAutotagByProject,
   triggerDynamicImplementation,
@@ -201,6 +202,7 @@ export type AepHealPreviewItem = {
   name: string
   action: string
   summary: string
+  simulated?: boolean
   scenario_id?: string
   recipe_id?: string
   trigger?: string
@@ -213,15 +215,31 @@ export type AepHealPreviewItem = {
  * in plain language (the dialog renders the summaries verbatim). */
 export type AepHealPreview = {
   preview_fingerprint: string
+  /** Release 8 — live vs simulated execution for this heal run. */
+  mode?: "live" | "simulated"
+  live_binding_blocked?: boolean
   property_id: string
   environment: string
   nothing_to_do: boolean
   headline: string
   extension: { action: string; extension_id: string; summary: string }
-  datastream_binding: { will_bind: boolean; summary: string; warning?: boolean }
+  datastream_binding: {
+    will_bind: boolean
+    summary: string
+    warning?: boolean
+    mode?: "live" | "simulated"
+    live_required_error?: string
+  }
   library: { environment: string; summary: string }
   rules: AepHealPreviewItem[]
   data_elements: AepHealPreviewItem[]
+  manual_fixes?: AepHealPreviewItem[]
+  tier2_gate?: {
+    live_correction_enabled?: boolean
+    simulated?: boolean
+    tier2_available?: boolean
+    manual_fix_count?: number
+  }
   skipped_scenarios: string[]
   grouped_scenarios: string[]
 }
@@ -280,6 +298,7 @@ function buildAepHealRequestBody(
       options?.healUrl ||
       healRows.find((row) => row.source_url)?.source_url ||
       undefined,
+    auto_verify: shouldRequestHealProof("aep_websdk"),
   }
 }
 
@@ -453,7 +472,7 @@ export async function runAuditAutoHealDeploy(
             status: row.status,
           })),
           scoped_project_data: scopedProjectData,
-          auto_verify: false,
+          auto_verify: shouldRequestHealProof("adobe_launch"),
           publish_environment: options?.publishEnvironment || "development",
           original_audit_id: options?.originalAuditId,
           audit_session_id: options?.auditSessionId,
@@ -662,6 +681,11 @@ export async function runAuditAutoHealDeploy(
           })),
           scoped_project_data: scopedProjectData,
           original_audit_id: options?.originalAuditId,
+          heal_url:
+            options?.healUrl ||
+            healRows.find((row) => row.source_url)?.source_url ||
+            undefined,
+          auto_verify: shouldRequestHealProof("gtm"),
           deploy_request_id: options?.deployRequestId,
         }),
       }

@@ -222,3 +222,19 @@ describe('matchesDeployRequestFilter', () => {
     expect(matchesDeployRequestFilter(request(), 'all')).toBe(true);
   });
 });
+
+describe('characterization: completed heal without proof metadata stays success tone', () => {
+  it('approved + completed run is Healed (not Verified)', () => {
+    const healed = describeDeployRequest(
+      request({
+        status: 'approved',
+        implementation_id: 'impl_1',
+        run_status: 'completed',
+        run_completed_at: '2026-07-11T11:00:00+00:00',
+      }),
+    );
+    expect(healed.tone).toBe('success');
+    expect(healed.label).toMatch(/^Healed at /);
+    expect(healed.label.toLowerCase()).not.toContain('verified');
+  });
+});

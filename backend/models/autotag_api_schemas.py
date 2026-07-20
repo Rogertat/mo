@@ -55,6 +55,8 @@ class GtmTriggerImplementationRequest(BaseModel):
     scoped_project_data: Optional[Dict[str, Any]] = None
     original_audit_id: Optional[int] = None
     audit_session_id: Optional[str] = None
+    heal_url: Optional[str] = None
+    auto_verify: bool = False
     deploy_request_id: Optional[int] = None  # approval being executed (consume-once)
 
 class AdobeTriggerImplementationRequest(BaseModel):
@@ -167,6 +169,7 @@ class AepTriggerImplementationRequest(BaseModel):
     # Phase 4 preview-then-apply: fingerprint from /aep/heal-preview. When set, the trigger
     # verifies the recomputed plan matches (409 otherwise) and runs that exact plan.
     preview_fingerprint: Optional[str] = None
+    auto_verify: bool = False
 
 
 class AepHealPreviewRequest(BaseModel):

@@ -211,6 +211,56 @@ def env_from_name() -> str:
     return _first_non_blank(os.getenv("FROM_NAME"), _DEFAULT_FROM_NAME)
 
 
+def _env_truthy(name: str, default: str = "false") -> bool:
+    value = _first_non_blank(os.getenv(name), default).lower()
+    return value in ("1", "true", "yes", "on")
+
+
+def env_heal_proof_enabled() -> bool:
+    """Master switch for deferred heal runtime proof (Release 5). Default OFF."""
+    return _env_truthy("HEAL_PROOF_ENABLED", "false")
+
+
+def env_launch_heal_proof_enabled() -> bool:
+    """Per-platform kill switch for Adobe Launch deferred proof. Default OFF."""
+    return _env_truthy("LAUNCH_HEAL_PROOF_ENABLED", "false")
+
+
+def env_gtm_heal_proof_enabled() -> bool:
+    """Per-platform kill switch for GTM deferred proof. Default OFF."""
+    return _env_truthy("GTM_HEAL_PROOF_ENABLED", "false")
+
+
+def env_aep_heal_proof_enabled() -> bool:
+    """Per-platform kill switch for AEP Web SDK deferred proof. Default OFF."""
+    return _env_truthy("AEP_HEAL_PROOF_ENABLED", "false")
+
+
+def env_heal_proof_rollback_on_fail() -> bool:
+    """When ON, definitive proof FAIL triggers rollback (Release 5). Default OFF."""
+    return _env_truthy("HEAL_PROOF_ROLLBACK_ON_FAIL", "false")
+
+
+def env_heal_recheck_proof_enabled() -> bool:
+    """Master switch for interaction proof during manual/scheduled re-check (Release 6).
+
+    Default OFF — re-check stays presence-only until ``HEAL_RECHECK_PROOF_ENABLED=true``.
+    When ON, re-check uses the canonical proof orchestrator when heal proof context exists
+    (requires ``HEAL_PROOF_ENABLED`` and the per-platform proof flag, except AEP may also
+    use the legacy ``AEP_HEAL_RECHECK_ENABLED`` alias).
+    """
+    return _env_truthy("HEAL_RECHECK_PROOF_ENABLED", "false")
+
+
+def env_aep_live_correction_enabled() -> bool:
+    """Whether live AEP Tier-2 firing correction may run (Release 7B). Default OFF.
+
+    Release 7A keeps Tier-2 ``correct_firing`` out of live deploys until this flag is
+    explicitly enabled after live correction is implemented and verified.
+    """
+    return _env_truthy("AEP_LIVE_CORRECTION_ENABLED", "false")
+
+
 def env_smtp_settings() -> dict[str, str | int]:
     host = _first_non_blank(os.getenv("SMTP_HOST"), _DEFAULT_SMTP_HOST)
     port_raw = _first_non_blank(os.getenv("SMTP_PORT"), str(_DEFAULT_SMTP_PORT))

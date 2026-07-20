@@ -335,7 +335,7 @@ export function GtmDeployProgressDialog({
               : showSuccess
                 ? noChangesMessage
                   ? "The heal deploy finished without publishing a new library. See details below for why nothing changed."
-                  : "Tags were deployed for the selected Auto Heal issues."
+                  : "Deploy completed. Tracking has not been runtime-verified yet."
                 : "Deploying tags for the selected Auto Heal issues. This may take a minute."}
           </DialogDescription>
         </DialogHeader>
@@ -410,8 +410,14 @@ export function GtmDeployProgressDialog({
           ) : null}
 
           {showSuccess && !noChangesMessage ? (
-            <div className="rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
-              {platformLabel} deploy completed successfully.
+            <div className="space-y-2">
+              <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
+                {platformLabel} deploy completed. Published — verification pending.
+              </div>
+              <p className="text-xs text-gray-500">
+                Deploy completed is separate from tracking verified. Runtime proof has not confirmed
+                the healed interaction yet.
+              </p>
             </div>
           ) : null}
 

@@ -222,6 +222,7 @@ def _serialize_enriched(db: Session, rows: List[DeployRequestDB]) -> List[Dict[s
 
 def _serialize_recheck(rc: DeployRequestRecheckDB) -> Dict[str, Any]:
     """Plain-dict view of a post-deploy re-check."""
+    detected = rc.detected if isinstance(rc.detected, dict) else {}
     return {
         "id": rc.id,
         "deploy_request_id": rc.deploy_request_id,
@@ -236,6 +237,11 @@ def _serialize_recheck(rc: DeployRequestRecheckDB) -> Dict[str, Any]:
         "scan_session_id": rc.scan_session_id,
         "created_at": _iso_utc(rc.created_at),
         "completed_at": _iso_utc(rc.completed_at),
+        "recheck_method": detected.get("recheck_method"),
+        "verification_status": detected.get("verification_status"),
+        "regression_detected": bool(detected.get("regression_detected")),
+        "last_verified_at": detected.get("last_verified_at"),
+        "presence_label": detected.get("presence_label"),
     }
 
 

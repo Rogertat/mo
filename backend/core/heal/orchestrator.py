@@ -181,6 +181,39 @@ class HealOrchestrator:
         # 9. Activity log
         self._activity_log(plugin.id, heal_result, cfg)
 
+        from core.heal.verification_status import resolve_orchestrator_verification_status
+
+        proof_ran = bool(run_proof) and proof_result is not None
+        heal_mode = str(
+            heal_result.get("execution_mode")
+            or heal_result.get("mode")
+            or (heal_result.get("manifest") or {}).get("execution_mode")
+            or ""
+        ).strip().lower()
+        verification_status = resolve_orchestrator_verification_status(
+            heal_status=heal_result.get("status") or "completed",
+            proof=proof_result,
+            proof_ran=proof_ran,
+            rolled_back=bool(heal_result.get("rolled_back")),
+            simulated_execution=heal_mode == "simulated",
+        )
+        # Persist additive field on manifest without rewriting legacy heal status.
+        if isinstance(manifest_record, dict):
+            manifest_record = {
+                **manifest_record,
+                "verification_status": verification_status,
+            }
+            if heal_mode:
+                manifest_record["execution_mode"] = heal_mode
+            # Prefer truthful lifecycle status for storage when proof did not verify.
+            if verification_status and not manifest_record.get("status"):
+                manifest_record["status"] = verification_status
+            elif verification_status == "PUBLISHED_UNVERIFIED":
+                # Do not leave storage looking "verified" when proof never ran.
+                stored = str(manifest_record.get("status") or "").strip().lower()
+                if stored in {"", "verified", "completed", "healed"}:
+                    manifest_record["status"] = verification_status
+
         return {
             "status": str(heal_result.get("status") or "completed"),
             "platform": plugin.id,
@@ -190,6 +223,7 @@ class HealOrchestrator:
             "proof": proof_result,
             "manifest": manifest_record,
             "score_delta": score,
+            "verification_status": verification_status,
         }
 
     def rollback(
@@ -429,7 +463,8 @@ class HealOrchestrator:
             actor_user_id=config.get("actor_user_id") or self.actor.get("user_id"),
             publish=publish,
             proof=proof,
-            status=str(heal_result.get("status") or manifest.get("status") or "verified"),
+            # Release 1: do not default storage status to "verified" without proof.
+            status=str(heal_result.get("status") or manifest.get("status") or "completed"),
         )
 
     def _score_delta(self, heal_result: dict, config: Dict[str, Any]) -> Optional[dict]:

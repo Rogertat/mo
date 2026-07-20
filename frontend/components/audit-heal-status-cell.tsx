@@ -10,6 +10,8 @@ import {
   healEventResourceSummary,
   healScoreDeltaDetail,
   healStatusLabel,
+  healStatusTone,
+  healStatusToneClassName,
   type HealStatusEvent,
 } from "@/lib/audit-heal-records"
 
@@ -34,24 +36,9 @@ function eventActorLabel(event: HealStatusEvent): string {
 }
 
 function HealHistoryEntry({ event }: { event: HealStatusEvent }) {
-  const verified = event.verificationStatus === "verified"
-  const failed = event.verificationStatus === "failed"
-  const partial = event.verificationStatus === "partial"
   return (
     <li className="border-b border-gray-200 pb-2 last:border-0 last:pb-0">
-      <p
-        className={
-          event.action === "rolled_back"
-            ? "text-amber-700"
-            : failed
-              ? "text-red-700"
-              : partial
-                ? "text-amber-700"
-                : verified
-                  ? "text-emerald-700"
-                  : "text-emerald-700"
-        }
-      >
+      <p className={healStatusToneClassName(healStatusTone(event))}>
         {healStatusLabel(event)}
       </p>
       {(() => {
@@ -204,10 +191,8 @@ export function AuditHealStatusCell({ events }: AuditHealStatusCellProps) {
   )
   const latest = sorted[0]
   const olderCount = sorted.length - 1
-  const latestVerified = latest.verificationStatus === "verified"
-  const latestFailed = latest.verificationStatus === "failed"
-  const latestPartial = latest.verificationStatus === "partial"
   const latestScoreDetail = healScoreDeltaDetail(latest)
+  const latestTone = healStatusTone(latest)
 
   return (
     <button
@@ -217,17 +202,7 @@ export function AuditHealStatusCell({ events }: AuditHealStatusCellProps) {
       onClick={() => openHistory(events)}
     >
       <div
-        className={`text-[0.65rem] font-medium leading-tight ${
-          latest.action === "rolled_back"
-            ? "text-amber-700"
-            : latestFailed
-              ? "text-red-700"
-              : latestPartial
-                ? "text-amber-700"
-                : latestVerified
-                  ? "text-emerald-700"
-                  : "text-emerald-700"
-        }`}
+        className={`text-[0.65rem] font-medium leading-tight ${healStatusToneClassName(latestTone)}`}
       >
         {healStatusLabel(latest)}
       </div>
@@ -237,7 +212,11 @@ export function AuditHealStatusCell({ events }: AuditHealStatusCellProps) {
         </div>
       ) : null}
       {latestScoreDetail.overall ? (
-        <div className="text-[0.6rem] font-medium leading-tight text-emerald-700">
+        <div
+          className={`text-[0.6rem] font-medium leading-tight ${
+            latestTone === "verified" ? "text-emerald-700" : "text-blue-700"
+          }`}
+        >
           {latestScoreDetail.overall}
         </div>
       ) : null}

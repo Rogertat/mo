@@ -140,6 +140,37 @@ export async function cancelDeployRequest(id: number): Promise<DeployRequest> {
   );
 }
 
+export type DeployRecheckResponse = {
+  id?: number;
+  deploy_request_id: number;
+  status: string;
+  summary?: string | null;
+  url?: string | null;
+  recheck_method?: 'presence_scan' | 'interaction_proof' | null;
+  verification_status?: string | null;
+  regression_detected?: boolean;
+  last_verified_at?: string | null;
+  presence_label?: string | null;
+  detected?: Record<string, unknown> | null;
+  completed_at?: string | null;
+};
+
+export async function recheckDeployRequest(id: number): Promise<DeployRecheckResponse> {
+  return ApiClient.post<DeployRecheckResponse>(
+    `/deploy-requests/${id}/recheck`,
+    {},
+    { timeoutMs: API_TIMEOUT_PROFILES.projectWrite },
+  );
+}
+
+export async function listDeployRequestRechecks(id: number): Promise<DeployRecheckResponse[]> {
+  return ApiClient.get<DeployRecheckResponse[]>(
+    `/deploy-requests/${id}/rechecks`,
+    undefined,
+    { timeoutMs: API_TIMEOUT_PROFILES.projectRead },
+  );
+}
+
 // --- Session credentials (admin, per-login, in-memory server-side) ----------
 export async function getDeployCredentialsSession(): Promise<DeployCredentialsSessionStatus> {
   return ApiClient.get<DeployCredentialsSessionStatus>('/autotag/deploy-credentials/session');

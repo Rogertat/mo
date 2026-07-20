@@ -130,8 +130,7 @@ async def test_nothing_to_heal_empty_plan():
     assert res.proof_report is None
 
 
-async def test_tier2_only_is_deployed_unverified():
-    # A firing-correction deploys but has no event-presence proof (needs a count-based proof).
+async def test_tier2_only_is_healed_by_count_based_proof():
     res = await _orch().execute(
         heal_plan=_plan(["aep_duplicate_events"]),
         url=URL,
@@ -140,7 +139,8 @@ async def test_tier2_only_is_deployed_unverified():
         correlation_id="heal-1",
         retry_delay_s=0,
     )
-    assert res.status == "DEPLOYED_UNVERIFIED"
+    assert res.status == "HEALED"
+    assert res.proof_report is not None
     assert res.rolled_back is False
 
 

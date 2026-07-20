@@ -2348,6 +2348,36 @@ class AutotagService:
             "data_element_refs": refs,
         }
 
+    async def correct_aep_firing_rule(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        rule_name: str,
+        correction: str,
+    ) -> Dict[str, Any]:
+        """Live Tier-2: dedupe/throttle an existing Web SDK send-event rule (Release 7B)."""
+        from core.heal.aep.tier2_correction import correct_aep_firing_rule as _correct
+
+        return await _correct(
+            self, access_token, credentials, property_id, rule_name, correction
+        )
+
+    async def restore_aep_firing_rule(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        rule_id: str,
+        prior_state: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Restore a Tier-2 corrected rule from its captured pre-snapshot."""
+        from core.heal.aep.tier2_correction import restore_aep_firing_rule_from_prior_state
+
+        return await restore_aep_firing_rule_from_prior_state(
+            self, access_token, credentials, property_id, rule_id, prior_state
+        )
+
     async def _websdk_extension_attach_plans(
         self,
         access_token: str,
@@ -8608,18 +8638,21 @@ async def execute_implementation(
                 if isinstance(_preview_plan, dict) and _preview_plan.get("fixes") is not None:
                     aep_heal_plan = _preview_plan
                 else:
-                    aep_heal_plan = build_aep_heal_plan(heal_config_data, heal_context)
+                    from core.heal.aep.tier2_policy import apply_aep_tier2_gate
+
+                    aep_heal_plan = apply_aep_tier2_gate(
+                        build_aep_heal_plan(heal_config_data, heal_context)
+                    )
                 # Mint a heal correlation id (stamped into the deployed XDM via run_aep_heal_fix)
                 # and remember the target URL, so a later read-only /aep/heal-runtime-proof (and the
                 # scheduled re-check) can prove THIS heal fired. Both are persisted below.
                 heal_correlation_id = new_correlation_id()
-                heal_target_url = str(
-                    (heal_config_data or {}).get("project_domain_url")
-                    or (heal_config_data or {}).get("project_url")
-                    or (heal_config_data or {}).get("project_domain")
-                    or (heal_context or {}).get("url")
-                    or ""
-                ).strip()
+                from core.heal.aep.heal_url import resolve_aep_heal_url
+
+                heal_target_url = resolve_aep_heal_url(
+                    heal_context if isinstance(heal_context, dict) else {},
+                    heal_config_data if isinstance(heal_config_data, dict) else {},
+                )
                 aep_manifest = new_adobe_deploy_manifest(
                     issue_types=list(heal_context.get("issue_types") or []),
                     categories=list(heal_context.get("categories") or []),
@@ -8888,12 +8921,22 @@ async def execute_implementation(
                             d for d in _created_bucket.get("data_elements") or []
                             if not d.get("rolled_back")
                         ])
+                        heal_mode = str(
+                            aep_heal_result.get("execution_mode")
+                            or aep_heal_result.get("mode")
+                            or aep_manifest.get("execution_mode")
+                            or "live"
+                        ).strip().lower()
+                        # This implementation branch performs only the heal APPLY + publish.
+                        # Proof (runtime tracking verification) is deferred/handled elsewhere,
+                        # so we must never store "verified" here without evidence.
+                        manifest_status = "published_unverified"
                         aep_manifest = finalize_manifest_for_storage(
                             aep_manifest,
                             platform="aep_websdk",
                             heal_id=aep_manifest.get("heal_id") or implementation_id,
                             project_id=getattr(config, "project_id", None),
-                            status="verified",
+                            status=manifest_status,
                         )
                         config.completion_details = {
                             "flow": "aep_websdk_heal",

@@ -13,7 +13,7 @@ from typing import Any, Callable, Dict, Optional
 from fastapi import BackgroundTasks
 
 from core.jobs.queue import InMemoryJobQueue, Job, default_queue
-from core.jobs.types import JOB_HEAL, JOB_TYPES
+from core.jobs.types import JOB_HEAL, JOB_PROOF, JOB_TYPES
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +69,16 @@ def handle_heal_job(job: Job) -> Any:
     return _run()
 
 
+def handle_proof_job(job: Job) -> Any:
+    """PROOF handler — delegates to the canonical proof orchestrator."""
+    from core.proof.orchestrator import run_proof_sync
+    from core.proof.scheduler import proof_request_from_payload
+
+    request = proof_request_from_payload(dict(job.payload or {}))
+    result = run_proof_sync(request)
+    return result.to_dict()
+
+
 class JobWorker:
     """Dispatcher over ``InMemoryJobQueue``."""
 
@@ -88,6 +98,8 @@ class JobWorker:
     def ensure_default_handlers(self) -> None:
         if JOB_HEAL not in self.handlers:
             self.register(JOB_HEAL, handle_heal_job)
+        if JOB_PROOF not in self.handlers:
+            self.register(JOB_PROOF, handle_proof_job)
 
     def process_one(self, timeout: Optional[float] = None) -> Optional[Job]:
         job = self.queue.try_get(timeout=timeout)

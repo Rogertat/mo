@@ -46,7 +46,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import React, { useState, useEffect, useLayoutEffect, useRef } from "react"
-import { useNavigate, useSearchParams } from "react-router-dom"
+import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { Progress } from "@/components/ui/progress"
 import { 
   AuditApiService, 
@@ -130,6 +130,15 @@ import {
   logAdobeHealValidationToBackend,
   type AepHealPreview,
 } from "@/lib/audit-auto-heal-service"
+import {
+  aepDirectApplyBlockedReason,
+  isAepConfirmApplyDisabled,
+} from "@/lib/aep-heal-preview-gate"
+import { aepSimulatedBanner } from "@/lib/aep-execution-mode"
+import {
+  previewRuleBadgeLabel,
+  previewRuleBadgeToneClass,
+} from "@/lib/aep-tier2-preview"
 import { AuditHealHistoryProvider, AuditHealStatusCell } from "@/components/audit-heal-status-cell"
 import { AuditResultsFiltersPanel } from "@/components/audit-results-filters-panel"
 import {
@@ -1866,7 +1875,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   // Admins act directly, so they skip the fetch; editors and viewers refresh
   // every ~30 s (paused while the tab is hidden).
   const [deployRequests, setDeployRequests] = React.useState<DeployRequest[]>([])
-  const [requestNotice, setRequestNotice] = React.useState<string | null>(null)
+  const [requestNotice, setRequestNotice] = React.useState<"heal" | "rollback" | null>(null)
   const refreshDeployRequests = React.useCallback(async () => {
     const pid = effectiveProjectId ?? projectId
     if (!pid || isAdminUser) return
@@ -3062,14 +3071,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const runHealPreviewRef = useRef<(() => Promise<void>) | null>(null)
   runHealPreviewRef.current = runHealPreview
 
-  // Preview of changes hidden — re-enable when needed.
-  // React.useEffect(() => {
-  //   if (!healConfirmOpen || !pendingHeal) return
-  //   if (deployPlatform !== "aep_websdk" || !isDirectDeployAllowed()) return
-  //   if (healPreviewForRef.current === pendingHeal) return
-  //   healPreviewForRef.current = pendingHeal
-  //   void runHealPreview()
-  // }, [healConfirmOpen, pendingHeal, deployPlatform, runHealPreview])
+  React.useEffect(() => {
+    if (!healConfirmOpen || !pendingHeal) return
+    if (deployPlatform !== "aep_websdk" || !isDirectDeployAllowed()) return
+    if (healPreviewForRef.current === pendingHeal) return
+    healPreviewForRef.current = pendingHeal
+    void runHealPreview()
+  }, [healConfirmOpen, pendingHeal, deployPlatform, runHealPreview])
 
   const handleAutoHealProceed = React.useCallback(async () => {
     const healProjectId = effectiveProjectId ?? projectId
@@ -3107,9 +3115,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         setPendingHeal(null)
         setHealTechnicalFixSnippets([])
         setShowHealTechnicalFix(false)
-        setRequestNotice(
-          "Auto Heal request sent for approval. An admin will review and run it — track the status on your My Requests page."
-        )
+        setRequestNotice("heal")
         void refreshDeployRequests()
         return
       }
@@ -3117,21 +3123,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       // (hydrated server-side). GTM uses its stored refresh token.
       // AEP preview-then-apply: nothing deploys without a reviewed plan, and the plan's
       // fingerprint rides into the trigger so the backend provably runs what was shown.
-      // Preview of changes hidden — re-enable when needed.
-      // if (deployPlatform === "aep_websdk") {
-      //   if (!healPreview) {
-      //     setHealDeployError(
-      //       "The preview has not finished loading yet — review the plan, then confirm."
-      //     )
-      //     return
-      //   }
-      //   if (healPreview.nothing_to_do) {
-      //     setHealDeployError(
-      //       "There is nothing to deploy for this selection — every item is already healed or has no automatic fix."
-      //     )
-      //     return
-      //   }
-      // }
+      if (deployPlatform === "aep_websdk") {
+        const blocked = aepDirectApplyBlockedReason({ preview: healPreview })
+        if (blocked) {
+          setHealDeployError(blocked)
+          return
+        }
+      }
       const healSnapshot = {
         ...pendingHeal,
         beforeSnapshots:
@@ -3575,9 +3573,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         setPendingBulkRollbackKeys(null)
         setPendingRollbackKey(null)
         setPendingRollback(null)
-        setRequestNotice(
-          "Rollback request sent for approval. An admin will review and run it — track the status on your My Requests page."
-        )
+        setRequestNotice("rollback")
         void refreshDeployRequests()
       } catch (err) {
         setRollbackError(
@@ -4518,7 +4514,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                             : `${lead} auto-select related goals and deploy Adobe Launch configuration for the selected issue.`
                     })()}
                   </div>
-                  {/* Preview of changes hidden — re-enable when needed.
                   {deployPlatform === "aep_websdk" && !isEditorUser ? (
                     <div className="mt-4 rounded-md border bg-background px-4 py-3">
                       <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-foreground">
@@ -4545,6 +4540,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                         </div>
                       ) : healPreview ? (
                         <div className="space-y-3 text-sm text-muted-foreground">
+                          {(() => {
+                            const simulatedBanner = aepSimulatedBanner(healPreview.mode)
+                            if (!simulatedBanner) return null
+                            return (
+                              <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-amber-950">
+                                <div className="text-xs font-semibold uppercase tracking-wide">
+                                  {simulatedBanner.title}
+                                </div>
+                                <div className="mt-1">{simulatedBanner.message}</div>
+                              </div>
+                            )
+                          })()}
                           <div
                             className={
                               healPreview.nothing_to_do
@@ -4562,19 +4569,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                   className="flex items-start gap-2"
                                 >
                                   <span
-                                    className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[0.65rem] font-semibold ${
-                                      item.action === "create"
-                                        ? "bg-emerald-100 text-emerald-800"
-                                        : item.action === "skip_already_healed"
-                                          ? "bg-slate-100 text-slate-700"
-                                          : "bg-amber-100 text-amber-800"
-                                    }`}
+                                    className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[0.65rem] font-semibold ${previewRuleBadgeToneClass(item)}`}
                                   >
-                                    {item.action === "create"
-                                      ? "NEW"
-                                      : item.action === "skip_already_healed"
-                                        ? "KEPT"
-                                        : "ADJUST"}
+                                    {previewRuleBadgeLabel(item)}
                                   </span>
                                   <span>{item.summary}</span>
                                 </li>
@@ -4630,7 +4627,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                       ) : null}
                     </div>
                   ) : null}
-                  */}
                   {adobeHealValidation?.healScope?.warningMessage ? (
                     <div
                       className={`mt-3 rounded-md border px-3 py-2 text-sm ${
@@ -4776,13 +4772,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               <AlertDialogCancel className="mt-0">Cancel</AlertDialogCancel>
               <AlertDialogAction
                 disabled={
-                  healDeploying
-                  // Preview of changes hidden — re-enable when needed.
-                  // || (deployPlatform === "aep_websdk" &&
-                  //   !isEditorUser &&
-                  //   (healPreviewLoading ||
-                  //     !healPreview ||
-                  //     healPreview.nothing_to_do === true))
+                  healDeploying ||
+                  (deployPlatform === "aep_websdk" &&
+                    isAepConfirmApplyDisabled({
+                      deploying: healDeploying,
+                      isEditor: isEditorUser,
+                      loading: healPreviewLoading,
+                      preview: healPreview,
+                      previewError: healPreviewError,
+                    }))
                 }
                 onClick={(e) => {
                   e.preventDefault()
@@ -5093,7 +5091,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
         {requestNotice ? (
           <div className="flex items-start justify-between gap-3 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2">
-            <p className="text-xs text-emerald-900">{requestNotice}</p>
+            <p className="text-xs text-emerald-900">
+              {requestNotice === "rollback"
+                ? "Rollback request sent for approval. An admin will review and run it — track the status on your "
+                : "Auto Heal request sent for approval. An admin will review and run it — track the status on your "}
+              <Link
+                to="/approvals"
+                className="font-semibold underline underline-offset-2 hover:text-emerald-950"
+              >
+                My Requests
+              </Link>{" "}
+              page.
+            </p>
             <Button
               type="button"
               variant="ghost"
@@ -5858,20 +5867,35 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                           return (
                                             <div className="inline-flex max-w-[160px] flex-col gap-1">
                                               <span
-                                                className="text-[0.6rem] leading-tight text-emerald-800"
+                                                className="text-[0.6rem] leading-tight text-blue-800"
                                                 title={
                                                   [healVerificationSummary(healRecord), scoreLine]
                                                     .filter(Boolean)
                                                     .join(" · ") ||
-                                                  "Auto Heal deploy completed"
+                                                  "Deploy completed — tracking verification pending"
                                                 }
                                               >
                                                 {healVerifyRunning &&
-                                                healRecord.verificationStatus === "pending" ? (
-                                                  <span className="text-indigo-700">Verifying…</span>
+                                                (healRecord.verificationStatus === "verifying" ||
+                                                  healRecord.verificationStatus === "pending") ? (
+                                                  <span className="text-blue-700">Verifying…</span>
                                                 ) : (
-                                                  <span>
-                                                    {healVerificationSummary(healRecord) || "Healed"}
+                                                  <span
+                                                    className={
+                                                      healRecord.verificationStatus === "verified"
+                                                        ? "text-emerald-800"
+                                                        : healRecord.verificationStatus === "failed"
+                                                          ? "text-red-700"
+                                                          : healRecord.verificationStatus ===
+                                                                "inconclusive" ||
+                                                              healRecord.verificationStatus ===
+                                                                "partial"
+                                                            ? "text-amber-700"
+                                                            : "text-blue-800"
+                                                    }
+                                                  >
+                                                    {healVerificationSummary(healRecord) ||
+                                                      "Published — verification pending"}
                                                   </span>
                                                 )}
                                                 {scoreLine ? (

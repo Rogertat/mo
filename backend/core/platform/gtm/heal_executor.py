@@ -1922,6 +1922,47 @@ def _execute_gtm_implementation_with_db_update(
         db.close()
 
 
+def _load_gtm_proof_context(config_id: int, heal_context: Dict[str, Any]) -> Dict[str, Any]:
+    """Build proof context from DB state + heal_context (GTM uses implementation_results)."""
+    from database import DatabaseSessionManager
+
+    with DatabaseSessionManager() as db:
+        config = db.get(AutotagConfigureDB, config_id)
+        if not config:
+            return {"heal_context": heal_context}
+        completion: Dict[str, Any] = {}
+        raw_completion = config.completion_details
+        if isinstance(raw_completion, dict):
+            completion.update(raw_completion)
+        try:
+            impl_results = (
+                json.loads(config.implementation_results)
+                if config.implementation_results
+                else {}
+            )
+        except (json.JSONDecodeError, TypeError):
+            impl_results = {}
+        results = impl_results.get("results") if isinstance(impl_results, dict) else {}
+        if isinstance(results, dict):
+            deploy_manifest = results.get("deploy_manifest")
+            if isinstance(deploy_manifest, dict):
+                completion["deploy_manifest"] = deploy_manifest
+                completion["manifest"] = deploy_manifest
+        completion["implementation_id"] = str(config.implementation_id or "")
+        completion["heal_context"] = heal_context
+        from core.heal.gtm.heal_url import resolve_gtm_heal_url
+
+        heal_url = resolve_gtm_heal_url(
+            heal_context,
+            heal_context.get("scoped_project_data"),
+            completion=completion,
+        )
+        if heal_url:
+            completion["heal_url"] = heal_url
+            completion["url"] = heal_url
+        return completion
+
+
 class GtmHealExecutor:
     """IHealExecutor concrete for GTM heal/deploy."""
 
@@ -1944,12 +1985,49 @@ class GtmHealExecutor:
         )
         from core.heal.manifest import finalize_manifest_for_storage
 
-        return {
+        completion = _load_gtm_proof_context(config_id, heal_context)
+        from core.heal.gtm.proof_policy import gtm_deferred_proof_enabled
+
+        proof_requested = bool(
+            heal_context.get("proof_requested") or heal_context.get("auto_verify")
+        )
+        deferred_proof = gtm_deferred_proof_enabled(proof_requested=proof_requested)
+        proof_job_id = None
+        if deferred_proof:
+            from core.proof.adapters import maybe_schedule_deferred_gtm_proof
+
+            proof_job_id = maybe_schedule_deferred_gtm_proof(
+                implementation_id=implementation_id,
+                config_id=config_id,
+                project_id=int(cfg.get("project_id") or 0),
+                heal_context=heal_context,
+                completion=completion,
+                scoped_project_data=heal_context.get("scoped_project_data"),
+            )
+            if proof_job_id:
+                completion = _load_gtm_proof_context(config_id, heal_context)
+
+        completion_status = str(completion.get("verification_status") or "").upper()
+        if completion_status == "VERIFYING" or proof_job_id:
+            manifest_status = "verifying"
+        elif completion_status == "VERIFIED":
+            manifest_status = "verified"
+        elif deferred_proof or proof_requested:
+            manifest_status = "published_unverified"
+        else:
+            manifest_status = "verified"
+
+        deploy_manifest = completion.get("deploy_manifest") or {}
+        if not isinstance(deploy_manifest, dict):
+            deploy_manifest = {}
+
+        out: Dict[str, Any] = {
             "status": "completed",
             "implementation_id": implementation_id,
             "config_id": config_id,
             "manifest": finalize_manifest_for_storage(
                 {
+                    **deploy_manifest,
                     "heal_context": heal_context,
                     "healed_by_email": cfg.get("actor_email"),
                     "healed_by_user_id": cfg.get("actor_user_id"),
@@ -1958,6 +2036,10 @@ class GtmHealExecutor:
                 heal_id=cfg.get("heal_id") or implementation_id,
                 project_id=cfg.get("project_id"),
                 actor_user_id=cfg.get("actor_user_id"),
-                status="verified",
+                status=manifest_status,
             ),
         }
+        if proof_job_id:
+            out["proof_job_id"] = proof_job_id
+            out["verification_status"] = "VERIFYING"
+        return out
