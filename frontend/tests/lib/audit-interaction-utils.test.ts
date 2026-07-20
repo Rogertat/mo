@@ -541,6 +541,45 @@ describe("audit-interaction-utils", () => {
     ).toBe(
       'While clicking the dropdown menu "Products" in "Navigation", 2 AEP Edge calls were observed.'
     )
+
+    expect(
+      getAuditDetailDisplay(
+        "popup_tracking",
+        undefined,
+        "Tracking calls after interaction: 2",
+        {
+          control_label: "View Profile",
+          section_heading: "Arun Mehta",
+          interaction_filter_key: "popup",
+        },
+        undefined,
+        undefined,
+        "PASS",
+        undefined,
+        "aep_websdk"
+      )
+    ).toBe(
+      'While opening the pop up menu "View Profile" in "Arun Mehta", 2 AEP Edge calls were observed.'
+    )
+  })
+
+  it("enriches popup audit row metadata from control label and section", () => {
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "popup_tracking",
+        interaction_filter_key: "popup",
+        element_metadata: {
+          control_label: "View Profile",
+          section_heading: "Arun Mehta",
+        },
+      },
+      "http://localhost:8001/about.html",
+      [],
+      "aep_websdk",
+      "Accurate"
+    )
+    expect(enriched.metadata).toContain("View Profile")
+    expect(enriched.metadata).toContain("Arun Mehta")
   })
 
   it("rewrites legacy GA4 ui_details for Adobe Launch audits", () => {

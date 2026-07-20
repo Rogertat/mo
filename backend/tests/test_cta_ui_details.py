@@ -102,3 +102,18 @@ def test_dropdown_missing_tracking_ui_details():
         text
         == 'While clicking the dropdown menu "Products" in "Navigation", no AEP Edge calls were observed.'
     )
+
+
+def test_popup_pass_ui_details_with_tracking_count():
+    text = build_scoped_prescriptive_ui_details(
+        status="PASS",
+        label="View Profile",
+        section="Arun Mehta",
+        interaction_filter_key="popup",
+        tracking_count=2,
+        platform="aep_websdk",
+    )
+    assert (
+        text
+        == 'While opening the pop up menu "View Profile" in "Arun Mehta", 2 AEP Edge calls were observed.'
+    )

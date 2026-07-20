@@ -175,17 +175,13 @@ def _apply_scoped_probe_ui_details(
     tracking_count: int,
     platform: str,
 ) -> Dict[str, Any]:
-    """Set plain-language ui_details for tab/dropdown/selection probe rows."""
-    key = str(interaction_filter_key or "").strip().lower()
-    if key not in {
-        "tabs",
-        "dropdown",
-        "filters",
-        "location",
-        "mouseover",
-        "search",
-    }:
+    """Set plain-language ui_details for probed interactions with a known control."""
+    label = str(control_label or "").strip()
+    if not label and isinstance(element, dict):
+        label = str(element.get("control_label") or element.get("text") or "").strip()
+    if not label:
         return scenario
+    key = str(interaction_filter_key or "").strip().lower()
     section = ""
     if isinstance(element, dict):
         section = str(
@@ -194,7 +190,7 @@ def _apply_scoped_probe_ui_details(
     scenario["ui_details"] = build_scoped_prescriptive_ui_details(
         status=str(scenario.get("status") or ""),
         gap_code=scenario.get("gap_code"),
-        label=control_label,
+        label=label,
         section=section,
         interaction_filter_key=key,
         tracking_count=tracking_count,
