@@ -114,9 +114,12 @@ def test_dropdown_trigger_selector_matches_probe_controls():
 
     assert event_delegate_for_trigger("dropdown") == "core::events::click"
     selector = default_event_settings("dropdown")["elementSelector"]
-    for token in ("select", "combobox", "listbox", "aria-haspopup", "aria-expanded"):
+    for token in ("select", "combobox", "aria-haspopup", "aria-expanded"):
         assert token in DROPDOWN_SELECTOR  # probe really looks for these controls
         assert token in selector           # and the deployed rule targets them too
+    # Menu containers are not dropdown *triggers* — keep them out of both selectors.
+    assert "listbox" not in DROPDOWN_SELECTOR
+    assert "role=\"menu\"" not in selector and "[role='menu']" not in selector
     assert selector != default_event_settings("click")["elementSelector"]
 
 

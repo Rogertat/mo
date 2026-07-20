@@ -716,9 +716,13 @@ def default_event_settings(trigger: str) -> Dict[str, Any]:
         # Dropdown / menu: click-to-open scoped to the SAME controls dropdown_probe detects
         # (services.interaction_probes.dropdown_probe.DROPDOWN_SELECTOR). A native <select> is
         # semantically a "change"; click-to-open is a valid first interaction and the change-trigger
-        # refinement is deferred to live validation.
+        # refinement is deferred to live validation. Menu containers ([role=menu]/listbox) are
+        # intentionally omitted — probing those false-PASSed on link clicks inside the list.
         return {
-            "elementSelector": 'select, [role="combobox"], [role="listbox"], [role="menu"], [aria-haspopup], [aria-expanded]',
+            "elementSelector": (
+                'select, [role="combobox"], [aria-haspopup], [aria-expanded], '
+                ".nav-dropdown-toggle, [class*='dropdown-toggle' i]"
+            ),
             "bubbleFireIfParent": True,
             "bubbleFireIfChildFired": True,
         }
