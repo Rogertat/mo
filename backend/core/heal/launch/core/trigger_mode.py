@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from core.contract.generator import TrackingContract
 from core.contract.provenance import normalize_provenance
@@ -18,6 +18,79 @@ TRIGGER_MODE_BLOCKED = "blocked"
 TRIGGER_MODES = frozenset(
     {TRIGGER_MODE_LISTEN, TRIGGER_MODE_INJECT, TRIGGER_MODE_BLOCKED}
 )
+
+# Choice A — additive custom link (lnk_o) heal. Automatic exit-link (lnk_e) is
+# left alone; we deploy a new Core Click → push → Set Variables → Send Beacon
+# rule. ``missing_datalayer`` is included because intentional tracking is still
+# absent (same additive beacon outcome).
+INJECTABLE_GAP_CODES = frozenset(
+    {
+        "missing_tracking",
+        "missing_datalayer",
+        "exit_link",
+    }
+)
+
+# Inject push source in ``build_heal_click_push_source`` always targets ACDL.
+DEFAULT_INJECT_DATA_LAYER_NAMESPACE = "adobeDataLayer"
+
+
+def stamp_trigger_mode_approvals_on_heal_rows(
+    rows: List[Dict[str, Any]],
+    define_goal_specs: List[Dict[str, Any]],
+    *,
+    define_goals_contract_confirmed: bool = False,
+) -> List[Dict[str, Any]]:
+    """Stamp P2 inject decision inputs derived from Define Goals.
+
+    Audit prescription rows carry ``expected_contract`` but not
+    ``event_name_approved`` / ``data_layer_namespace``. Without those fields,
+    ``decide_trigger_mode`` blocks Choice A inject as ``event_name_not_approved``
+    even when Define Goals already authorizes the event (and provenance
+    publish already passed via ``define_goals_confirmed``).
+
+    Approval requires a matched Define Goals metric with an event name. The
+    confirmation flag alone is not enough — blueprint event names must not
+    auto-approve (P2-REQ-002).
+    """
+    from core.heal.launch.core.metrics_matcher import find_matching_metric_for_row
+
+    if not rows:
+        return []
+    confirmed = bool(define_goals_contract_confirmed)
+    specs = define_goal_specs if isinstance(define_goal_specs, list) else []
+    stamped_rows: List[Dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        stamped = dict(row)
+        if stamped.get("event_name_approved") is True and str(
+            stamped.get("data_layer_namespace") or ""
+        ).strip():
+            stamped_rows.append(stamped)
+            continue
+
+        contract = stamped.get("expected_contract")
+        contract = contract if isinstance(contract, dict) else {}
+        contract_event = str(contract.get("datalayer_event_name") or "").strip()
+        matched = find_matching_metric_for_row(specs, stamped) if specs else None
+        matched_event = str((matched or {}).get("event_name") or "").strip()
+
+        event_approved = bool(
+            confirmed
+            and matched is not None
+            and matched_event
+            and (
+                not contract_event
+                or matched_event.lower() == contract_event.lower()
+            )
+        )
+        if event_approved:
+            stamped["event_name_approved"] = True
+            if not str(stamped.get("data_layer_namespace") or "").strip():
+                stamped["data_layer_namespace"] = DEFAULT_INJECT_DATA_LAYER_NAMESPACE
+        stamped_rows.append(stamped)
+    return stamped_rows
 
 
 def _contract_source(row: Dict[str, Any], contract: TrackingContract) -> str:
@@ -152,7 +225,7 @@ def decide_trigger_mode(
 
     if row.get("observed_pushes_ambiguous") is True:
         reason = "ambiguous_observed_pushes"
-    elif gap_code != "missing_tracking":
+    elif gap_code not in INJECTABLE_GAP_CODES:
         reason = "injection_requires_missing_tracking"
     elif not approved_event:
         reason = "event_name_not_approved"
@@ -165,9 +238,17 @@ def decide_trigger_mode(
     elif not duplicate_preflight_passed:
         reason = "duplicate_risk_preflight_required"
     else:
+        # Choice A: new scoped rule fires intentional custom link (lnk_o).
+        # Exit-link auto beacons (lnk_e) are not removed or overridden.
+        if gap_code == "exit_link":
+            inject_reason = "approved_direct_beacon_injection"
+        elif gap_code == "missing_datalayer":
+            inject_reason = "approved_missing_datalayer_injection"
+        else:
+            inject_reason = "approved_missing_tracking_injection"
         return {
             "trigger_mode": TRIGGER_MODE_INJECT,
-            "trigger_mode_reason": "approved_missing_tracking_injection",
+            "trigger_mode_reason": inject_reason,
             "contract_source": source,
             "trigger_mode_inputs": inputs,
         }
@@ -181,9 +262,12 @@ def decide_trigger_mode(
 
 
 __all__ = [
+    "DEFAULT_INJECT_DATA_LAYER_NAMESPACE",
+    "INJECTABLE_GAP_CODES",
     "TRIGGER_MODE_BLOCKED",
     "TRIGGER_MODE_INJECT",
     "TRIGGER_MODE_LISTEN",
     "TRIGGER_MODES",
     "decide_trigger_mode",
+    "stamp_trigger_mode_approvals_on_heal_rows",
 ]

@@ -31,10 +31,23 @@ def _row_event_name(row: Dict[str, Any]) -> str:
 
 
 def _row_selector(row: Dict[str, Any]) -> str:
+    """Resolve the same CSS scope Auto Heal stamps on Launch Core Click rules.
+
+    Family keys (phone / WhatsApp / click-to-top) must use
+    ``resolve_element_selector_for_heal`` so two intents that share an event
+    name but target different href families are not flagged as
+    ``batch_duplicate_intent``.
+    """
     from core.heal.launch.core.contract_bridge import element_context_from_heal_row
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
 
     element = element_context_from_heal_row(row)
-    return str(element.get("selector") or "").strip()
+    filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
+    if not filter_key:
+        contract = row.get("expected_contract")
+        if isinstance(contract, dict):
+            filter_key = str(contract.get("interaction_filter_key") or "").strip().lower()
+    return resolve_element_selector_for_heal(filter_key, element)
 
 
 def _row_key(row: Dict[str, Any]) -> str:

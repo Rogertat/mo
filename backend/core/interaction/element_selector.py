@@ -11,8 +11,16 @@ positional path, or XPath when a stable id / data-* attribute is available.
 Ladder (first candidate that matches EXACTLY ONE element on the page wins):
   #id  ->  tag[data-*]  (tracking attrs first: data-adobe-id, data-analytics-id,
   data-track, …)  ->  a[href="…"]  ->  tag[aria-label="…"]  ->  tag.class1.class2
+  ->  landmark-scoped retry (header/footer/main/nav/aside/section/article or ARIA
+      landmark role + the same local candidates, nearest landmark first)
   ->  positional nth-of-type chain anchored at the nearest ancestor with an id
   (last resort — fragile on re-rendered DOMs; flagged via source="position").
+
+Landmark prefix (``source="landmark"``) is approved for Auto Heal inject: it scopes a
+shared local selector (e.g. ``a.logo-link``) under a stable page region
+(``footer a.logo-link``) so header vs footer vs main body can share markup yet still
+resolve to exactly one node. Applies to every interaction capture path that uses this
+ladder (links, buttons, forms controls, cards, etc.) — not button-only.
 
 Uniqueness is verified in the page (`querySelectorAll(sel).length === 1` AND the match is
 the element itself), so a selector that would cover several elements — e.g. three identical
@@ -43,6 +51,12 @@ ELEMENT_SELECTOR_JS = f"""
     try {{
       const found = document.querySelectorAll(sel);
       return found.length === 1 && found[0] === el;
+    }} catch (e) {{ return false; }}
+  }};
+  const regionUnique = (sel, node) => {{
+    try {{
+      const found = document.querySelectorAll(sel);
+      return found.length === 1 && found[0] === node;
     }} catch (e) {{ return false; }}
   }};
 
@@ -79,6 +93,67 @@ ELEMENT_SELECTOR_JS = f"""
     if (unique(c.sel)) return {{ selector: c.sel, source: c.source, unique: true }};
   }}
 
+  // Landmark prefix: shared local selectors (same class/href/aria in header + footer +
+  // main) become unique when scoped under the nearest identifiable landmark region.
+  // source="landmark" is heal-safe (not treated as weak position).
+  const LANDMARK_TAGS = {{
+    header: 1, footer: 1, main: 1, nav: 1, aside: 1, section: 1, article: 1, form: 1
+  }};
+  const LANDMARK_ROLES = {{
+    banner: 1, contentinfo: 1, main: 1, navigation: 1, complementary: 1, region: 1, form: 1, search: 1
+  }};
+  const isLandmark = (node) => {{
+    if (!node || node.nodeType !== 1) return false;
+    const t = (node.tagName || '').toLowerCase();
+    if (LANDMARK_TAGS[t]) return true;
+    const role = (node.getAttribute && (node.getAttribute('role') || '') || '').toLowerCase();
+    return !!LANDMARK_ROLES[role];
+  }};
+  const landmarkAddress = (node) => {{
+    if (!node) return '';
+    if (node.id) {{
+      const sid = '#' + esc(node.id);
+      if (regionUnique(sid, node)) return sid;
+    }}
+    const t = (node.tagName || '').toLowerCase();
+    if (t && regionUnique(t, node)) return t;
+    const role = node.getAttribute ? (node.getAttribute('role') || '') : '';
+    if (role) {{
+      const withRole = t + '[role=' + q(role) + ']';
+      if (regionUnique(withRole, node)) return withRole;
+      const roleOnly = '[role=' + q(role) + ']';
+      if (regionUnique(roleOnly, node)) return roleOnly;
+    }}
+    if (node.classList && node.classList.length) {{
+      const cls = Array.from(node.classList).slice(0, 2).map(esc).join('.');
+      if (cls) {{
+        const withCls = t + '.' + cls;
+        if (regionUnique(withCls, node)) return withCls;
+      }}
+    }}
+    return '';
+  }};
+
+  const landmarks = [];
+  let walk = el.parentElement, depthLm = 0;
+  while (walk && depthLm < 24) {{
+    if (isLandmark(walk)) landmarks.push(walk);
+    walk = walk.parentElement;
+    depthLm++;
+  }}
+  for (const lm of landmarks) {{
+    const lmSel = landmarkAddress(lm);
+    if (!lmSel) continue;
+    for (const c of cands) {{
+      // Absolute ids are already page-global; prefixing does not help.
+      if (!c.sel || c.sel.charAt(0) === '#') continue;
+      const scoped = lmSel + ' ' + c.sel;
+      if (unique(scoped)) {{
+        return {{ selector: scoped, source: 'landmark', unique: true }};
+      }}
+    }}
+  }}
+
   // Positional fallback: nth-of-type chain anchored at the nearest ancestor with an id.
   // Weak — shared-parent / layout-fragile; heal treats source="position" as unsafe.
   let anchor = null, anchorSel = 'body';
@@ -109,10 +184,11 @@ _MAX_SELECTOR_LEN = 400
 async def build_element_selector(element: Any) -> Dict[str, Any]:
     """Compute the durable selector for a live Playwright element handle.
 
-    Returns ``{"selector": str, "source": "id|data|href|aria|class|position",
-    "unique": bool}`` or ``{}`` when no address could be built (detached handle,
-    evaluate failure, empty result) — callers treat missing selectors as
-    "grouped healing" rows, never as errors.
+    Returns ``{"selector": str,
+    "source": "id|data|href|aria|class|landmark|position", "unique": bool}`` or
+    ``{}`` when no address could be built (detached handle, evaluate failure,
+    empty result) — callers treat missing selectors as "grouped healing" rows,
+    never as errors.
     """
     try:
         result = await element.evaluate(ELEMENT_SELECTOR_JS)

@@ -126,6 +126,44 @@ def test_batch_duplicate_intent_flags_second_row_only():
     assert any(f["code"] == "batch_duplicate_intent" for f in findings)
 
 
+def test_phone_whatsapp_family_selectors_not_batch_duplicates():
+    """Choice A: shared clickInteraction event is fine when CSS families differ."""
+    phone = _inject_row(
+        row_key="click_to_phone_tracking",
+        scenario_id="click_to_phone_tracking",
+        interaction_filter_key="click_phone",
+        gap_code="exit_link",
+        expected_contract={
+            "interaction_filter_key": "click_phone",
+            "platform": "adobe_launch",
+            "datalayer_event_name": "clickInteraction",
+            "datalayer_root": "clickInteraction",
+            "event_trigger_type": "click",
+        },
+        element_context={"href": "tel:+9118001234567"},
+        element_metadata={"href": "tel:+9118001234567"},
+    )
+    whatsapp = _inject_row(
+        row_key="click_to_whatsapp_tracking",
+        scenario_id="click_to_whatsapp_tracking",
+        interaction_filter_key="click_whatsapp",
+        gap_code="exit_link",
+        expected_contract={
+            "interaction_filter_key": "click_whatsapp",
+            "platform": "adobe_launch",
+            "datalayer_event_name": "clickInteraction",
+            "datalayer_root": "clickInteraction",
+            "event_trigger_type": "click",
+        },
+        element_context={"href": "https://wa.me/911800123456"},
+        element_metadata={"href": "https://wa.me/911800123456"},
+    )
+    result = run_duplicate_risk_preflight([phone, whatsapp])
+    assert result["passed"] is True
+    assert result["rows"]["click_to_phone_tracking"]["passed"] is True
+    assert result["rows"]["click_to_whatsapp_tracking"]["passed"] is True
+
+
 def test_high_risk_override_marks_row_passed_with_findings():
     row = _inject_row(
         observed_contract={"datalayer_pushes": [{"event": "ctaClick"}]}

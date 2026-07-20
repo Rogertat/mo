@@ -156,3 +156,126 @@ async def test_stamp_live_selector_includes_id_and_data_attrs():
     assert stamped["selector_unique"] is True
     assert stamped["id"] == "hero-cta"
     assert stamped["data_attrs"]["data-tracking"] == "hero"
+
+
+async def test_normalizes_landmark_result():
+    handle = _Handle(
+        {
+            "selector": "footer a.logo-link",
+            "source": "landmark",
+            "unique": True,
+        }
+    )
+    assert await build_element_selector(handle) == {
+        "selector": "footer a.logo-link",
+        "source": "landmark",
+        "unique": True,
+    }
+
+
+def test_landmark_source_is_not_weak_for_heal():
+    from core.heal.launch.core.launch_rule_scope import element_selector_is_weak
+
+    assert (
+        element_selector_is_weak(
+            {
+                "selector": "footer a.logo-link",
+                "selector_source": "landmark",
+                "selector_unique": True,
+            }
+        )
+        is False
+    )
+    assert (
+        element_selector_is_weak(
+            {
+                "selector": "main button.cta",
+                "selector_source": "landmark",
+                "selector_unique": True,
+            }
+        )
+        is False
+    )
+    assert (
+        element_selector_is_weak(
+            {
+                "selector": "body > footer > a",
+                "selector_source": "position",
+                "selector_unique": True,
+            }
+        )
+        is True
+    )
+
+
+@pytest.mark.asyncio
+async def test_landmark_ladder_disambiguates_shared_logo_and_body_cta():
+    """In-page ladder: shared markup under header/footer/main becomes landmark-scoped."""
+    playwright = pytest.importorskip("playwright.async_api")
+    from core.interaction.element_selector import ELEMENT_SELECTOR_JS
+
+    html = """
+    <!doctype html><html><body>
+      <header class="site-header" role="banner">
+        <a href="index.html" class="logo-link" aria-label="Xera Bank — Home">Header</a>
+        <button type="button" class="cta">Join</button>
+      </header>
+      <main>
+        <section id="products">
+          <button type="button" class="cta">Join</button>
+        </section>
+        <a href="index.html" class="logo-link" aria-label="Xera Bank — Home">Body logo</a>
+      </main>
+      <footer class="site-footer" role="contentinfo">
+        <a href="index.html" class="logo-link" aria-label="Xera Bank — Home">Footer</a>
+      </footer>
+    </body></html>
+    """
+    async with playwright.async_playwright() as p:
+        browser = await p.chromium.launch(headless=True)
+        try:
+            page = await browser.new_page()
+            await page.set_content(html)
+
+            header_logo = await page.eval_on_selector(
+                "header a.logo-link", ELEMENT_SELECTOR_JS
+            )
+            footer_logo = await page.eval_on_selector(
+                "footer a.logo-link", ELEMENT_SELECTOR_JS
+            )
+            body_logo = await page.eval_on_selector(
+                "main > a.logo-link", ELEMENT_SELECTOR_JS
+            )
+            header_btn = await page.eval_on_selector(
+                "header button.cta", ELEMENT_SELECTOR_JS
+            )
+            main_btn = await page.eval_on_selector(
+                "#products button.cta", ELEMENT_SELECTOR_JS
+            )
+        finally:
+            await browser.close()
+
+    assert header_logo["source"] == "landmark"
+    assert header_logo["unique"] is True
+    assert "header" in header_logo["selector"].lower() or "banner" in header_logo[
+        "selector"
+    ].lower()
+
+    assert footer_logo["source"] == "landmark"
+    assert footer_logo["unique"] is True
+    assert "footer" in footer_logo["selector"].lower() or "contentinfo" in footer_logo[
+        "selector"
+    ].lower()
+
+    assert body_logo["source"] == "landmark"
+    assert body_logo["unique"] is True
+    assert "main" in body_logo["selector"].lower()
+
+    # Buttons also use the same ladder (not logo/button-only).
+    assert header_btn["unique"] is True
+    assert header_btn["source"] in {"landmark", "class"}
+    assert main_btn["unique"] is True
+    # Prefer section id scope when available.
+    assert main_btn["source"] in {"landmark", "class"}
+    if main_btn["source"] == "landmark":
+        assert "#products" in main_btn["selector"] or "main" in main_btn["selector"]

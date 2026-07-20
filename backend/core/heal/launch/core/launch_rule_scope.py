@@ -27,7 +27,11 @@ def is_family_scoped_filter_key(interaction_filter_key: str) -> bool:
 
 
 def element_selector_is_weak(element: Optional[Dict[str, Any]] = None) -> bool:
-    """True when the audit stamped a non-unique or position-fallback CSS address."""
+    """True when the audit stamped a non-unique or position-fallback CSS address.
+
+    ``selector_source="landmark"`` (e.g. ``footer a.logo-link``) is intentionally
+    not weak: it is uniqueness-verified and stable enough for inject heal.
+    """
     element = element or {}
     if element.get("selector_unique") is False:
         return True

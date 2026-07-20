@@ -482,7 +482,8 @@ _LAUNCH_GAP_PLAN: Dict[GapCode, List[str]] = {
         "launch_send_beacon",        # flip beacon type (link/page/other)
     ],
     GapCode.EXIT_LINK: [
-        "launch_send_beacon",        # replace auto exit (lnk_e) with custom (lnk_o)
+        # Choice A: add intentional custom link (lnk_o); leave auto exit (lnk_e) alone.
+        "launch_send_beacon",
     ],
     GapCode.MISSING_FIELD: [
         "launch_data_element",

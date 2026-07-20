@@ -611,6 +611,20 @@ def build_adobe_deploy_plan(
             allow_legacy_exception=legacy_exception_enabled,
             define_goals_confirmed=define_goals_confirmed,
         )
+        # Bridge Define Goals confirmation into trigger-mode inject inputs.
+        # Without this, legacy prescription rows stay ``event_name_not_approved``
+        # even when provenance already authorized via define_goals_confirmed.
+        from core.heal.launch.core.trigger_mode import (
+            stamp_trigger_mode_approvals_on_heal_rows,
+        )
+
+        enriched_rows = stamp_trigger_mode_approvals_on_heal_rows(
+            enriched_rows,
+            define_goal_specs,
+            define_goals_contract_confirmed=bool(
+                heal_context.get("define_goals_contract_confirmed")
+            ),
+        )
         provenance_validation["compatibility_exception"] = {
             "feature_flag": "ADOBE_HEAL_ALLOW_LEGACY_CONTRACT_PUBLISH",
             "enabled": legacy_exception_enabled,

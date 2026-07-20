@@ -62,6 +62,189 @@ def test_approved_missing_tracking_contract_uses_inject_mode():
     assert decision["trigger_mode_reason"] == "approved_missing_tracking_injection"
 
 
+def test_choice_a_exit_link_uses_direct_beacon_inject():
+    """Choice A: exit_link deploys additive custom lnk_o rule; exit link left alone."""
+    decision = decide_trigger_mode(
+        _inject_row(gap_code="exit_link", interaction_filter_key="click_phone"),
+        _contract(),
+        _element(selector='a[href^="tel:"]', selector_source="href"),
+    )
+    assert decision["trigger_mode"] == "inject"
+    assert decision["trigger_mode_reason"] == "approved_direct_beacon_injection"
+
+
+def test_choice_a_missing_datalayer_uses_inject_mode():
+    """Card/CTA rows stamped missing_datalayer must still get Choice A inject."""
+    decision = decide_trigger_mode(
+        _inject_row(
+            gap_code="missing_datalayer",
+            interaction_filter_key="card_click",
+            event_name_approved=True,
+            data_layer_namespace="adobeDataLayer",
+        ),
+        _contract(source="legacy_unverified"),
+        _element(selector='div[data-leader-id="1"]', selector_source="data"),
+    )
+    # approved via row.event_name_approved even when contract_source is legacy
+    assert decision["trigger_mode"] == "inject"
+    assert decision["trigger_mode_reason"] == "approved_missing_datalayer_injection"
+
+
+def test_stamp_approvals_from_define_goals_unblocks_legacy_card_click():
+    """Regression: application_20260720_184011.log — Card Click missing_datalayer.
+
+    Prescription rows arrive with empty provenance (legacy_unverified) and no
+    ``event_name_approved`` / ``data_layer_namespace``. Provenance publish can
+    still authorize via Define Goals confirmation, but trigger-mode used to
+    409 with ``event_name_not_approved``. Stamping approvals from the matched
+    Define Goals metric must unlock Choice A inject.
+    """
+    from core.heal.launch.core.deploy_plan import build_adobe_deploy_plan
+    from core.heal.launch.core.trigger_mode import (
+        stamp_trigger_mode_approvals_on_heal_rows,
+    )
+
+    row = {
+        "scenario_id": "cta_interaction_ca03bd6b6b6f28a7",
+        "category": "Interaction Tracking Audit",
+        "scenario_title": 'Arun Mehta Managing Director & CEO VIEW PROFILE',
+        "gap_code": "missing_datalayer",
+        "interaction_filter_key": "card_click",
+        "status": "FAIL",
+        "prescriptive_mode": True,
+        "source_url": "https://xerabank.xerago.com/about.html",
+        "discovery_id": "ba01bbbfe6b43d7f594cfcf6e2ba560c",
+        "expected_contract": {
+            "platform": "adobe_launch",
+            "provenance": {},
+            "beacon_type": "link",
+            "issue_types": ["Button / CTA"],
+            "scenario_id": "cta_interaction_ca03bd6b6b6f28a7",
+            "discovery_id": "ba01bbbfe6b43d7f594cfcf6e2ba560c",
+            "datalayer_root": "clickInteraction",
+            "coarse_interaction": "Click",
+            "dimension_mappings": [
+                {"name": "CTA Text", "data_layer_path": "clickInteraction.label"},
+                {"name": "Category", "data_layer_path": "clickInteraction.category"},
+            ],
+            "event_trigger_type": "click",
+            "datalayer_event_name": "clickInteraction",
+            "required_field_paths": [
+                "clickInteraction.label",
+                "clickInteraction.category",
+            ],
+            "interaction_filter_key": "card_click",
+            "expected_datalayer_push": {
+                "event": "clickInteraction",
+                "clickInteraction": {
+                    "label": "Arun Mehta",
+                    "category": "Card click",
+                    "placement": "Card CTA",
+                },
+            },
+        },
+        "element_metadata": {
+            "tag": "div",
+            "selector": 'div[data-leader-id="1"]',
+            "selector_source": "data",
+            "selector_unique": True,
+            "discovery_id": "ba01bbbfe6b43d7f594cfcf6e2ba560c",
+        },
+        "element_context": {
+            "selector": 'div[data-leader-id="1"]',
+            "selector_source": "data",
+            "selector_unique": True,
+        },
+    }
+    goals = [
+        {
+            "goal_name": "Engagement",
+            "kpi_categories": [
+                {
+                    "kpi_category_name": "CTA",
+                    "kpis": [
+                        {
+                            "kpi_name": "Card Click",
+                            "metrics": [
+                                {
+                                    "metric_id": 42,
+                                    "metric_name": "Card Click",
+                                    "metadata": {
+                                        "interaction_filter_key": "card_click",
+                                    },
+                                    "events": [
+                                        {
+                                            "datalayer_event_name": "clickInteraction",
+                                            "datalayer_path": [
+                                                "clickInteraction.label",
+                                                "clickInteraction.category",
+                                            ],
+                                            "event_trigger_type": "click",
+                                        }
+                                    ],
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+    ]
+
+    # Without confirmation, approvals must not stamp (P2-REQ-002).
+    from core.heal.launch.core.metrics_matcher import list_metric_specs_from_goals
+
+    specs = list_metric_specs_from_goals(goals)
+    unconfirmed = stamp_trigger_mode_approvals_on_heal_rows(
+        [row], specs, define_goals_contract_confirmed=False
+    )
+    assert unconfirmed[0].get("event_name_approved") is not True
+
+    stamped = stamp_trigger_mode_approvals_on_heal_rows(
+        [row], specs, define_goals_contract_confirmed=True
+    )
+    assert stamped[0]["event_name_approved"] is True
+    assert stamped[0]["data_layer_namespace"] == "adobeDataLayer"
+
+    from core.contract.goal_generator import contract_from_dict
+
+    contract = contract_from_dict(row["expected_contract"])
+    assert contract is not None
+    decision = decide_trigger_mode(
+        {**stamped[0], "duplicate_risk_preflight": {"passed": True}},
+        contract,
+        _element(selector='div[data-leader-id="1"]', selector_source="data"),
+    )
+    assert decision["trigger_mode"] == "inject"
+    assert decision["trigger_mode_reason"] == "approved_missing_datalayer_injection"
+
+    plan = build_adobe_deploy_plan(
+        {"goals": goals},
+        {
+            "scenario_ids": ["cta_interaction_ca03bd6b6b6f28a7"],
+            "issue_types": ["Button / CTA"],
+            "heal_rows": [row],
+            "define_goals_contract_confirmed": True,
+            "original_audit_id": 579,
+            "audit_session_id": "audit_339b3149-51b1-4498-97c6-cec82ddb8ea7",
+        },
+    )
+    validation = plan["trigger_mode_validation"]
+    assert validation["blockers"] == []
+    assert validation["publish_authorized"] is True
+    assert any(d["trigger_mode"] == "inject" for d in validation["decisions"])
+
+
+def test_non_injectable_gap_still_blocked():
+    decision = decide_trigger_mode(
+        _inject_row(gap_code="wrong_event"),
+        _contract(),
+        _element(),
+    )
+    assert decision["trigger_mode"] == "blocked"
+    assert decision["trigger_mode_reason"] == "injection_requires_missing_tracking"
+
+
 def test_missing_tracking_without_approved_event_is_blocked():
     decision = decide_trigger_mode(
         _inject_row(),
@@ -80,6 +263,21 @@ def test_weak_selector_blocks_injection():
     )
     assert decision["trigger_mode"] == "blocked"
     assert decision["trigger_mode_reason"] == "selector_not_approved"
+
+
+def test_landmark_selector_allows_injection():
+    """Shared class/href under header/footer/main may heal via landmark-scoped CSS."""
+    decision = decide_trigger_mode(
+        _inject_row(),
+        _contract(),
+        _element(
+            selector="footer a.logo-link",
+            selector_unique=True,
+            selector_source="landmark",
+        ),
+    )
+    assert decision["trigger_mode"] == "inject"
+    assert decision["trigger_mode_inputs"]["selector_approved"] is True
 
 
 def test_verified_site_push_forces_listen_mode():
