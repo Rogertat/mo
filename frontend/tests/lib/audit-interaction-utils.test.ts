@@ -501,6 +501,48 @@ describe("audit-interaction-utils", () => {
     expect(out).toBe('While clicking "Sign In" in "Header", no AEP Edge calls were observed.')
   })
 
+  it("shows scoped tab and dropdown detail with control label and call count", () => {
+    expect(
+      getAuditDetailDisplay(
+        "tabs_tracking",
+        undefined,
+        "Tracking calls after interaction: 2",
+        {
+          control_label: "General",
+          section_heading: "Account Details",
+          interaction_filter_key: "tabs",
+        },
+        undefined,
+        undefined,
+        "PASS",
+        undefined,
+        "aep_websdk"
+      )
+    ).toBe(
+      'While clicking the tab "General" in "Account Details", 2 AEP Edge calls were observed.'
+    )
+
+    expect(
+      getAuditDetailDisplay(
+        "dropdown_menu_tracking",
+        undefined,
+        "Tracking calls after interaction: 2",
+        {
+          control_label: "Products",
+          section_heading: "Navigation",
+          interaction_filter_key: "dropdown",
+        },
+        undefined,
+        undefined,
+        "PASS",
+        undefined,
+        "aep_websdk"
+      )
+    ).toBe(
+      'While clicking the dropdown menu "Products" in "Navigation", 2 AEP Edge calls were observed.'
+    )
+  })
+
   it("rewrites legacy GA4 ui_details for Adobe Launch audits", () => {
     expect(
       getAuditDetailDisplay(
@@ -631,6 +673,20 @@ describe("audit-interaction-utils", () => {
     expect(
       buildScopedInteractionMetadataSummary(
         {
+          scenario_id: "tabs_tracking",
+          interaction_filter_key: "tabs",
+          element_metadata: {
+            control_label: "General",
+            section_heading: "Account Details",
+          },
+        },
+        "Tabs"
+      )
+    ).toBe("tab is General section is Account Details")
+
+    expect(
+      buildScopedInteractionMetadataSummary(
+        {
           scenario_id: "scroll_depth_tracking",
           element_metadata: { control_label: "Scroll depth" },
         },
@@ -663,6 +719,31 @@ describe("audit-interaction-utils", () => {
     expect(enriched.metadata).toBe(`cta is Shop Women's section is WHAT'S NEW`)
     expect(enriched.interaction).toBe("web.webinteraction.linkClicks")
     expect(["Button click", "button_click"]).toContain(enriched.interactionType)
+  })
+
+  it("enrichAuditRow shows tab metadata for aep_websdk tab rows", () => {
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "tabs_tracking",
+        category: "Interaction Tracking Audit",
+        status: "PASS",
+        interaction_filter_key: "tabs",
+        element_metadata: {
+          control_label: "Loans",
+          section_heading: "Account Details",
+        },
+        expected_contract: {
+          interaction_filter_key: "tabs",
+          datalayer_event_name: "tabInteraction",
+        },
+      },
+      "https://example.com/contact.html",
+      [],
+      "aep_websdk",
+      "Accurate"
+    )
+    expect(enriched.metadata).toBe("tab is Loans section is Account Details")
+    expect(enriched.interaction).toBe("tabInteraction")
   })
 
   it("resolveExpectedEventNameForRow maps GTM form and AEP click rows", () => {
