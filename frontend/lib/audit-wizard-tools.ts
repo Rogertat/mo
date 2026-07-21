@@ -166,19 +166,25 @@ export function resolveAuditWizardDetectedToolIds(input: {
     }
   }
 
-  const fromAllowed = input.allowedAuditTypes ?? []
-  if (fromAllowed.includes("gtm")) {
-    detected.add(GTM_GA4_WIZARD_TOOL_ID)
-  }
-  if (fromAllowed.includes("adobe_launch")) detected.add("adobe_analytics")
-  if (fromAllowed.includes("aep_websdk")) detected.add("aep_websdk")
-
   const inferred = inferAllowedAuditTypesFromProjectTool(combined)
   if (inferred.includes("gtm")) {
     detected.add(GTM_GA4_WIZARD_TOOL_ID)
   }
   if (inferred.includes("adobe_launch")) detected.add("adobe_analytics")
   if (inferred.includes("aep_websdk")) detected.add("aep_websdk")
+
+  // Availability is not detection evidence. Use allowedAuditTypes only as a
+  // filter so a tool being enabled in the wizard can never earn a "Detected"
+  // badge without an actual scan/project signal.
+  if (input.allowedAuditTypes?.length) {
+    const allowedIds = new Set<AuditWizardToolId>()
+    if (input.allowedAuditTypes.includes("gtm")) allowedIds.add(GTM_GA4_WIZARD_TOOL_ID)
+    if (input.allowedAuditTypes.includes("adobe_launch")) allowedIds.add("adobe_analytics")
+    if (input.allowedAuditTypes.includes("aep_websdk")) allowedIds.add("aep_websdk")
+    for (const id of detected) {
+      if (!allowedIds.has(id)) detected.delete(id)
+    }
+  }
 
   return detected
 }
