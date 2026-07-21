@@ -270,7 +270,7 @@ async def test_execute_adobe_rollback_prefers_pre_snapshot(monkeypatch):
         return {"rules": [], "data_elements": []}, []
 
     async def fake_delete(*_a, **_k):
-        return {"rules": [{"id": "RL_NEW", "name": "New"}], "data_elements": []}, []
+        raise AssertionError("disable-and-retain rollback must not delete resources")
 
     async def fake_list_envs(*_a, **_k):
         return [{"data": {"id": "EN_STG", "attributes": {"stage": "staging"}}}]
@@ -289,6 +289,9 @@ async def test_execute_adobe_rollback_prefers_pre_snapshot(monkeypatch):
         calls.append("surgical")
         return {"library_id": "LB_NEW_RB"}
 
+    async def fake_disable(*_a, **_k):
+        return "RL_NEW_DISABLED"
+
     monkeypatch.setattr(launch_rollback.autotag_service, "authenticate", fake_auth)
     monkeypatch.setattr(launch_rollback, "_restore_updated_entities", fake_restore)
     monkeypatch.setattr(launch_rollback, "_delete_manifest_entities", fake_delete)
@@ -301,6 +304,11 @@ async def test_execute_adobe_rollback_prefers_pre_snapshot(monkeypatch):
     monkeypatch.setattr(
         launch_rollback.autotag_service, "publish_launch_rollback", fake_surgical
     )
+    monkeypatch.setattr(
+        launch_rollback.autotag_service,
+        "disable_launch_resource_for_rollback",
+        fake_disable,
+    )
 
     result = await launch_rollback.execute_adobe_rollback(
         MagicMock(),
@@ -310,6 +318,8 @@ async def test_execute_adobe_rollback_prefers_pre_snapshot(monkeypatch):
     )
     assert result["pre_snapshot_restored"] is True
     assert result["adobe_rollback_status"] == "completed"
+    assert result["deleted"] == {"rules": [], "data_elements": []}
+    assert result["disabled"]["rules"][0]["id"] == "RL_NEW"
     assert calls == ["pre_snapshot:LB_PRIOR"]
 
 
@@ -365,7 +375,7 @@ async def test_execute_adobe_rollback_falls_back_to_surgical(monkeypatch):
         return {"rules": [], "data_elements": []}, []
 
     async def fake_delete(*_a, **_k):
-        return {"rules": [{"id": "RL_NEW", "name": "New"}], "data_elements": []}, []
+        raise AssertionError("disable-and-retain rollback must not delete resources")
 
     async def fake_list_envs(*_a, **_k):
         return [{"data": {"id": "EN_STG", "attributes": {"stage": "staging"}}}]

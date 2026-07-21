@@ -24,6 +24,7 @@ from database import DatabaseSessionManager
 from models import AutotagConfigureDB
 from env_defaults import env_aep_sandbox_name
 from middleware.decorators import instrument
+from core.deploy.cancellation import ImplementationCancellationRequested
 from core.platform.gtm.deploy_catalog import coerce_first_path, _normalize_datalayer_path
 from core.platform.launch.trigger_types import (
     beacon_type_for_canonical_trigger,
@@ -1119,6 +1120,13 @@ class AutotagService:
                                         break
                                 if evar_scope != "Global":
                                     break
+                            metric_scenario_ids = {
+                                str((metric.get("metadata") or {}).get("scenario_id") or "").strip()
+                                for metric in metrics
+                                if isinstance(metric, dict)
+                                and isinstance(metric.get("metadata"), dict)
+                                and str((metric.get("metadata") or {}).get("scenario_id") or "").strip()
+                            }
                             
                             raw_path = coerce_first_path(
                                 evar.get("data_layer_path") or evar.get("datalayer_path")
@@ -1135,7 +1143,7 @@ class AutotagService:
                                 # Create simplified data element name for referencing (without prefix/scope)
                                 simple_name = dimension_name.replace(" ", "")
                                 
-                                elements.append({
+                                element_payload = {
                                     "name": element_name,
                                     "simple_name": simple_name,  # For eVar referencing
                                     "original_dimension_name": dimension_name,
@@ -1144,7 +1152,10 @@ class AutotagService:
                                     "kpi_name": kpi_name,
                                     "evar_scope": evar_scope,
                                     "settings": json.dumps({"path": path})
-                                })
+                                }
+                                if len(metric_scenario_ids) == 1:
+                                    element_payload["scenario_id"] = next(iter(metric_scenario_ids))
+                                elements.append(element_payload)
                                 counter += 1
                                 logger.info(f"        Created data element: {element_name} with path: {path}")
         
@@ -1292,6 +1303,9 @@ class AutotagService:
                                 "metric_id": metric.get('metric_id'),
                                 "event_id": event.get('event_id'),
                             }
+                            scenario_id = str(metric_meta.get("scenario_id") or "").strip()
+                            if scenario_id:
+                                rule_payload["scenario_id"] = scenario_id
                             for trigger_field in (
                                 "trigger_mode",
                                 "trigger_mode_reason",
@@ -6829,6 +6843,7 @@ class AutotagService:
         library_name: str,
         rollback_resource_ids: Dict[str, List[str]],
         *,
+        restored_resource_ids: Optional[Dict[str, List[str]]] = None,
         target_environment: str = DEFAULT_LAUNCH_PUBLISH_ENVIRONMENT,
     ) -> Dict[str, Any]:
         from core.heal.launch.deploy.rollback import publish_launch_rollback as heal_publish_launch_rollback
@@ -6841,6 +6856,7 @@ class AutotagService:
             environments_result,
             library_name,
             rollback_resource_ids,
+            restored_resource_ids=restored_resource_ids,
             target_environment=target_environment,
         )
 
@@ -8258,21 +8274,24 @@ async def update_step_status(
     initial_steps: Optional[List[ImplementationStep]] = None,
 ):
     """Update implementation step status using a fresh DB session (safe after long API calls)."""
+    cancellation_requested = False
     try:
         with DatabaseSessionManager() as db:
-            config = db.get(AutotagConfigureDB, config_id)
+            from core.deploy.cancellation import (
+                load_implementation_results,
+                mark_implementation_cancelled,
+            )
+
+            config = db.exec(
+                select(AutotagConfigureDB)
+                .where(AutotagConfigureDB.id == config_id)
+                .with_for_update()
+            ).first()
             if not config:
                 logger.error(f"❌ Configuration {config_id} not found")
                 return
 
-            try:
-                implementation_results = (
-                    json.loads(config.implementation_results)
-                    if config.implementation_results
-                    else {}
-                )
-            except (json.JSONDecodeError, TypeError):
-                implementation_results = {}
+            implementation_results = load_implementation_results(config)
 
             implementation_results["implementation_id"] = implementation_id
 
@@ -8282,6 +8301,8 @@ async def update_step_status(
                 implementation_results["current_step"] = 0
                 implementation_results["status"] = StepStatus.PENDING.value
                 implementation_results["implementation_finalized"] = False
+                implementation_results.setdefault("cancellable", True)
+                implementation_results.setdefault("publish_started", False)
                 if not config.implementation_logs:
                     config.implementation_logs = json.dumps([])
 
@@ -8289,50 +8310,84 @@ async def update_step_status(
                 steps = implementation_results["steps"]
                 if step_index < len(steps):
                     step = steps[step_index]
-                    step["status"] = status.value
+                    step_id = str(step.get("id") or "")
 
-                    if status == StepStatus.RUNNING:
-                        step["started_at"] = datetime.now(timezone.utc).isoformat()
-                    elif status in [StepStatus.COMPLETED, StepStatus.ERROR]:
-                        step["completed_at"] = datetime.now(timezone.utc).isoformat()
+                    if status == StepStatus.RUNNING and implementation_results.get(
+                        "cancel_requested"
+                    ):
+                        mark_implementation_cancelled(config, implementation_results)
+                        db.add(config)
+                        cancellation_requested = True
+                    elif status == StepStatus.RUNNING and step_id in {
+                        "library_build",
+                        "publish_version",
+                    }:
+                        # This row lock is the cancellation-vs-publish safety gate.
+                        implementation_results["publish_started"] = True
+                        implementation_results["cancellable"] = False
 
-                    if result:
-                        step["result"] = result
-                    if error:
-                        step["error"] = error
+                    if cancellation_requested:
+                        config.implementation_results = json.dumps(
+                            implementation_results, default=str
+                        )
+                        config.updated_at = datetime.now(timezone.utc)
+                        db.add(config)
+                        # Skip the requested step; the worker raises after this transaction commits.
+                        step = None
 
-                    implementation_results["current_step"] = step_index + 1
-                    if status == StepStatus.ERROR:
-                        implementation_results["status"] = StepStatus.ERROR.value
-                        implementation_results["implementation_finalized"] = False
-                    elif status == StepStatus.RUNNING:
-                        implementation_results["status"] = StepStatus.RUNNING.value
-                        implementation_results["implementation_finalized"] = False
-                    elif status == StepStatus.COMPLETED:
-                        # Keep the overall deploy running until the finalize block persists heal history.
-                        if implementation_results.get("status") != StepStatus.ERROR.value:
+                    if step is None:
+                        pass
+                    else:
+                        step["status"] = status.value
+
+                        if status == StepStatus.RUNNING:
+                            step["started_at"] = datetime.now(timezone.utc).isoformat()
+                        elif status in [StepStatus.COMPLETED, StepStatus.ERROR]:
+                            step["completed_at"] = datetime.now(timezone.utc).isoformat()
+
+                        if result:
+                            step["result"] = result
+                        if error:
+                            step["error"] = error
+
+                        implementation_results["current_step"] = step_index + 1
+                        if status == StepStatus.ERROR:
+                            implementation_results["status"] = StepStatus.ERROR.value
+                            implementation_results["implementation_finalized"] = False
+                        elif status == StepStatus.RUNNING:
                             implementation_results["status"] = StepStatus.RUNNING.value
                             implementation_results["implementation_finalized"] = False
+                        elif status == StepStatus.COMPLETED:
+                            # Keep the overall deploy running until heal history is persisted.
+                            if implementation_results.get("status") != StepStatus.ERROR.value:
+                                implementation_results["status"] = StepStatus.RUNNING.value
+                                implementation_results["implementation_finalized"] = False
 
-                    log_entry = {
-                        "timestamp": datetime.now(timezone.utc).isoformat(),
-                        "level": "ERROR" if error else "INFO",
-                        "message": (
-                            f"{step['name']}: {error if error else ('Started' if status == StepStatus.RUNNING else 'Completed')}"
-                        ),
-                    }
+                        log_entry = {
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                            "level": "ERROR" if error else "INFO",
+                            "message": (
+                                f"{step['name']}: {error if error else ('Started' if status == StepStatus.RUNNING else 'Completed')}"
+                            ),
+                        }
 
-                    try:
-                        current_logs = json.loads(config.implementation_logs)
-                        current_logs.append(log_entry)
-                        config.implementation_logs = json.dumps(current_logs)
-                    except (json.JSONDecodeError, TypeError):
-                        config.implementation_logs = json.dumps([log_entry])
+                        try:
+                            current_logs = json.loads(config.implementation_logs)
+                            current_logs.append(log_entry)
+                            config.implementation_logs = json.dumps(current_logs)
+                        except (json.JSONDecodeError, TypeError):
+                            config.implementation_logs = json.dumps([log_entry])
 
             config.implementation_results = json.dumps(implementation_results)
             config.updated_at = datetime.now(timezone.utc)
             db.add(config)
 
+        if cancellation_requested:
+            from core.deploy.cancellation import ImplementationCancellationRequested
+
+            raise ImplementationCancellationRequested(
+                f"Auto Heal {implementation_id} was cancelled."
+            )
         logger.info(
             " Updated step %s status to %s for implementation %s",
             step_index,
@@ -9621,6 +9676,9 @@ async def execute_implementation(
                 pass
         logger.info(f"🚀 Implementation {implementation_id} completed successfully with {len(data_element_results)} data elements and {len(rules_results)} rules.")
         
+    except ImplementationCancellationRequested:
+        logger.info("Auto Heal implementation %s stopped after cancellation.", implementation_id)
+        raise
     except Exception as e:
         if launch_heal_run_logger is not None:
             try:

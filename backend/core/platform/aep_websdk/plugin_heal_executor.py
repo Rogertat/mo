@@ -147,6 +147,7 @@ class AepHealExecutor:
 
     async def _execute_production(self, heal_rows: list, cfg: Dict[str, Any]) -> dict:
         """Deploy via execute_implementation (UI progress + DB), optional AepProofDriver."""
+        from core.deploy.cancellation import ImplementationCancellationRequested
         from core.deploy.orchestrator import ImplementationRequest, execute_implementation
         from core.heal.manifest import finalize_manifest_for_storage
         from core.governance.activity_log import log_activity_for_actor
@@ -181,6 +182,16 @@ class AepHealExecutor:
 
         try:
             await execute_implementation(implementation_id, impl_req, config_id)
+        except ImplementationCancellationRequested:
+            logger.info("AEP Auto Heal %s cancelled for config %s", implementation_id, config_id)
+            return {
+                "status": "cancelled",
+                "platform": "aep_websdk",
+                "flow": "aep_websdk_heal",
+                "implementation_id": implementation_id,
+                "config_id": config_id,
+                "message": "Auto Heal was cancelled before publishing.",
+            }
         except Exception:
             original_audit_id = heal_context.get("original_audit_id")
             if original_audit_id:

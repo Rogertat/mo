@@ -141,6 +141,7 @@ async def heal_update_existing_rule(
         client_data_layer_key=client_data_layer_key,
         global_page_beacon_exists=global_page_beacon_exists,
     )
+    scenario_id = str(rule.get("scenario_id") or "").strip() or None
     list_response = await client.get(
         f"{service.base_url}/rules/{rule_id}/rule_components",
         headers=headers,
@@ -155,7 +156,11 @@ async def heal_update_existing_rule(
     existing_manifest = components_for_deploy_manifest(existing_components)
     prior_state = {
         "attributes": dict((existing_rule.get("attributes") or {})),
-        "components": list(existing_manifest),
+        # Keep the Reactor payload needed to recreate the original chain.
+        # The normalized manifest alone is sufficient for comparison but drops
+        # relationships required by rollback.
+        "components": list(existing_components),
+        "component_manifest": list(existing_manifest),
     }
     # Phase 4: log elementSelector / condition drift before refresh (no crawl-time check).
     existing_selector = extract_element_selector_from_components(existing_components)
@@ -197,11 +202,20 @@ async def heal_update_existing_rule(
                     rule_id,
                 )
             if record_rule is not None:
-                record_rule(existing_rule, updated=True, prior_state=prior_state)
+                record_rule(
+                    existing_rule,
+                    updated=True,
+                    prior_state=prior_state,
+                    scenario_id=scenario_id,
+                )
             if record_manifest_components is not None and launch_working_copy_is_dirty(
                 existing_rule
             ):
-                await record_manifest_components(existing_rule, updated=True)
+                await record_manifest_components(
+                    existing_rule,
+                    updated=True,
+                    scenario_id=scenario_id,
+                )
         else:
             logger.info("Skipping unchanged rule '%s' (%s).", rule_name, rule_id)
         return existing_rule
@@ -228,9 +242,18 @@ async def heal_update_existing_rule(
         existing_rule,
     )
     if record_rule is not None:
-        record_rule(existing_rule, updated=True, prior_state=prior_state)
+        record_rule(
+            existing_rule,
+            updated=True,
+            prior_state=prior_state,
+            scenario_id=scenario_id,
+        )
     if record_manifest_components is not None:
-        await record_manifest_components(existing_rule, updated=True)
+        await record_manifest_components(
+            existing_rule,
+            updated=True,
+            scenario_id=scenario_id,
+        )
     return existing_rule
 
 
@@ -284,6 +307,7 @@ async def create_rules(
             rule_data: Dict[str, Any],
             *,
             updated: bool,
+            scenario_id: Optional[str] = None,
         ) -> None:
             rule_id = str((rule_data or {}).get("id") or "").strip()
             attrs = (rule_data or {}).get("attributes") or {}
@@ -301,6 +325,7 @@ async def create_rules(
                 rule_name,
                 components_for_deploy_manifest(components),
                 updated=updated,
+                scenario_id=scenario_id,
             )
 
         def _record_rule(
@@ -308,6 +333,7 @@ async def create_rules(
             *,
             updated: bool,
             prior_state: Optional[Dict[str, Any]] = None,
+            scenario_id: Optional[str] = None,
         ) -> None:
             from core.platform.launch.pageload_baseline import rule_manifest_is_global_pageload
 
@@ -324,6 +350,7 @@ async def create_rules(
                     rule_id,
                     rule_name,
                     is_global=is_global,
+                    scenario_id=scenario_id,
                     prior_state=prior_state,
                 )
             else:
@@ -333,6 +360,7 @@ async def create_rules(
                     rule_id,
                     rule_name,
                     is_global=is_global,
+                    scenario_id=scenario_id,
                 )
     else:
         _record_rule = None
@@ -429,10 +457,19 @@ async def create_rules(
                 global_page_beacon_exists=global_page_beacon_exists,
             )
             created_rules.append(rule_data)
+            scenario_id = str(rule.get("scenario_id") or "").strip() or None
             if _record_rule is not None:
-                _record_rule(rule_data, updated=False)
+                _record_rule(
+                    rule_data,
+                    updated=False,
+                    scenario_id=scenario_id,
+                )
             if _record_manifest_components is not None:
-                await _record_manifest_components(rule_data, updated=False)
+                await _record_manifest_components(
+                    rule_data,
+                    updated=False,
+                    scenario_id=scenario_id,
+                )
 
         global_event_name = resolve_global_page_event_name(rules)
         from core.platform.launch.rule_components import is_pageload_trigger

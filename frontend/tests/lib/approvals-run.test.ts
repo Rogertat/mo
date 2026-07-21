@@ -99,4 +99,34 @@ describe("runApprovedDeployRequest characterization", () => {
     ).rejects.toThrow(/predates the approval gate/)
     expect(calls).toHaveLength(0)
   })
+
+  it("forwards selected Adobe event scenarios when running an approved rollback", async () => {
+    const calls = installFetchRecorder([
+      {
+        status: 200,
+        body: {
+          implementation_id: "adobe_impl_20_1",
+          status: "completed",
+          adobe_rollback_status: "completed",
+          partial: true,
+          errors: [],
+        },
+      },
+    ])
+    const request = healRequest({
+      action: "rollback",
+      deployment_type: "adobe",
+      payload: {
+        implementation_id: "adobe_impl_20_1",
+        scenario_ids: ["cta_tracking"],
+      },
+    })
+
+    await runApprovedDeployRequest(request)
+
+    expect(calls).toHaveLength(1)
+    expect(calls[0].url).toContain("/adobe/rollback")
+    expect(calls[0].body.scenario_ids).toEqual(["cta_tracking"])
+    expect(calls[0].body.deploy_request_id).toBe(77)
+  })
 })

@@ -760,6 +760,33 @@ async def _evaluate_probe_interaction_core(
                 "Site must push a data-layer interaction event on this click; "
                 "blueprint fallback is disabled."
             )
+            # Keep the audit verdict grounded in observed site behavior (FAIL and
+            # no expected_event_name), but expose a non-empty Adobe Launch
+            # blueprint as the Technical Fix source. Empty event names and other
+            # platforms retain the explicit site-event-only policy.
+            if (
+                _is_adobe_launch_platform(platform)
+                and blueprint_event
+                and interaction_filter_key in {"dropdown", "search"}
+            ):
+                try:
+                    contract_payload = expected.to_api_dict()
+                    discovery_id = str(element.get("discovery_id") or "").strip()
+                    if discovery_id:
+                        contract_payload["discovery_id"] = discovery_id
+                    if scenario_id:
+                        contract_payload["scenario_id"] = scenario_id
+                    scenario["expected_contract"] = contract_payload
+                    scenario["recommendation"] = (
+                        "Site must push a data-layer interaction event on this click; "
+                        "the blueprint contract is available for review before heal deployment."
+                    )
+                    evidence.append(
+                        "Blueprint expected_contract attached for reviewed Technical Fix only"
+                    )
+                    scenario["evidence"] = evidence
+                except Exception:
+                    pass
             if capture.datalayer_pushes:
                 scenario["observed_contract"] = {
                     "datalayer_pushes": list(capture.datalayer_pushes),

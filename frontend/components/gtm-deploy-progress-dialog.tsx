@@ -12,6 +12,7 @@ import { Progress } from "@/components/ui/progress"
 import { Button } from "@/components/ui/button"
 import { AlertCircle, CheckCircle, Clock, Info, RefreshCw } from "lucide-react"
 import {
+  cancelImplementation,
   getImplementationStatus,
   type ImplementationStatus,
 } from "@/lib/api/autotag-api"
@@ -22,6 +23,7 @@ export type DeployProgressSnapshot = {
   progress: number
   done: boolean
   failed: boolean
+  cancelled?: boolean
   error: string | null
 }
 
@@ -184,6 +186,9 @@ export function GtmDeployProgressDialog({
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [cancelRequested, setCancelRequested] = useState(false)
+  const [cancelling, setCancelling] = useState(false)
+  const [cancelError, setCancelError] = useState<string | null>(null)
   const completedImplRef = useRef<string | null>(null)
   const failedImplRef = useRef<string | null>(null)
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -207,6 +212,7 @@ export function GtmDeployProgressDialog({
       progress: computeDeployProgress(nextStatus, nextDone, nextFailed),
       done: nextDone,
       failed: nextFailed,
+      cancelled: nextStatus?.status === "cancelled",
       error: nextError,
     })
   }
@@ -216,6 +222,9 @@ export function GtmDeployProgressDialog({
     setError(null)
     setDone(false)
     setFailed(false)
+    setCancelRequested(false)
+    setCancelling(false)
+    setCancelError(null)
     completedImplRef.current = null
     failedImplRef.current = null
     if (intervalRef.current) {
@@ -251,6 +260,20 @@ export function GtmDeployProgressDialog({
         if (cancelled) return
 
         setStatus(response)
+
+        if (response.status === "cancelled") {
+          stopPolling()
+          setCancelRequested(true)
+          setDone(false)
+          setFailed(false)
+          setError(null)
+          publishSnapshot(response, false, false, null)
+          return
+        }
+
+        if (response.cancel_requested) {
+          setCancelRequested(true)
+        }
 
         if (isValidCompletedStatus(response, implementationId)) {
           stopPolling()
@@ -314,7 +337,29 @@ export function GtmDeployProgressDialog({
   const progress = computeDeployProgress(status, done, failed)
   const steps = status?.steps ?? []
   const showSuccess = done && status?.status === "completed"
+  const showCancelled = status?.status === "cancelled"
   const noChangesMessage = showSuccess && status ? extractLibraryBuildSkipMessage(status) : null
+  const canCancel =
+    Boolean(implementationId) &&
+    !showSuccess &&
+    !showCancelled &&
+    !failed &&
+    status?.cancellable !== false &&
+    !status?.publish_started
+
+  const handleCancel = async () => {
+    if (!implementationId || cancelling || !canCancel) return
+    setCancelling(true)
+    setCancelError(null)
+    try {
+      await cancelImplementation(implementationId)
+      setCancelRequested(true)
+    } catch (err) {
+      setCancelError(err instanceof Error ? err.message : "Failed to cancel Auto Heal.")
+    } finally {
+      setCancelling(false)
+    }
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -323,6 +368,8 @@ export function GtmDeployProgressDialog({
           <DialogTitle>
             {failed
               ? `${platformLabel} Deploy Failed`
+              : showCancelled
+                ? "Auto Heal Cancelled"
               : showSuccess
                 ? noChangesMessage
                   ? "No New Changes to Publish"
@@ -332,6 +379,8 @@ export function GtmDeployProgressDialog({
           <DialogDescription>
             {failed
               ? "The deploy did not complete. Review the error below and fix the issue before retrying."
+              : showCancelled
+                ? "Auto Heal stopped at a safe checkpoint before publishing."
               : showSuccess
                 ? noChangesMessage
                   ? "The heal deploy finished without publishing a new library. See details below for why nothing changed."
@@ -399,6 +448,26 @@ export function GtmDeployProgressDialog({
             </div>
           ) : null}
 
+          {cancelRequested && !showCancelled ? (
+            <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-900">
+              Cancellation requested. The current operation will finish, then Auto Heal will stop
+              at the next safe checkpoint.
+            </div>
+          ) : null}
+
+          {cancelError ? (
+            <div className="rounded-md border border-red-300 bg-red-50 px-3 py-3 text-sm text-red-800">
+              {cancelError}
+            </div>
+          ) : null}
+
+          {showCancelled ? (
+            <div className="rounded-md border border-slate-300 bg-slate-50 px-3 py-3 text-sm text-slate-800">
+              No publish was started. Changes created before cancellation may remain as unpublished
+              workspace drafts.
+            </div>
+          ) : null}
+
           {showSuccess && noChangesMessage ? (
             <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-3 text-sm text-blue-900">
               <div className="mb-1 flex items-center gap-2 font-semibold">
@@ -421,13 +490,27 @@ export function GtmDeployProgressDialog({
             </div>
           ) : null}
 
-          <div className="flex justify-end">
+          <div className="flex flex-wrap justify-end gap-2">
+            {canCancel ? (
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={cancelling || cancelRequested}
+                onClick={() => void handleCancel()}
+              >
+                {cancelling
+                  ? "Requesting cancellation…"
+                  : cancelRequested
+                    ? "Cancellation requested"
+                    : "Cancel deployment"}
+              </Button>
+            ) : null}
             <Button
               type="button"
               variant={failed ? "default" : "outline"}
               onClick={() => onOpenChange(false)}
             >
-              {showSuccess || failed ? "Close" : "Run in background"}
+              {showSuccess || showCancelled || failed ? "Close" : "Run in background"}
             </Button>
           </div>
         </div>

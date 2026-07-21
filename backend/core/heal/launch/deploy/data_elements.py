@@ -39,6 +39,7 @@ async def process_single_data_element(
     """Create or update one data element during heal deploy."""
     element_name = str(element.get("name") or "").strip()
     element_settings = element.get("settings")
+    scenario_id = str(element.get("scenario_id") or "").strip() or None
     if reuse_existing:
         existing = await service.find_property_resource_by_name(
             client, headers, property_id, "data_elements", element_name
@@ -81,6 +82,7 @@ async def process_single_data_element(
                             element_id,
                             element_name,
                             is_global="|Global|" in element_name,
+                            scenario_id=scenario_id,
                             prior_state={
                                 "attributes": {
                                     key: existing_attrs.get(key)
@@ -134,6 +136,7 @@ async def process_single_data_element(
                         str(element_data.get("id") or element_id),
                         element_name,
                         is_global="|Global|" in element_name,
+                        scenario_id=scenario_id,
                         prior_state={
                             "attributes": {
                                 key: existing_attrs.get(key)
@@ -205,6 +208,7 @@ async def process_single_data_element(
             str(element_data.get("id") or ""),
             element_name,
             is_global="|Global|" in element_name,
+            scenario_id=scenario_id,
         )
     return create_body
 

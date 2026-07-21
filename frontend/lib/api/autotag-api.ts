@@ -117,12 +117,15 @@ export async function fetchActiveImplementations(): Promise<
 
 export interface ImplementationStatus {
   implementation_id: string;
-  status: "pending" | "running" | "completed" | "error" | "failed";
+  status: "pending" | "running" | "cancelled" | "completed" | "error" | "failed";
   progress: number;
   current_step: number;
   total_steps: number;
   steps: ImplementationStep[];
   implementation_finalized?: boolean;
+  cancel_requested?: boolean;
+  cancellable?: boolean;
+  publish_started?: boolean;
   started_at: string | null;
   completed_at: string | null;
   error?: string | null;
@@ -292,6 +295,34 @@ export async function getImplementationStatus(
     console.error("Error fetching implementation status:", error);
     throw error;
   }
+}
+
+export interface CancelImplementationResponse {
+  implementation_id: string;
+  status: "cancel_requested" | "cancelled";
+  message: string;
+}
+
+/** Request a cooperative stop before the deployment reaches its publish gate. */
+export async function cancelImplementation(
+  implementationId: string
+): Promise<CancelImplementationResponse> {
+  const response = await fetch(
+    `${API_CONFIG.AUTOTAG_API_BASE}/implementation-status/${implementationId}/cancel`,
+    {
+      method: "POST",
+      headers: getAuthRequestHeaders(),
+    }
+  );
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail =
+      typeof payload?.detail === "string"
+        ? payload.detail
+        : "Failed to cancel Auto Heal.";
+    throw new Error(detail);
+  }
+  return payload as CancelImplementationResponse;
 }
 
 /**

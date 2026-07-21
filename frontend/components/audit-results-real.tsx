@@ -1019,6 +1019,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         "Rebuild and republish the library — everything else in it stays untouched.",
       ]
     }
+    if (deployPlatform === "adobe_launch") {
+      return [
+        "Disable only the selected Auto Heal event rule(s) and keep the rules and data elements saved in Adobe Launch.",
+        "Build and publish a rollback library so the selected events stop firing while other healed events stay active.",
+      ]
+    }
     const bullets: string[] = []
     const types = Array.isArray(issueTypes) ? issueTypes : []
 
@@ -1077,17 +1083,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     }
 
     if (!bullets.length) {
-      if (deployPlatform === "adobe_launch") {
-        bullets.push(
-          "Remove the Adobe Launch rules and data elements created by this Auto Heal deploy.",
-          "Build and publish an updated library after the entities are deleted."
-        )
-      } else {
-        bullets.push(
-          "Remove GTM tags, triggers, and variables created by this Auto Heal deploy.",
-          "Publish an updated GTM container version after the entities are deleted."
-        )
-      }
+      bullets.push(
+        "Remove GTM tags, triggers, and variables created by this Auto Heal deploy.",
+        "Publish an updated GTM container version after the entities are deleted."
+      )
     }
 
     return bullets
@@ -3564,6 +3563,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             implementationId,
             {
               includeBase: group.includeBase,
+              scenarioIds: group.storageKeys
+                .map((key) => getRecordScenarioId(healRecords[key]))
+                .filter((scenarioId): scenarioId is string => Boolean(scenarioId)),
               rowKeys: group.storageKeys,
               healUrl: String(group.storageKeys[0] || "").split("::")[0] || undefined,
             }
@@ -3591,18 +3593,35 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
       try {
         for (const [implementationId, group] of implGroups) {
+          const activeKeysForImpl = Object.entries(healRecords)
+            .filter(([, record]) => record.implementationId === implementationId && !record.rolledBack)
+            .map(([key]) => key)
+          const selectedSet = new Set(group.storageKeys)
+          const coversAll = activeKeysForImpl.every((key) => selectedSet.has(key))
+          const scenarioIds = group.storageKeys
+            .map((key) => getRecordScenarioId(healRecords[key]))
+            .filter((scenarioId): scenarioId is string => Boolean(scenarioId))
+          const requestPartial =
+            !coversAll && scenarioIds.length === group.storageKeys.length
           try {
             const result = await rollbackAdobeAutoHealDeploy(
               pid,
               group.configId,
               implementationId,
-              { includeBase: group.includeBase }
+              {
+                includeBase: group.includeBase,
+                scenarioIds: requestPartial ? scenarioIds : undefined,
+              }
             )
             const rollbackOk =
               result.adobe_rollback_status === "completed" ||
               result.status === "completed"
             if (rollbackOk) {
-              finalizeRollbackBatchUi(pid, implementationId)
+              if (result.partial) {
+                finalizePartialRollbackUi(pid, group.storageKeys)
+              } else {
+                finalizeRollbackBatchUi(pid, implementationId)
+              }
               if (result.db_save_status === "failed") {
                 warnings.push(
                   result.warning ||
@@ -4178,6 +4197,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           className={`mb-4 w-full rounded-lg border px-4 py-3 text-left text-sm transition-colors ${
             deploySnapshot.failed
               ? "border-red-200 bg-red-50 text-red-950 hover:bg-red-100"
+              : deploySnapshot.cancelled
+                ? "border-slate-300 bg-slate-50 text-slate-900 hover:bg-slate-100"
               : deploySnapshot.done
                 ? "border-emerald-200 bg-emerald-50 text-emerald-950 hover:bg-emerald-100"
                 : "border-indigo-200 bg-indigo-50 text-indigo-950 hover:bg-indigo-100"
@@ -4185,6 +4206,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         >
           <div className="flex items-center gap-2">
             {deploySnapshot.failed ? (
+              <AlertCircle className="h-4 w-4 shrink-0" />
+            ) : deploySnapshot.cancelled ? (
               <AlertCircle className="h-4 w-4 shrink-0" />
             ) : deploySnapshot.done ? (
               <CheckCircle className="h-4 w-4 shrink-0" />
@@ -4194,6 +4217,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             <span className="font-medium">
               {deploySnapshot.failed
                 ? `${deployPlatformLabel(deployPlatform)} Auto-Heal deploy failed`
+                : deploySnapshot.cancelled
+                  ? `${deployPlatformLabel(deployPlatform)} Auto-Heal cancelled`
                 : deploySnapshot.done
                   ? `${deployPlatformLabel(deployPlatform)} Auto-Heal deploy complete`
                   : `${deployPlatformLabel(deployPlatform)} Auto-Heal deploy in progress`}
@@ -4206,6 +4231,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             indicatorClassName={
               deploySnapshot.failed
                 ? "bg-red-500"
+                : deploySnapshot.cancelled
+                  ? "bg-slate-500"
                 : deploySnapshot.done
                   ? "bg-emerald-500"
                   : "bg-indigo-600"
@@ -4808,7 +4835,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         implementationId={activeImplementationId}
         onOpenChange={(open) => {
           setDeployDialogOpen(open)
-          if (!open && deploySnapshot && (deploySnapshot.done || deploySnapshot.failed)) {
+          if (
+            !open &&
+            deploySnapshot &&
+            (deploySnapshot.done || deploySnapshot.failed || deploySnapshot.cancelled)
+          ) {
             setActiveImplementationId(null)
             setDeploySnapshot(null)
           }

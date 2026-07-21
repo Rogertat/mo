@@ -18,6 +18,7 @@ import httpx
 from sqlmodel import Session, select
 
 from core.constants.autotag import GTM_SERVER_CLIENT_REGION_DEFAULT
+from core.deploy.cancellation import ImplementationCancellationRequested
 from core.governance.activity_log import log_activity_for_actor
 from core.heal.launch.core.deploy_plan import resolve_scoped_project_data_for_heal
 from core.platform.gtm.api_client import (
@@ -75,6 +76,35 @@ def _save_gtm_progress(
     results: Optional[Dict[str, Any]] = None,
     error: Optional[str] = None,
 ) -> None:
+    from core.deploy.cancellation import (
+        ImplementationCancellationRequested,
+        load_implementation_results,
+        mark_implementation_cancelled,
+    )
+
+    locked_config = db.exec(
+        select(AutotagConfigureDB)
+        .where(AutotagConfigureDB.id == config.id)
+        .with_for_update()
+    ).first()
+    if locked_config is not None:
+        db.refresh(locked_config)
+        config = locked_config
+
+    existing = load_implementation_results(config)
+    same_run = str(existing.get("implementation_id") or "") in {
+        "",
+        str(config.implementation_id or ""),
+    }
+    if same_run and existing.get("cancel_requested") and status in {"running", "completed"}:
+        mark_implementation_cancelled(config, existing)
+        db.add(config)
+        db.commit()
+        db.refresh(config)
+        raise ImplementationCancellationRequested(
+            f"Auto Heal {config.implementation_id} was cancelled."
+        )
+
     payload = {
         "implementation_id": str(config.implementation_id or ""),
         "status": status,
@@ -85,6 +115,30 @@ def _save_gtm_progress(
         "error": error,
         "implementation_finalized": status == "completed",
     }
+    if same_run:
+        for lifecycle_key in (
+            "cancel_requested",
+            "cancel_requested_at",
+            "cancelled_at",
+            "publish_started",
+            "cancellable",
+        ):
+            if lifecycle_key in existing:
+                payload[lifecycle_key] = existing[lifecycle_key]
+
+    active_step = steps[current_step - 1] if 0 < current_step <= len(steps) else {}
+    if (
+        status == "running"
+        and isinstance(active_step, dict)
+        and active_step.get("id") == "publish_version"
+        and active_step.get("status") == "running"
+    ):
+        # Persisted under the same transaction as the running publish step.
+        payload["publish_started"] = True
+        payload["cancellable"] = False
+    elif status not in {"completed", "error"}:
+        payload.setdefault("cancellable", True)
+
     config.auto_tag_status = "failed" if status == "error" else ("completed" if status == "completed" else "implementing")
     config.implementation_results = json.dumps(payload)
     config.implementation_logs = json.dumps(logs)
@@ -448,7 +502,7 @@ def _execute_gtm_implementation_with_db_update(
     actor_user_id: Optional[int] = None,
     actor_email: Optional[str] = None,
     project_id: Optional[int] = None,
-) -> None:
+) -> str:
     db = Session(engine)
     logs: List[Dict[str, Any]] = []
     total_steps = 8
@@ -1850,6 +1904,10 @@ def _execute_gtm_implementation_with_db_update(
                     )
                 except Exception:  # noqa: BLE001
                     pass
+            return "completed"
+    except ImplementationCancellationRequested:
+        logger.info("GTM Auto Heal %s stopped after cancellation.", implementation_id)
+        return "cancelled"
     except Exception as e:
         if heal_run_logger is not None:
             try:
@@ -1918,6 +1976,7 @@ def _execute_gtm_implementation_with_db_update(
                     rollback_error,
                     exc_info=True,
                 )
+        return "failed"
     finally:
         db.close()
 
@@ -1975,7 +2034,7 @@ class GtmHealExecutor:
 
         implementation_id = str(cfg.get("implementation_id") or "")
         config_id = int(cfg.get("config_id") or 0)
-        _execute_gtm_implementation_with_db_update(
+        execution_status = _execute_gtm_implementation_with_db_update(
             implementation_id,
             config_id,
             heal_context,
@@ -1983,6 +2042,17 @@ class GtmHealExecutor:
             cfg.get("actor_email"),
             cfg.get("project_id"),
         )
+        if execution_status != "completed":
+            return {
+                "status": execution_status,
+                "implementation_id": implementation_id,
+                "config_id": config_id,
+                "message": (
+                    "Auto Heal was cancelled before publishing."
+                    if execution_status == "cancelled"
+                    else "GTM Auto Heal failed."
+                ),
+            }
         from core.heal.manifest import finalize_manifest_for_storage
 
         completion = _load_gtm_proof_context(config_id, heal_context)
