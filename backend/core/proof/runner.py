@@ -105,6 +105,21 @@ class NegativeControlReport:
 ProofDriver = Callable[[Dict[str, Any]], Awaitable[Dict[str, Any]]]
 
 
+def row_requires_correlation_proof(row: Dict[str, Any]) -> bool:
+    """Return False for listen-mode rows that verify existing site tracking."""
+    explicit = row.get("require_correlation")
+    if explicit is not None:
+        return bool(explicit)
+    if row.get("heal_correlation_field"):
+        return True
+    mode = str(row.get("trigger_mode") or "").strip().lower()
+    if mode == "listen":
+        return False
+    if mode == "inject":
+        return True
+    return True
+
+
 # ---------------------------------------------------------------------------
 # Runner.
 # ---------------------------------------------------------------------------
@@ -215,6 +230,7 @@ class RuntimeProofRunner:
             passed_attempts=passed_attempts,
             correlation_seen=correlation_seen_on_pass,
             max_attempts=max_attempts,
+            require_correlation=row_requires_correlation_proof(row),
         )
         return RowProofResult(
             row_key=str(row.get("row_key") or ""),
@@ -284,14 +300,16 @@ class RuntimeProofRunner:
         correlation_seen: bool,
         max_attempts: int,
         pass_threshold: int = 2,
+        require_correlation: bool = True,
     ) -> str:
-        if passed_attempts >= pass_threshold and correlation_seen:
+        if passed_attempts >= pass_threshold:
+            if require_correlation and not correlation_seen:
+                return "LOW_CONFIDENCE"
             return "PASS"
-        if passed_attempts >= 1 and not correlation_seen:
-            return "LOW_CONFIDENCE"
         if passed_attempts >= 1:
-            # Some pass, weak correlation — treat as LOW_CONFIDENCE rather than PASS.
-            return "LOW_CONFIDENCE" if not correlation_seen else "FAIL"
+            if require_correlation and not correlation_seen:
+                return "LOW_CONFIDENCE"
+            return "FAIL"
         del max_attempts  # unused, kept for future tuning
         return "FAIL"
 
@@ -321,6 +339,7 @@ __all__ = [
     "NegativeControlReport",
     "ProofDriver",
     "RuntimeProofRunner",
+    "row_requires_correlation_proof",
     "STATUS_SUCCESS",
     "STATUS_FAILURE",
 ]

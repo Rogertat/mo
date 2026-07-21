@@ -79,6 +79,33 @@ def _storage_key_for_heal_row(
     return ""
 
 
+def _enrich_proof_row_trigger_mode(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Stamp trigger_mode on proof rows when the heal row omitted it."""
+    if str(row.get("trigger_mode") or "").strip():
+        return row
+    try:
+        from core.heal.launch.core.contract_bridge import read_contract_with_row_identity
+        from core.heal.launch.core.launch_rule_scope import HEAL_CORRELATION_FIELD
+        from core.heal.launch.core.trigger_mode import decide_trigger_mode
+
+        contract = read_contract_with_row_identity(row)
+        if contract is None:
+            return row
+        element = row.get("element_context") if isinstance(row.get("element_context"), dict) else {}
+        decision = decide_trigger_mode(row, contract, element)
+        enriched = dict(row)
+        enriched["trigger_mode"] = decision.get("trigger_mode")
+        enriched["trigger_mode_reason"] = decision.get("trigger_mode_reason")
+        if (
+            str(decision.get("trigger_mode") or "").strip().lower() == "inject"
+            and not enriched.get("heal_correlation_field")
+        ):
+            enriched["heal_correlation_field"] = HEAL_CORRELATION_FIELD
+        return enriched
+    except Exception:
+        return row
+
+
 def _launch_proof_rows(
     heal_rows: List[Any],
     *,
@@ -96,7 +123,7 @@ def _launch_proof_rows(
     rows: List[Dict[str, Any]] = []
     for index, row in enumerate(enriched):
         storage_key = _storage_key_for_heal_row(row, index=index, row_keys=keys)
-        rows.append(
+        proof_row = _enrich_proof_row_trigger_mode(
             {
                 "row_key": storage_key or None,
                 "storage_key": storage_key or None,
@@ -110,8 +137,12 @@ def _launch_proof_rows(
                 "element_metadata": row.get("element_metadata"),
                 "discovery_id": row.get("discovery_id"),
                 "datalayer_event_name": _extract_datalayer_event_name(row),
+                "trigger_mode": row.get("trigger_mode"),
+                "trigger_mode_reason": row.get("trigger_mode_reason"),
+                "heal_correlation_field": row.get("heal_correlation_field"),
             }
         )
+        rows.append(proof_row)
     return rows
 
 
@@ -506,6 +537,7 @@ async def run_adobe_runtime_proof_via_canonical(
     row_keys: Optional[List[str]] = None,
     heal_url: Optional[str] = None,
     project_id: Optional[int] = None,
+    original_audit_id: Optional[int] = None,
     config_id: Optional[int] = None,
     implementation_id: Optional[str] = None,
     persist: bool = False,
@@ -551,6 +583,8 @@ async def run_adobe_runtime_proof_via_canonical(
         library_build_skipped=bool(library_build_skipped),
         row_keys=list(row_keys or []),
         heal_url=heal_url,
+        project_id=project_id,
+        original_audit_id=original_audit_id,
     )
 
     # Map legacy row_results into a driver-like status for normalization.

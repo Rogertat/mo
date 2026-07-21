@@ -126,8 +126,10 @@ class LaunchProofDriver:
         )
         summary = report.summary()
         status = "passed" if report.all_pass else "failed"
+        reason = self._proof_failure_reason(report) if not report.all_pass else None
         return {
             "status": status,
+            "reason": reason,
             "url": report.url,
             "correlation_id": report.correlation_id,
             "summary": summary,
@@ -144,3 +146,24 @@ class LaunchProofDriver:
             ],
             "evidence": {"summary": summary},
         }
+
+    @staticmethod
+    def _proof_failure_reason(report: Any) -> str:
+        summary = report.summary()
+        parts: List[str] = []
+        fail_count = int(summary.get("FAIL") or 0)
+        low_conf = int(summary.get("LOW_CONFIDENCE") or 0)
+        if fail_count:
+            parts.append(f"{fail_count} row(s) failed proof")
+        if low_conf:
+            parts.append(
+                f"{low_conf} row(s) low confidence (beacon matched without heal correlation)"
+            )
+        for row in report.rows:
+            if row.status == "PASS":
+                continue
+            label = row.row_key or row.interaction_filter_key or "row"
+            detail = row.note or row.status
+            parts.append(f"{label}: {detail}")
+            break
+        return "; ".join(parts) if parts else "proof verification failed"

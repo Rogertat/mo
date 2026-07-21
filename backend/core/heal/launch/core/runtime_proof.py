@@ -619,9 +619,21 @@ async def run_heal_runtime_proof(
     library_build_skipped: bool = False,
     row_keys: Optional[List[str]] = None,
     heal_url: Optional[str] = None,
+    project_id: Optional[int] = None,
+    original_audit_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Run runtime proof for all heal rows (Modules 4, 5, 7, 13)."""
     if library_build_skipped:
+        from core.heal.launch.core.status_logging import log_heal_runtime_proof_result
+
+        log_heal_runtime_proof_result(
+            project_id=project_id,
+            original_audit_id=original_audit_id,
+            heal_url=heal_url,
+            skipped=True,
+            reason="library_build_skipped",
+            row_results={},
+        )
         return {
             "skipped": True,
             "reason": "library_build_skipped",
@@ -635,6 +647,16 @@ async def run_heal_runtime_proof(
         heal_url=heal_url,
     )
     if not contracts:
+        from core.heal.launch.core.status_logging import log_heal_runtime_proof_result
+
+        log_heal_runtime_proof_result(
+            project_id=project_id,
+            original_audit_id=original_audit_id,
+            heal_url=heal_url,
+            skipped=True,
+            reason="no_contracts",
+            row_results={},
+        )
         return {
             "skipped": True,
             "reason": "no_contracts",
@@ -644,6 +666,16 @@ async def run_heal_runtime_proof(
     try:
         from playwright.async_api import async_playwright
     except ImportError:
+        from core.heal.launch.core.status_logging import log_heal_runtime_proof_result
+
+        log_heal_runtime_proof_result(
+            project_id=project_id,
+            original_audit_id=original_audit_id,
+            heal_url=heal_url,
+            skipped=True,
+            reason="playwright_unavailable",
+            row_results={},
+        )
         return {
             "skipped": True,
             "reason": "playwright_unavailable",
@@ -671,6 +703,16 @@ async def run_heal_runtime_proof(
             await context.close()
             await browser.close()
 
+    from core.heal.launch.core.status_logging import log_heal_runtime_proof_result
+
+    log_heal_runtime_proof_result(
+        project_id=project_id,
+        original_audit_id=original_audit_id,
+        heal_url=heal_url,
+        skipped=False,
+        row_results=row_results,
+    )
+
     return {
         "skipped": False,
         "row_results": row_results,
@@ -695,6 +737,8 @@ async def run_post_heal_auto_verify(
         library_build_skipped=library_build_skipped,
         row_keys=list(heal_context.get("row_keys") or []),
         heal_url=str(heal_context.get("heal_url") or "").strip() or None,
+        project_id=heal_context.get("project_id"),
+        original_audit_id=heal_context.get("original_audit_id"),
     )
 
     verify_logger = resolve_audit_logger_for_original_audit(

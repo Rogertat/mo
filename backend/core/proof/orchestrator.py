@@ -190,6 +190,20 @@ async def run_proof(
             result.evidence = {**result.evidence, "rollback_error": str(exc)}
 
     persist_proof_result(request, result, store=store)
+
+    from core.heal.launch.core.status_logging import log_heal_orchestrator_status
+
+    log_heal_orchestrator_status(
+        project_id=request.project_id,
+        config_id=request.config_id,
+        implementation_id=request.implementation_id,
+        heal_status=verification_status,
+        verification_status=verification_status,
+        proof_ran=True,
+        rolled_back=bool(result.rolled_back),
+        proof=driver_result if isinstance(driver_result, dict) else None,
+    )
+
     return result
 
 

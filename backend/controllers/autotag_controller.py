@@ -4117,6 +4117,7 @@ async def run_adobe_heal_runtime_proof(
             row_keys=list(request.row_keys or []),
             heal_url=request.heal_url,
             project_id=request.project_id,
+            original_audit_id=request.original_audit_id,
             # Manual UI proof remains read-only unless callers supply ids later.
             persist=False,
         )
@@ -4271,6 +4272,21 @@ async def persist_adobe_heal_verification(
         update_adobe_heal_verification(config, request.implementation_id, verification)
         db.add(config)
         db.commit()
+
+        from core.heal.launch.core.status_logging import log_heal_verification_persisted
+
+        log_heal_verification_persisted(
+            project_id=request.project_id,
+            config_id=request.config_id,
+            implementation_id=request.implementation_id,
+            original_audit_id=request.original_audit_id,
+            verification_audit_id=request.verification_audit_id,
+            actor_email=getattr(current_user, "email", None),
+            before_health_score=verification.get("before_health_score"),
+            after_health_score=verification.get("after_health_score"),
+            score_delta=verification.get("score_delta"),
+            row_results=verification.get("row_results"),
+        )
 
         log_activity(
             db,
