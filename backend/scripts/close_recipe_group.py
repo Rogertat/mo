@@ -88,6 +88,7 @@ GROUPS: Dict[str, List[str]] = {
     "aep_date_picker_tracking": ["date_picker"],
     "aep_otp_input_tracking": ["otp_input"],
     "aep_alert_popup_tracking": ["alert_popup"],
+    "aep_popup_tracking": ["popup"],
     "aep_tooltip_tracking": ["tooltip"],
     "aep_image_zoom_tracking": ["image_zoom"],
     "aep_lightbox_tracking": ["lightbox_interaction"],

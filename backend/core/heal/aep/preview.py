@@ -89,6 +89,7 @@ _TRIGGER_PHRASES: Dict[str, str] = {
     "checkboxchange": "a visitor ticks or unticks a checkbox",
     "radiochange": "a visitor picks a radio-button option",
     "modalclick": "a visitor clicks a button inside a dialog",
+    "popupclick": "a visitor opens a pop-up or modal",
     "carouselclick": "a visitor uses the carousel controls",
     "mediaplay": "a visitor plays a video",
     "tabclick": "a visitor switches tabs",
