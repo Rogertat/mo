@@ -15,7 +15,6 @@ import {
 } from "@/components/ui/alert-dialog"
 import {
   AlertCircle,
-  CheckCircle,
   XCircle,
   ArrowLeft,
   ScrollText,
@@ -47,7 +46,6 @@ import {
 } from "@/components/ui/tooltip"
 import React, { useState, useEffect, useLayoutEffect, useRef } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
-import { Progress } from "@/components/ui/progress"
 import { 
   AuditApiService, 
   AnalyticsPresenceAudit, 
@@ -180,7 +178,11 @@ import {
   runAdobePostHealVerification,
 } from "@/lib/audit-adobe-heal-verify"
 import { ADOBE_HEAL_ENABLE_POST_DEPLOY_REAUDIT } from "@/lib/audit-adobe-heal-config"
-import { trackActiveDeployment } from "@/lib/active-deployment"
+import {
+  clearActiveDeployment,
+  readActiveDeployment,
+  trackActiveDeployment,
+} from "@/lib/active-deployment"
 import { isHealVerificationAborted } from "@/lib/heal-verification-abort"
 import { formatHealthScoreDeltaLine } from "@/lib/audit-heal-score-delta"
 import {
@@ -587,6 +589,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     evidence?: string[]
     recommendation?: string
     expected_contract?: Record<string, unknown> | null
+    observed_contract?: Record<string, unknown> | null
+    interaction_filter_key?: string | null
     gap_code?: string | null
     prescriptive_mode?: boolean
     element_metadata?: Record<string, unknown>
@@ -727,6 +731,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const [deployFailureMessage, setDeployFailureMessage] = useState<string | null>(null)
   const [activeImplementationId, setActiveImplementationId] = useState<string | null>(null)
   const [deploySnapshot, setDeploySnapshot] = useState<DeployProgressSnapshot | null>(null)
+  const [activeHealRowKeys, setActiveHealRowKeys] = useState<string[]>([])
+  const activeHealRowKeySet = React.useMemo(
+    () => new Set(activeHealRowKeys),
+    [activeHealRowKeys]
+  )
   const [definedSignals, setDefinedSignals] = useState<{
     loaded: boolean
     goalsConfigured: boolean
@@ -855,6 +864,31 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       )
       .catch(() => setDeployConfigured(false))
   }, [effectiveProjectId, deployPlatform])
+
+  // Restore in-progress Auto Heal onto this page only (no global floating tracker).
+  useEffect(() => {
+    const active = readActiveDeployment()
+    if (!active?.implementationId) return
+    if (
+      active.projectId != null &&
+      effectiveProjectId != null &&
+      active.projectId !== effectiveProjectId
+    ) {
+      return
+    }
+    setActiveImplementationId(active.implementationId)
+    if (active.rowKeys?.length) {
+      setActiveHealRowKeys(active.rowKeys)
+    }
+  }, [effectiveProjectId])
+
+  const clearHealDeployUi = React.useCallback((implementationId?: string | null) => {
+    setActiveImplementationId(null)
+    setDeploySnapshot(null)
+    setActiveHealRowKeys([])
+    setDeployDialogOpen(false)
+    clearActiveDeployment(implementationId || undefined)
+  }, [])
 
   useEffect(() => {
     if (!effectiveProjectId) {
@@ -2407,6 +2441,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                   status: it.status,
                   evidence: Array.isArray(it.evidence) ? it.evidence : [],
                   recommendation: String(it.recommendation || ""),
+                  expected_contract:
+                    (it.expected_contract as Record<string, unknown> | undefined) ??
+                    (elementMetadata?.expected_contract as Record<string, unknown> | undefined) ??
+                    null,
+                  observed_contract: observedContract ?? null,
+                  interaction_filter_key:
+                    (it.interaction_filter_key as string | undefined) ??
+                    (it.interactionFilterKey as string | undefined) ??
+                    null,
+                  gap_code: (it.gap_code as string | undefined) ?? null,
+                  prescriptive_mode: Boolean(it.prescriptive_mode),
                   // Phase 3: keep the element's address on the selected row (it was computed
                   // above but never stored — heals arrived address-less).
                   element_metadata: elementMetadata,
@@ -2709,6 +2754,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         interactionFilterKey?: string | null
         element_metadata?: Record<string, unknown> | null
         expected_contract?: Record<string, unknown> | null
+        observed_contract?: Record<string, unknown> | null
         prescriptive_mode?: boolean
         gap_code?: string | null
         source_url?: string
@@ -2759,6 +2805,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 r.interaction_filter_key ?? r.interactionFilterKey ?? undefined,
               element_metadata: r.element_metadata ?? undefined,
               expected_contract: r.expected_contract ?? undefined,
+              observed_contract: r.observed_contract ?? undefined,
               prescriptive_mode: r.prescriptive_mode,
               gap_code: r.gap_code,
             },
@@ -2808,6 +2855,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         interactionFilterKey?: string | null
         element_metadata?: Record<string, unknown> | null
         expected_contract?: Record<string, unknown> | null
+        observed_contract?: Record<string, unknown> | null
         prescriptive_mode?: boolean
         gap_code?: string | null
         source_url?: string
@@ -3212,15 +3260,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       setHealTechnicalFixSnippets([])
       setShowHealTechnicalFix(false)
       setDeployDialogOpen(false)
-      setActiveImplementationId(null)
+      setActiveHealRowKeys(healSnapshot.rowKeys || [])
       setActiveImplementationId(result.implementationId)
       trackActiveDeployment({
         implementationId: result.implementationId,
         platformLabel: deployPlatformLabel(deployPlatform),
         projectId: healProjectId,
         originPath: window.location.pathname + window.location.search,
+        rowKeys: healSnapshot.rowKeys || [],
       })
-      setDeployDialogOpen(true)
     } catch (err) {
       // 409 → the plan drifted since it was previewed; fetch a fresh preview to review.
       if (
@@ -4251,58 +4299,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         </div>
       )}
 
-      {activeImplementationId && !deployDialogOpen && deploySnapshot ? (
-        <button
-          type="button"
-          onClick={() => setDeployDialogOpen(true)}
-          className={`mb-4 w-full rounded-lg border px-4 py-3 text-left text-sm transition-colors ${
-            deploySnapshot.failed
-              ? "border-red-200 bg-red-50 text-red-950 hover:bg-red-100"
-              : deploySnapshot.cancelled
-                ? "border-slate-300 bg-slate-50 text-slate-900 hover:bg-slate-100"
-              : deploySnapshot.done
-                ? "border-emerald-200 bg-emerald-50 text-emerald-950 hover:bg-emerald-100"
-                : "border-indigo-200 bg-indigo-50 text-indigo-950 hover:bg-indigo-100"
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {deploySnapshot.failed ? (
-              <AlertCircle className="h-4 w-4 shrink-0" />
-            ) : deploySnapshot.cancelled ? (
-              <AlertCircle className="h-4 w-4 shrink-0" />
-            ) : deploySnapshot.done ? (
-              <CheckCircle className="h-4 w-4 shrink-0" />
-            ) : (
-              <div className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-indigo-700 border-t-transparent" />
-            )}
-            <span className="font-medium">
-              {deploySnapshot.failed
-                ? `${deployPlatformLabel(deployPlatform)} Auto-Heal deploy failed`
-                : deploySnapshot.cancelled
-                  ? `${deployPlatformLabel(deployPlatform)} Auto-Heal cancelled`
-                : deploySnapshot.done
-                  ? `${deployPlatformLabel(deployPlatform)} Auto-Heal deploy complete`
-                  : `${deployPlatformLabel(deployPlatform)} Auto-Heal deploy in progress`}
-            </span>
-            <span className="ml-auto tabular-nums">{Math.round(deploySnapshot.progress)}%</span>
-          </div>
-          <Progress
-            value={deploySnapshot.progress}
-            className="mt-2 h-1.5"
-            indicatorClassName={
-              deploySnapshot.failed
-                ? "bg-red-500"
-                : deploySnapshot.cancelled
-                  ? "bg-slate-500"
-                : deploySnapshot.done
-                  ? "bg-emerald-500"
-                  : "bg-indigo-600"
-            }
-          />
-          <p className="mt-2 text-xs opacity-80">Click to open deployment details</p>
-        </button>
-      ) : null}
-
       {/* CMS connect dialog — replaced by GTM deploy configuration */}
       {/* <AuditCmsConnectDialog ... /> */}
 
@@ -4913,14 +4909,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             deploySnapshot &&
             (deploySnapshot.done || deploySnapshot.failed || deploySnapshot.cancelled)
           ) {
-            setActiveImplementationId(null)
-            setDeploySnapshot(null)
+            clearHealDeployUi(activeImplementationId)
           }
         }}
         platformLabel={deployPlatformLabel(deployPlatform)}
         playSound={false}
         onSnapshotChange={setDeploySnapshot}
-        onComplete={handleDeployComplete}
+        onComplete={() => {
+          const implId =
+            lastHealDeployRef.current?.result.implementationId ||
+            activeImplementationId
+          handleDeployComplete()
+          window.setTimeout(() => {
+            clearHealDeployUi(implId)
+          }, 1200)
+        }}
         onDeployFailed={(message) => {
           setDeployFailureMessage(message)
         }}
@@ -4960,7 +4963,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       <AlertDialog
         open={Boolean(deployFailureMessage)}
         onOpenChange={(open) => {
-          if (!open) setDeployFailureMessage(null)
+          if (!open) {
+            setDeployFailureMessage(null)
+            if (
+              deploySnapshot?.failed ||
+              deploySnapshot?.cancelled ||
+              deploySnapshot?.done
+            ) {
+              clearHealDeployUi(activeImplementationId)
+            }
+          }
         }}
       >
         <AlertDialogContent>
@@ -5914,6 +5926,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 evidence: row.evidence,
                                                 recommendation: row.recommendation,
                                                 expected_contract: row.expected_contract ?? null,
+                                                observed_contract: row.observed_contract ?? null,
+                                                interaction_filter_key:
+                                                  row.interactionFilterKey ?? null,
                                                 gap_code: row.gap_code ?? null,
                                                 prescriptive_mode: row.prescriptive_mode,
                                                 // Phase 3: element address rides with the row.
@@ -5966,6 +5981,68 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                           deployPlatform === "adobe_launch" &&
                                           !!healRecord?.implementationId &&
                                           !healRecord.rolledBack
+                                        const isRowHealInProgress =
+                                          Boolean(activeImplementationId) &&
+                                          activeHealRowKeySet.has(healStorageKey)
+
+                                        if (isRowHealInProgress) {
+                                          const progress = Math.round(
+                                            deploySnapshot?.progress || 0
+                                          )
+                                          const failed = Boolean(deploySnapshot?.failed)
+                                          const cancelled = Boolean(
+                                            deploySnapshot?.cancelled
+                                          )
+                                          const done = Boolean(deploySnapshot?.done)
+                                          const label = failed
+                                            ? "Failed"
+                                            : cancelled
+                                              ? "Cancelled"
+                                              : done
+                                                ? "Done"
+                                                : `${progress}%`
+                                          return (
+                                            <button
+                                              type="button"
+                                              onClick={() => setDeployDialogOpen(true)}
+                                              title="Click to view deployment details"
+                                              className={`relative h-7 w-[7.75rem] overflow-hidden rounded-md border text-xs font-medium tabular-nums transition-colors ${
+                                                failed
+                                                  ? "border-red-500 text-red-700"
+                                                  : cancelled
+                                                    ? "border-slate-400 text-slate-700"
+                                                    : done
+                                                      ? "border-emerald-600 text-emerald-700"
+                                                      : "border-green-600 text-green-700"
+                                              }`}
+                                            >
+                                              <span
+                                                aria-hidden
+                                                className={`absolute inset-y-0 left-0 transition-[width] duration-300 ${
+                                                  failed
+                                                    ? "bg-red-100"
+                                                    : cancelled
+                                                      ? "bg-slate-100"
+                                                      : done
+                                                        ? "bg-emerald-100"
+                                                        : "bg-green-100"
+                                                }`}
+                                                style={{
+                                                  width: `${Math.min(
+                                                    100,
+                                                    Math.max(progress, failed || cancelled || done ? 100 : 8)
+                                                  )}%`,
+                                                }}
+                                              />
+                                              <span className="relative z-10 inline-flex items-center gap-1.5">
+                                                {!failed && !cancelled && !done ? (
+                                                  <span className="h-3 w-3 animate-spin rounded-full border-2 border-green-600 border-t-transparent" />
+                                                ) : null}
+                                                {label}
+                                              </span>
+                                            </button>
+                                          )
+                                        }
 
                                         if (showRollback && showAdobeHealed) {
                                           const scoreLine = healScoreDeltaSummary(healRecord)

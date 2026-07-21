@@ -101,7 +101,14 @@ def _scroll_subtype_match_score(
 
 
 # Family-tagged events — skipped only when selecting a *different* interaction family.
-_PAGE_FAMILY_EVENTS = frozenset({"pageload", "pageview", "page_view"})
+_PAGE_FAMILY_EVENTS = frozenset(
+    {
+        "pageload",
+        "pageview",
+        "page_view",
+        "web.webpagedetails.pageviews",
+    }
+)
 _SCROLL_FAMILY_EVENTS = frozenset(
     {"scrollinteraction", "scrolldepth", "scroll", "scroll_depth"}
 )
@@ -133,6 +140,9 @@ _CLICK_FAMILY_EVENTS = frozenset(
 
 # Scenario id prefixes → interaction_filter_key when row lacks one.
 _SCENARIO_FILTER_HINTS: Tuple[Tuple[str, str], ...] = (
+    ("adobe_page_view", "page_load"),
+    ("aep_page_view", "page_load"),
+    ("ga4_page_view_coverage", "page_load"),
     ("form_tracking_", "form"),
     ("scroll_depth", "scroll"),
     ("click_to_phone", "click_phone"),
@@ -239,6 +249,37 @@ def _build_row_provenance(
     capture_window = observed.get("capture_window")
     if not isinstance(capture_window, dict):
         capture_window = {}
+    # Page-level audits may only have raw pushes; synthesize the window fields
+    # required for site_observed publish authorization.
+    if any(
+        capture_window.get(key) is None
+        for key in (
+            "before_count",
+            "after_count",
+            "start_monotonic_ms",
+            "end_monotonic_ms",
+        )
+    ):
+        candidates = list(classification.get("candidates") or [])
+        count = len(candidates) if candidates else 1
+        capture_window = {
+            "before_count": int(capture_window.get("before_count") or 0),
+            "after_count": int(
+                capture_window["after_count"]
+                if capture_window.get("after_count") is not None
+                else count
+            ),
+            "start_monotonic_ms": float(
+                capture_window.get("start_monotonic_ms")
+                if capture_window.get("start_monotonic_ms") is not None
+                else 0.0
+            ),
+            "end_monotonic_ms": float(
+                capture_window.get("end_monotonic_ms")
+                if capture_window.get("end_monotonic_ms") is not None
+                else float(max(count - 1, 0))
+            ),
+        }
     selection = dict(classification.get("selection") or {})
     element_context = row.get("element_context")
     element_context = element_context if isinstance(element_context, dict) else {}
@@ -249,30 +290,44 @@ def _build_row_provenance(
     ).strip()
     if selector:
         selection["selector"] = selector
+    scenario_id = str(row.get("scenario_id") or observed.get("scenario_id") or "")
+    source_url = str(
+        row.get("source_url") or row.get("url") or observed.get("source_url") or ""
+    )
+    row_key = str(
+        row.get("row_key")
+        or row.get("storage_key")
+        or observed.get("row_key")
+        or scenario_id
+        or ""
+    )
+    discovery_id = str(
+        row.get("discovery_id")
+        or metadata.get("discovery_id")
+        or observed.get("discovery_id")
+        or ""
+    ).strip()
+    if not discovery_id:
+        # Infrastructure page-view rows have no element discovery id.
+        from core.contract.provenance import normalize_route_scope
+
+        route = normalize_route_scope(source_url) or scenario_id or "page_load"
+        discovery_id = f"page_load:{route}"
+    namespace = str(selected.get("namespace") or "").strip()
+    if not namespace:
+        namespace = "dataLayer"
     return build_site_observed_provenance(
         payload=payload,
         audit_session_id=str(
             row.get("audit_session_id") or observed.get("audit_session_id") or ""
         ),
         audit_id=row.get("audit_id", observed.get("audit_id")),
-        scenario_id=str(row.get("scenario_id") or observed.get("scenario_id") or ""),
-        row_key=str(
-            row.get("row_key")
-            or row.get("storage_key")
-            or observed.get("row_key")
-            or ""
-        ),
-        discovery_id=str(
-            row.get("discovery_id")
-            or metadata.get("discovery_id")
-            or observed.get("discovery_id")
-            or ""
-        ),
-        source_url=str(
-            row.get("source_url") or row.get("url") or observed.get("source_url") or ""
-        ),
+        scenario_id=scenario_id,
+        row_key=row_key,
+        discovery_id=discovery_id,
+        source_url=source_url,
         interaction_filter_key=interaction_filter_key,
-        data_layer_namespace=str(selected.get("namespace") or ""),
+        data_layer_namespace=namespace,
         captured_at=str(selected.get("captured_at") or ""),
         capture_window=capture_window,
         candidate_evidence=list(classification.get("candidates") or []),

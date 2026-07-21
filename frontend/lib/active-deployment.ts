@@ -4,6 +4,8 @@ export type ActiveDeployment = {
   projectId?: number
   originPath: string
   startedAt: string
+  /** Heal storage keys (`url::rowKey`) for in-table progress on the audit results page. */
+  rowKeys?: string[]
 }
 
 const STORAGE_KEY = "xdr.active-auto-heal-deployment"
@@ -22,6 +24,9 @@ export function readActiveDeployment(): ActiveDeployment | null {
     if (!value || typeof value !== "object") return null
     const implementationId = String(value.implementationId || "").trim()
     if (!implementationId) return null
+    const rowKeys = Array.isArray(value.rowKeys)
+      ? value.rowKeys.map((key: unknown) => String(key || "").trim()).filter(Boolean)
+      : undefined
     return {
       implementationId,
       platformLabel: String(value.platformLabel || "Auto Heal"),
@@ -29,6 +34,7 @@ export function readActiveDeployment(): ActiveDeployment | null {
         typeof value.projectId === "number" ? value.projectId : undefined,
       originPath: String(value.originPath || "/"),
       startedAt: String(value.startedAt || new Date().toISOString()),
+      rowKeys: rowKeys && rowKeys.length > 0 ? rowKeys : undefined,
     }
   } catch {
     return null

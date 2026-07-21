@@ -2658,14 +2658,40 @@ class AepWebSdkAuditEngine:
                 "Page view not found. Ensure XDM includes web.webPageDetails.pageViews.value=1 or eventType=web.webpagedetails.pageViews"
             )
             pv_rec = "Add web.webPageDetails.pageViews.value=1 to XDM in sendEvent for page loads"
-        scenarios.append({
+        aep_page_view_scenario = {
             "scenario_id": "aep_page_view",
             "scenario_title": "AEP Page View (web.webPageDetails.pageViews.value=1)",
             "status": pv_status,
             "evidence": page_view_evidence if page_view_evidence else [str(p) for p in xdm_payloads[:2]],
             "details": pv_details,
             "recommendation": pv_rec,
-        })
+            "interaction_filter_key": "page_load",
+        }
+        from core.interaction.tracking_evidence import (
+            aep_page_view_fallback_pushes,
+            stamp_page_load_observed_evidence,
+        )
+
+        scenarios.append(
+            stamp_page_load_observed_evidence(
+                aep_page_view_scenario,
+                beacons=[
+                    str(url).strip()
+                    for url in (interact_ee_requests or [])
+                    if str(url or "").strip()
+                ],
+                datalayer_pushes=[
+                    dict(push)
+                    for push in (getattr(self, "_audit_data_layer_pushes", None) or [])
+                    if isinstance(push, dict)
+                ],
+                fallback_pushes=aep_page_view_fallback_pushes(
+                    page_view_valid=bool(page_view_valid),
+                    page_view_evidence=page_view_evidence,
+                ),
+                data_layer_namespace="adobeDataLayer",
+            )
+        )
 
         # ------------------------------------------------------------------
         # Event classification scenarios (derived from /ee events)

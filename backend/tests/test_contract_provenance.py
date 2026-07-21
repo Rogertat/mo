@@ -151,6 +151,76 @@ def test_complete_capture_builds_site_observed_contract_provenance():
     assert provenance["candidate_evidence"][0]["namespace"] == "adobeDataLayer"
 
 
+def test_adobe_page_view_raw_pushes_authorize_publish_without_define_goals():
+    """Page-load crawl evidence (no interaction capture window) must authorize heal."""
+    payload = {
+        "event": "pageView",
+        "pageInfo": {
+            "name": "About Us",
+            "url": "https://xerabank.xerago.com/about.html",
+            "path": "/about.html",
+        },
+    }
+    row = {
+        "scenario_id": "adobe_page_view",
+        "source_url": "https://xerabank.xerago.com/about.html",
+        "interaction_filter_key": "page_load",
+        "observed_contract": {
+            "datalayer_pushes": [
+                {"event": "gtm.js"},
+                payload,
+            ],
+        },
+    }
+    rows, validation = validate_heal_rows_for_publish(
+        [row],
+        audit_id=600,
+        audit_session_id="audit_session_page_view",
+    )
+    assert validation["publish_authorized"] is True
+    contract = rows[0]["expected_contract"]
+    provenance = contract["provenance"]
+    assert provenance["contract_source"] == "site_observed"
+    assert provenance["publish_authorized"] is True
+    assert str(contract.get("datalayer_event_name") or "").lower() == "pageview"
+    assert provenance.get("discovery_id", "").startswith("page_load:")
+
+
+@pytest.mark.parametrize(
+    "scenario_id,payload",
+    [
+        (
+            "aep_page_view",
+            {
+                "event": "page_view",
+                "eventType": "web.webpagedetails.pageViews",
+            },
+        ),
+        (
+            "ga4_page_view_coverage",
+            {
+                "event": "page_view",
+                "page_location": "https://example.com/about",
+            },
+        ),
+    ],
+)
+def test_aep_and_ga4_page_view_raw_pushes_authorize_publish(scenario_id, payload):
+    row = {
+        "scenario_id": scenario_id,
+        "source_url": "https://example.com/about",
+        "interaction_filter_key": "page_load",
+        "observed_contract": {"datalayer_pushes": [payload]},
+    }
+    _rows, validation = validate_heal_rows_for_publish(
+        [row],
+        audit_id=601,
+        audit_session_id="audit_session_cross_platform",
+    )
+    assert validation["publish_authorized"] is True
+    assert validation["decisions"][0]["provenance"]["contract_source"] == "site_observed"
+
+
 def test_publish_assessment_recomputes_hash_and_ignores_stored_authorization():
     payload = {"event": "ctaClick", "clickInteraction": {"label": "Buy"}}
     provenance = _complete_provenance(payload)

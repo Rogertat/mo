@@ -5442,7 +5442,7 @@ class AdvancedAnalyticsAuditEngine:
 
         # page_view coverage
         has_page_view = any(ev.get("eventName") == "page_view" for ev in events_for_page)
-        scenarios.append({
+        ga4_page_view_scenario = {
             "scenario_id": "ga4_page_view_coverage",
             "scenario_title": "GA4 page_view coverage",
             "status": "PASS" if has_page_view else "FAIL",
@@ -5459,7 +5459,29 @@ class AdvancedAnalyticsAuditEngine:
                 if not has_page_view
                 else "Keep GA4 page_view firing consistently on this page."
             ),
-        })
+            "interaction_filter_key": "page_load",
+        }
+        from core.interaction.tracking_evidence import (
+            ga4_events_as_datalayer_pushes,
+            stamp_page_load_observed_evidence,
+        )
+
+        ga4_page_view_scenario = stamp_page_load_observed_evidence(
+            ga4_page_view_scenario,
+            beacons=[
+                str(ev.get("url") or "").strip()
+                for ev in events_for_page
+                if isinstance(ev, dict) and str(ev.get("url") or "").strip()
+            ],
+            datalayer_pushes=[
+                dict(push)
+                for push in (getattr(self, "_audit_data_layer_pushes", None) or [])
+                if isinstance(push, dict)
+            ],
+            fallback_pushes=ga4_events_as_datalayer_pushes(events_for_page),
+            data_layer_namespace="dataLayer",
+        )
+        scenarios.append(ga4_page_view_scenario)
 
         # duplicate events — use initial page-load /g/collect requests only (scroll reload excluded)
         dup_source = getattr(self, "_page_load_ga4_hits", None) or ga4_events
@@ -5628,7 +5650,7 @@ class AdvancedAnalyticsAuditEngine:
         if not page_view_evidence and challenge_detected:
             page_view_evidence = list(detection_results.get("challenge_signals") or [])
 
-        scenarios.append({
+        page_view_scenario = {
             "scenario_id": "adobe_page_view",
             "scenario_title": "Adobe Analytics Page View",
             "status": page_view_status,
@@ -5636,7 +5658,21 @@ class AdvancedAnalyticsAuditEngine:
             "details": page_view_details,
             "recommendation": page_view_recommendation,
             "interaction_filter_key": "page_load",
-        })
+        }
+        # Stamp crawled DL pushes (+ any page-view beacons) so Auto Heal can
+        # authorize site_observed contracts without requiring saved Define Goals.
+        from core.interaction.tracking_evidence import stamp_page_load_observed_evidence
+
+        page_view_scenario = stamp_page_load_observed_evidence(
+            page_view_scenario,
+            beacons=list(ss_beacon_urls or []),
+            datalayer_pushes=[
+                dict(push)
+                for push in (getattr(self, "_audit_data_layer_pushes", None) or [])
+                if isinstance(push, dict)
+            ],
+        )
+        scenarios.append(page_view_scenario)
         
         # Button Click Tracking (CTA Analysis)
         if cta_results:
