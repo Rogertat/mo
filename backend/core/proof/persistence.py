@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 from copy import deepcopy
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional, Protocol
+from typing import Any, Dict, List, Optional, Protocol
 
 from core.heal.verification_status import (
     PROOF_FAILED,
@@ -170,7 +170,117 @@ def persist_proof_result(
     if request.platform == "aep_websdk" or str(completion.get("flow") or "") == "aep_websdk_heal":
         completion["recheck_proof"] = result.driver_result
     active.save_completion(request.config_id, completion)
+    _sync_launch_proof_to_heal_history(request, result, completion)
     return completion
+
+
+def _proof_row_verification_status(row_status: str) -> str:
+    normalized = str(row_status or "").strip().upper()
+    if normalized == "PASS":
+        return "verified"
+    if normalized in {"FAIL", "LOW_CONFIDENCE"}:
+        return "failed"
+    return "partial"
+
+
+def _build_launch_proof_row_results(
+    request: ProofRequest,
+    result: ProofResult,
+) -> List[Dict[str, Any]]:
+    driver = result.driver_result if isinstance(result.driver_result, dict) else {}
+    proof_rows = driver.get("rows") if isinstance(driver.get("rows"), list) else []
+    heal_rows_by_key: Dict[str, Dict[str, Any]] = {}
+    expected = request.expected_contract
+    if isinstance(expected, dict):
+        for row in expected.get("heal_rows") or []:
+            if not isinstance(row, dict):
+                continue
+            for field in ("row_key", "storage_key"):
+                key = str(row.get(field) or "").strip()
+                if key:
+                    heal_rows_by_key[key] = row
+        for row in expected.get("rows") or []:
+            if not isinstance(row, dict):
+                continue
+            key = str(row.get("row_key") or row.get("storage_key") or "").strip()
+            if key:
+                heal_rows_by_key.setdefault(key, row)
+
+    row_results: List[Dict[str, Any]] = []
+    for proof_row in proof_rows:
+        if not isinstance(proof_row, dict):
+            continue
+        storage_key = str(proof_row.get("row_key") or "").strip()
+        heal_row = heal_rows_by_key.get(storage_key, {})
+        verification_status = _proof_row_verification_status(
+            str(proof_row.get("status") or "")
+        )
+        row_results.append(
+            {
+                "storage_key": storage_key,
+                "row_key": storage_key,
+                "scenario_id": heal_row.get("scenario_id") or proof_row.get("scenario_id"),
+                "interaction_filter_key": heal_row.get("interaction_filter_key")
+                or proof_row.get("interaction_filter_key"),
+                "category": heal_row.get("category"),
+                "verification_status": verification_status,
+                "proof_status": verification_status,
+                "passed_attempts": proof_row.get("passed_attempts"),
+                "note": proof_row.get("note"),
+            }
+        )
+    return row_results
+
+
+def _sync_launch_proof_to_heal_history(
+    request: ProofRequest,
+    result: ProofResult,
+    completion: CompletionDict,
+) -> None:
+    if request.platform != "launch":
+        return
+    try:
+        from database import DatabaseSessionManager
+        from models import AutotagConfigureDB
+        from core.heal.launch.core.history import update_adobe_heal_verification
+
+        row_results = _build_launch_proof_row_results(request, result)
+        proof_record = completion.get("proof") if isinstance(completion.get("proof"), dict) else {}
+        verification = {
+            "verified_at": datetime.now(timezone.utc).isoformat(),
+            "verification_status": result.verification_status,
+            "row_results": row_results,
+            "proof": proof_record,
+        }
+
+        with DatabaseSessionManager() as db:
+            config = db.get(AutotagConfigureDB, int(request.config_id))
+            if not config:
+                return
+            status = str(result.verification_status or "").strip().upper()
+            if status == VERIFIED:
+                manifest_status = "verified"
+            elif status == PROOF_FAILED:
+                manifest_status = "failed"
+            elif status == PROOF_INCONCLUSIVE:
+                manifest_status = "inconclusive"
+            elif status == VERIFYING:
+                manifest_status = "verifying"
+            else:
+                manifest_status = "published_unverified"
+            update_adobe_heal_verification(
+                config,
+                request.implementation_id,
+                verification,
+                manifest_status=manifest_status,
+            )
+            db.add(config)
+    except Exception as exc:  # pragma: no cover - best-effort sync
+        logger.warning(
+            "Failed to sync Launch proof to heal history (implementation_id=%s): %s",
+            request.implementation_id,
+            exc,
+        )
 
 
 __all__ = [

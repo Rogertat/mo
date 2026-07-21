@@ -217,13 +217,13 @@ def _env_truthy(name: str, default: str = "false") -> bool:
 
 
 def env_heal_proof_enabled() -> bool:
-    """Master switch for deferred heal runtime proof (Release 5). Default OFF."""
-    return _env_truthy("HEAL_PROOF_ENABLED", "false")
+    """Master switch for deferred heal runtime proof (Release 5). Default ON."""
+    return _env_truthy("HEAL_PROOF_ENABLED", "true")
 
 
 def env_launch_heal_proof_enabled() -> bool:
-    """Per-platform kill switch for Adobe Launch deferred proof. Default OFF."""
-    return _env_truthy("LAUNCH_HEAL_PROOF_ENABLED", "false")
+    """Per-platform kill switch for Adobe Launch deferred proof. Default ON."""
+    return _env_truthy("LAUNCH_HEAL_PROOF_ENABLED", "true")
 
 
 def env_gtm_heal_proof_enabled() -> bool:

@@ -888,6 +888,31 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     setHealRecords(readHealRecords(effectiveProjectId))
   }, [effectiveProjectId, deployPlatform])
 
+  const hasVerifyingHealRecords = React.useMemo(
+    () =>
+      Object.values(healRecords).some((record) => {
+        const status = String(record?.verificationStatus || "").toLowerCase()
+        return status === "verifying" || status === "pending"
+      }),
+    [healRecords]
+  )
+
+  useEffect(() => {
+    if (!effectiveProjectId || deployPlatform !== "adobe_launch" || !hasVerifyingHealRecords) {
+      return
+    }
+    const interval = setInterval(() => {
+      getAutotagByProject(effectiveProjectId)
+        .then((res) =>
+          setHealRecords(mergeAdobeHealRecordsFromBackend(effectiveProjectId, res))
+        )
+        .catch(() => {
+          // Keep the last known heal state if refresh fails.
+        })
+    }, 5000)
+    return () => clearInterval(interval)
+  }, [effectiveProjectId, deployPlatform, hasVerifyingHealRecords])
+
   const gtmResumeOpenedRef = useRef(gtmDialogOpen)
   const gtmUrlParamCleanedRef = useRef(false)
 

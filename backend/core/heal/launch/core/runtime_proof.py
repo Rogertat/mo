@@ -120,6 +120,7 @@ def parse_ss_beacon_url(url: str, post_data: Optional[str] = None) -> Dict[str, 
     return {
         "events": str(parsed.get("events") or ""),
         "pe": str(parsed.get("pe") or ""),
+        "pev2": str(parsed.get("pev2") or ""),
         "evars": dict(parsed.get("evars") or {}),
         "raw_params": dict(parsed.get("raw_params") or {}),
     }

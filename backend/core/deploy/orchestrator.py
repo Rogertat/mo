@@ -19,7 +19,7 @@ import os
 import re
 from urllib.parse import quote
 
-from sqlmodel import Session
+from sqlmodel import Session, select
 from database import DatabaseSessionManager
 from models import AutotagConfigureDB
 from env_defaults import env_aep_sandbox_name

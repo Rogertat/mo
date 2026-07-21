@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -33,24 +34,44 @@ def test_build_launch_proof_request_uses_row_source_url():
         config_id=42,
         project_id=7,
         heal_context={
-            "row_keys": ["r1"],
-            "scenario_ids": ["page_load"],
+            "row_keys": ["https://example.com/page::Selection::dropdown_menu_tracking::0"],
+            "scenario_ids": ["dropdown_menu_tracking"],
             "scoped_project_data": {"project_domain_url": "https://root.example/"},
         },
         heal_rows=[
             {
-                "row_key": "r1",
-                "source_url": "https://example.com/page",
-                "interaction_filter_key": "cta",
-                "expected_contract": {"event": "click"},
+                "scenario_id": "dropdown_menu_tracking",
+                "interaction_filter_key": "dropdown",
+                "expected_contract": {"datalayer_event_name": "dropdownInteraction"},
             }
         ],
-        completion={},
+        completion={"correlation_id": "corr-123"},
     )
-    assert req.heal_url == "https://example.com/page"
+    assert req.heal_url == "https://root.example/"
     assert req.implementation_id == "impl_99"
-    assert req.row_keys == ["r1"]
-    assert req.expected_contract["rows"][0]["row_key"] == "r1"
+    assert req.row_keys == ["https://example.com/page::Selection::dropdown_menu_tracking::0"]
+    assert req.correlation_id == "corr-123"
+    proof_row = req.expected_contract["rows"][0]
+    assert proof_row["row_key"] == "https://example.com/page::Selection::dropdown_menu_tracking::0"
+    assert proof_row["datalayer_event_name"] == "dropdownInteraction"
+
+
+def test_append_adobe_heal_history_defaults_to_published_unverified():
+    from core.heal.launch.core.history import append_adobe_heal_history
+
+    class _Cfg:
+        id = 1
+        auto_tag_schema_details = json.dumps({"adobe_heal_history": []})
+
+    config = _Cfg()
+    append_adobe_heal_history(
+        config,
+        "adobe_impl_status",
+        {"heal_context": {"row_keys": ["key1"]}, "deploy_status": "completed"},
+        completed=True,
+    )
+    schema = json.loads(config.auto_tag_schema_details)
+    assert schema["adobe_heal_history"][0]["heal_manifest"]["status"] == "published_unverified"
 
 
 def test_maybe_schedule_deferred_launch_proof_marks_verifying(monkeypatch):
@@ -217,4 +238,4 @@ def test_launch_executor_skips_deferred_when_proof_not_requested(monkeypatch):
 
     assert calls["schedule"] == 0
     assert "proof_job_id" not in result
-    assert result["manifest"]["status"] == "verified"
+    assert result["manifest"]["status"] == "published_unverified"

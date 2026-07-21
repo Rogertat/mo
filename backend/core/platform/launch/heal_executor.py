@@ -425,10 +425,14 @@ class LaunchHealExecutor:
                 manifest_status = "verifying"
             elif completion_status == "VERIFIED":
                 manifest_status = "verified"
+            elif completion_status == "PROOF_FAILED":
+                manifest_status = "failed"
+            elif completion_status == "PROOF_INCONCLUSIVE":
+                manifest_status = "inconclusive"
             elif deferred_proof or proof_requested:
                 manifest_status = "published_unverified"
             else:
-                manifest_status = "verified"
+                manifest_status = "published_unverified"
 
             out["manifest"] = finalize_manifest_for_storage(
                 manifest,

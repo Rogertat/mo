@@ -57,7 +57,10 @@ class LaunchProofDriver:
         ):
             cfg = expected_contract
             rows = list(cfg.get("rows") or [])
-            correlation_id = str(cfg.get("correlation_id") or correlation_id)
+            correlation_id = str(
+                cfg.get("correlation_id")
+                or correlation_id
+            ).strip() or correlation_id
             driver = cfg.get("driver")
             max_attempts = cfg.get("max_attempts")
             retry_delay_s = cfg.get("retry_delay_s")
@@ -79,8 +82,40 @@ class LaunchProofDriver:
             }
 
         if driver is None:
+            if page is None and page_factory is None:
+                from core.heal.launch.proof_service import real_audit_page_factory
+
+                async with real_audit_page_factory() as leased_page:
+                    driver = create_profile_proof_driver(page=leased_page)
+                    return await self._run_proof_report(
+                        rows=rows,
+                        url=url,
+                        correlation_id=correlation_id,
+                        driver=driver,
+                        max_attempts=max_attempts,
+                        retry_delay_s=retry_delay_s,
+                    )
             driver = create_profile_proof_driver(page=page, page_factory=page_factory)
 
+        return await self._run_proof_report(
+            rows=rows,
+            url=url,
+            correlation_id=correlation_id,
+            driver=driver,
+            max_attempts=max_attempts,
+            retry_delay_s=retry_delay_s,
+        )
+
+    async def _run_proof_report(
+        self,
+        *,
+        rows: List[Dict[str, Any]],
+        url: str,
+        correlation_id: str,
+        driver: Any,
+        max_attempts: Any,
+        retry_delay_s: Any,
+    ) -> dict:
         report = await self._get_runner().run(
             rows,
             url=url,

@@ -37,20 +37,79 @@ def _resolve_launch_heal_url(
     return str(completion.get("heal_url") or "").strip()
 
 
-def _launch_proof_rows(heal_rows: List[Any]) -> List[Dict[str, Any]]:
+def _extract_datalayer_event_name(row: Dict[str, Any]) -> str:
+    direct = str(row.get("datalayer_event_name") or "").strip()
+    if direct:
+        return direct
+    expected = row.get("expected_contract")
+    if not isinstance(expected, dict):
+        return ""
+    for key in ("datalayer_event_name", "event_name", "event", "name"):
+        value = str(expected.get(key) or "").strip()
+        if value:
+            return value
+    observed = row.get("observed_contract")
+    if isinstance(observed, dict):
+        for key in ("datalayer_event_name", "event_name", "event"):
+            value = str(observed.get(key) or "").strip()
+            if value:
+                return value
+    return ""
+
+
+def _storage_key_for_heal_row(
+    row: Dict[str, Any],
+    *,
+    index: int,
+    row_keys: List[str],
+) -> str:
+    for field in ("row_key", "storage_key"):
+        value = str(row.get(field) or "").strip()
+        if value:
+            return value
+    scenario_id = str(row.get("scenario_id") or "").strip().lower()
+    if scenario_id:
+        for key in row_keys:
+            parts = str(key).split("::")
+            segment = parts[-2].strip().lower() if len(parts) >= 3 else ""
+            if segment and segment == scenario_id:
+                return str(key).strip()
+    if index < len(row_keys):
+        return str(row_keys[index] or "").strip()
+    return ""
+
+
+def _launch_proof_rows(
+    heal_rows: List[Any],
+    *,
+    row_keys: Optional[List[str]] = None,
+    heal_url: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    from core.heal.launch.core.runtime_proof import enrich_heal_rows_source_urls
+
+    keys = [str(key or "").strip() for key in (row_keys or []) if str(key or "").strip()]
+    enriched = enrich_heal_rows_source_urls(
+        [dict(row) for row in heal_rows if isinstance(row, dict)],
+        row_keys=keys,
+        heal_url=heal_url,
+    )
     rows: List[Dict[str, Any]] = []
-    for row in heal_rows or []:
-        if not isinstance(row, dict):
-            continue
+    for index, row in enumerate(enriched):
+        storage_key = _storage_key_for_heal_row(row, index=index, row_keys=keys)
         rows.append(
             {
-                "row_key": row.get("row_key"),
+                "row_key": storage_key or None,
+                "storage_key": storage_key or None,
                 "scenario_id": row.get("scenario_id"),
                 "interaction_filter_key": row.get("interaction_filter_key"),
                 "gap_code": row.get("gap_code"),
                 "source_url": row.get("source_url") or row.get("url"),
                 "expected_contract": row.get("expected_contract"),
+                "observed_contract": row.get("observed_contract"),
                 "element_context": row.get("element_context"),
+                "element_metadata": row.get("element_metadata"),
+                "discovery_id": row.get("discovery_id"),
+                "datalayer_event_name": _extract_datalayer_event_name(row),
             }
         )
     return rows
@@ -69,20 +128,30 @@ def build_launch_proof_request(
 ) -> ProofRequest:
     """Assemble a canonical ``ProofRequest`` for Launch deferred proof."""
     heal_url = _resolve_launch_heal_url(heal_context, heal_rows, completion)
-    proof_rows = _launch_proof_rows(heal_rows)
-    row_keys = list(heal_context.get("row_keys") or [])
+    row_keys = [
+        str(key or "").strip()
+        for key in (heal_context.get("row_keys") or [])
+        if str(key or "").strip()
+    ]
+    proof_rows = _launch_proof_rows(heal_rows, row_keys=row_keys, heal_url=heal_url)
     if not row_keys:
         row_keys = [
-            str(row.get("row_key") or "")
+            str(row.get("row_key") or row.get("storage_key") or "")
             for row in proof_rows
-            if str(row.get("row_key") or "").strip()
+            if str(row.get("row_key") or row.get("storage_key") or "").strip()
         ]
+    correlation_id = str(
+        completion.get("correlation_id")
+        or heal_context.get("correlation_id")
+        or ""
+    ).strip() or None
     scoped = heal_context.get("scoped_project_data")
     expected_contract: Dict[str, Any] = {
         "rows": proof_rows,
         "project_data": scoped if isinstance(scoped, dict) else {},
         "heal_rows": list(heal_rows or []),
         "row_keys": row_keys,
+        "correlation_id": correlation_id,
         "library_build_skipped": bool(library_build_skipped),
     }
     return ProofRequest(
@@ -94,6 +163,7 @@ def build_launch_proof_request(
         expected_contract=expected_contract,
         row_keys=row_keys,
         scenario_ids=list(heal_context.get("scenario_ids") or []),
+        correlation_id=correlation_id,
         publish_environment=heal_context.get("publish_environment"),
         rollback_on_fail=bool(rollback_on_fail),
         persist=True,
