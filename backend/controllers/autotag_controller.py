@@ -60,7 +60,11 @@ from core.heal.launch.core.history import (
 )
 from core.platform.launch.rollback import (
     AdobeRollbackDbSaveError,
+    AdobeRollbackCancelled,
+    begin_adobe_rollback_operation,
+    finish_adobe_rollback_operation,
     find_adobe_config_by_implementation_id,
+    request_adobe_rollback_cancellation,
     validate_adobe_rollback_request,
 )
 from middleware.exceptions import AppError, ExternalServiceError, ValidationError
@@ -5007,7 +5011,7 @@ async def rollback_adobe_implementation(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
-    """Remove Adobe Launch rules and data elements created by an Auto Heal deploy."""
+    """Disable and publish selected Adobe Launch rules from an Auto Heal deploy."""
     require_admin_deployer(current_user)
     actor_user_id, actor_email = actor_fields(current_user)
     rollback_run_id: Optional[str] = None
@@ -5020,6 +5024,7 @@ async def rollback_adobe_implementation(
             implementation_id=request.implementation_id,
             config_id=request.config_id,
             project_id=request.project_id,
+            scenario_ids=list(request.scenario_ids or []),
         )
         # Session credentials first, hydrated from this config's saved connection when the
         # store is empty (a backend restart wipes it) — raised BEFORE the approval is consumed.
@@ -5042,6 +5047,7 @@ async def rollback_adobe_implementation(
                 action=ACTION_ROLLBACK,
                 implementation_id=rollback_run_id,
             )
+        begin_adobe_rollback_operation(request.implementation_id)
         result = await RollbackOrchestrator().rollback_async(
             platform="launch",
             manifest={},
@@ -5050,42 +5056,61 @@ async def rollback_adobe_implementation(
                 "implementation_id": request.implementation_id,
                 "config_id": request.config_id,
                 "project_id": request.project_id,
+                "scenario_ids": list(request.scenario_ids or []),
                 "include_base": bool(request.include_base),
                 "rolled_back_by_email": actor_email,
                 "rolled_back_by_user_id": actor_user_id,
                 "credentials_override": rollback_credentials,
             },
         )
+        finish_adobe_rollback_operation(request.implementation_id, "completed")
         log_activity_fresh_session(
             actor_user_id=actor_user_id,
             actor_email=actor_email,
             category="deploy",
             action="ADOBE_ROLLBACK",
-            description=f"Rolled back Adobe Launch deploy for project {request.project_id}",
+            description=f"Disabled healed Adobe Launch event rules for project {request.project_id}",
             details={
                 "project_id": request.project_id,
                 "config_id": request.config_id,
                 "implementation_id": request.implementation_id,
                 "platform": "adobe_launch",
+                "scenario_ids": list(request.scenario_ids or []),
             },
         )
         _record_rollback_run_outcome(
             request.deploy_request_id, rollback_run_id, run_status=RUN_ROLLED_BACK
         )
         return result
+    except AdobeRollbackCancelled:
+        finish_adobe_rollback_operation(request.implementation_id, "cancelled")
+        _record_rollback_run_outcome(
+            request.deploy_request_id,
+            rollback_run_id,
+            run_status=RUN_FAILED,
+            error="Adobe rollback cancelled by user",
+        )
+        return {
+            "implementation_id": request.implementation_id,
+            "status": "cancelled",
+            "adobe_rollback_status": "cancelled",
+            "message": "Adobe Launch rollback cancelled.",
+        }
     except AdobeRollbackDbSaveError as e:
+        finish_adobe_rollback_operation(request.implementation_id, "completed")
         logger.warning("Adobe rollback DB save failed after successful Launch changes: %s", e)
         log_activity_fresh_session(
             actor_user_id=actor_user_id,
             actor_email=actor_email,
             category="deploy",
             action="ADOBE_ROLLBACK",
-            description=f"Rolled back Adobe Launch deploy for project {request.project_id}",
+            description=f"Disabled healed Adobe Launch event rules for project {request.project_id}",
             details={
                 "project_id": request.project_id,
                 "config_id": request.config_id,
                 "implementation_id": request.implementation_id,
                 "platform": "adobe_launch",
+                "scenario_ids": list(request.scenario_ids or []),
                 "db_save_status": "failed",
             },
         )
@@ -5100,11 +5125,13 @@ async def rollback_adobe_implementation(
             "message": "Adobe Launch rollback completed, but saving status to the app failed.",
         }
     except AppError as e:
+        finish_adobe_rollback_operation(request.implementation_id, "failed")
         _record_rollback_run_outcome(
             request.deploy_request_id, rollback_run_id, run_status=RUN_FAILED, error=str(e)
         )
         raise
     except HTTPException:
+        finish_adobe_rollback_operation(request.implementation_id, "failed")
         _record_rollback_run_outcome(
             request.deploy_request_id,
             rollback_run_id,
@@ -5113,6 +5140,7 @@ async def rollback_adobe_implementation(
         )
         raise
     except Exception as e:
+        finish_adobe_rollback_operation(request.implementation_id, "failed")
         _record_rollback_run_outcome(
             request.deploy_request_id, rollback_run_id, run_status=RUN_FAILED, error=str(e)
         )
@@ -5121,6 +5149,16 @@ async def rollback_adobe_implementation(
             status_code=500,
             detail="Error rolling back Adobe implementation",
         ) from e
+
+
+@router.post("/adobe/rollback/{implementation_id}/cancel", status_code=202)
+async def cancel_adobe_rollback(
+    implementation_id: str,
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Request cancellation before the Adobe rollback publish gate."""
+    require_admin_deployer(current_user)
+    return request_adobe_rollback_cancellation(implementation_id)
 
 
 @router.post("/gtm/rollback", response_model=Dict[str, Any])
@@ -5463,8 +5501,16 @@ async def get_implementation_status(
             "total_steps": total_steps,
             "steps": formatted_steps,
             "implementation_finalized": bool(implementation_results.get("implementation_finalized")),
+            "cancel_requested": bool(implementation_results.get("cancel_requested")),
+            "cancellable": bool(
+                implementation_results.get(
+                    "cancellable",
+                    status not in {"cancelled", "completed", "error", "failed"},
+                )
+            ),
+            "publish_started": bool(implementation_results.get("publish_started")),
             "started_at": config.created_at.isoformat() if config.created_at else None,
-            "completed_at": config.updated_at.isoformat() if status in ["completed", "error", "failed"] else None,
+            "completed_at": config.updated_at.isoformat() if status in ["cancelled", "completed", "error", "failed"] else None,
             "error": error_message,
             "results": implementation_results.get("results", {}),
             "logs": logs
@@ -5472,12 +5518,28 @@ async def get_implementation_status(
         
         return response
         
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error getting implementation status: {str(e)}")
         raise HTTPException(
             status_code=500,
             detail=f"Error getting implementation status: {str(e)}"
         )
+
+
+@router.post("/implementation-status/{implementation_id}/cancel", status_code=202)
+async def cancel_implementation(
+    implementation_id: str,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Request cooperative cancellation before the deployment publish gate."""
+    require_admin_deployer(current_user)
+    from core.deploy.cancellation import request_implementation_cancellation
+
+    return request_implementation_cancellation(db, implementation_id)
+
 
 @router.get("/extension-task-status/{task_id}", response_model=Dict)
 def get_extension_task_status(task_id: str):

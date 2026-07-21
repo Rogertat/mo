@@ -84,8 +84,11 @@ def record_created(
     if not entry["id"] or not entry["name"]:
         return
     bucket = manifest.setdefault("created", {}).setdefault(entity_type, [])
-    if not any(item.get("id") == entry["id"] for item in bucket):
-        bucket.append(entry)
+    for index, item in enumerate(bucket):
+        if item.get("id") == entry["id"]:
+            bucket[index] = {**item, **entry}
+            return
+    bucket.append(entry)
 
 
 def record_updated(
@@ -142,9 +145,7 @@ def filter_manifest_for_rollback(
         sid = str(item.get("scenario_id") or "").strip().lower()
         if not scenario_filter:
             return True
-        if sid and sid in scenario_filter:
-            return True
-        return not is_global_entity(item)
+        return bool(sid and sid in scenario_filter)
 
     def keep_updated(item: Dict[str, Any]) -> bool:
         """Strict scenario match for restore — only touch selected rows."""

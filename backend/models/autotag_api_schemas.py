@@ -147,6 +147,7 @@ class AdobeRollbackRequest(BaseModel):
     implementation_id: str
     config_id: int
     project_id: int
+    scenario_ids: List[str] = Field(default_factory=list)
     include_base: bool = False
     deploy_request_id: Optional[int] = None  # approval being executed (consume-once)
 

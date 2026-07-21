@@ -8,6 +8,7 @@ import {
   useLocation,
 } from "react-router-dom"
 import ConditionalProviders from "@/components/conditional-layout"
+import { GlobalDeploymentTracker } from "@/components/global-deployment-tracker"
 import { RootErrorBoundary } from "@/src/RootErrorBoundary"
 import { retryDynamicImport } from "@/utils/retry-dynamic-import"
 
@@ -46,6 +47,7 @@ function LegacyValidateProcessRedirect() {
 const RootLayout = () => (
   <ConditionalProviders>
     <Outlet />
+    <GlobalDeploymentTracker />
   </ConditionalProviders>
 )
 

@@ -96,7 +96,10 @@ export async function runApprovedDeployRequest(
       request.project_id,
       request.config_id,
       implementationId,
-      shared
+      {
+        ...shared,
+        scenarioIds: asStringArray(payload.scenario_ids),
+      }
     )
   }
   // The rollback endpoints answer 200 with per-entity errors in the body —

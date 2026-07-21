@@ -38,6 +38,13 @@ def test_hook_script_bootstraps_and_watches_standard_globals():
     assert "__healProofResyncLayers" in script
 
 
+def test_hook_script_rewraps_push_replaced_by_launch_or_gtm():
+    script = AUDIT_DATA_LAYER_HOOK_SCRIPT
+    assert "target.push.__healProofPushWrapper" in script
+    assert 'Object.defineProperty(wrapped, "__healProofPushWrapper"' in script
+    assert "target.__healProofHooked) return" not in script
+
+
 def test_hook_script_captures_satellite_track():
     script = AUDIT_DATA_LAYER_HOOK_SCRIPT
     assert "hookSatelliteTrack" in script

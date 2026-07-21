@@ -13,6 +13,7 @@ import logging
 import time
 
 from datetime import datetime, timezone
+from threading import Lock
 
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -68,6 +69,75 @@ logger = logging.getLogger(__name__)
 
 
 DELETE_PACE_SEC = 1.2
+_ROLLBACK_OPERATION_LOCK = Lock()
+_ROLLBACK_OPERATIONS: Dict[str, Dict[str, Any]] = {}
+
+
+class AdobeRollbackCancelled(Exception):
+    """Raised when an Adobe rollback stops at a safe checkpoint."""
+
+
+def begin_adobe_rollback_operation(implementation_id: str) -> None:
+    with _ROLLBACK_OPERATION_LOCK:
+        _ROLLBACK_OPERATIONS[str(implementation_id)] = {
+            "status": "running",
+            "cancel_requested": False,
+            "publish_started": False,
+        }
+
+
+def finish_adobe_rollback_operation(implementation_id: str, status: str) -> None:
+    with _ROLLBACK_OPERATION_LOCK:
+        operation = _ROLLBACK_OPERATIONS.setdefault(str(implementation_id), {})
+        operation["status"] = str(status)
+
+
+def request_adobe_rollback_cancellation(implementation_id: str) -> Dict[str, Any]:
+    with _ROLLBACK_OPERATION_LOCK:
+        operation = _ROLLBACK_OPERATIONS.get(str(implementation_id))
+        if not operation:
+            raise NotFoundError(
+                "Adobe rollback is not running",
+                client_message="This Adobe rollback is no longer running.",
+            )
+        if operation.get("publish_started"):
+            raise ConflictError(
+                "Adobe rollback publish already started",
+                client_message=(
+                    "The rollback library is already publishing and can no longer "
+                    "be safely cancelled."
+                ),
+            )
+        status = str(operation.get("status") or "")
+        if status != "running":
+            raise ConflictError(
+                f"Adobe rollback is already {status}",
+                client_message=f"This Adobe rollback is already {status}.",
+            )
+        operation["cancel_requested"] = True
+    return {
+        "implementation_id": str(implementation_id),
+        "status": "cancel_requested",
+        "message": "Rollback cancellation requested.",
+    }
+
+
+def _check_adobe_rollback_cancelled(implementation_id: str) -> None:
+    with _ROLLBACK_OPERATION_LOCK:
+        operation = _ROLLBACK_OPERATIONS.get(str(implementation_id))
+        if not operation or not operation.get("cancel_requested"):
+            return
+        operation["status"] = "cancelled"
+    raise AdobeRollbackCancelled(
+        f"Adobe rollback {implementation_id} was cancelled."
+    )
+
+
+def _mark_adobe_rollback_publish_started(implementation_id: str) -> None:
+    with _ROLLBACK_OPERATION_LOCK:
+        operation = _ROLLBACK_OPERATIONS.get(str(implementation_id))
+        if operation is not None:
+            operation["publish_started"] = True
 
 
 
@@ -76,10 +146,14 @@ DELETE_PACE_SEC = 1.2
 __all__ = [
 
     "AdobeRollbackDbSaveError",
+    "AdobeRollbackCancelled",
+    "begin_adobe_rollback_operation",
 
     "execute_adobe_rollback",
+    "finish_adobe_rollback_operation",
 
     "find_adobe_config_by_implementation_id",
+    "request_adobe_rollback_cancellation",
 
 ]
 
@@ -131,6 +205,8 @@ async def _restore_updated_entities(
     access_token: str,
     credentials: AdobeCredentials,
     updated: Dict[str, List[Dict[str, Any]]],
+    *,
+    property_id: str = "",
 ) -> Tuple[Dict[str, List[Dict[str, str]]], List[str]]:
     """Restore ``updated`` entities to ``prior_state`` before deleting ``created`` (§13.1.6)."""
     restored: Dict[str, List[Dict[str, str]]] = {"rules": [], "data_elements": []}
@@ -164,14 +240,52 @@ async def _restore_updated_entities(
                 )
                 continue
             try:
-                await autotag_service._patch_launch_resource_attributes(
-                    access_token,
-                    credentials,
-                    resource_type,
-                    resource_id,
-                    attributes,
-                    resource_name=resource_name,
+                components = prior_state.get("components")
+                has_raw_component_chain = (
+                    resource_type == "rules"
+                    and isinstance(components, list)
+                    and bool(components)
+                    and all(
+                        isinstance(component, dict)
+                        and isinstance(component.get("attributes"), dict)
+                        for component in components
+                    )
                 )
+                if (
+                    resource_type == "rules"
+                    and isinstance(components, list)
+                    and components
+                    and not has_raw_component_chain
+                ):
+                    errors.append(
+                        f"rule {resource_name or resource_id}: prior component chain "
+                        "cannot be safely recreated"
+                    )
+                    continue
+                if has_raw_component_chain:
+                    from core.heal.aep.tier2_correction import (
+                        restore_aep_firing_rule_from_prior_state,
+                    )
+
+                    component_result = await restore_aep_firing_rule_from_prior_state(
+                        autotag_service,
+                        access_token,
+                        credentials,
+                        property_id,
+                        resource_id,
+                        prior_state,
+                    )
+                    if not component_result.get("verified"):
+                        raise RuntimeError("restored rule component chain did not verify")
+                else:
+                    await autotag_service._patch_launch_resource_attributes(
+                        access_token,
+                        credentials,
+                        resource_type,
+                        resource_id,
+                        attributes,
+                        resource_name=resource_name,
+                    )
                 restored[resource_type].append({"id": resource_id, "name": resource_name})
             except Exception as exc:  # noqa: BLE001
                 errors.append(
@@ -255,6 +369,41 @@ async def _delete_manifest_entities(
 
 
     return deleted, errors
+
+
+async def _disable_manifest_rules(
+    access_token: str,
+    credentials: AdobeCredentials,
+    rules: List[Dict[str, Any]],
+) -> Tuple[List[Dict[str, str]], List[str]]:
+    """Save disabled revisions for healed rules without deleting Launch resources."""
+    disabled: List[Dict[str, str]] = []
+    errors: List[str] = []
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        rule_id = str(rule.get("id") or "").strip()
+        rule_name = str(rule.get("name") or "").strip()
+        if not rule_id:
+            continue
+        try:
+            revision_id = await autotag_service.disable_launch_resource_for_rollback(
+                access_token,
+                credentials,
+                "rules",
+                rule_id,
+            )
+            disabled.append(
+                {
+                    "id": rule_id,
+                    "name": rule_name,
+                    "revision_id": str(revision_id or rule_id),
+                }
+            )
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"rule {rule_name or rule_id}: disable failed ({exc})")
+        time.sleep(DELETE_PACE_SEC)
+    return disabled, errors
 
 
 
@@ -459,6 +608,8 @@ def validate_adobe_rollback_request(
 
     project_id: int,
 
+    scenario_ids: Optional[List[str]] = None,
+
 ) -> None:
 
     """Pre-flight the rollback preconditions without touching Adobe.
@@ -471,12 +622,40 @@ def validate_adobe_rollback_request(
 
     config = find_config_by_implementation_id(db, implementation_id, project_id=project_id)
 
-    _validate_rollback_preconditions(
+    manifest, _history_item = _validate_rollback_preconditions(
         config,
         implementation_id=implementation_id,
         config_id=config_id,
         project_id=project_id,
     )
+    requested_scenarios = [
+        str(value).strip()
+        for value in (scenario_ids or [])
+        if str(value).strip()
+    ]
+    if requested_scenarios:
+        scoped = filter_manifest_for_rollback(
+            manifest,
+            scenario_ids=requested_scenarios,
+            include_base=False,
+        )
+        created = as_nested_buckets(scoped, field="created", platform="launch")
+        updated = as_nested_buckets(scoped, field="updated", platform="launch")
+        matching = [
+            item
+            for bucket in (created, updated)
+            for item in (bucket.get("rules") or [])
+            if isinstance(item, dict) and not item.get("rolled_back")
+        ]
+        if not matching:
+            raise ValidationError(
+                "Selected Adobe Launch event has no attributable active heal rule",
+                client_message=(
+                    "The selected healed event cannot be rolled back independently. "
+                    "It may already be rolled back or was created before event-level rollback tracking. "
+                    "Select the full deployment rollback instead."
+                ),
+            )
 
 
 
@@ -493,6 +672,8 @@ async def execute_adobe_rollback(
     config_id: int,
 
     project_id: int,
+
+    scenario_ids: Optional[List[str]] = None,
 
     include_base: bool = False,
 
@@ -529,6 +710,14 @@ async def execute_adobe_rollback(
 
 
     heal_context = manifest.get("heal_context") or {}
+    requested_scenarios = sorted(
+        {
+            str(value).strip()
+            for value in (scenario_ids or [])
+            if str(value).strip()
+        }
+    )
+    partial_requested = bool(requested_scenarios)
 
     if include_base is False and heal_context.get("deploy_all_goals"):
 
@@ -540,7 +729,7 @@ async def execute_adobe_rollback(
 
         manifest,
 
-        scenario_ids=list(heal_context.get("scenario_ids") or []),
+        scenario_ids=requested_scenarios,
 
         include_base=include_base,
 
@@ -548,6 +737,28 @@ async def execute_adobe_rollback(
 
     created = as_nested_buckets(scoped, field="created", platform="launch")
     updated = as_nested_buckets(scoped, field="updated", platform="launch")
+    for bucket in (created, updated):
+        bucket["rules"] = [
+            item
+            for item in (bucket.get("rules") or [])
+            if isinstance(item, dict) and not item.get("rolled_back")
+        ]
+        bucket["data_elements"] = [
+            item
+            for item in (bucket.get("data_elements") or [])
+            if isinstance(item, dict) and not item.get("rolled_back")
+        ]
+
+    selected_rules = list(created.get("rules") or []) + list(updated.get("rules") or [])
+    if partial_requested and not selected_rules:
+        raise ValidationError(
+            "Selected Adobe Launch event has no attributable active heal rule",
+            client_message=(
+                "The selected healed event cannot be rolled back independently. "
+                "It may already be rolled back or was created before event-level rollback tracking. "
+                "Select the full deployment rollback instead."
+            ),
+        )
 
 
 
@@ -634,14 +845,30 @@ async def execute_adobe_rollback(
         )
         rollback_run_logger = None
 
+    _check_adobe_rollback_cancelled(implementation_id)
     access_token = await autotag_service.authenticate(credentials)
+    _check_adobe_rollback_cancelled(implementation_id)
 
-    # §13.1.6 step 1 — restore updated entities to prior_state before deleting created.
+    # Restore selected updated entities before publishing disabled created rules.
     restored, restore_errors = await _restore_updated_entities(
-        access_token, credentials, updated
+        access_token,
+        credentials,
+        updated,
+        property_id=property_id,
     )
+    _check_adobe_rollback_cancelled(implementation_id)
 
     rollback_resource_ids = manifest_rollback_resource_ids(created)
+    # Data elements remain available for later re-enable/reuse.
+    rollback_resource_ids["data_elements"] = []
+    restored_resource_ids = {
+        resource_type: [
+            str(item.get("id") or "").strip()
+            for item in (restored.get(resource_type) or [])
+            if str(item.get("id") or "").strip()
+        ]
+        for resource_type in ("rules", "data_elements")
+    }
 
     pre_snapshot = get_publish_pre_snapshot(manifest)
     pre_library_id = str(pre_snapshot.get("library_id") or "").strip()
@@ -655,15 +882,21 @@ async def execute_adobe_rollback(
     library_build: Dict[str, Any] = {}
     library_publish_error: Optional[str] = None
     pre_snapshot_restored = False
+    disabled: List[Dict[str, str]] = []
+    disable_errors: List[str] = []
 
     try:
         environments = await autotag_service.list_property_environments(
             access_token, credentials, property_id
         )
+        _check_adobe_rollback_cancelled(implementation_id)
 
-        # §13.1.6 / GTM parity — Option B when a prior library was captured.
-        if pre_library_id:
+        # A pre-heal snapshot is safe only for a full rollback. Partial rollback
+        # must surgically publish selected disabled revisions so other heals stay live.
+        if pre_library_id and not partial_requested:
             try:
+                _check_adobe_rollback_cancelled(implementation_id)
+                _mark_adobe_rollback_publish_started(implementation_id)
                 library_build = await autotag_service.republish_launch_pre_snapshot(
                     access_token,
                     credentials,
@@ -676,6 +909,14 @@ async def execute_adobe_rollback(
                     library_build.get("pre_snapshot_restored")
                     or library_build.get("library_id")
                 )
+                if pre_snapshot_restored:
+                    disabled, disable_errors = await _disable_manifest_rules(
+                        access_token,
+                        credentials,
+                        list(created.get("rules") or []),
+                    )
+                    if disable_errors:
+                        raise RuntimeError("; ".join(disable_errors[:8]))
             except Exception as snap_exc:  # noqa: BLE001 — fall back to surgical Option A
                 log_warning(
                     logger,
@@ -689,6 +930,8 @@ async def execute_adobe_rollback(
                 library_publish_error = str(snap_exc)
 
         if not pre_snapshot_restored:
+            _check_adobe_rollback_cancelled(implementation_id)
+            _mark_adobe_rollback_publish_started(implementation_id)
             library_name = (
                 f"Auto Heal Rollback {datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
             )
@@ -699,8 +942,17 @@ async def execute_adobe_rollback(
                 environments,
                 library_name,
                 rollback_resource_ids,
+                restored_resource_ids=restored_resource_ids,
                 target_environment=publish_environment,
             )
+            if library_build.get("library_id"):
+                disabled = [
+                    {
+                        "id": str(item.get("id") or ""),
+                        "name": str(item.get("name") or ""),
+                    }
+                    for item in (created.get("rules") or [])
+                ]
             # Clear Option B failure only when surgical publish actually ran (or
             # when there was never a prior library to restore).
             if library_build.get("library_id"):
@@ -718,38 +970,73 @@ async def execute_adobe_rollback(
             exc_info=True,
         )
 
-    deleted, errors = await _delete_manifest_entities(access_token, credentials, created)
-    errors = list(restore_errors) + list(errors)
-
-    if library_publish_error and errors and not any(deleted.values()):
+    errors = list(restore_errors) + list(disable_errors)
+    if library_publish_error:
         raise ExternalServiceError(
-            f"Rollback library publish failed: {library_publish_error}; " + "; ".join(errors[:8]),
+            f"Rollback library publish failed: {library_publish_error}"
+            + (f"; {'; '.join(errors[:8])}" if errors else ""),
             client_message=(
-                f"Rollback library publish failed: {library_publish_error}; "
-                + "; ".join(errors[:8])
+                f"Rollback library publish failed: {library_publish_error}"
+                + (f"; {'; '.join(errors[:8])}" if errors else "")
             ),
         )
 
-    if (
-        errors
-        and not any(deleted.values())
-        and not any(restored.values())
-        and not library_build.get("library_id")
-        and not pre_snapshot_restored
-    ):
+    if errors:
         raise ExternalServiceError(
             "; ".join(errors[:8]),
             client_message="; ".join(errors[:8]),
         )
 
+    all_manifest_buckets = {
+        field: as_nested_buckets(manifest, field=field, platform="launch")
+        for field in ("created", "updated")
+    }
+    all_manifest_rules = [
+        item
+        for bucket in all_manifest_buckets.values()
+        for item in (bucket.get("rules") or [])
+        if isinstance(item, dict)
+    ]
+    selected_rule_ids = {
+        str(item.get("id") or "").strip()
+        for item in selected_rules
+        if str(item.get("id") or "").strip()
+    }
+    remaining_active_rule_ids = {
+        str(item.get("id") or "").strip()
+        for item in all_manifest_rules
+        if str(item.get("id") or "").strip()
+        and not item.get("rolled_back")
+        and str(item.get("id") or "").strip() not in selected_rule_ids
+    }
+    if not partial_requested:
+        remaining_active_rule_ids = set()
+    partial = bool(remaining_active_rule_ids)
+    retained = {
+        "rules": [
+            {"id": str(item.get("id") or ""), "name": str(item.get("name") or "")}
+            for item in all_manifest_rules
+        ],
+        "data_elements": [
+            {"id": str(item.get("id") or ""), "name": str(item.get("name") or "")}
+            for bucket in all_manifest_buckets.values()
+            for item in (bucket.get("data_elements") or [])
+            if isinstance(item, dict)
+        ],
+    }
     rollback_result = {
-        "deleted": deleted,
+        "deleted": {"rules": [], "data_elements": []},
+        "disabled": {"rules": disabled, "data_elements": []},
+        "retained": retained,
         "restored": restored,
         "errors": errors,
         "library_build": library_build,
         "library_publish_error": library_publish_error,
         "property_id": property_id,
         "pre_snapshot_restored": pre_snapshot_restored,
+        "partial": partial,
+        "scenario_ids": requested_scenarios,
+        "remaining_active_rules": len(remaining_active_rule_ids),
     }
 
     class _ConfigProxy:
@@ -762,6 +1049,7 @@ async def execute_adobe_rollback(
         config_proxy,
         implementation_id,
         rollback_result=rollback_result,
+        scenario_ids=requested_scenarios,
         rolled_back_by_email=rolled_back_by_email,
         rolled_back_by_user_id=rolled_back_by_user_id,
     )
@@ -772,11 +1060,16 @@ async def execute_adobe_rollback(
         "implementation_id": implementation_id,
         "status": "completed",
         "adobe_rollback_status": "completed",
-        "deleted": deleted,
+        "deleted": {"rules": [], "data_elements": []},
+        "disabled": {"rules": disabled, "data_elements": []},
+        "retained": retained,
         "restored": restored,
         "errors": errors,
         "library_build": library_build,
         "pre_snapshot_restored": pre_snapshot_restored,
+        "partial": partial,
+        "scenario_ids": requested_scenarios,
+        "remaining_active_rules": len(remaining_active_rule_ids),
     }
 
 

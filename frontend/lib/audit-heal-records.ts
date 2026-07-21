@@ -777,7 +777,7 @@ export function mergeHealRecordsFromBackend(
       String(historyItem.completed_at || manifest.healed_at || "").trim() ||
       new Date().toISOString()
     const configId = Number(historyItem.config_id || 0) || undefined
-    const rolledBack = Boolean(manifest.rolled_back)
+    const manifestRolledBack = Boolean(manifest.rolled_back)
     const rolledBackAt = manifest.rolled_back_at
       ? String(manifest.rolled_back_at)
       : undefined
@@ -794,6 +794,28 @@ export function mergeHealRecordsFromBackend(
       : Array.isArray(historyItem.scenario_ids)
         ? (historyItem.scenario_ids as unknown[]).map((value) => String(value))
         : []
+    const launchRules = ["created", "updated"].flatMap((field) => {
+      const bucket = manifest[field]
+      if (Array.isArray(bucket)) {
+        return (bucket as Array<Record<string, unknown>>).filter((item) =>
+          ["rule", "rules"].includes(String(item.type || "").toLowerCase())
+        )
+      }
+      const nested = bucket as Record<string, unknown> | undefined
+      return Array.isArray(nested?.rules)
+        ? (nested.rules as Array<Record<string, unknown>>)
+        : []
+    })
+    const activeLaunchScenarios = new Set<string>()
+    const rolledBackLaunchScenarios = new Set<string>()
+    if (platform === "adobe_launch") {
+      launchRules.forEach((rule) => {
+        const scenarioId = String(rule.scenario_id || "").trim()
+        if (!scenarioId) return
+        if (rule.rolled_back) rolledBackLaunchScenarios.add(scenarioId)
+        else activeLaunchScenarios.add(scenarioId)
+      })
+    }
     const verification = (manifest.verification || {}) as Record<string, unknown>
     const verificationBeforeCategoryScores =
       verification.before_category_scores &&
@@ -818,6 +840,16 @@ export function mergeHealRecordsFromBackend(
       const prior = merged[key]
       const { url, rowKey } = parseStorageKey(key, prior?.url || "")
       const rowResult = rowResultByKey.get(key)
+      const keyParts = key.split("::")
+      const rowScenarioId =
+        String(rowResult?.scenario_id || "").trim() ||
+        (keyParts.length >= 3 ? keyParts[keyParts.length - 2].trim() : "")
+      const rolledBack =
+        manifestRolledBack ||
+        (platform === "adobe_launch" &&
+          !!rowScenarioId &&
+          rolledBackLaunchScenarios.has(rowScenarioId) &&
+          !activeLaunchScenarios.has(rowScenarioId))
       const healedActor = isAdminActor({ email: actorEmail, role: actorRole })
         ? { userName: ADMIN_DISPLAY_NAME, userRole: "admin" }
         : { userEmail: actorEmail, userRole: actorRole }

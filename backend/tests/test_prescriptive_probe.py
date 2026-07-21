@@ -1,16 +1,19 @@
 """Tests for shared prescriptive probe helpers."""
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 from core.interaction.discovery.platform_utils import prescriptive_probe_context
 from core.interaction.probes.prescriptive_probe import (
+    evaluate_probe_interaction,
     enrich_cta_scenario_prescriptive,
     enrich_form_scenario_prescriptive,
     enrich_gtm_cta_scenario_prescriptive,
     enrich_scroll_scenario_prescriptive,
 )
 from core.contract.comparator import GAP_MISSING_DATALAYER, GAP_MISSING_TRACKING
+from core.contract.generator import TrackingContract
 
 
 @dataclass
@@ -32,6 +35,66 @@ def test_prescriptive_probe_context_gtm_enabled():
     prescriptive, platform = prescriptive_probe_context("prescriptive", "gtm")
     assert prescriptive is True
     assert platform == "gtm"
+
+
+def test_missing_site_event_keeps_blueprint_contract_for_technical_fix(monkeypatch):
+    contract = TrackingContract(
+        interaction_filter_key="dropdown",
+        platform="adobe_launch",
+        expected_datalayer_push={
+            "event": "dropdownInteraction",
+            "click": {"label": "Products"},
+        },
+        datalayer_event_name="dropdownInteraction",
+        datalayer_root="click",
+        event_trigger_type="click",
+        beacon_type="link",
+        required_field_paths=["click.label"],
+    )
+
+    class _Capture:
+        beacons = []
+        datalayer_pushes = []
+        datalayer_candidates = []
+        capture_window = {}
+        tracking_count = 0
+
+    async def _capture(*_args, **_kwargs):
+        return _Capture()
+
+    async def _action():
+        return None
+
+    monkeypatch.setattr(
+        "core.interaction.probes.prescriptive_probe.generate_contract",
+        lambda *_args, **_kwargs: contract,
+    )
+    monkeypatch.setattr(
+        "core.interaction.probes.prescriptive_probe.capture_tracking_during",
+        _capture,
+    )
+
+    scenario = asyncio.run(
+        evaluate_probe_interaction(
+            object(),
+            _action,
+            scenario_id="dropdown_menu_tracking",
+            scenario_title="Dropdown Menu Tracking",
+            interaction_filter_key="dropdown",
+            element={"control_label": "Products", "selector": "#products"},
+            prescriptive_mode=True,
+            platform="adobe_launch",
+            interaction_kind="dropdown",
+            control_label="Products",
+        )
+    )
+
+    assert scenario["status"] == "FAIL"
+    assert scenario["gap_code"] == GAP_MISSING_DATALAYER
+    assert scenario["expected_event_name"] == ""
+    assert scenario["expected_event_source"] == "no_site_event"
+    assert scenario["expected_contract"]["datalayer_event_name"] == "dropdownInteraction"
+    assert scenario["expected_contract"]["scenario_id"] == "dropdown_menu_tracking"
 
 
 def test_enrich_cta_scenario_hero_banner_missing_tracking():

@@ -119,6 +119,7 @@ import { AutoTagConfigureForm } from "@/components/auto-tag-configure-form"
 import { disconnectGtmByProject, getAutotagByProject } from "@/lib/api/autotag-api"
 import {
   isDirectDeployAllowed,
+  cancelAdobeAutoHealRollback,
   previewAepAutoHeal,
   rollbackAdobeAutoHealDeploy,
   rollbackAepAutoHealDeploy,
@@ -179,6 +180,7 @@ import {
   runAdobePostHealVerification,
 } from "@/lib/audit-adobe-heal-verify"
 import { ADOBE_HEAL_ENABLE_POST_DEPLOY_REAUDIT } from "@/lib/audit-adobe-heal-config"
+import { trackActiveDeployment } from "@/lib/active-deployment"
 import { isHealVerificationAborted } from "@/lib/heal-verification-abort"
 import { formatHealthScoreDeltaLine } from "@/lib/audit-heal-score-delta"
 import {
@@ -630,6 +632,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     issueDetail?: string
   }>(null)
   const [rollbackError, setRollbackError] = useState<string | null>(null)
+  const [activeAdobeRollbackId, setActiveAdobeRollbackId] = useState<string | null>(null)
+  const [rollbackCancelling, setRollbackCancelling] = useState(false)
   const [rollbackDialogOpen, setRollbackDialogOpen] = useState(false)
   const [rollbackPhase, setRollbackPhase] = useState<GtmRollbackPhase>("idle")
   const [aepRollbackDialogOpen, setAepRollbackDialogOpen] = useState(false)
@@ -1019,6 +1023,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         "Rebuild and republish the library — everything else in it stays untouched.",
       ]
     }
+    if (deployPlatform === "adobe_launch") {
+      return [
+        "Disable only the selected Auto Heal event rule(s) and keep the rules and data elements saved in Adobe Launch.",
+        "Build and publish a rollback library so the selected events stop firing while other healed events stay active.",
+      ]
+    }
     const bullets: string[] = []
     const types = Array.isArray(issueTypes) ? issueTypes : []
 
@@ -1077,17 +1087,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     }
 
     if (!bullets.length) {
-      if (deployPlatform === "adobe_launch") {
-        bullets.push(
-          "Remove the Adobe Launch rules and data elements created by this Auto Heal deploy.",
-          "Build and publish an updated library after the entities are deleted."
-        )
-      } else {
-        bullets.push(
-          "Remove GTM tags, triggers, and variables created by this Auto Heal deploy.",
-          "Publish an updated GTM container version after the entities are deleted."
-        )
-      }
+      bullets.push(
+        "Remove GTM tags, triggers, and variables created by this Auto Heal deploy.",
+        "Publish an updated GTM container version after the entities are deleted."
+      )
     }
 
     return bullets
@@ -3186,6 +3189,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       setDeployDialogOpen(false)
       setActiveImplementationId(null)
       setActiveImplementationId(result.implementationId)
+      trackActiveDeployment({
+        implementationId: result.implementationId,
+        platformLabel: deployPlatformLabel(deployPlatform),
+        projectId: healProjectId,
+        originPath: window.location.pathname + window.location.search,
+      })
       setDeployDialogOpen(true)
     } catch (err) {
       // 409 → the plan drifted since it was previewed; fetch a fresh preview to review.
@@ -3509,6 +3518,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     openBulkRollbackConfirm(getSelectedRollbackStorageKeys())
   }, [getSelectedRollbackStorageKeys, openBulkRollbackConfirm])
 
+  const handleCancelAdobeRollback = React.useCallback(async () => {
+    if (!activeAdobeRollbackId || rollbackCancelling) return
+    setRollbackCancelling(true)
+    try {
+      await cancelAdobeAutoHealRollback(activeAdobeRollbackId)
+      setRollbackError("Cancelling rollback at the next safe checkpoint…")
+    } catch (error) {
+      setRollbackError(
+        error instanceof Error ? error.message : "Failed to cancel Adobe rollback."
+      )
+    } finally {
+      setRollbackCancelling(false)
+    }
+  }, [activeAdobeRollbackId, rollbackCancelling])
+
   const handleRollbackProceed = React.useCallback(async () => {
     const pid = effectiveProjectId ?? projectId
     if (!pid || rollingBackRowKey) return
@@ -3564,6 +3588,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             implementationId,
             {
               includeBase: group.includeBase,
+              scenarioIds: group.storageKeys
+                .map((key) => getRecordScenarioId(healRecords[key]))
+                .filter((scenarioId): scenarioId is string => Boolean(scenarioId)),
               rowKeys: group.storageKeys,
               healUrl: String(group.storageKeys[0] || "").split("::")[0] || undefined,
             }
@@ -3591,18 +3618,44 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
       try {
         for (const [implementationId, group] of implGroups) {
+          const activeKeysForImpl = Object.entries(healRecords)
+            .filter(([, record]) => record.implementationId === implementationId && !record.rolledBack)
+            .map(([key]) => key)
+          const selectedSet = new Set(group.storageKeys)
+          const coversAll = activeKeysForImpl.every((key) => selectedSet.has(key))
+          const scenarioIds = group.storageKeys
+            .map((key) => getRecordScenarioId(healRecords[key]))
+            .filter((scenarioId): scenarioId is string => Boolean(scenarioId))
+          const requestPartial =
+            !coversAll && scenarioIds.length === group.storageKeys.length
           try {
+            setActiveAdobeRollbackId(implementationId)
             const result = await rollbackAdobeAutoHealDeploy(
               pid,
               group.configId,
               implementationId,
-              { includeBase: group.includeBase }
+              {
+                includeBase: group.includeBase,
+                scenarioIds: requestPartial ? scenarioIds : undefined,
+              }
             )
             const rollbackOk =
               result.adobe_rollback_status === "completed" ||
               result.status === "completed"
+            if (
+              result.adobe_rollback_status === "cancelled" ||
+              result.status === "cancelled"
+            ) {
+              hadError = true
+              setRollbackError("Adobe Launch rollback was cancelled.")
+              break
+            }
             if (rollbackOk) {
-              finalizeRollbackBatchUi(pid, implementationId)
+              if (result.partial) {
+                finalizePartialRollbackUi(pid, group.storageKeys)
+              } else {
+                finalizeRollbackBatchUi(pid, implementationId)
+              }
               if (result.db_save_status === "failed") {
                 warnings.push(
                   result.warning ||
@@ -3637,6 +3690,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             hadError = true
             setRollbackError(message)
             break
+          } finally {
+            setActiveAdobeRollbackId(null)
           }
         }
 
@@ -4178,6 +4233,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           className={`mb-4 w-full rounded-lg border px-4 py-3 text-left text-sm transition-colors ${
             deploySnapshot.failed
               ? "border-red-200 bg-red-50 text-red-950 hover:bg-red-100"
+              : deploySnapshot.cancelled
+                ? "border-slate-300 bg-slate-50 text-slate-900 hover:bg-slate-100"
               : deploySnapshot.done
                 ? "border-emerald-200 bg-emerald-50 text-emerald-950 hover:bg-emerald-100"
                 : "border-indigo-200 bg-indigo-50 text-indigo-950 hover:bg-indigo-100"
@@ -4185,6 +4242,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         >
           <div className="flex items-center gap-2">
             {deploySnapshot.failed ? (
+              <AlertCircle className="h-4 w-4 shrink-0" />
+            ) : deploySnapshot.cancelled ? (
               <AlertCircle className="h-4 w-4 shrink-0" />
             ) : deploySnapshot.done ? (
               <CheckCircle className="h-4 w-4 shrink-0" />
@@ -4194,6 +4253,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             <span className="font-medium">
               {deploySnapshot.failed
                 ? `${deployPlatformLabel(deployPlatform)} Auto-Heal deploy failed`
+                : deploySnapshot.cancelled
+                  ? `${deployPlatformLabel(deployPlatform)} Auto-Heal cancelled`
                 : deploySnapshot.done
                   ? `${deployPlatformLabel(deployPlatform)} Auto-Heal deploy complete`
                   : `${deployPlatformLabel(deployPlatform)} Auto-Heal deploy in progress`}
@@ -4206,6 +4267,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             indicatorClassName={
               deploySnapshot.failed
                 ? "bg-red-500"
+                : deploySnapshot.cancelled
+                  ? "bg-slate-500"
                 : deploySnapshot.done
                   ? "bg-emerald-500"
                   : "bg-indigo-600"
@@ -4292,6 +4355,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       <AlertDialog
         open={rollbackConfirmOpen}
         onOpenChange={(open) => {
+          if (!open && rollingBackRowKey) return
           setRollbackConfirmOpen(open)
           if (!open) {
             setPendingRollbackKey(null)
@@ -4395,9 +4459,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={Boolean(rollingBackRowKey)}>
-              Cancel
-            </AlertDialogCancel>
+            {deployPlatform === "adobe_launch" && rollingBackRowKey ? (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!activeAdobeRollbackId || rollbackCancelling}
+                onClick={() => void handleCancelAdobeRollback()}
+              >
+                {rollbackCancelling ? "Cancelling…" : "Cancel Rollback"}
+              </Button>
+            ) : (
+              <AlertDialogCancel disabled={Boolean(rollingBackRowKey)}>
+                Cancel
+              </AlertDialogCancel>
+            )}
             <AlertDialogAction
               className={isEditorUser ? undefined : "bg-red-600 hover:bg-red-700"}
               disabled={Boolean(rollingBackRowKey)}
@@ -4808,12 +4883,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         implementationId={activeImplementationId}
         onOpenChange={(open) => {
           setDeployDialogOpen(open)
-          if (!open && deploySnapshot && (deploySnapshot.done || deploySnapshot.failed)) {
+          if (
+            !open &&
+            deploySnapshot &&
+            (deploySnapshot.done || deploySnapshot.failed || deploySnapshot.cancelled)
+          ) {
             setActiveImplementationId(null)
             setDeploySnapshot(null)
           }
         }}
         platformLabel={deployPlatformLabel(deployPlatform)}
+        playSound={false}
         onSnapshotChange={setDeploySnapshot}
         onComplete={handleDeployComplete}
         onDeployFailed={(message) => {

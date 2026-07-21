@@ -53,6 +53,17 @@ def test_filter_manifest_can_include_global_rules():
     assert [item["id"] for item in scoped["created"]["rules"]] == ["RL_GLOBAL"]
 
 
+def test_filter_manifest_scenario_scope_is_strict():
+    manifest = new_adobe_deploy_manifest()
+    record_created(manifest, "rules", "RL1", "CTA 1", scenario_id="cta_1")
+    record_created(manifest, "rules", "RL2", "CTA 2", scenario_id="cta_2")
+    record_created(manifest, "rules", "RL_OLD", "Legacy unattributed")
+
+    scoped = filter_manifest_for_rollback(manifest, scenario_ids=["cta_2"])
+
+    assert [item["id"] for item in scoped["created"]["rules"]] == ["RL2"]
+
+
 def test_filter_manifest_excludes_global_data_elements_by_name():
     manifest = new_adobe_deploy_manifest()
     record_created(manifest, "data_elements", "DE_GLOBAL", "01|Global|FormName")

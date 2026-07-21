@@ -17,6 +17,8 @@ import logging
 from dataclasses import asdict, is_dataclass
 from typing import Any, Dict, Optional, TYPE_CHECKING
 
+from core.deploy.cancellation import ImplementationCancellationRequested
+
 if TYPE_CHECKING:
     from core.heal.launch.orchestrator.interaction_heal_orchestrator import (
         HealJobResult,
@@ -439,6 +441,14 @@ class LaunchHealExecutor:
             out["completion_details"] = completion
             out["heal_plan"] = cfg.get("heal_plan") or completion.get("heal_plan")
 
+        except ImplementationCancellationRequested:
+            out["status"] = "cancelled"
+            out["message"] = "Auto Heal was cancelled before publishing."
+            logger.info(
+                "Adobe Auto Heal %s cancelled for config %s",
+                implementation_id,
+                config_id,
+            )
         except Exception as e:
             # str(HTTPException) is empty; surface the structured detail so the
             # blocked-deploy reason (e.g. trigger_mode blockers) reaches logs/UI.

@@ -860,6 +860,18 @@ export type AdobeRollbackResult = {
   db_save_status?: string
   warning?: string
   message?: string
+  disabled?: {
+    rules?: Array<{ id?: string; name?: string; revision_id?: string }>
+    data_elements?: Array<{ id?: string; name?: string }>
+  }
+  retained?: {
+    rules?: Array<{ id?: string; name?: string }>
+    data_elements?: Array<{ id?: string; name?: string }>
+  }
+  errors?: string[]
+  partial?: boolean
+  scenario_ids?: string[]
+  remaining_active_rules?: number
 }
 
 export type RollbackRequestOptions = {
@@ -930,7 +942,7 @@ export async function rollbackAdobeAutoHealDeploy(
   projectId: number,
   configId: number,
   implementationId: string,
-  options?: { includeBase?: boolean; deployRequestId?: number }
+  options?: { includeBase?: boolean; scenarioIds?: string[]; deployRequestId?: number }
 ): Promise<AdobeRollbackResult> {
   const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/adobe/rollback`, {
     method: "POST",
@@ -940,6 +952,7 @@ export async function rollbackAdobeAutoHealDeploy(
       config_id: configId,
       implementation_id: implementationId,
       include_base: options?.includeBase === true,
+      scenario_ids: options?.scenarioIds || [],
       deploy_request_id: options?.deployRequestId,
     }),
   })
@@ -956,6 +969,31 @@ export async function rollbackAdobeAutoHealDeploy(
     )
   }
 
+  return data
+}
+
+export async function cancelAdobeAutoHealRollback(
+  implementationId: string
+): Promise<{ status?: string; message?: string }> {
+  const response = await fetch(
+    `${API_CONFIG.AUTOTAG_API_BASE}/adobe/rollback/${encodeURIComponent(implementationId)}/cancel`,
+    {
+      method: "POST",
+      headers: getAuthRequestHeaders(),
+    }
+  )
+  const data = (await response.json().catch(() => ({}))) as {
+    status?: string
+    message?: string
+    detail?: string
+  }
+  if (!response.ok) {
+    throw new ApiError(
+      data.detail || data.message || `Failed to cancel Adobe rollback: ${response.status}`,
+      response.status,
+      data
+    )
+  }
   return data
 }
 

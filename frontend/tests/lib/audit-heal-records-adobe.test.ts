@@ -126,6 +126,56 @@ describe("audit-heal-records adobe verification", () => {
     )
   })
 
+  it("maps event-scoped Adobe rollback flags from a flat backend manifest", () => {
+    const secondKey =
+      "https://example.com/apply::CTA Tracking::cta_tracking_2::0"
+    const merged = mergeAdobeHealRecordsFromBackend(projectId, {
+      configurations: [
+        {
+          auto_tag_schema_details: {
+            adobe_heal_history: [
+              {
+                implementation_id: "adobe_impl_partial",
+                config_id: 9,
+                completed_at: "2026-07-21T10:00:00Z",
+                row_keys: [storageKey, secondKey],
+                heal_manifest: {
+                  deploy_status: "completed",
+                  rolled_back: false,
+                  heal_context: {
+                    row_keys: [storageKey, secondKey],
+                    scenario_ids: ["form_tracking_1_formStart", "cta_tracking_2"],
+                  },
+                  created: [
+                    {
+                      type: "rule",
+                      id: "RL1",
+                      name: "Form start",
+                      scenario_id: "form_tracking_1_formStart",
+                      rolled_back: true,
+                    },
+                    {
+                      type: "rule",
+                      id: "RL2",
+                      name: "CTA",
+                      scenario_id: "cta_tracking_2",
+                    },
+                  ],
+                  updated: [],
+                },
+              },
+            ],
+          },
+        },
+      ],
+    })
+
+    expect(merged[storageKey].rolledBack).toBe(true)
+    expect(merged[storageKey].implementationId).toBeUndefined()
+    expect(merged[secondKey].rolledBack).not.toBe(true)
+    expect(merged[secondKey].implementationId).toBe("adobe_impl_partial")
+  })
+
   it("characterization: maps every current verificationStatus label", () => {
     expect(
       healStatusLabel({ action: "healed", at: "", verificationStatus: "published_unverified" })

@@ -1,5 +1,6 @@
 import json
 
+from core.heal.manifest import as_nested_buckets
 from core.heal.launch.core.history import (
     append_adobe_heal_history,
     build_heal_manifest_from_completion,
@@ -73,6 +74,44 @@ def test_mark_adobe_manifest_rolled_back():
     assert manifest["rolled_back"] is True
     assert manifest["rolled_back_by_email"] == "healer@example.com"
     assert manifest["rollback"]["deleted"]["rules"][0]["id"] == "RL1"
+
+
+def test_mark_adobe_manifest_partial_rollback_tracks_selected_rule():
+    config = _FakeConfig()
+    append_adobe_heal_history(
+        config,
+        "adobe_impl_partial",
+        {
+            "heal_context": {
+                "row_keys": ["key1", "key2"],
+                "scenario_ids": ["cta_1", "cta_2"],
+            },
+            "created": {
+                "rules": [
+                    {"id": "RL1", "name": "CTA 1", "scenario_id": "cta_1"},
+                    {"id": "RL2", "name": "CTA 2", "scenario_id": "cta_2"},
+                ],
+                "data_elements": [{"id": "DE1", "name": "Shared context"}],
+            },
+        },
+    )
+
+    mark_adobe_manifest_rolled_back(
+        config,
+        "adobe_impl_partial",
+        rollback_result={"partial": True, "remaining_active_rules": 1},
+        scenario_ids=["cta_1"],
+    )
+
+    manifest = load_adobe_manifest_from_config(config, "adobe_impl_partial")
+    assert manifest is not None
+    created = as_nested_buckets(manifest, field="created", platform="launch")
+    rules = {item["scenario_id"]: item for item in created["rules"]}
+    assert rules["cta_1"]["rolled_back"] is True
+    assert rules["cta_2"].get("rolled_back") is not True
+    assert manifest["rolled_back"] is False
+    assert manifest["rolled_back_at"] is None
+    assert manifest["rollback_runs"][0]["scenario_ids"] == ["cta_1"]
 
 
 def test_build_heal_manifest_from_completion_uses_deploy_manifest_entities():

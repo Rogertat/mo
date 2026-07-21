@@ -144,7 +144,11 @@ _AUDIT_DATA_LAYER_HOOK_BODY = """
   };
 
   const hookPush = (target, namespace, captureKind) => {
-    if (!target || typeof target.push !== "function" || target.__healProofHooked) return;
+    if (!target || typeof target.push !== "function") return;
+    // Launch/GTM can replace an array's push function after this init script runs.
+    // Mark the wrapper itself (rather than only the array) so resync can detect and
+    // re-wrap a replacement without recursively wrapping our own function.
+    if (target.push.__healProofPushWrapper) return;
     const original = target.push.bind(target);
     const wrapped = function (...args) {
       for (const arg of args) {
@@ -152,6 +156,15 @@ _AUDIT_DATA_LAYER_HOOK_BODY = """
       }
       return original(...args);
     };
+    try {
+      Object.defineProperty(wrapped, "__healProofPushWrapper", {
+        value: true,
+        configurable: false,
+        writable: false,
+      });
+    } catch (e) {
+      wrapped.__healProofPushWrapper = true;
+    }
     try {
       Object.defineProperty(target, "push", {
         value: wrapped,
@@ -161,6 +174,8 @@ _AUDIT_DATA_LAYER_HOOK_BODY = """
     } catch (e) {
       target.push = wrapped;
     }
+    // Retained as diagnostic/backward-compatible state only. It must not gate
+    // future resyncs because another library may replace target.push in place.
     target.__healProofHooked = true;
     captureExisting(target, namespace, captureKind);
   };

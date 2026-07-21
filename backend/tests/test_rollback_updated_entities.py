@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from middleware.exceptions import ConflictError
 
 from core.heal.manifest import (
     get_publish_pre_snapshot,
@@ -26,6 +27,27 @@ from core.platform.launch.manifest import (
     new_adobe_deploy_manifest,
     record_updated as record_launch_updated,
 )
+
+
+def test_adobe_rollback_can_cancel_before_publish():
+    from core.platform.launch import rollback as launch_rollback
+
+    launch_rollback.begin_adobe_rollback_operation("impl_cancel")
+    response = launch_rollback.request_adobe_rollback_cancellation("impl_cancel")
+
+    assert response["status"] == "cancel_requested"
+    with pytest.raises(launch_rollback.AdobeRollbackCancelled):
+        launch_rollback._check_adobe_rollback_cancelled("impl_cancel")
+
+
+def test_adobe_rollback_rejects_cancel_after_publish_starts():
+    from core.platform.launch import rollback as launch_rollback
+
+    launch_rollback.begin_adobe_rollback_operation("impl_publishing")
+    launch_rollback._mark_adobe_rollback_publish_started("impl_publishing")
+
+    with pytest.raises(ConflictError):
+        launch_rollback.request_adobe_rollback_cancellation("impl_publishing")
 
 
 def test_launch_record_updated_stores_prior_state():
@@ -270,7 +292,7 @@ async def test_execute_adobe_rollback_prefers_pre_snapshot(monkeypatch):
         return {"rules": [], "data_elements": []}, []
 
     async def fake_delete(*_a, **_k):
-        return {"rules": [{"id": "RL_NEW", "name": "New"}], "data_elements": []}, []
+        raise AssertionError("disable-and-retain rollback must not delete resources")
 
     async def fake_list_envs(*_a, **_k):
         return [{"data": {"id": "EN_STG", "attributes": {"stage": "staging"}}}]
@@ -289,6 +311,9 @@ async def test_execute_adobe_rollback_prefers_pre_snapshot(monkeypatch):
         calls.append("surgical")
         return {"library_id": "LB_NEW_RB"}
 
+    async def fake_disable(*_a, **_k):
+        return "RL_NEW_DISABLED"
+
     monkeypatch.setattr(launch_rollback.autotag_service, "authenticate", fake_auth)
     monkeypatch.setattr(launch_rollback, "_restore_updated_entities", fake_restore)
     monkeypatch.setattr(launch_rollback, "_delete_manifest_entities", fake_delete)
@@ -301,6 +326,11 @@ async def test_execute_adobe_rollback_prefers_pre_snapshot(monkeypatch):
     monkeypatch.setattr(
         launch_rollback.autotag_service, "publish_launch_rollback", fake_surgical
     )
+    monkeypatch.setattr(
+        launch_rollback.autotag_service,
+        "disable_launch_resource_for_rollback",
+        fake_disable,
+    )
 
     result = await launch_rollback.execute_adobe_rollback(
         MagicMock(),
@@ -310,6 +340,8 @@ async def test_execute_adobe_rollback_prefers_pre_snapshot(monkeypatch):
     )
     assert result["pre_snapshot_restored"] is True
     assert result["adobe_rollback_status"] == "completed"
+    assert result["deleted"] == {"rules": [], "data_elements": []}
+    assert result["disabled"]["rules"][0]["id"] == "RL_NEW"
     assert calls == ["pre_snapshot:LB_PRIOR"]
 
 
@@ -365,7 +397,7 @@ async def test_execute_adobe_rollback_falls_back_to_surgical(monkeypatch):
         return {"rules": [], "data_elements": []}, []
 
     async def fake_delete(*_a, **_k):
-        return {"rules": [{"id": "RL_NEW", "name": "New"}], "data_elements": []}, []
+        raise AssertionError("disable-and-retain rollback must not delete resources")
 
     async def fake_list_envs(*_a, **_k):
         return [{"data": {"id": "EN_STG", "attributes": {"stage": "staging"}}}]
