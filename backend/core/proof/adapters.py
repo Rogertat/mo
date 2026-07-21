@@ -1,0 +1,531 @@
+"""HTTP adapters that preserve existing Launch/AEP proof response contracts."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any, Dict, List, Optional
+
+from core.platform.ids import PLATFORM_AEP_WEBSDK, PLATFORM_GTM, PLATFORM_LAUNCH
+from core.proof.contracts import AttemptPolicy, ProofRequest
+from core.proof.orchestrator import run_proof
+from core.proof.persistence import ProofStore, mark_verifying
+from core.proof.scheduler import schedule_proof
+
+logger = logging.getLogger(__name__)
+
+
+def _resolve_launch_heal_url(
+    heal_context: Dict[str, Any],
+    heal_rows: List[Any],
+    completion: Dict[str, Any],
+) -> str:
+    url = str(heal_context.get("heal_url") or "").strip()
+    if url:
+        return url
+    for row in heal_rows or []:
+        if not isinstance(row, dict):
+            continue
+        src = str(row.get("source_url") or row.get("url") or "").strip()
+        if src:
+            return src
+    scoped = heal_context.get("scoped_project_data")
+    if isinstance(scoped, dict):
+        for key in ("project_domain_url", "project_url", "project_domain", "url"):
+            val = str(scoped.get(key) or "").strip()
+            if val:
+                return val
+    return str(completion.get("heal_url") or "").strip()
+
+
+def _launch_proof_rows(heal_rows: List[Any]) -> List[Dict[str, Any]]:
+    rows: List[Dict[str, Any]] = []
+    for row in heal_rows or []:
+        if not isinstance(row, dict):
+            continue
+        rows.append(
+            {
+                "row_key": row.get("row_key"),
+                "scenario_id": row.get("scenario_id"),
+                "interaction_filter_key": row.get("interaction_filter_key"),
+                "gap_code": row.get("gap_code"),
+                "source_url": row.get("source_url") or row.get("url"),
+                "expected_contract": row.get("expected_contract"),
+                "element_context": row.get("element_context"),
+            }
+        )
+    return rows
+
+
+def build_launch_proof_request(
+    *,
+    implementation_id: str,
+    config_id: int,
+    project_id: int,
+    heal_context: Dict[str, Any],
+    heal_rows: List[Any],
+    completion: Dict[str, Any],
+    library_build_skipped: bool = False,
+    rollback_on_fail: bool = False,
+) -> ProofRequest:
+    """Assemble a canonical ``ProofRequest`` for Launch deferred proof."""
+    heal_url = _resolve_launch_heal_url(heal_context, heal_rows, completion)
+    proof_rows = _launch_proof_rows(heal_rows)
+    row_keys = list(heal_context.get("row_keys") or [])
+    if not row_keys:
+        row_keys = [
+            str(row.get("row_key") or "")
+            for row in proof_rows
+            if str(row.get("row_key") or "").strip()
+        ]
+    scoped = heal_context.get("scoped_project_data")
+    expected_contract: Dict[str, Any] = {
+        "rows": proof_rows,
+        "project_data": scoped if isinstance(scoped, dict) else {},
+        "heal_rows": list(heal_rows or []),
+        "row_keys": row_keys,
+        "library_build_skipped": bool(library_build_skipped),
+    }
+    return ProofRequest(
+        implementation_id=str(implementation_id),
+        config_id=int(config_id),
+        project_id=int(project_id),
+        platform=PLATFORM_LAUNCH,
+        heal_url=heal_url,
+        expected_contract=expected_contract,
+        row_keys=row_keys,
+        scenario_ids=list(heal_context.get("scenario_ids") or []),
+        publish_environment=heal_context.get("publish_environment"),
+        rollback_on_fail=bool(rollback_on_fail),
+        persist=True,
+        attempt_policy=AttemptPolicy(max_attempts=3, retry_delay_s=2.0),
+    )
+
+
+def maybe_schedule_deferred_launch_proof(
+    *,
+    implementation_id: str,
+    config_id: int,
+    project_id: int,
+    heal_context: Dict[str, Any],
+    heal_rows: List[Any],
+    completion: Dict[str, Any],
+    library_build_skipped: bool = False,
+    background_tasks: Any = None,
+) -> Optional[str]:
+    """Schedule deferred Launch proof when policy allows; returns job id or None."""
+    from core.heal.launch.proof_policy import launch_deferred_proof_enabled
+    from env_defaults import env_heal_proof_rollback_on_fail
+
+    proof_requested = bool(
+        heal_context.get("proof_requested") or heal_context.get("auto_verify")
+    )
+    if not launch_deferred_proof_enabled(proof_requested=proof_requested):
+        return None
+
+    request = build_launch_proof_request(
+        implementation_id=implementation_id,
+        config_id=config_id,
+        project_id=project_id,
+        heal_context=heal_context,
+        heal_rows=heal_rows,
+        completion=completion,
+        library_build_skipped=library_build_skipped,
+        rollback_on_fail=env_heal_proof_rollback_on_fail(),
+    )
+    if not request.heal_url:
+        logger.warning(
+            "Deferred Launch proof skipped — missing heal_url (implementation_id=%s)",
+            implementation_id,
+        )
+        return None
+
+    request.validate()
+    mark_verifying(request)
+    job_id = schedule_proof(request, background_tasks=background_tasks)
+    logger.info(
+        "Deferred Launch proof scheduled job=%s implementation_id=%s",
+        job_id,
+        implementation_id,
+    )
+    return job_id
+
+
+def build_aep_proof_request(
+    *,
+    implementation_id: str,
+    config_id: int,
+    project_id: int,
+    heal_context: Dict[str, Any],
+    completion: Dict[str, Any],
+    project_details: Optional[Dict[str, Any]] = None,
+    rollback_on_fail: bool = False,
+) -> ProofRequest:
+    """Assemble a canonical ``ProofRequest`` for AEP deferred proof."""
+    from core.heal.aep.heal_url import resolve_aep_heal_url
+
+    heal_url = resolve_aep_heal_url(
+        heal_context,
+        project_details,
+        completion=completion,
+    )
+    expected_contract = dict(completion) if completion else {}
+    expected_contract.setdefault("flow", "aep_websdk_heal")
+    if heal_url and not expected_contract.get("heal_url"):
+        expected_contract["heal_url"] = heal_url
+    heal_plan = expected_contract.get("heal_plan")
+    scenario_ids: List[str] = list(heal_context.get("scenario_ids") or [])
+    if isinstance(heal_plan, dict) and heal_plan.get("scenario_ids"):
+        scenario_ids = list(heal_plan.get("scenario_ids") or scenario_ids)
+    row_keys = list(heal_context.get("row_keys") or [])
+    correlation_id = str(
+        completion.get("correlation_id")
+        or heal_context.get("correlation_id")
+        or ""
+    ).strip() or None
+
+    return ProofRequest(
+        implementation_id=str(implementation_id),
+        config_id=int(config_id),
+        project_id=int(project_id),
+        platform=PLATFORM_AEP_WEBSDK,
+        heal_url=heal_url or "about:blank",
+        expected_contract=expected_contract,
+        row_keys=row_keys,
+        scenario_ids=scenario_ids,
+        correlation_id=correlation_id,
+        publish_environment=heal_context.get("publish_environment"),
+        rollback_on_fail=bool(rollback_on_fail),
+        persist=True,
+        attempt_policy=AttemptPolicy(max_attempts=3, retry_delay_s=2.0),
+    )
+
+
+def maybe_schedule_deferred_aep_proof(
+    *,
+    implementation_id: str,
+    config_id: int,
+    project_id: int,
+    heal_context: Dict[str, Any],
+    completion: Dict[str, Any],
+    project_details: Optional[Dict[str, Any]] = None,
+    background_tasks: Any = None,
+) -> Optional[str]:
+    """Schedule deferred AEP proof when policy allows; returns job id or None."""
+    from core.heal.aep.proof_policy import aep_deferred_proof_enabled
+    from env_defaults import env_heal_proof_rollback_on_fail
+
+    proof_requested = bool(
+        heal_context.get("proof_requested") or heal_context.get("auto_verify")
+    )
+    if not aep_deferred_proof_enabled(proof_requested=proof_requested):
+        return None
+
+    request = build_aep_proof_request(
+        implementation_id=implementation_id,
+        config_id=config_id,
+        project_id=project_id,
+        heal_context=heal_context,
+        completion=completion,
+        project_details=project_details,
+        rollback_on_fail=env_heal_proof_rollback_on_fail(),
+    )
+    if not request.heal_url or request.heal_url == "about:blank":
+        logger.warning(
+            "Deferred AEP proof skipped — missing heal_url (implementation_id=%s)",
+            implementation_id,
+        )
+        return None
+
+    request.validate()
+    mark_verifying(request)
+    job_id = schedule_proof(request, background_tasks=background_tasks)
+    logger.info(
+        "Deferred AEP proof scheduled job=%s implementation_id=%s",
+        job_id,
+        implementation_id,
+    )
+    return job_id
+
+
+def _gtm_expected_events(heal_context: Dict[str, Any], completion: Dict[str, Any]) -> List[str]:
+    names: List[str] = []
+    seen: set = set()
+
+    def add(raw: Any) -> None:
+        text = str(raw or "").strip()
+        if not text:
+            return
+        key = text.lower()
+        if key in seen:
+            return
+        seen.add(key)
+        names.append(text)
+
+    manifest = completion.get("deploy_manifest") or completion.get("manifest") or {}
+    if isinstance(manifest, dict):
+        for item in manifest.get("event_names") or []:
+            add(item)
+
+    for row in heal_context.get("heal_rows") or []:
+        if not isinstance(row, dict):
+            continue
+        contract = row.get("expected_contract")
+        if isinstance(contract, dict):
+            add(contract.get("datalayer_event_name") or contract.get("event_name"))
+        add(row.get("datalayer_event_name") or row.get("event_name"))
+
+    return names
+
+
+def build_gtm_proof_request(
+    *,
+    implementation_id: str,
+    config_id: int,
+    project_id: int,
+    heal_context: Dict[str, Any],
+    completion: Dict[str, Any],
+    scoped_project_data: Optional[Dict[str, Any]] = None,
+    rollback_on_fail: bool = False,
+) -> ProofRequest:
+    """Assemble a canonical ``ProofRequest`` for GTM deferred proof."""
+    from core.heal.gtm.heal_url import resolve_gtm_heal_url
+
+    heal_url = resolve_gtm_heal_url(
+        heal_context,
+        scoped_project_data,
+        completion=completion,
+    )
+    deploy_manifest = completion.get("deploy_manifest") or completion.get("manifest") or {}
+    expected_events = _gtm_expected_events(heal_context, completion)
+    expected_contract: Dict[str, Any] = {
+        "flow": "gtm_heal",
+        "heal_context": dict(heal_context),
+        "heal_rows": list(heal_context.get("heal_rows") or []),
+        "row_keys": list(heal_context.get("row_keys") or []),
+        "deploy_manifest": deploy_manifest if isinstance(deploy_manifest, dict) else {},
+        "manifest": deploy_manifest if isinstance(deploy_manifest, dict) else {},
+        "expected_events": expected_events,
+        "heal_url": heal_url,
+    }
+    if isinstance(scoped_project_data, dict):
+        expected_contract["scoped_project_data"] = scoped_project_data
+
+    return ProofRequest(
+        implementation_id=str(implementation_id),
+        config_id=int(config_id),
+        project_id=int(project_id),
+        platform=PLATFORM_GTM,
+        heal_url=heal_url or "about:blank",
+        expected_contract=expected_contract,
+        row_keys=list(heal_context.get("row_keys") or []),
+        scenario_ids=list(heal_context.get("scenario_ids") or []),
+        publish_environment=heal_context.get("publish_environment"),
+        rollback_on_fail=bool(rollback_on_fail),
+        persist=True,
+        attempt_policy=AttemptPolicy(max_attempts=3, retry_delay_s=2.0),
+    )
+
+
+def maybe_schedule_deferred_gtm_proof(
+    *,
+    implementation_id: str,
+    config_id: int,
+    project_id: int,
+    heal_context: Dict[str, Any],
+    completion: Dict[str, Any],
+    scoped_project_data: Optional[Dict[str, Any]] = None,
+    background_tasks: Any = None,
+) -> Optional[str]:
+    """Schedule deferred GTM proof when policy allows; returns job id or None."""
+    from core.heal.gtm.proof_policy import gtm_deferred_proof_enabled
+    from env_defaults import env_heal_proof_rollback_on_fail
+
+    proof_requested = bool(
+        heal_context.get("proof_requested") or heal_context.get("auto_verify")
+    )
+    if not gtm_deferred_proof_enabled(proof_requested=proof_requested):
+        return None
+
+    request = build_gtm_proof_request(
+        implementation_id=implementation_id,
+        config_id=config_id,
+        project_id=project_id,
+        heal_context=heal_context,
+        completion=completion,
+        scoped_project_data=scoped_project_data,
+        rollback_on_fail=env_heal_proof_rollback_on_fail(),
+    )
+    if not request.heal_url or request.heal_url == "about:blank":
+        logger.warning(
+            "Deferred GTM proof skipped — missing heal_url (implementation_id=%s)",
+            implementation_id,
+        )
+        return None
+
+    request.validate()
+    mark_verifying(request)
+    job_id = schedule_proof(request, background_tasks=background_tasks)
+    logger.info(
+        "Deferred GTM proof scheduled job=%s implementation_id=%s",
+        job_id,
+        implementation_id,
+    )
+    return job_id
+
+
+def _implementation_id_from_completion(completion: Dict[str, Any], config_id: int) -> str:
+    for key in ("implementation_id", "impl_id"):
+        value = str(completion.get(key) or "").strip()
+        if value:
+            return value
+    heal_plan = completion.get("heal_plan") if isinstance(completion.get("heal_plan"), dict) else {}
+    value = str(heal_plan.get("implementation_id") or "").strip()
+    if value:
+        return value
+    return f"aep_proof_config_{config_id}"
+
+
+async def run_aep_runtime_proof_via_canonical(
+    *,
+    config_id: int,
+    project_id: int,
+    completion: Dict[str, Any],
+    persist: bool = True,
+    store: Optional[ProofStore] = None,
+) -> Dict[str, Any]:
+    """Route ``/aep/heal-runtime-proof`` through the canonical orchestrator.
+
+    Returns the driver payload (existing response shape) with additive
+    ``verification_status`` when available.
+    """
+    heal_url = str(completion.get("heal_url") or "").strip()
+    request = ProofRequest(
+        implementation_id=_implementation_id_from_completion(completion, config_id),
+        config_id=config_id,
+        project_id=project_id,
+        platform=PLATFORM_AEP_WEBSDK,
+        heal_url=heal_url or "about:blank",
+        expected_contract=dict(completion),
+        correlation_id=completion.get("correlation_id"),
+        row_keys=list(completion.get("row_keys") or []),
+        scenario_ids=list(
+            (completion.get("heal_plan") or {}).get("scenario_ids")
+            if isinstance(completion.get("heal_plan"), dict)
+            else []
+        ),
+        persist=persist,
+        rollback_on_fail=False,
+        attempt_policy=AttemptPolicy(max_attempts=1),
+    )
+    # heal_url is required; if missing, driver returns unverifiable — still valid.
+    if not heal_url:
+        # Satisfy validate() with a placeholder; driver handles empty URL.
+        request.heal_url = "about:blank"
+    result = await run_proof(request, store=store)
+    payload = dict(result.driver_result)
+    payload["verification_status"] = result.verification_status
+    payload["idempotent_replay"] = result.idempotent_replay
+    return payload
+
+
+async def run_adobe_runtime_proof_via_canonical(
+    *,
+    project_data: Any,
+    heal_rows: List[Any],
+    library_build_skipped: bool = False,
+    row_keys: Optional[List[str]] = None,
+    heal_url: Optional[str] = None,
+    project_id: Optional[int] = None,
+    config_id: Optional[int] = None,
+    implementation_id: Optional[str] = None,
+    persist: bool = False,
+    store: Optional[ProofStore] = None,
+) -> Dict[str, Any]:
+    """Route ``/adobe/heal/runtime-proof`` through existing Launch proof + normalize.
+
+    Keeps the legacy ``{skipped, row_results, ...}`` response fields. When
+    ``config_id`` + ``implementation_id`` are supplied and ``persist`` is True,
+    also records VERIFYING → terminal status via the shared store.
+    """
+    from core.heal.launch.core.runtime_proof import run_heal_runtime_proof
+    from core.proof.contracts import normalize_driver_proof
+    from core.proof.persistence import mark_verifying, persist_proof_result
+    from core.proof.contracts import ProofResult
+
+    url = str(heal_url or "").strip()
+    can_persist = bool(persist and config_id and implementation_id and project_id)
+
+    request: Optional[ProofRequest] = None
+    if can_persist:
+        request = ProofRequest(
+            implementation_id=str(implementation_id),
+            config_id=int(config_id),
+            project_id=int(project_id),
+            platform=PLATFORM_LAUNCH,
+            heal_url=url or "about:blank",
+            expected_contract={
+                "project_data": project_data,
+                "heal_rows": list(heal_rows or []),
+                "row_keys": list(row_keys or []),
+            },
+            row_keys=list(row_keys or []),
+            persist=True,
+            rollback_on_fail=False,
+            attempt_policy=AttemptPolicy(max_attempts=1),
+        )
+        mark_verifying(request, store=store)
+
+    legacy = await run_heal_runtime_proof(
+        project_data,
+        list(heal_rows or []),
+        library_build_skipped=bool(library_build_skipped),
+        row_keys=list(row_keys or []),
+        heal_url=heal_url,
+    )
+
+    # Map legacy row_results into a driver-like status for normalization.
+    row_results = legacy.get("row_results") if isinstance(legacy, dict) else {}
+    if legacy.get("skipped"):
+        driver_like = {"status": "skipped", "reason": legacy.get("reason"), **legacy}
+    elif isinstance(row_results, dict) and row_results:
+        failed = sum(
+            1
+            for row in row_results.values()
+            if isinstance(row, dict)
+            and str(row.get("verification_status") or row.get("proof_status") or "").lower()
+            == "failed"
+        )
+        verified = sum(
+            1
+            for row in row_results.values()
+            if isinstance(row, dict)
+            and str(row.get("verification_status") or row.get("proof_status") or "").lower()
+            == "verified"
+        )
+        if failed:
+            status = "failed"
+        elif verified:
+            status = "passed"
+        else:
+            status = "unverifiable"
+        driver_like = {"status": status, **legacy}
+    else:
+        driver_like = {"status": "unverifiable", **(legacy if isinstance(legacy, dict) else {})}
+
+    verification_status = normalize_driver_proof(driver_like)
+    if isinstance(legacy, dict):
+        legacy = {**legacy, "verification_status": verification_status}
+
+    if request is not None:
+        result = ProofResult(
+            verification_status=verification_status,
+            driver_result=driver_like if isinstance(driver_like, dict) else {},
+            platform=PLATFORM_LAUNCH,
+            implementation_id=request.implementation_id,
+            config_id=request.config_id,
+            heal_url=request.heal_url,
+            evidence={"legacy_runtime_proof": True},
+        )
+        persist_proof_result(request, result, store=store)
+
+    return legacy if isinstance(legacy, dict) else {"result": legacy}

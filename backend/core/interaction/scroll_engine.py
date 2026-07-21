@@ -936,30 +936,8 @@ class ScrollDepthAnalyzer:
             # Mark page as loaded
             self.page_loaded = True
             
-            # Get page height
-            page_height = await page.evaluate('document.body.scrollHeight')
-            
             print("Scrolling page...")
-            
-            # Scroll to 25%
-            await page.evaluate(f'window.scrollTo({{top: {page_height * 0.25}, behavior: "smooth"}})')
-            await asyncio.sleep(2)
-            
-            # Scroll to 50%
-            await page.evaluate(f'window.scrollTo({{top: {page_height * 0.50}, behavior: "smooth"}})')
-            await asyncio.sleep(2)
-            
-            # Scroll to 75%
-            await page.evaluate(f'window.scrollTo({{top: {page_height * 0.75}, behavior: "smooth"}})')
-            await asyncio.sleep(2)
-            
-            # Scroll to 90%
-            await page.evaluate(f'window.scrollTo({{top: {page_height * 0.90}, behavior: "smooth"}})')
-            await asyncio.sleep(2)
-            
-            # Scroll to 100%
-            await page.evaluate(f'window.scrollTo({{top: {page_height}, behavior: "smooth"}})')
-            await asyncio.sleep(2)
+            await _perform_scroll_sequence(page)
             
             await browser.close()
             
@@ -1052,15 +1030,58 @@ async def _ensure_navigation(page, url: str, *, force_reload: bool = False) -> N
         except Exception:
             pass
 
-async def _perform_scroll_sequence(page) -> None:
-    """Perform incremental scrolls through the page"""
-    page_height = await page.evaluate('document.body.scrollHeight')
-    
-    for ratio in [0.25, 0.50, 0.75, 0.90, 1.0]:
+_SCROLL_MILESTONE_RATIOS = (0.25, 0.50, 0.75, 0.90, 1.0)
+
+
+async def disable_css_smooth_scroll(page) -> None:
+    """Neutralize ``scroll-behavior: smooth`` before programmatic scrolling.
+
+    Sites with ``html { scroll-behavior: smooth }`` animate every scriptable
+    scrollTo over several hundred ms; back-to-back milestone jumps cancel each
+    other's animation, so the page never actually travels past ~25% depth and
+    on-site scroll listeners (dataLayer scroll pushes) never fire. Real users
+    are unaffected — only the probe's rapid programmatic scrolling breaks.
+    """
+    try:
         await page.evaluate(
-            'percent => window.scrollTo({ top: document.body.scrollHeight * percent, behavior: "smooth" })',
-            ratio
+            """() => {
+            try { document.documentElement.style.scrollBehavior = 'auto'; } catch (e) {}
+            try { if (document.body) document.body.style.scrollBehavior = 'auto'; } catch (e) {}
+        }"""
         )
+    except Exception as ex:
+        logger.info("disable_css_smooth_scroll failed: %s", ex)
+
+
+async def _scroll_to_ratio_and_settle(page, ratio: float) -> None:
+    """Jump instantly to a depth ratio and wait until scrollY really lands there."""
+    await page.evaluate(
+        """async (ratio) => {
+        const doc = document.documentElement;
+        const height = Math.max(
+            document.body ? document.body.scrollHeight : 0,
+            doc ? doc.scrollHeight : 0
+        );
+        const maxTop = Math.max(0, height - (window.innerHeight || 0));
+        const target = Math.min(maxTop, Math.round(height * ratio));
+        window.scrollTo({ top: target, left: 0, behavior: 'instant' });
+        // Re-assert until scrollY settles: a still-running smooth animation (or a
+        // site script) can move the viewport away before depth listeners run.
+        const deadline = Date.now() + 1500;
+        while (Date.now() < deadline && Math.abs((window.scrollY || 0) - target) > 2) {
+            window.scrollTo({ top: target, left: 0, behavior: 'instant' });
+            await new Promise((r) => setTimeout(r, 100));
+        }
+    }""",
+        ratio,
+    )
+
+
+async def _perform_scroll_sequence(page) -> None:
+    """Step through depth milestones so scroll-depth listeners genuinely fire."""
+    await disable_css_smooth_scroll(page)
+    for ratio in _SCROLL_MILESTONE_RATIOS:
+        await _scroll_to_ratio_and_settle(page, ratio)
         await asyncio.sleep(2)
 
 

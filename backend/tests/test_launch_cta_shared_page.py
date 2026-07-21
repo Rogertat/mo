@@ -62,7 +62,7 @@ def test_build_launch_cta_analysis_response_zero_iterations():
     assert payload["cta_scenarios"][0]["scenario_id"] == "button_tracking_summary"
 
 
-def test_build_launch_cta_summary_stamps_probed_interaction_keys():
+def test_build_launch_cta_zero_tracking_emits_one_scenario_per_element():
     results = _aggregate_launch_cta_worker_results(
         [
             WorkerResult(
@@ -77,7 +77,11 @@ def test_build_launch_cta_summary_stamps_probed_interaction_keys():
                 navigation_occurred=True,
                 popup_detected=False,
                 timeout_occurred=False,
-                inventory_item={"interaction_filter_key": "text_link"},
+                inventory_item={
+                    "interaction_filter_key": "text_link",
+                    "discovery_id": "about-link",
+                    "element": {"selector": "a.about", "tag": "a"},
+                },
             ),
             WorkerResult(
                 worker_id=1,
@@ -91,7 +95,11 @@ def test_build_launch_cta_summary_stamps_probed_interaction_keys():
                 navigation_occurred=False,
                 popup_detected=False,
                 timeout_occurred=False,
-                inventory_item={"interaction_filter_key": "logo_home"},
+                inventory_item={
+                    "interaction_filter_key": "logo_home",
+                    "discovery_id": "home-logo",
+                    "element": {"selector": "a.logo", "tag": "a"},
+                },
             ),
         ],
         matched_by_subtype={
@@ -103,13 +111,64 @@ def test_build_launch_cta_summary_stamps_probed_interaction_keys():
         },
     )
     payload = _build_launch_cta_analysis_response(results)
-    assert payload["cta_scenarios"][0]["scenario_id"] == "button_tracking_summary"
-    assert payload["cta_scenarios"][0]["status"] == "FAIL"
+    assert len(payload["cta_scenarios"]) == 2
+    assert all(
+        scenario["scenario_id"].startswith("cta_interaction_")
+        for scenario in payload["cta_scenarios"]
+    )
+    assert len({scenario["scenario_id"] for scenario in payload["cta_scenarios"]}) == 2
+    assert all(scenario["status"] == "FAIL" for scenario in payload["cta_scenarios"])
+    assert {
+        scenario["element_metadata"]["discovery_id"]
+        for scenario in payload["cta_scenarios"]
+    } == {"about-link", "home-logo"}
     probed = set(payload["probed_interaction_keys"])
     assert probed == {"button_click", "text_link", "logo_home", "click_phone"}
-    assert set(payload["cta_scenarios"][0]["probed_interaction_keys"]) == probed
+    assert all(
+        set(scenario["probed_interaction_keys"]) == probed
+        for scenario in payload["cta_scenarios"]
+    )
     assert "cta" not in probed
     assert "card_click" not in probed
+
+
+def test_launch_cta_scenario_id_is_stable_across_order_changes():
+    def result(iteration, discovery_id):
+        return WorkerResult(
+            worker_id=1,
+            iteration=iteration,
+            success=False,
+            button_info="Same label",
+            tracking_calls=0,
+            has_link_tracking=False,
+            link_type=None,
+            error=None,
+            navigation_occurred=False,
+            popup_detected=False,
+            timeout_occurred=False,
+            inventory_item={
+                "interaction_filter_key": "button_click",
+                "discovery_id": discovery_id,
+                "element": {"selector": f"#{discovery_id}", "tag": "button"},
+            },
+        )
+
+    first = _build_launch_cta_analysis_response(
+        _aggregate_launch_cta_worker_results([result(0, "first"), result(1, "second")])
+    )
+    second = _build_launch_cta_analysis_response(
+        _aggregate_launch_cta_worker_results([result(0, "second"), result(1, "first")])
+    )
+
+    first_ids = {
+        row["element_metadata"]["discovery_id"]: row["scenario_id"]
+        for row in first["cta_scenarios"]
+    }
+    second_ids = {
+        row["element_metadata"]["discovery_id"]: row["scenario_id"]
+        for row in second["cta_scenarios"]
+    }
+    assert first_ids == second_ids
 
 
 def _entry(key: str, label: str, locator_id: str):

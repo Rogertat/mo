@@ -84,7 +84,10 @@ def test_build_heal_manifest_from_completion_uses_deploy_manifest_entities():
                 "created": {
                     "rules": [{"id": "RL9", "name": "Beacon Rule"}],
                     "data_elements": [{"id": "DE1", "name": "Page Name"}],
-                }
+                },
+                "contract_provenance": {
+                    "validation": {"publish_authorized": True}
+                },
             },
         },
         property_id="PR123",
@@ -97,6 +100,7 @@ def test_build_heal_manifest_from_completion_uses_deploy_manifest_entities():
     assert "status" in manifest
     assert "publish" in manifest
     assert "proof" in manifest
+    assert manifest["contract_provenance"]["validation"]["publish_authorized"]
 
 
 def test_preserve_heal_histories_in_schema_update_keeps_existing_entries():

@@ -1068,6 +1068,36 @@ def build_rule_event_component_payload(
 # Adobe's rule-components endpoint doc (conditions are rule_components with a
 # delegate_descriptor_id + settings JSON string, related to the rule).
 CORE_CUSTOM_CODE_CONDITION_DELEGATE = "core::conditions::custom-code"
+# Max Frequency condition — limits how often a rule's actions may run (Tier-2 throttle).
+# Settings shape verified against adobe/reactor-extension-core conditions/maxFrequency.js.
+MAX_FREQUENCY_CONDITION_DELEGATE = "core::conditions::max-frequency"
+
+
+def build_max_frequency_condition_payload(
+    rule_id: str,
+    extension_id: str,
+    name: str,
+    *,
+    count: int = 1,
+    unit: str = "second",
+    order: int = 1,
+) -> Dict[str, Any]:
+    """POST body for a max-frequency CONDITION on an existing rule (Tier-2 throttle)."""
+    return {
+        "data": {
+            "type": "rule_components",
+            "attributes": {
+                "name": name,
+                "delegate_descriptor_id": MAX_FREQUENCY_CONDITION_DELEGATE,
+                "settings": json.dumps({"count": int(count), "unit": str(unit)}),
+                "order": int(order),
+            },
+            "relationships": {
+                "extension": {"data": {"id": extension_id, "type": "extensions"}},
+                "rules": {"data": [{"id": rule_id, "type": "rules"}]},
+            },
+        }
+    }
 
 
 def build_rule_condition_component_payload(

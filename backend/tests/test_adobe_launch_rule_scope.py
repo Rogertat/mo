@@ -43,6 +43,7 @@ def test_build_rule_component_payloads_heal_click_trigger_pushes_datalayer_on_cl
         "event_datalayer_name": "internalcampaignClick",
         "beacon_type": "link",
         "link_settings": {"linkName": "Click to Phone", "linkType": "o"},
+        "trigger_mode": "inject",
         "element_selector": 'a[href^="tel:"]',
         "heal_datalayer_push_source": (
             "window.adobeDataLayer = window.adobeDataLayer || [];\n"
@@ -81,3 +82,57 @@ def test_build_rule_component_payloads_heal_click_trigger_pushes_datalayer_on_cl
     assert validate_rule_components_from_payloads(
         payloads_with_condition, rule_with_condition
     ) is None
+
+
+def test_component_builder_rejects_implicit_injection_without_mode():
+    rule = {
+        "name": "Implicit unsafe heal",
+        "trigger_type": "click",
+        "metric_name": "CTA Click",
+        "event_datalayer_name": "ctaClick",
+        "beacon_type": "link",
+        "element_selector": "#buy",
+        "heal_datalayer_push_source": "window.adobeDataLayer.push({event: 'ctaClick'});",
+    }
+    try:
+        build_rule_component_payloads(
+            rule,
+            "RL1",
+            {
+                "client-data-layer": "EXcdl",
+                "adobe-analytics": "EXaa",
+                "core": "EXcore",
+            },
+            {},
+        )
+    except ValueError as exc:
+        assert "missing trigger_mode" in str(exc)
+    else:
+        raise AssertionError("implicit injection must be rejected")
+
+
+def test_component_builder_rejects_listen_mode_with_push_source():
+    rule = {
+        "name": "Contradictory heal",
+        "trigger_type": "click",
+        "metric_name": "CTA Click",
+        "event_datalayer_name": "ctaClick",
+        "beacon_type": "link",
+        "trigger_mode": "listen",
+        "heal_datalayer_push_source": "window.adobeDataLayer.push({event: 'ctaClick'});",
+    }
+    try:
+        build_rule_component_payloads(
+            rule,
+            "RL1",
+            {
+                "client-data-layer": "EXcdl",
+                "adobe-analytics": "EXaa",
+                "core": "EXcore",
+            },
+            {},
+        )
+    except ValueError as exc:
+        assert "listen mode" in str(exc)
+    else:
+        raise AssertionError("contradictory listen intent must be rejected")

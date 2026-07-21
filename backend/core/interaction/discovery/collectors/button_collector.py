@@ -5,16 +5,19 @@ from __future__ import annotations
 import logging
 from typing import Any, List
 
+from core.constants.discovery import interaction_discovery_limit
 from core.interaction.cta_placement import read_cta_placement
 from core.interaction.discovery.models import RawInteractionCandidate
 
 logger = logging.getLogger(__name__)
 
-MAX_BUTTONS = 20
+MAX_BUTTONS = interaction_discovery_limit("BUTTONS", 200)
 
 BUTTON_SELECTOR = (
     "button, input[type='button'], input[type='submit'], "
-    "[role='button'], a.button, a.btn"
+    "[role='button'], a.button, a.btn, [onclick], [data-action], "
+    "[data-click], [data-track-click], [data-track], [data-adobe-id], "
+    "[data-analytics-id], [data-tracking], [data-analytics]"
 )
 
 
@@ -22,7 +25,7 @@ async def _visible_items(locator, limit: int) -> List[Any]:
     count = await locator.count()
     found: List[Any] = []
     for index in range(count):
-        if len(found) >= limit:
+        if limit > 0 and len(found) >= limit:
             break
         item = locator.nth(index)
         try:
@@ -48,11 +51,19 @@ async def _element_snapshot(button) -> dict:
                 const clean = (t) => String(t || '').replace(/\\s+/g, ' ').trim();
                 const text = clean(el.innerText || el.textContent || el.value || '');
                 const aria = clean(el.getAttribute('aria-label') || '');
+                const __aaAttrs = __aaCaptureAttrs(el);
                 let selector = el.tagName.toLowerCase();
-                if (el.id) selector += '#' + el.id;
-                else if (el.className && typeof el.className === 'string') {
-                    const cls = el.className.trim().split(/\\s+/).slice(0, 2).join('.');
-                    if (cls) selector += '.' + cls;
+                if (__aaAttrs.id) selector += '#' + __aaAttrs.id;
+                else {
+                    const preferred = Object.keys(__aaAttrs.data_attrs || {});
+                    if (preferred.length) {
+                        const name = preferred[0];
+                        const val = String(__aaAttrs.data_attrs[name]).replace(/\\\\/g, '\\\\\\\\').replace(/"/g, '\\\\"');
+                        selector = selector + '[' + name + '="' + val + '"]';
+                    } else if (el.className && typeof el.className === 'string') {
+                        const cls = el.className.trim().split(/\\s+/).slice(0, 2).join('.');
+                        if (cls) selector += '.' + cls;
+                    }
                 }
                 const headingSelector = 'h1,h2,h3,h4,h5,h6';
                 let nearestHeading = '';
@@ -85,7 +96,6 @@ async def _element_snapshot(button) -> dict:
                     else if (el.closest('[class*="card" i], article, [class*="product" i]')) parentContainer = 'card';
                     else if (el.closest('[class*="floating" i], [class*="fixed" i]')) parentContainer = 'floating_widget';
                 } catch (e) {}
-                const __aaAttrs = __aaCaptureAttrs(el);
                 return {
                     tag: (el.tagName || '').toLowerCase(),
                     text: text || aria,
@@ -120,6 +130,11 @@ async def collect_button_candidates(page, *, page_url: str) -> List[RawInteracti
     for button in items:
         try:
             element = await _element_snapshot(button)
+            from core.interaction.element_selector import stamp_live_selector_on_element
+
+            # Unique CSS address before discovery_id hashing so identical siblings
+            # (same tag/class/text) remain separate inventory rows.
+            element = await stamp_live_selector_on_element(button, element)
             placement_id = await read_cta_placement(button)
             element["placement_id"] = placement_id
             metadata = {
@@ -135,6 +150,12 @@ async def collect_button_candidates(page, *, page_url: str) -> List[RawInteracti
                 metadata["id"] = element["id"]
             if element.get("data_attrs"):
                 metadata["data_attrs"] = element["data_attrs"]
+            if element.get("selector"):
+                metadata["selector"] = element["selector"]
+            if element.get("selector_source"):
+                metadata["selector_source"] = element["selector_source"]
+            if element.get("selector_unique") is not None:
+                metadata["selector_unique"] = element["selector_unique"]
             selector = str(element.get("selector") or "").lower()
             class_name = str(element.get("class") or "").lower()
             href = str(element.get("href") or "").lower()

@@ -10,8 +10,7 @@ const Logout: React.FC = () => {
   const navigate = useNavigate();
 
   const handleLogout = () => {
-    // Approval gate (D4): drop the server-side session credentials with the
-    // login. Fire-and-forget — the token is still valid at this instant.
+    // Drop any leftover in-memory deploy-credentials session with the login.
     void clearDeployCredentialsSession();
     clearAuthSession();
     navigate('/login');

@@ -24,6 +24,7 @@ class TrackingContract:
     coarse_interaction: Optional[str] = None
     issue_types: List[str] = field(default_factory=list)
     discovery_id: Optional[str] = None
+    provenance: Dict[str, Any] = field(default_factory=dict)
 
     def to_api_dict(self) -> Dict[str, Any]:
         return {
@@ -40,6 +41,7 @@ class TrackingContract:
             "scenario_id": self.scenario_id,
             "coarse_interaction": self.coarse_interaction,
             "issue_types": list(self.issue_types),
+            "provenance": dict(self.provenance),
         }
 
 

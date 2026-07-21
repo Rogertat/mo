@@ -60,12 +60,99 @@ def lookup_data_element_name(
 
 
 def heal_uses_click_trigger(rule: Dict[str, Any]) -> bool:
-    """Heal rules that push adobeDataLayer on click instead of waiting for a site push."""
-    return bool(
-        not is_pageload_trigger(rule.get("trigger_type"))
-        and str(rule.get("element_selector") or "").strip()
-        and str(rule.get("heal_datalayer_push_source") or "").strip()
-    )
+    """True only when the persisted decision explicitly authorizes injection."""
+    return str(rule.get("trigger_mode") or "").strip().lower() == "inject"
+
+
+def validate_trigger_mode_intent(rule: Dict[str, Any]) -> Optional[str]:
+    """Reject missing or contradictory Auto-Heal trigger strategies."""
+    name = str(rule.get("name") or "unnamed rule")
+    mode = str(rule.get("trigger_mode") or "").strip().lower()
+    selector = str(rule.get("element_selector") or "").strip()
+    push_source = str(rule.get("heal_datalayer_push_source") or "").strip()
+
+    if not mode:
+        if selector or push_source:
+            return (
+                f"Rule '{name}' is missing trigger_mode; Auto Heal must explicitly "
+                "choose listen, inject, or blocked."
+            )
+        # Non-heal rules created before Phase 2 retain their legacy listen chain.
+        return None
+    if mode not in {"listen", "inject", "blocked"}:
+        return f"Rule '{name}' has unsupported trigger_mode '{mode}'."
+    if mode == "blocked":
+        reason = str(rule.get("trigger_mode_reason") or "requirements are insufficient")
+        return f"Rule '{name}' trigger mode is blocked: {reason}."
+    if mode == "listen" and push_source:
+        return (
+            f"Rule '{name}' listen mode must not contain injected data-layer push code."
+        )
+    if mode == "inject":
+        if is_pageload_trigger(rule.get("trigger_type")):
+            return f"Rule '{name}' cannot use inject mode for a page-load trigger."
+        if not selector:
+            return f"Rule '{name}' inject mode requires element_selector."
+        if not push_source:
+            return f"Rule '{name}' inject mode requires approved push source."
+    return None
+
+
+_DATALAYER_PUSH_SOURCE_RE = re.compile(
+    r"(adobeDataLayer|dataLayer)\s*(\.push|\[)", re.IGNORECASE
+)
+
+
+def classify_rule_components_trigger_mode(
+    components: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """
+    P2-REQ-007 — classify an existing Reactor rule's event strategy (read-only).
+
+    - Client Data Layer event only            → legacy ``listen``
+    - Core Click event + push-code action     → legacy ``inject``
+    - both event kinds, or unrecognized chain → ``blocked``
+    """
+    has_listen_event = False
+    has_click_event = False
+    has_push_action = False
+    event_key = ""
+    element_selector = ""
+
+    for component in components or []:
+        if not isinstance(component, dict):
+            continue
+        delegate_id = _component_delegate_id(component)
+        settings = _component_settings(component)
+        if delegate_id == DELEGATE_DATALAYER_PUSH:
+            has_listen_event = True
+            event_key = str(settings.get("eventKey") or "").strip() or event_key
+        elif delegate_id == DELEGATE_CORE_CLICK:
+            has_click_event = True
+            element_selector = (
+                str(settings.get("elementSelector") or "").strip() or element_selector
+            )
+        elif delegate_id == DELEGATE_CUSTOM_CODE_ACTION:
+            source = str(settings.get("source") or "")
+            if _DATALAYER_PUSH_SOURCE_RE.search(source):
+                has_push_action = True
+
+    if has_listen_event and (has_click_event or has_push_action):
+        mode, reason = "blocked", "mixed_event_sources"
+    elif has_listen_event:
+        mode, reason = "listen", "legacy_client_data_layer_event"
+    elif has_click_event and has_push_action:
+        mode, reason = "inject", "legacy_core_click_push"
+    else:
+        mode, reason = "blocked", "unrecognized_component_chain"
+
+    return {
+        "trigger_mode": mode,
+        "trigger_mode_reason": reason,
+        "legacy": True,
+        "event_key": event_key,
+        "element_selector": element_selector,
+    }
 
 
 __all__ = [
@@ -75,6 +162,7 @@ __all__ = [
     "EXTENSION_ADOBE_ANALYTICS",
     "DEFAULT_GLOBAL_PAGE_EVENT_NAME",
     "build_global_page_send_beacon_settings",
+    "classify_rule_components_trigger_mode",
     "build_rule_component_payloads",
     "resolve_global_page_event_name",
     "build_send_beacon_settings",
@@ -98,6 +186,7 @@ __all__ = [
     "validate_rule_components_have_send_beacon",
     "validate_rule_components_from_payloads",
     "validate_rules_send_beacon_readiness",
+    "validate_trigger_mode_intent",
 ]
 
 
@@ -319,6 +408,10 @@ def build_rule_component_payloads(
     Pageload metric rule when global page beacon exists:
       Event → Set Variables (0) → append-to-list (1)
     """
+    trigger_mode_error = validate_trigger_mode_intent(rule)
+    if trigger_mode_error:
+        raise ValueError(trigger_mode_error)
+
     client_data_id = extension_ids.get(client_data_layer_key)
     analytics_id = extension_ids.get(EXTENSION_ADOBE_ANALYTICS)
     plugins_id = extension_ids.get(EXTENSION_COMMON_PLUGINS)
@@ -741,6 +834,9 @@ def validate_rule_components_have_send_beacon(
     Returns an error message when validation fails, else None.
     """
     rule_name = str(rule.get("name") or "unnamed rule")
+    trigger_mode_error = validate_trigger_mode_intent(rule)
+    if trigger_mode_error:
+        return trigger_mode_error
     if not rule_requires_send_beacon(
         rule,
         global_page_beacon_exists=global_page_beacon_exists,

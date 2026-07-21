@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Sequence
 
 INFRASTRUCTURE_SCENARIO_IDS = frozenset(
     {
+        "adobe_page_view",
         "adobe_launch",
         "aep_alloy_launch",
         "adobe_analytics_beacons",

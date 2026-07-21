@@ -5,11 +5,12 @@ from __future__ import annotations
 import logging
 from typing import Any, List
 
+from core.constants.discovery import interaction_discovery_limit
 from core.interaction.discovery.models import RawInteractionCandidate
 
 logger = logging.getLogger(__name__)
 
-MAX_IMAGE_CLICKS = 8
+MAX_IMAGE_CLICKS = interaction_discovery_limit("IMAGE_CLICKS", 200)
 
 IMAGE_LINK_SELECTOR = (
     'a:has(img[src]), button:has(img[src]), input[type="image"], '
@@ -21,7 +22,7 @@ async def _visible_items(locator, limit: int) -> List[Any]:
     count = await locator.count()
     found: List[Any] = []
     for index in range(count):
-        if len(found) >= limit:
+        if limit > 0 and len(found) >= limit:
             break
         item = locator.nth(index)
         try:
@@ -91,17 +92,27 @@ async def collect_image_link_candidates(
     for item in items:
         try:
             element = await _element_snapshot(item)
+            from core.interaction.element_selector import stamp_live_selector_on_element
+
+            element = await stamp_live_selector_on_element(item, element)
             if not element.get("has_image"):
                 continue
             label = str(element.get("text") or element.get("aria_label") or "Image link").strip()
+            meta = {
+                "link_kind": "image_click",
+                "control_label": label,
+                "interaction_kind": "image_click",
+            }
+            if element.get("selector"):
+                meta["selector"] = element["selector"]
+            if element.get("selector_source"):
+                meta["selector_source"] = element["selector_source"]
+            if element.get("selector_unique") is not None:
+                meta["selector_unique"] = element["selector_unique"]
             candidates.append(
                 RawInteractionCandidate(
                     element=element,
-                    element_metadata={
-                        "link_kind": "image_click",
-                        "control_label": label,
-                        "interaction_kind": "image_click",
-                    },
+                    element_metadata=meta,
                     discovery_source="image_link_collector",
                     classification_signals={"image_link": True},
                 )

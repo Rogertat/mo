@@ -86,7 +86,9 @@ def manifest_deploy_resource_ids(
         return resources
     for bucket_name in buckets:
         bucket = deploy_manifest.get(bucket_name) or {}
-        for resource_type in ("rules", "data_elements"):
+        # Include extensions: settings patches (linkInternalFilters,
+        # dataLayerName) must ride the heal library to reach the runtime.
+        for resource_type in LAUNCH_LIBRARY_RESOURCE_TYPES:
             for item in bucket.get(resource_type) or []:
                 if not isinstance(item, dict):
                     continue

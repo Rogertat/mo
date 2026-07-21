@@ -115,6 +115,13 @@ AUDITOR = _user(4, "auditor", "auditor@example.com")
 VIEWER = _user(7, "viewer", "viewer@example.com")
 
 
+@pytest.fixture(autouse=True)
+def _presence_recheck_only(monkeypatch):
+    """Keep integration tests on the presence-scan path (proof re-check has its own suite)."""
+    monkeypatch.delenv("AEP_HEAL_RECHECK_ENABLED", raising=False)
+    monkeypatch.delenv("HEAL_RECHECK_PROOF_ENABLED", raising=False)
+
+
 def _stub(result=None, raises=None):
     def runner(url, scan_session_id):
         assert url and scan_session_id  # the route passes both
@@ -259,3 +266,26 @@ def test_recheck_writes_activity_log(engine):
     with Session(engine) as s:
         logs = s.query(ActivityLogDB).all()
     assert any(l.action == "DEPLOY_REQUEST_RECHECK" for l in logs)
+
+
+def test_characterization_manual_recheck_response_keys_accepted(engine):
+    """Release 0 — lock the manual re-check response contract consumers already accept."""
+    rid = _approved_request(engine, impl_id="impl_char")
+    resp = _client(engine, REVIEWER, scan_runner=_stub({"websdk_detected": True})).post(
+        f"{BASE}/{rid}/recheck"
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    required = {
+        "status",
+        "expected_signal",
+        "deploy_request_id",
+        "implementation_id",
+        "url",
+        "detected",
+        "completed_at",
+        "summary",
+    }
+    assert required.issubset(body.keys())
+    assert body["status"] in {"passed", "failed", "error"}
+    assert isinstance(body["detected"], dict)

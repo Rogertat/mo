@@ -7,6 +7,7 @@ import { resolveInfrastructureInteractionKeys } from "@/lib/audit-validation-sco
 
 /** Scenario ids treated as page-load / infrastructure (Module 23). */
 const INFRASTRUCTURE_SCENARIO_IDS = new Set([
+  "adobe_page_view",
   "adobe_launch",
   "aep_alloy_launch",
   "adobe_analytics_beacons",

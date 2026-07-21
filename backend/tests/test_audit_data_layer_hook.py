@@ -43,3 +43,15 @@ def test_hook_script_captures_satellite_track():
     assert "hookSatelliteTrack" in script
     assert "_satellite" in script
     assert "eventName" in script
+
+
+def test_hook_script_bounds_sanitizes_and_persists_capture_envelopes():
+    script = AUDIT_DATA_LAYER_HOOK_SCRIPT
+    assert "MAX_CAPTURE_ENTRIES = 500" in script
+    assert "REDACTED_KEYS" in script
+    assert "[REDACTED]" in script
+    assert "__healProofCaptureEntries" in script
+    assert "namespace" in script
+    assert "captured_at" in script
+    assert "monotonic_ms" in script
+    assert "__healProofCaptureBufferV1" in script

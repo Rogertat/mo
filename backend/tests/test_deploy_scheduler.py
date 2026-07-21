@@ -27,16 +27,13 @@ DAY = 86400
 
 @pytest.fixture(autouse=True)
 def _scan_path_only(monkeypatch):
-    """Pin the AEP-heal branch OFF — these tests cover the Analytics/Launch SCAN re-check.
+    """Pin the heal proof re-check branch OFF — these tests cover the presence SCAN re-check.
 
-    ``_maybe_run_aep_heal_proof`` reads AEP_HEAL_RECHECK_ENABLED from the process env, so with
-    that flag set in a developer's .env (WBS 5.1 enabled it) the branch fired inside these tests,
-    hit ``AutotagConfigureDB`` — a table this in-memory SQLite never creates — and every request
-    was skipped ("no such table: autotag_configure"), turning both integration tests red on an
-    otherwise healthy tree. The AEP branch has its own coverage in
-    tests/test_aep_heal_recheck_dispatch.py, which sets the flag explicitly.
+    Unified proof re-check is covered in ``tests/test_proof_recheck.py`` and
+    ``tests/test_aep_heal_recheck_dispatch.py``.
     """
     monkeypatch.delenv("AEP_HEAL_RECHECK_ENABLED", raising=False)
+    monkeypatch.delenv("HEAL_RECHECK_PROOF_ENABLED", raising=False)
 
 
 # =========================================================================== #

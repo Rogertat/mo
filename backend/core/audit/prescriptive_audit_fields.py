@@ -8,6 +8,7 @@ PRESCRIPTIVE_METADATA_KEYS = (
     "gap_code",
     "expected_contract",
     "observed_contract",
+    "contract_provenance",
     "prescriptive_mode",
     "gap_details",
 )

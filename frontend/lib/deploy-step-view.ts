@@ -20,7 +20,7 @@ export const AEP_CLOUD_STEP_IDS = new Set<string>([
   "data_link",
 ])
 
-export const MOCK_BADGE_LABEL = "Mock"
+export const MOCK_BADGE_LABEL = "Simulated"
 
 export interface DeployStepContext {
   /** From the preflight banner (WBS 1.6): is AEP entitled/live? undefined = unknown. */

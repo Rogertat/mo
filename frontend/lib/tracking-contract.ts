@@ -494,6 +494,7 @@ export async function generateErrorPageBlueprintGoalsForHeal(
 
 /** Scenario id → tracking blueprint interaction_filter_key (extended catalog + defaults). */
 const SCENARIO_BLUEPRINT_FILTER_KEY: Readonly<Record<string, string>> = {
+  adobe_page_view: "page_load",
   adobe_analytics_beacons: "page_load",
   adobe_analytics_js: "page_load",
   rsid_detection: "page_load",

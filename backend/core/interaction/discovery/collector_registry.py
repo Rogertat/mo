@@ -138,7 +138,12 @@ COLLECTOR_OUTPUT_KEYS: Dict[str, frozenset[str]] = {
 def collectors_for_names(
     names: Optional[Sequence[str]] = None,
 ) -> List[InteractionCollector]:
-    order = list(names or DEFAULT_COLLECTOR_ORDER)
+    """Resolve collectors by name.
+
+    ``None`` means "run all collectors"; an empty list means "run none"
+    (e.g. infrastructure-only scopes like ``page_load`` need no DOM scans).
+    """
+    order = list(DEFAULT_COLLECTOR_ORDER) if names is None else list(names)
     collectors: List[InteractionCollector] = []
     for name in order:
         collector = COLLECTOR_REGISTRY.get(name)

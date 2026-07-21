@@ -239,6 +239,8 @@ Stop and review before Release 1.
 
 ## 6. Release 1 — Truthful heal status and immediate safety
 
+> **Status:** implemented — reviewed; Release 2 started.
+
 ### Objective
 
 Stop presenting a successful publish as proof that runtime tracking is working.
@@ -298,6 +300,8 @@ Stop and review before Release 2.
 
 ## 7. Release 2 — Approvals / My Requests wiring
 
+> **Status:** implemented — reviewed; Release 3 started.
+
 ### Objective
 
 Complete the editor → admin → deploy flow already implemented in APIs and page code.
@@ -350,6 +354,8 @@ Stop and review before Release 3.
 ---
 
 ## 8. Release 3 — Mandatory AEP preview and fingerprint enforcement
+
+> **Status:** implemented — reviewed; Release 4 started.
 
 ### Objective
 
@@ -406,6 +412,8 @@ Stop and review before Release 4.
 ---
 
 ## 9. Release 4 — Canonical deferred proof orchestration
+
+> **Status:** implemented — awaiting review approval before Release 5.
 
 ### Objective
 
@@ -484,6 +492,8 @@ Stop and review before Release 5.
 ---
 
 ## 10. Release 5 — Wire platform proof drivers
+
+> **Status:** 5A (Launch) + 5B (AEP) + 5C (GTM) implemented — awaiting review before Release 6.
 
 Implement and release one platform at a time.
 
@@ -565,6 +575,8 @@ Stop and review before Release 6.
 
 ## 11. Release 6 — Unified manual and scheduled re-check
 
+> **Status:** implemented — awaiting review before Release 7.
+
 ### Objective
 
 Make re-check mean “prove the healed interaction still works,” not merely “the platform script exists.”
@@ -605,6 +617,8 @@ Stop and review before Release 7.
 ---
 
 ## 12. Release 7 — AEP Tier-2 firing correction and rollback
+
+> **Status:** Release 7 (7A gate, 7B live correction, 7C restoration, Tier-2 count-based proof hook) implemented — awaiting review before Release 8.
 
 ### Objective
 
@@ -678,6 +692,8 @@ Stop and review before Release 8.
 ---
 
 ## 13. Release 8 — Live/simulated AEP UX and final regression
+
+> **Status:** Release 8 (live/simulated AEP UX) implemented — awaiting review (scheduled regression E2E still pending).
 
 ### Objective
 
@@ -774,6 +790,7 @@ Recommended flags:
 - `AEP_HEAL_PREVIEW_REQUIRED`
 - `AEP_LIVE_CORRECTION_ENABLED`
 - `HEAL_PROOF_ROLLBACK_ON_FAIL`
+- `HEAL_RECHECK_PROOF_ENABLED` (Release 6 master switch for interaction proof during re-check)
 
 Rollout:
 

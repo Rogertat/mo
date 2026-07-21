@@ -253,3 +253,212 @@ def test_publish_defaults_off_and_skips_when_already_published(monkeypatch):
     assert result2["publish"]["library_id"] == "LB9"
     assert publish_calls == []
     PlatformRegistry.clear_cache()
+
+
+# --------------------------------------------------------------------------- #
+# Release 0 — characterization (lock current contracts; no behavior changes)
+# --------------------------------------------------------------------------- #
+
+_ORCHESTRATOR_RESPONSE_KEYS = {
+    "status",
+    "platform",
+    "heal",
+    "heal_plan",
+    "publish",
+    "proof",
+    "manifest",
+    "score_delta",
+    "verification_status",
+}
+
+
+def _fake_completed_heal(**extra):
+    class _FakeHeal:
+        def execute(self, heal_rows, config):
+            out = {"status": "completed", "ok": True, "heal_rows": list(heal_rows)}
+            out.update(extra)
+            return out
+
+    return _FakeHeal()
+
+
+def test_characterization_heal_response_shape_launch_gtm_aep(monkeypatch):
+    """Pin the shared HealOrchestrator envelope for Launch, GTM, and AEP."""
+    PlatformRegistry.clear_cache()
+    for platform in ("launch", "gtm", "aep_websdk"):
+        plugin = PlatformRegistry.get(platform)
+        monkeypatch.setattr(plugin, "heal", _fake_completed_heal())
+        result = HealOrchestrator().start_heal(
+            platform=platform,
+            heal_rows=[{"row_key": "r1"}],
+            config={
+                "config_id": 1,
+                "project_id": 2,
+                "skip_activity_log": True,
+                "skip_publish_proof": True,
+                "skip_proof": True,
+            },
+        )
+        assert set(result.keys()) == _ORCHESTRATOR_RESPONSE_KEYS
+        assert result["platform"] == platform
+        assert result["status"] == "completed"
+        assert result["proof"] is None
+        assert result["verification_status"] == "PUBLISHED_UNVERIFIED"
+        assert isinstance(result["heal"], dict)
+        assert isinstance(result["heal_plan"], dict)
+        assert "heal_rows" in result["heal_plan"]
+        assert result["publish"] is None
+        assert result["manifest"] is None or isinstance(result["manifest"], dict)
+    PlatformRegistry.clear_cache()
+
+
+def test_characterization_skip_proof_true_for_all_platforms(monkeypatch):
+    """Production triggers set skip_proof / skip_publish_proof — proof must stay off."""
+    PlatformRegistry.clear_cache()
+    proof_calls = []
+
+    class _FakeProof:
+        async def verify(self, url, expected_contract):
+            proof_calls.append((url, expected_contract))
+            return {"status": "passed"}
+
+    for platform in ("launch", "gtm", "aep_websdk"):
+        plugin = PlatformRegistry.get(platform)
+        monkeypatch.setattr(plugin, "heal", _fake_completed_heal())
+        monkeypatch.setattr(plugin, "proof", _FakeProof())
+        result = HealOrchestrator().start_heal(
+            platform=platform,
+            heal_rows=[],
+            config={
+                "config_id": 1,
+                "project_id": 1,
+                "skip_activity_log": True,
+                "skip_publish_proof": True,
+                "skip_proof": True,
+                "url": "https://example.com/page",
+            },
+        )
+        assert result["proof"] is None, platform
+    assert proof_calls == []
+    PlatformRegistry.clear_cache()
+
+
+def test_release1_verification_status_verified_only_when_proof_passes(monkeypatch):
+    PlatformRegistry.clear_cache()
+
+    class _FakeHeal:
+        def execute(self, heal_rows, config):
+            return {"status": "completed", "ok": True}
+
+    class _FakeProof:
+        async def verify(self, url, expected_contract):
+            return {"status": "passed"}
+
+    plugin = PlatformRegistry.get("aep_websdk")
+    monkeypatch.setattr(plugin, "heal", _FakeHeal())
+    monkeypatch.setattr(plugin, "proof", _FakeProof())
+
+    skipped = HealOrchestrator().start_heal(
+        platform="aep_websdk",
+        heal_rows=[],
+        config={
+            "config_id": 1,
+            "project_id": 1,
+            "skip_activity_log": True,
+            "skip_publish_proof": True,
+            "skip_proof": True,
+        },
+    )
+    assert skipped["status"] == "completed"
+    assert skipped["verification_status"] == "PUBLISHED_UNVERIFIED"
+
+    verified = HealOrchestrator().start_heal(
+        platform="aep_websdk",
+        heal_rows=[],
+        config={
+            "config_id": 1,
+            "project_id": 1,
+            "skip_activity_log": True,
+            "skip_publish_proof": True,
+            "run_proof": True,
+            "url": "https://example.com",
+        },
+    )
+    assert verified["proof"]["status"] == "passed"
+    assert verified["verification_status"] == "VERIFIED"
+
+    class _FakeInconclusive:
+        async def verify(self, url, expected_contract):
+            return {"status": "unverifiable"}
+
+    monkeypatch.setattr(plugin, "proof", _FakeInconclusive())
+    inconclusive = HealOrchestrator().start_heal(
+        platform="aep_websdk",
+        heal_rows=[],
+        config={
+            "config_id": 1,
+            "project_id": 1,
+            "skip_activity_log": True,
+            "skip_publish_proof": True,
+            "run_proof": True,
+            "url": "https://example.com",
+        },
+    )
+    assert inconclusive["verification_status"] == "PROOF_INCONCLUSIVE"
+    PlatformRegistry.clear_cache()
+
+
+def test_characterization_manifest_and_rollback_payload_keys(monkeypatch):
+    """Manifest recording and rollback payload shape stay additive-only for Release 0."""
+    PlatformRegistry.clear_cache()
+
+    class _FakeHealWithManifest:
+        def execute(self, heal_rows, config):
+            return {
+                "status": "completed",
+                "manifest": {
+                    "heal_id": "H1",
+                    "platform": "launch",
+                    "created": [{"type": "rule", "id": "RL1", "name": "Rule 1"}],
+                    "updated": [],
+                    "publish": {"library_id": "LB1", "environment": "staging"},
+                },
+            }
+
+    class _FakeRollback:
+        def revert(self, manifest, scope):
+            return {
+                "success": True,
+                "manifest_id": manifest.get("heal_id") or manifest.get("id"),
+                "scope": scope,
+                "rolled_back": list(manifest.get("created") or []),
+            }
+
+    plugin = PlatformRegistry.get("launch")
+    monkeypatch.setattr(plugin, "heal", _FakeHealWithManifest())
+    monkeypatch.setattr(plugin, "rollback", _FakeRollback())
+
+    heal_result = HealOrchestrator().start_heal(
+        platform="launch",
+        heal_rows=[],
+        config={
+            "config_id": 1,
+            "project_id": 1,
+            "skip_activity_log": True,
+            "skip_publish_proof": True,
+            "skip_proof": True,
+        },
+    )
+    manifest = heal_result["manifest"]
+    assert isinstance(manifest, dict)
+    # Existing keys used by rollback / history consumers
+    assert "created" in manifest or "heal_id" in manifest or "platform" in manifest
+
+    rollback = HealOrchestrator().rollback(
+        platform="launch",
+        manifest=manifest,
+        scope={"config_id": 1},
+    )
+    assert rollback["success"] is True
+    assert "scope" in rollback
+    PlatformRegistry.clear_cache()
