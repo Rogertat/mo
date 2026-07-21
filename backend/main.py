@@ -771,11 +771,11 @@ async def shutdown_scheduler_event():
         logger.warning(f"Audit scheduler shutdown warning: {e}")
 
     try:
-        from core.quick_scan.browser_pool import browser_pool
+        from core.quick_scan.runner import shutdown_quick_scan_worker
 
-        await browser_pool.shutdown()
+        await asyncio.to_thread(shutdown_quick_scan_worker)
     except Exception as e:
-        logger.warning(f"Quick scan browser pool shutdown warning: {e}")
+        logger.warning(f"Quick scan browser worker shutdown warning: {e}")
 
 # ---------------------------------------------------------------------------
 # Minimal fallback routes (when DB/routers fail to import, e.g., missing sqlmodel)
