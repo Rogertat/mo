@@ -13,6 +13,7 @@ import logging
 import time
 
 from datetime import datetime, timezone
+from threading import Lock
 
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -68,6 +69,75 @@ logger = logging.getLogger(__name__)
 
 
 DELETE_PACE_SEC = 1.2
+_ROLLBACK_OPERATION_LOCK = Lock()
+_ROLLBACK_OPERATIONS: Dict[str, Dict[str, Any]] = {}
+
+
+class AdobeRollbackCancelled(Exception):
+    """Raised when an Adobe rollback stops at a safe checkpoint."""
+
+
+def begin_adobe_rollback_operation(implementation_id: str) -> None:
+    with _ROLLBACK_OPERATION_LOCK:
+        _ROLLBACK_OPERATIONS[str(implementation_id)] = {
+            "status": "running",
+            "cancel_requested": False,
+            "publish_started": False,
+        }
+
+
+def finish_adobe_rollback_operation(implementation_id: str, status: str) -> None:
+    with _ROLLBACK_OPERATION_LOCK:
+        operation = _ROLLBACK_OPERATIONS.setdefault(str(implementation_id), {})
+        operation["status"] = str(status)
+
+
+def request_adobe_rollback_cancellation(implementation_id: str) -> Dict[str, Any]:
+    with _ROLLBACK_OPERATION_LOCK:
+        operation = _ROLLBACK_OPERATIONS.get(str(implementation_id))
+        if not operation:
+            raise NotFoundError(
+                "Adobe rollback is not running",
+                client_message="This Adobe rollback is no longer running.",
+            )
+        if operation.get("publish_started"):
+            raise ConflictError(
+                "Adobe rollback publish already started",
+                client_message=(
+                    "The rollback library is already publishing and can no longer "
+                    "be safely cancelled."
+                ),
+            )
+        status = str(operation.get("status") or "")
+        if status != "running":
+            raise ConflictError(
+                f"Adobe rollback is already {status}",
+                client_message=f"This Adobe rollback is already {status}.",
+            )
+        operation["cancel_requested"] = True
+    return {
+        "implementation_id": str(implementation_id),
+        "status": "cancel_requested",
+        "message": "Rollback cancellation requested.",
+    }
+
+
+def _check_adobe_rollback_cancelled(implementation_id: str) -> None:
+    with _ROLLBACK_OPERATION_LOCK:
+        operation = _ROLLBACK_OPERATIONS.get(str(implementation_id))
+        if not operation or not operation.get("cancel_requested"):
+            return
+        operation["status"] = "cancelled"
+    raise AdobeRollbackCancelled(
+        f"Adobe rollback {implementation_id} was cancelled."
+    )
+
+
+def _mark_adobe_rollback_publish_started(implementation_id: str) -> None:
+    with _ROLLBACK_OPERATION_LOCK:
+        operation = _ROLLBACK_OPERATIONS.get(str(implementation_id))
+        if operation is not None:
+            operation["publish_started"] = True
 
 
 
@@ -76,10 +146,14 @@ DELETE_PACE_SEC = 1.2
 __all__ = [
 
     "AdobeRollbackDbSaveError",
+    "AdobeRollbackCancelled",
+    "begin_adobe_rollback_operation",
 
     "execute_adobe_rollback",
+    "finish_adobe_rollback_operation",
 
     "find_adobe_config_by_implementation_id",
+    "request_adobe_rollback_cancellation",
 
 ]
 
@@ -771,7 +845,9 @@ async def execute_adobe_rollback(
         )
         rollback_run_logger = None
 
+    _check_adobe_rollback_cancelled(implementation_id)
     access_token = await autotag_service.authenticate(credentials)
+    _check_adobe_rollback_cancelled(implementation_id)
 
     # Restore selected updated entities before publishing disabled created rules.
     restored, restore_errors = await _restore_updated_entities(
@@ -780,6 +856,7 @@ async def execute_adobe_rollback(
         updated,
         property_id=property_id,
     )
+    _check_adobe_rollback_cancelled(implementation_id)
 
     rollback_resource_ids = manifest_rollback_resource_ids(created)
     # Data elements remain available for later re-enable/reuse.
@@ -812,11 +889,14 @@ async def execute_adobe_rollback(
         environments = await autotag_service.list_property_environments(
             access_token, credentials, property_id
         )
+        _check_adobe_rollback_cancelled(implementation_id)
 
         # A pre-heal snapshot is safe only for a full rollback. Partial rollback
         # must surgically publish selected disabled revisions so other heals stay live.
         if pre_library_id and not partial_requested:
             try:
+                _check_adobe_rollback_cancelled(implementation_id)
+                _mark_adobe_rollback_publish_started(implementation_id)
                 library_build = await autotag_service.republish_launch_pre_snapshot(
                     access_token,
                     credentials,
@@ -850,6 +930,8 @@ async def execute_adobe_rollback(
                 library_publish_error = str(snap_exc)
 
         if not pre_snapshot_restored:
+            _check_adobe_rollback_cancelled(implementation_id)
+            _mark_adobe_rollback_publish_started(implementation_id)
             library_name = (
                 f"Auto Heal Rollback {datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
             )

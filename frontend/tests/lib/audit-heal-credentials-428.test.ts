@@ -22,6 +22,7 @@ jest.mock("@/app/actions", () => ({
 import { ApiError } from "@/lib/api-config"
 import { isCredentialsRequiredError } from "@/lib/api/approvals-api"
 import {
+  cancelAdobeAutoHealRollback,
   rollbackAdobeAutoHealDeploy,
   rollbackAepAutoHealDeploy,
 } from "@/lib/audit-auto-heal-service"
@@ -80,5 +81,17 @@ describe("Adobe Launch rollback", () => {
 
     expect(isCredentialsRequiredError(err)).toBe(true)
     expect((err as ApiError).status).toBe(428)
+  })
+
+  it("requests cancellation for the active rollback implementation", async () => {
+    mockFetchOnce(202, { status: "cancel_requested" })
+
+    const result = await cancelAdobeAutoHealRollback("impl active/1")
+
+    expect(result.status).toBe("cancel_requested")
+    expect(global.fetch).toHaveBeenCalledWith(
+      expect.stringContaining("/adobe/rollback/impl%20active%2F1/cancel"),
+      expect.objectContaining({ method: "POST" })
+    )
   })
 })

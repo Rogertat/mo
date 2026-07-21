@@ -119,6 +119,7 @@ import { AutoTagConfigureForm } from "@/components/auto-tag-configure-form"
 import { disconnectGtmByProject, getAutotagByProject } from "@/lib/api/autotag-api"
 import {
   isDirectDeployAllowed,
+  cancelAdobeAutoHealRollback,
   previewAepAutoHeal,
   rollbackAdobeAutoHealDeploy,
   rollbackAepAutoHealDeploy,
@@ -630,6 +631,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     issueDetail?: string
   }>(null)
   const [rollbackError, setRollbackError] = useState<string | null>(null)
+  const [activeAdobeRollbackId, setActiveAdobeRollbackId] = useState<string | null>(null)
+  const [rollbackCancelling, setRollbackCancelling] = useState(false)
   const [rollbackDialogOpen, setRollbackDialogOpen] = useState(false)
   const [rollbackPhase, setRollbackPhase] = useState<GtmRollbackPhase>("idle")
   const [aepRollbackDialogOpen, setAepRollbackDialogOpen] = useState(false)
@@ -3508,6 +3511,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     openBulkRollbackConfirm(getSelectedRollbackStorageKeys())
   }, [getSelectedRollbackStorageKeys, openBulkRollbackConfirm])
 
+  const handleCancelAdobeRollback = React.useCallback(async () => {
+    if (!activeAdobeRollbackId || rollbackCancelling) return
+    setRollbackCancelling(true)
+    try {
+      await cancelAdobeAutoHealRollback(activeAdobeRollbackId)
+      setRollbackError("Cancelling rollback at the next safe checkpoint…")
+    } catch (error) {
+      setRollbackError(
+        error instanceof Error ? error.message : "Failed to cancel Adobe rollback."
+      )
+    } finally {
+      setRollbackCancelling(false)
+    }
+  }, [activeAdobeRollbackId, rollbackCancelling])
+
   const handleRollbackProceed = React.useCallback(async () => {
     const pid = effectiveProjectId ?? projectId
     if (!pid || rollingBackRowKey) return
@@ -3604,6 +3622,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           const requestPartial =
             !coversAll && scenarioIds.length === group.storageKeys.length
           try {
+            setActiveAdobeRollbackId(implementationId)
             const result = await rollbackAdobeAutoHealDeploy(
               pid,
               group.configId,
@@ -3616,6 +3635,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             const rollbackOk =
               result.adobe_rollback_status === "completed" ||
               result.status === "completed"
+            if (
+              result.adobe_rollback_status === "cancelled" ||
+              result.status === "cancelled"
+            ) {
+              hadError = true
+              setRollbackError("Adobe Launch rollback was cancelled.")
+              break
+            }
             if (rollbackOk) {
               if (result.partial) {
                 finalizePartialRollbackUi(pid, group.storageKeys)
@@ -3656,6 +3683,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             hadError = true
             setRollbackError(message)
             break
+          } finally {
+            setActiveAdobeRollbackId(null)
           }
         }
 
@@ -4319,6 +4348,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       <AlertDialog
         open={rollbackConfirmOpen}
         onOpenChange={(open) => {
+          if (!open && rollingBackRowKey) return
           setRollbackConfirmOpen(open)
           if (!open) {
             setPendingRollbackKey(null)
@@ -4422,9 +4452,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={Boolean(rollingBackRowKey)}>
-              Cancel
-            </AlertDialogCancel>
+            {deployPlatform === "adobe_launch" && rollingBackRowKey ? (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!activeAdobeRollbackId || rollbackCancelling}
+                onClick={() => void handleCancelAdobeRollback()}
+              >
+                {rollbackCancelling ? "Cancelling…" : "Cancel Rollback"}
+              </Button>
+            ) : (
+              <AlertDialogCancel disabled={Boolean(rollingBackRowKey)}>
+                Cancel
+              </AlertDialogCancel>
+            )}
             <AlertDialogAction
               className={isEditorUser ? undefined : "bg-red-600 hover:bg-red-700"}
               disabled={Boolean(rollingBackRowKey)}

@@ -60,7 +60,11 @@ from core.heal.launch.core.history import (
 )
 from core.platform.launch.rollback import (
     AdobeRollbackDbSaveError,
+    AdobeRollbackCancelled,
+    begin_adobe_rollback_operation,
+    finish_adobe_rollback_operation,
     find_adobe_config_by_implementation_id,
+    request_adobe_rollback_cancellation,
     validate_adobe_rollback_request,
 )
 from middleware.exceptions import AppError, ExternalServiceError, ValidationError
@@ -5043,6 +5047,7 @@ async def rollback_adobe_implementation(
                 action=ACTION_ROLLBACK,
                 implementation_id=rollback_run_id,
             )
+        begin_adobe_rollback_operation(request.implementation_id)
         result = await RollbackOrchestrator().rollback_async(
             platform="launch",
             manifest={},
@@ -5058,6 +5063,7 @@ async def rollback_adobe_implementation(
                 "credentials_override": rollback_credentials,
             },
         )
+        finish_adobe_rollback_operation(request.implementation_id, "completed")
         log_activity_fresh_session(
             actor_user_id=actor_user_id,
             actor_email=actor_email,
@@ -5076,7 +5082,22 @@ async def rollback_adobe_implementation(
             request.deploy_request_id, rollback_run_id, run_status=RUN_ROLLED_BACK
         )
         return result
+    except AdobeRollbackCancelled:
+        finish_adobe_rollback_operation(request.implementation_id, "cancelled")
+        _record_rollback_run_outcome(
+            request.deploy_request_id,
+            rollback_run_id,
+            run_status=RUN_FAILED,
+            error="Adobe rollback cancelled by user",
+        )
+        return {
+            "implementation_id": request.implementation_id,
+            "status": "cancelled",
+            "adobe_rollback_status": "cancelled",
+            "message": "Adobe Launch rollback cancelled.",
+        }
     except AdobeRollbackDbSaveError as e:
+        finish_adobe_rollback_operation(request.implementation_id, "completed")
         logger.warning("Adobe rollback DB save failed after successful Launch changes: %s", e)
         log_activity_fresh_session(
             actor_user_id=actor_user_id,
@@ -5104,11 +5125,13 @@ async def rollback_adobe_implementation(
             "message": "Adobe Launch rollback completed, but saving status to the app failed.",
         }
     except AppError as e:
+        finish_adobe_rollback_operation(request.implementation_id, "failed")
         _record_rollback_run_outcome(
             request.deploy_request_id, rollback_run_id, run_status=RUN_FAILED, error=str(e)
         )
         raise
     except HTTPException:
+        finish_adobe_rollback_operation(request.implementation_id, "failed")
         _record_rollback_run_outcome(
             request.deploy_request_id,
             rollback_run_id,
@@ -5117,6 +5140,7 @@ async def rollback_adobe_implementation(
         )
         raise
     except Exception as e:
+        finish_adobe_rollback_operation(request.implementation_id, "failed")
         _record_rollback_run_outcome(
             request.deploy_request_id, rollback_run_id, run_status=RUN_FAILED, error=str(e)
         )
@@ -5125,6 +5149,16 @@ async def rollback_adobe_implementation(
             status_code=500,
             detail="Error rolling back Adobe implementation",
         ) from e
+
+
+@router.post("/adobe/rollback/{implementation_id}/cancel", status_code=202)
+async def cancel_adobe_rollback(
+    implementation_id: str,
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Request cancellation before the Adobe rollback publish gate."""
+    require_admin_deployer(current_user)
+    return request_adobe_rollback_cancellation(implementation_id)
 
 
 @router.post("/gtm/rollback", response_model=Dict[str, Any])

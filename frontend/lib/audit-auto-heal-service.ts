@@ -972,6 +972,31 @@ export async function rollbackAdobeAutoHealDeploy(
   return data
 }
 
+export async function cancelAdobeAutoHealRollback(
+  implementationId: string
+): Promise<{ status?: string; message?: string }> {
+  const response = await fetch(
+    `${API_CONFIG.AUTOTAG_API_BASE}/adobe/rollback/${encodeURIComponent(implementationId)}/cancel`,
+    {
+      method: "POST",
+      headers: getAuthRequestHeaders(),
+    }
+  )
+  const data = (await response.json().catch(() => ({}))) as {
+    status?: string
+    message?: string
+    detail?: string
+  }
+  if (!response.ok) {
+    throw new ApiError(
+      data.detail || data.message || `Failed to cancel Adobe rollback: ${response.status}`,
+      response.status,
+      data
+    )
+  }
+  return data
+}
+
 export type AepRollbackResult = {
   status?: string
   aep_rollback_status?: string

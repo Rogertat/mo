@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from middleware.exceptions import ConflictError
 
 from core.heal.manifest import (
     get_publish_pre_snapshot,
@@ -26,6 +27,27 @@ from core.platform.launch.manifest import (
     new_adobe_deploy_manifest,
     record_updated as record_launch_updated,
 )
+
+
+def test_adobe_rollback_can_cancel_before_publish():
+    from core.platform.launch import rollback as launch_rollback
+
+    launch_rollback.begin_adobe_rollback_operation("impl_cancel")
+    response = launch_rollback.request_adobe_rollback_cancellation("impl_cancel")
+
+    assert response["status"] == "cancel_requested"
+    with pytest.raises(launch_rollback.AdobeRollbackCancelled):
+        launch_rollback._check_adobe_rollback_cancelled("impl_cancel")
+
+
+def test_adobe_rollback_rejects_cancel_after_publish_starts():
+    from core.platform.launch import rollback as launch_rollback
+
+    launch_rollback.begin_adobe_rollback_operation("impl_publishing")
+    launch_rollback._mark_adobe_rollback_publish_started("impl_publishing")
+
+    with pytest.raises(ConflictError):
+        launch_rollback.request_adobe_rollback_cancellation("impl_publishing")
 
 
 def test_launch_record_updated_stores_prior_state():
