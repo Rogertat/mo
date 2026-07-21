@@ -204,6 +204,7 @@ _DEFAULT_ACTIONS: Dict[str, Action] = {
     "dropdown": _act_click,
     "location": _act_click,
     "tabclick": _act_tabclick,
+    "popupclick": _act_click,
     "filterselect": _act_filterselect,
     "sortselect": _act_sortselect,
     "focus": _act_click,

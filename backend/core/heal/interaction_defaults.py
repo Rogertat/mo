@@ -146,6 +146,7 @@ def default_heal_interaction_mapping_rows() -> List[Dict[str, Any]]:
         "sort_selection_tracking": ["Selection"],
         "category_selection_tracking": ["Selection"],
         "modal_interaction_tracking": ["Overlay"],
+        "popup_tracking": ["Overlay"],
         "alert_popup_tracking": ["Overlay"],
         "tooltip_tracking": ["Overlay"],
         "side_drawer_tracking": ["Overlay"],

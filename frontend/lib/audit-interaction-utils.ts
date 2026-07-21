@@ -354,6 +354,34 @@ function formatLabelWithSection(
   return `${prefix} ${cleanLabel}`
 }
 
+type ScopedInteractionUi = {
+  action: string
+  kind: string
+  labelKind: "control" | "tab"
+}
+
+/** Mirrors backend _SCOPED_INTERACTION_UI for detail + metadata copy. */
+const SCOPED_INTERACTION_UI: Record<string, ScopedInteractionUi> = {
+  tabs: { action: "clicking the tab", kind: "tab", labelKind: "tab" },
+  dropdown: { action: "clicking the dropdown menu", kind: "dropdown menu", labelKind: "control" },
+  filters: { action: "clicking the filter", kind: "filter", labelKind: "control" },
+  location: { action: "clicking the location control", kind: "location control", labelKind: "control" },
+  mouseover: { action: "hovering over", kind: "hover target", labelKind: "control" },
+  search: { action: "using the search field", kind: "search field", labelKind: "control" },
+  popup: { action: "opening the pop up menu", kind: "pop up menu", labelKind: "control" },
+  modal_interaction: { action: "interacting with the modal", kind: "modal", labelKind: "control" },
+  alert_popup: { action: "interacting with the alert popup", kind: "alert popup", labelKind: "control" },
+  tooltip: { action: "clicking the tooltip", kind: "tooltip", labelKind: "control" },
+  side_drawer: { action: "opening the side drawer", kind: "side drawer", labelKind: "control" },
+  fullscreen_overlay: {
+    action: "opening the full-screen overlay",
+    kind: "full-screen overlay",
+    labelKind: "control",
+  },
+}
+
+const SCOPED_PROBE_FILTER_KEYS = new Set(Object.keys(SCOPED_INTERACTION_UI))
+
 type ScopedMetadataRule = {
   keys: string[]
   labels: string[]
@@ -411,6 +439,30 @@ const SCOPED_METADATA_RULES: ScopedMetadataRule[] = [
     scenarioPatterns: [/^tabs_tracking/],
     labelKind: "tab",
   },
+  {
+    keys: ["filters"],
+    labels: ["Filters / Category", "filters"],
+    scenarioPatterns: [/^filters_tracking/],
+    labelKind: "control",
+  },
+  {
+    keys: ["popup"],
+    labels: ["Pop up interaction", "popup"],
+    scenarioPatterns: [/^popup_tracking/],
+    labelKind: "control",
+  },
+  {
+    keys: ["location"],
+    labels: ["Location selection", "location"],
+    scenarioPatterns: [/^location_tracking/],
+    labelKind: "control",
+  },
+  {
+    keys: ["search"],
+    labels: ["Search", "search"],
+    scenarioPatterns: [/^internal_search_tracking/, /^search_tracking/],
+    labelKind: "control",
+  },
 ]
 
 function resolveScopedMetadataRule(
@@ -425,6 +477,15 @@ function resolveScopedMetadataRule(
     if (filterKey && rule.keys.includes(filterKey)) return rule
     if (typeLabel && rule.labels.includes(typeLabel)) return rule
     if (rule.scenarioPatterns.some((pattern) => pattern.test(scenarioId))) return rule
+  }
+  if (filterKey && SCOPED_INTERACTION_UI[filterKey]) {
+    const ui = SCOPED_INTERACTION_UI[filterKey]
+    return {
+      keys: [filterKey],
+      labels: [],
+      scenarioPatterns: [new RegExp(`^${filterKey.replace(/_/g, "_")}_tracking`)],
+      labelKind: ui.labelKind,
+    }
   }
   return null
 }
@@ -858,22 +919,48 @@ function resolveDetailControlLabel(
 }
 
 const SCOPED_PROBE_SCENARIO_RE =
-  /^(tabs_tracking|dropdown_menu_tracking|filters_tracking|location_tracking)/
+  /^(tabs_tracking|dropdown_menu_tracking|filters_tracking|location_tracking|popup_tracking|modal_interaction_tracking|alert_popup_tracking|tooltip_tracking|side_drawer_tracking|fullscreen_overlay_tracking)/
+
+function resolveScopedInteractionUi(
+  scenarioId: string,
+  elementMetadata?: Record<string, unknown> | null
+): ScopedInteractionUi {
+  const id = String(scenarioId || "").trim().toLowerCase()
+  const filterKey = String(elementMetadata?.interaction_filter_key || "")
+    .trim()
+    .toLowerCase()
+  if (filterKey && SCOPED_INTERACTION_UI[filterKey]) {
+    return SCOPED_INTERACTION_UI[filterKey]
+  }
+  if (id.includes("tabs")) return SCOPED_INTERACTION_UI.tabs
+  if (id.includes("dropdown")) return SCOPED_INTERACTION_UI.dropdown
+  if (id.includes("filter")) return SCOPED_INTERACTION_UI.filters
+  if (id.includes("popup")) return SCOPED_INTERACTION_UI.popup
+  if (id.includes("location")) return SCOPED_INTERACTION_UI.location
+  if (id.includes("search")) return SCOPED_INTERACTION_UI.search
+  return { action: "interacting with", kind: "control", labelKind: "control" }
+}
+
+function isScopedProbeRow(
+  scenarioId: string,
+  details: string,
+  elementMetadata?: Record<string, unknown> | null
+): boolean {
+  const id = String(scenarioId || "").trim().toLowerCase()
+  const filterKey = String(elementMetadata?.interaction_filter_key || "")
+    .trim()
+    .toLowerCase()
+  if (SCOPED_PROBE_SCENARIO_RE.test(id)) return true
+  if (filterKey && SCOPED_PROBE_FILTER_KEYS.has(filterKey)) return true
+  const label = String(elementMetadata?.control_label || elementMetadata?.text || "").trim()
+  return Boolean(label && /Tracking calls after interaction:\s*\d+/i.test(String(details || "")))
+}
 
 function resolveScopedInteractionActionPhrase(
   scenarioId: string,
   elementMetadata?: Record<string, unknown> | null
 ): string {
-  const id = String(scenarioId || "").trim().toLowerCase()
-  const filterKey = String(elementMetadata?.interaction_filter_key || "")
-    .trim()
-    .toLowerCase()
-  if (filterKey === "tabs" || id.includes("tabs")) return "clicking the tab"
-  if (filterKey === "dropdown" || id.includes("dropdown")) {
-    return "clicking the dropdown menu"
-  }
-  if (filterKey === "filters" || id.includes("filter")) return "clicking the filter"
-  return "clicking"
+  return resolveScopedInteractionUi(scenarioId, elementMetadata).action
 }
 
 function formatScopedInteractionTarget(
@@ -884,16 +971,7 @@ function formatScopedInteractionTarget(
 ): string {
   const cleanLabel = String(label || "").trim()
   const cleanSection = String(section || "").trim()
-  const id = String(scenarioId || "").trim().toLowerCase()
-  const filterKey = String(elementMetadata?.interaction_filter_key || "")
-    .trim()
-    .toLowerCase()
-  const kind =
-    filterKey === "tabs" || id.includes("tabs")
-      ? "tab"
-      : filterKey === "dropdown" || id.includes("dropdown")
-        ? "dropdown menu"
-        : "control"
+  const kind = resolveScopedInteractionUi(scenarioId, elementMetadata).kind
 
   if (cleanLabel && cleanSection) return `"${cleanLabel}" in "${cleanSection}"`
   if (cleanLabel) return `"${cleanLabel}"`
@@ -979,10 +1057,7 @@ function renderSimpleAuditDetail(
       id
     )
   const isScopedProbe =
-    SCOPED_PROBE_SCENARIO_RE.test(id) ||
-    ["tabs", "dropdown", "filters"].includes(
-      String(elementMetadata?.interaction_filter_key || "").trim().toLowerCase()
-    )
+    isScopedProbeRow(id, details, elementMetadata)
 
   if (isScopedProbe || isClick) {
     const label = resolveDetailControlLabel(details, elementMetadata, scenarioTitle, evidence)
@@ -1369,6 +1444,9 @@ const LAUNCH_METADATA_FILTER_KEYS = new Set([
   "click_to_top",
   "dropdown",
   "tabs",
+  "filters",
+  "popup",
+  "location",
   "search",
   "form",
 ])
@@ -1673,6 +1751,16 @@ export function buildMetadataSummary(
     }
     const structuredTabs = buildStructuredElementMetadata(row)
     return structuredTabs || "Not Applicable"
+  }
+
+  if (
+    filterKey === "filters" ||
+    filterKey === "popup" ||
+    filterKey === "location" ||
+    SCOPED_PROBE_FILTER_KEYS.has(filterKey)
+  ) {
+    const scoped = buildScopedInteractionMetadataSummary(row, type)
+    if (scoped && scoped !== "Not Applicable") return scoped
   }
 
   // Button / click: prefer CTA tag metadata (placement / section / label).

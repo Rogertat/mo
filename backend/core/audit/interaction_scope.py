@@ -688,8 +688,6 @@ def _discovered_filter_keys_from_inventory(
             kind = str(meta.get("interaction_kind") or "").strip().lower()
             if kind:
                 discovered.add(kind)
-    if discovered.intersection({"hover_dropdown", "dropdown"}):
-        discovered.add("popup")
     return discovered
 
 

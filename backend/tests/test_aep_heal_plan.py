@@ -398,3 +398,82 @@ def test_search_heal_never_deploys_grouped_all_forms_fallback():
     assert plan["fixes"] == []
     assert plan["skipped_scenarios"] == ["internal_search_tracking"]
     assert "aep_internal_search_classified" not in {f.get("recipe_id") for f in plan["fixes"]}
+
+
+def test_popup_tracking_resolves_to_popup_recipe():
+    from core.heal.aep.plan import resolve_aep_recipe
+
+    assert resolve_aep_recipe("popup_tracking") == "aep_popup_tracking"
+
+
+def test_popup_heal_fans_out_scoped_rules_per_apply_now():
+    heal_rows = [
+        {
+            "scenario_id": "popup_tracking",
+            "interaction_filter_key": "popup",
+            "element_metadata": {
+                "selector": "button[data-product='savings']",
+                "control_label": "Apply Now",
+                "section_heading": "Savings Account",
+            },
+        },
+        {
+            "scenario_id": "popup_tracking",
+            "interaction_filter_key": "popup",
+            "element_metadata": {
+                "selector": "button[data-product='home-loan']",
+                "control_label": "Apply Now",
+                "section_heading": "Home Loan",
+            },
+        },
+    ]
+    plan = build_aep_heal_plan(
+        {},
+        {
+            "scenario_ids": ["popup_tracking"],
+            "heal_rows": heal_rows,
+        },
+    )
+    assert plan["skipped_scenarios"] == []
+    assert len(plan["fixes"]) == 2
+    triggers = {fix["trigger"] for fix in plan["fixes"]}
+    assert triggers == {"popupclick"}
+    selectors = {fix["element_selector"] for fix in plan["fixes"]}
+    assert selectors == {
+        "button[data-product='savings']",
+        "button[data-product='home-loan']",
+    }
+    names = {fix["rule_name"] for fix in plan["fixes"]}
+    assert len(names) == 2
+    assert all(name.startswith("AEP Heal - Pop up:") for name in names)
+
+
+def test_stamp_heal_supported_popup_tracking_requires_section():
+    from core.heal.aep.plan import stamp_heal_supported
+
+    ready = stamp_heal_supported(
+        [
+            {
+                "scenario_id": "popup_tracking",
+                "element_metadata": {
+                    "control_label": "Apply Now",
+                    "selector": "button[data-product='savings']",
+                    "section_heading": "Savings Account",
+                },
+            }
+        ]
+    )
+    assert ready[0]["heal_supported"] is True
+
+    missing_section = stamp_heal_supported(
+        [
+            {
+                "scenario_id": "popup_tracking",
+                "element_metadata": {
+                    "control_label": "Apply Now",
+                    "selector": "button[data-product='savings']",
+                },
+            }
+        ]
+    )
+    assert missing_section[0]["heal_supported"] is False

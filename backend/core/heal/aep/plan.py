@@ -532,6 +532,18 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
         "data_element_name": "AEP Heal - Alert Popup XDM",
         "rule_name": "AEP Heal - Alert Popup sendEvent",
     },
+    "aep_popup_tracking": {
+        "issue": "Pop-up opener interactions not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_value": 1,
+        "event_type": "web.webinteraction.linkClicks",
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        # Opens modals/dialogs (Apply Now, View Profile, Express Interest) — NOT buttons
+        # inside an already-open dialog (those belong to modalclick).
+        "trigger": "popupclick",
+        "data_element_name": "AEP Heal - Pop up XDM",
+        "rule_name": "AEP Heal - Pop up sendEvent",
+    },
     "aep_tooltip_tracking": {
         "issue": "Tooltip interactions not sent to AEP",
         "xdm_path": "web.webInteraction.linkClicks.value",
@@ -676,6 +688,7 @@ AEP_RECIPE_ALIASES = {
     "date_picker_tracking": "aep_date_picker_tracking",
     "otp_input_tracking": "aep_otp_input_tracking",
     "alert_popup_tracking": "aep_alert_popup_tracking",
+    "popup_tracking": "aep_popup_tracking",
     "tooltip_tracking": "aep_tooltip_tracking",
     "image_zoom_tracking": "aep_image_zoom_tracking",
     "lightbox_interaction_tracking": "aep_lightbox_tracking",
@@ -736,6 +749,7 @@ _AEP_KEYWORD_RECIPE = (
     (("side_drawer", "sidedrawer", "drawer"), "aep_side_drawer_tracking"),
     (("hamburger",), "aep_hamburger_menu_tracking"),
     (("fullscreen_overlay", "full_screen_overlay", "overlay_impression", "takeover"), "aep_overlay_impression_tracking"),
+    (("popup_tracking", "popup_open"), "aep_popup_tracking"),
     (("popup_impression", "popup_view"), "aep_popup_impression_tracking"),
     # Backlog 13 (2026-07-13). Deliberately SPECIFIC keywords, ordered inside this list so
     # earlier families keep their variants: "tooltip" sits AFTER ("hover",) so hover_tooltip
@@ -773,7 +787,7 @@ _AEP_FILTER_KEY_RECIPE: Dict[str, str] = {
     "logo_home": "aep_button_click_tracking",
     "card_click": "aep_button_click_tracking",
     "image_click": "aep_button_click_tracking",
-    "popup": "aep_button_click_tracking",
+    "popup": "aep_popup_tracking",
     "hero_banner": "aep_button_click_tracking",
     "click_phone": "aep_button_click_tracking",
     "click_whatsapp": "aep_button_click_tracking",
@@ -967,7 +981,9 @@ def _scoped_heal_display_name(label: str, section_heading: str = "") -> str:
 
 
 # Per-element click-family heals need selector + labels so scoped rules can be named and deployed.
-_SCOPED_CLICK_METADATA_TRIGGERS = frozenset({"click", "dropdown", "location", "mouseover", "tabclick"})
+_SCOPED_CLICK_METADATA_TRIGGERS = frozenset(
+    {"click", "dropdown", "location", "mouseover", "tabclick", "popupclick"}
+)
 
 # Human-readable category labels stamped on heal payloads (UI + scoped rule names).
 _INTERACTION_FILTER_CATEGORY = {
@@ -980,6 +996,7 @@ _INTERACTION_FILTER_CATEGORY = {
     "click": "Click",
     "cta": "Click",
     "text_link": "Click",
+    "popup": "Pop up",
 }
 
 
@@ -999,6 +1016,7 @@ _SCOPED_TRIGGER_KIND = {
     "location": "Location",
     "mouseover": "Hover",
     "tabclick": "Tab",
+    "popupclick": "Pop up",
     "submit": "Form Submit",
     "searchsubmit": "Search",
     "focus": "Form Start",

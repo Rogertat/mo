@@ -113,6 +113,12 @@ _SCOPED_INTERACTION_FILTER_KEYS = frozenset(
         "location",
         "mouseover",
         "search",
+        "popup",
+        "modal_interaction",
+        "alert_popup",
+        "tooltip",
+        "side_drawer",
+        "fullscreen_overlay",
     }
 )
 
@@ -123,7 +129,17 @@ _SCOPED_INTERACTION_UI: Dict[str, tuple[str, str]] = {
     "location": ("location control", "clicking the location control"),
     "mouseover": ("hover target", "hovering over"),
     "search": ("search field", "using the search field"),
+    "popup": ("pop up menu", "opening the pop up menu"),
+    "modal_interaction": ("modal", "interacting with the modal"),
+    "alert_popup": ("alert popup", "interacting with the alert popup"),
+    "tooltip": ("tooltip", "clicking the tooltip"),
+    "side_drawer": ("side drawer", "opening the side drawer"),
+    "fullscreen_overlay": ("full-screen overlay", "opening the full-screen overlay"),
 }
+
+
+def is_scoped_interaction_filter_key(key: Optional[str]) -> bool:
+    return str(key or "").strip().lower() in _SCOPED_INTERACTION_FILTER_KEYS
 
 
 def _cta_target_phrase(label: str = "", section: str = "") -> str:
@@ -302,7 +318,21 @@ def _is_scoped_prescriptive_scenario(
     scenario: Dict[str, Any], contract: TrackingContract
 ) -> bool:
     sid = str(scenario.get("scenario_id") or "").lower()
-    if "tabs_tracking" in sid or "dropdown_menu" in sid:
+    if any(
+        token in sid
+        for token in (
+            "tabs_tracking",
+            "dropdown_menu",
+            "filters_tracking",
+            "popup_tracking",
+            "location_tracking",
+            "modal_interaction",
+            "alert_popup",
+            "tooltip_tracking",
+            "side_drawer",
+            "fullscreen_overlay",
+        )
+    ):
         return True
     key = str(contract.interaction_filter_key or "").strip().lower()
     return key in _SCOPED_INTERACTION_FILTER_KEYS

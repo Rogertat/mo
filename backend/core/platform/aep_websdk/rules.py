@@ -426,6 +426,7 @@ TRIGGER_EVENT_DELEGATES = {
     "datechange": CORE_CHANGE_EVENT_DELEGATE,
     "otpchange": CORE_CHANGE_EVENT_DELEGATE,
     "alertpopupclick": CORE_CLICK_EVENT_DELEGATE,
+    "popupclick": CORE_CLICK_EVENT_DELEGATE,
     "tooltipclick": CORE_CLICK_EVENT_DELEGATE,
     "imagezoomclick": CORE_CLICK_EVENT_DELEGATE,
     "lightboxclick": CORE_CLICK_EVENT_DELEGATE,
@@ -926,6 +927,20 @@ def default_event_settings(trigger: str) -> Dict[str, Any]:
             "elementSelector": '[role="alertdialog"] button, .alert-dialog button, '
                                '[class*="alert-modal" i] button, '
                                '[class*="alert-card" i] button, [role="alert"] button',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "popupclick":
+        # Controls that OPEN a modal/dialog overlay (Apply Now, View Profile, Express
+        # Interest). Mirrors popup_overlay_probe opener discovery — not in-dialog buttons
+        # (modalclick) and not nav menu dropdown toggles.
+        return {
+            "elementSelector": '[data-apply-modal], [data-modal-open], [data-open-modal], '
+                               '[data-popup-open], [data-bs-toggle="modal"], '
+                               '[data-toggle="modal"], button[data-product], '
+                               '[data-modal-target], [data-popup-target], '
+                               '[data-popup-trigger], [data-modal-trigger], '
+                               '.team-card[data-leader-id], [class*="view-profile" i]',
             "bubbleFireIfParent": True,
             "bubbleFireIfChildFired": True,
         }

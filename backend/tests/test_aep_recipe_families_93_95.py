@@ -102,6 +102,8 @@ def test_file_upload_never_leaks_the_file_name():
         # ARIA's confirmation-dialog role — live miss 2026-07-13 (Confirmation dialogs
         # stayed FAIL with the rule deployed because the confirm card was role=alertdialog).
         ("modalclick", CORE_CLICK_EVENT_DELEGATE, '[role="alertdialog"] button'),
+        ("popupclick", CORE_CLICK_EVENT_DELEGATE, "[data-apply-modal]"),
+        ("popupclick", CORE_CLICK_EVENT_DELEGATE, "button[data-product]"),
         ("carouselclick", CORE_CLICK_EVENT_DELEGATE, ".slick-arrow"),
         ("tabclick", CORE_CLICK_EVENT_DELEGATE, '[role="tab"]'),
         ("multiselectchange", CORE_CHANGE_EVENT_DELEGATE, "select[multiple]"),
@@ -150,6 +152,7 @@ def test_hover_delay_meets_core_schema_minimum():
         ("hamburger_menu", "aep_hamburger_menu_tracking"),
         ("file_upload", "aep_file_upload_tracking"),
         ("fullscreen_overlay", "aep_overlay_impression_tracking"),
+        ("popup", "aep_popup_tracking"),
     ],
 )
 def test_filter_key_bridge(filter_key, expected):
@@ -176,6 +179,7 @@ def test_filter_key_bridge(filter_key, expected):
         ("side_drawer_tracking", "aep_side_drawer_tracking"),
         ("fullscreen_overlay_tracking", "aep_overlay_impression_tracking"),
         ("popup_impression_tracking", "aep_popup_impression_tracking"),
+        ("popup_tracking", "aep_popup_tracking"),
         ("sort_selection_tracking", "aep_sort_selection_tracking"),
     ],
 )
