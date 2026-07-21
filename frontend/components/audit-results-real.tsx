@@ -180,6 +180,7 @@ import {
   runAdobePostHealVerification,
 } from "@/lib/audit-adobe-heal-verify"
 import { ADOBE_HEAL_ENABLE_POST_DEPLOY_REAUDIT } from "@/lib/audit-adobe-heal-config"
+import { trackActiveDeployment } from "@/lib/active-deployment"
 import { isHealVerificationAborted } from "@/lib/heal-verification-abort"
 import { formatHealthScoreDeltaLine } from "@/lib/audit-heal-score-delta"
 import {
@@ -3188,6 +3189,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       setDeployDialogOpen(false)
       setActiveImplementationId(null)
       setActiveImplementationId(result.implementationId)
+      trackActiveDeployment({
+        implementationId: result.implementationId,
+        platformLabel: deployPlatformLabel(deployPlatform),
+        projectId: healProjectId,
+        originPath: window.location.pathname + window.location.search,
+      })
       setDeployDialogOpen(true)
     } catch (err) {
       // 409 → the plan drifted since it was previewed; fetch a fresh preview to review.
@@ -4886,6 +4893,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           }
         }}
         platformLabel={deployPlatformLabel(deployPlatform)}
+        playSound={false}
         onSnapshotChange={setDeploySnapshot}
         onComplete={handleDeployComplete}
         onDeployFailed={(message) => {

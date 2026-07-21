@@ -37,6 +37,8 @@ type GtmDeployProgressDialogProps = {
   onSnapshotChange?: (snapshot: DeployProgressSnapshot | null) => void
   /** Platform label for dialog title (default GTM). */
   platformLabel?: string
+  /** Disable when another mounted tracker owns the completion notification. */
+  playSound?: boolean
 }
 
 function computeDeployProgress(
@@ -181,6 +183,7 @@ export function GtmDeployProgressDialog({
   onDeployFailed,
   onSnapshotChange,
   platformLabel = "GTM",
+  playSound = true,
 }: GtmDeployProgressDialogProps) {
   const [status, setStatus] = useState<ImplementationStatus | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -283,7 +286,9 @@ export function GtmDeployProgressDialog({
             setFailed(false)
             setError(null)
             publishSnapshot(response, true, false, null)
-            playCompletionSound()
+            if (playSound) {
+              playCompletionSound()
+            }
             onComplete?.()
           } else {
             publishSnapshot(response, true, false, null)
@@ -332,7 +337,7 @@ export function GtmDeployProgressDialog({
       cancelled = true
       stopPolling()
     }
-  }, [implementationId, onComplete, onDeployFailed, platformLabel])
+  }, [implementationId, onComplete, onDeployFailed, platformLabel, playSound])
 
   const progress = computeDeployProgress(status, done, failed)
   const steps = status?.steps ?? []

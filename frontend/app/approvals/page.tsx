@@ -45,6 +45,7 @@ import { getStoredUserRole, isAdminRole, isViewerRole } from "@/lib/user-roles"
 import { useVisibleInterval } from "@/hooks/use-visible-interval"
 import { ApiError } from "@/lib/api-config"
 import { formatRecheckSummary, recheckMethodLabel } from "@/lib/heal-recheck"
+import { trackActiveDeployment } from "@/lib/active-deployment"
 
 const TONE_CLASSES: Record<string, string> = {
   pending: "border-amber-200 bg-amber-50 text-amber-800",
@@ -184,8 +185,15 @@ export default function ApprovalsPage() {
       try {
         const result = await runApprovedDeployRequest(request)
         if (request.action === "heal") {
+          const label = platformLabel(request)
           setProgressImplementationId(result.implementationId)
-          setProgressPlatform(platformLabel(request))
+          setProgressPlatform(label)
+          trackActiveDeployment({
+            implementationId: result.implementationId,
+            platformLabel: label,
+            projectId: request.project_id,
+            originPath: window.location.pathname + window.location.search,
+          })
           setProgressOpen(true)
           setNotice(`Run started for request #${request.id}.`)
         } else {
@@ -646,6 +654,7 @@ export default function ApprovalsPage() {
         onComplete={() => void refresh()}
         onDeployFailed={() => void refresh()}
         platformLabel={progressPlatform}
+        playSound={false}
       />
     </div>
   )
