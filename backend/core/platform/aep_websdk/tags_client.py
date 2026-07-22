@@ -77,6 +77,12 @@ class TagsClient(ABC):
         resolves empty for image-wrapped controls (live-found 2026-07-12)."""
 
     @abstractmethod
+    async def update_click_name_data_element(
+        self, property_id: str, data_element_id: str
+    ) -> Dict[str, Any]:
+        """Refresh the shared click-name resolver source (Button | section metadata)."""
+
+    @abstractmethod
     async def create_scroll_percent_data_element(self, property_id: str) -> Dict[str, Any]:
         """Create the scroll-milestone percent data element (Core custom-code).
 
@@ -235,6 +241,19 @@ class MockTagsClient(TagsClient):
         return {
             "data_element_id": f"DE{_stable_hex(f'de:{property_id}:{CLICK_NAME_DATA_ELEMENT}')}",
             "name": CLICK_NAME_DATA_ELEMENT,
+            "mock": True,
+        }
+
+    async def update_click_name_data_element(
+        self, property_id: str, data_element_id: str
+    ) -> Dict[str, Any]:
+        from core.platform.aep_websdk.rules import CLICK_NAME_DATA_ELEMENT
+
+        return {
+            "data_element_id": str(data_element_id or "")
+            or f"DE{_stable_hex(f'de:{property_id}:{CLICK_NAME_DATA_ELEMENT}')}",
+            "name": CLICK_NAME_DATA_ELEMENT,
+            "updated": True,
             "mock": True,
         }
 
@@ -408,6 +427,22 @@ class RealTagsClient(TagsClient):
         return await self._service.create_custom_code_data_element(
             self._token, self._credentials, property_id,
             CLICK_NAME_DATA_ELEMENT, click_name_resolver_source(),
+        )
+
+    async def update_click_name_data_element(
+        self, property_id: str, data_element_id: str
+    ) -> Dict[str, Any]:
+        from core.platform.aep_websdk.rules import (
+            CLICK_NAME_DATA_ELEMENT,
+            click_name_resolver_source,
+        )
+
+        return await self._service.update_custom_code_data_element(
+            self._token,
+            self._credentials,
+            data_element_id,
+            click_name_resolver_source(),
+            name=CLICK_NAME_DATA_ELEMENT,
         )
 
     async def create_scroll_percent_data_element(self, property_id: str) -> Dict[str, Any]:

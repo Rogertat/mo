@@ -996,6 +996,13 @@ def _scoped_data_element_name(recipe_de_name: str, display_name: str, selector: 
     return f"{base}: {display} [{_selector_hash(selector)}]"
 
 
+def _recipe_is_link_clicks(recipe: Dict[str, Any]) -> bool:
+    """True when the recipe ships the standard ``web.webInteraction.linkClicks`` metric."""
+    event_type = str(recipe.get("event_type") or "")
+    xdm_path = str(recipe.get("xdm_path") or "")
+    return "linkClicks" in event_type or "linkClicks" in xdm_path
+
+
 # Per-element click-family heals need selector + labels so scoped rules can be named and deployed.
 _SCOPED_CLICK_METADATA_TRIGGERS = frozenset(
     {"click", "dropdown", "location", "mouseover", "tabclick", "popupclick"}
@@ -1273,10 +1280,14 @@ def build_aep_heal_plan(
                 "section_heading": context,
                 "interaction_category": scoped_kind,
             }
-            # When the same CTA text appears in multiple sections (Apply Now × N), bake the
-            # section into webInteraction.name AND use a per-element XDM data element — a
-            # shared recipe DE would stamp every scoped rule with the first element's name.
-            if context and str(recipe.get("web_interaction_name") or "") == CLICK_NAME_TOKEN:
+            # linkClicks Edge payloads must look like ``View Profile | Arun Mehta`` — bake
+            # section/product into webInteraction.name on a per-element XDM DE. A shared DE
+            # would stamp every scoped rule with the first element's literal name.
+            if (
+                context
+                and _recipe_is_link_clicks(recipe)
+                and str(recipe.get("web_interaction_name") or "") == CLICK_NAME_TOKEN
+            ):
                 fix_payload["web_interaction_name"] = display
                 fix_payload["data_element_name"] = _scoped_data_element_name(
                     str(recipe.get("data_element_name") or ""),

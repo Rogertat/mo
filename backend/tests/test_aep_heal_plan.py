@@ -455,6 +455,32 @@ def test_popup_heal_fans_out_scoped_rules_per_apply_now():
     assert all("[" in name and "]" in name for name in de_names)
 
 
+def test_button_click_scoped_link_clicks_bakes_section_into_name():
+    """Any scoped linkClicks heal (not only popups) must stamp Button | section."""
+    plan = build_aep_heal_plan(
+        {},
+        {
+            "scenario_ids": ["button_click_tracking"],
+            "heal_rows": [
+                {
+                    "scenario_id": "button_click_tracking",
+                    "interaction_filter_key": "button_click",
+                    "element_metadata": {
+                        "selector": "button.view-profile[data-leader-id='arun']",
+                        "control_label": "View Profile",
+                        "section_heading": "Arun Mehta",
+                    },
+                }
+            ],
+        },
+    )
+    assert len(plan["fixes"]) == 1
+    fix = plan["fixes"][0]
+    assert "linkClicks" in fix["event_type"] or "linkClicks" in fix["xdm_path"]
+    assert fix["web_interaction_name"] == "View Profile | Arun Mehta"
+    assert "View Profile | Arun Mehta" in fix["data_element_name"]
+
+
 def test_popup_heal_uses_product_when_section_missing():
     plan = build_aep_heal_plan(
         {},

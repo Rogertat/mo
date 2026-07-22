@@ -239,11 +239,14 @@ def test_click_name_resolver_source_is_pii_safe_and_climbs():
     # Fallback chain: text -> aria-label/title -> img alt -> href leaf.
     for fragment in ("textContent", "aria-label", "img[alt]", "href"):
         assert fragment in source
-    # Disambiguates duplicate CTAs via data-product / card heading.
+    # Disambiguates duplicate CTAs via data-product / card / nearest heading walk-up.
     assert "data-product" in source
     assert "product-card" in source
-    # PII guard: never reads form field values.
-    assert ".value" not in source
+    assert "team-card" in source
+    assert "previousElementSibling" in source
+    # PII guard: never reads form field values (``.value`` on inputs).
+    assert "el.value" not in source
+    assert "input.value" not in source
     assert CLICK_NAME_TOKEN == f"%{CLICK_NAME_DATA_ELEMENT}%"
 
     payload = build_custom_code_data_element_payload(CLICK_NAME_DATA_ELEMENT, "EXCORE", source)

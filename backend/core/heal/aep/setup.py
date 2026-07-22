@@ -320,9 +320,16 @@ async def run_aep_heal_fix(
     )
 
     click_name_de_id = ""
-    if any(str(f.get("web_interaction_name") or "") == CLICK_NAME_TOKEN for f in fixes):
+    needs_click_name = any(
+        str(f.get("web_interaction_name") or "") == CLICK_NAME_TOKEN
+        or "linkClicks" in str(f.get("event_type") or "")
+        or "linkClicks" in str(f.get("xdm_path") or "")
+        for f in fixes
+    )
+    if needs_click_name:
         await report("data_element", "running", {"name": CLICK_NAME_DATA_ELEMENT})
         created_resolver = False
+        updated_resolver = False
         try:
             resolver = await tags_client.create_click_name_data_element(property_id)
             click_name_de_id = str((resolver or {}).get("data_element_id") or "")
@@ -334,14 +341,34 @@ async def run_aep_heal_fix(
             click_name_de_id = await _resolve_data_element_id_for_publish(
                 tags_client, property_id, CLICK_NAME_DATA_ELEMENT
             )
-        if created_resolver and click_name_de_id:
-            record_created(
-                manifest, "data_elements", click_name_de_id, CLICK_NAME_DATA_ELEMENT
-            )
+        # Always refresh resolver source so existing properties pick up
+        # ``Button | section`` metadata for every linkClicks rule.
+        if click_name_de_id and not created_resolver:
+            try:
+                await tags_client.update_click_name_data_element(
+                    property_id, click_name_de_id
+                )
+                updated_resolver = True
+            except Exception as exc:
+                logger.warning(
+                    "Could not refresh click-name resolver '%s': %s",
+                    CLICK_NAME_DATA_ELEMENT,
+                    exc,
+                )
+        if (created_resolver or updated_resolver) and click_name_de_id:
+            if created_resolver:
+                record_created(
+                    manifest, "data_elements", click_name_de_id, CLICK_NAME_DATA_ELEMENT
+                )
+            else:
+                record_updated(
+                    manifest, "data_elements", click_name_de_id, CLICK_NAME_DATA_ELEMENT
+                )
             _reactivate_manifest_entry(manifest, "data_elements", click_name_de_id)
         await report(
             "data_element", "completed",
             {"data_element_id": click_name_de_id, "adopted_existing": not created_resolver,
+             "updated_existing": updated_resolver,
              "name": CLICK_NAME_DATA_ELEMENT, "mock": is_mock},
         )
 
