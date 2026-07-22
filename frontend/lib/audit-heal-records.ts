@@ -815,7 +815,23 @@ function applyCompletionProofState(
       regressionDetected: Boolean(latestHistory.regression_detected),
     })
   }
-  if (mapped) {
+
+  // Prefer per-row definitive status (from manifest.verification.row_results)
+  // over impl-wide completion_details.verification_status so multi-row heals
+  // can show mixed verified / failed / inconclusive outcomes.
+  const definitiveStatuses = new Set([
+    "verified",
+    "failed",
+    "inconclusive",
+    "partial",
+  ])
+  const existingStatus = String(record.verificationStatus || "").toLowerCase()
+  const preferRowStatus = definitiveStatuses.has(existingStatus)
+  const effectiveStatus = preferRowStatus
+    ? (record.verificationStatus as HealVerificationStatus)
+    : mapped || record.verificationStatus
+
+  if (effectiveStatus) {
     for (let index = 0; index < historyEvents.length; index += 1) {
       const event = historyEvents[index]
       if (
@@ -823,20 +839,27 @@ function applyCompletionProofState(
         String(event.implementationId || "") === String(record.implementationId || "")
       ) {
         const beforeStatus = String(event.beforeStatus || "").trim()
+        const eventAlreadyDefinitive = definitiveStatuses.has(
+          String(event.verificationStatus || "").toLowerCase()
+        )
+        const nextStatus =
+          preferRowStatus && eventAlreadyDefinitive
+            ? event.verificationStatus
+            : effectiveStatus
         historyEvents[index] = {
           ...event,
-          verificationStatus: mapped,
+          verificationStatus: nextStatus,
           at: lastVerifiedAt || event.at,
           afterStatus:
             event.afterStatus ||
-            (mapped === "verified" && beforeStatus ? "PASS" : undefined),
+            (nextStatus === "verified" && beforeStatus ? "PASS" : undefined),
         }
       }
     }
   }
   return normalizeHealRecord({
     ...record,
-    verificationStatus: mapped || record.verificationStatus,
+    verificationStatus: effectiveStatus || record.verificationStatus,
     lastVerifiedAt: lastVerifiedAt || record.lastVerifiedAt,
     regressionDetected: regressionDetected || record.regressionDetected,
     history: historyEvents.length ? historyEvents : record.history,
@@ -998,6 +1021,16 @@ export function mergeHealRecordsFromBackend(
         ? { userName: ADMIN_DISPLAY_NAME, userRole: "admin" }
         : { userEmail: actorEmail, userRole: actorRole }
       const rowCategory = rowResult?.category ? String(rowResult.category) : ""
+      const rowVerificationStatus =
+        mapCanonicalVerificationStatus(String(rowResult?.verification_status || "")) || undefined
+      const rowBeforeStatus = rowResult?.before_status
+        ? String(rowResult.before_status)
+        : undefined
+      const rowAfterStatus = rowResult?.after_status
+        ? String(rowResult.after_status)
+        : rowVerificationStatus === "verified" && rowBeforeStatus
+          ? "PASS"
+          : undefined
       const events: HealStatusEvent[] = [
         ...(prior?.history || []),
         {
@@ -1005,11 +1038,9 @@ export function mergeHealRecordsFromBackend(
           at: healedAt,
           ...healedActor,
           implementationId: implId,
-          verificationStatus:
-            mapCanonicalVerificationStatus(String(rowResult?.verification_status || "")) ||
-            undefined,
-          beforeStatus: rowResult?.before_status ? String(rowResult.before_status) : undefined,
-          afterStatus: rowResult?.after_status ? String(rowResult.after_status) : undefined,
+          verificationStatus: rowVerificationStatus,
+          beforeStatus: rowBeforeStatus,
+          afterStatus: rowAfterStatus,
           scenarioId: rowResult?.scenario_id ? String(rowResult.scenario_id) : undefined,
           category: rowResult?.category ? String(rowResult.category) : undefined,
           beforeHealthScore:

@@ -79,7 +79,7 @@ class ProfileProofDriver:
         correlation_id = str(row.get("_correlation_id") or "")
         is_control = bool(row.get("_control"))
         driver_key = resolve_proof_driver_key(row)
-        wait_ms = int(row.get("proof_wait_ms") or 500)
+        wait_ms = proof_wait_ms_for_row(row)
         datalayer_event_name = str(row.get("datalayer_event_name") or "")
         event_id = row.get("event_id")
 

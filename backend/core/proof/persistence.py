@@ -175,11 +175,18 @@ def persist_proof_result(
 
 
 def _proof_row_verification_status(row_status: str) -> str:
+    """Map runner row status onto UI-facing heal verification statuses.
+
+    LOW_CONFIDENCE means the event matched but correlation was ambiguous
+    (e.g. a legacy rule may have fired) — surface as inconclusive, not failed.
+    """
     normalized = str(row_status or "").strip().upper()
     if normalized == "PASS":
         return "verified"
-    if normalized in {"FAIL", "LOW_CONFIDENCE"}:
+    if normalized == "FAIL":
         return "failed"
+    if normalized == "LOW_CONFIDENCE":
+        return "inconclusive"
     return "partial"
 
 

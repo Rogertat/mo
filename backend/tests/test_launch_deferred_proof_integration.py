@@ -42,7 +42,10 @@ def test_build_launch_proof_request_uses_row_source_url():
             {
                 "scenario_id": "dropdown_menu_tracking",
                 "interaction_filter_key": "dropdown",
-                "expected_contract": {"datalayer_event_name": "dropdownInteraction"},
+                "expected_contract": {
+                    "datalayer_event_name": "dropdownInteraction",
+                    "event_id": "event12",
+                },
             }
         ],
         completion={"correlation_id": "corr-123"},
@@ -54,6 +57,86 @@ def test_build_launch_proof_request_uses_row_source_url():
     proof_row = req.expected_contract["rows"][0]
     assert proof_row["row_key"] == "https://example.com/page::Selection::dropdown_menu_tracking::0"
     assert proof_row["datalayer_event_name"] == "dropdownInteraction"
+    assert proof_row["event_id"] == "event12"
+    assert proof_row["proof_driver_key"] == "click"
+    assert int(proof_row["proof_wait_ms"]) >= 500
+
+
+def test_build_launch_proof_request_page_view_audit_defaults():
+    req = build_launch_proof_request(
+        implementation_id="impl_pv",
+        config_id=105,
+        project_id=571,
+        heal_context={
+            "row_keys": [
+                "https://example.com/about::Tag Presence Audit::adobe_page_view::0"
+            ],
+            "scenario_ids": ["adobe_page_view"],
+            "heal_url": "https://example.com/about",
+        },
+        heal_rows=[{"scenario_id": "adobe_page_view"}],
+        completion={},
+    )
+    proof_row = req.expected_contract["rows"][0]
+    assert proof_row["proof_evidence_mode"] == "page_view_audit"
+    assert proof_row["require_correlation"] is False
+    assert proof_row["trigger_mode"] == "listen"
+    assert proof_row["proof_driver_key"] == "page_load"
+
+
+def test_build_launch_proof_request_infrastructure_listen_no_correlation():
+    req = build_launch_proof_request(
+        implementation_id="impl_infra",
+        config_id=11,
+        project_id=2,
+        heal_context={
+            "row_keys": ["https://example.com/::Tag Presence Audit::adobe_launch::0"],
+            "scenario_ids": ["adobe_launch"],
+            "heal_url": "https://example.com/",
+        },
+        heal_rows=[{"scenario_id": "adobe_launch"}],
+        completion={},
+    )
+    proof_row = req.expected_contract["rows"][0]
+    assert proof_row["require_correlation"] is False
+    assert proof_row["trigger_mode"] == "listen"
+    assert proof_row["proof_driver_key"] == "page_load"
+
+
+def test_build_launch_proof_request_scroll_stamps_profile_wait():
+    req = build_launch_proof_request(
+        implementation_id="impl_scroll",
+        config_id=12,
+        project_id=2,
+        heal_context={
+            "row_keys": [
+                "https://example.com/::Form & Engagement::scroll_depth_tracking::0"
+            ],
+            "scenario_ids": ["scroll_depth_tracking"],
+            "heal_url": "https://example.com/",
+        },
+        heal_rows=[
+            {
+                "scenario_id": "scroll_depth_tracking",
+                "expected_contract": {"datalayer_event_name": "scrollDepth"},
+                "trigger_mode": "listen",
+            }
+        ],
+        completion={},
+    )
+    proof_row = req.expected_contract["rows"][0]
+    assert proof_row["proof_driver_key"] == "scroll"
+    assert int(proof_row["proof_wait_ms"]) == 800
+    assert proof_row["require_correlation"] is False
+
+
+def test_proof_row_verification_status_maps_low_confidence_to_inconclusive():
+    from core.proof.persistence import _proof_row_verification_status
+
+    assert _proof_row_verification_status("PASS") == "verified"
+    assert _proof_row_verification_status("FAIL") == "failed"
+    assert _proof_row_verification_status("LOW_CONFIDENCE") == "inconclusive"
+    assert _proof_row_verification_status("OTHER") == "partial"
 
 
 def test_append_adobe_heal_history_defaults_to_published_unverified():

@@ -54,15 +54,25 @@ export function formatRecheckSummary(result: DeployRecheckResult): string {
 
 export function mapCanonicalVerificationStatus(
   raw?: string | null
-): "verified" | "failed" | "inconclusive" | "verifying" | "published_unverified" | undefined {
+):
+  | "verified"
+  | "failed"
+  | "inconclusive"
+  | "partial"
+  | "verifying"
+  | "published_unverified"
+  | undefined {
   const value = String(raw || "")
     .trim()
     .toUpperCase()
     .replace(/-/g, "_");
   if (!value) return undefined;
   if (value === "VERIFIED") return "verified";
-  if (value === "PROOF_FAILED") return "failed";
-  if (value === "PROOF_INCONCLUSIVE") return "inconclusive";
+  if (value === "PROOF_FAILED" || value === "FAILED" || value === "FAIL") return "failed";
+  if (value === "PROOF_INCONCLUSIVE" || value === "INCONCLUSIVE" || value === "LOW_CONFIDENCE") {
+    return "inconclusive";
+  }
+  if (value === "PARTIAL") return "partial";
   if (value === "VERIFYING") return "verifying";
   if (value === "PUBLISHED_UNVERIFIED") return "published_unverified";
   return undefined;

@@ -335,4 +335,141 @@ describe("audit-heal-records adobe verification", () => {
       "Healed ✓ Verified"
     )
   })
+
+  it("merges deferred proof for click interaction rows", () => {
+    const clickKey =
+      "https://example.com/cta::Interaction Tracking Audit::button_click_tracking::0"
+    saveHealRecordsForBatch(projectId, {
+      rowKeys: [clickKey],
+      url: "https://example.com/cta",
+      implementationId: "adobe_impl_click",
+      configId: 20,
+      issueTypes: ["Button / CTA"],
+      categories: ["Interaction Tracking Audit"],
+      scenarioIds: ["button_click_tracking"],
+      platform: "adobe_launch",
+      beforeSnapshots: {
+        [clickKey]: {
+          scenarioId: "button_click_tracking",
+          status: "FAIL",
+          url: "https://example.com/cta",
+        },
+      },
+    })
+
+    const merged = mergeAdobeHealRecordsFromBackend(projectId, {
+      configurations: [
+        {
+          id: 20,
+          implementation_id: "adobe_impl_click",
+          completion_details: {
+            implementation_id: "adobe_impl_click",
+            verification_status: "VERIFIED",
+            proof: { status: "passed" },
+          },
+          auto_tag_schema_details: {
+            adobe_heal_history: [
+              {
+                implementation_id: "adobe_impl_click",
+                config_id: 20,
+                completed_at: "2026-07-22T10:00:00Z",
+                row_keys: [clickKey],
+                heal_manifest: {
+                  deploy_status: "completed",
+                  heal_context: {
+                    row_keys: [clickKey],
+                    scenario_ids: ["button_click_tracking"],
+                  },
+                  verification: {
+                    row_results: [
+                      {
+                        storage_key: clickKey,
+                        scenario_id: "button_click_tracking",
+                        verification_status: "verified",
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    })
+
+    expect(merged[clickKey].verificationStatus).toBe("verified")
+    expect(healStatusLabel(merged[clickKey].history?.[0] || { action: "healed", at: "" })).toBe(
+      "Healed ✓ Verified"
+    )
+  })
+
+  it("keeps per-row inconclusive when impl-wide completion is VERIFIED", () => {
+    const passKey =
+      "https://example.com/::Form & Engagement::scroll_depth_tracking::0"
+    const lowKey =
+      "https://example.com/::Interaction Tracking Audit::button_click_tracking::0"
+
+    const merged = mergeAdobeHealRecordsFromBackend(projectId, {
+      configurations: [
+        {
+          id: 21,
+          implementation_id: "adobe_impl_mixed",
+          completion_details: {
+            implementation_id: "adobe_impl_mixed",
+            verification_status: "VERIFIED",
+            proof: { status: "passed" },
+          },
+          auto_tag_schema_details: {
+            adobe_heal_history: [
+              {
+                implementation_id: "adobe_impl_mixed",
+                config_id: 21,
+                completed_at: "2026-07-22T11:00:00Z",
+                row_keys: [passKey, lowKey],
+                heal_manifest: {
+                  deploy_status: "completed",
+                  heal_context: {
+                    row_keys: [passKey, lowKey],
+                    scenario_ids: ["scroll_depth_tracking", "button_click_tracking"],
+                  },
+                  created: [
+                    {
+                      type: "rule",
+                      scenario_id: "scroll_depth_tracking",
+                      name: "Scroll",
+                    },
+                    {
+                      type: "rule",
+                      scenario_id: "button_click_tracking",
+                      name: "Click",
+                    },
+                  ],
+                  verification: {
+                    row_results: [
+                      {
+                        storage_key: passKey,
+                        scenario_id: "scroll_depth_tracking",
+                        verification_status: "verified",
+                      },
+                      {
+                        storage_key: lowKey,
+                        scenario_id: "button_click_tracking",
+                        verification_status: "inconclusive",
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    })
+
+    expect(merged[passKey].verificationStatus).toBe("verified")
+    expect(merged[lowKey].verificationStatus).toBe("inconclusive")
+    expect(healStatusLabel(merged[lowKey].history?.[0] || { action: "healed", at: "" })).toBe(
+      "Proof inconclusive"
+    )
+  })
 })
