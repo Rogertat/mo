@@ -62,6 +62,7 @@ def build_heal_manifest_from_completion(
         "rolled_back": False,
         "created": manifest_source.get("created") or {"rules": [], "data_elements": []},
         "updated": manifest_source.get("updated") or {"rules": [], "data_elements": []},
+        "required": manifest_source.get("required") or {"rules": [], "data_elements": []},
         "contract_provenance": manifest_source.get("contract_provenance") or {},
     }
     if resolved_property_id:
@@ -92,6 +93,7 @@ def register_adobe_heal_deploy_started(
         "rolled_back": False,
         "created": {"rules": [], "data_elements": []},
         "updated": {"rules": [], "data_elements": []},
+        "required": {"rules": [], "data_elements": []},
         "healed_by_email": actor_email,
         "healed_by_user_id": actor_user_id,
     }

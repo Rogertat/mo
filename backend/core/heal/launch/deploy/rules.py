@@ -300,6 +300,7 @@ async def create_rules(
     created_rules: List[Dict[str, Any]] = []
     if deploy_manifest is not None:
         from core.platform.launch.manifest import record_created as record_adobe_created
+        from core.platform.launch.manifest import record_required as record_adobe_required
         from core.platform.launch.manifest import record_rule_components
         from core.platform.launch.manifest import record_updated as record_adobe_updated
 
@@ -524,9 +525,19 @@ async def create_rules(
                     rule_name,
                     rule_id,
                 )
-            if _record_rule is not None:
-                # Force inclusion in library publish even when components were unchanged.
-                _record_rule(page_rule, updated=True)
+            if deploy_manifest is not None and rule_id and rule_name:
+                # Co-publish dependency only — never surgically restore/disable on rollback.
+                # Using ``updated`` without prior_state made full Global rollbacks fail, and
+                # filtering globals out made them silently no-op (rules stayed Enabled).
+                from core.platform.launch.pageload_baseline import rule_manifest_is_global_pageload
+
+                record_adobe_required(
+                    deploy_manifest,
+                    "rules",
+                    rule_id,
+                    rule_name,
+                    is_global=rule_manifest_is_global_pageload(rule_name),
+                )
             logger.info(
                 "Included existing page Send Beacon rule in heal publish: %s (%s) enabled=%s",
                 rule_name,

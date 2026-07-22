@@ -34,6 +34,7 @@ async def process_single_data_element(
     reuse_existing: bool,
     record_adobe_created: Any,
     record_adobe_updated: Any,
+    record_adobe_required: Any,
     deploy_manifest: Optional[Dict[str, Any]],
 ) -> Optional[Dict[str, Any]]:
     """Create or update one data element during heal deploy."""
@@ -105,6 +106,16 @@ async def process_single_data_element(
                     element_name,
                     element_id,
                 )
+                # Publish dependency only — never created/updated (rollback stays surgical).
+                if record_adobe_required is not None:
+                    record_adobe_required(
+                        deploy_manifest,
+                        "data_elements",
+                        element_id,
+                        element_name,
+                        is_global="|Global|" in element_name,
+                        scenario_id=scenario_id,
+                    )
                 return {"data": existing}
 
             patch_payload = {
@@ -229,10 +240,12 @@ async def create_data_elements(
     headers = service._reactor_request_headers(access_token, credentials, include_content_type=True)
     if deploy_manifest is not None:
         from core.platform.launch.manifest import record_created as record_adobe_created
+        from core.platform.launch.manifest import record_required as record_adobe_required
         from core.platform.launch.manifest import record_updated as record_adobe_updated
     else:
         record_adobe_created = None
         record_adobe_updated = None
+        record_adobe_required = None
 
     if not data_elements:
         return []
@@ -251,6 +264,7 @@ async def create_data_elements(
                 reuse_existing=reuse_existing,
                 record_adobe_created=record_adobe_created,
                 record_adobe_updated=record_adobe_updated,
+                record_adobe_required=record_adobe_required,
                 deploy_manifest=deploy_manifest,
             )
 

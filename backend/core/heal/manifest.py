@@ -21,6 +21,7 @@ from core.platform.launch.manifest import (  # noqa: F401
     filter_manifest_for_rollback,
     new_adobe_deploy_manifest,
     record_created,
+    record_required,
     record_updated,
 )
 from core.heal.launch.deploy.manifest import (  # noqa: F401
@@ -32,6 +33,7 @@ from core.heal.launch.deploy.manifest import (  # noqa: F401
     launch_working_copy_is_dirty,
     manifest_created_resource_ids,
     manifest_deploy_resource_ids,
+    resolve_heal_library_publish_resource_ids,
 )
 
 ResourceLike = Mapping[str, Any]
@@ -527,6 +529,8 @@ __all__ = [
     "normalize_resource_type",
     "read_manifest",
     "record_created",
+    "record_required",
     "record_updated",
+    "resolve_heal_library_publish_resource_ids",
     "set_publish_pre_snapshot",
 ]
