@@ -54,18 +54,46 @@ export function formatRecheckSummary(result: DeployRecheckResult): string {
 
 export function mapCanonicalVerificationStatus(
   raw?: string | null
-): "verified" | "failed" | "inconclusive" | "verifying" | "published_unverified" | undefined {
+):
+  | "verified"
+  | "failed"
+  | "inconclusive"
+  | "partial"
+  | "verifying"
+  | "published_unverified"
+  | undefined {
   const value = String(raw || "")
     .trim()
     .toUpperCase()
     .replace(/-/g, "_");
   if (!value) return undefined;
   if (value === "VERIFIED") return "verified";
-  if (value === "PROOF_FAILED") return "failed";
-  if (value === "PROOF_INCONCLUSIVE") return "inconclusive";
+  if (value === "PROOF_FAILED" || value === "FAILED" || value === "FAIL") return "failed";
+  if (value === "PROOF_INCONCLUSIVE" || value === "INCONCLUSIVE" || value === "LOW_CONFIDENCE") {
+    return "inconclusive";
+  }
+  if (value === "PARTIAL") return "partial";
   if (value === "VERIFYING") return "verifying";
   if (value === "PUBLISHED_UNVERIFIED") return "published_unverified";
   return undefined;
+}
+
+/** Map completion_details proof payload to UI verification status. */
+export function resolveCompletionVerificationStatus(
+  completion?: Record<string, unknown> | null
+): ReturnType<typeof mapCanonicalVerificationStatus> {
+  if (!completion || typeof completion !== "object") return undefined;
+  const proof =
+    completion.proof && typeof completion.proof === "object"
+      ? (completion.proof as Record<string, unknown>)
+      : {};
+  const proofStatus = String(proof.status || proof.result || "")
+    .trim()
+    .toLowerCase();
+  if (proofStatus === "passed" || proofStatus === "pass") return "verified";
+  if (proofStatus === "failed" || proofStatus === "fail") return "failed";
+  const raw = proof.verification_status || completion.verification_status;
+  return mapCanonicalVerificationStatus(String(raw || ""));
 }
 
 export type ProofHistoryEntry = {

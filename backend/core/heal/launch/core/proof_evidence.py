@@ -12,6 +12,15 @@ from core.heal.launch.core.runtime_proof import (
 )
 
 _CORRELATION_EVAR_HINTS = ("heal_correlation", "_heal_correlation")
+_PAGE_VIEW_AUDIT_SCENARIOS = frozenset({"adobe_page_view"})
+
+
+def row_uses_page_view_audit_proof(row: Dict[str, Any]) -> bool:
+    """True when proof should mirror the adobe_page_view audit (beacon + RSID + PageName)."""
+    scenario = str(row.get("scenario_id") or "").strip().lower()
+    if scenario in _PAGE_VIEW_AUDIT_SCENARIOS:
+        return True
+    return str(row.get("proof_evidence_mode") or "").strip().lower() == "page_view_audit"
 
 
 def filter_ss_beacon_urls(urls: Iterable[str]) -> List[str]:
@@ -74,6 +83,49 @@ def beacon_matches_expected_event(
         if any(str(value or "").strip() for value in (parsed.get("evars") or {}).values()):
             return True
     return bool(events_param.strip())
+
+
+def beacon_satisfies_adobe_page_view_audit(beacon_url: str) -> bool:
+    """Match ``adobe_page_view`` audit: one page-view /b/ss/ hit with RSID and PageName."""
+    from core.platform.launch.analytics_beacon import is_page_view_beacon, parse_ss_beacon
+
+    url = str(beacon_url or "").strip()
+    if not url or not is_page_view_beacon(url):
+        return False
+    parsed = parse_ss_beacon(url)
+    rsids = [str(r).strip() for r in (parsed.get("reportSuites") or []) if str(r or "").strip()]
+    if not rsids:
+        rsid = str(parsed.get("reportSuite") or "").strip()
+        if rsid:
+            rsids = [part.strip() for part in rsid.split(",") if part.strip()]
+    pagename = str(parsed.get("pageName") or "").strip()
+    return bool(rsids) and bool(pagename)
+
+
+def evaluate_adobe_page_view_proof_evidence(
+    beacon_urls: Iterable[str],
+    *,
+    correlation_id: str = "",
+) -> Dict[str, Any]:
+    """Proof evidence for listen-mode page-view heals (audit criteria, not correlation-only)."""
+    ss_urls = filter_ss_beacon_urls(beacon_urls)
+    audit_matches = [url for url in ss_urls if beacon_satisfies_adobe_page_view_audit(url)]
+    correlation_urls = [
+        url for url in ss_urls if correlation_id and beacon_carries_correlation_id(url, correlation_id)
+    ]
+    has_correlation = bool(correlation_urls)
+    matched = bool(audit_matches)
+    if has_correlation:
+        matched = True
+    samples = audit_matches[:3] or correlation_urls[:3] or ss_urls[:3]
+    return {
+        "beacon_count": len(ss_urls),
+        "matched_event_name": matched,
+        "has_correlation_id": has_correlation,
+        "page_view_audit_pass": bool(audit_matches),
+        "samples": samples,
+        "control_fired": False,
+    }
 
 
 def evaluate_proof_driver_evidence(
@@ -146,7 +198,10 @@ def evaluate_negative_control_evidence(
 __all__ = [
     "beacon_carries_correlation_id",
     "beacon_matches_expected_event",
+    "beacon_satisfies_adobe_page_view_audit",
+    "evaluate_adobe_page_view_proof_evidence",
     "evaluate_negative_control_evidence",
     "evaluate_proof_driver_evidence",
     "filter_ss_beacon_urls",
+    "row_uses_page_view_audit_proof",
 ]

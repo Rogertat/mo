@@ -82,6 +82,32 @@ def test_evaluate_proof_driver_evidence_low_confidence_without_correlation():
     assert evidence["has_correlation_id"] is False
 
 
+def test_beacon_satisfies_adobe_page_view_audit_requires_rsid_and_pagename():
+    from core.heal.launch.core.proof_evidence import (
+        beacon_satisfies_adobe_page_view_audit,
+        evaluate_adobe_page_view_proof_evidence,
+    )
+
+    complete = (
+        "https://123.112.2o7.net/b/ss/rsid1/1/JS-2.27.0/s123?"
+        "AQB=1&pageName=About%20Us&g=https%3A%2F%2Fexample.com%2Fabout.html"
+    )
+    missing_pagename = (
+        "https://123.112.2o7.net/b/ss/rsid1/1/JS-2.27.0/s123?"
+        "AQB=1&g=https%3A%2F%2Fexample.com%2Fabout.html"
+    )
+    assert beacon_satisfies_adobe_page_view_audit(complete) is True
+    assert beacon_satisfies_adobe_page_view_audit(missing_pagename) is False
+
+    pass_evidence = evaluate_adobe_page_view_proof_evidence([complete])
+    assert pass_evidence["matched_event_name"] is True
+    assert pass_evidence["page_view_audit_pass"] is True
+
+    fail_evidence = evaluate_adobe_page_view_proof_evidence([missing_pagename])
+    assert fail_evidence["matched_event_name"] is False
+    assert fail_evidence["page_view_audit_pass"] is False
+
+
 def test_evaluate_negative_control_detects_bleed():
     url = "https://metrics.example.com/b/ss/rsid/?events=event5"
     evidence = evaluate_negative_control_evidence(

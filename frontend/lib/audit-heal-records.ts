@@ -2,6 +2,7 @@ import { collectHealHistoryEntries } from "@/lib/audit-deploy-connection"
 import {
   latestProofHistoryEntry,
   mapCanonicalVerificationStatus,
+  resolveCompletionVerificationStatus,
 } from "@/lib/heal-recheck"
 import {
   computeHealthScoreDelta,
@@ -119,6 +120,47 @@ export function getRecordScenarioId(record: AuditHealRecord | undefined): string
   const parts = String(record.rowKey || "").split("::")
   const fromKey = parts.length >= 3 ? String(parts[1] || "").trim() : ""
   return fromKey || undefined
+}
+
+export const HEAL_ROLLBACK_PLATFORMS = ["gtm", "adobe_launch", "aep_websdk"] as const
+
+export type HealRollbackPlatform = (typeof HEAL_ROLLBACK_PLATFORMS)[number]
+
+function sortedHealHistory(record?: AuditHealRecord | null): HealStatusEvent[] {
+  return [...(record?.history || [])].sort(
+    (a, b) => new Date(b.at).getTime() - new Date(a.at).getTime()
+  )
+}
+
+/** Active implementation id for rollback — record field or latest healed history event. */
+export function resolveHealRecordImplementationId(
+  record?: AuditHealRecord | null
+): string | undefined {
+  if (!record) return undefined
+  if (record.rolledBack) return undefined
+  const direct = String(record.implementationId || "").trim()
+  if (direct) return direct
+
+  const latest = sortedHealHistory(record)[0]
+  if (latest?.action === "rolled_back") return undefined
+
+  const healed = sortedHealHistory(record).find(
+    (event) => event.action === "healed" && String(event.implementationId || "").trim()
+  )
+  return healed ? String(healed.implementationId).trim() : undefined
+}
+
+export function isHealRecordReadyForRollback(
+  record?: AuditHealRecord | null,
+  platform?: string
+): boolean {
+  if (!record || record.rolledBack) return false
+  if (platform && !HEAL_ROLLBACK_PLATFORMS.includes(platform as HealRollbackPlatform)) {
+    return false
+  }
+  const latest = sortedHealHistory(record)[0]
+  if (latest?.action === "rolled_back") return false
+  return Boolean(resolveHealRecordImplementationId(record))
 }
 
 const storageKey = (projectId: number) => `audit_heal_records_${projectId}`
@@ -244,11 +286,17 @@ function consolidateHealHistory(history: HealStatusEvent[]): HealStatusEvent[] {
 }
 
 function normalizeHealRecord(record: AuditHealRecord): AuditHealRecord {
-  if (!record.history?.length) return record
-  return {
-    ...record,
-    history: consolidateHealHistory(record.history),
+  const next: AuditHealRecord = record.history?.length
+    ? {
+        ...record,
+        history: consolidateHealHistory(record.history),
+      }
+    : { ...record }
+  const implId = resolveHealRecordImplementationId(next)
+  if (implId && !next.implementationId && !next.rolledBack) {
+    next.implementationId = implId
   }
+  return next
 }
 
 function healActorEventFields(): Pick<HealStatusEvent, "userEmail" | "userName" | "userRole"> {
@@ -377,6 +425,17 @@ export function healVerificationSummary(record?: AuditHealRecord | null): string
     .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())[0]
   if (!latestHeal) return null
   return healStatusLabel(latestHeal)
+}
+
+/** True while deferred runtime proof may still be running for an Adobe heal row. */
+export function isHealRecordAwaitingProof(record?: AuditHealRecord | null): boolean {
+  if (!record?.implementationId || record.rolledBack) return false
+  const status = String(record.verificationStatus || "").toLowerCase()
+  return (
+    status === "verifying" ||
+    status === "pending" ||
+    status === "published_unverified"
+  )
 }
 
 export function healScoreDeltaSummary(record?: AuditHealRecord | null): string | null {
@@ -525,6 +584,8 @@ export function saveHealRecordsForBatch(
   const existing = readHealRecords(projectId)
   const healedAt = new Date().toISOString()
   const actorFields = healActorEventFields()
+  const initialVerificationStatus: HealVerificationStatus =
+    batch.platform === "adobe_launch" ? "verifying" : "published_unverified"
   batch.rowKeys.forEach((key) => {
     const { url, rowKey } = parseStorageKey(key, batch.url)
     const prior = existing[key]
@@ -536,7 +597,7 @@ export function saveHealRecordsForBatch(
         at: healedAt,
         ...actorFields,
         implementationId: batch.implementationId,
-        verificationStatus: "published_unverified",
+        verificationStatus: initialVerificationStatus,
         beforeStatus: snapshot?.status,
         afterStatus: undefined,
         scenarioId: snapshot?.scenarioId,
@@ -554,7 +615,7 @@ export function saveHealRecordsForBatch(
       scenarioIds: batch.scenarioIds,
       platform: batch.platform,
       rolledBack: false,
-      verificationStatus: "published_unverified",
+      verificationStatus: initialVerificationStatus,
       beforeHealthScore: batch.beforeHealthScore,
       history,
     }
@@ -705,6 +766,21 @@ export function collectBackendRollbackReadyImplementationIds(
   return ids
 }
 
+/** Any heal deploy the backend knows about — including in-flight runs not rollback-ready yet. */
+export function collectBackendHealImplementationIds(
+  autotagRes: unknown,
+  historyKey: "gtm_heal_history" | "adobe_heal_history"
+): Set<string> {
+  const ids = new Set<string>()
+  for (const item of collectHealHistoryEntries(autotagRes, historyKey)) {
+    if (!item || typeof item !== "object") continue
+    const record = item as Record<string, unknown>
+    const implementationId = String(record.implementation_id || "").trim()
+    if (implementationId) ids.add(implementationId)
+  }
+  return ids
+}
+
 function pruneOrphanLocalHealRecords(
   records: Record<string, AuditHealRecord>,
   backendImplementationIds: Set<string>
@@ -712,7 +788,7 @@ function pruneOrphanLocalHealRecords(
   const next = { ...records }
   for (const key of Object.keys(next)) {
     const record = next[key]
-    const implId = String(record?.implementationId || "").trim()
+    const implId = resolveHealRecordImplementationId(record)
     if (!implId || record.rolledBack) continue
     if (!backendImplementationIds.has(implId)) {
       delete next[key]
@@ -726,10 +802,7 @@ function applyCompletionProofState(
   completion: Record<string, unknown> | undefined
 ): AuditHealRecord {
   if (!completion || typeof completion !== "object") return record
-  const proof = (completion.proof || {}) as Record<string, unknown>
-  const mapped = mapCanonicalVerificationStatus(
-    String(proof.verification_status || completion.verification_status || "")
-  )
+  const mapped = resolveCompletionVerificationStatus(completion)
   const lastVerifiedAt = String(completion.last_verified_at || "").trim() || undefined
   const regressionDetected = Boolean(completion.regression_detected)
   const latestHistory = latestProofHistoryEntry(completion)
@@ -742,24 +815,51 @@ function applyCompletionProofState(
       regressionDetected: Boolean(latestHistory.regression_detected),
     })
   }
-  if (mapped) {
+
+  // Prefer per-row definitive status (from manifest.verification.row_results)
+  // over impl-wide completion_details.verification_status so multi-row heals
+  // can show mixed verified / failed / inconclusive outcomes.
+  const definitiveStatuses = new Set([
+    "verified",
+    "failed",
+    "inconclusive",
+    "partial",
+  ])
+  const existingStatus = String(record.verificationStatus || "").toLowerCase()
+  const preferRowStatus = definitiveStatuses.has(existingStatus)
+  const effectiveStatus = preferRowStatus
+    ? (record.verificationStatus as HealVerificationStatus)
+    : mapped || record.verificationStatus
+
+  if (effectiveStatus) {
     for (let index = 0; index < historyEvents.length; index += 1) {
       const event = historyEvents[index]
       if (
         event.action === "healed" &&
         String(event.implementationId || "") === String(record.implementationId || "")
       ) {
+        const beforeStatus = String(event.beforeStatus || "").trim()
+        const eventAlreadyDefinitive = definitiveStatuses.has(
+          String(event.verificationStatus || "").toLowerCase()
+        )
+        const nextStatus =
+          preferRowStatus && eventAlreadyDefinitive
+            ? event.verificationStatus
+            : effectiveStatus
         historyEvents[index] = {
           ...event,
-          verificationStatus: mapped,
+          verificationStatus: nextStatus,
           at: lastVerifiedAt || event.at,
+          afterStatus:
+            event.afterStatus ||
+            (nextStatus === "verified" && beforeStatus ? "PASS" : undefined),
         }
       }
     }
   }
   return normalizeHealRecord({
     ...record,
-    verificationStatus: mapped || record.verificationStatus,
+    verificationStatus: effectiveStatus || record.verificationStatus,
     lastVerifiedAt: lastVerifiedAt || record.lastVerifiedAt,
     regressionDetected: regressionDetected || record.regressionDetected,
     history: historyEvents.length ? historyEvents : record.history,
@@ -804,6 +904,10 @@ export function mergeHealRecordsFromBackend(
   const merged = { ...readHealRecords(projectId) }
   const backendHistory = collectHealHistoryEntries(autotagRes, historyKey)
   const backendRollbackReadyIds = collectBackendRollbackReadyImplementationIds(
+    autotagRes,
+    historyKey
+  )
+  const backendHealImplementationIds = collectBackendHealImplementationIds(
     autotagRes,
     historyKey
   )
@@ -917,6 +1021,16 @@ export function mergeHealRecordsFromBackend(
         ? { userName: ADMIN_DISPLAY_NAME, userRole: "admin" }
         : { userEmail: actorEmail, userRole: actorRole }
       const rowCategory = rowResult?.category ? String(rowResult.category) : ""
+      const rowVerificationStatus =
+        mapCanonicalVerificationStatus(String(rowResult?.verification_status || "")) || undefined
+      const rowBeforeStatus = rowResult?.before_status
+        ? String(rowResult.before_status)
+        : undefined
+      const rowAfterStatus = rowResult?.after_status
+        ? String(rowResult.after_status)
+        : rowVerificationStatus === "verified" && rowBeforeStatus
+          ? "PASS"
+          : undefined
       const events: HealStatusEvent[] = [
         ...(prior?.history || []),
         {
@@ -924,9 +1038,9 @@ export function mergeHealRecordsFromBackend(
           at: healedAt,
           ...healedActor,
           implementationId: implId,
-          verificationStatus: rowResult?.verification_status as HealVerificationStatus | undefined,
-          beforeStatus: rowResult?.before_status ? String(rowResult.before_status) : undefined,
-          afterStatus: rowResult?.after_status ? String(rowResult.after_status) : undefined,
+          verificationStatus: rowVerificationStatus,
+          beforeStatus: rowBeforeStatus,
+          afterStatus: rowAfterStatus,
           scenarioId: rowResult?.scenario_id ? String(rowResult.scenario_id) : undefined,
           category: rowResult?.category ? String(rowResult.category) : undefined,
           beforeHealthScore:
@@ -1002,9 +1116,9 @@ export function mergeHealRecordsFromBackend(
         category: rowResult?.category
           ? String(rowResult.category)
           : prior?.category,
-        verificationStatus: rowResult?.verification_status
-          ? (String(rowResult.verification_status) as HealVerificationStatus)
-          : prior?.verificationStatus,
+        verificationStatus:
+          mapCanonicalVerificationStatus(String(rowResult?.verification_status || "")) ||
+          prior?.verificationStatus,
         beforeHealthScore:
           typeof verification.before_health_score === "number"
             ? verification.before_health_score
@@ -1052,7 +1166,7 @@ export function mergeHealRecordsFromBackend(
     merged[key] = normalizeHealRecord(merged[key])
   })
 
-  const pruned = pruneOrphanLocalHealRecords(merged, backendRollbackReadyIds)
+  const pruned = pruneOrphanLocalHealRecords(merged, backendHealImplementationIds)
 
   if (projectId) {
     writeHealRecords(projectId, pruned)

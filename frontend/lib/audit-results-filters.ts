@@ -19,6 +19,7 @@ import { applyInfrastructureVisibility } from "@/lib/audit-infrastructure-rows"
 import {
   formatActorLabel,
   healRecordStorageKey,
+  isHealRecordReadyForRollback,
   type AuditHealRecord,
   type HealStatusEvent,
 } from "@/lib/audit-heal-records"
@@ -346,7 +347,7 @@ export function getRowHealRecord(
 
 export function getRowHealState(record?: AuditHealRecord): RowHealState {
   if (!record) return "none"
-  if (record.implementationId && !record.rolledBack) return "active"
+  if (isHealRecordReadyForRollback(record)) return "active"
   if (record.rolledBack) return "rolled_back"
   const history = record.history || []
   if (history.length === 0) return "none"
