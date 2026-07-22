@@ -619,7 +619,7 @@ export function collectHealableIssueEntries(
           source_url: url,
           details: row.details,
           status: row.status,
-          evidence: row.evidence,
+          evidence: row.evidence as string[],
           recommendation: row.recommendation,
           expected_contract: row.expected_contract ?? null,
           observed_contract: row.observed_contract ?? null,
