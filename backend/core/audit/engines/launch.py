@@ -1195,7 +1195,7 @@ class AdvancedAnalyticsAuditEngine:
                     )
                 extra_scroll = getattr(self, "_scroll_subtype_scenario_results", None) or []
                 if extra_scroll:
-                    scenario_results.extend(extra_scroll)
+                    scenario_results.extend(self._finalize_scroll_subtype_scenarios(extra_scroll))
                 if probe_scenarios:
                     scenario_results.extend(probe_scenarios)
                 if search_scenarios:
@@ -1208,6 +1208,7 @@ class AdvancedAnalyticsAuditEngine:
                     cta_results={"total_interactions": len(cta_scenarios)} if cta_scenarios else None,
                     probe_scenarios=probe_scenarios,
                     scroll_results=scroll_results,
+                    scroll_subtype_scenarios=getattr(self, "_scroll_subtype_scenario_results", None) or None,
                     search_scenarios=search_scenarios,
                 )
 
@@ -1491,6 +1492,7 @@ class AdvancedAnalyticsAuditEngine:
                 form_results=form_results,
                 probe_scenarios=probe_scenarios,
                 scroll_results=scroll_results,
+                scroll_subtype_scenarios=getattr(self, "_scroll_subtype_scenario_results", None) or None,
                 search_scenarios=search_scenarios,
             )
 
@@ -1500,30 +1502,9 @@ class AdvancedAnalyticsAuditEngine:
                 await self._cleanup_browser()
                 return self._create_cancelled_result(url)
             
-            # Run 404 tracking analysis ONLY for base URL
-            # Normalize both URLs for comparison to handle trailing slashes, protocol differences, etc.
-            page404_results = None
-            attempted_404 = False
-            if base_url:
-                # Normalize both URLs for comparison
-                normalized_current = url.replace('https://', '').replace('http://', '').rstrip('/')
-                normalized_base = base_url.replace('https://', '').replace('http://', '').rstrip('/')
-                
-                if normalized_current == normalized_base:
-                    audit_logger.info("Running 404 error page tagging analysis (base URL only)...")
-                    attempted_404 = True
-                    page404_results = await self._run_timed_stage(
-                        "page404_tracking",
-                        self._run_404_tracking_analysis(base_url),
-                    )
-                else:
-                    self._skip_timed_stage("page404_tracking")
-                
-                # Check for cancellation after 404 tracking analysis
-                if audit_session_id and self._is_audit_cancelled(audit_session_id):
-                    audit_logger.info("Audit cancelled after 404 tracking analysis")
-                    await self._cleanup_browser()
-                    return self._create_cancelled_result(url)
+            # 404 error page tagging analysis is disabled for Adobe Launch audits
+            # (still runs in GTM mode above).
+            self._skip_timed_stage("page404_tracking", reason="disabled_for_adobe")
 
             # Merge late runtime evidence (captured during CTA/form/scroll) before scoring.
             detection_results = await self._reconcile_late_detection_signals(detection_results)
@@ -1554,11 +1535,26 @@ class AdvancedAnalyticsAuditEngine:
             # GA4/GTM scenarios are already produced in GTM mode branch above.
             
             if cta_results:
-                # Filter out PASS scenarios and CSV-only scenarios for UI display
+                # Every tested element is an audit row. PASS rows remain visible for
+                # complete coverage; only implementation-only CSV rows are excluded.
                 ui_cta_scenarios = [
                     scenario for scenario in cta_results['cta_scenarios'] 
-                    if scenario['status'] in ['FAIL', 'WARN', 'ORPHAN'] and not scenario.get('csv_only', False)
+                    if not scenario.get('csv_only', False)
                 ]
+                if any(
+                    str(scenario.get("scenario_id") or "").startswith(
+                        "cta_interaction_"
+                    )
+                    for scenario in ui_cta_scenarios
+                ):
+                    # Per-element rows replace the legacy aggregate bulb. Keeping both
+                    # inflates totals and gives heal an ambiguous unscoped summary row.
+                    scenario_results = [
+                        scenario
+                        for scenario in scenario_results
+                        if str(scenario.get("scenario_id") or "")
+                        != "button_click_tracking"
+                    ]
                 scenario_results.extend(ui_cta_scenarios)
             
             # Add form tracking scenarios
@@ -1580,26 +1576,6 @@ class AdvancedAnalyticsAuditEngine:
                         "recommendation": "Re-run with a stable session (consent accepted/authenticated) or validate form beacons manually for this page.",
                     })
             
-            # Add 404 tracking scenario (only for base URL)
-            if run_infrastructure and attempted_404:
-                scenario_results.append(
-                    page404_results
-                    or {
-                        "scenario_id": "page404_error_tagging",
-                        "scenario_title": "404 Error Page Tagging",
-                        "status": "FAIL",
-                        "evidence": [
-                            "404 tracking analysis did not return a result (timeout/error)."
-                        ],
-                        "details": "404 tracking ran but did not produce a result in the automated session.",
-                        "recommendation": (
-                            "Re-run the audit and verify the 404 page manually; if this persists, "
-                            "increase timeouts or adjust cookie-consent handling for the 404 flow."
-                        ),
-                        "source_url": base_url,
-                    }
-                )
-
             scenario_results = self._apply_interaction_filter_keys(scenario_results)
             from core.audit.interaction_scope import emit_scoped_interaction_coverage_gaps
 
@@ -2463,6 +2439,18 @@ class AdvancedAnalyticsAuditEngine:
             if isinstance(meta, dict) and meta:
                 scenario["element_metadata"] = dict(meta)
             scenario["source_url"] = url
+            # Standardize FAIL/WARN reason_code (Phase 3B) without changing status thresholds.
+            status_u = str(scenario.get("status") or "").upper()
+            if status_u in ("FAIL", "WARN") and not scenario.get("reason_code"):
+                sid = str(scenario.get("scenario_id") or "")
+                if "delayed_collect" in sid:
+                    scenario["reason_code"] = "delayed_collect"
+                elif "unknown_event" in sid:
+                    scenario["reason_code"] = "unknown_event"
+                elif "missing" in sid:
+                    scenario["reason_code"] = "no_tracking_request"
+            if status_u in ("FAIL", "WARN") and scenario.get("reason_code") and not scenario.get("miss_reason"):
+                scenario["miss_reason"] = str(scenario.get("details") or "").strip() or None
             if prescriptive_mode:
                 scenario = enrich_gtm_cta_scenario_prescriptive(
                     scenario,
@@ -3946,6 +3934,7 @@ class AdvancedAnalyticsAuditEngine:
                         "scenario_id": "gtm_cta_tracking_missing",
                         "scenario_title": "GTM CTA tracking not configured",
                         "status": "FAIL",
+                        "reason_code": "no_tracking_request",
                         "evidence": [
                             f'CTA "{label}" appears to be a form submit control; click was tested without submitting the form.',
                             "No GA4 collect hit was detected within the audit window for this click.",
@@ -3966,6 +3955,7 @@ class AdvancedAnalyticsAuditEngine:
                         "scenario_id": "gtm_cta_tracking_missing",
                         "scenario_title": "GTM CTA tracking not configured",
                         "status": "FAIL",
+                        "reason_code": "no_tracking_request",
                         "evidence": [
                             (
                                 f'CTA "{label}" has navigation intent '
@@ -3988,6 +3978,7 @@ class AdvancedAnalyticsAuditEngine:
                         "scenario_id": "gtm_cta_tracking_delayed_collect",
                         "scenario_title": "GTM CTA tracking (queued, collect delayed)",
                         "status": "FAIL",
+                        "reason_code": "delayed_collect",
                         "evidence": [f'CTA "{label}" click queued tracking but no GA4 collect hit was detected within the audit window'] + (sig_lines or []),
                         "details": f'CTA "{label}" was clicked; dataLayer/gtag activity was observed but GA4 network collection did not appear in time',
                         "recommendation": (
@@ -4001,6 +3992,7 @@ class AdvancedAnalyticsAuditEngine:
                             "scenario_id": "gtm_cta_tracking_missing",
                             "scenario_title": "GTM CTA tracking not configured",
                             "status": "FAIL",
+                            "reason_code": "no_tracking_request",
                             "evidence": [
                                 f'CTA "{label}" appears to be a form submit control; click was tested without submitting the form.',
                                 "No GA4 collect hit was detected within the audit window for this click.",
@@ -4013,6 +4005,7 @@ class AdvancedAnalyticsAuditEngine:
                         "scenario_id": "gtm_cta_tracking_missing",
                         "scenario_title": "GTM CTA tracking not configured",
                         "status": "FAIL",
+                        "reason_code": "no_tracking_request",
                         "evidence": [f'CTA "{label}" click produced no GA4 event'] + (sig_lines or []),
                         "details": f'CTA "{label}" was clicked but no GA4 collect hit was detected',
                         "recommendation": (
@@ -4032,18 +4025,29 @@ class AdvancedAnalyticsAuditEngine:
                 e for e in new_events if _is_valid_cta_click_proof_norm(_ga4_hit_event_norm(e))
             ]
             if not proof_hits:
+                observed_norms = [_ga4_hit_event_norm(e) for e in new_events[:5]]
                 audit_log.info(
                     f"GTM CTA strict proof: no click/download/submit GA4 event after click for CTA={text!r}; "
-                    f"observed_non_baseline={[_ga4_hit_event_norm(e) for e in new_events[:5]]}"
+                    f"observed_non_baseline={observed_norms}"
+                )
+                miss_code = (
+                    "tracking_not_interaction" if new_events else "no_tracking_request"
+                )
+                miss_detail = (
+                    f'CTA "{label}" was clicked but only non-click GA4 event(s) were observed '
+                    f"({', '.join(observed_norms) or 'none'}); expected click-style CTA proof."
+                    if new_events
+                    else f'CTA "{label}" was clicked but no qualifying GA4 collect hit for CTA tracking was detected'
                 )
                 _append_gtm_cta_scenario({
                     "scenario_id": "gtm_cta_tracking_missing",
                     "scenario_title": "GTM CTA tracking not configured",
                     "status": "FAIL",
+                    "reason_code": miss_code,
                     "evidence": [
                         f'CTA "{label}" click produced no click-style GA4 event (scroll/page_view-only or non-click names do not count).',
                     ] + (sig_lines or []),
-                    "details": f'CTA "{label}" was clicked but no qualifying GA4 collect hit for CTA tracking was detected',
+                    "details": miss_detail,
                     "recommendation": (
                         "Configure a GTM GA4 Event tag with a click-style event name (e.g. cta_click, link_click) on CTA trigger; "
                         "do not rely on scroll or page_view as the primary CTA signal."
@@ -4062,6 +4066,7 @@ class AdvancedAnalyticsAuditEngine:
                     "scenario_id": "gtm_cta_tracking_unknown_event",
                     "scenario_title": "GTM CTA tracking - unknown event name",
                     "status": "WARN",
+                    "reason_code": "unknown_event",
                     "evidence": [f'CTA "{label}" click produced GA4 event but event name is unknown or blank'],
                     "details": f'CTA "{label}" click produced GA4 event but event name is unknown_event or blank',
                     "recommendation": "GA4 event fired but event name is not configured in GTM",
@@ -4347,7 +4352,13 @@ class AdvancedAnalyticsAuditEngine:
 
                 detected_label = ""
                 if await first_field.is_visible() and not await first_field.is_disabled():
-                    await simulate_form_start_on_field(form, first_field, page)
+                    await simulate_form_start_on_field(
+                        form,
+                        first_field,
+                        page,
+                        hits_accessor=lambda: self.ga4_hits[before_start_len:],
+                        phase=GTM_FORM_PHASE_START,
+                    )
                     start_events = self.ga4_hits[before_start_len:]
                     matched = find_form_phase_events(start_events, GTM_FORM_PHASE_START)
                     if matched:
@@ -4402,7 +4413,11 @@ class AdvancedAnalyticsAuditEngine:
             before_validation = len(self.ga4_hits)
             try:
                 await gtm_submit_form(primary_form)
-                await gtm_wait_for_ga4(page)
+                await gtm_wait_for_ga4(
+                    page,
+                    hits_accessor=lambda: self.ga4_hits[before_validation:],
+                    phase=GTM_FORM_PHASE_VALIDATION,
+                )
             except Exception:
                 pass
             validation_hits = self.ga4_hits[before_validation:]
@@ -4434,7 +4449,11 @@ class AdvancedAnalyticsAuditEngine:
             try:
                 await gtm_fill_form_for_complete(primary_form)
                 await gtm_submit_form(primary_form)
-                await gtm_wait_for_ga4(page)
+                await gtm_wait_for_ga4(
+                    page,
+                    hits_accessor=lambda: self.ga4_hits[before_complete:],
+                    phase=GTM_FORM_PHASE_COMPLETE,
+                )
             except Exception:
                 pass
             complete_hits = self.ga4_hits[before_complete:]
@@ -5226,7 +5245,7 @@ class AdvancedAnalyticsAuditEngine:
         title_lower = scenario_title.lower()
         
         # Tag Presence Audit (1.5×)
-        if id_lower in ['adobe_analytics_beacons', 'adobe_analytics_js', 'adobe_launch', 'gtm_tag_presence']:
+        if id_lower in ['adobe_page_view', 'adobe_analytics_beacons', 'adobe_analytics_js', 'adobe_launch', 'gtm_tag_presence']:
             return 'Tag Presence Audit'
 
         # GTM / GA4 mappings
@@ -5423,7 +5442,7 @@ class AdvancedAnalyticsAuditEngine:
 
         # page_view coverage
         has_page_view = any(ev.get("eventName") == "page_view" for ev in events_for_page)
-        scenarios.append({
+        ga4_page_view_scenario = {
             "scenario_id": "ga4_page_view_coverage",
             "scenario_title": "GA4 page_view coverage",
             "status": "PASS" if has_page_view else "FAIL",
@@ -5440,7 +5459,29 @@ class AdvancedAnalyticsAuditEngine:
                 if not has_page_view
                 else "Keep GA4 page_view firing consistently on this page."
             ),
-        })
+            "interaction_filter_key": "page_load",
+        }
+        from core.interaction.tracking_evidence import (
+            ga4_events_as_datalayer_pushes,
+            stamp_page_load_observed_evidence,
+        )
+
+        ga4_page_view_scenario = stamp_page_load_observed_evidence(
+            ga4_page_view_scenario,
+            beacons=[
+                str(ev.get("url") or "").strip()
+                for ev in events_for_page
+                if isinstance(ev, dict) and str(ev.get("url") or "").strip()
+            ],
+            datalayer_pushes=[
+                dict(push)
+                for push in (getattr(self, "_audit_data_layer_pushes", None) or [])
+                if isinstance(push, dict)
+            ],
+            fallback_pushes=ga4_events_as_datalayer_pushes(events_for_page),
+            data_layer_namespace="dataLayer",
+        )
+        scenarios.append(ga4_page_view_scenario)
 
         # duplicate events — use initial page-load /g/collect requests only (scroll reload excluded)
         dup_source = getattr(self, "_page_load_ga4_hits", None) or ga4_events
@@ -5553,247 +5594,85 @@ class AdvancedAnalyticsAuditEngine:
         challenge_detected = bool(detection_results.get("challenge_detected", False))
         challenge_reason = detection_results.get("challenge_reason") or "Automated session likely hit anti-bot/interstitial content."
         
-        # Adobe Analytics Beacons
-        scenarios.append({
-            "scenario_id": "adobe_analytics_beacons",
-            "scenario_title": "Adobe Analytics Beacons Detection",
-            "status": (
-                "PASS"
-                if detection_results['adobe_analytics_beacons']
-                else ("WARN" if challenge_detected else "FAIL")
-            ),
-            # Strictly use /b/ss/ calls for Adobe Analytics beacons (Launch/AppMeasurement).
-            "evidence": (
-                detection_results.get('ss_beacon_urls', [])
-                if detection_results['adobe_analytics_beacons']
-                else (detection_results.get("challenge_signals", []) if challenge_detected else [])
-            ),
-            "details": (
-                f"Found {len(detection_results.get('ss_beacon_urls', []))} Adobe Analytics beacons"
-                if detection_results['adobe_analytics_beacons']
-                else (
-                    f"Beacon detection inconclusive due to challenge/interstitial response. {challenge_reason}"
-                    if challenge_detected
-                    else "No Adobe Analytics beacons found"
-                )
-            ),
-            "recommendation": (
-                "Adobe Analytics beacons are properly configured"
-                if detection_results['adobe_analytics_beacons']
-                else (
-                    "Re-run this page with lower concurrency or retry manually; likely anti-bot/interstitial response."
-                    if challenge_detected
-                    else "Implement Adobe Analytics beacon tracking"
-                )
-            )
-        })
-        
-        # Adobe Analytics JavaScript
-        scenarios.append({
-            "scenario_id": "adobe_analytics_js",
-            "scenario_title": "Adobe Analytics JavaScript Objects",
-            "status": (
-                "PASS"
-                if detection_results['adobe_analytics_js']
-                else ("WARN" if challenge_detected else "FAIL")
-            ),
-            "evidence": (
-                [
-                    f"window.s: {detection_results['js_objects'].get('hasS', False)}",
-                    f"AppMeasurement: {detection_results['js_objects'].get('hasAppMeasurement', False)}",
-                ]
-                if detection_results['adobe_analytics_js']
-                else (detection_results.get("challenge_signals", []) if challenge_detected else [])
-            ),
-            "details": (
-                f"JavaScript objects detected: s={detection_results['js_objects'].get('hasS', False)}, AppMeasurement={detection_results['js_objects'].get('hasAppMeasurement', False)}"
-                if detection_results['adobe_analytics_js']
-                else (
-                    f"JavaScript object detection inconclusive due to challenge/interstitial response. {challenge_reason}"
-                    if challenge_detected
-                    else "No Adobe Analytics JavaScript objects found"
-                )
-            ),
-            "recommendation": (
-                "Adobe Analytics JavaScript is properly loaded"
-                if detection_results['adobe_analytics_js']
-                else (
-                    "Re-run this page with lower concurrency or retry manually; likely anti-bot/interstitial response."
-                    if challenge_detected
-                    else "Load Adobe Analytics JavaScript library"
-                )
-            )
-        })
-        
-        launch_script_count = len(detection_results.get("launch_scripts") or [])
-        js_objects = detection_results.get("js_objects") or {}
-        launch_via_satellite = bool(js_objects.get("hasSatellite"))
-        # Adobe Launch Container
-        scenarios.append({
-            "scenario_id": "adobe_launch",
-            "scenario_title": "Adobe Launch Container",
-            "status": (
-                "PASS"
-                if detection_results['adobe_launch']
-                else ("WARN" if challenge_detected else "FAIL")
-            ),
-            "evidence": (
-                detection_results['launch_scripts']
-                if detection_results['adobe_launch']
-                else (detection_results.get("challenge_signals", []) if challenge_detected else [])
-            ),
-            "details": (
-                (
-                    f"Found {launch_script_count} Launch script(s)"
-                    if launch_script_count > 0
-                    else "Adobe Launch container detected via _satellite (Launch script loaded at runtime)"
-                    if launch_via_satellite
-                    else "Adobe Launch container detected"
-                )
-                if detection_results['adobe_launch']
-                else (
-                    f"Launch container detection inconclusive due to challenge/interstitial response. {challenge_reason}"
-                    if challenge_detected
-                    else "No Adobe Launch container found"
-                )
-            ),
-            "recommendation": (
-                "Adobe Launch container is properly configured"
-                if detection_results['adobe_launch']
-                else (
-                    "Re-run this page with lower concurrency or retry manually; likely anti-bot/interstitial response."
-                    if challenge_detected
-                    else "Implement Adobe Launch container"
-                )
-            )
-        })
-        
-        # Adobe DTM (Legacy)
-        scenarios.append({
-            "scenario_id": "adobe_dtm",
-            "scenario_title": "Adobe DTM (Legacy)",
-            "status": "FAIL" if detection_results['adobe_dtm'] else "PASS",
-            "evidence": detection_results['dtm_scripts'] if detection_results['adobe_dtm'] else [],
-            "details": f"Found {len(detection_results['dtm_scripts'])} DTM scripts - DTM is deprecated" if detection_results['adobe_dtm'] else "No Adobe DTM detected - using modern implementation",
-            "recommendation": "Migrate from Adobe DTM to Adobe Launch" if detection_results['adobe_dtm'] else "Adobe DTM not detected - good"
-        })
-        
-        # Multiple Server Call Analysis
-        if detection_results['multiple_server_call_analysis'] and detection_results['multiple_server_call_analysis']['has_issue']:
-            msc = detection_results['multiple_server_call_analysis']
-            scenarios.append({
-                "scenario_id": "multiple_server_calls",
-                "scenario_title": "Multiple Server Call Analysis",
-                "status": "FAIL" if msc['severity'] == 'CRITICAL' else "WARN",
-                "evidence": [
-                    f"Total beacons: {msc['total_beacons']}",
-                    f"Page-view beacons (s.t): {msc.get('page_view_beacons', 0)}",
-                    f"Link beacons (s.tl): {msc.get('link_beacons', 0)}",
-                ],
-                "details": f"Root cause: {msc['root_cause']}",
-                "recommendation": "; ".join(msc['recommendations'][:2])
-            })
-        else:
-            msc = detection_results.get('multiple_server_call_analysis') or {}
-            page_view_count = msc.get('page_view_beacons', 0)
-            link_count = msc.get('link_beacons', 0)
-            scenarios.append({
-                "scenario_id": "multiple_server_calls",
-                "scenario_title": "Multiple Server Call Analysis",
-                "status": "PASS",
-                "evidence": [
-                    f"Page-view beacons (s.t): {page_view_count}",
-                    f"Link beacons (s.tl): {link_count}",
-                ],
-                "details": msc.get(
-                    'message',
-                    'No duplicate page-view beacons detected',
-                ),
-                "recommendation": "Adobe Analytics page-view beacon configuration is optimal"
-            })
-        
-        # RSID Detection
-        scenarios.append({
-            "scenario_id": "rsid_detection",
-            "scenario_title": "RSID Detection and Validation",
-            "status": "PASS" if len(detection_results['rsids_found']) > 0 else "FAIL",
-            "evidence": detection_results['rsids_found'],
-            "details": f"Found {len(detection_results['rsids_found'])} RSID(s): {', '.join(detection_results['rsids_found'])}" if detection_results['rsids_found'] else "No RSID found in beacons",
-            "recommendation": "RSID is properly configured" if detection_results['rsids_found'] else "Add RSID to Adobe Analytics configuration"
-        })
+        # Single combined Adobe page-view check: one /b/ss/ page-view beacon that
+        # carries an RSID and a PageName. Replaces the former separate infrastructure
+        # rows (beacons / JS objects / Launch container / DTM / multiple calls / RSID /
+        # multiple report suite / PageName).
+        ss_beacon_urls = detection_results.get('ss_beacon_urls') or []
+        rsids_found = detection_results.get('rsids_found') or []
+        pagenames_found = [
+            str(p).strip()
+            for p in (detection_results.get('pagenames_found') or [])
+            if str(p or "").strip()
+        ]
+        unique_pagenames = list(dict.fromkeys(pagenames_found))
 
-        # Multiple Report Suite (MRS) Detection - explicit per-URL scenario
-        try:
-            rsids = detection_results.get('rsids_found', []) or []
-            mrs_status = "FAIL" if len(rsids) > 1 else "PASS"
-            mrs_details = (
-                f"Multiple report suites detected on the same page: {', '.join(rsids)}"
-                if len(rsids) > 1
-                else "Single (or no) report suite detected"
-            )
-            # normalize url: ensure https, strip fragments/query
-            normalized_url = (
-                detection_results.get("url")
-                or detection_results.get("page_url")
-                or detection_results.get("final_url")
-                or ""
-            )
-            if normalized_url and not normalized_url.startswith(("http://", "https://")):
-                normalized_url = f"https://{normalized_url}"
-            mrs_evidence = [
-                f"RSIDs: {', '.join(rsids) if rsids else 'none'}",
-                f"__METADATA_SOURCE_URL__:{normalized_url}__"
-            ]
+        has_beacon = len(ss_beacon_urls) > 0
+        has_rsid = len(rsids_found) > 0
+        has_pagename = len(unique_pagenames) > 0
 
-            scenarios.append({
-                "scenario_id": "multiple_report_suite",
-                "scenario_title": "Multiple Report Suite",
-                "status": mrs_status,
-                "evidence": mrs_evidence,
-                "details": mrs_details,
-                "recommendation": "Ensure only one report suite is active per page" if mrs_status == "FAIL" else "No action required",
-                "source_url": normalized_url
-            })
-        except Exception:
-            # Do not block audit if MRS scenario creation fails
-            pass
-        
-        # PageName Detection
-        # Deduplicate pagenames AFTER all beacons have been analyzed
-        # This happens at scenario creation time, not during beacon collection
-        all_pagenames = detection_results['pagenames_found']  # Contains all pagenames from all beacons
-        
-        # Deduplicate while preserving order (first occurrence kept)
-        unique_pagenames = []
-        seen_pagenames = set()
-        for pagename in all_pagenames:
-            # Normalize pagename for comparison (strip whitespace, handle URL encoding)
-            normalized = pagename.strip() if pagename else ""
-            if normalized and normalized not in seen_pagenames:
-                unique_pagenames.append(normalized)
-                seen_pagenames.add(normalized)
-        
-        # Calculate counts
-        unique_count = len(unique_pagenames)
-        total_count = len(all_pagenames)
-        
-        # Build details string showing unique count and names
-        if unique_pagenames:
-            details_text = f"Found {unique_count} unique PageName(s)"
-            if total_count > unique_count:
-                details_text += f" (from {total_count} total beacon(s))"
-            details_text += f": {', '.join(unique_pagenames)}"
+        missing_parts = []
+        if not has_beacon:
+            missing_parts.append("page-view beacon (/b/ss/)")
+        if not has_rsid:
+            missing_parts.append("RSID")
+        if not has_pagename:
+            missing_parts.append("PageName")
+
+        if not missing_parts:
+            page_view_status = "PASS"
+            page_view_details = (
+                f"Adobe Analytics page view captured — RSID: {', '.join(rsids_found)}; "
+                f"PageName: {', '.join(unique_pagenames)}"
+            )
+            page_view_recommendation = "Adobe Analytics page-view tracking is properly configured"
+        elif challenge_detected and not has_beacon:
+            page_view_status = "WARN"
+            page_view_details = (
+                f"Page-view detection inconclusive due to challenge/interstitial response. {challenge_reason}"
+            )
+            page_view_recommendation = (
+                "Re-run this page with lower concurrency or retry manually; likely anti-bot/interstitial response."
+            )
         else:
-            details_text = "No PageName found in beacons"
-        
-        scenarios.append({
-            "scenario_id": "pagename_detection",
-            "scenario_title": "PageName Detection and Validation",
-            "status": "PASS" if unique_count > 0 else "FAIL",
-            "evidence": all_pagenames,  # Keep all pagenames in evidence for debugging
-            "details": details_text,  # Display only unique pagenames
-            "recommendation": "PageName is properly configured" if unique_count > 0 else "Add PageName to Adobe Analytics configuration"
-        })
+            page_view_status = "FAIL"
+            page_view_details = (
+                "Adobe Analytics page view incomplete — missing: " + ", ".join(missing_parts)
+            )
+            page_view_recommendation = (
+                "Send one Adobe Analytics page-view beacon on load with the report suite (RSID) "
+                "and pageName set"
+            )
+
+        page_view_evidence = list(ss_beacon_urls)
+        page_view_evidence.extend(f"RSID: {rsid}" for rsid in rsids_found)
+        page_view_evidence.extend(f"PageName: {name}" for name in unique_pagenames)
+        if not page_view_evidence and challenge_detected:
+            page_view_evidence = list(detection_results.get("challenge_signals") or [])
+
+        page_view_scenario = {
+            "scenario_id": "adobe_page_view",
+            "scenario_title": "Adobe Analytics Page View",
+            "status": page_view_status,
+            "evidence": page_view_evidence,
+            "details": page_view_details,
+            "recommendation": page_view_recommendation,
+            "interaction_filter_key": "page_load",
+        }
+        # Stamp crawled DL pushes (+ any page-view beacons) so Auto Heal can
+        # authorize site_observed contracts without requiring saved Define Goals.
+        from core.interaction.tracking_evidence import stamp_page_load_observed_evidence
+
+        page_view_scenario = stamp_page_load_observed_evidence(
+            page_view_scenario,
+            beacons=list(ss_beacon_urls or []),
+            datalayer_pushes=[
+                dict(push)
+                for push in (getattr(self, "_audit_data_layer_pushes", None) or [])
+                if isinstance(push, dict)
+            ],
+        )
+        scenarios.append(page_view_scenario)
         
         # Button Click Tracking (CTA Analysis)
         if cta_results:
@@ -5882,7 +5761,7 @@ class AdvancedAnalyticsAuditEngine:
             scenarios.append(self._build_scroll_depth_scenario(scroll_results))
         extra_scroll = getattr(self, "_scroll_subtype_scenario_results", None) or []
         if extra_scroll:
-            scenarios.extend(extra_scroll)
+            scenarios.extend(self._finalize_scroll_subtype_scenarios(extra_scroll))
         
         return scenarios
 
@@ -5932,13 +5811,18 @@ class AdvancedAnalyticsAuditEngine:
         websdk_scroll = scroll_results.get('websdk_scroll_count', 0)
         ga4_scroll = scroll_results.get('ga4_scroll_count', 0)
         ga4_percents = scroll_results.get('ga4_scroll_percents', []) or []
+        aa_percents = scroll_results.get('adobe_aa_scroll_percents', []) or []
         ws_ms_summary = (scroll_results.get("websdk_scroll_milestones_summary") or "").strip()
         ga4_ms_summary = (scroll_results.get("ga4_scroll_milestones_summary") or "").strip()
         aa_ms_summary = (scroll_results.get("adobe_aa_scroll_milestones_summary") or "").strip()
+        dl_ms_summary = (scroll_results.get("datalayer_scroll_milestones_summary") or "").strip()
+        aa_all_ms = bool(scroll_results.get("adobe_aa_scroll_milestones_all_met"))
         if scroll_result == "PASS":
             status = "PASS"
         elif scroll_result == "WARN":
             status = "WARN"
+        elif scroll_result == "INFO":
+            status = "INFO"
         else:
             status = "FAIL"
 
@@ -5960,6 +5844,12 @@ class AdvancedAnalyticsAuditEngine:
                 details = f"{details}. {aa_ms_summary}"
             elif websdk_scroll > 0 and ws_ms_summary:
                 details = f"{details}. {ws_ms_summary}"
+        elif status == "INFO" and audit_mode == "adobe_launch":
+            details = (
+                "Adobe Launch scroll depth tracking is Not Present for this page "
+                "(no Adobe Analytics /b/ss/ scroll beacon observed). "
+                "GA4/GTM signals are ignored for Launch audits."
+            )
         elif status == "WARN":
             if session_uplift:
                 details = (
@@ -5975,10 +5865,17 @@ class AdvancedAnalyticsAuditEngine:
                 sp = session_ev.get("ga4_session_scroll_percents") or []
                 if sp:
                     details = f"{details} Parsed depth values from session hits: {', '.join(sp)}."
+            elif audit_mode == "adobe_launch":
+                details = (
+                    "Scroll depth analysis completed; not all 25/50/75/100% milestones were "
+                    "observed in Adobe Analytics pev2 scroll hits."
+                )
             else:
                 details = "Scroll depth analysis completed; not all 25/50/75/100% milestones were observed in GA4 payloads."
             if audit_mode == "gtm" and ga4_ms_summary:
                 details = f"{details} {ga4_ms_summary}"
+            elif audit_mode == "adobe_launch" and aa_pev2_scroll > 0 and aa_ms_summary:
+                details = f"{details} Adobe AA pev2 depth: {aa_ms_summary}."
             elif aa_pev2_scroll > 0 and aa_ms_summary:
                 details = f"{details} {aa_ms_summary}"
             elif websdk_scroll > 0 and ws_ms_summary:
@@ -5989,11 +5886,23 @@ class AdvancedAnalyticsAuditEngine:
                     "Scroll-classified GA4 hits were seen but no 25/50/75/100% depth milestones were confirmed. "
                     + (ga4_ms_summary or "Milestone summary unavailable.")
                 )
+            elif audit_mode == "adobe_launch" and aa_pev2_scroll > 0 and not aa_all_ms:
+                details = (
+                    "Scroll-classified Adobe /b/ss/ pev2 hits were seen but not all "
+                    "25/50/75/100% depth milestones were confirmed. "
+                    + (aa_ms_summary or "Milestone summary unavailable.")
+                )
             elif audit_mode == "adobe_launch" and aa_scroll > 0 and aa_pev2_scroll == 0:
                 details = (
                     "Scroll depth analysis: Adobe /b/ss/ calls were seen while scrolling, "
                     "but no beacon had pev2 indicating a scroll hit (e.g. pev2=scroll 75). "
                     f"AA /b/ss/ calls={aa_scroll}, pev2 scroll hits={aa_pev2_scroll}."
+                )
+            elif audit_mode == "adobe_launch":
+                details = (
+                    "Scroll depth analysis: no Adobe Analytics scroll-depth beacons were detected "
+                    "after automated scrolling. "
+                    f"Adobe Analytics scroll calls={aa_scroll}, pev2 scroll hits={aa_pev2_scroll}."
                 )
             else:
                 details = (
@@ -6007,6 +5916,8 @@ class AdvancedAnalyticsAuditEngine:
 
         if status == "PASS":
             ui_details = "Scroll depth milestones were captured while scrolling this page."
+        elif status == "INFO":
+            ui_details = "Adobe Launch scroll depth tracking is Not Present on this page."
         elif status == "WARN":
             ui_details = (
                 "Scroll calls were observed, but scroll depth milestones (25%, 50%, 75%, and 100%) "
@@ -6015,14 +5926,23 @@ class AdvancedAnalyticsAuditEngine:
         else:
             ui_details = "No scroll tracking call occurred while scrolling this page."
 
-        evidence = [
-            f"Scroll events: {scroll_events}",
-            f"Adobe Analytics: {aa_scroll}",
-            f"Adobe Analytics pev2 scroll: {aa_pev2_scroll}",
-            f"WebSDK: {websdk_scroll}",
-            f"GA4: {ga4_scroll}",
-            f"GA4 percents: {', '.join([str(p) for p in ga4_percents]) if ga4_percents else 'N/A'}",
-        ]
+        if audit_mode == "adobe_launch":
+            evidence = [
+                f"Scroll events: {scroll_events}",
+                f"Adobe Analytics: {aa_scroll}",
+                f"Adobe Analytics pev2 scroll: {aa_pev2_scroll}",
+                f"Adobe AA scroll percents: {', '.join(str(p) for p in aa_percents) if aa_percents else 'N/A'}",
+            ]
+        else:
+            evidence = [
+                f"Scroll events: {scroll_events}",
+                f"Adobe Analytics: {aa_scroll}",
+                f"Adobe Analytics pev2 scroll: {aa_pev2_scroll}",
+                f"Adobe AA scroll percents: {', '.join(str(p) for p in aa_percents) if aa_percents else 'N/A'}",
+                f"WebSDK: {websdk_scroll}",
+                f"GA4: {ga4_scroll}",
+                f"GA4 percents: {', '.join([str(p) for p in ga4_percents]) if ga4_percents else 'N/A'}",
+            ]
         if session_uplift and int(session_ev.get("scroll_hit_count") or 0) > 0:
             evidence.append(
                 "Session uplift: scroll-classified GA4 hit(s) matched this page URL outside the scroll-only window."
@@ -6039,6 +5959,11 @@ class AdvancedAnalyticsAuditEngine:
         if audit_mode == "gtm":
             if ga4_ms_summary:
                 evidence.append(f"GA4 depth milestones: {ga4_ms_summary}")
+        elif audit_mode == "adobe_launch":
+            if aa_ms_summary:
+                evidence.append(f"Adobe AA pev2 depth milestones: {aa_ms_summary}")
+            if dl_ms_summary:
+                evidence.append(f"Data layer scroll depth milestones: {dl_ms_summary}")
         else:
             if aa_pev2_scroll > 0 and aa_ms_summary:
                 evidence.append(f"Adobe AA pev2 depth milestones: {aa_ms_summary}")
@@ -6046,12 +5971,27 @@ class AdvancedAnalyticsAuditEngine:
                 evidence.append(f"WebSDK depth milestones: {ws_ms_summary}")
 
         rec_pass = "Scroll tracking is working properly"
+        rec_info = (
+            "No Adobe Launch scroll depth implementation was detected for this interaction. "
+            "Configure a Launch rule on the site's adobeDataLayer scroll event if tracking is required."
+        )
         rec_warn = (
-            "GA4 scroll events did not cover all depth milestones; ensure percent_scrolled (or equivalent) "
-            "is sent for 25%, 50%, 75%, and 100% as users scroll."
+            "Scroll depth events did not cover all milestones; ensure scroll percentage "
+            "(25%, 50%, 75%, and 100%) is sent in the data layer and reflected in Adobe "
+            "Analytics pev2 scroll hits (e.g. pev2=scroll 75) as users scroll."
+            if audit_mode == "adobe_launch"
+            else "GA4 scroll events did not cover all depth milestones; ensure percent_scrolled "
+            "(or equivalent) is sent for 25%, 50%, 75%, and 100% as users scroll."
         )
         rec_fail = "Implement or fix scroll depth tracking"
-        recommendation = rec_pass if status == "PASS" else rec_warn if status == "WARN" else rec_fail
+        if status == "PASS":
+            recommendation = rec_pass
+        elif status == "INFO":
+            recommendation = rec_info
+        elif status == "WARN":
+            recommendation = rec_warn
+        else:
+            recommendation = rec_fail
 
         scenario = {
             "scenario_id": "scroll_depth_tracking",
@@ -6075,8 +6015,46 @@ class AdvancedAnalyticsAuditEngine:
             scenario = enrich_scroll_scenario_prescriptive(
                 scenario,
                 scroll_events=scroll_results.get("scroll_events") or [],
+                datalayer_pushes=self._audit_data_layer_pushes or [],
                 platform=platform,
             )
+            # Site adobeDataLayer scroll exists but Launch did not send AA → healable FAIL.
+            # No Adobe site event and no AA → Not Present (INFO); never elevate via GA4.
+            if audit_mode == "adobe_launch":
+                expected_event = str(scenario.get("expected_event_name") or "").strip()
+                event_source = str(scenario.get("expected_event_source") or "").strip()
+                has_site_adobe_event = bool(expected_event) and event_source == "site_crawled"
+                current_status = str(scenario.get("status") or "").upper()
+                if has_site_adobe_event and aa_pev2_scroll == 0 and current_status == "INFO":
+                    scenario["status"] = "FAIL"
+                    scenario["details"] = (
+                        f"Site pushes adobeDataLayer event '{expected_event}' on scroll, "
+                        "but no Adobe Launch Analytics /b/ss/ pev2 scroll beacon was observed."
+                    )
+                    scenario["ui_details"] = (
+                        "Scroll data-layer event is present, but Adobe Launch did not send "
+                        "an Analytics scroll tracking request."
+                    )
+                    scenario["recommendation"] = (
+                        f"Wire an Adobe Launch rule to adobeDataLayer event '{expected_event}' "
+                        "and send an Analytics link beacon with scroll depth."
+                    )
+                elif (
+                    not has_site_adobe_event
+                    and aa_scroll == 0
+                    and aa_pev2_scroll == 0
+                    and current_status == "FAIL"
+                ):
+                    scenario["status"] = "INFO"
+                    scenario["details"] = (
+                        "Adobe Launch scroll depth tracking is Not Present for this page "
+                        "(no adobeDataLayer scroll event and no Adobe Analytics scroll beacon). "
+                        "GA4/GTM signals are ignored for Launch audits."
+                    )
+                    scenario["ui_details"] = (
+                        "Adobe Launch scroll depth tracking is Not Present on this page."
+                    )
+                    scenario["recommendation"] = rec_info
         else:
             from core.interaction.tracking_evidence import attach_observed_tracking_evidence
 
@@ -6087,11 +6065,29 @@ class AdvancedAnalyticsAuditEngine:
                 }
                 for event in (scroll_results.get("scroll_events") or [])
                 if isinstance(event, dict) and str(event.get("url") or "").strip()
+                and (
+                    audit_mode != "adobe_launch"
+                    or str(event.get("type") or "") != "GA4"
+                )
             ]
             if scroll_beacons:
                 scenario = attach_observed_tracking_evidence(scenario, beacons=scroll_beacons)
 
         return scenario
+
+    def _finalize_scroll_subtype_scenarios(
+        self, subtype_scenarios: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        from core.interaction.probes.prescriptive_probe import (
+            enrich_scroll_subtype_scenarios_prescriptive,
+        )
+
+        return enrich_scroll_subtype_scenarios_prescriptive(
+            subtype_scenarios,
+            page_datalayer_pushes=self._audit_data_layer_pushes or [],
+            discovery_mode=getattr(self, "discovery_mode", "off") or "off",
+            audit_type=self.audit_type or "launch",
+        )
     
     def _generate_evidence_summary(self, detection_results: Dict[str, Any], url: str) -> Dict[str, Any]:
         """Generate evidence summary"""
@@ -6346,6 +6342,7 @@ class AdvancedAnalyticsAuditEngine:
                 url,
                 self.audit_logger,
                 self.audit_session_id,
+                emit_interaction_scenarios_on_zero_success=True,
                 include_nav_ctas=include_nav_ctas,
                 prescriptive_mode=prescriptive_mode,
                 platform=platform,
@@ -6423,10 +6420,15 @@ class AdvancedAnalyticsAuditEngine:
 
     async def _run_scroll_depth_analysis(self, url: str) -> Optional[Dict[str, Any]]:
         """Run scroll depth analysis using the scroll depth analyzer on the existing page"""
-        try:
-            self.audit_logger.info("Starting scroll depth analysis...")
-            from .scroll_depth_analyzer import run_scroll_depth_analysis
+        from core.interaction.scroll_engine import run_scroll_depth_analysis
+        from core.interaction.scroll_probes.scroll_subtype_probes import (
+            run_scroll_subtype_audits,
+            scroll_subtype_keys_for_scope,
+        )
 
+        self.audit_logger.info("Starting scroll depth analysis...")
+
+        try:
             # Ensure URL has protocol
             if not url.startswith(('http://', 'https://')):
                 url = f"https://{url}"
@@ -6476,27 +6478,49 @@ class AdvancedAnalyticsAuditEngine:
             )
             results = None
             if run_vertical:
-                results = await run_scroll_depth_analysis(
-                    self.page, url, self.audit_logger, audit_mode=mode
-                )
-            from core.interaction.scroll_probes.scroll_subtype_probes import (
-                run_scroll_subtype_audits,
-                scroll_subtype_keys_for_scope,
-            )
+                try:
+                    await self._merge_data_layer_pushes_from_page()
+                    results = await run_scroll_depth_analysis(
+                        self.page, url, self.audit_logger, audit_mode=mode
+                    )
+                    if results is not None:
+                        from core.interaction.scroll_engine import merge_scroll_datalayer_milestones
+
+                        results = merge_scroll_datalayer_milestones(
+                            results, self._audit_data_layer_pushes or []
+                        )
+                except Exception as vertical_exc:
+                    self.audit_logger.error(
+                        f"Vertical scroll depth analysis failed: {vertical_exc}"
+                    )
+                    logger.error(f"Vertical scroll depth analysis failed: {vertical_exc}")
 
             subtype_keys = scroll_subtype_keys_for_scope(scope_keys)
             if scope_keys is not None:
                 subtype_keys = {k for k in subtype_keys if k in scope_keys}
             if subtype_keys:
-                self._scroll_subtype_scenario_results = await run_scroll_subtype_audits(
-                    self.page,
-                    url=url,
-                    audit_logger=self.audit_logger,
-                    subtype_keys=subtype_keys,
-                )
+                try:
+                    self._scroll_subtype_scenario_results = await run_scroll_subtype_audits(
+                        self.page,
+                        url=url,
+                        audit_logger=self.audit_logger,
+                        subtype_keys=subtype_keys,
+                        audit_mode=mode,
+                    )
+                except Exception as subtype_exc:
+                    self.audit_logger.error(
+                        f"Scroll subtype analysis failed: {subtype_exc}"
+                    )
+                    logger.error(f"Scroll subtype analysis failed: {subtype_exc}")
+
             if results is not None:
                 self.audit_logger.info(
                     f"Scroll depth analysis completed: result={results.get('result')} events={results.get('scroll_events_count', 0)}"
+                )
+            elif self._scroll_subtype_scenario_results:
+                self.audit_logger.info(
+                    "Scroll depth analysis: vertical scroll skipped or failed; "
+                    f"{len(self._scroll_subtype_scenario_results)} subtype probe(s) completed"
                 )
             return results
         except Exception as e:

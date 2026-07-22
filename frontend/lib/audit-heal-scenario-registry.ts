@@ -29,6 +29,8 @@ export type HealScenarioRow = {
   gap_code?: string | null
   expected_contract?: Record<string, unknown> | null
   observed_contract?: Record<string, unknown> | null
+  contract_provenance?: Record<string, unknown> | null
+  discovery_id?: string | null
   element_context?: Record<string, unknown> | null
   element_metadata?: Record<string, unknown> | null
   prescriptive_mode?: boolean

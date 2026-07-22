@@ -106,7 +106,7 @@ const router = createBrowserRouter([
       { path: "xrapper/process/:id", element: <LegacyValidateProcessRedirect /> },
       { path: "xrapper/results", element: <Navigate to="/validate/results" replace /> },
 
-      // { path: "approvals", lazy: lazyPage(() => import("@/app/approvals/page")) },
+      { path: "approvals", lazy: lazyPage(() => import("@/app/approvals/page")) },
       { path: "settings", lazy: lazyPage(() => import("@/app/settings/page")) },
       { path: "debug", lazy: lazyPage(() => import("@/app/debug/page")) },
       { path: "*", lazy: lazyPage(() => import("@/app/not-found/page")) },

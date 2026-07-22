@@ -1,16 +1,19 @@
 """Tests for shared prescriptive probe helpers."""
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 from core.interaction.discovery.platform_utils import prescriptive_probe_context
 from core.interaction.probes.prescriptive_probe import (
+    evaluate_probe_interaction,
     enrich_cta_scenario_prescriptive,
     enrich_form_scenario_prescriptive,
     enrich_gtm_cta_scenario_prescriptive,
     enrich_scroll_scenario_prescriptive,
 )
 from core.contract.comparator import GAP_MISSING_DATALAYER, GAP_MISSING_TRACKING
+from core.contract.generator import TrackingContract
 
 
 @dataclass
@@ -18,6 +21,8 @@ class _WorkerStub:
     tracking_calls: int = 0
     link_beacons: List[Dict[str, str]] = field(default_factory=list)
     inventory_item: Optional[Dict] = None
+    selector_info: Optional[Dict] = None
+    datalayer_pushes: List[Dict] = field(default_factory=list)
 
 
 def test_prescriptive_probe_context_launch():
@@ -30,6 +35,66 @@ def test_prescriptive_probe_context_gtm_enabled():
     prescriptive, platform = prescriptive_probe_context("prescriptive", "gtm")
     assert prescriptive is True
     assert platform == "gtm"
+
+
+def test_missing_site_event_keeps_blueprint_contract_for_technical_fix(monkeypatch):
+    contract = TrackingContract(
+        interaction_filter_key="dropdown",
+        platform="adobe_launch",
+        expected_datalayer_push={
+            "event": "dropdownInteraction",
+            "click": {"label": "Products"},
+        },
+        datalayer_event_name="dropdownInteraction",
+        datalayer_root="click",
+        event_trigger_type="click",
+        beacon_type="link",
+        required_field_paths=["click.label"],
+    )
+
+    class _Capture:
+        beacons = []
+        datalayer_pushes = []
+        datalayer_candidates = []
+        capture_window = {}
+        tracking_count = 0
+
+    async def _capture(*_args, **_kwargs):
+        return _Capture()
+
+    async def _action():
+        return None
+
+    monkeypatch.setattr(
+        "core.interaction.probes.prescriptive_probe.generate_contract",
+        lambda *_args, **_kwargs: contract,
+    )
+    monkeypatch.setattr(
+        "core.interaction.probes.prescriptive_probe.capture_tracking_during",
+        _capture,
+    )
+
+    scenario = asyncio.run(
+        evaluate_probe_interaction(
+            object(),
+            _action,
+            scenario_id="dropdown_menu_tracking",
+            scenario_title="Dropdown Menu Tracking",
+            interaction_filter_key="dropdown",
+            element={"control_label": "Products", "selector": "#products"},
+            prescriptive_mode=True,
+            platform="adobe_launch",
+            interaction_kind="dropdown",
+            control_label="Products",
+        )
+    )
+
+    assert scenario["status"] == "FAIL"
+    assert scenario["gap_code"] == GAP_MISSING_DATALAYER
+    assert scenario["expected_event_name"] == ""
+    assert scenario["expected_event_source"] == "no_site_event"
+    assert scenario["expected_contract"]["datalayer_event_name"] == "dropdownInteraction"
+    assert scenario["expected_contract"]["scenario_id"] == "dropdown_menu_tracking"
 
 
 def test_enrich_cta_scenario_hero_banner_missing_tracking():
@@ -54,8 +119,11 @@ def test_enrich_cta_scenario_hero_banner_missing_tracking():
     assert enriched["interaction_filter_key"] == "hero_banner"
     assert enriched["status"] == "FAIL"
     assert enriched["gap_code"] == GAP_MISSING_DATALAYER
-    # No site-crawled event and blueprint fallback disabled → no expected contract.
-    assert enriched.get("expected_contract") is None
+    # Audit stays FAIL without a site event, but blueprint contract is kept so
+    # per-element Launch heal can still deploy a scoped rule.
+    contract = enriched.get("expected_contract") or {}
+    assert contract.get("interaction_filter_key") == "hero_banner"
+    assert contract.get("scenario_id") == "cta_interaction_1"
     assert enriched.get("ui_details") == (
         'While clicking "Shop Now" in "Hero banner", no data layer event was observed.'
     )
@@ -262,6 +330,97 @@ def test_enrich_cta_scenario_uses_inventory_metadata_for_card_click():
     assert enriched["interaction_filter_key"] == "card_click"
     assert enriched["element_metadata"]["placement_id"] == "card_listing"
     assert enriched["element_metadata"]["discovery_id"] == "abc123"
+
+
+def test_enrich_cta_scenario_prefers_live_selector_over_inventory():
+    """Phase 1: live build_element_selector wins over discovery crude selector."""
+    scenario = {
+        "scenario_id": "cta_interaction_1",
+        "scenario_title": "Shop Now",
+        "status": "FAIL",
+        "evidence": [],
+        "element_metadata": {
+            "selector": 'a[data-tracking="shop"]',
+            "selector_source": "data",
+            "selector_unique": True,
+        },
+    }
+    enriched = enrich_cta_scenario_prescriptive(
+        scenario,
+        worker_result=_WorkerStub(
+            tracking_calls=0,
+            selector_info={
+                "selector": 'a[data-tracking="shop"]',
+                "source": "data",
+                "unique": True,
+            },
+            inventory_item={
+                "element": {"selector": "a.btn", "tag": "a", "href": "/shop"},
+                "element_metadata": {"placement_id": "hero_banner"},
+            },
+        ),
+        platform="adobe_launch",
+        link_beacons=[],
+    )
+    meta = enriched["element_metadata"]
+    assert meta["selector"] == 'a[data-tracking="shop"]'
+    assert meta["selector_source"] == "data"
+    assert meta["selector_unique"] is True
+    assert meta["placement_id"] == "hero_banner"
+
+
+def test_launch_cta_scenario_stamps_live_selector_metadata():
+    """Non-prescriptive Launch CTA rows also carry live selector fields."""
+    from core.interaction.cta_engine import (
+        WorkerResult,
+        _aggregate_launch_cta_worker_results,
+        _build_launch_cta_analysis_response,
+    )
+
+    results = _aggregate_launch_cta_worker_results(
+        [
+            WorkerResult(
+                worker_id=1,
+                iteration=0,
+                success=False,
+                button_info='<a> "Contact"',
+                tracking_calls=0,
+                has_link_tracking=False,
+                link_type=None,
+                error=None,
+                navigation_occurred=False,
+                popup_detected=False,
+                timeout_occurred=False,
+                inventory_item={
+                    "interaction_filter_key": "text_link",
+                    "element": {"selector": "a.link", "tag": "a", "href": "/contact"},
+                },
+                selector_info={
+                    "selector": 'a[href="/contact"]',
+                    "source": "href",
+                    "unique": True,
+                },
+                link_beacons=[],
+                miss_reason_code="no_tracking_request",
+                miss_reason="No Adobe Analytics `/b/ss/` request",
+            )
+        ]
+    )
+    payload = _build_launch_cta_analysis_response(
+        results,
+        emit_interaction_scenarios_on_zero_success=True,
+    )
+    scenarios = [
+        s
+        for s in payload.get("cta_scenarios") or []
+        if str(s.get("scenario_id") or "").startswith("cta_interaction_")
+    ]
+    assert scenarios
+    meta = scenarios[0].get("element_metadata") or {}
+    assert meta["selector"] == 'a[href="/contact"]'
+    assert meta["selector_source"] == "href"
+    assert meta["selector_unique"] is True
+    assert meta.get("tag") == "a"
 
 
 def test_enrich_form_scenario_missing_tracking():

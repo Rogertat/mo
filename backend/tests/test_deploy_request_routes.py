@@ -19,7 +19,7 @@ from sqlmodel import Session, create_engine
 
 from database import get_db
 from middleware.jwt_auth import get_current_user
-from models import ActivityLogDB, DeployRequestDB, UserDB
+from models import ActivityLogDB, AutotagConfigureDB, DeployRequestDB, ProjectDB, UserDB
 from controllers import deploy_request_controller as deploy_request_routes
 
 BASE = "/api/deploy-requests"
@@ -279,3 +279,177 @@ def test_get_one_access_control(engine):
     assert _client(engine, VIEWER).get(f"{BASE}/{req['id']}").status_code == 200
     others = _client(engine, PUBLISHER).get(f"{BASE}/{req['id']}")
     assert others.status_code == 403  # non-approver, non-owner, non-viewer
+
+
+def test_characterization_heal_payload_preserved_for_approval_replay(engine):
+    """Release 0 — submit stores the verbatim heal trigger body for Approve & Run."""
+    ProjectDB.__table__.create(bind=engine, checkfirst=True)
+    AutotagConfigureDB.__table__.create(bind=engine, checkfirst=True)
+    with Session(engine) as s:
+        s.add(ProjectDB(id=1, title="P1", owner=EDITOR.email, project_domain_url="https://example.com"))
+        s.add(AutotagConfigureDB(id=10, project_id=1, auto_tag_status="connected"))
+        s.commit()
+
+    heal_payload = {
+        "row_keys": ["https://example.com::row1"],
+        "scenario_ids": ["form_start"],
+        "categories": ["Form"],
+        "issue_types": ["Form"],
+        "heal_url": "https://example.com/apply",
+        "publish_environment": "staging",
+        "deploy_all_goals": False,
+        "original_audit_id": 42,
+        "heal_rows": [{"scenario_id": "form_start", "row_key": "row1"}],
+    }
+    data = _submit(
+        engine,
+        user=EDITOR,
+        action="heal",
+        payload=heal_payload,
+        deployment_type="adobe",
+    )
+    assert data["action"] == "heal"
+    assert data["runnable"] is True
+    assert data["payload"] == heal_payload
+    assert data["payload_summary"]["heal_url"] == "https://example.com/apply"
+    assert data["payload_summary"]["scenario_ids"] == ["form_start"]
+
+    fetched = _client(engine, ADMIN).get(f"{BASE}/{data['id']}").json()
+    assert fetched["payload"] == heal_payload
+    assert fetched["payload"]["heal_rows"][0]["scenario_id"] == "form_start"
+
+
+def test_release2_editor_submit_admin_approve_then_run_outcome(engine):
+    """Release 2 — editor files heal → admin approves → consume/run stamps outcome."""
+    from core.governance.deploy_authz import (
+        RUN_COMPLETED,
+        consume_approved_request,
+        record_deploy_request_run_outcome,
+    )
+
+    ProjectDB.__table__.create(bind=engine, checkfirst=True)
+    AutotagConfigureDB.__table__.create(bind=engine, checkfirst=True)
+    with Session(engine) as s:
+        s.add(ProjectDB(id=1, title="P1", owner=EDITOR.email, project_domain_url="https://example.com"))
+        s.add(AutotagConfigureDB(id=10, project_id=1, auto_tag_status="connected"))
+        s.commit()
+
+    heal_payload = {
+        "row_keys": ["https://example.com::row1"],
+        "scenario_ids": ["form_start"],
+        "categories": ["Form"],
+        "issue_types": ["Form"],
+        "heal_url": "https://example.com/apply",
+    }
+    pending = _submit(
+        engine,
+        user=EDITOR,
+        action="heal",
+        payload=heal_payload,
+        deployment_type="adobe",
+    )
+    assert pending["status"] == "pending"
+    assert pending["action"] == "heal"
+    assert pending["runnable"] is True
+    assert pending["run_status"] is None
+
+    approved = _client(engine, ADMIN).post(f"{BASE}/{pending['id']}/approve", json={"comment": "ok"})
+    assert approved.status_code == 200, approved.text
+    body = approved.json()
+    assert body["status"] == "approved"
+    assert body["reviewed_by_email"] == ADMIN.email
+    assert body["run_status"] is None
+
+    with Session(engine) as s:
+        consumed = consume_approved_request(
+            s,
+            pending["id"],
+            config_id=10,
+            action="heal",
+            implementation_id="adobe_impl_run_1",
+        )
+        assert consumed.implementation_id == "adobe_impl_run_1"
+        assert consumed.run_status == "running"
+
+    with Session(engine) as s:
+        ok = record_deploy_request_run_outcome(
+            pending["id"],
+            run_status=RUN_COMPLETED,
+            implementation_id="adobe_impl_run_1",
+            db=s,
+        )
+        assert ok is True
+        row = s.get(DeployRequestDB, pending["id"])
+        assert row.run_status == RUN_COMPLETED
+        assert row.implementation_id == "adobe_impl_run_1"
+        assert row.run_completed_at is not None
+
+    fetched = _client(engine, ADMIN).get(f"{BASE}/{pending['id']}").json()
+    assert fetched["status"] == "approved"
+    assert fetched["run_status"] == "completed"
+    assert fetched["implementation_id"] == "adobe_impl_run_1"
+
+
+def test_release2_rollback_request_follows_same_approval_gate(engine):
+    ProjectDB.__table__.create(bind=engine, checkfirst=True)
+    AutotagConfigureDB.__table__.create(bind=engine, checkfirst=True)
+    with Session(engine) as s:
+        s.add(ProjectDB(id=1, title="P1", owner=EDITOR.email, project_domain_url="https://example.com"))
+        s.add(AutotagConfigureDB(id=10, project_id=1, auto_tag_status="connected"))
+        s.commit()
+
+    pending = _submit(
+        engine,
+        user=EDITOR,
+        action="rollback",
+        payload={"implementation_id": "adobe_impl_1", "include_base": False},
+        deployment_type="adobe",
+    )
+    assert pending["status"] == "pending"
+    assert pending["action"] == "rollback"
+    assert pending["runnable"] is True
+
+    approved = _client(engine, ADMIN).post(f"{BASE}/{pending['id']}/approve", json={})
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "approved"
+    assert approved.json()["action"] == "rollback"
+
+
+def test_release2_cancelled_request_cannot_be_approved_or_consumed(engine):
+    from core.governance.deploy_authz import consume_approved_request
+    from fastapi import HTTPException
+
+    ProjectDB.__table__.create(bind=engine, checkfirst=True)
+    AutotagConfigureDB.__table__.create(bind=engine, checkfirst=True)
+    with Session(engine) as s:
+        s.add(ProjectDB(id=1, title="P1", owner=EDITOR.email, project_domain_url="https://example.com"))
+        s.add(AutotagConfigureDB(id=10, project_id=1, auto_tag_status="connected"))
+        s.commit()
+
+    pending = _submit(
+        engine,
+        user=EDITOR,
+        action="heal",
+        payload={"row_keys": ["r1"], "scenario_ids": ["s1"]},
+    )
+    cancelled = _client(engine, EDITOR).post(f"{BASE}/{pending['id']}/cancel", json={})
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json()["status"] == "cancelled"
+
+    again = _client(engine, ADMIN).post(f"{BASE}/{pending['id']}/approve", json={})
+    assert again.status_code == 409
+
+    with Session(engine) as s:
+        try:
+            consume_approved_request(
+                s,
+                pending["id"],
+                config_id=10,
+                action="heal",
+                implementation_id="should_not_run",
+            )
+            raised = False
+        except HTTPException as exc:
+            raised = True
+            assert exc.status_code == 409
+        assert raised is True

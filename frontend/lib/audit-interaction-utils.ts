@@ -341,23 +341,52 @@ function parseFormLabelFromScenarioTitle(scenarioTitle?: string): string | undef
 function formatLabelWithSection(
   label: string,
   section: string,
-  kind: "control" | "form" = "control"
+  kind: "control" | "form" | "tab" = "control"
 ): string {
   const cleanLabel = String(label || "").trim()
   const cleanSection = String(section || "").trim()
   if (!cleanLabel && !cleanSection) return ""
-  const prefix = kind === "form" ? "form is" : "cta is"
+  const prefix =
+    kind === "form" ? "form is" : kind === "tab" ? "tab is" : "cta is"
   if (cleanSection) {
     return `${prefix} ${cleanLabel || "Unknown"} section is ${cleanSection}`
   }
   return `${prefix} ${cleanLabel}`
 }
 
+type ScopedInteractionUi = {
+  action: string
+  kind: string
+  labelKind: "control" | "tab"
+}
+
+/** Mirrors backend _SCOPED_INTERACTION_UI for detail + metadata copy. */
+const SCOPED_INTERACTION_UI: Record<string, ScopedInteractionUi> = {
+  tabs: { action: "clicking the tab", kind: "tab", labelKind: "tab" },
+  dropdown: { action: "clicking the dropdown menu", kind: "dropdown menu", labelKind: "control" },
+  filters: { action: "clicking the filter", kind: "filter", labelKind: "control" },
+  location: { action: "clicking the location control", kind: "location control", labelKind: "control" },
+  mouseover: { action: "hovering over", kind: "hover target", labelKind: "control" },
+  search: { action: "using the search field", kind: "search field", labelKind: "control" },
+  popup: { action: "opening the pop up menu", kind: "pop up menu", labelKind: "control" },
+  modal_interaction: { action: "interacting with the modal", kind: "modal", labelKind: "control" },
+  alert_popup: { action: "interacting with the alert popup", kind: "alert popup", labelKind: "control" },
+  tooltip: { action: "clicking the tooltip", kind: "tooltip", labelKind: "control" },
+  side_drawer: { action: "opening the side drawer", kind: "side drawer", labelKind: "control" },
+  fullscreen_overlay: {
+    action: "opening the full-screen overlay",
+    kind: "full-screen overlay",
+    labelKind: "control",
+  },
+}
+
+const SCOPED_PROBE_FILTER_KEYS = new Set(Object.keys(SCOPED_INTERACTION_UI))
+
 type ScopedMetadataRule = {
   keys: string[]
   labels: string[]
   scenarioPatterns: RegExp[]
-  labelKind: "control" | "form"
+  labelKind: "control" | "form" | "tab"
 }
 
 const SCOPED_METADATA_RULES: ScopedMetadataRule[] = [
@@ -404,6 +433,36 @@ const SCOPED_METADATA_RULES: ScopedMetadataRule[] = [
     scenarioPatterns: [/^dropdown_menu_tracking/],
     labelKind: "control",
   },
+  {
+    keys: ["tabs"],
+    labels: ["Tabs", "tabs"],
+    scenarioPatterns: [/^tabs_tracking/],
+    labelKind: "tab",
+  },
+  {
+    keys: ["filters"],
+    labels: ["Filters / Category", "filters"],
+    scenarioPatterns: [/^filters_tracking/],
+    labelKind: "control",
+  },
+  {
+    keys: ["popup"],
+    labels: ["Pop up interaction", "popup"],
+    scenarioPatterns: [/^popup_tracking/],
+    labelKind: "control",
+  },
+  {
+    keys: ["location"],
+    labels: ["Location selection", "location"],
+    scenarioPatterns: [/^location_tracking/],
+    labelKind: "control",
+  },
+  {
+    keys: ["search"],
+    labels: ["Search", "search"],
+    scenarioPatterns: [/^internal_search_tracking/, /^search_tracking/],
+    labelKind: "control",
+  },
 ]
 
 function resolveScopedMetadataRule(
@@ -418,6 +477,15 @@ function resolveScopedMetadataRule(
     if (filterKey && rule.keys.includes(filterKey)) return rule
     if (typeLabel && rule.labels.includes(typeLabel)) return rule
     if (rule.scenarioPatterns.some((pattern) => pattern.test(scenarioId))) return rule
+  }
+  if (filterKey && SCOPED_INTERACTION_UI[filterKey]) {
+    const ui = SCOPED_INTERACTION_UI[filterKey]
+    return {
+      keys: [filterKey],
+      labels: [],
+      scenarioPatterns: [new RegExp(`^${filterKey.replace(/_/g, "_")}_tracking`)],
+      labelKind: ui.labelKind,
+    }
   }
   return null
 }
@@ -505,7 +573,7 @@ export function buildScopedInteractionMetadataSummary(
   const formatted = formatLabelWithSection(
     label,
     section,
-    rule.labelKind === "form" ? "form" : "control"
+    rule.labelKind === "form" ? "form" : rule.labelKind === "tab" ? "tab" : "control"
   )
   return formatted || "Not Applicable"
 }
@@ -571,6 +639,17 @@ function resolveAepFormEventFromScenarioId(scenarioId?: string): string {
   return "web.webinteraction.formStart"
 }
 
+/** AEP XDM eventTypes for input-interaction filter keys (mirrors aep/plan.py heal recipes). */
+const AEP_INPUT_FILTER_KEY_EVENTS: Readonly<Record<string, string>> = {
+  text_input: "web.webinteraction.fieldChange",
+  checkbox_selection: "web.webinteraction.fieldChange",
+  radio_button_selection: "web.webinteraction.fieldChange",
+  date_picker: "web.webinteraction.fieldChange",
+  otp_input: "web.webinteraction.fieldChange",
+  file_upload: "web.webinteraction.fileUpload",
+  search: "web.webinteraction.internalSearch",
+}
+
 function resolveAepEventFromFilterKey(
   filterKey: string,
   scenarioId?: string
@@ -580,7 +659,9 @@ function resolveAepEventFromFilterKey(
     return resolveAepFormEventFromScenarioId(scenarioId)
   }
   if (key === "scroll") return "web.webinteraction.scroll"
-  if (key === "search") return "search"
+  if (AEP_INPUT_FILTER_KEY_EVENTS[key]) {
+    return AEP_INPUT_FILTER_KEY_EVENTS[key]
+  }
   if (key === "hover") return "hover"
   if (key === "page_load") return "web.webpagedetails.pageViews"
   if (AEP_CLICK_FILTER_KEYS.has(key)) return "web.webinteraction.linkClicks"
@@ -837,6 +918,67 @@ function resolveDetailControlLabel(
   return "this button"
 }
 
+const SCOPED_PROBE_SCENARIO_RE =
+  /^(tabs_tracking|dropdown_menu_tracking|filters_tracking|location_tracking|popup_tracking|modal_interaction_tracking|alert_popup_tracking|tooltip_tracking|side_drawer_tracking|fullscreen_overlay_tracking)/
+
+function resolveScopedInteractionUi(
+  scenarioId: string,
+  elementMetadata?: Record<string, unknown> | null
+): ScopedInteractionUi {
+  const id = String(scenarioId || "").trim().toLowerCase()
+  const filterKey = String(elementMetadata?.interaction_filter_key || "")
+    .trim()
+    .toLowerCase()
+  if (filterKey && SCOPED_INTERACTION_UI[filterKey]) {
+    return SCOPED_INTERACTION_UI[filterKey]
+  }
+  if (id.includes("tabs")) return SCOPED_INTERACTION_UI.tabs
+  if (id.includes("dropdown")) return SCOPED_INTERACTION_UI.dropdown
+  if (id.includes("filter")) return SCOPED_INTERACTION_UI.filters
+  if (id.includes("popup")) return SCOPED_INTERACTION_UI.popup
+  if (id.includes("location")) return SCOPED_INTERACTION_UI.location
+  if (id.includes("search")) return SCOPED_INTERACTION_UI.search
+  return { action: "interacting with", kind: "control", labelKind: "control" }
+}
+
+function isScopedProbeRow(
+  scenarioId: string,
+  details: string,
+  elementMetadata?: Record<string, unknown> | null
+): boolean {
+  const id = String(scenarioId || "").trim().toLowerCase()
+  const filterKey = String(elementMetadata?.interaction_filter_key || "")
+    .trim()
+    .toLowerCase()
+  if (SCOPED_PROBE_SCENARIO_RE.test(id)) return true
+  if (filterKey && SCOPED_PROBE_FILTER_KEYS.has(filterKey)) return true
+  const label = String(elementMetadata?.control_label || elementMetadata?.text || "").trim()
+  return Boolean(label && /Tracking calls after interaction:\s*\d+/i.test(String(details || "")))
+}
+
+function resolveScopedInteractionActionPhrase(
+  scenarioId: string,
+  elementMetadata?: Record<string, unknown> | null
+): string {
+  return resolveScopedInteractionUi(scenarioId, elementMetadata).action
+}
+
+function formatScopedInteractionTarget(
+  label: string,
+  section: string,
+  scenarioId: string,
+  elementMetadata?: Record<string, unknown> | null
+): string {
+  const cleanLabel = String(label || "").trim()
+  const cleanSection = String(section || "").trim()
+  const kind = resolveScopedInteractionUi(scenarioId, elementMetadata).kind
+
+  if (cleanLabel && cleanSection) return `"${cleanLabel}" in "${cleanSection}"`
+  if (cleanLabel) return `"${cleanLabel}"`
+  if (cleanSection) return `the ${kind} in "${cleanSection}"`
+  return `this ${kind}`
+}
+
 /** Plain-language Detail copy for GTM/Launch audit rows (when ui_details is absent). */
 function renderSimpleAuditDetail(
   scenarioId: string,
@@ -914,16 +1056,42 @@ function renderSimpleAuditDetail(
     /click_to_phone|click_to_whatsapp|image_click|logo_home|card_click|button_click|text_link|cta_tracking|scoped_interaction_/.test(
       id
     )
+  const isScopedProbe =
+    isScopedProbeRow(id, details, elementMetadata)
 
-  if (isClick) {
+  if (isScopedProbe || isClick) {
     const label = resolveDetailControlLabel(details, elementMetadata, scenarioTitle, evidence)
-    const target = label === "this button" ? "the button" : `"${label}"`
+    const section = String(
+      elementMetadata?.section_heading || elementMetadata?.nearest_heading || ""
+    ).trim()
+    const action = isScopedProbe
+      ? resolveScopedInteractionActionPhrase(id, elementMetadata)
+      : "clicking"
+    const target = isScopedProbe
+      ? formatScopedInteractionTarget(label, section, id, elementMetadata)
+      : label === "this button"
+        ? "the button"
+        : `"${label}"`
+
+    const trackingMatch = details.match(/Tracking calls after interaction:\s*(\d+)/i)
+    if (trackingMatch && st === "PASS") {
+      const count = Number.parseInt(trackingMatch[1], 10)
+      const callWord = count === 1 ? nouns.call : nouns.calls
+      if (isScopedProbe) {
+        return `While ${action} ${target}, ${count} ${callWord} were observed.`
+      }
+      return `While clicking ${target}, ${count} ${callWord} were observed.`
+    }
 
     if (/Expected GA4\/data layer event/i.test(blob)) {
       if (/observed:/i.test(blob) && !/No data layer pushes or GA4 collect hits captured after interaction/i.test(blob)) {
-        return `While clicking ${target}, no matching ${nouns.call} was observed for this interaction.`
+        return isScopedProbe
+          ? `While ${action} ${target}, no matching ${nouns.call} was observed for this interaction.`
+          : `While clicking ${target}, no matching ${nouns.call} was observed for this interaction.`
       }
-      return `While clicking ${target}, no ${nouns.calls} were observed.`
+      return isScopedProbe
+        ? `While ${action} ${target}, no ${nouns.calls} were observed.`
+        : `While clicking ${target}, no ${nouns.calls} were observed.`
     }
 
     if (
@@ -931,20 +1099,28 @@ function renderSimpleAuditDetail(
         blob
       )
     ) {
-      return `While clicking ${target}, no ${nouns.calls} were observed.`
+      return isScopedProbe
+        ? `While ${action} ${target}, no ${nouns.calls} were observed.`
+        : `While clicking ${target}, no ${nouns.calls} were observed.`
     }
 
     if (/wrong tracking event|wrong_event|unexpected ga4 event/i.test(blob)) {
-      return `While clicking ${target}, the wrong ${nouns.event} fired.`
+      return isScopedProbe
+        ? `While ${action} ${target}, the wrong ${nouns.event} fired.`
+        : `While clicking ${target}, the wrong ${nouns.event} fired.`
     }
 
     if (/more than one tracking|duplicate_tracking|multiple matching ga4/i.test(blob)) {
-      return `While clicking ${target}, more than one ${nouns.call} was observed.`
+      return isScopedProbe
+        ? `While ${action} ${target}, more than one ${nouns.call} was observed.`
+        : `While clicking ${target}, more than one ${nouns.call} was observed.`
     }
 
     const ctaMatch = details.match(/\bCTA\s+"([^"]+)"/i)
     if (ctaMatch?.[1]?.trim()) {
-      return `While clicking "${ctaMatch[1].trim()}", no ${nouns.calls} were observed.`
+      return isScopedProbe
+        ? `While ${action} "${ctaMatch[1].trim()}", no ${nouns.calls} were observed.`
+        : `While clicking "${ctaMatch[1].trim()}", no ${nouns.calls} were observed.`
     }
   }
 
@@ -1267,6 +1443,10 @@ const LAUNCH_METADATA_FILTER_KEYS = new Set([
   "image_click",
   "click_to_top",
   "dropdown",
+  "tabs",
+  "filters",
+  "popup",
+  "location",
   "search",
   "form",
 ])
@@ -1288,6 +1468,7 @@ function isLaunchTagMetadataAllowed(row: AuditRowContext): boolean {
   const scenarioId = String(row.scenario_id || "").toLowerCase()
   if (
     scenarioId.includes("dropdown") ||
+    scenarioId.includes("tabs") ||
     scenarioId.includes("search") ||
     scenarioId.includes("form") ||
     scenarioId === "button_click_tracking" ||
@@ -1353,6 +1534,7 @@ function isInfrastructureScenarioId(scenarioId?: string): boolean {
   const sid = String(scenarioId || "").trim().toLowerCase()
   if (!sid) return false
   const infrastructureIds = new Set([
+    "adobe_page_view",
     "adobe_launch",
     "aep_alloy_launch",
     "adobe_analytics_beacons",
@@ -1555,6 +1737,30 @@ export function buildMetadataSummary(
     if (clickMeta && clickMeta !== "-") return clickMeta
     const structuredDropdown = buildStructuredElementMetadata(row)
     return structuredDropdown || "Not Applicable"
+  }
+
+  if (filterKey === "tabs" || scenarioId.includes("tabs")) {
+    const meta =
+      row.element_metadata && typeof row.element_metadata === "object"
+        ? (row.element_metadata as Record<string, unknown>)
+        : {}
+    const label = toPlainDisplayLabel(resolveControlMetadataLabel(row))
+    const section = resolveMetadataSection(row, meta)
+    if (label) {
+      return formatLabelWithSection(label, section, "tab") || "Not Applicable"
+    }
+    const structuredTabs = buildStructuredElementMetadata(row)
+    return structuredTabs || "Not Applicable"
+  }
+
+  if (
+    filterKey === "filters" ||
+    filterKey === "popup" ||
+    filterKey === "location" ||
+    SCOPED_PROBE_FILTER_KEYS.has(filterKey)
+  ) {
+    const scoped = buildScopedInteractionMetadataSummary(row, type)
+    if (scoped && scoped !== "Not Applicable") return scoped
   }
 
   // Button / click: prefer CTA tag metadata (placement / section / label).

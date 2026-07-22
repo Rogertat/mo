@@ -105,6 +105,42 @@ _CTA_INTERACTION_FILTER_KEYS = frozenset(
     }
 )
 
+_SCOPED_INTERACTION_FILTER_KEYS = frozenset(
+    {
+        "tabs",
+        "dropdown",
+        "filters",
+        "location",
+        "mouseover",
+        "search",
+        "popup",
+        "modal_interaction",
+        "alert_popup",
+        "tooltip",
+        "side_drawer",
+        "fullscreen_overlay",
+    }
+)
+
+_SCOPED_INTERACTION_UI: Dict[str, tuple[str, str]] = {
+    "tabs": ("tab", "clicking the tab"),
+    "dropdown": ("dropdown menu", "clicking the dropdown menu"),
+    "filters": ("filter", "clicking the filter"),
+    "location": ("location control", "clicking the location control"),
+    "mouseover": ("hover target", "hovering over"),
+    "search": ("search field", "using the search field"),
+    "popup": ("pop up menu", "opening the pop up menu"),
+    "modal_interaction": ("modal", "interacting with the modal"),
+    "alert_popup": ("alert popup", "interacting with the alert popup"),
+    "tooltip": ("tooltip", "clicking the tooltip"),
+    "side_drawer": ("side drawer", "opening the side drawer"),
+    "fullscreen_overlay": ("full-screen overlay", "opening the full-screen overlay"),
+}
+
+
+def is_scoped_interaction_filter_key(key: Optional[str]) -> bool:
+    return str(key or "").strip().lower() in _SCOPED_INTERACTION_FILTER_KEYS
+
 
 def _cta_target_phrase(label: str = "", section: str = "") -> str:
     label = (label or "").strip()
@@ -184,12 +220,122 @@ def build_cta_prescriptive_ui_details(
     return f"Tracking check for {target}."
 
 
+def _scoped_target_phrase(
+    label: str = "",
+    section: str = "",
+    interaction_filter_key: str = "",
+) -> str:
+    key = str(interaction_filter_key or "").strip().lower()
+    kind = _SCOPED_INTERACTION_UI.get(key, ("control", "clicking"))[0]
+    label = (label or "").strip()
+    section = (section or "").strip()
+    if label and section:
+        return f'"{label}" in "{section}"'
+    if label:
+        return f'"{label}"'
+    if section:
+        return f'the {kind} in "{section}"'
+    return f"this {kind}"
+
+
+def build_scoped_prescriptive_ui_details(
+    *,
+    status: str,
+    gap_code: Optional[str] = None,
+    label: str = "",
+    section: str = "",
+    interaction_filter_key: str = "",
+    tracking_count: int = 0,
+    click_failed: bool = False,
+    platform: str = PLATFORM_GTM,
+) -> str:
+    """Plain-language detail text for tab/dropdown/selection probe rows."""
+    key = str(interaction_filter_key or "").strip().lower()
+    _, action_phrase = _SCOPED_INTERACTION_UI.get(key, ("control", "clicking"))
+    target = _scoped_target_phrase(label, section, key)
+    nouns = _cta_tracking_nouns(platform)
+
+    if click_failed:
+        return f"Could not perform {action_phrase} {target} to test tracking."
+
+    st = (status or "").strip().upper()
+    gap = (gap_code or "").strip().lower()
+    count = max(int(tracking_count or 0), 0)
+    call_word = nouns["call"] if count == 1 else nouns["calls"]
+
+    if st == "PASS" and not gap:
+        if count > 0:
+            return (
+                f"While {action_phrase} {target}, {count} {call_word} were observed."
+            )
+        return f"While {action_phrase} {target}, tracking is working."
+
+    base = build_cta_prescriptive_ui_details(
+        status=status,
+        gap_code=gap_code,
+        label=label,
+        section=section,
+        click_failed=click_failed,
+        platform=platform,
+    )
+    if key not in _SCOPED_INTERACTION_UI:
+        return base
+    return base.replace("While clicking ", f"While {action_phrase} ", 1).replace(
+        "Could not click ", f"Could not perform {action_phrase} ", 1
+    )
+
+
+def _tracking_count_from_scenario(scenario: Dict[str, Any]) -> int:
+    import re
+
+    pattern = re.compile(r"Tracking calls after interaction:\s*(\d+)", re.I)
+    details = str(scenario.get("details") or "")
+    match = pattern.search(details)
+    if match:
+        return int(match.group(1))
+    for line in scenario.get("evidence") or []:
+        match = pattern.search(str(line))
+        if match:
+            return int(match.group(1))
+    observed = scenario.get("observed_contract")
+    if isinstance(observed, dict):
+        try:
+            return int(observed.get("tracking_count") or 0)
+        except (TypeError, ValueError):
+            pass
+    return 0
+
+
 def _is_cta_prescriptive_scenario(scenario: Dict[str, Any], contract: TrackingContract) -> bool:
     sid = str(scenario.get("scenario_id") or "").lower()
     if "cta" in sid or sid.startswith("cta_interaction"):
         return True
     key = str(contract.interaction_filter_key or "").strip().lower()
     return key in _CTA_INTERACTION_FILTER_KEYS
+
+
+def _is_scoped_prescriptive_scenario(
+    scenario: Dict[str, Any], contract: TrackingContract
+) -> bool:
+    sid = str(scenario.get("scenario_id") or "").lower()
+    if any(
+        token in sid
+        for token in (
+            "tabs_tracking",
+            "dropdown_menu",
+            "filters_tracking",
+            "popup_tracking",
+            "location_tracking",
+            "modal_interaction",
+            "alert_popup",
+            "tooltip_tracking",
+            "side_drawer",
+            "fullscreen_overlay",
+        )
+    ):
+        return True
+    key = str(contract.interaction_filter_key or "").strip().lower()
+    return key in _SCOPED_INTERACTION_FILTER_KEYS
 
 
 def _resolve_cta_ui_context(
@@ -1028,6 +1174,17 @@ def apply_comparison_to_scenario(
             gap_code=result.gap_code,
             label=ctx.get("control_label", ""),
             section=ctx.get("section_heading", ""),
+            platform=str(getattr(expected, "platform", "") or PLATFORM_GTM),
+        )
+    elif prescriptive_mode and _is_scoped_prescriptive_scenario(scenario, expected):
+        ctx = _resolve_cta_ui_context(scenario, ui_context)
+        scenario["ui_details"] = build_scoped_prescriptive_ui_details(
+            status=result.status,
+            gap_code=result.gap_code,
+            label=ctx.get("control_label", ""),
+            section=ctx.get("section_heading", ""),
+            interaction_filter_key=str(expected.interaction_filter_key or ""),
+            tracking_count=_tracking_count_from_scenario(scenario),
             platform=str(getattr(expected, "platform", "") or PLATFORM_GTM),
         )
     elif joined:

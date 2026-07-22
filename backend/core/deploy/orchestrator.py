@@ -19,11 +19,12 @@ import os
 import re
 from urllib.parse import quote
 
-from sqlmodel import Session
+from sqlmodel import Session, select
 from database import DatabaseSessionManager
 from models import AutotagConfigureDB
 from env_defaults import env_aep_sandbox_name
 from middleware.decorators import instrument
+from core.deploy.cancellation import ImplementationCancellationRequested
 from core.platform.gtm.deploy_catalog import coerce_first_path, _normalize_datalayer_path
 from core.platform.launch.trigger_types import (
     beacon_type_for_canonical_trigger,
@@ -85,6 +86,7 @@ from core.heal.launch.deploy.manifest import (
     manifest_deploy_resource_ids,
     merge_launch_library_resource_ids,
     normalize_launch_settings_value,
+    resolve_heal_library_publish_resource_ids,
 )
 
 logger = logging.getLogger(__name__)
@@ -286,6 +288,67 @@ def adobe_analytics_settings_need_link_internal_filters(settings: Dict[str, Any]
         return True
     current = str(tracker.get("linkInternalFilters") or "")
     return merge_link_internal_filters(current) != current
+
+
+DEFAULT_ADOBE_CLIENT_DATA_LAYER_NAME = "adobeDataLayer"
+
+
+def client_data_layer_settings_need_data_layer_name(
+    settings: Dict[str, Any],
+    data_layer_name: Optional[str],
+) -> bool:
+    """True when the ACDL extension is not watching the site-observed data layer global."""
+    target = str(data_layer_name or "").strip()
+    if not target:
+        return False
+    current = str(
+        (settings or {}).get("dataLayerName") or DEFAULT_ADOBE_CLIENT_DATA_LAYER_NAME
+    ).strip()
+    return current != target
+
+
+def resolve_observed_data_layer_name(config_data: Any) -> Optional[str]:
+    """Return the site-observed data layer global name from contract provenance.
+
+    The Adobe Client Data Layer extension only sees pushes made into its configured
+    ``dataLayerName``. When audit evidence shows the site pushes into a different
+    global (e.g. ``window.dataLayer``), datalayer-push rule triggers never fire and
+    heal Send Beacon actions are silently lost. Returns None when no namespace was
+    captured or when captured namespaces conflict across metrics.
+    """
+    if not isinstance(config_data, dict):
+        return None
+    names: Set[str] = set()
+    for goal in config_data.get("goals") or []:
+        if not isinstance(goal, dict):
+            continue
+        for category in goal.get("kpi_categories") or []:
+            if not isinstance(category, dict):
+                continue
+            for kpi in category.get("kpis") or []:
+                if not isinstance(kpi, dict):
+                    continue
+                for metric in kpi.get("metrics") or []:
+                    if not isinstance(metric, dict):
+                        continue
+                    metadata = metric.get("metadata")
+                    if not isinstance(metadata, dict):
+                        continue
+                    provenance = metadata.get("contract_provenance")
+                    if not isinstance(provenance, dict):
+                        continue
+                    name = str(provenance.get("data_layer_namespace") or "").strip()
+                    if name:
+                        names.add(name)
+    if len(names) == 1:
+        return next(iter(names))
+    if len(names) > 1:
+        logger.warning(
+            "Conflicting observed data layer namespaces in contract provenance %s; "
+            "keeping the extension's configured dataLayerName.",
+            sorted(names),
+        )
+    return None
 
 
 LAUNCH_PROPERTY_NOT_FOUND_DETAIL = (
@@ -1058,6 +1121,13 @@ class AutotagService:
                                         break
                                 if evar_scope != "Global":
                                     break
+                            metric_scenario_ids = {
+                                str((metric.get("metadata") or {}).get("scenario_id") or "").strip()
+                                for metric in metrics
+                                if isinstance(metric, dict)
+                                and isinstance(metric.get("metadata"), dict)
+                                and str((metric.get("metadata") or {}).get("scenario_id") or "").strip()
+                            }
                             
                             raw_path = coerce_first_path(
                                 evar.get("data_layer_path") or evar.get("datalayer_path")
@@ -1074,7 +1144,7 @@ class AutotagService:
                                 # Create simplified data element name for referencing (without prefix/scope)
                                 simple_name = dimension_name.replace(" ", "")
                                 
-                                elements.append({
+                                element_payload = {
                                     "name": element_name,
                                     "simple_name": simple_name,  # For eVar referencing
                                     "original_dimension_name": dimension_name,
@@ -1083,7 +1153,10 @@ class AutotagService:
                                     "kpi_name": kpi_name,
                                     "evar_scope": evar_scope,
                                     "settings": json.dumps({"path": path})
-                                })
+                                }
+                                if len(metric_scenario_ids) == 1:
+                                    element_payload["scenario_id"] = next(iter(metric_scenario_ids))
+                                elements.append(element_payload)
                                 counter += 1
                                 logger.info(f"        Created data element: {element_name} with path: {path}")
         
@@ -1231,6 +1304,17 @@ class AutotagService:
                                 "metric_id": metric.get('metric_id'),
                                 "event_id": event.get('event_id'),
                             }
+                            scenario_id = str(metric_meta.get("scenario_id") or "").strip()
+                            if scenario_id:
+                                rule_payload["scenario_id"] = scenario_id
+                            for trigger_field in (
+                                "trigger_mode",
+                                "trigger_mode_reason",
+                                "trigger_mode_inputs",
+                                "contract_source",
+                            ):
+                                if trigger_field in metric_meta:
+                                    rule_payload[trigger_field] = metric_meta[trigger_field]
                             element_selector = str(metric_meta.get("element_selector") or "").strip()
                             condition_source = str(metric_meta.get("heal_condition_source") or "").strip()
                             push_source = str(metric_meta.get("heal_datalayer_push_source") or "").strip()
@@ -1240,6 +1324,20 @@ class AutotagService:
                                 rule_payload["condition_source"] = condition_source
                             if push_source:
                                 rule_payload["heal_datalayer_push_source"] = push_source
+                            if metric_meta.get("heal_selector_weak"):
+                                rule_payload["heal_selector_weak"] = True
+                                warning = str(metric_meta.get("heal_selector_warning") or "").strip()
+                                if warning:
+                                    rule_payload["heal_selector_warning"] = warning
+                                candidate = str(
+                                    metric_meta.get("heal_selector_candidate") or ""
+                                ).strip()
+                                if candidate:
+                                    rule_payload["heal_selector_candidate"] = candidate
+                            if metric_meta.get("selector_unique") is not None:
+                                rule_payload["selector_unique"] = bool(
+                                    metric_meta.get("selector_unique")
+                                )
                             rules.append(rule_payload)
                             counter += 1
                             logger.info(f"          Created rule: {rule_name}")
@@ -2264,6 +2362,36 @@ class AutotagService:
             "name": name,
             "data_element_refs": refs,
         }
+
+    async def correct_aep_firing_rule(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        rule_name: str,
+        correction: str,
+    ) -> Dict[str, Any]:
+        """Live Tier-2: dedupe/throttle an existing Web SDK send-event rule (Release 7B)."""
+        from core.heal.aep.tier2_correction import correct_aep_firing_rule as _correct
+
+        return await _correct(
+            self, access_token, credentials, property_id, rule_name, correction
+        )
+
+    async def restore_aep_firing_rule(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        rule_id: str,
+        prior_state: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Restore a Tier-2 corrected rule from its captured pre-snapshot."""
+        from core.heal.aep.tier2_correction import restore_aep_firing_rule_from_prior_state
+
+        return await restore_aep_firing_rule_from_prior_state(
+            self, access_token, credentials, property_id, rule_id, prior_state
+        )
 
     async def _websdk_extension_attach_plans(
         self,
@@ -3297,6 +3425,7 @@ class AutotagService:
         report_suite_prod: Optional[str] = None,
         *,
         skip_adobe_analytics: bool = False,
+        data_layer_name: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Return Launch extension install specs for the current deploy path."""
         dev_suite = (report_suite_dev or "").strip()
@@ -3342,7 +3471,12 @@ class AutotagService:
                 "delegate_descriptor_id": "gcoe-adobe-client-data-layer::extensionConfiguration::config",
                 "extension_package_id": "EP6e4c031a8b7640d7ac3fab013fa28b17",
                 "settings": json.dumps({
-                    "dataLayerName": "adobeDataLayer",
+                    # Watch the site-observed data layer global so datalayer-push
+                    # triggers fire for pushes the website actually makes.
+                    "dataLayerName": (
+                        str(data_layer_name or "").strip()
+                        or DEFAULT_ADOBE_CLIENT_DATA_LAYER_NAME
+                    ),
                     "injectLibrary": True,
                 }),
             },
@@ -3459,8 +3593,14 @@ class AutotagService:
         report_suite_prod: Optional[str] = None,
         *,
         skip_adobe_analytics: bool = False,
+        data_layer_name: Optional[str] = None,
+        deploy_manifest: Optional[Dict[str, Any]] = None,
     ) -> tuple[Dict[str, str], List[Dict[str, Any]]]:
-        """Ensure required Launch extensions are installed before later workflow steps."""
+        """Ensure required Launch extensions are installed before later workflow steps.
+
+        When ``deploy_manifest`` is provided (heal deploys), extensions patched here are
+        recorded under ``updated.extensions`` so the library publish scope includes them.
+        """
         existing_list = await self.list_property_extensions(access_token, credentials, property_id)
         extension_ids = build_extension_ids_from_property(existing_list)
 
@@ -3474,6 +3614,7 @@ class AutotagService:
             report_suite_staging,
             report_suite_prod,
             skip_adobe_analytics=skip_adobe_analytics,
+            data_layer_name=data_layer_name,
         )
 
         created_extensions: List[Dict[str, Any]] = []
@@ -3509,68 +3650,87 @@ class AutotagService:
         if still_missing:
             logger.warning("Required Launch extensions still missing after install: %s", still_missing)
 
-        if not skip_adobe_analytics and extension_ids.get("adobe-analytics"):
-            await self._ensure_adobe_analytics_link_internal_filters(
+        extension_rows = refreshed_list if refreshed_list else existing_list
+
+        # Patch whenever the Analytics extension is installed (reused heal properties
+        # included) — automatic exit links (lnk_e) otherwise steal tel:/wa.me clicks.
+        if extension_ids.get("adobe-analytics"):
+            patched_analytics_id = await self._ensure_adobe_analytics_link_internal_filters(
                 access_token,
                 credentials,
                 property_id,
-                refreshed_list if refreshed_list else existing_list,
+                extension_rows,
+            )
+            self._record_patched_extension(
+                deploy_manifest, patched_analytics_id, "adobe-analytics"
+            )
+
+        if data_layer_name and extension_ids.get("client-data-layer"):
+            patched_data_layer_id = await self._ensure_client_data_layer_extension_name(
+                access_token,
+                credentials,
+                extension_rows,
+                data_layer_name,
+            )
+            self._record_patched_extension(
+                deploy_manifest, patched_data_layer_id, "client-data-layer"
             )
 
         return extension_ids, created_extensions
 
-    async def _ensure_adobe_analytics_link_internal_filters(
-        self,
-        access_token: str,
-        credentials: AdobeCredentials,
-        property_id: str,
-        extension_rows: List[Dict[str, Any]],
-    ) -> bool:
-        """
-        Merge heal linkInternalFilters into an already-installed Adobe Analytics extension.
+    @staticmethod
+    def _record_patched_extension(
+        deploy_manifest: Optional[Dict[str, Any]],
+        extension_id: Optional[str],
+        name: str,
+    ) -> None:
+        """Record a patched extension on the heal manifest so publish scope includes it."""
+        if not extension_id or not isinstance(deploy_manifest, dict):
+            return
+        from core.platform.launch.manifest import record_updated
 
-        Without tel:/wa.me filters, AppMeasurement auto exit-link (lnk_e) steals phone /
-        WhatsApp clicks before heal custom-link rules can prove Accurate.
-        """
-        target: Optional[Dict[str, Any]] = None
+        record_updated(deploy_manifest, "extensions", extension_id, name, is_global=True)
+
+    @staticmethod
+    def _find_property_extension_row(
+        extension_rows: List[Dict[str, Any]],
+        canonical_key: str,
+    ) -> Optional[Dict[str, Any]]:
         for row in extension_rows or []:
             if not isinstance(row, dict):
                 continue
             attrs = row.get("attributes") if isinstance(row.get("attributes"), dict) else {}
-            if canonical_extension_key_from_attributes(attrs) == "adobe-analytics":
-                target = row
-                break
-        if target is None:
-            return False
+            if canonical_extension_key_from_attributes(attrs) == canonical_key:
+                return row
+        return None
 
-        attrs = target.get("attributes") if isinstance(target.get("attributes"), dict) else {}
+    @staticmethod
+    def _parse_extension_settings(extension_row: Dict[str, Any]) -> Dict[str, Any]:
+        attrs = (
+            extension_row.get("attributes")
+            if isinstance(extension_row.get("attributes"), dict)
+            else {}
+        )
         raw_settings = attrs.get("settings")
-        settings: Dict[str, Any]
         if isinstance(raw_settings, dict):
-            settings = dict(raw_settings)
-        elif isinstance(raw_settings, str) and raw_settings.strip():
+            return dict(raw_settings)
+        if isinstance(raw_settings, str) and raw_settings.strip():
             try:
                 parsed = json.loads(raw_settings)
-                settings = parsed if isinstance(parsed, dict) else {}
+                return parsed if isinstance(parsed, dict) else {}
             except json.JSONDecodeError:
-                settings = {}
-        else:
-            settings = {}
+                return {}
+        return {}
 
-        if not adobe_analytics_settings_need_link_internal_filters(settings):
-            return False
-
-        tracker = dict(settings.get("trackerProperties") or {})
-        tracker["linkInternalFilters"] = merge_link_internal_filters(
-            str(tracker.get("linkInternalFilters") or "")
-        )
-        if "trackExternalLinks" not in tracker:
-            tracker["trackExternalLinks"] = True
-        settings["trackerProperties"] = tracker
-
-        ext_id = str(target.get("id") or "").strip()
-        if not ext_id:
-            return False
+    async def _patch_extension_settings(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        ext_id: str,
+        settings: Dict[str, Any],
+        *,
+        log_label: str,
+    ) -> bool:
         url = f"{self.base_url}/extensions/{ext_id}"
         headers = self._reactor_request_headers(
             access_token, credentials, include_content_type=True
@@ -3588,18 +3748,116 @@ class AutotagService:
             response = await client.patch(url, json=payload, headers=headers)
         if response.status_code not in (200, 201):
             logger.warning(
-                "Failed to patch Adobe Analytics linkInternalFilters on %s (%s): %s",
+                "Failed to patch %s on extension %s (%s): %s",
+                log_label,
                 ext_id,
                 response.status_code,
                 response.text,
             )
             return False
+        return True
+
+    async def _ensure_adobe_analytics_link_internal_filters(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        extension_rows: List[Dict[str, Any]],
+    ) -> Optional[str]:
+        """
+        Merge heal linkInternalFilters into an already-installed Adobe Analytics extension.
+
+        Without tel:/wa.me filters, AppMeasurement auto exit-link (lnk_e) steals phone /
+        WhatsApp clicks before heal custom-link rules can prove Accurate.
+        Returns the patched extension id, or None when nothing was changed.
+        """
+        target = self._find_property_extension_row(extension_rows, "adobe-analytics")
+        if target is None:
+            return None
+
+        settings = self._parse_extension_settings(target)
+        if not adobe_analytics_settings_need_link_internal_filters(settings):
+            return None
+
+        tracker = dict(settings.get("trackerProperties") or {})
+        tracker["linkInternalFilters"] = merge_link_internal_filters(
+            str(tracker.get("linkInternalFilters") or "")
+        )
+        if "trackExternalLinks" not in tracker:
+            tracker["trackExternalLinks"] = True
+        settings["trackerProperties"] = tracker
+
+        ext_id = str(target.get("id") or "").strip()
+        if not ext_id:
+            return None
+        patched = await self._patch_extension_settings(
+            access_token,
+            credentials,
+            ext_id,
+            settings,
+            log_label="Adobe Analytics linkInternalFilters",
+        )
+        if not patched:
+            return None
         logger.info(
             "Updated Adobe Analytics extension %s linkInternalFilters for heal "
             "(exclude tel:/wa.me from automatic exit links).",
             ext_id,
         )
-        return True
+        return ext_id
+
+    async def _ensure_client_data_layer_extension_name(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        extension_rows: List[Dict[str, Any]],
+        data_layer_name: str,
+    ) -> Optional[str]:
+        """
+        Point the Adobe Client Data Layer extension at the site-observed data layer global.
+
+        Rules trigger on gcoe datalayer-push events, which only fire for pushes into the
+        extension's configured dataLayerName. When the audited site pushes into a
+        different global (e.g. window.dataLayer), heal rules never fire and no beacons
+        are sent. Returns the patched extension id, or None when nothing was changed.
+        """
+        target_name = str(data_layer_name or "").strip()
+        if not target_name:
+            return None
+        target = self._find_property_extension_row(extension_rows, "client-data-layer")
+        if target is None:
+            return None
+
+        settings = self._parse_extension_settings(target)
+        if not client_data_layer_settings_need_data_layer_name(settings, target_name):
+            return None
+
+        previous_name = str(
+            settings.get("dataLayerName") or DEFAULT_ADOBE_CLIENT_DATA_LAYER_NAME
+        )
+        settings["dataLayerName"] = target_name
+        settings.setdefault("injectLibrary", True)
+
+        ext_id = str(target.get("id") or "").strip()
+        if not ext_id:
+            return None
+        patched = await self._patch_extension_settings(
+            access_token,
+            credentials,
+            ext_id,
+            settings,
+            log_label="Adobe Client Data Layer dataLayerName",
+        )
+        if not patched:
+            return None
+        logger.info(
+            "Updated Adobe Client Data Layer extension %s dataLayerName %s -> %s "
+            "(match site-observed data layer pushes).",
+            ext_id,
+            previous_name,
+            target_name,
+        )
+        return ext_id
 
     async def create_extensions(self, access_token: str, credentials: AdobeCredentials, 
                               property_id: str, report_suite_dev: str = None, 
@@ -6586,6 +6844,7 @@ class AutotagService:
         library_name: str,
         rollback_resource_ids: Dict[str, List[str]],
         *,
+        restored_resource_ids: Optional[Dict[str, List[str]]] = None,
         target_environment: str = DEFAULT_LAUNCH_PUBLISH_ENVIRONMENT,
     ) -> Dict[str, Any]:
         from core.heal.launch.deploy.rollback import publish_launch_rollback as heal_publish_launch_rollback
@@ -6598,6 +6857,7 @@ class AutotagService:
             environments_result,
             library_name,
             rollback_resource_ids,
+            restored_resource_ids=restored_resource_ids,
             target_environment=target_environment,
         )
 
@@ -8015,21 +8275,24 @@ async def update_step_status(
     initial_steps: Optional[List[ImplementationStep]] = None,
 ):
     """Update implementation step status using a fresh DB session (safe after long API calls)."""
+    cancellation_requested = False
     try:
         with DatabaseSessionManager() as db:
-            config = db.get(AutotagConfigureDB, config_id)
+            from core.deploy.cancellation import (
+                load_implementation_results,
+                mark_implementation_cancelled,
+            )
+
+            config = db.exec(
+                select(AutotagConfigureDB)
+                .where(AutotagConfigureDB.id == config_id)
+                .with_for_update()
+            ).first()
             if not config:
                 logger.error(f"❌ Configuration {config_id} not found")
                 return
 
-            try:
-                implementation_results = (
-                    json.loads(config.implementation_results)
-                    if config.implementation_results
-                    else {}
-                )
-            except (json.JSONDecodeError, TypeError):
-                implementation_results = {}
+            implementation_results = load_implementation_results(config)
 
             implementation_results["implementation_id"] = implementation_id
 
@@ -8039,6 +8302,8 @@ async def update_step_status(
                 implementation_results["current_step"] = 0
                 implementation_results["status"] = StepStatus.PENDING.value
                 implementation_results["implementation_finalized"] = False
+                implementation_results.setdefault("cancellable", True)
+                implementation_results.setdefault("publish_started", False)
                 if not config.implementation_logs:
                     config.implementation_logs = json.dumps([])
 
@@ -8046,50 +8311,84 @@ async def update_step_status(
                 steps = implementation_results["steps"]
                 if step_index < len(steps):
                     step = steps[step_index]
-                    step["status"] = status.value
+                    step_id = str(step.get("id") or "")
 
-                    if status == StepStatus.RUNNING:
-                        step["started_at"] = datetime.now(timezone.utc).isoformat()
-                    elif status in [StepStatus.COMPLETED, StepStatus.ERROR]:
-                        step["completed_at"] = datetime.now(timezone.utc).isoformat()
+                    if status == StepStatus.RUNNING and implementation_results.get(
+                        "cancel_requested"
+                    ):
+                        mark_implementation_cancelled(config, implementation_results)
+                        db.add(config)
+                        cancellation_requested = True
+                    elif status == StepStatus.RUNNING and step_id in {
+                        "library_build",
+                        "publish_version",
+                    }:
+                        # This row lock is the cancellation-vs-publish safety gate.
+                        implementation_results["publish_started"] = True
+                        implementation_results["cancellable"] = False
 
-                    if result:
-                        step["result"] = result
-                    if error:
-                        step["error"] = error
+                    if cancellation_requested:
+                        config.implementation_results = json.dumps(
+                            implementation_results, default=str
+                        )
+                        config.updated_at = datetime.now(timezone.utc)
+                        db.add(config)
+                        # Skip the requested step; the worker raises after this transaction commits.
+                        step = None
 
-                    implementation_results["current_step"] = step_index + 1
-                    if status == StepStatus.ERROR:
-                        implementation_results["status"] = StepStatus.ERROR.value
-                        implementation_results["implementation_finalized"] = False
-                    elif status == StepStatus.RUNNING:
-                        implementation_results["status"] = StepStatus.RUNNING.value
-                        implementation_results["implementation_finalized"] = False
-                    elif status == StepStatus.COMPLETED:
-                        # Keep the overall deploy running until the finalize block persists heal history.
-                        if implementation_results.get("status") != StepStatus.ERROR.value:
+                    if step is None:
+                        pass
+                    else:
+                        step["status"] = status.value
+
+                        if status == StepStatus.RUNNING:
+                            step["started_at"] = datetime.now(timezone.utc).isoformat()
+                        elif status in [StepStatus.COMPLETED, StepStatus.ERROR]:
+                            step["completed_at"] = datetime.now(timezone.utc).isoformat()
+
+                        if result:
+                            step["result"] = result
+                        if error:
+                            step["error"] = error
+
+                        implementation_results["current_step"] = step_index + 1
+                        if status == StepStatus.ERROR:
+                            implementation_results["status"] = StepStatus.ERROR.value
+                            implementation_results["implementation_finalized"] = False
+                        elif status == StepStatus.RUNNING:
                             implementation_results["status"] = StepStatus.RUNNING.value
                             implementation_results["implementation_finalized"] = False
+                        elif status == StepStatus.COMPLETED:
+                            # Keep the overall deploy running until heal history is persisted.
+                            if implementation_results.get("status") != StepStatus.ERROR.value:
+                                implementation_results["status"] = StepStatus.RUNNING.value
+                                implementation_results["implementation_finalized"] = False
 
-                    log_entry = {
-                        "timestamp": datetime.now(timezone.utc).isoformat(),
-                        "level": "ERROR" if error else "INFO",
-                        "message": (
-                            f"{step['name']}: {error if error else ('Started' if status == StepStatus.RUNNING else 'Completed')}"
-                        ),
-                    }
+                        log_entry = {
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                            "level": "ERROR" if error else "INFO",
+                            "message": (
+                                f"{step['name']}: {error if error else ('Started' if status == StepStatus.RUNNING else 'Completed')}"
+                            ),
+                        }
 
-                    try:
-                        current_logs = json.loads(config.implementation_logs)
-                        current_logs.append(log_entry)
-                        config.implementation_logs = json.dumps(current_logs)
-                    except (json.JSONDecodeError, TypeError):
-                        config.implementation_logs = json.dumps([log_entry])
+                        try:
+                            current_logs = json.loads(config.implementation_logs)
+                            current_logs.append(log_entry)
+                            config.implementation_logs = json.dumps(current_logs)
+                        except (json.JSONDecodeError, TypeError):
+                            config.implementation_logs = json.dumps([log_entry])
 
             config.implementation_results = json.dumps(implementation_results)
             config.updated_at = datetime.now(timezone.utc)
             db.add(config)
 
+        if cancellation_requested:
+            from core.deploy.cancellation import ImplementationCancellationRequested
+
+            raise ImplementationCancellationRequested(
+                f"Auto Heal {implementation_id} was cancelled."
+            )
         logger.info(
             " Updated step %s status to %s for implementation %s",
             step_index,
@@ -8395,18 +8694,21 @@ async def execute_implementation(
                 if isinstance(_preview_plan, dict) and _preview_plan.get("fixes") is not None:
                     aep_heal_plan = _preview_plan
                 else:
-                    aep_heal_plan = build_aep_heal_plan(heal_config_data, heal_context)
+                    from core.heal.aep.tier2_policy import apply_aep_tier2_gate
+
+                    aep_heal_plan = apply_aep_tier2_gate(
+                        build_aep_heal_plan(heal_config_data, heal_context)
+                    )
                 # Mint a heal correlation id (stamped into the deployed XDM via run_aep_heal_fix)
                 # and remember the target URL, so a later read-only /aep/heal-runtime-proof (and the
                 # scheduled re-check) can prove THIS heal fired. Both are persisted below.
                 heal_correlation_id = new_correlation_id()
-                heal_target_url = str(
-                    (heal_config_data or {}).get("project_domain_url")
-                    or (heal_config_data or {}).get("project_url")
-                    or (heal_config_data or {}).get("project_domain")
-                    or (heal_context or {}).get("url")
-                    or ""
-                ).strip()
+                from core.heal.aep.heal_url import resolve_aep_heal_url
+
+                heal_target_url = resolve_aep_heal_url(
+                    heal_context if isinstance(heal_context, dict) else {},
+                    heal_config_data if isinstance(heal_config_data, dict) else {},
+                )
                 aep_manifest = new_adobe_deploy_manifest(
                     issue_types=list(heal_context.get("issue_types") or []),
                     categories=list(heal_context.get("categories") or []),
@@ -8675,12 +8977,22 @@ async def execute_implementation(
                             d for d in _created_bucket.get("data_elements") or []
                             if not d.get("rolled_back")
                         ])
+                        heal_mode = str(
+                            aep_heal_result.get("execution_mode")
+                            or aep_heal_result.get("mode")
+                            or aep_manifest.get("execution_mode")
+                            or "live"
+                        ).strip().lower()
+                        # This implementation branch performs only the heal APPLY + publish.
+                        # Proof (runtime tracking verification) is deferred/handled elsewhere,
+                        # so we must never store "verified" here without evidence.
+                        manifest_status = "published_unverified"
                         aep_manifest = finalize_manifest_for_storage(
                             aep_manifest,
                             platform="aep_websdk",
                             heal_id=aep_manifest.get("heal_id") or implementation_id,
                             project_id=getattr(config, "project_id", None),
-                            status="verified",
+                            status=manifest_status,
                         )
                         config.completion_details = {
                             "flow": "aep_websdk_heal",
@@ -8893,6 +9205,14 @@ async def execute_implementation(
         # Step 3: Extension Creation — install any missing required extensions before continuing
         await update_step_status(config_id, implementation_id, 2, StepStatus.RUNNING)
         logger.info(f"Starting Extension Creation for implementation {implementation_id}")
+        observed_data_layer_name = resolve_observed_data_layer_name(
+            autotag_service._get_config_data(deploy_xdr_config)
+        )
+        if observed_data_layer_name:
+            logger.info(
+                "Site-observed data layer global from contract provenance: %s",
+                observed_data_layer_name,
+            )
         extension_ids, extensions_result = await autotag_service.ensure_required_launch_extensions(
             access_token,
             request.credentials,
@@ -8901,7 +9221,16 @@ async def execute_implementation(
             request.report_suite_staging,
             request.report_suite_prod,
             skip_adobe_analytics=skip_adobe_analytics,
+            data_layer_name=observed_data_layer_name,
+            deploy_manifest=deploy_manifest,
         )
+        if launch_heal_run_logger is not None and isinstance(deploy_manifest, dict):
+            updated_extensions = (deploy_manifest.get("updated") or {}).get("extensions") or []
+            if updated_extensions:
+                launch_heal_run_logger.note(
+                    "extensions patched for heal: "
+                    f"{[str(item.get('name') or item.get('id')) for item in updated_extensions]}"
+                )
 
         logger.info(f"🔧 Extensions created/verified: {len(extensions_result)} newly installed")
         logger.info(f"🔧 Extension IDs mapping: {extension_ids}")
@@ -9348,6 +9677,9 @@ async def execute_implementation(
                 pass
         logger.info(f"🚀 Implementation {implementation_id} completed successfully with {len(data_element_results)} data elements and {len(rules_results)} rules.")
         
+    except ImplementationCancellationRequested:
+        logger.info("Auto Heal implementation %s stopped after cancellation.", implementation_id)
+        raise
     except Exception as e:
         if launch_heal_run_logger is not None:
             try:

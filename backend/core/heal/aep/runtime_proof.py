@@ -387,11 +387,23 @@ class AepHealRuntimeProof:
         xdm_events: List[Dict[str, Any]] = []
         for beacon in beacons:
             xdm_events.extend(iter_xdm_events(beacon))
-        matched = [x for x in xdm_events if xdm_matches_event(x, expected)]
-        has_corr = any(
-            extract_correlation_id(x, field_name=self.correlation_field) == correlation_id
-            for x in matched
-        )
+        if expected:
+            matched = [x for x in xdm_events if xdm_matches_event(x, expected)]
+            has_corr = any(
+                extract_correlation_id(x, field_name=self.correlation_field) == correlation_id
+                for x in matched
+            )
+            matched_event = bool(matched)
+        else:
+            # Tier-2 fallback: count correlated AEP events when there is no eventType.
+            matched = [
+                x
+                for x in xdm_events
+                if extract_correlation_id(x, field_name=self.correlation_field) == correlation_id
+            ]
+            has_corr = bool(matched)
+            max_allowed = max(1, int(row.get("max_allowed_beacons") or 1))
+            matched_event = has_corr and len(matched) <= max_allowed
         evidence = [
             {
                 "eventType": event_type_of(x),
@@ -405,7 +417,7 @@ class AepHealRuntimeProof:
             attempt_index=index,
             beacon_count=len(beacons),
             event_count=len(xdm_events),
-            matched_event=bool(matched),
+            matched_event=bool(matched_event),
             has_correlation_id=has_corr,
             evidence=evidence,
             edge_receipt_seen=bool(edge.get("seen")),
@@ -465,9 +477,9 @@ class AepHealRuntimeProof:
 def proof_rows_from_heal_plan(heal_plan: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Map a ``services.aep_heal_plan.build_aep_heal_plan`` result into runtime-proof rows.
 
-    Only Tier-1 recipes (those that deploy a ``sendEvent`` and therefore carry an
-    ``event_type``) are verifiable by event presence. Tier-2 firing corrections
-    (dedupe / throttle) need a count-based proof and are intentionally skipped here.
+    Tier-1 recipes verify by ``event_type`` presence. Tier-2 firing corrections
+    (dedupe / throttle) fall back to a minimal count-based proof: no more than one
+    correlated AEP beacon per attempt.
     """
     rows: List[Dict[str, Any]] = []
     for fix in (heal_plan or {}).get("fixes", []) or []:
@@ -475,6 +487,18 @@ def proof_rows_from_heal_plan(heal_plan: Dict[str, Any]) -> List[Dict[str, Any]]
             continue
         event_type = fix.get("event_type")
         if not event_type:  # Tier-2 correct_firing has no event_type
+            rows.append(
+                {
+                    "row_key": str(fix.get("scenario_id") or fix.get("recipe_id") or ""),
+                    "scenario_id": fix.get("scenario_id"),
+                    "recipe_id": fix.get("recipe_id"),
+                    "interaction_filter_key": fix.get("recipe_id"),
+                    "expected_event_type": "",
+                    "max_allowed_beacons": 1,
+                    "trigger": fix.get("trigger"),
+                    "element_selector": fix.get("element_selector"),
+                }
+            )
             continue
         rows.append(
             {
@@ -486,6 +510,7 @@ def proof_rows_from_heal_plan(heal_plan: Dict[str, Any]) -> List[Dict[str, Any]]
                 "expected_event_type": event_type,
                 "xdm_path": fix.get("xdm_path"),
                 "trigger": fix.get("trigger"),
+                "element_selector": fix.get("element_selector"),
             }
         )
     return rows

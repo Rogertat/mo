@@ -47,6 +47,11 @@ export type AdobeHealValidationResult = {
     shouldWarnScope: boolean
     warningMessage: string | null
   }
+  /**
+   * Phase 4: non-blocking warnings when audit CSS addresses were not unique
+   * (or used position fallback). Auto Heal can still run.
+   */
+  selectorWarnings?: string[]
 }
 
 const SITE_BLOCKER_IDS = new Set<AdobeHealBlockerId>([
@@ -95,6 +100,56 @@ type UrlGroupLike = {
 }
 
 const LAUNCH_PRESENCE_SCENARIO_IDS = new Set(["adobe_launch", "aep_alloy_launch"])
+
+const FAMILY_SELECTOR_FILTER_KEYS = new Set([
+  "click_phone",
+  "click_whatsapp",
+  "click_to_top",
+])
+
+export const WEAK_SELECTOR_WARNING =
+  "Auto Heal can update Launch rules for this interaction, but the CSS selector could not be verified unique. Prefer a unique id or data-adobe-id / data-analytics-id / data-track attribute on the element so the Launch rule targets only that interaction."
+
+function readRowElementMeta(row: AdobeHealValidationRow): Record<string, unknown> {
+  const record = row as Record<string, unknown>
+  const meta = record.element_metadata
+  if (meta && typeof meta === "object" && !Array.isArray(meta)) {
+    return meta as Record<string, unknown>
+  }
+  const ctx = record.element_context
+  if (ctx && typeof ctx === "object" && !Array.isArray(ctx)) {
+    return ctx as Record<string, unknown>
+  }
+  return {}
+}
+
+/** Phase 4: collect non-blocking weak-selector messages for selected heal rows. */
+export function collectWeakSelectorWarnings(rows: AdobeHealValidationRow[]): string[] {
+  const warnings: string[] = []
+  const seen = new Set<string>()
+  for (const row of rows) {
+    const filterKey = String(
+      (row as Record<string, unknown>).interaction_filter_key || ""
+    )
+      .trim()
+      .toLowerCase()
+    if (FAMILY_SELECTOR_FILTER_KEYS.has(filterKey)) continue
+    const meta = readRowElementMeta(row)
+    const unique = meta.selector_unique
+    const source = String(meta.selector_source || "")
+      .trim()
+      .toLowerCase()
+    const isWeak = unique === false || source === "position"
+    if (!isWeak) continue
+    const selector = String(meta.selector || "").trim()
+    const key = `${row.scenario_id || ""}|${selector}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    const label = selector ? ` (${selector})` : ""
+    warnings.push(`${WEAK_SELECTOR_WARNING}${label}`)
+  }
+  return warnings
+}
 
 const MISSING_ON_PAGE_INTERACTION_SCENARIO_IDS = new Set(["button_tracking_summary"])
 
@@ -674,5 +729,6 @@ export function validateAdobeHealPrerequisites(input: {
           warningMessage: healScope.warningMessage,
         }
       : undefined,
+    selectorWarnings: collectWeakSelectorWarnings(input.rows),
   }
 }

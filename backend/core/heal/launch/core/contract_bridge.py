@@ -8,6 +8,7 @@ metrics and Launch Send Beacon intent per
 from __future__ import annotations
 
 import copy
+import hashlib
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from core.platform.launch.trigger_types import canonicalize_trigger_type
@@ -34,16 +35,26 @@ HEAL_ROW_CONTRACT_FIELDS = (
     "scenario_title",
     "row_key",
     "storage_key",
+    "audit_session_id",
+    "audit_id",
+    "discovery_id",
     "source_url",
     "url",
     "interaction_filter_key",
     "gap_code",
     "expected_contract",
     "observed_contract",
+    "contract_provenance",
     "element_context",
     "element_metadata",
     "prescriptive_mode",
     "status",
+    # Phase 2 trigger-mode decision inputs.
+    "trigger_mode",
+    "duplicate_risk_preflight",
+    "event_name_approved",
+    "observed_pushes_ambiguous",
+    "data_layer_namespace",
 )
 
 
@@ -61,21 +72,41 @@ def read_expected_contract(row: Dict[str, Any]) -> Optional[TrackingContract]:
     return contract_from_dict(raw)
 
 
+def read_contract_with_row_identity(row: Dict[str, Any]) -> Optional[TrackingContract]:
+    """Read the row contract, backfilling discovery/scenario identity from the row."""
+    contract = read_expected_contract(row)
+    if contract is None:
+        return None
+    # Prefer identity stamped on the heal row when the contract payload omitted it.
+    if not contract.discovery_id:
+        meta = row.get("element_metadata") if isinstance(row.get("element_metadata"), dict) else {}
+        discovery_id = str(
+            row.get("discovery_id") or meta.get("discovery_id") or ""
+        ).strip()
+        if discovery_id:
+            contract.discovery_id = discovery_id
+    if not contract.scenario_id:
+        scenario_id = str(row.get("scenario_id") or "").strip()
+        if scenario_id:
+            contract.scenario_id = scenario_id
+    return contract
+
+
 def extract_contracts_from_heal_rows(
     heal_rows: List[Dict[str, Any]],
 ) -> List[TrackingContract]:
-    """Dedupe tracking contracts attached to heal rows."""
+    """Dedupe tracking contracts attached to heal rows.
+
+    Sibling click rows that share subtype/event but carry distinct discovery or
+    scenario identity are preserved so each element can receive its own rule.
+    """
     contracts: List[TrackingContract] = []
-    seen: Set[Tuple[str, str, str]] = set()
+    seen: Set[Tuple[str, str, str, str, str]] = set()
     for row in heal_rows:
-        contract = read_expected_contract(row)
+        contract = read_contract_with_row_identity(row)
         if contract is None:
             continue
-        key = (
-            str(contract.interaction_filter_key or "").strip().lower(),
-            str(contract.datalayer_event_name or "").strip().lower(),
-            "|".join(sorted(contract.required_field_paths or [])),
-        )
+        key = _contract_dedupe_key(contract)
         if key in seen:
             continue
         seen.add(key)
@@ -121,11 +152,15 @@ def element_context_from_heal_row(row: Dict[str, Any]) -> Dict[str, Any]:
             "tag_name",
             "href",
             "selector",
+            "selector_source",
+            "selector_unique",
             "class",
             "placement_id",
             "parent_container",
             "text",
             "control_label",
+            "id",
+            "data_attrs",
         ):
             value = meta.get(key)
             if value not in (None, "") and key not in context:
@@ -224,11 +259,13 @@ def apply_launch_beacon_intent_to_metric(
     return result
 
 
-def _contract_dedupe_key(contract: TrackingContract) -> Tuple[str, str, str]:
+def _contract_dedupe_key(contract: TrackingContract) -> Tuple[str, str, str, str, str]:
     return (
         str(contract.interaction_filter_key or "").strip().lower(),
         str(contract.datalayer_event_name or "").strip().lower(),
         "|".join(sorted(contract.required_field_paths or [])),
+        str(contract.discovery_id or "").strip().lower(),
+        str(contract.scenario_id or "").strip().lower(),
     )
 
 
@@ -236,6 +273,19 @@ def _metric_matches_contract(metric: Dict[str, Any], contract: TrackingContract)
     meta = metric.get("metadata") if isinstance(metric.get("metadata"), dict) else {}
     filter_key = str(meta.get("interaction_filter_key") or "").strip().lower()
     contract_key = str(contract.interaction_filter_key or "").strip().lower()
+
+    metric_discovery = str(meta.get("discovery_id") or "").strip().lower()
+    contract_discovery = str(contract.discovery_id or "").strip().lower()
+    metric_scenario = str(meta.get("scenario_id") or "").strip().lower()
+    contract_scenario = str(contract.scenario_id or "").strip().lower()
+    if metric_discovery or contract_discovery or metric_scenario or contract_scenario:
+        if metric_discovery and contract_discovery and metric_discovery != contract_discovery:
+            return False
+        if metric_scenario and contract_scenario and metric_scenario != contract_scenario:
+            return False
+        if (metric_discovery and contract_discovery) or (metric_scenario and contract_scenario):
+            return bool(contract_key and filter_key == contract_key) if filter_key else True
+
     if filter_key:
         # When the metric already carries a subtype key, never match another subtype
         # that shares the same datalayer event (e.g. phone vs WhatsApp both use
@@ -252,9 +302,10 @@ def _metric_matches_contract(metric: Dict[str, Any], contract: TrackingContract)
     return False
 
 
-def _metric_contract_key(metric: Dict[str, Any]) -> Tuple[str, str]:
+def _metric_contract_key(metric: Dict[str, Any]) -> Tuple[str, str, str]:
     meta = metric.get("metadata") if isinstance(metric.get("metadata"), dict) else {}
     filter_key = str(meta.get("interaction_filter_key") or "").strip().lower()
+    selector = str(meta.get("element_selector") or "").strip()
     event_name = ""
     for event in metric.get("events") or []:
         if not isinstance(event, dict):
@@ -262,13 +313,13 @@ def _metric_contract_key(metric: Dict[str, Any]) -> Tuple[str, str]:
         event_name = str(event.get("datalayer_event_name") or "").strip().lower()
         if event_name:
             break
-    return filter_key, event_name
+    return filter_key, event_name, selector
 
 
 def _collect_patched_metrics(
     contract_goals: List[Dict[str, Any]],
-) -> Dict[Tuple[str, str], Dict[str, Any]]:
-    patched: Dict[Tuple[str, str], Dict[str, Any]] = {}
+) -> Dict[Tuple[str, str, str], Dict[str, Any]]:
+    patched: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
     for goal in contract_goals:
         if not isinstance(goal, dict):
             continue
@@ -296,14 +347,17 @@ def merge_contract_goals_into_scoped_data(
     if not contracts:
         return scoped_data
 
-    row_by_key: Dict[str, Dict[str, Any]] = {}
+    rows_by_key: Dict[str, List[Dict[str, Any]]] = {}
     for row in heal_rows:
         if not isinstance(row, dict):
             continue
-        contract = read_expected_contract(row)
+        # Same identity backfill as extract_contracts_from_heal_rows, otherwise the
+        # dedupe keys diverge and metrics get stamped against an empty row (losing
+        # gap_code / observed pushes for the trigger-mode decision).
+        contract = read_contract_with_row_identity(row)
         if contract is None:
             continue
-        row_by_key[_contract_dedupe_key(contract)] = row
+        rows_by_key.setdefault(_contract_dedupe_key(contract), []).append(row)
 
     generated = generate_from_contract_dicts(
         [contract.to_api_dict() for contract in contracts],
@@ -334,19 +388,42 @@ def merge_contract_goals_into_scoped_data(
                     if matched_contract is None:
                         patched_metrics.append(metric)
                         continue
-                    row = row_by_key.get(_contract_dedupe_key(matched_contract), {})
-                    patched = apply_launch_beacon_intent_to_metric(
-                        metric,
-                        matched_contract,
-                        element_context_from_heal_row(row),
-                    )
-                    patched_metrics.append(
-                        stamp_heal_rule_scope_on_metric(
+                    matching_rows = rows_by_key.get(
+                        _contract_dedupe_key(matched_contract), []
+                    ) or [{}]
+                    for row in matching_rows:
+                        element = element_context_from_heal_row(row)
+                        patched = apply_launch_beacon_intent_to_metric(
+                            copy.deepcopy(metric),
+                            matched_contract,
+                            element,
+                        )
+                        patched = stamp_heal_rule_scope_on_metric(
                             patched,
                             matched_contract,
-                            element_context_from_heal_row(row),
+                            element,
+                            row,
                         )
-                    )
+                        patched_meta = (
+                            dict(patched.get("metadata") or {})
+                            if isinstance(patched.get("metadata"), dict)
+                            else {}
+                        )
+                        scenario_id = str(row.get("scenario_id") or "").strip()
+                        if scenario_id:
+                            patched_meta["scenario_id"] = scenario_id
+                        selector = str(patched_meta.get("element_selector") or "").strip()
+                        if selector:
+                            suffix = hashlib.sha1(
+                                selector.encode("utf-8", "replace")
+                            ).hexdigest()[:6]
+                            base_name = str(
+                                patched.get("metric_name") or "Click Interaction"
+                            ).strip()
+                            patched["metric_name"] = f"{base_name} [{suffix}]"
+                        if patched_meta:
+                            patched["metadata"] = patched_meta
+                        patched_metrics.append(patched)
                 kpi["metrics"] = patched_metrics
 
     patched_by_key = _collect_patched_metrics(contract_goals)
@@ -356,7 +433,13 @@ def merge_contract_goals_into_scoped_data(
         result["goals"] = contract_goals
         return result
 
-    replaced_keys: Set[Tuple[str, str]] = set()
+    patched_by_base: Dict[Tuple[str, str], List[Tuple[Tuple[str, str, str], Dict[str, Any]]]] = {}
+    for patched_key, patched_metric in patched_by_key.items():
+        patched_by_base.setdefault(patched_key[:2], []).append(
+            (patched_key, patched_metric)
+        )
+
+    replaced_keys: Set[Tuple[str, str, str]] = set()
     for goal in existing_goals:
         if not isinstance(goal, dict):
             continue
@@ -371,10 +454,19 @@ def merge_contract_goals_into_scoped_data(
                     if not isinstance(metric, dict):
                         continue
                     key = _metric_contract_key(metric)
-                    replacement = patched_by_key.get(key)
-                    if replacement is not None:
-                        metrics.append(copy.deepcopy(replacement))
-                        replaced_keys.add(key)
+                    replacements = []
+                    if key[2]:
+                        replacement = patched_by_key.get(key)
+                        if replacement is not None:
+                            replacements = [(key, replacement)]
+                    else:
+                        replacements = patched_by_base.get(key[:2], [])
+                    if replacements:
+                        for replacement_key, replacement in replacements:
+                            if replacement_key in replaced_keys:
+                                continue
+                            metrics.append(copy.deepcopy(replacement))
+                            replaced_keys.add(replacement_key)
                     else:
                         metrics.append(metric)
                 kpi["metrics"] = metrics
@@ -601,6 +693,14 @@ def contract_runtime_proof_row(
                 }
             )
 
+    from core.heal.launch.core.launch_rule_scope import (
+        HEAL_CORRELATION_FIELD,
+        contract_prohibits_extra_payload_fields,
+    )
+    from core.heal.launch.core.trigger_mode import decide_trigger_mode
+
+    trigger_decision = decide_trigger_mode(row, contract, element)
+
     profile_row = {
         "scenario_id": str(row.get("scenario_id") or contract.scenario_id or "").strip(),
         "category": str(row.get("category") or "").strip(),
@@ -635,7 +735,21 @@ def contract_runtime_proof_row(
         "proof_driver_key": proof_driver_key,
         "proof_wait_ms": proof_wait_ms,
         "requires_data_layer_runtime": False,
-        "contract_source": SOURCE_BLUEPRINT_GENERATED,
+        "trigger_mode": trigger_decision["trigger_mode"],
+        "trigger_mode_reason": trigger_decision["trigger_mode_reason"],
+        "heal_correlation_field": (
+            HEAL_CORRELATION_FIELD
+            if trigger_decision["trigger_mode"] == "inject"
+            and not contract_prohibits_extra_payload_fields(contract)
+            else None
+        ),
+        "contract_source": (
+            contract.provenance.get("contract_source")
+            if isinstance(contract.provenance, dict)
+            else None
+        )
+        or SOURCE_BLUEPRINT_GENERATED,
+        "contract_provenance": dict(contract.provenance),
     }
 
 

@@ -33,25 +33,25 @@ export function getDetectedTools(scanResults: QuickScanResponse): DetectedToolsR
   const hasTealium = !!scanResults.tealium_detected || !!scanResults.js_objects?.hasUtag
   const hasLaunch = !!scanResults.launch_container_detected || !!scanResults.js_objects?.hasSatellite
   const hasWebSdk = isAepWebSdkDetectedFromScan(scanResults)
+  const hasGa = !!scanResults.ga_detected || !!scanResults.js_objects?.hasGtag
+  // dataLayer alone is NOT proof of GTM — only the gtm.js network signal (gtm_detected)
+  // or the google_tag_manager global count. GTM and Google tags/GA4 share one
+  // product platform category, so either signal makes hasGtm true.
   const hasGtm =
     !!scanResults.gtm_detected ||
-    !!scanResults.js_objects?.hasDataLayer ||
-    !!scanResults.js_objects?.hasGoogleTagManager
-  const hasGa = !!scanResults.ga_detected || !!scanResults.js_objects?.hasGtag
+    !!scanResults.js_objects?.hasGoogleTagManager ||
+    hasGa
 
   const tools: DetectedToolOption[] = []
   if (hasTealium) tools.push({ id: "tealium", label: "Tealium iQ", value: "Tealium iQ" })
   if (hasLaunch) tools.push({ id: "launch", label: "Adobe Launch", value: "Adobe Analytics" })
   if (hasWebSdk) tools.push({ id: "websdk", label: "AEP", value: "Adobe Experience Platform Web SDK" })
-  if (hasGtm && hasGa) {
+  if (hasGtm) {
     tools.push({
-      id: "google-stack",
+      id: "gtm",
       label: "Google Tag Manager / Google Analytics",
       value: "Google Tag Manager",
     })
-  } else {
-    if (hasGtm) tools.push({ id: "gtm", label: "Google Tag Manager", value: "Google Tag Manager" })
-    if (hasGa) tools.push({ id: "ga", label: "Google Analytics", value: "Google Analytics" })
   }
 
   return {

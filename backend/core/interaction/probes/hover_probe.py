@@ -54,17 +54,23 @@ async def _probe_hover_control(
             raise RuntimeError("control is not enabled for hover")
         await target.hover(timeout=5000)
 
+    from core.interaction.element_selector import stamp_live_selector_on_element
+
+    element = await stamp_live_selector_on_element(
+        control,
+        {
+            "text": control_label,
+            "control_label": control_label,
+            "aria_label": aria,
+        },
+    )
     return await evaluate_probe_interaction(
         page,
         _hover,
         scenario_id=scenario_id,
         scenario_title="Hover Interaction Tracking",
         interaction_filter_key="hover",
-        element={
-            "text": control_label,
-            "control_label": control_label,
-            "aria_label": aria,
-        },
+        element=element,
         prescriptive_mode=prescriptive_mode,
         platform=platform,
         session=session,

@@ -72,9 +72,8 @@ def test_per_form_submit_rows_emitted_with_selectors_and_form_key():
         _detection(), None, _form_results(), None
     )
     rows = {s["scenario_id"]: s for s in scenarios if s["scenario_id"].startswith("aep_form_submit_")}
-    # aggregate + one per form
+    # Aggregate classified row is skipped when per-form addresses exist (same as formStart).
     assert set(rows) == {
-        "aep_form_submit_classified",
         "aep_form_submit_1",
         "aep_form_submit_2",
         "aep_form_submit_3",
@@ -112,8 +111,11 @@ def test_aggregate_form_rows_carry_form_filter_key():
         _detection(), None, _form_results(), None
     )
     by_id = {s["scenario_id"]: s for s in scenarios}
-    assert by_id["aep_form_submit_classified"]["interaction_filter_key"] == "form"
-    assert by_id["aep_form_start_tracking"]["interaction_filter_key"] == "form"
+    # Per-form rows replace aggregates when addresses are captured.
+    assert "aep_form_submit_classified" not in by_id
+    assert "aep_form_start_tracking" not in by_id
+    assert by_id["aep_form_submit_1"]["interaction_filter_key"] == "form"
+    assert by_id["aep_form_start_1"]["interaction_filter_key"] == "form"
 
 
 def test_no_addresses_no_per_form_rows():
@@ -233,7 +235,11 @@ def test_plan_mixed_click_and_submit_fan_out():
         "scenario_ids": ["aep_cta_1", "aep_form_submit_1"],
         "heal_rows": [
             {"scenario_id": "aep_cta_1",
-             "element_metadata": {"selector": "#openAccount", "control_label": "Open an Account"}},
+             "element_metadata": {
+                 "selector": "#openAccount",
+                 "control_label": "Open an Account",
+                 "section_heading": "Hero",
+             }},
             {"scenario_id": "aep_form_submit_1",
              "element_metadata": {"selector": "#contactForm", "control_label": "contactForm"}},
         ],

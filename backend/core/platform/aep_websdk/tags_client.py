@@ -10,6 +10,7 @@ visible Launch properties are live client production; never deploy to them.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 from abc import ABC, abstractmethod
 from typing import Any, Awaitable, Callable, Dict, List, Optional
@@ -75,6 +76,20 @@ class TagsClient(ABC):
 
         Click recipes reference it as %AEP Heal - Click Name% because %this.@cleanText%
         resolves empty for image-wrapped controls (live-found 2026-07-12)."""
+
+    @abstractmethod
+    async def create_scroll_percent_data_element(self, property_id: str) -> Dict[str, Any]:
+        """Create the scroll-milestone percent data element (Core custom-code).
+
+        Scroll recipes reference it as %AEP Heal - Scroll Percent% so each sendEvent
+        carries web.webInteraction.name like ``25%`` / ``50%`` / ``75%`` / ``100%``."""
+
+    @abstractmethod
+    async def create_search_term_data_element(self, property_id: str) -> Dict[str, Any]:
+        """Create the internal-search term data element (Core custom-code).
+
+        Search recipes reference it as %AEP Heal - Search Term% so each sendEvent
+        carries web.webInteraction.name = the visitor's typed query."""
 
     @abstractmethod
     async def create_websdk_rule(
@@ -150,7 +165,9 @@ class TagsClient(ABC):
         updated rule (recorded in the manifest's ``updated`` bucket)."""
 
     @abstractmethod
-    async def restore_firing_rule(self, property_id: str, rule_id: str) -> Dict[str, Any]:
+    async def restore_firing_rule(
+        self, property_id: str, rule_id: str, *, prior_state: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
         """Restore a firing correction — rollback of a Tier-2 fix."""
 
 
@@ -161,6 +178,7 @@ class MockTagsClient(TagsClient):
 
     def __init__(self, property_id: Optional[str] = None):
         self._property_id = property_id
+        self._tier2_prior_by_rule: Dict[str, Dict[str, Any]] = {}
 
     async def ensure_property(self, name: str, domain: str) -> Dict[str, Any]:
         property_id = self._property_id or f"PR{_stable_hex(f'prop:{name}')}"
@@ -221,6 +239,24 @@ class MockTagsClient(TagsClient):
         return {
             "data_element_id": f"DE{_stable_hex(f'de:{property_id}:{CLICK_NAME_DATA_ELEMENT}')}",
             "name": CLICK_NAME_DATA_ELEMENT,
+            "mock": True,
+        }
+
+    async def create_scroll_percent_data_element(self, property_id: str) -> Dict[str, Any]:
+        from core.platform.aep_websdk.rules import SCROLL_PERCENT_DATA_ELEMENT
+
+        return {
+            "data_element_id": f"DE{_stable_hex(f'de:{property_id}:{SCROLL_PERCENT_DATA_ELEMENT}')}",
+            "name": SCROLL_PERCENT_DATA_ELEMENT,
+            "mock": True,
+        }
+
+    async def create_search_term_data_element(self, property_id: str) -> Dict[str, Any]:
+        from core.platform.aep_websdk.rules import SEARCH_TERM_DATA_ELEMENT
+
+        return {
+            "data_element_id": f"DE{_stable_hex(f'de:{property_id}:{SEARCH_TERM_DATA_ELEMENT}')}",
+            "name": SEARCH_TERM_DATA_ELEMENT,
             "mock": True,
         }
 
@@ -307,15 +343,52 @@ class MockTagsClient(TagsClient):
         }
 
     async def correct_firing_rule(self, property_id: str, rule_name: str, correction: str) -> Dict[str, Any]:
+        rule_id = f"RL{_stable_hex(f'fix:{property_id}:{rule_name}')}"
+        prior_state = {
+            "attributes": {"name": rule_name, "enabled": True},
+            "components": [
+                {
+                    "id": f"RC{_stable_hex(f'pre:{rule_id}:a')}",
+                    "attributes": {
+                        "name": f"{rule_name} - sendEvent A",
+                        "delegate_descriptor_id": "adobe-alloy::actions::send-event",
+                        "order": 50,
+                    },
+                },
+                {
+                    "id": f"RC{_stable_hex(f'pre:{rule_id}:b')}",
+                    "attributes": {
+                        "name": f"{rule_name} - sendEvent B",
+                        "delegate_descriptor_id": "adobe-alloy::actions::send-event",
+                        "order": 51,
+                    },
+                },
+            ],
+            "correction": correction,
+        }
+        self._tier2_prior_by_rule[rule_id] = copy.deepcopy(prior_state)
         return {
-            "rule_id": f"RL{_stable_hex(f'fix:{property_id}:{rule_name}')}",
+            "rule_id": rule_id,
+            "rule_name": rule_name,
             "correction": correction,
             "applied": True,
+            "prior_state": prior_state,
             "mock": True,
         }
 
-    async def restore_firing_rule(self, property_id: str, rule_id: str) -> Dict[str, Any]:
-        return {"rule_id": rule_id, "restored": True, "mock": True}
+    async def restore_firing_rule(
+        self, property_id: str, rule_id: str, *, prior_state: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
+        del property_id
+        snapshot = prior_state if isinstance(prior_state, dict) else self._tier2_prior_by_rule.get(rule_id)
+        if snapshot:
+            self._tier2_prior_by_rule[rule_id] = copy.deepcopy(snapshot)
+        return {
+            "rule_id": rule_id,
+            "restored": True,
+            "verified": bool(snapshot),
+            "mock": True,
+        }
 
 
 class RealTagsClient(TagsClient):
@@ -376,6 +449,28 @@ class RealTagsClient(TagsClient):
         return await self._service.create_custom_code_data_element(
             self._token, self._credentials, property_id,
             CLICK_NAME_DATA_ELEMENT, click_name_resolver_source(),
+        )
+
+    async def create_scroll_percent_data_element(self, property_id: str) -> Dict[str, Any]:
+        from core.platform.aep_websdk.rules import (
+            SCROLL_PERCENT_DATA_ELEMENT,
+            scroll_percent_resolver_source,
+        )
+
+        return await self._service.create_custom_code_data_element(
+            self._token, self._credentials, property_id,
+            SCROLL_PERCENT_DATA_ELEMENT, scroll_percent_resolver_source(),
+        )
+
+    async def create_search_term_data_element(self, property_id: str) -> Dict[str, Any]:
+        from core.platform.aep_websdk.rules import (
+            SEARCH_TERM_DATA_ELEMENT,
+            search_term_resolver_source,
+        )
+
+        return await self._service.create_custom_code_data_element(
+            self._token, self._credentials, property_id,
+            SEARCH_TERM_DATA_ELEMENT, search_term_resolver_source(),
         )
 
     async def create_websdk_rule(
@@ -445,13 +540,45 @@ class RealTagsClient(TagsClient):
         return {"deleted": deleted, "errors": errors}
 
     async def correct_firing_rule(self, property_id: str, rule_name: str, correction: str) -> Dict[str, Any]:
-        raise NotImplementedError(
-            "Live AEP firing-correction (Tier-2) is not implemented yet — it needs the live rule "
-            "inventory to identify the misfiring rule."
+        from core.heal.aep.tier2_correction import Tier2CorrectionError, correct_aep_firing_rule
+        from core.heal.aep.tier2_policy import aep_tier2_correction_available
+
+        if not aep_tier2_correction_available(tags_client=self):
+            raise NotImplementedError(
+                "Live AEP Tier-2 firing correction is disabled — enable AEP_LIVE_CORRECTION_ENABLED "
+                "after Release 7B ships, or use a simulated Tags client in tests."
+            )
+        try:
+            return await correct_aep_firing_rule(
+                self._service,
+                self._token,
+                self._credentials,
+                property_id,
+                rule_name,
+                correction,
+            )
+        except Tier2CorrectionError as exc:
+            raise ValueError(str(exc)) from exc
+
+    async def restore_firing_rule(
+        self, property_id: str, rule_id: str, *, prior_state: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
+        from core.heal.aep.tier2_correction import (
+            Tier2CorrectionError,
+            restore_aep_firing_rule_from_prior_state,
         )
 
-    async def restore_firing_rule(self, property_id: str, rule_id: str) -> Dict[str, Any]:
-        raise NotImplementedError("Live AEP firing-correction rollback is not implemented yet.")
+        try:
+            return await restore_aep_firing_rule_from_prior_state(
+                self._service,
+                self._token,
+                self._credentials,
+                property_id,
+                rule_id,
+                prior_state,
+            )
+        except Tier2CorrectionError as exc:
+            raise ValueError(str(exc)) from exc
 
 
 # --------------------------------------------------------------------------- #

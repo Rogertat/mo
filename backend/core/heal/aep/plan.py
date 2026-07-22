@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from core.platform.aep_websdk.rules import CLICK_NAME_TOKEN
+from core.platform.aep_websdk.rules import CLICK_NAME_TOKEN, SCROLL_PERCENT_TOKEN, SEARCH_TERM_TOKEN
 
 # Recipe registry: detected scenario id -> the Web SDK fix to deploy.
 #   xdm_path           : the XDM field the data element targets.
@@ -135,19 +135,18 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
         "rule_name": "AEP Heal - Form Abandon sendEvent",
     },
     # Internal search has no standard XDM event, so (per Plan §4.1) model it as a link-click
-    # interaction with its own eventType + type="other" + a descriptive name — a valid, standard shape
-    # the Edge accepts. (The old `siteSearch.term` / `search` shape was non-standard XDM and would
-    # likely be dropped.) Capturing the actual search TERM dynamically (into web.webInteraction.name or
-    # a tenant field) is a follow-up: it needs a value data element, and a dedicated term dimension
-    # would need a schema field (Tier-3, entitlement-gated).
+    # interaction with its own eventType + type="other" + the typed search term as name — a valid,
+    # standard shape the Edge accepts. (The old `siteSearch.term` / `search` shape was non-standard
+    # XDM and would likely be dropped.) The searchsubmit EVENT stamps the term onto
+    # window.__aepHealSearchTerm; %AEP Heal - Search Term% resolves it at send-event time.
     "aep_internal_search_classified": {
         "issue": "Internal site search not sent to AEP",
         "xdm_path": "web.webInteraction.linkClicks",
         "event_type": "web.webinteraction.internalSearch",
         "web_interaction_type": "other",
-        "web_interaction_name": "Internal search",
+        "web_interaction_name": SEARCH_TERM_TOKEN,
         "trigger": "submit",
-        "data_element_name": "AEP Heal - Site Search XDM",
+        "data_element_name": "AEP Heal - Internal Search XDM",
         "rule_name": "AEP Heal - Internal Search sendEvent",
     },
     "aep_scroll_depth": {
@@ -155,10 +154,25 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
         "xdm_path": "web.webInteraction.linkClicks",
         "event_type": "web.webinteraction.scroll",
         "web_interaction_type": "other",
-        "web_interaction_name": "Scroll depth",
+        # Dynamic milestone (25% / 50% / 75% / 100%) from the Scroll Percent DE — matches the
+        # aep_websdk scroll contract (web.webInteraction.name = Scroll Milestone).
+        "web_interaction_name": SCROLL_PERCENT_TOKEN,
         "trigger": "scroll",
         "data_element_name": "AEP Heal - Scroll Depth XDM",
         "rule_name": "AEP Heal - Scroll Depth sendEvent",
+    },
+    # Horizontal product-strip scroll (e.g. #product-scroll / .horizontal-scroll-track). Distinct
+    # from vertical scroll depth: listens to scrollLeft on dedicated tracks and stamps
+    # web.webInteraction.name as H-25% / H-50% / H-75% / H-100%.
+    "aep_horizontal_scroll": {
+        "issue": "Horizontal scroll engagement not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks",
+        "event_type": "web.webinteraction.scroll",
+        "web_interaction_type": "other",
+        "web_interaction_name": SCROLL_PERCENT_TOKEN,
+        "trigger": "horizontalscroll",
+        "data_element_name": "AEP Heal - Horizontal Scroll XDM",
+        "rule_name": "AEP Heal - Horizontal Scroll sendEvent",
     },
     "aep_commerce_events_classified": {
         "issue": "Commerce events (product view / cart / purchase) not sent to AEP",
@@ -518,6 +532,18 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
         "data_element_name": "AEP Heal - Alert Popup XDM",
         "rule_name": "AEP Heal - Alert Popup sendEvent",
     },
+    "aep_popup_tracking": {
+        "issue": "Pop-up opener interactions not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks.value",
+        "xdm_value": 1,
+        "event_type": "web.webinteraction.linkClicks",
+        "web_interaction_name": CLICK_NAME_TOKEN,
+        # Opens modals/dialogs (Apply Now, View Profile, Express Interest) — NOT buttons
+        # inside an already-open dialog (those belong to modalclick).
+        "trigger": "popupclick",
+        "data_element_name": "AEP Heal - Pop up XDM",
+        "rule_name": "AEP Heal - Pop up sendEvent",
+    },
     "aep_tooltip_tracking": {
         "issue": "Tooltip interactions not sent to AEP",
         "xdm_path": "web.webInteraction.linkClicks.value",
@@ -646,12 +672,14 @@ AEP_RECIPE_ALIASES = {
     "aep_click_tracking_classified": "aep_button_click_tracking",
     "aep_form_interaction_tracking": "aep_form_submit_classified",
     "aep_scroll_tracking_classified": "aep_scroll_depth",
+    "horizontal_scroll_tracking": "aep_horizontal_scroll",
     # Click-family probe ids that contain no healable keyword (so the keyword fallback misses them).
     # They map to DEDICATED dropdown/location recipes whose selectors actually fire on the real
     # controls — better than Adobe's generic Button/CTA mapping — and avoid the same-recipe dedup
     # collapse in build_aep_heal_plan.
     "dropdown_menu_tracking": "aep_dropdown_tracking",
     "location_interaction_tracking": "aep_location_tracking",
+    "tabs_tracking": "aep_tab_tracking",
     # Backlog 13 (2026-07-13): the EXACT scenario ids the audit emits for these rows
     # (verified against the bench audit artifacts — every one is <filter_key>_tracking).
     # Exact aliases beat keyword matching, so ordering hazards ("otp" vs "otp_verification",
@@ -660,6 +688,7 @@ AEP_RECIPE_ALIASES = {
     "date_picker_tracking": "aep_date_picker_tracking",
     "otp_input_tracking": "aep_otp_input_tracking",
     "alert_popup_tracking": "aep_alert_popup_tracking",
+    "popup_tracking": "aep_popup_tracking",
     "tooltip_tracking": "aep_tooltip_tracking",
     "image_zoom_tracking": "aep_image_zoom_tracking",
     "lightbox_interaction_tracking": "aep_lightbox_tracking",
@@ -669,6 +698,7 @@ AEP_RECIPE_ALIASES = {
     "otp_verification_tracking": "aep_otp_verification_tracking",
     "loading_indicators_tracking": "aep_loading_indicator_tracking",
     "progress_bars_tracking": "aep_progress_bar_tracking",
+    "internal_search_tracking": "aep_internal_search_classified",
 }
 
 # Explicitly NOT auto-healed (no native trigger / handled elsewhere). Empty now: form-start heals
@@ -683,6 +713,8 @@ _AEP_KEYWORD_RECIPE = (
     (("duplicate", "dedupe"), "aep_duplicate_events"),
     (("excessive", "throttle"), "aep_excessive_firing"),
     (("search",), "aep_internal_search_classified"),
+    # Horizontal before the generic ("scroll",) so horizontal_scroll_* scenario ids route right.
+    (("horizontal_scroll", "horizontalscroll"), "aep_horizontal_scroll"),
     (("scroll",), "aep_scroll_depth"),
     (("hover",), "aep_hover_tracking"),
     # Specific form PHASES before the generic ("form",) fallback, so phase variant labels route right
@@ -717,6 +749,7 @@ _AEP_KEYWORD_RECIPE = (
     (("side_drawer", "sidedrawer", "drawer"), "aep_side_drawer_tracking"),
     (("hamburger",), "aep_hamburger_menu_tracking"),
     (("fullscreen_overlay", "full_screen_overlay", "overlay_impression", "takeover"), "aep_overlay_impression_tracking"),
+    (("popup_tracking", "popup_open"), "aep_popup_tracking"),
     (("popup_impression", "popup_view"), "aep_popup_impression_tracking"),
     # Backlog 13 (2026-07-13). Deliberately SPECIFIC keywords, ordered inside this list so
     # earlier families keep their variants: "tooltip" sits AFTER ("hover",) so hover_tooltip
@@ -754,14 +787,14 @@ _AEP_FILTER_KEY_RECIPE: Dict[str, str] = {
     "logo_home": "aep_button_click_tracking",
     "card_click": "aep_button_click_tracking",
     "image_click": "aep_button_click_tracking",
-    "popup": "aep_button_click_tracking",
+    "popup": "aep_popup_tracking",
     "hero_banner": "aep_button_click_tracking",
     "click_phone": "aep_button_click_tracking",
     "click_whatsapp": "aep_button_click_tracking",
     "click_to_top": "aep_button_click_tracking",
     "page_load": "aep_page_view",
     "scroll": "aep_scroll_depth",
-    "horizontal_scroll": "aep_scroll_depth",
+    "horizontal_scroll": "aep_horizontal_scroll",
     "infinite_scroll": "aep_scroll_depth",
     "sticky_scroll": "aep_scroll_depth",
     "scroll_reveal_animation": "aep_scroll_depth",
@@ -865,10 +898,22 @@ def stamp_heal_supported(scenarios: List[Dict[str, Any]]) -> List[Dict[str, Any]
     (no flag) keep today's behavior.
     """
     for scenario in scenarios:
-        if isinstance(scenario, dict) and "heal_supported" not in scenario:
-            scenario["heal_supported"] = aep_scenario_is_healable(
-                str(scenario.get("scenario_id") or "")
-            )
+        if not isinstance(scenario, dict) or "heal_supported" in scenario:
+            continue
+        sid = str(scenario.get("scenario_id") or "")
+        healable = aep_scenario_is_healable(sid)
+        recipe_id = resolve_aep_recipe(sid) if healable else None
+        meta = scenario.get("element_metadata") if isinstance(scenario.get("element_metadata"), dict) else {}
+        if healable and recipe_id == "aep_internal_search_classified":
+            from core.interaction.probes.internal_search_probe import search_metadata_is_heal_ready
+
+            healable = search_metadata_is_heal_ready(meta)
+        elif healable and recipe_id and str(AEP_HEAL_RECIPES[recipe_id].get("trigger") or "") in _SCOPED_CLICK_METADATA_TRIGGERS:
+            # Per-element click rows from audit carry selector + labels; grouped heals
+            # (no element context) keep today's healable=True behavior.
+            if str(meta.get("selector") or "").strip() or str(meta.get("control_label") or "").strip():
+                healable = scoped_click_metadata_is_heal_ready(meta)
+        scenario["heal_supported"] = healable
     return scenarios
 
 
@@ -915,12 +960,44 @@ def aep_fix_action_payload(
     }
 
 
-def _clean_rule_label(raw: Any) -> str:
+def _clean_rule_label(raw: Any, *, max_len: int = 40) -> str:
     """Printable, compact label for a scoped rule name (audit labels can carry arrows etc.)."""
     text = " ".join(str(raw or "").split())
     text = "".join(ch for ch in text if ch.isascii() and ch.isprintable())
     text = " ".join(text.split()).strip(" -–—>")
-    return text[:40].strip() or "element"
+    return text[:max_len].strip() or "element"
+
+
+def _scoped_heal_display_name(label: str, section_heading: str = "") -> str:
+    """Combine control label + section so duplicate button names stay distinguishable."""
+    clean_label = _clean_rule_label(label, max_len=28)
+    section_raw = str(section_heading or "").strip()
+    clean_section = _clean_rule_label(section_raw, max_len=28) if section_raw else ""
+    if clean_section and clean_section.lower() != clean_label.lower():
+        combined = f"{clean_label} | {clean_section}"
+    else:
+        combined = clean_label
+    return _clean_rule_label(combined, max_len=50)
+
+
+# Per-element click-family heals need selector + labels so scoped rules can be named and deployed.
+_SCOPED_CLICK_METADATA_TRIGGERS = frozenset(
+    {"click", "dropdown", "location", "mouseover", "tabclick", "popupclick"}
+)
+
+# Human-readable category labels stamped on heal payloads (UI + scoped rule names).
+_INTERACTION_FILTER_CATEGORY = {
+    "tabs": "Tab",
+    "dropdown": "Dropdown",
+    "location": "Location",
+    "hover": "Hover",
+    "hover_dropdown": "Hover",
+    "button_click": "Click",
+    "click": "Click",
+    "cta": "Click",
+    "text_link": "Click",
+    "popup": "Pop up",
+}
 
 
 def _selector_hash(selector: str) -> str:
@@ -935,7 +1012,13 @@ def _selector_hash(selector: str) -> str:
 # demo-org Core package: settings schema allows elementSelector).
 _SCOPED_TRIGGER_KIND = {
     "click": "Click",
+    "dropdown": "Dropdown",
+    "location": "Location",
+    "mouseover": "Hover",
+    "tabclick": "Tab",
+    "popupclick": "Pop up",
     "submit": "Form Submit",
+    "searchsubmit": "Search",
     "focus": "Form Start",
     "change": "Form Field Error",
     # enters-viewport watches the form ELEMENT itself (selector unchanged); the settings
@@ -945,6 +1028,54 @@ _SCOPED_TRIGGER_KIND = {
     # event_settings_for — element_selector still carries the form's identity for naming.
     "formabandon": "Form Abandon",
 }
+
+
+def enrich_scoped_heal_element_metadata(
+    meta: Dict[str, Any],
+    *,
+    filter_key: str = "",
+    trigger: str = "",
+) -> Dict[str, Any]:
+    """Ensure scoped heal rows carry category + control label in element_metadata."""
+    enriched = dict(meta or {})
+    key = str(filter_key or enriched.get("interaction_kind") or "").strip().lower()
+    category = str(enriched.get("interaction_category") or "").strip()
+    if not category:
+        category = _INTERACTION_FILTER_CATEGORY.get(key) or _SCOPED_TRIGGER_KIND.get(str(trigger or "").strip(), "")
+    if category:
+        enriched["interaction_category"] = category
+    if key and not str(enriched.get("interaction_kind") or "").strip():
+        enriched["interaction_kind"] = key
+    label = str(enriched.get("control_label") or enriched.get("text") or "").strip()
+    if label:
+        enriched["control_label"] = label
+    return enriched
+
+
+def enrich_heal_row_element_metadata(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Merge interaction category + labels onto a heal_rows[] entry (request payload)."""
+    if not isinstance(row, dict):
+        return row
+    enriched_row = dict(row)
+    meta = enriched_row.get("element_metadata") if isinstance(enriched_row.get("element_metadata"), dict) else {}
+    filter_key = str(enriched_row.get("interaction_filter_key") or "").strip().lower()
+    sid = str(enriched_row.get("scenario_id") or "").strip()
+    recipe_id = resolve_aep_recipe(sid) if sid else None
+    trigger = str(AEP_HEAL_RECIPES[recipe_id].get("trigger") or "") if recipe_id else ""
+    enriched_row["element_metadata"] = enrich_scoped_heal_element_metadata(
+        meta,
+        filter_key=filter_key,
+        trigger=trigger,
+    )
+    return enriched_row
+
+
+def scoped_click_metadata_is_heal_ready(meta: Dict[str, Any]) -> bool:
+    """True when a click-family row has the address + labels required for scoped heal."""
+    selector = str(meta.get("selector") or "").strip()
+    control_label = str(meta.get("control_label") or "").strip()
+    section = str(meta.get("section_heading") or meta.get("nearest_heading") or "").strip()
+    return bool(selector and control_label and section)
 
 
 def _scoped_event_selector(trigger: str, selector: str) -> str:
@@ -959,16 +1090,76 @@ def _scoped_event_selector(trigger: str, selector: str) -> str:
     return selector
 
 
-def build_scoped_rule_name(label: str, selector: str, kind: str = "Click") -> str:
+def _search_heal_trigger_and_selector(
+    recipe_id: str,
+    trigger: str,
+    selector: str,
+    meta: Dict[str, Any],
+) -> tuple[str, str, str]:
+    """Resolve the deployed trigger/selector/kind for internal-search scoped heals."""
+    if recipe_id != "aep_internal_search_classified":
+        return trigger, _scoped_event_selector(trigger, selector), _SCOPED_TRIGGER_KIND.get(trigger) or ""
+
+    effective_trigger = str(meta.get("search_trigger") or trigger).strip().lower()
+    if effective_trigger == "submit":
+        event_selector = str(meta.get("submit_selector") or selector).strip()
+    else:
+        event_selector = str(meta.get("input_selector") or selector).strip()
+    scoped_kind = "Search"
+    return (
+        effective_trigger,
+        _scoped_event_selector(effective_trigger, event_selector or selector),
+        scoped_kind,
+    )
+
+
+def build_scoped_rule_name(
+    label: str,
+    selector: str,
+    kind: str = "Click",
+    section_heading: str = "",
+) -> str:
     """Unique per-element rule name — the bulb's own switch (Phase 3, 2026-07-05).
 
     The hash comes from the element's SELECTOR (its identity), so the same element always
     maps to the same rule name: a re-heal of an already-healed element collides on the name
     and is skipped as already-healed instead of deploying a duplicate double-firing rule.
-    ``kind`` names the interaction in the rule ("Click" / "Form Submit"), keyed off the
-    recipe trigger via _SCOPED_TRIGGER_KIND.
+    ``kind`` names the interaction category in the rule ("Click" / "Dropdown" / "Form Submit"),
+    keyed off the recipe trigger via _SCOPED_TRIGGER_KIND. When ``section_heading`` differs
+    from the control label it is appended so two "Apply Now" buttons in different sections
+    get distinct rule names.
     """
-    return f"AEP Heal - {kind}: {_clean_rule_label(label)} [{_selector_hash(selector)}]"
+    display = _scoped_heal_display_name(label, section_heading)
+    return f"AEP Heal - {kind}: {display} [{_selector_hash(selector)}]"
+
+
+def _heal_plan_work_items(heal_context: Dict[str, Any]) -> List[tuple[str, Dict[str, Any]]]:
+    """Rows to plan fixes for — one item per heal row when rows are supplied.
+
+    Multiple audited elements can share the same ``scenario_id`` (e.g. four tab bulbs all
+    emit ``tabs_tracking``). Iterating deduped ``scenario_ids`` alone would deploy only
+    the first tab/dropdown; fan-out must walk ``heal_rows`` instead.
+    """
+    scenario_filter = {
+        str(s).strip()
+        for s in (heal_context.get("scenario_ids") or [])
+        if str(s).strip()
+    }
+    heal_rows = [
+        row
+        for row in (heal_context.get("heal_rows") or [])
+        if isinstance(row, dict) and str(row.get("scenario_id") or "").strip()
+    ]
+    if heal_rows:
+        items: List[tuple[str, Dict[str, Any]]] = []
+        for row in heal_rows:
+            sid = str(row["scenario_id"]).strip()
+            if scenario_filter and sid not in scenario_filter:
+                continue
+            items.append((sid, enrich_heal_row_element_metadata(row)))
+        if items:
+            return items
+    return [(sid, {}) for sid in sorted(scenario_filter)]
 
 
 def build_aep_heal_plan(
@@ -989,32 +1180,45 @@ def build_aep_heal_plan(
     """
     heal_context = heal_context or {}
     scenario_ids = [str(s).strip() for s in (heal_context.get("scenario_ids") or []) if str(s).strip()]
-    rows_by_scenario: Dict[str, Dict[str, Any]] = {}
-    for row in heal_context.get("heal_rows") or []:
-        if isinstance(row, dict) and str(row.get("scenario_id") or "").strip():
-            rows_by_scenario.setdefault(str(row["scenario_id"]).strip(), row)
+    work_items = _heal_plan_work_items(heal_context)
 
     fixes: List[Dict[str, Any]] = []
     skipped: List[str] = []
     grouped: List[str] = []
-    seen = set()
     seen_recipes = set()
     seen_selectors = set()
-    for sid in scenario_ids:
-        if sid in seen:
-            continue
-        seen.add(sid)
+    for sid, row in work_items:
         recipe_id = resolve_aep_recipe(sid)
         if recipe_id is None:
             skipped.append(sid)
             continue
         recipe = AEP_HEAL_RECIPES[recipe_id]
 
-        row = rows_by_scenario.get(sid) or {}
-        meta = row.get("element_metadata") if isinstance(row.get("element_metadata"), dict) else {}
-        selector = str((meta or {}).get("selector") or "").strip()
+        meta_raw = row.get("element_metadata") if isinstance(row.get("element_metadata"), dict) else {}
+        filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
         trigger = str(recipe.get("trigger") or "")
-        scoped_kind = _SCOPED_TRIGGER_KIND.get(trigger)
+        meta = enrich_scoped_heal_element_metadata(meta_raw, filter_key=filter_key, trigger=trigger)
+        selector = str((meta or {}).get("selector") or "").strip()
+
+        if recipe_id == "aep_internal_search_classified":
+            from core.interaction.probes.internal_search_probe import search_metadata_is_heal_ready
+
+            if not search_metadata_is_heal_ready(meta or {}):
+                skipped.append(sid)
+                continue
+        elif trigger in _SCOPED_CLICK_METADATA_TRIGGERS and selector:
+            if not scoped_click_metadata_is_heal_ready(meta or {}):
+                skipped.append(sid)
+                continue
+
+        effective_trigger, event_selector, scoped_kind = _search_heal_trigger_and_selector(
+            recipe_id,
+            trigger,
+            selector,
+            meta or {},
+        )
+        if not scoped_kind:
+            scoped_kind = _SCOPED_TRIGGER_KIND.get(trigger)
         if (
             selector
             and scoped_kind
@@ -1028,15 +1232,22 @@ def build_aep_heal_plan(
                 continue
             seen_selectors.add(dedup_key)
             label = (meta or {}).get("control_label") or row.get("scenario_title") or ""
+            section = str(
+                (meta or {}).get("section_heading") or (meta or {}).get("nearest_heading") or ""
+            ).strip()
+            fix_trigger = effective_trigger if recipe_id == "aep_internal_search_classified" else trigger
             fixes.append({
                 "scenario_id": sid,
                 "recipe_id": recipe_id,
                 **recipe,
+                "trigger": fix_trigger,
                 # Name hashes the ROW's selector (the element's identity); the deployed
                 # trigger may fire on a derived selector (focus -> fields inside the form).
-                "rule_name": build_scoped_rule_name(str(label), selector, scoped_kind),
-                "element_selector": _scoped_event_selector(trigger, selector),
+                "rule_name": build_scoped_rule_name(str(label), selector, scoped_kind, section),
+                "element_selector": event_selector,
                 "control_label": _clean_rule_label(label),
+                "section_heading": section,
+                "interaction_category": scoped_kind,
             })
             continue
 

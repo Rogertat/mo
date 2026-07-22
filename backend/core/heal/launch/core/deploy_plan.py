@@ -122,6 +122,8 @@ def scope_project_data_for_heal(
                     heal_rows,
                     deploy_all_goals=bool(heal_context.get("deploy_all_goals")),
                 )
+                if not heal_context.get("deploy_all_goals"):
+                    allowed_keys |= _blueprint_metric_selection_keys([goals], heal_rows)
                 if not allowed_keys:
                     scoped = copy.deepcopy(project_data)
                     if infrastructure_heal_requires_pageload_metric(heal_context):
@@ -189,7 +191,7 @@ def heal_selection_is_infrastructure_only(
 
 
 def _blueprint_metric_selection_keys(
-    scoped_goals: List[Any],
+    goals_sources: List[Any],
     heal_rows: List[Dict[str, Any]],
 ) -> Set[str]:
     """Keep blueprint/prescriptive metrics produced for the current heal rows."""
@@ -209,32 +211,48 @@ def _blueprint_metric_selection_keys(
     }
     heal_filter_keys.discard("")
 
+    heal_scenario_ids = {
+        str(row.get("scenario_id") or "").strip().lower()
+        for row in heal_rows
+        if isinstance(row, dict) and str(row.get("scenario_id") or "").strip()
+    }
+
     keys: Set[str] = set()
-    for goal in scoped_goals or []:
-        if not isinstance(goal, dict):
+    for goals in goals_sources:
+        if not isinstance(goals, list):
             continue
-        for category in goal.get("kpi_categories") or []:
-            if not isinstance(category, dict):
+        for goal in goals:
+            if not isinstance(goal, dict):
                 continue
-            for kpi in category.get("kpis") or []:
-                if not isinstance(kpi, dict):
+            for category in goal.get("kpi_categories") or []:
+                if not isinstance(category, dict):
                     continue
-                kpi_name = str(kpi.get("kpi_name") or kpi.get("name") or "")
-                for metric in kpi.get("metrics") or []:
-                    if not isinstance(metric, dict):
+                for kpi in category.get("kpis") or []:
+                    if not isinstance(kpi, dict):
                         continue
-                    meta = metric.get("metadata") if isinstance(metric.get("metadata"), dict) else {}
-                    filter_key = str(meta.get("interaction_filter_key") or "").strip().lower()
-                    source = str(meta.get("source") or "").strip().lower()
-                    stamped = bool(
-                        meta.get("element_selector") or meta.get("heal_datalayer_push_source")
-                    )
-                    if (
-                        source == SOURCE_BLUEPRINT_GENERATED
-                        or stamped
-                        or (filter_key and filter_key in heal_filter_keys)
-                    ):
-                        keys.add(_metric_selection_key(metric, kpi_name))
+                    kpi_name = str(kpi.get("kpi_name") or kpi.get("name") or "")
+                    for metric in kpi.get("metrics") or []:
+                        if not isinstance(metric, dict):
+                            continue
+                        meta = metric.get("metadata") if isinstance(metric.get("metadata"), dict) else {}
+                        filter_key = str(meta.get("interaction_filter_key") or "").strip().lower()
+                        scenario_id = str(meta.get("scenario_id") or "").strip().lower()
+                        source = str(meta.get("source") or "").strip().lower()
+                        stamped = bool(
+                            meta.get("element_selector") or meta.get("heal_datalayer_push_source")
+                        )
+                        if filter_key and filter_key in heal_filter_keys:
+                            keys.add(_metric_selection_key(metric, kpi_name))
+                            continue
+                        if stamped:
+                            keys.add(_metric_selection_key(metric, kpi_name))
+                            continue
+                        if (
+                            source == SOURCE_BLUEPRINT_GENERATED
+                            and scenario_id
+                            and scenario_id in heal_scenario_ids
+                        ):
+                            keys.add(_metric_selection_key(metric, kpi_name))
     return keys
 
 
@@ -262,7 +280,7 @@ def enforce_goals_match_heal_selection(
         heal_rows,
         deploy_all_goals=False,
     )
-    allowed_keys |= _blueprint_metric_selection_keys(scoped_goals, heal_rows)
+    allowed_keys |= _blueprint_metric_selection_keys([source_goals, scoped_goals], heal_rows)
     if heal_selection_is_infrastructure_only(heal_context):
         pageload_keys = collect_pageload_metric_selection_keys(goals_for_keys)
         if not pageload_keys:
@@ -568,6 +586,87 @@ def build_adobe_deploy_plan(
     issue_types = collect_heal_issue_types(heal_context)
     urls = [str(u).strip() for u in (heal_context.get("urls") or []) if str(u).strip()]
 
+    raw_heal_rows = heal_rows_from_context(heal_context)
+    if raw_heal_rows:
+        from core.contract.provenance import validate_heal_rows_for_publish
+        from env_defaults import env_adobe_heal_legacy_contract_publish_enabled
+
+        define_goal_specs = list_metric_specs_from_goals(
+            project_data.get("goals") or []
+        )
+        define_goals_confirmed = bool(
+            heal_context.get("define_goals_contract_confirmed")
+        ) and bool(define_goal_specs) and all(
+            find_matching_metric_for_row(define_goal_specs, row)
+            for row in raw_heal_rows
+        )
+
+        legacy_exception_enabled = (
+            env_adobe_heal_legacy_contract_publish_enabled()
+        )
+        enriched_rows, provenance_validation = validate_heal_rows_for_publish(
+            raw_heal_rows,
+            audit_id=heal_context.get("original_audit_id"),
+            audit_session_id=str(heal_context.get("audit_session_id") or ""),
+            allow_legacy_exception=legacy_exception_enabled,
+            define_goals_confirmed=define_goals_confirmed,
+        )
+        # Bridge Define Goals confirmation into trigger-mode inject inputs.
+        # Without this, legacy prescription rows stay ``event_name_not_approved``
+        # even when provenance already authorized via define_goals_confirmed.
+        from core.heal.launch.core.trigger_mode import (
+            stamp_trigger_mode_approvals_on_heal_rows,
+        )
+
+        enriched_rows = stamp_trigger_mode_approvals_on_heal_rows(
+            enriched_rows,
+            define_goal_specs,
+            define_goals_contract_confirmed=bool(
+                heal_context.get("define_goals_contract_confirmed")
+            ),
+        )
+        provenance_validation["compatibility_exception"] = {
+            "feature_flag": "ADOBE_HEAL_ALLOW_LEGACY_CONTRACT_PUBLISH",
+            "enabled": legacy_exception_enabled,
+            "used": any(
+                decision.get("authorization_basis")
+                == "legacy_feature_flag_exception"
+                for decision in provenance_validation.get("decisions") or []
+            ),
+        }
+        heal_context = dict(heal_context)
+        heal_context["heal_rows"] = enriched_rows
+    else:
+        provenance_validation = {
+            "publish_authorized": True,
+            "decisions": [],
+            "blockers": [],
+            "not_applicable": True,
+        }
+
+    # Phase 2 — duplicate-risk preflight must run before trigger-mode decisions
+    # so inject candidates see observed pushes, existing rules, and batch overlap.
+    from core.heal.launch.core.duplicate_preflight import (
+        collect_trigger_mode_decisions,
+        run_duplicate_risk_preflight,
+    )
+
+    preflight_rows = heal_rows_from_context(heal_context)
+    if preflight_rows:
+        duplicate_preflight = run_duplicate_risk_preflight(
+            preflight_rows,
+            existing_rules=heal_context.get("existing_launch_rules"),
+            high_risk_override=bool(heal_context.get("duplicate_risk_override")),
+        )
+        heal_context = dict(heal_context)
+        heal_context["heal_rows"] = duplicate_preflight["stamped_rows"]
+    else:
+        duplicate_preflight = {
+            "passed": True,
+            "rows": {},
+            "not_applicable": True,
+        }
+
     scoped_data = resolve_scoped_project_data_for_heal(project_data, heal_context)
     heal_rows = heal_rows_from_context(heal_context)
     contract_actions = resolve_contract_heal_actions(heal_rows)
@@ -654,6 +753,13 @@ def build_adobe_deploy_plan(
         }
     )
 
+    from core.heal.launch.core.launch_rule_scope import collect_heal_selector_warnings
+
+    selector_warnings = collect_heal_selector_warnings(heal_rows)
+    trigger_mode_validation = collect_trigger_mode_decisions(
+        scoped_data.get("goals") or []
+    )
+
     return {
         "urls": urls,
         "scenario_ids": scenario_ids,
@@ -665,4 +771,8 @@ def build_adobe_deploy_plan(
         "scoped_project_data": scoped_data,
         "deployable_rule_count": count_deployable_rules(scoped_data.get("goals") or []),
         "heal_ready_rule_count": count_heal_ready_rules(scoped_data.get("goals") or []),
+        "warnings": selector_warnings,
+        "provenance_validation": provenance_validation,
+        "duplicate_risk_preflight": duplicate_preflight,
+        "trigger_mode_validation": trigger_mode_validation,
     }

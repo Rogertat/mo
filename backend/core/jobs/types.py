@@ -20,6 +20,7 @@ JOB_QUICK_SCAN = "QUICK_SCAN"
 JOB_AUDIT = "AUDIT"
 JOB_AUDIT_GROUP = "AUDIT_GROUP"
 JOB_HEAL = "HEAL"
+JOB_PROOF = "PROOF"
 JOB_ROLLBACK = "ROLLBACK"
 JOB_VALIDATE = "VALIDATE"
 JOB_DEPLOY_GREENFIELD = "DEPLOY_GREENFIELD"
@@ -29,6 +30,7 @@ JOB_TYPES = (
     JOB_AUDIT,
     JOB_AUDIT_GROUP,
     JOB_HEAL,
+    JOB_PROOF,
     JOB_ROLLBACK,
     JOB_VALIDATE,
     JOB_DEPLOY_GREENFIELD,
@@ -40,6 +42,7 @@ JOB_TYPE_ORCHESTRATORS = {
     JOB_AUDIT: "core.audit.orchestrator.AuditOrchestrator",
     JOB_AUDIT_GROUP: "controllers.base_controller (multi-platform audit)",
     JOB_HEAL: "core.heal.orchestrator.HealOrchestrator",
+    JOB_PROOF: "core.proof.orchestrator.run_proof",
     JOB_ROLLBACK: "core.rollback.orchestrator.RollbackOrchestrator",
     JOB_VALIDATE: "core.validate",
     JOB_DEPLOY_GREENFIELD: "core.deploy.orchestrator.DeployOrchestrator",

@@ -106,6 +106,21 @@ class TestPlatformPatterns:
         )
         assert state.ga_seen
 
+    @pytest.mark.parametrize("container_id", ["G-ABC123", "AW-935312972", "DC-12345"])
+    def test_google_tag_loader_accepts_all_container_types(self, container_id: str):
+        state = AnalyticsDetectionState()
+        url = f"https://www.googletagmanager.com/gtag/js?id={container_id}"
+        state.process_request_url(url, "script")
+        assert state.ga_seen
+        assert url in state.ga_requests
+
+    def test_google_tag_dom_script_fallback(self):
+        state = AnalyticsDetectionState()
+        state.process_dom_script_src(
+            "https://www.googletagmanager.com/gtag/js?id=AW-935312972"
+        )
+        assert state.ga_seen
+
 
 class TestCompositeLogic:
     def test_websdk_requires_launch_and_interact(self):
@@ -173,6 +188,38 @@ class TestCompositeLogic:
         js = {"hasSatellite": True, "hasAlloy": False}
         result = compile_results(state, "https://example.com", js)
         assert result["websdk_detected"] is False
+
+    def test_datalayer_alone_is_not_gtm(self):
+        # window.dataLayer alone is NOT proof of GTM — any implementation can create it.
+        # Only the gtm.js network signal or the google_tag_manager global count.
+        state = AnalyticsDetectionState()
+        js = {"hasDataLayer": True}
+        result = compile_results(state, "https://example.com", js)
+        assert result["gtm_detected"] is False
+
+    def test_gtm_from_global_object_only(self):
+        state = AnalyticsDetectionState()
+        js = {"hasGoogleTagManager": True}
+        result = compile_results(state, "https://example.com", js)
+        assert result["gtm_detected"] is True
+
+    def test_gtm_from_network_script_only(self):
+        state = AnalyticsDetectionState()
+        state.process_request_url(
+            "https://www.googletagmanager.com/gtm.js?id=GTM-ABC", "script"
+        )
+        result = compile_results(state, "https://example.com", {})
+        assert result["gtm_detected"] is True
+
+    def test_google_tag_or_ga4_maps_to_gtm_category(self):
+        state = AnalyticsDetectionState()
+        state.process_request_url(
+            "https://www.googletagmanager.com/gtag/js?id=AW-935312972",
+            "script",
+        )
+        result = compile_results(state, "https://example.com", {})
+        assert result["ga_detected"] is True
+        assert result["gtm_detected"] is True
 
     def test_second_pass_catches_missed_beacon(self):
         state = AnalyticsDetectionState()

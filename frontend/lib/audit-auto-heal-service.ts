@@ -16,6 +16,7 @@ import { getKpiRelationships } from "@/app/actions"
 import { KpiApi, type Kpi, type KpiCategory } from "@/lib/api/kpi-api"
 import { ProjectsApi } from "@/lib/api/projects-api"
 import { API_CONFIG, ApiError, getAuthRequestHeaders } from "@/lib/api-config"
+import { shouldRequestHealProof } from "@/lib/heal-proof-policy"
 import {
   getAutotagByProject,
   triggerDynamicImplementation,
@@ -183,6 +184,8 @@ export type AuditAutoHealOptions = {
   rows?: HealScenarioRow[]
   publishEnvironment?: AdobeLaunchEmbedEnvironment
   originalAuditId?: number
+  auditSessionId?: string
+  defineGoalsContractConfirmed?: boolean
   healUrl?: string
   /** Set when an admin executes an approved request (consume-once binding). */
   deployRequestId?: number
@@ -194,16 +197,55 @@ export type AuditAutoHealOptions = {
   previewFingerprint?: string
 }
 
+const AEP_HEAL_INTERACTION_CATEGORY: Record<string, string> = {
+  tabs: "Tab",
+  dropdown: "Dropdown",
+  location: "Location",
+  hover: "Hover",
+  hover_dropdown: "Hover",
+  button_click: "Click",
+  click: "Click",
+  cta: "Click",
+  text_link: "Click",
+}
+
+/** Stamp interaction category + control label onto element_metadata for scoped AEP heals. */
+function enrichAepHealRowElementMetadata(row: HealScenarioRow): Record<string, unknown> {
+  const meta = {
+    ...(row.element_metadata && typeof row.element_metadata === "object"
+      ? row.element_metadata
+      : {}),
+  } as Record<string, unknown>
+  const filterKey = String(row.interaction_filter_key || meta.interaction_kind || "")
+    .trim()
+    .toLowerCase()
+  if (!String(meta.interaction_category || "").trim()) {
+    const category = AEP_HEAL_INTERACTION_CATEGORY[filterKey]
+    if (category) meta.interaction_category = category
+  }
+  if (filterKey && !String(meta.interaction_kind || "").trim()) {
+    meta.interaction_kind = filterKey
+  }
+  const label = String(meta.control_label || meta.text || row.scenario_title || "").trim()
+  if (label && !String(meta.control_label || "").trim()) {
+    meta.control_label = label
+  }
+  return meta
+}
+
 /** One preview line item (a rule / data element the heal will create, reuse or skip). */
 export type AepHealPreviewItem = {
   name: string
   action: string
   summary: string
+  simulated?: boolean
   scenario_id?: string
   recipe_id?: string
   trigger?: string
   issue?: string
   control_label?: string
+  section_heading?: string
+  interaction_category?: string
   data_element_id?: string
 }
 
@@ -211,15 +253,31 @@ export type AepHealPreviewItem = {
  * in plain language (the dialog renders the summaries verbatim). */
 export type AepHealPreview = {
   preview_fingerprint: string
+  /** Release 8 — live vs simulated execution for this heal run. */
+  mode?: "live" | "simulated"
+  live_binding_blocked?: boolean
   property_id: string
   environment: string
   nothing_to_do: boolean
   headline: string
   extension: { action: string; extension_id: string; summary: string }
-  datastream_binding: { will_bind: boolean; summary: string; warning?: boolean }
+  datastream_binding: {
+    will_bind: boolean
+    summary: string
+    warning?: boolean
+    mode?: "live" | "simulated"
+    live_required_error?: string
+  }
   library: { environment: string; summary: string }
   rules: AepHealPreviewItem[]
   data_elements: AepHealPreviewItem[]
+  manual_fixes?: AepHealPreviewItem[]
+  tier2_gate?: {
+    live_correction_enabled?: boolean
+    simulated?: boolean
+    tier2_available?: boolean
+    manual_fix_count?: number
+  }
   skipped_scenarios: string[]
   grouped_scenarios: string[]
 }
@@ -258,7 +316,15 @@ function buildAepHealRequestBody(
       row_key: row.row_key,
       source_url: row.source_url,
       interaction_filter_key: row.interaction_filter_key,
-      element_metadata: row.element_metadata,
+      element_metadata: enrichAepHealRowElementMetadata(row),
+      expected_contract: row.expected_contract,
+      observed_contract: row.observed_contract,
+      contract_provenance: row.contract_provenance,
+      audit_id: options?.originalAuditId,
+      audit_session_id: options?.auditSessionId,
+      discovery_id:
+        row.discovery_id ||
+        (row.element_metadata as { discovery_id?: string } | undefined)?.discovery_id,
     })),
     publish_environment: options?.publishEnvironment || "staging",
     original_audit_id: options?.originalAuditId,
@@ -270,6 +336,7 @@ function buildAepHealRequestBody(
       options?.healUrl ||
       healRows.find((row) => row.source_url)?.source_url ||
       undefined,
+    auto_verify: shouldRequestHealProof("aep_websdk"),
   }
 }
 
@@ -287,8 +354,8 @@ async function resolveAepHealConfigId(projectId: number): Promise<number> {
 
 /**
  * Read-only preview of an AEP Auto Heal (Phase 4 "Preview first"): what will be created,
- * reused or skipped — WITHOUT writing anything to Adobe. Throws ApiError so a 428 flows
- * into the session-credentials dialog exactly like the deploy itself.
+ * reused or skipped — WITHOUT writing anything to Adobe. Throws ApiError so callers can
+ * surface status-specific failures (e.g. 428 when Configuration credentials are missing).
  */
 export async function previewAepAutoHeal(
   projectId: number,
@@ -360,6 +427,8 @@ export async function submitAuditAutoHealRequest(
       deploy_all_goals: options?.deployAllGoals === true,
       publish_environment: options?.publishEnvironment || null,
       original_audit_id: options?.originalAuditId ?? null,
+      audit_session_id: options?.auditSessionId ?? null,
+      define_goals_contract_confirmed: options?.defineGoalsContractConfirmed === true,
       heal_url: healUrl || null,
     },
   })
@@ -429,15 +498,23 @@ export async function runAuditAutoHealDeploy(
             gap_code: row.gap_code,
             expected_contract: row.expected_contract,
             observed_contract: row.observed_contract,
+            contract_provenance: row.contract_provenance,
+            audit_id: options?.originalAuditId,
+            audit_session_id: options?.auditSessionId,
+            discovery_id:
+              row.discovery_id ||
+              (row.element_metadata as { discovery_id?: string } | undefined)?.discovery_id,
             element_context: row.element_context,
             element_metadata: row.element_metadata,
             prescriptive_mode: row.prescriptive_mode,
             status: row.status,
           })),
           scoped_project_data: scopedProjectData,
-          auto_verify: false,
+          auto_verify: shouldRequestHealProof("adobe_launch"),
           publish_environment: options?.publishEnvironment || "development",
           original_audit_id: options?.originalAuditId,
+          audit_session_id: options?.auditSessionId,
+          define_goals_contract_confirmed: options?.defineGoalsContractConfirmed === true,
           heal_url: options?.healUrl || healRows.find((row) => row.source_url)?.source_url,
           deploy_request_id: options?.deployRequestId,
         }),
@@ -642,6 +719,11 @@ export async function runAuditAutoHealDeploy(
           })),
           scoped_project_data: scopedProjectData,
           original_audit_id: options?.originalAuditId,
+          heal_url:
+            options?.healUrl ||
+            healRows.find((row) => row.source_url)?.source_url ||
+            undefined,
+          auto_verify: shouldRequestHealProof("gtm"),
           deploy_request_id: options?.deployRequestId,
         }),
       }
@@ -696,9 +778,7 @@ export async function runAuditAutoHealDeploy(
 
     if (!triggerResp.ok) {
       const errorData = await triggerResp.json().catch(() => ({}))
-      // ApiError (not bare Error) so callers can act on the status — notably the
-      // 428 that means "enter the Adobe session credentials", which the audit
-      // page answers by opening the credentials dialog and retrying.
+      // ApiError (not bare Error) so callers can act on the status (e.g. 409 plan drift).
       throw new ApiError(
         (errorData as { detail?: string }).detail ||
           `Failed to start AEP Web SDK Auto-Heal: ${triggerResp.status}`,
@@ -780,6 +860,18 @@ export type AdobeRollbackResult = {
   db_save_status?: string
   warning?: string
   message?: string
+  disabled?: {
+    rules?: Array<{ id?: string; name?: string; revision_id?: string }>
+    data_elements?: Array<{ id?: string; name?: string }>
+  }
+  retained?: {
+    rules?: Array<{ id?: string; name?: string }>
+    data_elements?: Array<{ id?: string; name?: string }>
+  }
+  errors?: string[]
+  partial?: boolean
+  scenario_ids?: string[]
+  remaining_active_rules?: number
 }
 
 export type RollbackRequestOptions = {
@@ -850,7 +942,7 @@ export async function rollbackAdobeAutoHealDeploy(
   projectId: number,
   configId: number,
   implementationId: string,
-  options?: { includeBase?: boolean; deployRequestId?: number }
+  options?: { includeBase?: boolean; scenarioIds?: string[]; deployRequestId?: number }
 ): Promise<AdobeRollbackResult> {
   const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/adobe/rollback`, {
     method: "POST",
@@ -860,6 +952,7 @@ export async function rollbackAdobeAutoHealDeploy(
       config_id: configId,
       implementation_id: implementationId,
       include_base: options?.includeBase === true,
+      scenario_ids: options?.scenarioIds || [],
       deploy_request_id: options?.deployRequestId,
     }),
   })
@@ -876,6 +969,31 @@ export async function rollbackAdobeAutoHealDeploy(
     )
   }
 
+  return data
+}
+
+export async function cancelAdobeAutoHealRollback(
+  implementationId: string
+): Promise<{ status?: string; message?: string }> {
+  const response = await fetch(
+    `${API_CONFIG.AUTOTAG_API_BASE}/adobe/rollback/${encodeURIComponent(implementationId)}/cancel`,
+    {
+      method: "POST",
+      headers: getAuthRequestHeaders(),
+    }
+  )
+  const data = (await response.json().catch(() => ({}))) as {
+    status?: string
+    message?: string
+    detail?: string
+  }
+  if (!response.ok) {
+    throw new ApiError(
+      data.detail || data.message || `Failed to cancel Adobe rollback: ${response.status}`,
+      response.status,
+      data
+    )
+  }
   return data
 }
 

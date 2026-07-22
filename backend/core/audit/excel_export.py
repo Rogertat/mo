@@ -20,6 +20,7 @@ from models import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB
 
 # Scenario ID -> business impact (non-technical, for stakeholders)
 SCENARIO_BUSINESS_IMPACT: Dict[str, str] = {
+    "adobe_page_view": "Total Insight Blackout: page views are not measured, so traffic and marketing spend cannot be justified.",
     "adobe_analytics_beacons": "Total Insight Blackout: high-value pages are invisible, so marketing spend cannot be justified.",
     "adobe_analytics_js": "Total Insight Blackout: core tracking script is missing, so campaign performance cannot be trusted.",
     "adobe_launch": "Operational Paralysis: teams cannot deploy tracking fixes or experiments without IT dependency.",

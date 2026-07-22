@@ -3,9 +3,59 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from core.contract.generator import TrackingContract
+
+# Suggested heal UI copy when audit could not prove CSS uniqueness (Phase 4).
+# Prefer #id or dedicated data-* (data-adobe-id / data-analytics-id / data-track)
+# on the interacting element — never shared parents or generic class selectors.
+WEAK_SELECTOR_WARNING = (
+    "Auto Heal can update Launch rules for this interaction, but the CSS selector "
+    "could not be verified unique. Prefer a unique id or data-adobe-id / "
+    "data-analytics-id / data-track attribute on the element so the Launch rule "
+    "targets only that interaction."
+)
+
+# Phone / WhatsApp / back-to-top always use href/class family selectors.
+_FAMILY_FILTER_KEYS = frozenset({"click_phone", "click_whatsapp", "click_to_top"})
+
+
+def is_family_scoped_filter_key(interaction_filter_key: str) -> bool:
+    """True when heal intentionally uses a multi-element family CSS pattern."""
+    return str(interaction_filter_key or "").strip().lower() in _FAMILY_FILTER_KEYS
+
+
+def element_selector_is_weak(element: Optional[Dict[str, Any]] = None) -> bool:
+    """True when the audit stamped a non-unique or position-fallback CSS address.
+
+    ``selector_source="landmark"`` (e.g. ``footer a.logo-link``) is intentionally
+    not weak: it is uniqueness-verified and stable enough for inject heal.
+    """
+    element = element or {}
+    if element.get("selector_unique") is False:
+        return True
+    source = str(element.get("selector_source") or "").strip().lower()
+    return source == "position"
+
+
+def should_stamp_scoped_element_selector(
+    interaction_filter_key: str,
+    element: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """
+    Whether to stamp ``element_selector`` onto a heal metric for Core Click scope.
+
+    Family keys always stamp. Per-element keys skip when uniqueness is explicitly
+    false (Phase 4) so Launch does not deploy a broad-firing CSS condition. Missing
+    uniqueness (legacy rows) still stamps for backward compatibility.
+    """
+    if is_family_scoped_filter_key(interaction_filter_key):
+        return True
+    element = element or {}
+    if element.get("selector_unique") is False:
+        return False
+    return True
 
 
 def resolve_element_selector_for_heal(
@@ -28,6 +78,9 @@ def resolve_element_selector_for_heal(
             'a[href="#"], a[href="#top"], .scroll-to-top, .back-to-top, '
             'button.scroll-top, [aria-label*="top" i], [title*="top" i]'
         )
+
+    if not should_stamp_scoped_element_selector(key, element):
+        return ""
 
     selector = str(element.get("selector") or "").strip()
     if selector and _looks_like_css_selector(selector):
@@ -79,12 +132,27 @@ def _expected_category_literal(contract: TrackingContract) -> str:
     return str(expected.get("category") or expected.get("subtype") or "").strip()
 
 
-def _click_subtype_from_event_js(category_json: str) -> str:
-    """JS that resolves subtype from nested or flat clickInteraction pushes."""
+def _nested_root_js_expr(datalayer_root: str = "") -> str:
+    """
+    JS expression that resolves the nested payload object from a dataLayer push.
+
+    Prefers the contract ``datalayer_root`` (e.g. ``scroll``, ``clickInteraction``),
+    then legacy click/campaign shapes, then the event object itself for flat pushes.
+    """
+    root = str(datalayer_root or "").strip()
+    preferred = f"data[{json.dumps(root)}] || " if root else ""
+    return (
+        f"({preferred}data.clickInteraction || data.internalCampaign || data)"
+    )
+
+
+def _subtype_from_event_js(category_json: str, datalayer_root: str = "") -> str:
+    """JS that resolves subtype/category from nested or flat dataLayer pushes."""
+    root_expr = _nested_root_js_expr(datalayer_root)
     return (
         "var data = event && (event.detail || event);\n"
         "if (!data) return false;\n"
-        "var root = data.clickInteraction || data.internalCampaign || data;\n"
+        f"var root = {root_expr};\n"
         "var subtype = String(\n"
         "  (root && (root.category || root.subtype)) ||\n"
         "  data.category || data.subtype || ''\n"
@@ -100,23 +168,25 @@ def build_datalayer_push_condition_source(
     """
     Custom-code condition body for gcoe datalayer-push rules.
 
-    Filters clickInteraction (and legacy internalcampaignClick) so only the heal
-    row's subtype/category passes — prevents every rule sharing the same eventKey
-    from firing together.
+    Filters dataLayer pushes (clickInteraction, scroll, internalCampaign, etc.)
+    so only the heal row's subtype/category passes — prevents every rule sharing
+    the same eventKey from firing together.
     """
     category = _expected_category_literal(contract)
     filter_key = str(contract.interaction_filter_key or "").strip().lower()
+    datalayer_root = str(contract.datalayer_root or "").strip()
     element = element or {}
 
     if category:
-        return _click_subtype_from_event_js(category)
+        return _subtype_from_event_js(category, datalayer_root)
 
     href = str(element.get("href") or "").strip().lower()
+    root_expr = _nested_root_js_expr(datalayer_root or "clickInteraction")
     if filter_key == "click_phone" or href.startswith("tel:"):
         return (
             "var data = event && (event.detail || event);\n"
             "if (!data) return false;\n"
-            "var root = data.clickInteraction || data.internalCampaign || data;\n"
+            f"var root = {root_expr};\n"
             "var subtype = String(\n"
             "  (root && (root.category || root.subtype)) ||\n"
             "  data.category || data.subtype || ''\n"
@@ -135,7 +205,7 @@ def build_datalayer_push_condition_source(
         return (
             "var data = event && (event.detail || event);\n"
             "if (!data) return false;\n"
-            "var root = data.clickInteraction || data.internalCampaign || data;\n"
+            f"var root = {root_expr};\n"
             "var subtype = String(\n"
             "  (root && (root.category || root.subtype)) ||\n"
             "  data.category || data.subtype || ''\n"
@@ -151,6 +221,17 @@ def build_datalayer_push_condition_source(
         )
 
     return ""
+
+
+# P2-REQ-005: non-Analytics control marker for injected pushes. Never mapped to
+# an Analytics variable; used only for correlation in proof/duplicate checks.
+HEAL_CORRELATION_FIELD = "healCorrelationId"
+
+
+def contract_prohibits_extra_payload_fields(contract: TrackingContract) -> bool:
+    """True when the customer contract forbids adding control fields to pushes."""
+    provenance = contract.provenance if isinstance(contract.provenance, dict) else {}
+    return provenance.get("prohibit_extra_payload_fields") is True
 
 
 def build_heal_click_push_source(
@@ -173,6 +254,13 @@ def build_heal_click_push_source(
     event_name = json.dumps(raw_event)
     root_json = json.dumps(root)
     category_json = json.dumps(category)
+    correlation_line = ""
+    if not contract_prohibits_extra_payload_fields(contract):
+        correlation_line = (
+            f"payload.{HEAL_CORRELATION_FIELD} = 'xdrh-' + "
+            "Date.now().toString(36) + '-' + "
+            "Math.random().toString(36).slice(2, 8);\n"
+        )
     return (
         "var el = event && event.element;\n"
         "var text = '';\n"
@@ -182,6 +270,7 @@ def build_heal_click_push_source(
         "}\n"
         f"var payload = {{ event: {event_name}, {root_json}: "
         f"{{ label: text, category: {category_json}, subtype: {category_json} }} }};\n"
+        f"{correlation_line}"
         "window.adobeDataLayer = window.adobeDataLayer || [];\n"
         "window.adobeDataLayer.push(payload);"
     )
@@ -191,27 +280,122 @@ def stamp_heal_rule_scope_on_metric(
     metric: Dict[str, Any],
     contract: TrackingContract,
     element: Optional[Dict[str, Any]] = None,
+    heal_row: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Attach element selector and datalayer condition metadata to a heal metric."""
+    """Attach explicit trigger decision and scoped component metadata to a metric."""
     result = dict(metric)
     meta = dict(result.get("metadata") or {}) if isinstance(result.get("metadata"), dict) else {}
-    selector = resolve_element_selector_for_heal(contract.interaction_filter_key, element)
+    element = element or {}
+    heal_row = heal_row or {}
+    filter_key = str(contract.interaction_filter_key or "").strip().lower()
+    selector = resolve_element_selector_for_heal(filter_key, element)
     condition = build_datalayer_push_condition_source(contract, element)
+    from core.heal.launch.core.trigger_mode import decide_trigger_mode
+
+    decision = decide_trigger_mode(heal_row, contract, element)
+    meta.update(decision)
+
+    if element.get("selector_unique") is not None:
+        meta["selector_unique"] = bool(element.get("selector_unique"))
+    source = str(element.get("selector_source") or "").strip()
+    if source:
+        meta["selector_source"] = source
+
+    weak = element_selector_is_weak(element) and not is_family_scoped_filter_key(filter_key)
+    if weak:
+        meta["heal_selector_weak"] = True
+        meta["heal_selector_warning"] = WEAK_SELECTOR_WARNING
+        # Keep the candidate CSS for preview UI even when we skip Core Click scoping.
+        candidate = str(element.get("selector") or "").strip()
+        if candidate and _looks_like_css_selector(candidate):
+            meta["heal_selector_candidate"] = candidate
+
     if selector:
         meta["element_selector"] = selector
-    if condition:
+    elif "element_selector" in meta and not should_stamp_scoped_element_selector(
+        filter_key, element
+    ):
+        meta.pop("element_selector", None)
+
+    if condition and decision["trigger_mode"] != "inject":
+        # Listen rules use the CDL condition filter. Blocked preview rows keep the
+        # candidate so the UI can show what a listen rule would gate on.
         meta["heal_condition_source"] = condition
+    else:
+        meta.pop("heal_condition_source", None)
     push_source = build_heal_click_push_source(contract, element)
-    if selector and push_source:
+    if (
+        decision["trigger_mode"] == "inject"
+        and selector
+        and push_source
+    ):
         meta["heal_datalayer_push_source"] = push_source
+    else:
+        meta.pop("heal_datalayer_push_source", None)
     if meta:
         result["metadata"] = meta
     return result
 
 
+def collect_heal_selector_warnings(
+    heal_rows: Optional[List[Dict[str, Any]]] = None,
+) -> List[Dict[str, Any]]:
+    """Build Phase 4 preview warnings for weak / non-unique CSS addresses."""
+    warnings: List[Dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in heal_rows or []:
+        if not isinstance(row, dict):
+            continue
+        from core.heal.launch.core.contract_bridge import element_context_from_heal_row
+
+        element = element_context_from_heal_row(row)
+        filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
+        if is_family_scoped_filter_key(filter_key):
+            continue
+        if not element_selector_is_weak(element):
+            continue
+        scenario_id = str(row.get("scenario_id") or "").strip()
+        selector = str(element.get("selector") or "").strip()
+        dedupe = f"{scenario_id}|{selector}"
+        if dedupe in seen:
+            continue
+        seen.add(dedupe)
+        warnings.append(
+            {
+                "code": "selector_not_unique",
+                "scenario_id": scenario_id or None,
+                "selector": selector or None,
+                "selector_source": element.get("selector_source"),
+                "selector_unique": element.get("selector_unique"),
+                "message": WEAK_SELECTOR_WARNING,
+            }
+        )
+    return warnings
+
+
+def rule_deploy_action_summary(rule_name: str) -> Dict[str, str]:
+    """Plain-language create-or-update preview for Launch heal (reuse_existing path)."""
+    name = str(rule_name or "").strip() or "this rule"
+    return {
+        "deploy_action": "create_or_update",
+        "summary": (
+            f'Will update existing rule “{name}” if one already exists on the property; '
+            "otherwise create it."
+        ),
+    }
+
+
 __all__ = [
+    "HEAL_CORRELATION_FIELD",
+    "WEAK_SELECTOR_WARNING",
     "build_datalayer_push_condition_source",
     "build_heal_click_push_source",
+    "contract_prohibits_extra_payload_fields",
+    "collect_heal_selector_warnings",
+    "element_selector_is_weak",
+    "is_family_scoped_filter_key",
     "resolve_element_selector_for_heal",
+    "rule_deploy_action_summary",
+    "should_stamp_scoped_element_selector",
     "stamp_heal_rule_scope_on_metric",
 ]

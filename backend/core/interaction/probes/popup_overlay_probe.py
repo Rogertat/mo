@@ -17,6 +17,7 @@ from core.interaction.probes.probe_common import (
 logger = logging.getLogger(__name__)
 
 MAX_PROBES_PER_SUBTYPE = 2
+MAX_POPUP_TRIGGER_PROBES = 12
 
 # Buttons/links whose label announces a fullscreen-overlay opener. Deliberately narrow:
 # "open …" verbs guard against matching the overlay's own Close/dismiss controls.
@@ -25,6 +26,197 @@ _OVERLAY_TRIGGER_PATTERN = re.compile(
     r"(overlay|full.?screen)[^.]{0,40}(open|show|view|launch)",
     re.IGNORECASE,
 )
+
+# Modal / dialog openers — NOT nav menu dropdown toggles.
+_POPUP_TRIGGER_SELECTOR = (
+    "[data-bs-toggle='modal'], [data-toggle='modal'], "
+    "[data-modal], [data-popup], [data-dialog], "
+    "[data-modal-open], [data-open-modal], [data-popup-open], "
+    "[data-modal-target], [data-popup-target], [data-popup-trigger], [data-modal-trigger], "
+    "[data-bs-target*='modal' i], [data-target*='modal' i], "
+    "[aria-controls*='modal' i], "
+    "[class*='view-profile' i], "
+    ".team-card[data-leader-id], "
+    "button[data-product], [data-apply-modal], "
+    "[class*='open-modal' i], [class*='show-modal' i], "
+    "[class*='popup'] button, [class*='popup'] a"
+)
+
+_POPUP_TRIGGER_TEXT_RE = re.compile(
+    r"\b("
+    r"view profile|view details|apply now|express interest|"
+    r"open (?:the )?(?:modal|popup|dialog)|show (?:modal|popup)"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_POPUP_OPENER_STAMP_ATTR = "data-audit-popup-opener"
+
+_DISCOVER_MODAL_OPENERS_JS = """
+() => {
+  const ATTR = %r;
+  document.querySelectorAll('[' + ATTR + ']').forEach((el) => el.removeAttribute(ATTR));
+  const results = [];
+  let stamp = 0;
+  const seen = new Set();
+  // Do not treat opacity:0 scroll-reveal placeholders as absent — cards like products.html
+  // use .animate-on-scroll until IntersectionObserver adds .visible.
+  const stampable = (el) => {
+    if (!el || !el.getBoundingClientRect) return false;
+    const st = window.getComputedStyle(el);
+    if (st.display === 'none' || st.visibility === 'hidden') return false;
+    if (el.getAttribute('aria-hidden') === 'true') return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  const clickable = (el) => {
+    const tag = (el.tagName || '').toLowerCase();
+    return (
+      tag === 'button' ||
+      tag === 'a' ||
+      tag === 'input' ||
+      el.getAttribute('role') === 'button' ||
+      el.hasAttribute('data-product') ||
+      el.hasAttribute('data-apply-modal') ||
+      el.hasAttribute('data-modal-open') ||
+      el.hasAttribute('data-popup-open') ||
+      el.hasAttribute('data-modal-target') ||
+      el.hasAttribute('data-popup-target')
+    );
+  };
+  const modals = [
+    ...document.querySelectorAll(
+      '[role="dialog"], [aria-modal="true"], .modal-overlay, [data-popup-name], ' +
+      '[class*="modal-overlay" i], [id*="modal" i][class*="overlay" i], [class*="modal" i][role="presentation"]'
+    ),
+  ];
+  const modalMetas = modals
+    .map((m) => {
+      const id = m.id || '';
+      const popupName = m.getAttribute('data-popup-name') || '';
+      const titleEl = m.querySelector('h1,h2,h3,[id*="title" i], .modal-title, .modal-header h2');
+      const title = (popupName || (titleEl && titleEl.textContent) || id || 'Modal')
+        .replace(/\\s+/g, ' ')
+        .trim();
+      return { el: m, id, popupName, title: title.slice(0, 80) };
+    })
+    .filter((m) => m.id || m.popupName || m.el.getAttribute('role') === 'dialog');
+
+  const stampOpener = (el, meta) => {
+    if (!el || seen.has(el) || !clickable(el) || !stampable(el)) return;
+    seen.add(el);
+    stamp += 1;
+    el.setAttribute(ATTR, String(stamp));
+    const text = (el.textContent || el.getAttribute('aria-label') || '')
+      .replace(/\\s+/g, ' ')
+      .trim();
+    const product = el.getAttribute('data-product') || '';
+    let sectionTitle = '';
+    const card = el.closest(
+      '.product-card, .card, [class*="product-card" i], [data-product], article, section'
+    );
+    if (card) {
+      const h = card.querySelector('h1,h2,h3,h4,h5,h6,[class*="title" i]');
+      if (h) sectionTitle = (h.textContent || '').replace(/\\s+/g, ' ').trim();
+    }
+    results.push({
+      stamp: String(stamp),
+      text: text.slice(0, 120),
+      modalTitle: meta.title,
+      modalId: meta.id,
+      popupName: meta.popupName,
+      product,
+      sectionTitle: sectionTitle.slice(0, 80),
+    });
+  };
+
+  for (const meta of modalMetas) {
+    const id = meta.id;
+    if (!id) continue;
+    const esc =
+      window.CSS && typeof window.CSS.escape === 'function'
+        ? window.CSS.escape(id)
+        : id.replace(/[^a-zA-Z0-9_-]/g, '\\\\$&');
+    document
+      .querySelectorAll(
+        `[aria-controls="${esc}"], [data-target="#${esc}"], [data-bs-target="#${esc}"], [href="#${esc}"]`
+      )
+      .forEach((el) => stampOpener(el, meta));
+  }
+
+  document
+    .querySelectorAll(
+      '[data-apply-modal], [data-modal-open], [data-open-modal], [data-popup-open], [data-modal-target], ' +
+      '[data-popup-target], [data-popup-trigger], [data-modal-trigger], [data-modal], [data-popup]'
+    )
+    .forEach((el) => {
+      const target =
+        el.getAttribute('data-modal-target') ||
+        el.getAttribute('data-popup-target') ||
+        el.getAttribute('data-modal-open') ||
+        el.getAttribute('data-open-modal') ||
+        el.getAttribute('data-popup-open') ||
+        el.getAttribute('data-modal') ||
+        el.getAttribute('data-popup') ||
+        '';
+      const norm = String(target || '').replace(/^#/, '');
+      const meta =
+        modalMetas.find((m) => m.id && (m.id === norm || m.id === target)) || modalMetas[0];
+      if (meta) stampOpener(el, meta);
+    });
+
+  if (modalMetas.length) {
+    const applyRe = /\\b(apply now|express interest|get quote|enquire now|request info)\\b/i;
+    document.querySelectorAll('button, [role="button"], a').forEach((el) => {
+      const text = (el.textContent || '').replace(/\\s+/g, ' ');
+      if (!applyRe.test(text)) return;
+      stampOpener(el, modalMetas[0]);
+    });
+    document.querySelectorAll('[data-product]').forEach((el) => stampOpener(el, modalMetas[0]));
+  }
+
+  return results;
+}
+""" % _POPUP_OPENER_STAMP_ATTR
+
+_IS_DROPDOWN_TRIGGER_JS = """
+(el) => {
+  if (!el) return true;
+  const cls = String(el.className || '').toLowerCase();
+  if (
+    cls.includes('nav-dropdown-toggle') ||
+    cls.includes('dropdown-toggle') ||
+    cls.includes('dropdown-btn') ||
+    cls.includes('menu-toggle')
+  ) {
+    return true;
+  }
+  const toggle = String(
+    el.getAttribute('data-bs-toggle') || el.getAttribute('data-toggle') || ''
+  ).toLowerCase();
+  if (toggle === 'dropdown' || toggle === 'collapse') return true;
+  const haspopup = String(el.getAttribute('aria-haspopup') || '').toLowerCase();
+  if (['true', 'menu', 'listbox'].includes(haspopup) && toggle !== 'modal') return true;
+  let cur = el;
+  for (let depth = 0; cur && depth < 8; depth++) {
+    const tag = (cur.tagName || '').toLowerCase();
+    if (tag === 'nav' || (tag === 'header' && depth > 0)) {
+      const modalWired =
+        toggle === 'modal' ||
+        el.hasAttribute('data-modal') ||
+        el.hasAttribute('data-popup') ||
+        el.hasAttribute('data-dialog') ||
+        String(el.getAttribute('data-bs-target') || '').toLowerCase().includes('modal') ||
+        String(el.getAttribute('data-target') || '').toLowerCase().includes('modal');
+      if (!modalWired) return true;
+      break;
+    }
+    cur = cur.parentElement;
+  }
+  return false;
+}
+// __popup_dropdown_opener_check__
+"""
 
 
 def _matches_overlay_trigger_text(text: str) -> bool:
@@ -156,10 +348,367 @@ async def _run_selector_subtype(
     return scenarios
 
 
+async def _is_dropdown_menu_opener(control) -> bool:
+    try:
+        return bool(await control.evaluate(_IS_DROPDOWN_TRIGGER_JS))
+    except Exception:
+        return False
+
+
+async def _read_popup_control_label(control, *, fallback: str = "") -> str:
+    label = (await control.inner_text() or "").strip()
+    aria = (await control.get_attribute("aria-label") or "").strip()
+    raw = label or aria or fallback
+    match = _POPUP_TRIGGER_TEXT_RE.search(raw)
+    if match:
+        phrase = match.group(0).strip()
+        lowered = phrase.casefold()
+        if lowered == "view profile":
+            return "View Profile"
+        if lowered == "apply now":
+            return "Apply Now"
+        if lowered == "express interest":
+            return "Express Interest"
+        return phrase
+    # Team cards: prefer a short action label when the card opens a profile modal.
+    try:
+        heading = await control.evaluate(
+            """
+            (el) => {
+              const pick = (node) => {
+                if (!node) return '';
+                const h = node.querySelector('h1,h2,h3,h4,h5,h6,[class*="name" i]');
+                if (h) return (h.textContent || '').trim();
+                return '';
+              };
+              return pick(el) || pick(el.closest('.team-card, [data-leader-id]'));
+            }
+            """
+        )
+        heading_text = str(heading or "").strip()
+        cls = str(await control.get_attribute("class") or "").casefold()
+        if heading_text and ("team-card" in cls or await control.get_attribute("data-leader-id")):
+            return "View Profile"
+        if await control.get_attribute("data-product"):
+            return "Apply Now"
+    except Exception:
+        pass
+    cleaned = " ".join(raw.split())
+    return cleaned[:80] if cleaned else fallback
+
+
+_REVEAL_POPUP_DISCOVERY_TARGETS_JS = """
+() => {
+  // __popup_discovery_prep__
+  document.querySelectorAll('.animate-on-scroll:not(.visible)').forEach((el) => {
+    el.classList.add('visible');
+  });
+  document.querySelectorAll('[data-filter-group]').forEach((group) => {
+    const targetSelector = group.getAttribute('data-filter-target');
+    if (!targetSelector) return;
+    document.querySelectorAll(targetSelector).forEach((item) => {
+      item.style.display = '';
+    });
+  });
+}
+"""
+
+
+async def _prepare_page_for_popup_discovery(page) -> None:
+    """Reveal scroll-animated and filter-hidden controls before modal opener discovery."""
+    try:
+        await page.evaluate(_REVEAL_POPUP_DISCOVERY_TARGETS_JS)
+    except Exception as exc:
+        logger.debug("popup discovery page prep failed: %s", exc)
+
+
+async def _cleanup_popup_opener_stamps(page) -> None:
+    try:
+        await page.evaluate(
+            """
+            (attr) => {
+              document.querySelectorAll('[' + attr + ']').forEach((el) => el.removeAttribute(attr));
+            }
+            """,
+            _POPUP_OPENER_STAMP_ATTR,
+        )
+    except Exception:
+        pass
+
+
+async def _gather_modal_wired_openers(page) -> List[tuple[Any, str, str, Dict[str, str]]]:
+    """Find openers wired to on-page modals (including hidden overlays like #applyModal)."""
+    rows: List[tuple[Any, str, str, Dict[str, str]]] = []
+    try:
+        opener_meta = await page.evaluate(_DISCOVER_MODAL_OPENERS_JS)
+    except Exception as exc:
+        logger.debug("modal opener discovery failed: %s", exc)
+        return rows
+
+    for meta in opener_meta or []:
+        stamp = str(meta.get("stamp") or "").strip()
+        if not stamp:
+            continue
+        control = page.locator(f'[{_POPUP_OPENER_STAMP_ATTR}="{stamp}"]').first
+        label = str(meta.get("text") or "").strip()
+        if not label:
+            label = str(meta.get("modalTitle") or "Apply Now").strip()
+        label = await _read_popup_control_label(control, fallback=label)
+        tag = (await control.evaluate("el => (el.tagName || '').toLowerCase()") or "button").strip()
+        modal_meta = {
+            "stamp": stamp,
+            "modal_title": str(meta.get("modalTitle") or "").strip(),
+            "modal_id": str(meta.get("modalId") or "").strip(),
+            "popup_name": str(meta.get("popupName") or "").strip(),
+            "product": str(meta.get("product") or "").strip(),
+            "section_title": str(meta.get("sectionTitle") or "").strip(),
+        }
+        rows.append((control, label, tag, modal_meta))
+    return rows
+
+
+async def _gather_popup_opener_controls(page) -> List[tuple[Any, str, str, Dict[str, str]]]:
+    """Collect clickable controls that open modals/dialogs (not nav dropdown menus)."""
+    await _prepare_page_for_popup_discovery(page)
+    ordered: List[tuple[Any, str, str, Dict[str, str]]] = []
+    seen: Set[str] = set()
+
+    async def _consider(control, *, prefer_label: str = "", modal_meta: Optional[Dict[str, str]] = None) -> None:
+        try:
+            stamp_id = str((modal_meta or {}).get("stamp") or "").strip()
+            existing_stamp = str(await control.get_attribute(_POPUP_OPENER_STAMP_ATTR) or "").strip()
+            if existing_stamp and not stamp_id:
+                return
+            product_attr = str(await control.get_attribute("data-product") or "").strip()
+            apply_modal_attr = str(await control.get_attribute("data-apply-modal") or "").strip()
+            if (
+                not stamp_id
+                and not product_attr
+                and not apply_modal_attr
+                and not await control.is_visible()
+            ):
+                return
+            if await _is_dropdown_menu_opener(control):
+                return
+            tag = (await control.evaluate("el => (el.tagName || '').toLowerCase()") or "").strip()
+            label = await _read_popup_control_label(
+                control,
+                fallback=prefer_label or f"{tag} control",
+            )
+            leader_id = str(await control.get_attribute("data-leader-id") or "").strip()
+            product = product_attr or str(await control.get_attribute("data-product") or "").strip()
+            if not product and modal_meta:
+                product = str(modal_meta.get("product") or "").strip()
+            section_hint = str((modal_meta or {}).get("section_title") or "").strip()
+            if not section_hint:
+                try:
+                    section_hint = str(
+                        await control.evaluate(
+                            """
+                            (el) => {
+                              const card = el.closest(
+                                '.team-card, [data-leader-id], .product-card, [data-product], .card, article'
+                              ) || el;
+                              const h = card.querySelector(
+                                'h1,h2,h3,h4,h5,h6,[class*="name" i], [class*="title" i]'
+                              );
+                              return h ? (h.textContent || '').trim() : '';
+                            }
+                            """
+                        )
+                        or ""
+                    ).strip()
+                except Exception:
+                    section_hint = ""
+            if stamp_id:
+                dedupe_key = f"stamp:{stamp_id}"
+            else:
+                dedupe_key = " :: ".join(
+                    part.casefold()
+                    for part in (label, leader_id, product, section_hint)
+                    if part
+                )
+            if dedupe_key and dedupe_key in seen:
+                return
+            meta = dict(modal_meta or {})
+            if section_hint and not meta.get("section_title"):
+                meta["section_title"] = section_hint
+            ordered.append((control, label, tag, meta))
+            if dedupe_key:
+                seen.add(dedupe_key)
+        except Exception as exc:
+            logger.debug("popup opener candidate skipped: %s", exc)
+
+    for control, label, tag, modal_meta in await _gather_modal_wired_openers(page):
+        await _consider(control, prefer_label=label, modal_meta=modal_meta)
+
+    selector_loc = page.locator(_POPUP_TRIGGER_SELECTOR)
+    selector_total = await selector_loc.count()
+    for index in range(selector_total):
+        await _consider(selector_loc.nth(index))
+
+    clickables = page.locator("button, [role='button'], a, .team-card")
+    clickable_total = min(await clickables.count(), 100)
+    for index in range(clickable_total):
+        control = clickables.nth(index)
+        try:
+            text = " ".join(((await control.inner_text()) or "").split())
+        except Exception:
+            text = ""
+        if not _POPUP_TRIGGER_TEXT_RE.search(text):
+            continue
+        await _consider(control)
+
+    return ordered
+
+
+async def _run_popup_trigger_subtype(
+    page,
+    *,
+    prescriptive_mode: bool,
+    platform: str,
+    session,
+    audit_logger,
+) -> List[Dict[str, Any]]:
+    """Probe controls that open modal/dialog overlays (e.g. View Profile), not nav dropdowns."""
+    scenarios: List[Dict[str, Any]] = []
+    candidates = await _gather_popup_opener_controls(page)
+    tested = 0
+
+    try:
+        for control, control_label, tag, modal_meta in candidates:
+            if tested >= MAX_POPUP_TRIGGER_PROBES:
+                break
+            try:
+                section_heading = ""
+                try:
+                    from core.interaction.cta_engine import read_cta_context_fields
+
+                    cta_ctx = await read_cta_context_fields(control)
+                    section_heading = str(cta_ctx.get("section_heading") or "").strip()
+                except Exception:
+                    section_heading = ""
+                if not section_heading:
+                    section_heading = str(modal_meta.get("section_title") or "").strip()
+
+                selector = ""
+                try:
+                    handle = await control.element_handle()
+                    if handle:
+                        from core.interaction.element_selector import build_element_selector
+
+                        sel_info = await build_element_selector(handle)
+                        selector = str(sel_info.get("selector") or "").strip()
+                except Exception:
+                    selector = ""
+
+                await scroll_control_into_view_if_needed(control, timeout=3000)
+
+                async def _interact(target=control, target_tag=tag) -> None:
+                    if target_tag == "select":
+                        options = target.locator("option")
+                        if await options.count() > 1:
+                            value = await options.nth(1).get_attribute("value")
+                            if value:
+                                await target.select_option(value=value, timeout=3000)
+                            else:
+                                await target.click(timeout=3000)
+                        else:
+                            await target.click(timeout=3000)
+                    else:
+                        await target.click(timeout=3000)
+
+                expanded = await control.get_attribute("aria-expanded")
+                from core.interaction.element_selector import stamp_live_selector_on_element
+
+                element = await stamp_live_selector_on_element(
+                    control,
+                    {
+                        "text": control_label,
+                        "control_label": control_label,
+                        "section_heading": section_heading,
+                        "nearest_heading": section_heading,
+                        "tag": tag,
+                        "interaction_kind": "popup",
+                    },
+                )
+                modal_title = str(modal_meta.get("modal_title") or modal_meta.get("popup_name") or "").strip()
+                evidence_lines = [
+                    f"Control: {control_label}",
+                    f"Tag: {tag}",
+                    f"aria-expanded: {expanded or 'n/a'}",
+                    "Popup trigger: modal/dialog opener",
+                ]
+                if modal_title:
+                    evidence_lines.append(f'Modal: "{modal_title}"')
+                if modal_meta.get("modal_id"):
+                    evidence_lines.append(f"Modal id: {modal_meta['modal_id']}")
+                if modal_meta.get("product"):
+                    evidence_lines.append(f"Product: {modal_meta['product']}")
+
+                scenarios.append(
+                    await evaluate_probe_interaction(
+                        page,
+                        _interact,
+                        scenario_id="popup_tracking",
+                        scenario_title="Pop up interaction Tracking",
+                        interaction_filter_key="popup",
+                        element={
+                            "text": control_label,
+                            "control_label": control_label,
+                            "section_heading": section_heading,
+                            "nearest_heading": section_heading,
+                            "selector": selector,
+                            "interaction_kind": "popup",
+                        },
+                        prescriptive_mode=prescriptive_mode,
+                        platform=platform,
+                        session=session,
+                        interaction_kind="popup",
+                        control_label=control_label,
+                        evidence_lines=evidence_lines,
+                        audit_logger=audit_logger,
+                        log_label=control_label,
+                    )
+                )
+                try:
+                    from core.interaction.cta_engine import escape_popup
+
+                    await escape_popup(page)
+                except Exception:
+                    pass
+                tested += 1
+            except Exception as exc:
+                logger.debug("Popup trigger probe failed for %r: %s", control_label[:80], exc)
+                continue
+    finally:
+        await _cleanup_popup_opener_stamps(page)
+
+    return scenarios
+
+
+_POPUP_OVERLAY_SUBTYPES = frozenset({"modal_interaction", "alert_popup"})
+
+
+def _popup_triggers_requested(scope_runner: Optional[InteractionScopeRunner]) -> bool:
+    """True when a scoped audit explicitly includes the unified pop up interaction key."""
+    if not scope_runner or not scope_runner.is_scoped:
+        return False
+    return "popup" in set(scope_runner.interaction_scope or [])
+
+
 def popup_overlay_subtype_keys_for_scope(
     scope_runner: Optional[InteractionScopeRunner],
 ) -> Set[str]:
-    return subtype_keys_for_scope(POPUP_OVERLAY_SUBTYPE_KEYS, scope_runner)
+    subtypes = subtype_keys_for_scope(POPUP_OVERLAY_SUBTYPE_KEYS, scope_runner)
+    # Pop up interaction covers modal + alert overlays; keep legacy scope keys working too.
+    if scope_runner and scope_runner.is_scoped:
+        scoped = set(scope_runner.interaction_scope or [])
+        if "popup" in scoped:
+            subtypes.update(_POPUP_OVERLAY_SUBTYPES)
+        elif scoped.intersection(_POPUP_OVERLAY_SUBTYPES):
+            subtypes.update(scoped.intersection(_POPUP_OVERLAY_SUBTYPES))
+    return subtypes
 
 
 async def run_popup_overlay_probe(
@@ -175,11 +724,13 @@ async def run_popup_overlay_probe(
         return []
 
     subtypes = popup_overlay_subtype_keys_for_scope(scope_runner)
-    if not subtypes:
+    popup_triggers_requested = _popup_triggers_requested(scope_runner)
+    if not subtypes and not popup_triggers_requested:
         return []
 
     scenarios: List[Dict[str, Any]] = []
     probed_counts: Dict[str, int] = {key: 0 for key in POPUP_OVERLAY_SUBTYPE_KEYS}
+    probed_counts["popup"] = 0
 
     def _click_interact(target, _tag=""):
         async def _action() -> None:
@@ -361,6 +912,17 @@ async def run_popup_overlay_probe(
         scenarios.extend(rows)
         probed_counts[subtype_key] = len(rows)
 
+    if popup_triggers_requested:
+        trigger_rows = await _run_popup_trigger_subtype(
+            page,
+            prescriptive_mode=prescriptive_mode,
+            platform=platform,
+            session=session,
+            audit_logger=audit_logger,
+        )
+        scenarios.extend(trigger_rows)
+        probed_counts["popup"] = len(trigger_rows)
+
     await log_subtype_probe_crawls(
         audit_logger,
         page,
@@ -373,5 +935,7 @@ async def run_popup_overlay_probe(
         for subtype_key in sorted(subtypes):
             if scope_includes_key(scope_runner, subtype_key):
                 scope_runner.record_run(subtype_key)
+        if popup_triggers_requested:
+            scope_runner.record_run("popup")
 
     return scenarios

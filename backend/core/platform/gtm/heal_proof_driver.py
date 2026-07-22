@@ -14,6 +14,23 @@ logger = logging.getLogger(__name__)
 
 CollectorFn = Callable[[str, Dict[str, Any]], Awaitable[Dict[str, Any]]]
 
+_ENVIRONMENT_BLOCK_MARKERS = (
+    "consent",
+    "cookie",
+    "bot",
+    "captcha",
+    "auth",
+    "login",
+    "blocked",
+    "permission",
+    "access denied",
+)
+
+
+def _is_environment_block(reason: str) -> bool:
+    text = str(reason or "").lower()
+    return any(marker in text for marker in _ENVIRONMENT_BLOCK_MARKERS)
+
 
 def _normalize_event_name(raw: Any) -> str:
     return str(raw or "").strip().lower()
@@ -129,9 +146,11 @@ class GtmProofDriver:
             page_cell = await self._resolve_page_cell(target_url, cfg, expected_contract)
         except Exception as exc:  # noqa: BLE001
             logger.warning("GTM proof collect failed for %s: %s", target_url, exc)
+            reason = f"collect_failed: {exc}"
+            status = "unverifiable" if _is_environment_block(reason) else "failed"
             return {
-                "status": "failed",
-                "reason": f"collect_failed: {exc}",
+                "status": status,
+                "reason": reason,
                 "url": target_url,
                 "evidence": {},
             }

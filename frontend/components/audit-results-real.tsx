@@ -15,7 +15,6 @@ import {
 } from "@/components/ui/alert-dialog"
 import {
   AlertCircle,
-  CheckCircle,
   XCircle,
   ArrowLeft,
   ScrollText,
@@ -46,8 +45,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import React, { useState, useEffect, useLayoutEffect, useRef } from "react"
-import { useNavigate, useSearchParams } from "react-router-dom"
-import { Progress } from "@/components/ui/progress"
+import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { 
   AuditApiService, 
   AnalyticsPresenceAudit, 
@@ -119,6 +117,7 @@ import { AutoTagConfigureForm } from "@/components/auto-tag-configure-form"
 import { disconnectGtmByProject, getAutotagByProject } from "@/lib/api/autotag-api"
 import {
   isDirectDeployAllowed,
+  cancelAdobeAutoHealRollback,
   previewAepAutoHeal,
   rollbackAdobeAutoHealDeploy,
   rollbackAepAutoHealDeploy,
@@ -130,11 +129,15 @@ import {
   logAdobeHealValidationToBackend,
   type AepHealPreview,
 } from "@/lib/audit-auto-heal-service"
-import { DeployCredentialsDialog } from "@/components/deploy-credentials-dialog"
 import {
-  getDeployCredentialsSession,
-  isCredentialsRequiredError,
-} from "@/lib/api/approvals-api"
+  aepDirectApplyBlockedReason,
+  isAepConfirmApplyDisabled,
+} from "@/lib/aep-heal-preview-gate"
+import { aepSimulatedBanner } from "@/lib/aep-execution-mode"
+import {
+  previewRuleBadgeLabel,
+  previewRuleBadgeToneClass,
+} from "@/lib/aep-tier2-preview"
 import { AuditHealHistoryProvider, AuditHealStatusCell } from "@/components/audit-heal-status-cell"
 import { AuditResultsFiltersPanel } from "@/components/audit-results-filters-panel"
 import {
@@ -175,6 +178,11 @@ import {
   runAdobePostHealVerification,
 } from "@/lib/audit-adobe-heal-verify"
 import { ADOBE_HEAL_ENABLE_POST_DEPLOY_REAUDIT } from "@/lib/audit-adobe-heal-config"
+import {
+  clearActiveDeployment,
+  readActiveDeployment,
+  trackActiveDeployment,
+} from "@/lib/active-deployment"
 import { isHealVerificationAborted } from "@/lib/heal-verification-abort"
 import { formatHealthScoreDeltaLine } from "@/lib/audit-heal-score-delta"
 import {
@@ -331,6 +339,7 @@ const issueCategories = [
 
 // Scenario ID to business impact mapping (same as in audit-export-utils.ts)
 const SCENARIO_BUSINESS_IMPACT: Record<string, string> = {
+  adobe_page_view: 'Total Insight Blackout: page views are not measured, so traffic and marketing spend cannot be justified.',
   adobe_analytics_beacons: 'Total Insight Blackout: high-value pages are invisible, so marketing spend cannot be justified.',
   adobe_analytics_js: 'Total Insight Blackout: core tracking script is missing, so campaign performance cannot be trusted.',
   adobe_launch: 'Operational Paralysis: teams cannot deploy tracking fixes or experiments without IT dependency.',
@@ -580,6 +589,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     evidence?: string[]
     recommendation?: string
     expected_contract?: Record<string, unknown> | null
+    observed_contract?: Record<string, unknown> | null
+    interaction_filter_key?: string | null
     gap_code?: string | null
     prescriptive_mode?: boolean
     element_metadata?: Record<string, unknown>
@@ -625,6 +636,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     issueDetail?: string
   }>(null)
   const [rollbackError, setRollbackError] = useState<string | null>(null)
+  const [activeAdobeRollbackId, setActiveAdobeRollbackId] = useState<string | null>(null)
+  const [rollbackCancelling, setRollbackCancelling] = useState(false)
   const [rollbackDialogOpen, setRollbackDialogOpen] = useState(false)
   const [rollbackPhase, setRollbackPhase] = useState<GtmRollbackPhase>("idle")
   const [aepRollbackDialogOpen, setAepRollbackDialogOpen] = useState(false)
@@ -714,15 +727,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const [healFlowPreparing, setHealFlowPreparing] = useState(false)
   const [healFlowError, setHealFlowError] = useState<string | null>(null)
   const adobeHealBlockersProceedingRef = useRef(false)
-  // D4 session credentials (Adobe Launch only): heal/rollback prompt when the
-  // per-login memory store is empty. AEP uses the project's saved connection
-  // (hydrated server-side) and never opens this dialog.
-  const [credsDialogOpen, setCredsDialogOpen] = useState(false)
-  const credsRetryRef = useRef<(() => void) | null>(null)
   const [deployDialogOpen, setDeployDialogOpen] = useState(false)
   const [deployFailureMessage, setDeployFailureMessage] = useState<string | null>(null)
   const [activeImplementationId, setActiveImplementationId] = useState<string | null>(null)
   const [deploySnapshot, setDeploySnapshot] = useState<DeployProgressSnapshot | null>(null)
+  const [activeHealRowKeys, setActiveHealRowKeys] = useState<string[]>([])
+  const activeHealRowKeySet = React.useMemo(
+    () => new Set(activeHealRowKeys),
+    [activeHealRowKeys]
+  )
   const [definedSignals, setDefinedSignals] = useState<{
     loaded: boolean
     goalsConfigured: boolean
@@ -852,6 +865,31 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       .catch(() => setDeployConfigured(false))
   }, [effectiveProjectId, deployPlatform])
 
+  // Restore in-progress Auto Heal onto this page only (no global floating tracker).
+  useEffect(() => {
+    const active = readActiveDeployment()
+    if (!active?.implementationId) return
+    if (
+      active.projectId != null &&
+      effectiveProjectId != null &&
+      active.projectId !== effectiveProjectId
+    ) {
+      return
+    }
+    setActiveImplementationId(active.implementationId)
+    if (active.rowKeys?.length) {
+      setActiveHealRowKeys(active.rowKeys)
+    }
+  }, [effectiveProjectId])
+
+  const clearHealDeployUi = React.useCallback((implementationId?: string | null) => {
+    setActiveImplementationId(null)
+    setDeploySnapshot(null)
+    setActiveHealRowKeys([])
+    setDeployDialogOpen(false)
+    clearActiveDeployment(implementationId || undefined)
+  }, [])
+
   useEffect(() => {
     if (!effectiveProjectId) {
       setHealRecords({})
@@ -883,6 +921,31 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     }
     setHealRecords(readHealRecords(effectiveProjectId))
   }, [effectiveProjectId, deployPlatform])
+
+  const hasVerifyingHealRecords = React.useMemo(
+    () =>
+      Object.values(healRecords).some((record) => {
+        const status = String(record?.verificationStatus || "").toLowerCase()
+        return status === "verifying" || status === "pending"
+      }),
+    [healRecords]
+  )
+
+  useEffect(() => {
+    if (!effectiveProjectId || deployPlatform !== "adobe_launch" || !hasVerifyingHealRecords) {
+      return
+    }
+    const interval = setInterval(() => {
+      getAutotagByProject(effectiveProjectId)
+        .then((res) =>
+          setHealRecords(mergeAdobeHealRecordsFromBackend(effectiveProjectId, res))
+        )
+        .catch(() => {
+          // Keep the last known heal state if refresh fails.
+        })
+    }, 5000)
+    return () => clearInterval(interval)
+  }, [effectiveProjectId, deployPlatform, hasVerifyingHealRecords])
 
   const gtmResumeOpenedRef = useRef(gtmDialogOpen)
   const gtmUrlParamCleanedRef = useRef(false)
@@ -1019,6 +1082,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         "Rebuild and republish the library — everything else in it stays untouched.",
       ]
     }
+    if (deployPlatform === "adobe_launch") {
+      return [
+        "Disable only the selected Auto Heal event rule(s) and keep the rules and data elements saved in Adobe Launch.",
+        "Build and publish a rollback library so the selected events stop firing while other healed events stay active.",
+      ]
+    }
     const bullets: string[] = []
     const types = Array.isArray(issueTypes) ? issueTypes : []
 
@@ -1077,17 +1146,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     }
 
     if (!bullets.length) {
-      if (deployPlatform === "adobe_launch") {
-        bullets.push(
-          "Remove the Adobe Launch rules and data elements created by this Auto Heal deploy.",
-          "Build and publish an updated library after the entities are deleted."
-        )
-      } else {
-        bullets.push(
-          "Remove GTM tags, triggers, and variables created by this Auto Heal deploy.",
-          "Publish an updated GTM container version after the entities are deleted."
-        )
-      }
+      bullets.push(
+        "Remove GTM tags, triggers, and variables created by this Auto Heal deploy.",
+        "Publish an updated GTM container version after the entities are deleted."
+      )
     }
 
     return bullets
@@ -1875,7 +1937,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   // Admins act directly, so they skip the fetch; editors and viewers refresh
   // every ~30 s (paused while the tab is hidden).
   const [deployRequests, setDeployRequests] = React.useState<DeployRequest[]>([])
-  const [requestNotice, setRequestNotice] = React.useState<string | null>(null)
+  const [requestNotice, setRequestNotice] = React.useState<"heal" | "rollback" | null>(null)
   const refreshDeployRequests = React.useCallback(async () => {
     const pid = effectiveProjectId ?? projectId
     if (!pid || isAdminUser) return
@@ -2379,6 +2441,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                   status: it.status,
                   evidence: Array.isArray(it.evidence) ? it.evidence : [],
                   recommendation: String(it.recommendation || ""),
+                  expected_contract:
+                    (it.expected_contract as Record<string, unknown> | undefined) ??
+                    (elementMetadata?.expected_contract as Record<string, unknown> | undefined) ??
+                    null,
+                  observed_contract: observedContract ?? null,
+                  interaction_filter_key:
+                    (it.interaction_filter_key as string | undefined) ??
+                    (it.interactionFilterKey as string | undefined) ??
+                    null,
+                  gap_code: (it.gap_code as string | undefined) ?? null,
+                  prescriptive_mode: Boolean(it.prescriptive_mode),
                   // Phase 3: keep the element's address on the selected row (it was computed
                   // above but never stored — heals arrived address-less).
                   element_metadata: elementMetadata,
@@ -2656,9 +2729,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       )
       return
     }
-    // Already connected: reuse the saved Adobe/GTM connection. Adobe Launch
-    // heals may still prompt for per-login session credentials via
-    // DeployCredentialsDialog; AEP never does — never reopen the Connect wizard here.
+    // Already connected: reuse the saved Adobe/GTM connection from Configuration.
     if (deployConfigured) {
       setHealFlowError(null)
       return
@@ -2683,6 +2754,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         interactionFilterKey?: string | null
         element_metadata?: Record<string, unknown> | null
         expected_contract?: Record<string, unknown> | null
+        observed_contract?: Record<string, unknown> | null
         prescriptive_mode?: boolean
         gap_code?: string | null
         source_url?: string
@@ -2733,6 +2805,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 r.interaction_filter_key ?? r.interactionFilterKey ?? undefined,
               element_metadata: r.element_metadata ?? undefined,
               expected_contract: r.expected_contract ?? undefined,
+              observed_contract: r.observed_contract ?? undefined,
               prescriptive_mode: r.prescriptive_mode,
               gap_code: r.gap_code,
             },
@@ -2782,6 +2855,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         interactionFilterKey?: string | null
         element_metadata?: Record<string, unknown> | null
         expected_contract?: Record<string, unknown> | null
+        observed_contract?: Record<string, unknown> | null
         prescriptive_mode?: boolean
         gap_code?: string | null
         source_url?: string
@@ -3026,32 +3100,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   }, [selectedIssuesByUrl, effectiveProjectId, openHealConfirm])
 
   /**
-   * Route a 428 into the session-credentials dialog and remember what to retry.
-   * Returns true when the error was a credentials-required one (caller must not
-   * surface it as a plain failure — the dialog is the resolution).
-   * AEP never uses this dialog: credentials come from the saved project connection.
-   */
-  const handleCredentialsRequired = React.useCallback(
-    (err: unknown, retry: () => void): boolean => {
-      if (deployPlatform === "aep_websdk") return false
-      if (!isCredentialsRequiredError(err)) return false
-      credsRetryRef.current = retry
-      setCredsDialogOpen(true)
-      return true
-    },
-    [deployPlatform]
-  )
-
-  const handleCredentialsSaved = React.useCallback(() => {
-    const retry = credsRetryRef.current
-    credsRetryRef.current = null
-    retry?.()
-  }, [])
-
-  /**
    * AEP admin path: fetch the read-only heal preview the confirm dialog shows.
    * Nothing is written to Adobe by this call. Credentials come from the saved
-   * project connection (no session-credentials dialog for AEP).
+   * project connection (Configuration tab).
    */
   const runHealPreview = React.useCallback(async () => {
     const healProjectId = effectiveProjectId ?? projectId
@@ -3072,11 +3123,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           healUrl: pendingHeal.url !== "__all__" ? pendingHeal.url : undefined,
           publishEnvironment: healPublishEnvironment,
           originalAuditId: auditData?.id,
+          auditSessionId: auditSessionId || auditData?.audit_session_id,
         }
       )
       setHealPreview(preview)
     } catch (err) {
-      if (handleCredentialsRequired(err, () => void runHealPreviewRef.current?.())) return
       setHealPreviewError(
         err instanceof Error ? err.message : "Failed to preview the heal plan."
       )
@@ -3090,22 +3141,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     deployPlatform,
     healPublishEnvironment,
     auditData?.id,
-    handleCredentialsRequired,
   ])
 
-  // Stable handle so the credentials-dialog retry (and the deploy's 409 recovery) can
-  // re-enter the latest preview callback.
+  // Stable handle so the deploy's 409 recovery can re-enter the latest preview callback.
   const runHealPreviewRef = useRef<(() => Promise<void>) | null>(null)
   runHealPreviewRef.current = runHealPreview
 
-  // Preview of changes hidden — re-enable when needed.
-  // React.useEffect(() => {
-  //   if (!healConfirmOpen || !pendingHeal) return
-  //   if (deployPlatform !== "aep_websdk" || !isDirectDeployAllowed()) return
-  //   if (healPreviewForRef.current === pendingHeal) return
-  //   healPreviewForRef.current = pendingHeal
-  //   void runHealPreview()
-  // }, [healConfirmOpen, pendingHeal, deployPlatform, runHealPreview])
+  React.useEffect(() => {
+    if (!healConfirmOpen || !pendingHeal) return
+    if (deployPlatform !== "aep_websdk" || !isDirectDeployAllowed()) return
+    if (healPreviewForRef.current === pendingHeal) return
+    healPreviewForRef.current = pendingHeal
+    void runHealPreview()
+  }, [healConfirmOpen, pendingHeal, deployPlatform, runHealPreview])
 
   const handleAutoHealProceed = React.useCallback(async () => {
     const healProjectId = effectiveProjectId ?? projectId
@@ -3135,50 +3183,29 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             healUrl: pendingHeal.url !== "__all__" ? pendingHeal.url : undefined,
             publishEnvironment: healPublishEnvironment,
             originalAuditId: auditData?.id,
+            auditSessionId: auditSessionId || auditData?.audit_session_id,
+            defineGoalsContractConfirmed: deployPlatform === "adobe_launch",
           }
         )
         setHealConfirmOpen(false)
         setPendingHeal(null)
         setHealTechnicalFixSnippets([])
         setShowHealTechnicalFix(false)
-        setRequestNotice(
-          "Auto Heal request sent for approval. An admin will review and run it — track the status on your My Requests page."
-        )
+        setRequestNotice("heal")
         void refreshDeployRequests()
         return
       }
-      // Adobe Launch: pre-check the session store so a 428 never strands mid-flight.
-      // AEP hydrates from the saved project connection server-side (no dialog).
-      // GTM uses its stored refresh token.
-      if (deployPlatform === "adobe_launch") {
-        try {
-          const session = await getDeployCredentialsSession()
-          if (!session.present) {
-            credsRetryRef.current = () => void handleAutoHealProceedRef.current?.()
-            setCredsDialogOpen(true)
-            return
-          }
-        } catch {
-          // Probe is best-effort; a real 428 from the deploy reopens the dialog.
-        }
-      }
+      // Credentials come from the project's saved Configuration connection
+      // (hydrated server-side). GTM uses its stored refresh token.
       // AEP preview-then-apply: nothing deploys without a reviewed plan, and the plan's
       // fingerprint rides into the trigger so the backend provably runs what was shown.
-      // Preview of changes hidden — re-enable when needed.
-      // if (deployPlatform === "aep_websdk") {
-      //   if (!healPreview) {
-      //     setHealDeployError(
-      //       "The preview has not finished loading yet — review the plan, then confirm."
-      //     )
-      //     return
-      //   }
-      //   if (healPreview.nothing_to_do) {
-      //     setHealDeployError(
-      //       "There is nothing to deploy for this selection — every item is already healed or has no automatic fix."
-      //     )
-      //     return
-      //   }
-      // }
+      if (deployPlatform === "aep_websdk") {
+        const blocked = aepDirectApplyBlockedReason({ preview: healPreview })
+        if (blocked) {
+          setHealDeployError(blocked)
+          return
+        }
+      }
       const healSnapshot = {
         ...pendingHeal,
         beforeSnapshots:
@@ -3207,6 +3234,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           healUrl: pendingHeal.url !== "__all__" ? pendingHeal.url : undefined,
           publishEnvironment: healPublishEnvironment,
           originalAuditId: auditData?.id,
+          auditSessionId: auditSessionId || auditData?.audit_session_id,
+          defineGoalsContractConfirmed: deployPlatform === "adobe_launch",
           previewFingerprint:
             deployPlatform === "aep_websdk"
               ? healPreview?.preview_fingerprint
@@ -3231,15 +3260,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       setHealTechnicalFixSnippets([])
       setShowHealTechnicalFix(false)
       setDeployDialogOpen(false)
-      setActiveImplementationId(null)
+      setActiveHealRowKeys(healSnapshot.rowKeys || [])
       setActiveImplementationId(result.implementationId)
-      setDeployDialogOpen(true)
+      trackActiveDeployment({
+        implementationId: result.implementationId,
+        platformLabel: deployPlatformLabel(deployPlatform),
+        projectId: healProjectId,
+        originPath: window.location.pathname + window.location.search,
+        rowKeys: healSnapshot.rowKeys || [],
+      })
     } catch (err) {
-      // 428 → collect the session credentials, then resume this same deploy.
-      if (handleCredentialsRequired(err, () => void handleAutoHealProceedRef.current?.())) {
-        setHealDeployError(null)
-        return
-      }
       // 409 → the plan drifted since it was previewed; fetch a fresh preview to review.
       if (
         deployPlatform === "aep_websdk" &&
@@ -3266,13 +3296,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     healDeploying,
     healPreview,
     refreshDeployRequests,
-    handleCredentialsRequired,
   ])
-
-  // Stable handle so the credentials-dialog retry can re-enter the latest deploy
-  // callback without making handleAutoHealProceed depend on itself.
-  const handleAutoHealProceedRef = useRef<(() => Promise<void>) | null>(null)
-  handleAutoHealProceedRef.current = handleAutoHealProceed
 
   const handleDeployConfigurationSaved = React.useCallback(() => {
     setDeployConfigured(true)
@@ -3567,6 +3591,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     openBulkRollbackConfirm(getSelectedRollbackStorageKeys())
   }, [getSelectedRollbackStorageKeys, openBulkRollbackConfirm])
 
+  const handleCancelAdobeRollback = React.useCallback(async () => {
+    if (!activeAdobeRollbackId || rollbackCancelling) return
+    setRollbackCancelling(true)
+    try {
+      await cancelAdobeAutoHealRollback(activeAdobeRollbackId)
+      setRollbackError("Cancelling rollback at the next safe checkpoint…")
+    } catch (error) {
+      setRollbackError(
+        error instanceof Error ? error.message : "Failed to cancel Adobe rollback."
+      )
+    } finally {
+      setRollbackCancelling(false)
+    }
+  }, [activeAdobeRollbackId, rollbackCancelling])
+
   const handleRollbackProceed = React.useCallback(async () => {
     const pid = effectiveProjectId ?? projectId
     if (!pid || rollingBackRowKey) return
@@ -3622,6 +3661,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             implementationId,
             {
               includeBase: group.includeBase,
+              scenarioIds: group.storageKeys
+                .map((key) => getRecordScenarioId(healRecords[key]))
+                .filter((scenarioId): scenarioId is string => Boolean(scenarioId)),
               rowKeys: group.storageKeys,
               healUrl: String(group.storageKeys[0] || "").split("::")[0] || undefined,
             }
@@ -3631,9 +3673,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         setPendingBulkRollbackKeys(null)
         setPendingRollbackKey(null)
         setPendingRollback(null)
-        setRequestNotice(
-          "Rollback request sent for approval. An admin will review and run it — track the status on your My Requests page."
-        )
+        setRequestNotice("rollback")
         void refreshDeployRequests()
       } catch (err) {
         setRollbackError(
@@ -3651,18 +3691,44 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
       try {
         for (const [implementationId, group] of implGroups) {
+          const activeKeysForImpl = Object.entries(healRecords)
+            .filter(([, record]) => record.implementationId === implementationId && !record.rolledBack)
+            .map(([key]) => key)
+          const selectedSet = new Set(group.storageKeys)
+          const coversAll = activeKeysForImpl.every((key) => selectedSet.has(key))
+          const scenarioIds = group.storageKeys
+            .map((key) => getRecordScenarioId(healRecords[key]))
+            .filter((scenarioId): scenarioId is string => Boolean(scenarioId))
+          const requestPartial =
+            !coversAll && scenarioIds.length === group.storageKeys.length
           try {
+            setActiveAdobeRollbackId(implementationId)
             const result = await rollbackAdobeAutoHealDeploy(
               pid,
               group.configId,
               implementationId,
-              { includeBase: group.includeBase }
+              {
+                includeBase: group.includeBase,
+                scenarioIds: requestPartial ? scenarioIds : undefined,
+              }
             )
             const rollbackOk =
               result.adobe_rollback_status === "completed" ||
               result.status === "completed"
+            if (
+              result.adobe_rollback_status === "cancelled" ||
+              result.status === "cancelled"
+            ) {
+              hadError = true
+              setRollbackError("Adobe Launch rollback was cancelled.")
+              break
+            }
             if (rollbackOk) {
-              finalizeRollbackBatchUi(pid, implementationId)
+              if (result.partial) {
+                finalizePartialRollbackUi(pid, group.storageKeys)
+              } else {
+                finalizeRollbackBatchUi(pid, implementationId)
+              }
               if (result.db_save_status === "failed") {
                 warnings.push(
                   result.warning ||
@@ -3677,13 +3743,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           } catch (err) {
             const message =
               err instanceof Error ? err.message : "Failed to roll back Auto Heal."
-            if (
-              handleCredentialsRequired(err, () => void handleRollbackProceedRef.current?.())
-            ) {
-              hadError = true
-              setRollbackError(message)
-              break
-            }
             if (isAlreadyRolledBackMessage(message)) {
               finalizeRollbackBatchUi(pid, implementationId)
               continue
@@ -3704,6 +3763,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             hadError = true
             setRollbackError(message)
             break
+          } finally {
+            setActiveAdobeRollbackId(null)
           }
         }
 
@@ -3774,13 +3835,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           } catch (err) {
             const message =
               err instanceof Error ? err.message : "Failed to roll back AEP Web SDK Auto Heal."
-            if (
-              handleCredentialsRequired(err, () => void handleRollbackProceedRef.current?.())
-            ) {
-              hadError = true
-              setRollbackProgressError(message)
-              break
-            }
             if (isAlreadyRolledBackMessage(message)) {
               finalizeRollbackBatchUi(pid, implementationId)
               continue
@@ -3870,7 +3924,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     effectiveProjectId,
     finalizePartialRollbackUi,
     finalizeRollbackBatchUi,
-    handleCredentialsRequired,
     healRecords,
     pendingBulkRollbackKeys,
     pendingRollbackKey,
@@ -3878,10 +3931,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     refreshDeployRequests,
     rollingBackRowKey,
   ])
-
-  // Stable handle for the credentials-dialog retry (see handleAutoHealProceedRef).
-  const handleRollbackProceedRef = useRef<(() => Promise<void>) | null>(null)
-  handleRollbackProceedRef.current = handleRollbackProceed
 
   const handleDisconnectGtm = React.useCallback(async () => {
     if (!projectId || gtmDisconnecting) return
@@ -4250,50 +4299,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         </div>
       )}
 
-      {activeImplementationId && !deployDialogOpen && deploySnapshot ? (
-        <button
-          type="button"
-          onClick={() => setDeployDialogOpen(true)}
-          className={`mb-4 w-full rounded-lg border px-4 py-3 text-left text-sm transition-colors ${
-            deploySnapshot.failed
-              ? "border-red-200 bg-red-50 text-red-950 hover:bg-red-100"
-              : deploySnapshot.done
-                ? "border-emerald-200 bg-emerald-50 text-emerald-950 hover:bg-emerald-100"
-                : "border-indigo-200 bg-indigo-50 text-indigo-950 hover:bg-indigo-100"
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {deploySnapshot.failed ? (
-              <AlertCircle className="h-4 w-4 shrink-0" />
-            ) : deploySnapshot.done ? (
-              <CheckCircle className="h-4 w-4 shrink-0" />
-            ) : (
-              <div className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-indigo-700 border-t-transparent" />
-            )}
-            <span className="font-medium">
-              {deploySnapshot.failed
-                ? `${deployPlatformLabel(deployPlatform)} Auto-Heal deploy failed`
-                : deploySnapshot.done
-                  ? `${deployPlatformLabel(deployPlatform)} Auto-Heal deploy complete`
-                  : `${deployPlatformLabel(deployPlatform)} Auto-Heal deploy in progress`}
-            </span>
-            <span className="ml-auto tabular-nums">{Math.round(deploySnapshot.progress)}%</span>
-          </div>
-          <Progress
-            value={deploySnapshot.progress}
-            className="mt-2 h-1.5"
-            indicatorClassName={
-              deploySnapshot.failed
-                ? "bg-red-500"
-                : deploySnapshot.done
-                  ? "bg-emerald-500"
-                  : "bg-indigo-600"
-            }
-          />
-          <p className="mt-2 text-xs opacity-80">Click to open deployment details</p>
-        </button>
-      ) : null}
-
       {/* CMS connect dialog — replaced by GTM deploy configuration */}
       {/* <AuditCmsConnectDialog ... /> */}
 
@@ -4371,6 +4376,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       <AlertDialog
         open={rollbackConfirmOpen}
         onOpenChange={(open) => {
+          if (!open && rollingBackRowKey) return
           setRollbackConfirmOpen(open)
           if (!open) {
             setPendingRollbackKey(null)
@@ -4474,9 +4480,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={Boolean(rollingBackRowKey)}>
-              Cancel
-            </AlertDialogCancel>
+            {deployPlatform === "adobe_launch" && rollingBackRowKey ? (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!activeAdobeRollbackId || rollbackCancelling}
+                onClick={() => void handleCancelAdobeRollback()}
+              >
+                {rollbackCancelling ? "Cancelling…" : "Cancel Rollback"}
+              </Button>
+            ) : (
+              <AlertDialogCancel disabled={Boolean(rollingBackRowKey)}>
+                Cancel
+              </AlertDialogCancel>
+            )}
             <AlertDialogAction
               className={isEditorUser ? undefined : "bg-red-600 hover:bg-red-700"}
               disabled={Boolean(rollingBackRowKey)}
@@ -4521,15 +4538,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           }
         }}
         onProceed={handleAdobeHealBlockersProceed}
-      />
-
-      <DeployCredentialsDialog
-        open={credsDialogOpen}
-        onOpenChange={(open) => {
-          setCredsDialogOpen(open)
-          if (!open) credsRetryRef.current = null
-        }}
-        onSaved={handleCredentialsSaved}
       />
 
       <AlertDialog
@@ -4602,7 +4610,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                             : `${lead} auto-select related goals and deploy Adobe Launch configuration for the selected issue.`
                     })()}
                   </div>
-                  {/* Preview of changes hidden — re-enable when needed.
                   {deployPlatform === "aep_websdk" && !isEditorUser ? (
                     <div className="mt-4 rounded-md border bg-background px-4 py-3">
                       <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-foreground">
@@ -4629,6 +4636,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                         </div>
                       ) : healPreview ? (
                         <div className="space-y-3 text-sm text-muted-foreground">
+                          {(() => {
+                            const simulatedBanner = aepSimulatedBanner(healPreview.mode)
+                            if (!simulatedBanner) return null
+                            return (
+                              <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-amber-950">
+                                <div className="text-xs font-semibold uppercase tracking-wide">
+                                  {simulatedBanner.title}
+                                </div>
+                                <div className="mt-1">{simulatedBanner.message}</div>
+                              </div>
+                            )
+                          })()}
                           <div
                             className={
                               healPreview.nothing_to_do
@@ -4646,19 +4665,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                   className="flex items-start gap-2"
                                 >
                                   <span
-                                    className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[0.65rem] font-semibold ${
-                                      item.action === "create"
-                                        ? "bg-emerald-100 text-emerald-800"
-                                        : item.action === "skip_already_healed"
-                                          ? "bg-slate-100 text-slate-700"
-                                          : "bg-amber-100 text-amber-800"
-                                    }`}
+                                    className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[0.65rem] font-semibold ${previewRuleBadgeToneClass(item)}`}
                                   >
-                                    {item.action === "create"
-                                      ? "NEW"
-                                      : item.action === "skip_already_healed"
-                                        ? "KEPT"
-                                        : "ADJUST"}
+                                    {previewRuleBadgeLabel(item)}
                                   </span>
                                   <span>{item.summary}</span>
                                 </li>
@@ -4714,7 +4723,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                       ) : null}
                     </div>
                   ) : null}
-                  */}
                   {adobeHealValidation?.healScope?.warningMessage ? (
                     <div
                       className={`mt-3 rounded-md border px-3 py-2 text-sm ${
@@ -4724,6 +4732,22 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                       }`}
                     >
                       {adobeHealValidation.healScope.warningMessage}
+                    </div>
+                  ) : null}
+                  {deployPlatform === "adobe_launch" &&
+                  adobeHealValidation?.selectorWarnings?.length ? (
+                    <div className="mt-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+                      <div className="font-medium">CSS selector warnings</div>
+                      <ul className="mt-1 list-disc space-y-1 pl-4">
+                        {adobeHealValidation.selectorWarnings.slice(0, 5).map((message) => (
+                          <li key={message}>{message}</li>
+                        ))}
+                      </ul>
+                      {adobeHealValidation.selectorWarnings.length > 5 ? (
+                        <div className="mt-1 text-xs">
+                          +{adobeHealValidation.selectorWarnings.length - 5} more
+                        </div>
+                      ) : null}
                     </div>
                   ) : null}
                   {deployPlatform === "adobe_launch" && adobeHealValidation?.checks?.length ? (
@@ -4844,13 +4868,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               <AlertDialogCancel className="mt-0">Cancel</AlertDialogCancel>
               <AlertDialogAction
                 disabled={
-                  healDeploying
-                  // Preview of changes hidden — re-enable when needed.
-                  // || (deployPlatform === "aep_websdk" &&
-                  //   !isEditorUser &&
-                  //   (healPreviewLoading ||
-                  //     !healPreview ||
-                  //     healPreview.nothing_to_do === true))
+                  healDeploying ||
+                  (deployPlatform === "aep_websdk" &&
+                    isAepConfirmApplyDisabled({
+                      deploying: healDeploying,
+                      isEditor: isEditorUser,
+                      loading: healPreviewLoading,
+                      preview: healPreview,
+                      previewError: healPreviewError,
+                    }))
                 }
                 onClick={(e) => {
                   e.preventDefault()
@@ -4878,14 +4904,26 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         implementationId={activeImplementationId}
         onOpenChange={(open) => {
           setDeployDialogOpen(open)
-          if (!open && deploySnapshot && (deploySnapshot.done || deploySnapshot.failed)) {
-            setActiveImplementationId(null)
-            setDeploySnapshot(null)
+          if (
+            !open &&
+            deploySnapshot &&
+            (deploySnapshot.done || deploySnapshot.failed || deploySnapshot.cancelled)
+          ) {
+            clearHealDeployUi(activeImplementationId)
           }
         }}
         platformLabel={deployPlatformLabel(deployPlatform)}
+        playSound={false}
         onSnapshotChange={setDeploySnapshot}
-        onComplete={handleDeployComplete}
+        onComplete={() => {
+          const implId =
+            lastHealDeployRef.current?.result.implementationId ||
+            activeImplementationId
+          handleDeployComplete()
+          window.setTimeout(() => {
+            clearHealDeployUi(implId)
+          }, 1200)
+        }}
         onDeployFailed={(message) => {
           setDeployFailureMessage(message)
         }}
@@ -4925,7 +4963,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       <AlertDialog
         open={Boolean(deployFailureMessage)}
         onOpenChange={(open) => {
-          if (!open) setDeployFailureMessage(null)
+          if (!open) {
+            setDeployFailureMessage(null)
+            if (
+              deploySnapshot?.failed ||
+              deploySnapshot?.cancelled ||
+              deploySnapshot?.done
+            ) {
+              clearHealDeployUi(activeImplementationId)
+            }
+          }
         }}
       >
         <AlertDialogContent>
@@ -5161,7 +5208,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
         {requestNotice ? (
           <div className="flex items-start justify-between gap-3 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2">
-            <p className="text-xs text-emerald-900">{requestNotice}</p>
+            <p className="text-xs text-emerald-900">
+              {requestNotice === "rollback"
+                ? "Rollback request sent for approval. An admin will review and run it — track the status on your "
+                : "Auto Heal request sent for approval. An admin will review and run it — track the status on your "}
+              <Link
+                to="/approvals"
+                className="font-semibold underline underline-offset-2 hover:text-emerald-950"
+              >
+                My Requests
+              </Link>{" "}
+              page.
+            </p>
             <Button
               type="button"
               variant="ghost"
@@ -5868,6 +5926,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 evidence: row.evidence,
                                                 recommendation: row.recommendation,
                                                 expected_contract: row.expected_contract ?? null,
+                                                observed_contract: row.observed_contract ?? null,
+                                                interaction_filter_key:
+                                                  row.interactionFilterKey ?? null,
                                                 gap_code: row.gap_code ?? null,
                                                 prescriptive_mode: row.prescriptive_mode,
                                                 // Phase 3: element address rides with the row.
@@ -5920,26 +5981,103 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                           deployPlatform === "adobe_launch" &&
                                           !!healRecord?.implementationId &&
                                           !healRecord.rolledBack
+                                        const isRowHealInProgress =
+                                          Boolean(activeImplementationId) &&
+                                          activeHealRowKeySet.has(healStorageKey)
+
+                                        if (isRowHealInProgress) {
+                                          const progress = Math.round(
+                                            deploySnapshot?.progress || 0
+                                          )
+                                          const failed = Boolean(deploySnapshot?.failed)
+                                          const cancelled = Boolean(
+                                            deploySnapshot?.cancelled
+                                          )
+                                          const done = Boolean(deploySnapshot?.done)
+                                          const label = failed
+                                            ? "Failed"
+                                            : cancelled
+                                              ? "Cancelled"
+                                              : done
+                                                ? "Done"
+                                                : `${progress}%`
+                                          return (
+                                            <button
+                                              type="button"
+                                              onClick={() => setDeployDialogOpen(true)}
+                                              title="Click to view deployment details"
+                                              className={`relative h-7 w-[7.75rem] overflow-hidden rounded-md border text-xs font-medium tabular-nums transition-colors ${
+                                                failed
+                                                  ? "border-red-500 text-red-700"
+                                                  : cancelled
+                                                    ? "border-slate-400 text-slate-700"
+                                                    : done
+                                                      ? "border-emerald-600 text-emerald-700"
+                                                      : "border-green-600 text-green-700"
+                                              }`}
+                                            >
+                                              <span
+                                                aria-hidden
+                                                className={`absolute inset-y-0 left-0 transition-[width] duration-300 ${
+                                                  failed
+                                                    ? "bg-red-100"
+                                                    : cancelled
+                                                      ? "bg-slate-100"
+                                                      : done
+                                                        ? "bg-emerald-100"
+                                                        : "bg-green-100"
+                                                }`}
+                                                style={{
+                                                  width: `${Math.min(
+                                                    100,
+                                                    Math.max(progress, failed || cancelled || done ? 100 : 8)
+                                                  )}%`,
+                                                }}
+                                              />
+                                              <span className="relative z-10 inline-flex items-center gap-1.5">
+                                                {!failed && !cancelled && !done ? (
+                                                  <span className="h-3 w-3 animate-spin rounded-full border-2 border-green-600 border-t-transparent" />
+                                                ) : null}
+                                                {label}
+                                              </span>
+                                            </button>
+                                          )
+                                        }
 
                                         if (showRollback && showAdobeHealed) {
                                           const scoreLine = healScoreDeltaSummary(healRecord)
                                           return (
                                             <div className="inline-flex max-w-[160px] flex-col gap-1">
                                               <span
-                                                className="text-[0.6rem] leading-tight text-emerald-800"
+                                                className="text-[0.6rem] leading-tight text-blue-800"
                                                 title={
                                                   [healVerificationSummary(healRecord), scoreLine]
                                                     .filter(Boolean)
                                                     .join(" · ") ||
-                                                  "Auto Heal deploy completed"
+                                                  "Deploy completed — tracking verification pending"
                                                 }
                                               >
                                                 {healVerifyRunning &&
-                                                healRecord.verificationStatus === "pending" ? (
-                                                  <span className="text-indigo-700">Verifying…</span>
+                                                (healRecord.verificationStatus === "verifying" ||
+                                                  healRecord.verificationStatus === "pending") ? (
+                                                  <span className="text-blue-700">Verifying…</span>
                                                 ) : (
-                                                  <span>
-                                                    {healVerificationSummary(healRecord) || "Healed"}
+                                                  <span
+                                                    className={
+                                                      healRecord.verificationStatus === "verified"
+                                                        ? "text-emerald-800"
+                                                        : healRecord.verificationStatus === "failed"
+                                                          ? "text-red-700"
+                                                          : healRecord.verificationStatus ===
+                                                                "inconclusive" ||
+                                                              healRecord.verificationStatus ===
+                                                                "partial"
+                                                            ? "text-amber-700"
+                                                            : "text-blue-800"
+                                                    }
+                                                  >
+                                                    {healVerificationSummary(healRecord) ||
+                                                      "Published — verification pending"}
                                                   </span>
                                                 )}
                                                 {scoreLine ? (

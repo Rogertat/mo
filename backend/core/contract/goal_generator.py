@@ -26,6 +26,11 @@ FILTER_KEY_LABELS: Dict[str, str] = {
     "form": "Form Interaction",
     "search": "Site Search",
     "scroll": "Scroll Depth",
+    "horizontal_scroll": "Horizontal Scroll",
+    "infinite_scroll": "Infinite Scroll",
+    "parallax_scroll": "Parallax Scroll",
+    "scroll_reveal_animation": "Scroll Reveal Animation",
+    "sticky_scroll": "Sticky Scroll",
     "hover": "Hover Interaction",
     "page_load": "Page Load",
 }
@@ -93,18 +98,20 @@ def _event_paths(contract: TrackingContract) -> List[str]:
     return paths
 
 
-def _dedupe_key(contract: TrackingContract) -> Tuple[str, str, str]:
+def _dedupe_key(contract: TrackingContract) -> Tuple[str, str, str, str, str]:
     paths = tuple(sorted(_event_paths(contract)))
     return (
         str(contract.interaction_filter_key or "").strip().lower(),
         str(contract.datalayer_event_name or "").strip().lower(),
         "|".join(paths),
+        str(contract.discovery_id or "").strip().lower(),
+        str(contract.scenario_id or "").strip().lower(),
     )
 
 
 def dedupe_contracts(contracts: List[TrackingContract]) -> List[TrackingContract]:
-    """Keep one contract per subtype + event + path signature."""
-    seen: Set[Tuple[str, str, str]] = set()
+    """Keep one contract per subtype/event/paths, or per-element identity when present."""
+    seen: Set[Tuple[str, str, str, str, str]] = set()
     deduped: List[TrackingContract] = []
     for contract in contracts:
         key = _dedupe_key(contract)
@@ -121,6 +128,8 @@ def contract_from_dict(payload: Dict[str, Any]) -> Optional[TrackingContract]:
     key = str(payload.get("interaction_filter_key") or "").strip()
     if not key:
         return None
+    from core.contract.provenance import normalize_provenance
+
     return TrackingContract(
         discovery_id=payload.get("discovery_id"),
         interaction_filter_key=key,
@@ -135,14 +144,19 @@ def contract_from_dict(payload: Dict[str, Any]) -> Optional[TrackingContract]:
         scenario_id=payload.get("scenario_id"),
         coarse_interaction=payload.get("coarse_interaction"),
         issue_types=list(payload.get("issue_types") or []),
+        provenance=normalize_provenance(payload.get("provenance")),
     )
 
 
 def generate_metric_from_contract(contract: TrackingContract) -> Dict[str, Any]:
     """Build one Define Goals metric dict from a tracking contract."""
     label = _contract_label(contract)
+    identity = (
+        str(contract.discovery_id or "").strip()
+        or str(contract.scenario_id or "").strip()
+    )
     metric_id = _synthetic_id(
-        f"{contract.interaction_filter_key}|{contract.datalayer_event_name}"
+        f"{contract.interaction_filter_key}|{contract.datalayer_event_name}|{identity}"
     )
     event_paths = _event_paths(contract)
     trigger_label = _trigger_label(contract)
@@ -192,6 +206,7 @@ def generate_metric_from_contract(contract: TrackingContract) -> Dict[str, Any]:
             "interaction_filter_key": contract.interaction_filter_key,
             "scenario_id": contract.scenario_id,
             "platform": contract.platform,
+            "contract_provenance": dict(contract.provenance),
             "push_target": (
                 "dataLayer"
                 if str(contract.platform or "").strip().lower() == "gtm"

@@ -4,6 +4,8 @@ Drives the full apply pipeline end-to-end against MockTagsClient — proving the
 recipe (aep_button_click_tracking) produces an XDM data element + send-event rule, records
 them on the manifest for rollback, and publishes. No Adobe calls.
 """
+import pytest
+
 from core.platform.launch.manifest import new_adobe_deploy_manifest
 from core.heal.aep.plan import build_aep_heal_plan
 from core.heal.aep.setup import run_aep_heal_fix, run_aep_heal_rollback
@@ -50,11 +52,18 @@ async def test_run_aep_heal_fix_button_click_end_to_end():
 async def test_run_aep_heal_fix_binds_property_datastream_before_rules():
     from core.platform.aep_websdk.aep_client import MockAEPClient
 
+    class FakeLiveAEPClient:
+        mode = "live"
+        is_mock = False
+
+        async def bind_datastream_dataset(self, datastream_id, dataset_id, schema_id=""):
+            return {"bound": True, "datastream_id": datastream_id, "dataset_id": dataset_id}
+
     plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_button_click_tracking"]})
     manifest = new_adobe_deploy_manifest(scenario_ids=["aep_button_click_tracking"])
     client = MockTagsClient(property_id="PRtest123")
     datastream_id = "c015ad57-f769-4bbc-9583-073cc37a05a4"
-    aep_client = MockAEPClient(datastream_id=datastream_id)
+    aep_client = FakeLiveAEPClient()
     events = []
 
     async def on_step(step_id, status, result=None):
@@ -75,6 +84,27 @@ async def test_run_aep_heal_fix_binds_property_datastream_before_rules():
     assert events[:2] == [("datastream_bind", "running"), ("datastream_bind", "completed")]
     assert result["datastream_binding"]["bound"] is True
     assert result["dataset_id"] == "dataset-abc"
+
+
+async def test_run_aep_heal_fix_blocks_mock_bind_on_real_datastream():
+    from core.platform.aep_websdk.aep_client import MockAEPClient
+
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_button_click_tracking"]})
+    manifest = new_adobe_deploy_manifest()
+    client = MockTagsClient(property_id="PRtest123")
+    datastream_id = "c015ad57-f769-4bbc-9583-073cc37a05a4"
+
+    with pytest.raises(ValueError, match="simulated"):
+        await run_aep_heal_fix(
+            client,
+            heal_plan=plan,
+            manifest=manifest,
+            property_id="PRtest123",
+            datastream_id=datastream_id,
+            dataset_id="dataset-abc",
+            schema_id="https://ns.adobe.com/x/schemas/1",
+            aep_client=MockAEPClient(datastream_id=datastream_id),
+        )
 
 
 async def test_run_aep_heal_fix_references_data_element_by_name():
@@ -302,6 +332,7 @@ async def test_run_aep_heal_fix_tier2_records_updated_not_created():
     assert result["applied"][0]["correction"] == "dedupe"
     assert len(manifest["updated"]["rules"]) == 1   # recorded as UPDATED, not created
     assert manifest["created"]["rules"] == []        # no new rule created
+    assert manifest["updated"]["rules"][0].get("prior_state", {}).get("components")
     assert result["publish_status"] == "succeeded"
 
 
@@ -369,7 +400,35 @@ async def test_run_aep_heal_rollback_restores_tier2_corrections():
     client = MockTagsClient(property_id="PR1")
     await run_aep_heal_fix(client, heal_plan=plan, manifest=manifest, property_id="PR1")
     corrected_id = manifest["updated"]["rules"][0]["id"]
+    assert manifest["updated"]["rules"][0].get("prior_state")
     rollback = await run_aep_heal_rollback(client, manifest=manifest, property_id="PR1")
     assert rollback["rolled_back"] is True
     assert corrected_id in rollback["restored"]
     assert rollback["publish_status"] == "succeeded"
+    assert manifest["updated"]["rules"][0].get("rolled_back") is True
+
+
+async def test_tier2_rollback_restores_before_library_republish():
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_duplicate_events"]})
+    manifest = new_adobe_deploy_manifest()
+    client = MockTagsClient(property_id="PR1")
+    await run_aep_heal_fix(client, heal_plan=plan, manifest=manifest, property_id="PR1")
+
+    call_order: list[str] = []
+    orig_restore = client.restore_firing_rule
+    orig_publish = client.build_and_publish
+
+    async def spy_restore(property_id, rule_id, *, prior_state=None):
+        call_order.append("restore")
+        return await orig_restore(property_id, rule_id, prior_state=prior_state)
+
+    async def spy_publish(property_id, environment="staging", **kw):
+        call_order.append("library_build")
+        return await orig_publish(property_id, environment, **kw)
+
+    client.restore_firing_rule = spy_restore
+    client.build_and_publish = spy_publish
+    await run_aep_heal_rollback(client, manifest=manifest, property_id="PR1")
+
+    assert call_order.index("restore") < call_order.index("library_build")
+    assert call_order.count("library_build") == 1

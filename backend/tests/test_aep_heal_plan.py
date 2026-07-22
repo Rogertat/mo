@@ -64,8 +64,8 @@ def test_build_plan_empty_context():
     [
         ("aep_page_view", "web.webpagedetails.pageViews", "pageload"),
         ("aep_form_submit_classified", "web.webinteraction.formSubmit", "submit"),
-        ("aep_internal_search_classified", "web.webinteraction.internalSearch", "submit"),
         ("aep_scroll_depth", "web.webinteraction.scroll", "scroll"),
+        ("aep_horizontal_scroll", "web.webinteraction.scroll", "horizontalscroll"),
         ("aep_commerce_events_classified", "commerce.productViews", "pageload"),
         ("aep_form_field_error_tracking", "web.webinteraction.formError", "change"),
         ("aep_form_load_tracking", "web.webinteraction.formView", "formview"),
@@ -84,6 +84,27 @@ def test_tier1_recipe_shapes(scenario, event_type, trigger):
     assert fix["trigger"] == trigger
     assert fix["xdm_path"]
     assert fix["data_element_name"] and fix["rule_name"]
+
+
+def test_scroll_recipe_stamps_percent_milestone_token():
+    from core.platform.aep_websdk.rules import SCROLL_PERCENT_TOKEN
+
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_scroll_depth"]})
+    fix = plan["fixes"][0]
+    assert fix["web_interaction_name"] == SCROLL_PERCENT_TOKEN
+    assert fix["web_interaction_type"] == "other"
+
+
+def test_horizontal_scroll_recipe_uses_horizontal_trigger():
+    from core.platform.aep_websdk.rules import SCROLL_PERCENT_TOKEN
+    from core.heal.aep.plan import resolve_aep_recipe
+
+    assert resolve_aep_recipe("horizontal_scroll_tracking") == "aep_horizontal_scroll"
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_horizontal_scroll"]})
+    fix = plan["fixes"][0]
+    assert fix["trigger"] == "horizontalscroll"
+    assert fix["web_interaction_name"] == SCROLL_PERCENT_TOKEN
+    assert "Horizontal" in fix["rule_name"]
 
 
 def test_build_plan_multiple_tier1_scenarios():
@@ -122,7 +143,7 @@ def test_non_click_interactions_carry_distinct_web_interaction_type():
     # each carries web.webInteraction.type="other" (the XDM analog of Adobe's pe=o "other" link).
     for scenario in (
         "aep_form_submit_classified", "aep_form_start_tracking", "aep_scroll_depth",
-        "aep_internal_search_classified", "aep_hover_tracking",
+        "aep_hover_tracking",
         "aep_form_field_error_tracking", "aep_form_load_tracking", "aep_form_abandon_tracking",
     ):
         plan = build_aep_heal_plan({}, {"scenario_ids": [scenario]})
@@ -247,9 +268,25 @@ def test_stamp_heal_supported_flags_each_row():
 
     scenarios = [
         {"scenario_id": "aep_page_view", "status": "FAIL"},          # recipe exists
-        {"scenario_id": "dropdown_menu_tracking", "status": "FAIL"}, # alias -> dropdown recipe
+        {
+            "scenario_id": "dropdown_menu_tracking",
+            "status": "FAIL",
+            "element_metadata": {
+                "control_label": "Products",
+                "selector": ".nav-dropdown-toggle",
+                "section_heading": "Navigation",
+            },
+        },
         {"scenario_id": "aep_form_submit_1", "status": "FAIL"},      # keyword -> form submit
-        {"scenario_id": "aep_cta_12", "status": "FAIL"},             # keyword -> button click
+        {
+            "scenario_id": "aep_cta_12",
+            "status": "FAIL",
+            "element_metadata": {
+                "control_label": "Apply Now",
+                "selector": "#apply",
+                "section_heading": "Hero",
+            },
+        },
         {"scenario_id": "page404_error_tagging", "status": "FAIL"},  # infrastructure: no recipe
         {"scenario_id": "404_tracking", "status": "FAIL"},           # infrastructure: no recipe
         {"scenario_id": "aep_alloy_launch", "status": "PASS"},       # infrastructure: no recipe
@@ -268,6 +305,19 @@ def test_stamp_heal_supported_flags_each_row():
     assert by_sid["aep_config_id"] is False
 
 
+def test_stamp_heal_supported_click_family_requires_section():
+    from core.heal.aep.plan import stamp_heal_supported
+
+    scenarios = [
+        {
+            "scenario_id": "aep_cta_1",
+            "element_metadata": {"control_label": "Apply", "selector": "#apply"},
+        },
+    ]
+    out = stamp_heal_supported(scenarios)
+    assert out[0]["heal_supported"] is False
+
+
 def test_stamp_heal_supported_preserves_existing_flag_and_tolerates_junk():
     from core.heal.aep.plan import stamp_heal_supported
 
@@ -280,3 +330,150 @@ def test_stamp_heal_supported_preserves_existing_flag_and_tolerates_junk():
     assert out[0]["heal_supported"] is False
     assert out[1]["heal_supported"] is False
     assert out[2] == "not-a-dict"
+
+
+def test_internal_search_tracking_resolves_to_search_recipe():
+    from core.heal.aep.plan import resolve_aep_recipe
+
+    assert resolve_aep_recipe("internal_search_tracking") == "aep_internal_search_classified"
+
+
+def test_search_heal_fans_out_scoped_form_submit_rule():
+    plan = build_aep_heal_plan(
+        {},
+        {
+            "scenario_ids": ["internal_search_tracking"],
+            "heal_rows": [
+                {
+                    "scenario_id": "internal_search_tracking",
+                    "interaction_filter_key": "search",
+                    "element_metadata": {
+                        "selector": "#siteSearchForm",
+                        "submit_selector": "#siteSearchForm",
+                        "input_selector": "#siteSearchForm input[type='search']",
+                        "control_label": "Site search",
+                        "search_trigger": "submit",
+                    },
+                }
+            ],
+        },
+    )
+    assert plan["skipped_scenarios"] == []
+    assert len(plan["fixes"]) == 1
+    fix = plan["fixes"][0]
+    assert fix["recipe_id"] == "aep_internal_search_classified"
+    assert fix["trigger"] == "submit"
+    assert fix["element_selector"] == "#siteSearchForm"
+    assert fix["event_type"] == "web.webinteraction.internalSearch"
+    assert fix["rule_name"].startswith("AEP Heal - Search: Site search [")
+
+
+def test_search_heal_fans_out_scoped_enter_key_rule_without_form():
+    plan = build_aep_heal_plan(
+        {},
+        {
+            "scenario_ids": ["internal_search_tracking"],
+            "heal_rows": [
+                {
+                    "scenario_id": "internal_search_tracking",
+                    "interaction_filter_key": "search",
+                    "element_metadata": {
+                        "selector": "input[name='q']",
+                        "input_selector": "input[name='q']",
+                        "control_label": "Search loans",
+                        "search_trigger": "searchsubmit",
+                    },
+                }
+            ],
+        },
+    )
+    fix = plan["fixes"][0]
+    assert fix["trigger"] == "searchsubmit"
+    assert fix["element_selector"] == "input[name='q']"
+    assert fix["rule_name"].startswith("AEP Heal - Search: Search loans [")
+
+
+def test_search_heal_never_deploys_grouped_all_forms_fallback():
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["internal_search_tracking"]})
+    assert plan["fixes"] == []
+    assert plan["skipped_scenarios"] == ["internal_search_tracking"]
+    assert "aep_internal_search_classified" not in {f.get("recipe_id") for f in plan["fixes"]}
+
+
+def test_popup_tracking_resolves_to_popup_recipe():
+    from core.heal.aep.plan import resolve_aep_recipe
+
+    assert resolve_aep_recipe("popup_tracking") == "aep_popup_tracking"
+
+
+def test_popup_heal_fans_out_scoped_rules_per_apply_now():
+    heal_rows = [
+        {
+            "scenario_id": "popup_tracking",
+            "interaction_filter_key": "popup",
+            "element_metadata": {
+                "selector": "button[data-product='savings']",
+                "control_label": "Apply Now",
+                "section_heading": "Savings Account",
+            },
+        },
+        {
+            "scenario_id": "popup_tracking",
+            "interaction_filter_key": "popup",
+            "element_metadata": {
+                "selector": "button[data-product='home-loan']",
+                "control_label": "Apply Now",
+                "section_heading": "Home Loan",
+            },
+        },
+    ]
+    plan = build_aep_heal_plan(
+        {},
+        {
+            "scenario_ids": ["popup_tracking"],
+            "heal_rows": heal_rows,
+        },
+    )
+    assert plan["skipped_scenarios"] == []
+    assert len(plan["fixes"]) == 2
+    triggers = {fix["trigger"] for fix in plan["fixes"]}
+    assert triggers == {"popupclick"}
+    selectors = {fix["element_selector"] for fix in plan["fixes"]}
+    assert selectors == {
+        "button[data-product='savings']",
+        "button[data-product='home-loan']",
+    }
+    names = {fix["rule_name"] for fix in plan["fixes"]}
+    assert len(names) == 2
+    assert all(name.startswith("AEP Heal - Pop up:") for name in names)
+
+
+def test_stamp_heal_supported_popup_tracking_requires_section():
+    from core.heal.aep.plan import stamp_heal_supported
+
+    ready = stamp_heal_supported(
+        [
+            {
+                "scenario_id": "popup_tracking",
+                "element_metadata": {
+                    "control_label": "Apply Now",
+                    "selector": "button[data-product='savings']",
+                    "section_heading": "Savings Account",
+                },
+            }
+        ]
+    )
+    assert ready[0]["heal_supported"] is True
+
+    missing_section = stamp_heal_supported(
+        [
+            {
+                "scenario_id": "popup_tracking",
+                "element_metadata": {
+                    "control_label": "Apply Now",
+                    "selector": "button[data-product='savings']",
+                },
+            }
+        ]
+    )
+    assert missing_section[0]["heal_supported"] is False

@@ -17,6 +17,8 @@ import logging
 from dataclasses import asdict, is_dataclass
 from typing import Any, Dict, Optional, TYPE_CHECKING
 
+from core.deploy.cancellation import ImplementationCancellationRequested
+
 if TYPE_CHECKING:
     from core.heal.launch.orchestrator.interaction_heal_orchestrator import (
         HealJobResult,
@@ -326,7 +328,56 @@ class LaunchHealExecutor:
                     implementation_id=implementation_id,
                 )
 
-            if heal_context.get("auto_verify"):
+            if original_audit_id:
+                from core.audit.workflow_timing import complete_auto_heal_stage
+
+                complete_auto_heal_stage(
+                    int(original_audit_id),
+                    success=True,
+                    implementation_id=implementation_id,
+                )
+
+            library_build_skipped = False
+            with DatabaseSessionManager() as db:
+                config = db.get(AutotagConfigureDB, config_id)
+                completion_details = (
+                    getattr(config, "completion_details", None) if config else None
+                )
+                if isinstance(completion_details, str):
+                    try:
+                        completion_details = json.loads(completion_details)
+                    except json.JSONDecodeError:
+                        completion_details = {}
+                if isinstance(completion_details, dict):
+                    library_build = completion_details.get("library_build") or {}
+                    if isinstance(library_build, dict):
+                        library_build_skipped = bool(library_build.get("skipped"))
+
+            from core.heal.launch.proof_policy import launch_deferred_proof_enabled
+
+            proof_requested = bool(
+                heal_context.get("proof_requested") or heal_context.get("auto_verify")
+            )
+            deferred_proof = launch_deferred_proof_enabled(proof_requested=proof_requested)
+            proof_job_id = None
+            if deferred_proof:
+                from core.proof.adapters import maybe_schedule_deferred_launch_proof
+
+                completion_for_proof = _load_completion_details(config_id)
+                proof_job_id = maybe_schedule_deferred_launch_proof(
+                    implementation_id=implementation_id,
+                    config_id=config_id,
+                    project_id=int(project_id or 0),
+                    heal_context=heal_context,
+                    heal_rows=list(heal_rows or heal_context.get("heal_rows") or []),
+                    completion=completion_for_proof,
+                    library_build_skipped=library_build_skipped,
+                )
+                if proof_job_id:
+                    out["proof_job_id"] = proof_job_id
+                    out["verification_status"] = "VERIFYING"
+
+            elif heal_context.get("auto_verify"):
                 try:
                     from core.heal.launch.core.runtime_proof import run_post_heal_auto_verify
 
@@ -338,21 +389,6 @@ class LaunchHealExecutor:
                         **heal_context,
                         "project_id": project_id,
                     }
-                    library_build_skipped = False
-                    with DatabaseSessionManager() as db:
-                        config = db.get(AutotagConfigureDB, config_id)
-                        completion_details = (
-                            getattr(config, "completion_details", None) if config else None
-                        )
-                        if isinstance(completion_details, str):
-                            try:
-                                completion_details = json.loads(completion_details)
-                            except json.JSONDecodeError:
-                                completion_details = {}
-                        if isinstance(completion_details, dict):
-                            library_build = completion_details.get("library_build") or {}
-                            if isinstance(library_build, dict):
-                                library_build_skipped = bool(library_build.get("skipped"))
                     proof_result = await run_post_heal_auto_verify(
                         scoped_project_data,
                         verify_context,
@@ -383,20 +419,49 @@ class LaunchHealExecutor:
                 manifest = completion.get("heal_manifest") if isinstance(completion, dict) else {}
             if not isinstance(manifest, dict):
                 manifest = {}
+
+            completion_status = str(completion.get("verification_status") or "").upper()
+            if completion_status == "VERIFYING" or proof_job_id:
+                manifest_status = "verifying"
+            elif completion_status == "VERIFIED":
+                manifest_status = "verified"
+            elif completion_status == "PROOF_FAILED":
+                manifest_status = "failed"
+            elif completion_status == "PROOF_INCONCLUSIVE":
+                manifest_status = "inconclusive"
+            elif deferred_proof or proof_requested:
+                manifest_status = "published_unverified"
+            else:
+                manifest_status = "published_unverified"
+
             out["manifest"] = finalize_manifest_for_storage(
                 manifest,
                 platform="launch",
                 heal_id=manifest.get("heal_id") or implementation_id,
                 project_id=project_id,
                 actor_user_id=actor_user_id,
-                status="verified",
+                status=manifest_status,
             )
             out["completion_details"] = completion
             out["heal_plan"] = cfg.get("heal_plan") or completion.get("heal_plan")
 
+        except ImplementationCancellationRequested:
+            out["status"] = "cancelled"
+            out["message"] = "Auto Heal was cancelled before publishing."
+            logger.info(
+                "Adobe Auto Heal %s cancelled for config %s",
+                implementation_id,
+                config_id,
+            )
         except Exception as e:
+            # str(HTTPException) is empty; surface the structured detail so the
+            # blocked-deploy reason (e.g. trigger_mode blockers) reaches logs/UI.
+            error_text = str(e) or repr(e)
+            detail = getattr(e, "detail", None)
+            if detail is not None:
+                error_text = f"{type(e).__name__}: {detail}"
             out["status"] = "failed"
-            out["error"] = str(e)
+            out["error"] = error_text
             if original_audit_id:
                 try:
                     from core.audit.workflow_timing import complete_auto_heal_stage
@@ -425,13 +490,13 @@ class LaunchHealExecutor:
                         "config_id": config_id,
                         "implementation_id": implementation_id,
                         "platform": "adobe",
-                        "error": str(e),
+                        "error": error_text,
                     },
                 )
             logger.error(
                 "Adobe deploy failed for config %s: %s",
                 config_id,
-                e,
+                error_text,
                 exc_info=True,
             )
         finally:

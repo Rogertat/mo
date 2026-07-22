@@ -46,6 +46,7 @@ class LaunchRollback:
             implementation_id=str(cfg.get("implementation_id") or ""),
             config_id=int(cfg.get("config_id") or 0),
             project_id=int(cfg.get("project_id") or 0),
+            scenario_ids=list(cfg.get("scenario_ids") or []),
             include_base=bool(cfg.get("include_base", False)),
             rolled_back_by_email=cfg.get("rolled_back_by_email"),
             rolled_back_by_user_id=cfg.get("rolled_back_by_user_id"),

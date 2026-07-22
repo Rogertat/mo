@@ -62,6 +62,8 @@ def build_heal_manifest_from_completion(
         "rolled_back": False,
         "created": manifest_source.get("created") or {"rules": [], "data_elements": []},
         "updated": manifest_source.get("updated") or {"rules": [], "data_elements": []},
+        "required": manifest_source.get("required") or {"rules": [], "data_elements": []},
+        "contract_provenance": manifest_source.get("contract_provenance") or {},
     }
     if resolved_property_id:
         heal_manifest["property_id"] = resolved_property_id
@@ -91,6 +93,7 @@ def register_adobe_heal_deploy_started(
         "rolled_back": False,
         "created": {"rules": [], "data_elements": []},
         "updated": {"rules": [], "data_elements": []},
+        "required": {"rules": [], "data_elements": []},
         "healed_by_email": actor_email,
         "healed_by_user_id": actor_user_id,
     }
@@ -181,7 +184,10 @@ def append_adobe_heal_history(
         status=(
             "failed"
             if deploy_status == ADOBE_HEAL_DEPLOY_STATUS_FAILED
-            else ("verified" if is_completed else str(heal_manifest.get("status") or "verified"))
+            else (
+                str(heal_manifest.get("status") or "").strip()
+                or ("published_unverified" if is_completed else "published_unverified")
+            )
         ),
     )
     history.append(
@@ -205,6 +211,8 @@ def update_adobe_heal_verification(
     config: Any,
     implementation_id: str,
     verification: Dict[str, Any],
+    *,
+    manifest_status: Optional[str] = None,
 ) -> None:
     try:
         schema = json.loads(config.auto_tag_schema_details or "{}")
@@ -225,6 +233,8 @@ def update_adobe_heal_verification(
             item["heal_manifest"] = manifest
         manifest["verification"] = verification
         manifest["verified_at"] = verification.get("verified_at")
+        if manifest_status:
+            manifest["status"] = manifest_status
         updated = True
         break
 
@@ -310,6 +320,7 @@ def mark_adobe_manifest_rolled_back(
     implementation_id: str,
     *,
     rollback_result: Dict[str, Any],
+    scenario_ids: Optional[List[str]] = None,
     rolled_back_by_email: Optional[str] = None,
     rolled_back_by_user_id: Optional[int] = None,
 ) -> None:
@@ -329,9 +340,65 @@ def mark_adobe_manifest_rolled_back(
         if not isinstance(manifest, dict):
             manifest = {}
             item["heal_manifest"] = manifest
-        manifest["rolled_back"] = True
-        manifest["rolled_back_at"] = datetime.now(timezone.utc).isoformat()
+        completed_at = datetime.now(timezone.utc).isoformat()
+        scenario_filter = {
+            str(value).strip()
+            for value in (scenario_ids or [])
+            if str(value).strip()
+        }
+        def _manifest_rules(field: str) -> list[Dict[str, Any]]:
+            raw = manifest.get(field)
+            if isinstance(raw, dict):
+                return [
+                    rule
+                    for rule in (raw.get("rules") or [])
+                    if isinstance(rule, dict)
+                ]
+            if isinstance(raw, list):
+                return [
+                    rule
+                    for rule in raw
+                    if isinstance(rule, dict)
+                    and str(rule.get("type") or "").strip().lower()
+                    in {"rule", "rules"}
+                ]
+            return []
+
+        rule_buckets = {
+            field: _manifest_rules(field)
+            for field in ("created", "updated")
+        }
+        for rules in rule_buckets.values():
+            for rule in rules:
+                if not isinstance(rule, dict):
+                    continue
+                scenario_id = str(rule.get("scenario_id") or "").strip()
+                if scenario_filter and scenario_id not in scenario_filter:
+                    continue
+                rule["rolled_back"] = True
+                rule["rolled_back_at"] = completed_at
+
+        all_rules = [
+            rule
+            for rules in rule_buckets.values()
+            for rule in rules
+            if isinstance(rule, dict)
+        ]
+        fully_rolled_back = not any(not rule.get("rolled_back") for rule in all_rules)
+        manifest["rolled_back"] = fully_rolled_back
+        manifest["rolled_back_at"] = completed_at if fully_rolled_back else None
         manifest["rollback"] = rollback_result
+        rollback_runs = manifest.get("rollback_runs")
+        if not isinstance(rollback_runs, list):
+            rollback_runs = []
+        rollback_runs.append(
+            {
+                **rollback_result,
+                "completed_at": completed_at,
+                "scenario_ids": sorted(scenario_filter),
+            }
+        )
+        manifest["rollback_runs"] = rollback_runs[-30:]
         if rolled_back_by_email:
             manifest["rolled_back_by_email"] = rolled_back_by_email
         if rolled_back_by_user_id is not None:

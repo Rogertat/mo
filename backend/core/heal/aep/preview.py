@@ -23,6 +23,8 @@ import json
 from typing import Any, Dict, List, Optional
 
 from core.platform.aep_websdk.rules import CLICK_NAME_DATA_ELEMENT, CLICK_NAME_TOKEN
+from core.platform.aep_websdk.rules import SCROLL_PERCENT_DATA_ELEMENT, SCROLL_PERCENT_TOKEN
+from core.platform.aep_websdk.rules import SEARCH_TERM_DATA_ELEMENT, SEARCH_TERM_TOKEN
 
 # The plan keys that define what a deploy will do. scenario_ids records the user's selection;
 # fixes/skipped/grouped are its resolution. Nothing else in the plan dict affects Adobe.
@@ -64,7 +66,11 @@ _TRIGGER_PHRASES: Dict[str, str] = {
     "click": "a visitor clicks a button or link",
     "pageload": "a page finishes loading",
     "submit": "a visitor submits a form",
-    "scroll": "a visitor scrolls to the bottom of the page",
+    "scroll": "a visitor reaches 25%, 50%, 75%, or 100% scroll depth",
+    "horizontalscroll": (
+        "a visitor horizontally scrolls a product strip "
+        "(#product-scroll / .horizontal-scroll-track) to 25%, 50%, 75%, or 100%"
+    ),
     "mouseover": "a visitor rests the mouse on a highlighted element",
     "focus": "a visitor starts filling a form field",
     "change": "a visitor edits a form field",
@@ -83,6 +89,7 @@ _TRIGGER_PHRASES: Dict[str, str] = {
     "checkboxchange": "a visitor ticks or unticks a checkbox",
     "radiochange": "a visitor picks a radio-button option",
     "modalclick": "a visitor clicks a button inside a dialog",
+    "popupclick": "a visitor opens a pop-up or modal",
     "carouselclick": "a visitor uses the carousel controls",
     "mediaplay": "a visitor plays a video",
     "tabclick": "a visitor switches tabs",
@@ -97,6 +104,12 @@ _TRIGGER_PHRASES: Dict[str, str] = {
 
 def _fires_when(fix: Dict[str, Any]) -> str:
     label = str(fix.get("control_label") or "").strip()
+    section = str(fix.get("section_heading") or "").strip()
+    category = str(fix.get("interaction_category") or "").strip()
+    if label and section and section.lower() != label.lower():
+        if category:
+            return f"a visitor uses the “{label}” {category.lower()} control in “{section}”"
+        return f"a visitor interacts with the “{label}” control in “{section}”"
     if label:
         return f"a visitor interacts with the “{label}” element"
     return _TRIGGER_PHRASES.get(
@@ -147,6 +160,7 @@ async def build_aep_heal_preview(
     datastream_id: str = "",
     dataset_id: str = "",
     schema_id: str = "",
+    aep_client: Any = None,
 ) -> Dict[str, Any]:
     """Assemble the full preview for ``heal_plan`` — read-only, mirrors run_aep_heal_fix's decisions.
 
@@ -176,9 +190,15 @@ async def build_aep_heal_preview(
     rule_items: List[Dict[str, Any]] = []
     de_names_wanted: List[str] = []
     any_click_name_token = False
+    any_scroll_percent_token = False
+    any_search_term_token = False
     for fix in fixes:
         rule_name = str(fix.get("rule_name") or "").strip()
         if fix.get("fix_type") == "correct_firing":
+            simulated = bool(getattr(tags_client, "is_mock", False))
+            inner = getattr(tags_client, "_inner", tags_client)
+            if getattr(inner, "mode", None) == "mock" or getattr(inner, "is_mock", False):
+                simulated = True
             rule_items.append({
                 "scenario_id": fix.get("scenario_id"),
                 "recipe_id": fix.get("recipe_id"),
@@ -186,14 +206,24 @@ async def build_aep_heal_preview(
                 "action": "correct_existing_rule",
                 "trigger": fix.get("trigger") or "",
                 "issue": fix.get("issue") or "",
+                "simulated": simulated,
                 "summary": (
-                    f"Adjust the existing rule “{rule_name}” "
+                    f"[Simulated] Adjust the existing rule “{rule_name}” "
                     f"({str(fix.get('correction') or 'correct')} its firing) — no new rule is created."
+                    if simulated
+                    else (
+                        f"Adjust the existing rule “{rule_name}” "
+                        f"({str(fix.get('correction') or 'correct')} its firing) — no new rule is created."
+                    )
                 ),
             })
             continue
         if str(fix.get("web_interaction_name") or "") == CLICK_NAME_TOKEN:
             any_click_name_token = True
+        if str(fix.get("web_interaction_name") or "") == SCROLL_PERCENT_TOKEN:
+            any_scroll_percent_token = True
+        if str(fix.get("web_interaction_name") or "") == SEARCH_TERM_TOKEN:
+            any_search_term_token = True
         de_name = str(fix.get("data_element_name") or "").strip()
         if de_name and de_name not in de_names_wanted:
             de_names_wanted.append(de_name)
@@ -218,10 +248,31 @@ async def build_aep_heal_preview(
             "trigger": fix.get("trigger") or "",
             "event_type": fix.get("event_type") or "",
             "control_label": str(fix.get("control_label") or ""),
+            "section_heading": str(fix.get("section_heading") or ""),
+            "interaction_category": str(fix.get("interaction_category") or ""),
             "issue": fix.get("issue") or "",
             "summary": (
                 f"Add tracking rule “{rule_name}” — sends an event to Adobe when {_fires_when(fix)}."
                 + (f" Fixes: {fix['issue']}." if fix.get("issue") else "")
+            ),
+        })
+
+    manual_fixes: List[Dict[str, Any]] = list((heal_plan or {}).get("manual_fixes") or [])
+    for fix in manual_fixes:
+        if not isinstance(fix, dict):
+            continue
+        rule_name = str(fix.get("rule_name") or fix.get("recipe_id") or "existing rule").strip()
+        rule_items.append({
+            "scenario_id": fix.get("scenario_id"),
+            "recipe_id": fix.get("recipe_id"),
+            "name": rule_name,
+            "action": "manual_fix_required",
+            "trigger": fix.get("trigger") or "",
+            "issue": fix.get("issue") or "",
+            "summary": (
+                f"Manual fix required — live Tier-2 firing correction for “{rule_name}” "
+                f"({str(fix.get('correction') or 'correct')} duplicate/throttle firing) is not "
+                f"available in this environment yet. Adjust the rule in Adobe Tags manually."
             ),
         })
 
@@ -230,13 +281,20 @@ async def build_aep_heal_preview(
     creating_rules = any(item["action"] == "create" for item in rule_items)
     if any_click_name_token and creating_rules and CLICK_NAME_DATA_ELEMENT not in de_names_wanted:
         de_names_wanted.append(CLICK_NAME_DATA_ELEMENT)
+    if any_scroll_percent_token and creating_rules and SCROLL_PERCENT_DATA_ELEMENT not in de_names_wanted:
+        de_names_wanted.append(SCROLL_PERCENT_DATA_ELEMENT)
+    if any_search_term_token and creating_rules and SEARCH_TERM_DATA_ELEMENT not in de_names_wanted:
+        de_names_wanted.append(SEARCH_TERM_DATA_ELEMENT)
     for de_name in de_names_wanted:
         existing_id = await _find_data_element_id(tags_client, property_id, de_name)
-        role = (
-            "a shared helper that captures the clicked control's name for the event"
-            if de_name == CLICK_NAME_DATA_ELEMENT
-            else "the payload the new rule(s) send to Adobe"
-        )
+        if de_name == CLICK_NAME_DATA_ELEMENT:
+            role = "a shared helper that captures the clicked control's name for the event"
+        elif de_name == SCROLL_PERCENT_DATA_ELEMENT:
+            role = "a shared helper that stamps scroll milestones (25%/50%/75%/100%) on the event"
+        elif de_name == SEARCH_TERM_DATA_ELEMENT:
+            role = "a shared helper that stamps the visitor's search query on the event"
+        else:
+            role = "the payload the new rule(s) send to Adobe"
         if existing_id:
             de_items.append({
                 "name": de_name,
@@ -254,7 +312,14 @@ async def build_aep_heal_preview(
 
     # --- Datastream binding (mirrors run_aep_heal_fix's needs_datastream_binding, read-only).
     from core.platform.aep_websdk.config import is_placeholder_datastream_id
+    from core.platform.aep_websdk.execution_mode import (
+        LIVE,
+        SIMULATED,
+        live_binding_blocked_reason,
+        resolve_execution_mode,
+    )
 
+    execution_mode = resolve_execution_mode(aep_client=aep_client, tags_client=tags_client)
     real_datastream = bool(str(datastream_id or "").strip()) and not is_placeholder_datastream_id(
         datastream_id
     )
@@ -264,11 +329,30 @@ async def build_aep_heal_preview(
         "datastream_id": str(datastream_id or ""),
         "dataset_id": str(dataset_id or ""),
         "schema_id": str(schema_id or ""),
+        "mode": LIVE if will_bind and execution_mode == LIVE else (
+            SIMULATED if will_bind else execution_mode
+        ),
     }
+    live_binding_error = live_binding_blocked_reason(
+        aep_client=aep_client,
+        datastream_id=datastream_id,
+        dataset_id=dataset_id,
+    )
+    if live_binding_error:
+        datastream_item["live_required_error"] = live_binding_error
+        datastream_item["warning"] = True
     if will_bind:
-        datastream_item["summary"] = (
-            "Points the property's datastream at the saved Web Event dataset and schema so the events land in the right place (no change if it is already bound)."
-        )
+        if execution_mode == SIMULATED:
+            datastream_item["summary"] = (
+                "[Simulated] Would point the property's datastream at the saved Web Event "
+                "dataset and schema — binding runs in simulated mode until live AEP is connected."
+            )
+        else:
+            datastream_item["summary"] = (
+                "Points the property's datastream at the saved Web Event dataset and schema so the events land in the right place (no change if it is already bound)."
+            )
+    elif live_binding_error:
+        datastream_item["summary"] = live_binding_error
     elif real_datastream and not str(dataset_id or "").strip():
         datastream_item["summary"] = (
             "The saved configuration has no Web Event dataset yet — running the heal would first create the dataset stack. Run Save Configuration beforehand to prepare it."
@@ -295,6 +379,7 @@ async def build_aep_heal_preview(
     created_rules = sum(1 for item in rule_items if item["action"] == "create")
     skipped_rules = sum(1 for item in rule_items if item["action"] == "skip_already_healed")
     corrected_rules = sum(1 for item in rule_items if item["action"] == "correct_existing_rule")
+    manual_rules = sum(1 for item in rule_items if item["action"] == "manual_fix_required")
     created_des = sum(1 for item in de_items if item["action"] == "create")
     reused_des = sum(1 for item in de_items if item["action"] == "reuse_existing")
     headline_bits: List[str] = []
@@ -302,6 +387,10 @@ async def build_aep_heal_preview(
         headline_bits.append(f"{created_rules} new tracking rule{'s' if created_rules != 1 else ''}")
     if corrected_rules:
         headline_bits.append(f"{corrected_rules} existing rule{'s' if corrected_rules != 1 else ''} adjusted")
+    if manual_rules:
+        headline_bits.append(
+            f"{manual_rules} item{'s' if manual_rules != 1 else ''} require manual fix in Adobe Tags"
+        )
     if created_des:
         headline_bits.append(f"{created_des} new data element{'s' if created_des != 1 else ''}")
     if reused_des:
@@ -316,6 +405,8 @@ async def build_aep_heal_preview(
 
     return {
         "flow": "aep_websdk_heal_preview",
+        "mode": execution_mode,
+        "live_binding_blocked": bool(live_binding_error),
         "preview_fingerprint": plan_fingerprint(heal_plan),
         "property_id": str(property_id or ""),
         "environment": environment,
@@ -326,6 +417,8 @@ async def build_aep_heal_preview(
         "library": library_item,
         "rules": rule_items,
         "data_elements": de_items,
+        "manual_fixes": manual_fixes,
+        "tier2_gate": dict((heal_plan or {}).get("tier2_gate") or {}),
         "skipped_scenarios": list((heal_plan or {}).get("skipped_scenarios") or []),
         "grouped_scenarios": list((heal_plan or {}).get("grouped_scenarios") or []),
         "plan": heal_plan,

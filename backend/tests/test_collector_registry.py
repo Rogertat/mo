@@ -5,6 +5,7 @@ from core.interaction.discovery.collector_registry import (
     DEFAULT_COLLECTOR_ORDER,
     collector_names_for_scope,
     collectors_for_names,
+    collectors_for_scope,
 )
 
 
@@ -53,3 +54,15 @@ def test_collector_names_for_scope_form_and_search_only():
         "form",
         "search",
     ]
+
+
+def test_collectors_for_names_none_runs_all_but_empty_runs_none():
+    assert [c.name for c in collectors_for_names(None)] == list(DEFAULT_COLLECTOR_ORDER)
+    assert collectors_for_names([]) == []
+
+
+def test_page_load_only_scope_runs_no_collectors():
+    # Infrastructure-only scope (e.g. page_load) needs no DOM collectors; the
+    # empty selection must not fall back to running every collector.
+    assert collector_names_for_scope(["page_load"]) == []
+    assert collectors_for_scope(["page_load"]) == []

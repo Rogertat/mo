@@ -461,6 +461,16 @@ def filter_inventory_for_search(
                 subtype = str(meta.get("subtype") or meta.get("input_type") or "").lower()
                 if subtype == "search" or "search" in discovery_selector(item).lower():
                     matched.append(item)
+            elif tag == "button":
+                cls = str(element.get("class") or element.get("cls") or "").lower()
+                aria = str(element.get("aria-label") or element.get("ariaLabel") or "").lower()
+                try:
+                    from core.interaction.discovery.gtm_click_segregation import class_has_search_pattern
+                    is_search_button = class_has_search_pattern(cls) or "search" in aria
+                except Exception:
+                    is_search_button = "search" in cls or "search" in aria
+                if is_search_button or "search" in discovery_selector(item).lower():
+                    matched.append(item)
         if len(matched) >= limit:
             break
     return matched
@@ -565,6 +575,20 @@ async def resolve_locator_from_discovery(page, item: Dict[str, Any]):
             scoped = page.locator(f'[data-leader-id="{leader_id}"]')
             if await scoped.count() > 0:
                 return scoped.first
+        except Exception:
+            pass
+
+    # Prefer an already uniqueness-verified live selector (from discovery/probe).
+    unique_selector = ""
+    if meta.get("selector_unique") is True:
+        unique_selector = str(meta.get("selector") or "").strip()
+    if not unique_selector and element.get("selector_unique") is True:
+        unique_selector = str(element.get("selector") or "").strip()
+    if unique_selector:
+        try:
+            unique_locator = page.locator(unique_selector)
+            if await unique_locator.count() == 1:
+                return unique_locator.first
         except Exception:
             pass
 

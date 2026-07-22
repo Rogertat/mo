@@ -25,6 +25,7 @@ EVENT_NAME_KEYS = ("datalayer_event_name", "event_datalayer_event_name")
 
 # Path-root hints for infrastructure audit scenarios (instance-agnostic).
 INFRASTRUCTURE_SCENARIO_PREFERRED_PATH_ROOTS: Dict[str, Set[str]] = {
+    "adobe_page_view": {"page"},
     "pagename_detection": {"page"},
     "adobe_analytics_beacons": {"page"},
     "aep_page_view": {"page"},
@@ -244,16 +245,26 @@ def _collect_metric_event_path_roots(spec: Dict[str, Any]) -> Set[str]:
     return roots
 
 
+def _row_filter_key(row: Dict[str, Any]) -> str:
+    filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
+    if not filter_key:
+        filter_key = interaction_filter_key_for_scenario(str(row.get("scenario_id") or ""))
+    return filter_key
+
+
+def _metric_metadata_field(metric: Dict[str, Any], field: str) -> str:
+    meta = metric.get("metadata") if isinstance(metric.get("metadata"), dict) else {}
+    return str(meta.get(field) or "").strip().lower()
+
+
 def _expected_labels_for_heal_row(row: Dict[str, Any]) -> Set[str]:
     """Labels from interaction_filter_key / scenario registry (e.g. Click to Phone)."""
     from core.contract.goal_generator import FILTER_KEY_LABELS
 
     labels: Set[str] = set()
-    filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
-    if not filter_key:
-        filter_key = interaction_filter_key_for_scenario(str(row.get("scenario_id") or ""))
+    filter_key = _row_filter_key(row)
     if filter_key:
-        label = FILTER_KEY_LABELS.get(filter_key)
+        label = FILTER_KEY_LABELS.get(filter_key) or filter_key.replace("_", " ").title()
         if label:
             labels.add(label)
     return labels
@@ -282,12 +293,25 @@ def _heal_metric_match_score(spec: Dict[str, Any], row: Dict[str, Any]) -> Optio
     expected_labels = _expected_labels_for_heal_row(row)
     kpi_name = str(spec.get("kpi_name") or "").strip()
     metric_name = str(spec.get("metric_name") or "").strip()
-    filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
-    if not filter_key:
-        filter_key = interaction_filter_key_for_scenario(scenario_id)
+    row_filter_key = _row_filter_key(row)
+    metric = spec.get("metric") or {}
+    metric_filter_key = _metric_interaction_filter_key(metric)
+    metric_scenario_id = _metric_metadata_field(metric, "scenario_id")
+
+    if row_filter_key and metric_filter_key:
+        if row_filter_key == metric_filter_key:
+            score += 500
+        else:
+            return None
+
+    if scenario_id and metric_scenario_id:
+        if scenario_id == metric_scenario_id:
+            score += 500
+        else:
+            return None
 
     # Phone / WhatsApp / click-to-top must never heal via the catch-all CTA Clicks metric.
-    if expected_labels or filter_key in {
+    if expected_labels or row_filter_key in {
         "click_phone",
         "click_whatsapp",
         "click_to_top",
@@ -592,6 +616,11 @@ def _metric_contract_dedupe_key(metric: Dict[str, Any]) -> tuple[str, str]:
     return _metric_interaction_filter_key(metric), event_name
 
 
+def _metric_element_selector(metric: Dict[str, Any]) -> str:
+    meta = metric.get("metadata") if isinstance(metric.get("metadata"), dict) else {}
+    return str(meta.get("element_selector") or "").strip()
+
+
 def collapse_metric_to_primary_event(metric: Dict[str, Any]) -> Dict[str, Any]:
     """Keep a single deployable event per metric (heal creates one Launch rule per metric)."""
     events = _metric_events(metric)
@@ -613,16 +642,17 @@ def collapse_metric_to_primary_event(metric: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def dedupe_metrics_by_contract_key(metrics: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Collapse duplicate metrics that share interaction_filter_key + datalayer event."""
+    """Collapse duplicate metrics while preserving independently scoped elements."""
     deduped: List[Dict[str, Any]] = []
-    seen: Set[tuple[str, str]] = set()
+    seen: Set[tuple[str, str, str]] = set()
     for metric in metrics:
         if not isinstance(metric, dict):
             continue
-        key = _metric_contract_dedupe_key(metric)
-        if key != ("", "") and key in seen:
+        contract_key = _metric_contract_dedupe_key(metric)
+        key = (*contract_key, _metric_element_selector(metric))
+        if contract_key != ("", "") and key in seen:
             continue
-        if key != ("", ""):
+        if contract_key != ("", ""):
             seen.add(key)
         deduped.append(metric)
     return deduped
@@ -664,6 +694,16 @@ def _metrics_share_heal_collapse_bucket(
     """True when two metrics should deploy as a single Launch rule."""
     left_fk, left_ev = _metric_contract_dedupe_key(left)
     right_fk, right_ev = _metric_contract_dedupe_key(right)
+    left_selector = _metric_element_selector(left)
+    right_selector = _metric_element_selector(right)
+
+    # The selector is the physical interaction identity. Different sibling
+    # elements must produce different Launch rules even when their contracts match.
+    if left_selector or right_selector:
+        if not left_selector or not right_selector:
+            return False
+        if left_selector != right_selector:
+            return False
 
     if left_fk and left_fk == right_fk:
         if not left_ev or not right_ev:

@@ -50,6 +50,7 @@ _INTERACTION_EVENT_MARKER = {
     "web.webinteraction.linkclicks": "link_interaction",
     "web.webinteraction.formsubmit": "form_interaction",
     "web.webinteraction.scroll": "scroll_interaction",
+    "web.webinteraction.internalsearch": "search_interaction",
     "commerce.productviews": "commerce_interaction",
     "search": "search_interaction",
 }
@@ -100,20 +101,118 @@ async def _act_pageload(page: Any, _payload: Dict[str, Any]) -> None:
 
 
 async def _act_submit(page: Any, _payload: Dict[str, Any]) -> None:
+    selector = str(_payload.get("element_selector") or "").strip()
+    if selector:
+        await page.evaluate(
+            """(sel) => {
+              var f = document.querySelector(sel);
+              if (f) { f.requestSubmit ? f.requestSubmit() : f.submit(); }
+            }""",
+            selector,
+        )
+        return
     await page.evaluate(
         "var f=document.querySelector('form'); if(f){ f.requestSubmit ? f.requestSubmit() : f.submit(); }"
     )
+
+
+async def _act_searchsubmit(page: Any, payload: Dict[str, Any]) -> None:
+    selector = str(payload.get("element_selector") or 'input[type="search"]').strip()
+    loc = page.locator(selector).first
+    visible = False
+    try:
+        visible = await loc.is_visible(timeout=800)
+    except Exception:
+        pass
+    if not visible:
+        from core.interaction.probes.internal_search_probe import _open_search_panel
+
+        await _open_search_panel(page)
+    await loc.click(timeout=5000)
+    await loc.fill("test", timeout=5000)
+    await loc.press("Enter", timeout=5000)
+
+
+async def _act_tabclick(page: Any, payload: Dict[str, Any]) -> None:
+    selector = str(payload.get("element_selector") or "").strip()
+    if not selector:
+        await _act_click(page, payload)
+        return
+    loc = page.locator(selector).first
+    try:
+        selected = await loc.get_attribute("aria-selected")
+        if selected == "true":
+            await loc.evaluate(
+                """(el) => {
+                  const list = el.closest('[role="tablist"]');
+                  if (!list) return false;
+                  const tabs = list.querySelectorAll('[role="tab"]');
+                  for (let i = 0; i < tabs.length; i++) {
+                    const tab = tabs[i];
+                    if (tab !== el && tab.getAttribute('aria-selected') !== 'true') {
+                      tab.click();
+                      return true;
+                    }
+                  }
+                  return false;
+                }"""
+            )
+            await page.wait_for_timeout(150)
+    except Exception:
+        pass
+    await loc.click(timeout=5000)
+
+
+async def _act_filterselect(page: Any, payload: Dict[str, Any]) -> None:
+    selector = str(payload.get("element_selector") or "").strip()
+    if selector:
+        try:
+            await page.click(selector, timeout=5000)
+            return
+        except Exception:
+            pass
+    await page.click(
+        '[data-filter], [data-filter-group] [role="tab"], [data-filter-group] button, '
+        '[data-filter-target] [role="tab"], [data-filter-target] button, '
+        '[data-category][role="tab"], button[data-category], a[data-category], '
+        '[class*="category" i][role="tab"]',
+        timeout=5000,
+    )
+
+
+async def _act_sortselect(page: Any, payload: Dict[str, Any]) -> None:
+    selector = str(payload.get("element_selector") or "").strip() or (
+        'select[id*="sort" i], select[name*="sort" i], select[class*="sort" i], [data-sort]'
+    )
+    try:
+        loc = page.locator(selector).first
+        tag = str(await loc.evaluate("el => (el.tagName || '').toLowerCase()") or "").strip()
+        if tag == "select":
+            options = loc.locator("option")
+            if await options.count() > 1:
+                value = await options.nth(1).get_attribute("value")
+                if value:
+                    await loc.select_option(value=value, timeout=5000)
+                    return
+        await loc.click(timeout=5000)
+    except Exception:
+        await _act_click(page, payload)
 
 
 _DEFAULT_ACTIONS: Dict[str, Action] = {
     "click": _act_click,
     "dropdown": _act_click,
     "location": _act_click,
+    "tabclick": _act_tabclick,
+    "popupclick": _act_click,
+    "filterselect": _act_filterselect,
+    "sortselect": _act_sortselect,
     "focus": _act_click,
     "mouseover": _act_hover,
     "scroll": _act_scroll,
     "pageload": _act_pageload,
     "submit": _act_submit,
+    "searchsubmit": _act_searchsubmit,
 }
 
 

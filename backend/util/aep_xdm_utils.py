@@ -147,6 +147,44 @@ def aep_hits_have_link_click_evidence(hits: List[Dict[str, Any]]) -> bool:
     )
 
 
+def push_looks_like_search(push: Dict[str, Any]) -> bool:
+    """True when a parsed XDM push represents internal/site search tracking."""
+    if not isinstance(push, dict):
+        return False
+    event = _normalize_event_type(push.get("event"))
+    if "search" in event and event.startswith("web.webinteraction."):
+        return True
+    if isinstance(push.get("siteSearch"), dict):
+        return True
+    web = push.get("web")
+    if isinstance(web, dict):
+        web_interaction = web.get("webInteraction")
+        if isinstance(web_interaction, dict):
+            name = str(web_interaction.get("name") or "").lower()
+            url = str(
+                web_interaction.get("URL") or web_interaction.get("url") or ""
+            ).lower()
+            if "search" in name or "search" in url or "q=" in url or "query=" in url:
+                return True
+    return False
+
+
+def aep_post_data_is_search_evidence(post_data: str) -> bool:
+    """True when an AEP POST body positively carries search-shaped XDM."""
+    if not str(post_data or "").strip():
+        return False
+    return any(push_looks_like_search(push) for push in parse_aep_post_data(post_data))
+
+
+def aep_hits_have_search_evidence(hits: List[Dict[str, Any]]) -> bool:
+    """True when at least one captured AEP hit carries positive search XDM."""
+    return any(
+        aep_post_data_is_search_evidence(str(hit.get("post_data") or ""))
+        for hit in (hits or [])
+        if isinstance(hit, dict)
+    )
+
+
 def aep_post_data_is_link_click_evidence(post_data: str) -> bool:
     """True when an AEP POST body positively carries link-click XDM (not page-view-only).
 

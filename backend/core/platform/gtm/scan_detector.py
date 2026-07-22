@@ -46,7 +46,10 @@ class GtmScanDetector:
             or data.get("gtm")
         )
         has_gtag = bool(data.get("hasGtag") or data.get("has_gtag") or data.get("ga_seen"))
-        detected = has_dl or has_gtm or has_gtag or bool(data.get("detected"))
+        # dataLayer alone is NOT proof of GTM (any implementation can
+        # create it); it is reported as a signal but only the
+        # google_tag_manager / gtag globals or network evidence decide.
+        detected = has_gtm or has_gtag or bool(data.get("detected"))
         return {
             "platform": "gtm",
             "detected": detected,

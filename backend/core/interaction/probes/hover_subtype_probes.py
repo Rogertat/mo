@@ -68,13 +68,19 @@ async def _probe_hover_subtype_control(
         if post_hover_check:
             await post_hover_check(target)
 
+    from core.interaction.element_selector import stamp_live_selector_on_element
+
+    element = await stamp_live_selector_on_element(
+        control,
+        {"text": label, "control_label": label, "selector": selector},
+    )
     return await evaluate_probe_interaction(
         page,
         _hover,
         scenario_id=_SCENARIO_IDS.get(subtype_key, "hover_interaction_tracking"),
         scenario_title=f"{subtype_key.replace('_', ' ').title()} Tracking",
         interaction_filter_key=subtype_key,
-        element={"text": label, "control_label": label, "selector": selector},
+        element=element,
         prescriptive_mode=prescriptive_mode,
         platform=platform,
         session=session,
