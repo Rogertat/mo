@@ -1,9 +1,59 @@
 import {
   adobeLaunchCredentialsComplete,
+  fetchLaunchSetupSummary,
   isUsableLaunchPropertyId,
   resolveConfiguredLaunchPropertyId,
   selectAdobeHealAutotagConfiguration,
 } from "../../lib/adobe-launch-setup"
+
+describe("fetchLaunchSetupSummary", () => {
+  beforeEach(() => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        property_id: "PRabc",
+        extensions: [],
+        extensions_installed_count: 0,
+        extensions_required_count: 0,
+        environments: [],
+        analytics_integration: {
+          report_suite_dev: "",
+          report_suite_staging: "",
+          report_suite_prod: "",
+          environment_mapping: [],
+        },
+        deploy_catalog: {
+          data_elements: [],
+          rules: [],
+          data_element_count: 0,
+          rule_count: 0,
+          source: "define_goals",
+        },
+      }),
+    }) as jest.Mock
+  })
+
+  it("sends the app JWT bearer token with the request", async () => {
+    await fetchLaunchSetupSummary({
+      propertyId: "PRabc",
+      accessToken: "adobe-access-token",
+      apiKey: "adobe-api-key",
+      imsOrg: "org@AdobeOrg",
+      projectId: 559,
+    })
+
+    const [, requestInit] = (global.fetch as jest.Mock).mock.calls[0]
+    expect(requestInit).toEqual(
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({
+          Authorization: expect.stringMatching(/^Bearer .+/),
+          "Content-Type": "application/json",
+        }),
+      })
+    )
+  })
+})
 
 describe("adobe launch property resolution", () => {
   it("rejects placeholder and empty property ids", () => {

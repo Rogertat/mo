@@ -343,6 +343,54 @@ def test_characterization_skip_proof_true_for_all_platforms(monkeypatch):
     PlatformRegistry.clear_cache()
 
 
+def test_skip_proof_blocks_inline_proof_when_auto_verify_in_heal_context(monkeypatch):
+    """Deferred Launch heals keep skip_proof=True even when auto_verify is requested."""
+    PlatformRegistry.clear_cache()
+    proof_calls = []
+
+    class _FakeHeal:
+        def execute(self, heal_rows, config):
+            return {
+                "status": "completed",
+                "proof_job_id": "job_deferred_1",
+                "verification_status": "VERIFYING",
+            }
+
+        async def execute_async(self, heal_rows, config):
+            return self.execute(heal_rows, config)
+
+    class _FakeProof:
+        async def verify(self, url, expected_contract):
+            proof_calls.append(url)
+            return {"status": "failed"}
+
+    plugin = PlatformRegistry.get("launch")
+    monkeypatch.setattr(plugin, "heal", _FakeHeal())
+    monkeypatch.setattr(plugin, "proof", _FakeProof())
+
+    result = HealOrchestrator().start_heal(
+        platform="launch",
+        heal_rows=[{"row_key": "r1"}],
+        config={
+            "config_id": 97,
+            "project_id": 560,
+            "skip_activity_log": True,
+            "skip_publish_proof": True,
+            "skip_proof": True,
+            "heal_context": {
+                "auto_verify": True,
+                "proof_requested": True,
+                "heal_url": "https://xerabank.xerago.com/about.html",
+            },
+        },
+    )
+
+    assert proof_calls == []
+    assert result["proof"] is None
+    assert result["verification_status"] == "VERIFYING"
+    PlatformRegistry.clear_cache()
+
+
 def test_release1_verification_status_verified_only_when_proof_passes(monkeypatch):
     PlatformRegistry.clear_cache()
 

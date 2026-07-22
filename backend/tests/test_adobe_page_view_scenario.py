@@ -49,6 +49,35 @@ def test_page_view_passes_with_beacon_rsid_and_pagename():
     assert "Home" in row["details"]
 
 
+def test_page_view_stamps_observed_contract_from_page_datalayer_pushes():
+    engine = AdvancedAnalyticsAuditEngine()
+    engine._audit_data_layer_pushes = [
+        {"event": "gtm.js"},
+        {
+            "event": "pageView",
+            "pageInfo": {
+                "name": "About Us",
+                "url": "https://example.com/about.html",
+                "path": "/about.html",
+            },
+        },
+    ]
+    rows = {s["scenario_id"]: s for s in engine._generate_scenario_results(_detection())}
+    row = rows["adobe_page_view"]
+    observed = row.get("observed_contract") or {}
+    pushes = observed.get("datalayer_pushes") or []
+    assert any(
+        isinstance(push, dict) and str(push.get("event") or "") == "pageView"
+        for push in pushes
+    )
+    candidates = observed.get("datalayer_candidates") or []
+    assert candidates
+    assert isinstance(observed.get("capture_window"), dict)
+    assert observed["capture_window"].get("after_count") == len(candidates)
+    meta = row.get("element_metadata") or {}
+    assert meta.get("observed_contract")
+
+
 def test_page_view_fails_and_lists_missing_parts():
     row = _page_view_row(_detection())
     assert row["status"] == "FAIL"

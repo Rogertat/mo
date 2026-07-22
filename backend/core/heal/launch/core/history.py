@@ -182,7 +182,10 @@ def append_adobe_heal_history(
         status=(
             "failed"
             if deploy_status == ADOBE_HEAL_DEPLOY_STATUS_FAILED
-            else ("verified" if is_completed else str(heal_manifest.get("status") or "verified"))
+            else (
+                str(heal_manifest.get("status") or "").strip()
+                or ("published_unverified" if is_completed else "published_unverified")
+            )
         ),
     )
     history.append(
@@ -206,6 +209,8 @@ def update_adobe_heal_verification(
     config: Any,
     implementation_id: str,
     verification: Dict[str, Any],
+    *,
+    manifest_status: Optional[str] = None,
 ) -> None:
     try:
         schema = json.loads(config.auto_tag_schema_details or "{}")
@@ -226,6 +231,8 @@ def update_adobe_heal_verification(
             item["heal_manifest"] = manifest
         manifest["verification"] = verification
         manifest["verified_at"] = verification.get("verified_at")
+        if manifest_status:
+            manifest["status"] = manifest_status
         updated = True
         break
 

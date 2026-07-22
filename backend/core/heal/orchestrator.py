@@ -135,15 +135,28 @@ class HealOrchestrator:
 
         # 6. Proof via registry (Step 2.7.2). Opt-in via auto_verify / run_proof so
         # existing background deploys stay unchanged unless the flag is set.
+        # Production Launch heals set skip_proof=True and enqueue deferred proof
+        # from the executor — auto_verify must not re-enable inline proof here.
         proof_result = None
         run_proof = cfg.get("run_proof")
         if run_proof is None:
-            heal_ctx = cfg.get("heal_context") if isinstance(cfg.get("heal_context"), dict) else {}
-            run_proof = bool(cfg.get("auto_verify") or heal_ctx.get("auto_verify"))
-            if cfg.get("skip_proof") is False:
-                run_proof = True
-            elif cfg.get("skip_publish_proof") is False and cfg.get("skip_proof") is not True:
-                run_proof = True
+            if cfg.get("skip_proof") is True:
+                run_proof = False
+            else:
+                heal_ctx = (
+                    cfg.get("heal_context") if isinstance(cfg.get("heal_context"), dict) else {}
+                )
+                run_proof = bool(cfg.get("auto_verify") or heal_ctx.get("auto_verify"))
+                if cfg.get("skip_proof") is False:
+                    run_proof = True
+                elif (
+                    cfg.get("skip_publish_proof") is False
+                    and cfg.get("skip_proof") is not True
+                ):
+                    run_proof = True
+        elif cfg.get("skip_proof") is True and run_proof is not False:
+            # Explicit run_proof must not bypass an executor-level skip_proof guard.
+            run_proof = False
         if run_proof:
             proof_result = await self._prove(plugin, heal_result, cfg)
             if isinstance(proof_result, dict):
@@ -181,9 +194,16 @@ class HealOrchestrator:
         # 9. Activity log
         self._activity_log(plugin.id, heal_result, cfg)
 
-        from core.heal.verification_status import resolve_orchestrator_verification_status
+        from core.heal.verification_status import (
+            VERIFYING,
+            resolve_orchestrator_verification_status,
+        )
 
         proof_ran = bool(run_proof) and proof_result is not None
+        deferred_verifying = bool(
+            heal_result.get("proof_job_id")
+            or str(heal_result.get("verification_status") or "").strip().upper() == VERIFYING
+        )
         heal_mode = str(
             heal_result.get("execution_mode")
             or heal_result.get("mode")
@@ -195,8 +215,29 @@ class HealOrchestrator:
             proof=proof_result,
             proof_ran=proof_ran,
             rolled_back=bool(heal_result.get("rolled_back")),
+            verifying=deferred_verifying and not proof_ran,
             simulated_execution=heal_mode == "simulated",
         )
+
+        heal_context = cfg.get("heal_context") if isinstance(cfg.get("heal_context"), dict) else {}
+        from core.heal.launch.core.status_logging import log_heal_orchestrator_status
+
+        log_heal_orchestrator_status(
+            project_id=cfg.get("project_id") or heal_context.get("project_id"),
+            config_id=cfg.get("config_id") or heal_context.get("config_id"),
+            implementation_id=(
+                heal_result.get("implementation_id")
+                or (heal_result.get("manifest") or {}).get("implementation_id")
+                or cfg.get("implementation_id")
+            ),
+            original_audit_id=heal_context.get("original_audit_id"),
+            heal_status=heal_result.get("status"),
+            verification_status=verification_status,
+            proof_ran=proof_ran,
+            rolled_back=bool(heal_result.get("rolled_back")),
+            proof=proof_result,
+        )
+
         # Persist additive field on manifest without rewriting legacy heal status.
         if isinstance(manifest_record, dict):
             manifest_record = {

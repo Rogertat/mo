@@ -244,6 +244,41 @@ def test_page_view_row_uses_live_evidence_list():
     scenarios = engine._generate_aep_scenario_results(detection, None, None, None)
     row = _scenario_by_id(scenarios, "aep_page_view")
     assert row["status"] == "PASS"
+    assert row.get("interaction_filter_key") == "page_load"
+    observed = row.get("observed_contract") or {}
+    pushes = observed.get("datalayer_pushes") or []
+    assert any(
+        isinstance(push, dict) and str(push.get("event") or "") == "page_view"
+        for push in pushes
+    )
+    assert observed.get("datalayer_candidates")
+
+
+def test_aep_page_view_stamps_edge_beacons_and_dl_pushes():
+    engine = _engine()
+    engine._audit_data_layer_pushes = [
+        {"event": "pageView", "page": {"name": "Home"}},
+    ]
+    detection = {
+        "has_valid_page_view": False,
+        "page_view_evidence": [],
+        "interact_ee_requests": ["https://edge.example.com/ee/v1/interact?configId=x"],
+        "alloy_object_present": True,
+        "js_check": {},
+        "launch_scripts": [],
+    }
+    scenarios = engine._generate_aep_scenario_results(detection, None, None, None)
+    row = _scenario_by_id(scenarios, "aep_page_view")
+    observed = row.get("observed_contract") or {}
+    assert any(
+        "interact" in str(beacon.get("url") or "")
+        for beacon in (observed.get("beacons") or [])
+        if isinstance(beacon, dict)
+    )
+    assert any(
+        isinstance(push, dict) and push.get("event") == "pageView"
+        for push in (observed.get("datalayer_pushes") or [])
+    )
 
 
 def test_interact_ee_row_still_fails_with_no_requests():

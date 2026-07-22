@@ -60,6 +60,31 @@ async def test_fail_when_no_event_match():
 
 
 @pytest.mark.asyncio
+async def test_pass_listen_mode_without_correlation():
+    """Site-observed listen rows verify on beacon match; correlation is inject-only."""
+    seen = []
+
+    async def driver(row):
+        seen.append(row.get("trigger_mode"))
+        return {
+            "beacon_count": 1,
+            "matched_event_name": True,
+            "has_correlation_id": False,
+        }
+
+    runner = RuntimeProofRunner(default_max_attempts=2, default_retry_delay_s=0)
+    rows = [_row(key="dropdown", trigger_mode="listen")]
+    report = await runner.run(
+        rows,
+        url="https://example.com",
+        correlation_id="cid-listen",
+        driver=driver,
+    )
+    assert report.rows[0].status == "PASS"
+    assert seen == ["listen", "listen"]
+
+
+@pytest.mark.asyncio
 async def test_real_driver_invoke_with_correlation_id():
     """Driver is invoked ``max_attempts`` times per row; correlation_id
     MUST be present on every invocation."""

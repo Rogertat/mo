@@ -183,16 +183,33 @@ function healEventDedupeKey(event: HealStatusEvent): string {
   return `${event.action}::${implId}`
 }
 
+const VERIFICATION_STATUS_RANK: Record<string, number> = {
+  verified: 5,
+  partial: 4,
+  failed: 3,
+  inconclusive: 2,
+  verifying: 1,
+  pending: 1,
+  published_unverified: 0,
+}
+
+function pickStrongerVerificationStatus(
+  existing?: HealVerificationStatus,
+  incoming?: HealVerificationStatus
+): HealVerificationStatus | undefined {
+  if (!incoming) return existing
+  if (!existing) return incoming
+  const existingRank = VERIFICATION_STATUS_RANK[String(existing)] ?? -1
+  const incomingRank = VERIFICATION_STATUS_RANK[String(incoming)] ?? -1
+  return incomingRank >= existingRank ? incoming : existing
+}
+
 function mergeDuplicateHealEvents(
   existing: HealStatusEvent,
   incoming: HealStatusEvent
 ): HealStatusEvent {
   const existingAt = new Date(existing.at).getTime()
   const incomingAt = new Date(incoming.at).getTime()
-  // Union with existing-first precedence (same "existing || incoming" rule the old
-  // hand-listed merge used) — a whitelist here silently dropped every other field
-  // (scenarioId, manifest resource names, verification data) each time the backend
-  // merge re-ran and consolidated its duplicate event.
   const definedExisting = Object.fromEntries(
     Object.entries(existing).filter(([, value]) => value !== undefined)
   ) as Partial<HealStatusEvent>
@@ -202,6 +219,10 @@ function mergeDuplicateHealEvents(
     action: existing.action,
     implementationId: existing.implementationId || incoming.implementationId,
     at: incomingAt >= existingAt ? incoming.at : existing.at,
+    verificationStatus: pickStrongerVerificationStatus(
+      existing.verificationStatus,
+      incoming.verificationStatus
+    ),
   }
   return normalizeHealEvent(merged)
 }
@@ -721,6 +742,21 @@ function applyCompletionProofState(
       regressionDetected: Boolean(latestHistory.regression_detected),
     })
   }
+  if (mapped) {
+    for (let index = 0; index < historyEvents.length; index += 1) {
+      const event = historyEvents[index]
+      if (
+        event.action === "healed" &&
+        String(event.implementationId || "") === String(record.implementationId || "")
+      ) {
+        historyEvents[index] = {
+          ...event,
+          verificationStatus: mapped,
+          at: lastVerifiedAt || event.at,
+        }
+      }
+    }
+  }
   return normalizeHealRecord({
     ...record,
     verificationStatus: mapped || record.verificationStatus,
@@ -728,6 +764,33 @@ function applyCompletionProofState(
     regressionDetected: regressionDetected || record.regressionDetected,
     history: historyEvents.length ? historyEvents : record.history,
   })
+}
+
+function applyCompletionProofToAdobeRecords(
+  records: Record<string, AuditHealRecord>,
+  autotagRes: unknown
+): Record<string, AuditHealRecord> {
+  const response = (autotagRes || {}) as { configurations?: unknown[] }
+  const configurations = Array.isArray(response.configurations)
+    ? (response.configurations as Array<Record<string, unknown>>)
+    : []
+  if (!configurations.length) return records
+
+  const next = { ...records }
+  for (const config of configurations) {
+    const completion = config.completion_details
+    if (!completion || typeof completion !== "object") continue
+    const implId = String(
+      config.implementation_id || (completion as Record<string, unknown>).implementation_id || ""
+    ).trim()
+    if (!implId) continue
+    for (const key of Object.keys(next)) {
+      const record = next[key]
+      if (!record || String(record.implementationId || "") !== implId) continue
+      next[key] = applyCompletionProofState(record, completion as Record<string, unknown>)
+    }
+  }
+  return next
 }
 
 
@@ -1001,10 +1064,11 @@ export function mergeAdobeHealRecordsFromBackend(
   projectId: number,
   autotagRes: unknown
 ): Record<string, AuditHealRecord> {
-  return mergeHealRecordsFromBackend(projectId, autotagRes, {
+  const merged = mergeHealRecordsFromBackend(projectId, autotagRes, {
     historyKey: "adobe_heal_history",
     platform: "adobe_launch",
   })
+  return applyCompletionProofToAdobeRecords(merged, autotagRes)
 }
 
 /**

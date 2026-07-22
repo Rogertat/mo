@@ -71,12 +71,23 @@ def handle_heal_job(job: Job) -> Any:
 
 def handle_proof_job(job: Job) -> Any:
     """PROOF handler — delegates to the canonical proof orchestrator."""
+    from core.heal.launch.core.status_logging import log_heal_proof_job_result
     from core.proof.orchestrator import run_proof_sync
     from core.proof.scheduler import proof_request_from_payload
 
     request = proof_request_from_payload(dict(job.payload or {}))
     result = run_proof_sync(request)
-    return result.to_dict()
+    result_dict = result.to_dict()
+    log_heal_proof_job_result(
+        job_id=job.job_id,
+        project_id=request.project_id,
+        config_id=request.config_id,
+        implementation_id=request.implementation_id,
+        heal_url=request.heal_url,
+        verification_status=result.verification_status,
+        driver_result=result.driver_result,
+    )
+    return result_dict
 
 
 class JobWorker:

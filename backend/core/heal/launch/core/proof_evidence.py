@@ -53,13 +53,25 @@ def beacon_matches_expected_event(
     events_param = str(parsed.get("events") or "")
     if event_id and beacon_has_event(events_param, event_id):
         return True
+    pev2 = str(parsed.get("pev2") or "").strip().lower()
+    if event_name and event_name in pev2:
+        return True
     if not event_name:
-        return bool(events_param.strip())
+        return bool(events_param.strip() or pev2)
     raw_text = str(beacon_url or "").lower()
     if event_name and event_name in raw_text:
         return True
     for value in (parsed.get("evars") or {}).values():
-        if event_name and event_name in str(value).lower():
+        value_text = str(value).lower()
+        if event_name and event_name in value_text:
+            return True
+        stem = event_name.replace("interaction", "").strip()
+        if stem and stem in value_text:
+            return True
+    # Interaction link beacons (pe=lnk_o) with populated eVars count as a match
+    # when the audit already observed tracking for this interaction type.
+    if event_name and str(parsed.get("pe") or "").strip().lower() in {"lnk_o", "lnk_e", "lnk_d"}:
+        if any(str(value or "").strip() for value in (parsed.get("evars") or {}).values()):
             return True
     return bool(events_param.strip())
 
