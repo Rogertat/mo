@@ -17,8 +17,8 @@ from core.heal.launch.deploy.constants import (
     LAUNCH_LIBRARY_RESOURCE_TYPES,
 )
 from core.heal.launch.deploy.manifest import (
-    manifest_deploy_resource_ids,
     merge_launch_library_resource_ids,
+    resolve_heal_library_publish_resource_ids,
 )
 
 if TYPE_CHECKING:
@@ -36,18 +36,28 @@ async def resolve_launch_library_resources(
     deploy_resource_ids: Optional[Dict[str, List[str]]] = None,
     deploy_manifest: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, List[str]]:
-    """Resolve Launch resources to include in a library publish."""
-    if isinstance(deploy_manifest, dict):
-        manifest_resources = manifest_deploy_resource_ids(deploy_manifest)
-        logger.info(
-            "Resolved heal publish resources from deploy manifest (created/updated only): %s",
-            {
-                resource_type: list(manifest_resources.get(resource_type) or [])
-                for resource_type in LAUNCH_LIBRARY_RESOURCE_TYPES
-            },
-        )
-        return manifest_resources
-    return merge_launch_library_resource_ids(deploy_resource_ids)
+    """Resolve Launch resources to include in a library publish.
+
+    Delegates to ``resolve_heal_library_publish_resource_ids`` so manifest
+    created/updated ids are unioned with heal-scoped deploy-run dependencies.
+    Never expands to property-wide dirty listing.
+
+    ``service`` / auth / ``property_id`` are accepted for AutotagService API
+    compatibility; resolution is heal-scoped ids only (no Reactor listing).
+    """
+    _ = (service, access_token, credentials, property_id)
+    resources = resolve_heal_library_publish_resource_ids(
+        deploy_manifest,
+        deploy_resource_ids,
+    )
+    logger.info(
+        "Resolved heal publish resources (manifest created/updated + deploy-run ids): %s",
+        {
+            resource_type: list(resources.get(resource_type) or [])
+            for resource_type in LAUNCH_LIBRARY_RESOURCE_TYPES
+        },
+    )
+    return resources
 
 
 async def build_launch_library_in_environment(

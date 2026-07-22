@@ -122,6 +122,56 @@ def request_adobe_rollback_cancellation(implementation_id: str) -> Dict[str, Any
     }
 
 
+def _manifest_had_false_no_resources_rollback(manifest: Dict[str, Any]) -> bool:
+    """True when a prior run marked rolled_back after skipping Launch publish."""
+    if not isinstance(manifest, dict):
+        return False
+    previous = manifest.get("rollback")
+    if not isinstance(previous, dict):
+        runs = manifest.get("rollback_runs")
+        if isinstance(runs, list) and runs:
+            previous = runs[-1] if isinstance(runs[-1], dict) else {}
+        else:
+            previous = {}
+    library_build = previous.get("library_build")
+    if not isinstance(library_build, dict):
+        return False
+    return bool(
+        library_build.get("skipped")
+        and str(library_build.get("reason") or "").strip() == "no_resources"
+    )
+
+
+def _clear_false_no_resources_rollback_marks(manifest: Dict[str, Any]) -> bool:
+    """Clear app-only rolled_back flags left by a skipped no_resources publish.
+
+    Those runs reported SUCCESS without disabling Launch rules. Allow a real
+    retry after the Global-rule filter / include_base fix.
+    """
+    if not _manifest_had_false_no_resources_rollback(manifest):
+        return False
+    cleared = False
+    for field in ("created", "updated"):
+        raw = manifest.get(field)
+        items: List[Any]
+        if isinstance(raw, dict):
+            items = list(raw.get("rules") or []) + list(raw.get("data_elements") or [])
+        elif isinstance(raw, list):
+            items = raw
+        else:
+            items = []
+        for item in items:
+            if isinstance(item, dict) and item.get("rolled_back"):
+                item["rolled_back"] = False
+                item.pop("rolled_back_at", None)
+                cleared = True
+    if manifest.get("rolled_back"):
+        manifest["rolled_back"] = False
+        manifest["rolled_back_at"] = None
+        cleared = True
+    return cleared
+
+
 def _check_adobe_rollback_cancelled(implementation_id: str) -> None:
     with _ROLLBACK_OPERATION_LOCK:
         operation = _ROLLBACK_OPERATIONS.get(str(implementation_id))
@@ -580,16 +630,48 @@ def _validate_rollback_preconditions(
         )
 
     if manifest.get("rolled_back"):
-
-        raise ValidationError(
-
-            f"Implementation '{implementation_id}' already rolled back",
-
-            client_message="This implementation was already rolled back",
-
-        )
-
-
+        if _clear_false_no_resources_rollback_marks(manifest):
+            log_warning(
+                logger,
+                "Cleared false Adobe rollback marks from prior no_resources skip; retrying",
+                implementation_id=implementation_id,
+                config_id=config_id,
+            )
+            try:
+                # Persist cleared flags onto the history entry so UI/eligibility stay consistent.
+                history = None
+                try:
+                    schema = json.loads(config.auto_tag_schema_details or "{}")
+                except json.JSONDecodeError:
+                    schema = {}
+                history = schema.get("adobe_heal_history")
+                if isinstance(history, list):
+                    for item in history:
+                        if str((item or {}).get("implementation_id") or "") != str(
+                            implementation_id
+                        ):
+                            continue
+                        item["heal_manifest"] = manifest
+                        break
+                    schema["adobe_heal_history"] = history
+                    config.auto_tag_schema_details = json.dumps(schema)
+                    persist_schema_details_fresh_session(
+                        int(config.id),
+                        auto_tag_schema_details=config.auto_tag_schema_details,
+                    )
+            except Exception as exc:  # noqa: BLE001
+                log_warning(
+                    logger,
+                    "Failed to persist cleared false Adobe rollback marks",
+                    implementation_id=implementation_id,
+                    error=str(exc),
+                    exc_info=True,
+                )
+        else:
+            raise ValidationError(
+                f"Implementation '{implementation_id}' already rolled back",
+                client_message="This implementation was already rolled back",
+            )
 
     return manifest, history_item if isinstance(history_item, dict) else None
 
@@ -720,19 +802,17 @@ async def execute_adobe_rollback(
     partial_requested = bool(requested_scenarios)
 
     if include_base is False and heal_context.get("deploy_all_goals"):
-
+        include_base = True
+    # Full implementation rollback must undo Global page-load heal rules
+    # (``01|Global|Page Load|...``). Leaving include_base=False filters them out,
+    # publish skips with no_resources, and Launch keeps the heal library Current.
+    if include_base is False and not partial_requested:
         include_base = True
 
-
-
     scoped = filter_manifest_for_rollback(
-
         manifest,
-
         scenario_ids=requested_scenarios,
-
         include_base=include_base,
-
     )
 
     created = as_nested_buckets(scoped, field="created", platform="launch")
@@ -748,6 +828,23 @@ async def execute_adobe_rollback(
             for item in (bucket.get("data_elements") or [])
             if isinstance(item, dict) and not item.get("rolled_back")
         ]
+    # Older heals co-published existing page-beacon rules as ``updated`` without
+    # prior_state. Those cannot be restored and must not abort rollback.
+    for resource_type in ("rules", "data_elements"):
+        kept: List[Dict[str, Any]] = []
+        for item in updated.get(resource_type) or []:
+            if isinstance(item.get("prior_state"), dict) and item.get("prior_state"):
+                kept.append(item)
+                continue
+            log_warning(
+                logger,
+                "Skipping Adobe rollback restore for entity without prior_state",
+                implementation_id=implementation_id,
+                resource_type=resource_type,
+                resource_id=str(item.get("id") or ""),
+                resource_name=str(item.get("name") or ""),
+            )
+        updated[resource_type] = kept
 
     selected_rules = list(created.get("rules") or []) + list(updated.get("rules") or [])
     if partial_requested and not selected_rules:
@@ -759,6 +856,28 @@ async def execute_adobe_rollback(
                 "Select the full deployment rollback instead."
             ),
         )
+    if not partial_requested and not selected_rules:
+        unscoped_active = [
+            item
+            for field in ("created", "updated")
+            for item in (
+                as_nested_buckets(manifest, field=field, platform="launch").get("rules")
+                or []
+            )
+            if isinstance(item, dict)
+            and str(item.get("id") or "").strip()
+            and not item.get("rolled_back")
+        ]
+        if unscoped_active:
+            raise ValidationError(
+                "Adobe Launch rollback found no resources to publish, but the heal "
+                "still has active rules",
+                client_message=(
+                    "Rollback could not select any Launch rules to disable or restore. "
+                    "The heal still has active rules in Adobe Launch (often Global "
+                    "page-load). Retry the full deployment rollback."
+                ),
+            )
 
 
 
@@ -954,11 +1073,31 @@ async def execute_adobe_rollback(
                     for item in (created.get("rules") or [])
                 ]
             # Clear Option B failure only when surgical publish actually ran (or
-            # when there was never a prior library to restore).
+            # when there was never a prior library to restore and nothing remained).
             if library_build.get("library_id"):
                 library_publish_error = None
-            elif library_build.get("skipped") and not pre_library_id:
-                library_publish_error = None
+            elif library_build.get("skipped"):
+                skip_reason = str(library_build.get("reason") or "").strip()
+                has_rollback_targets = bool(
+                    rollback_resource_ids.get("rules")
+                    or restored_resource_ids.get("rules")
+                    or restored_resource_ids.get("data_elements")
+                )
+                if skip_reason == "no_resources" and has_rollback_targets:
+                    library_publish_error = (
+                        "Rollback library publish skipped (no_resources) while "
+                        "heal rules were still selected for disable/restore"
+                    )
+                elif skip_reason == "no_resources" and not pre_library_id:
+                    # Truly empty heal (already rolled back / no created rules).
+                    library_publish_error = None
+                elif not pre_library_id:
+                    library_publish_error = None
+                else:
+                    library_publish_error = (
+                        library_publish_error
+                        or f"Rollback library publish skipped ({skip_reason or 'unknown'})"
+                    )
     except Exception as exc:
         library_publish_error = str(exc)
         log_warning(

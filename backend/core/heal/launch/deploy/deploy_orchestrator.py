@@ -18,8 +18,9 @@ from core.heal.launch.core.deploy_plan import (
 )
 from core.heal.launch.deploy.constants import LAUNCH_LIBRARY_RESOURCE_TYPES
 from core.heal.launch.deploy.manifest import (
-    collect_heal_publish_resource_ids,
+    collect_deploy_run_resource_ids,
     heal_manifest_has_publishable_changes,
+    resolve_heal_library_publish_resource_ids,
 )
 
 logger = logging.getLogger(__name__)
@@ -234,9 +235,15 @@ async def run_heal_library_publish(
                 },
             )
     library_name = f"Auto Heal {datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
-    heal_publish_resource_ids = collect_heal_publish_resource_ids(deploy_manifest)
+    # Manifest tracks created/updated only. Reused ("Skipping unchanged") data elements
+    # are still required by Set Variables %DE% tokens, so merge this deploy run's ids
+    # into publish scope. Do not record reused DEs as created/updated (rollback stays surgical).
+    heal_publish_resource_ids = resolve_heal_library_publish_resource_ids(
+        deploy_manifest,
+        collect_deploy_run_resource_ids(rules_results, data_element_results),
+    )
     logger.info(
-        "Heal library publish scope (manifest created/updated only): %s",
+        "Heal library publish scope (manifest created/updated + deploy-run dependencies): %s",
         {
             resource_type: list(heal_publish_resource_ids.get(resource_type) or [])
             for resource_type in LAUNCH_LIBRARY_RESOURCE_TYPES

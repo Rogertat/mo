@@ -351,3 +351,43 @@ async def test_library_publish_rechecks_manifest_provenance_gate():
             data_element_results=[],
         )
     assert exc_info.value.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_run_heal_library_publish_includes_reused_data_elements():
+    """Unchanged/reused DEs from this deploy run must enter library publish scope."""
+    captured: dict = {}
+
+    class _Service:
+        async def publish_launch_library(self, *args, **kwargs):
+            captured["deploy_resource_ids"] = kwargs.get("deploy_resource_ids")
+            return {"skipped": False, "library_id": "LB1"}
+
+    await run_heal_library_publish(
+        _Service(),
+        access_token="token",
+        credentials=object(),
+        property_id="PR123",
+        environments_result=[],
+        heal_context={"publish_environment": "development"},
+        deploy_manifest={
+            "created": {
+                "rules": [{"id": "RL_NEW", "name": "Page Load"}],
+                "data_elements": [],
+            },
+            "updated": {"rules": [], "data_elements": []},
+            "contract_provenance": {"validation": {"publish_authorized": True}},
+        },
+        rules_to_create=[{"name": "Page Load"}],
+        rules_results=[{"id": "RL_NEW"}],
+        data_element_results=[
+            {"data": {"id": "DE_REUSED_1"}},
+            {"data": {"id": "DE_REUSED_2"}},
+        ],
+    )
+
+    assert captured["deploy_resource_ids"]["rules"] == ["RL_NEW"]
+    assert captured["deploy_resource_ids"]["data_elements"] == [
+        "DE_REUSED_1",
+        "DE_REUSED_2",
+    ]

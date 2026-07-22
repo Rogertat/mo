@@ -86,6 +86,7 @@ from core.heal.launch.deploy.manifest import (
     manifest_deploy_resource_ids,
     merge_launch_library_resource_ids,
     normalize_launch_settings_value,
+    resolve_heal_library_publish_resource_ids,
 )
 
 logger = logging.getLogger(__name__)
