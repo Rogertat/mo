@@ -160,6 +160,8 @@ import {
   healScoreDeltaSummary,
   healVerificationSummary,
   isAlreadyRolledBackMessage,
+  isHealRecordAwaitingProof,
+  isHealRecordReadyForRollback,
   isImplementationNotFoundMessage,
   mergeAdobeHealRecordsFromBackend,
   mergeAepHealRecordsFromBackend,
@@ -167,6 +169,7 @@ import {
   readHealRecords,
   getRecordScenarioId,
   recordHealRollback,
+  resolveHealRecordImplementationId,
   saveHealRecordsForBatch,
   type AuditHealRecord,
 } from "@/lib/audit-heal-records"
@@ -542,17 +545,6 @@ function iterationMatchesJohariFilter(rawStatus: string, johariFilter: JohariFil
   return true
 }
 
-function isRowActiveHealReadyForRollback(
-  healRecords: Record<string, AuditHealRecord>,
-  url: string,
-  rowKey: string,
-  deployPlatform: string
-): boolean {
-  if (!["gtm", "adobe_launch", "aep_websdk"].includes(deployPlatform)) return false
-  const record = healRecords[healRecordStorageKey(url, rowKey)]
-  return Boolean(record?.implementationId && !record.rolledBack)
-}
-
 /** Per-row selection key. scenario_id alone is shared across many CTA/form instances. */
 function buildIssueRowKey(
   category: string,
@@ -566,6 +558,18 @@ function buildIssueRowKey(
     String(scenarioTitle || "").trim() ||
     "row"
   return `${cat}::${scenarioPart}::${iterationIndex}`
+}
+
+function isRowReadyForRollback(
+  healRecords: Record<string, AuditHealRecord>,
+  url: string,
+  rowKey: string,
+  deployPlatform: string
+): boolean {
+  return isHealRecordReadyForRollback(
+    healRecords[healRecordStorageKey(url, rowKey)],
+    deployPlatform
+  )
 }
 
 export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLive = false, onRunFinished }: AuditResultsProps) {
@@ -624,6 +628,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   }>(null)
   const [healRecords, setHealRecords] = useState<Record<string, AuditHealRecord>>({})
   const [rollingBackRowKey, setRollingBackRowKey] = useState<string | null>(null)
+  const [activeRollbackStorageKeys, setActiveRollbackStorageKeys] = useState<string[]>([])
   const [rollbackConfirmOpen, setRollbackConfirmOpen] = useState(false)
   const [pendingRollbackKey, setPendingRollbackKey] = useState<string | null>(null)
   const [pendingBulkRollbackKeys, setPendingBulkRollbackKeys] = useState<string[] | null>(null)
@@ -925,10 +930,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const hasVerifyingHealRecords = React.useMemo(
     () =>
       Object.values(healRecords).some((record) => {
+        if (deployPlatform === "adobe_launch") {
+          return isHealRecordAwaitingProof(record)
+        }
         const status = String(record?.verificationStatus || "").toLowerCase()
         return status === "verifying" || status === "pending"
       }),
-    [healRecords]
+    [healRecords, deployPlatform]
   )
 
   useEffect(() => {
@@ -2536,7 +2544,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     () =>
       healableIssueEntries.filter(
         (entry) =>
-          !isRowActiveHealReadyForRollback(
+          !isRowReadyForRollback(
             healRecords,
             entry.url,
             entry.key,
@@ -2549,7 +2557,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const rollbackReadyEntries = React.useMemo(
     () =>
       healableIssueEntries.filter((entry) =>
-        isRowActiveHealReadyForRollback(
+        isRowReadyForRollback(
           healRecords,
           entry.url,
           entry.key,
@@ -2595,7 +2603,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     Object.entries(selectedIssuesByUrl).forEach(([url, rows]) => {
       Object.keys(rows || {}).forEach((key) => {
         if (
-          !isRowActiveHealReadyForRollback(healRecords, url, key, deployPlatform)
+          !isRowReadyForRollback(healRecords, url, key, deployPlatform)
         ) {
           count += 1
         }
@@ -2608,7 +2616,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     let count = 0
     Object.entries(selectedIssuesByUrl).forEach(([url, rows]) => {
       Object.keys(rows || {}).forEach((key) => {
-        if (isRowActiveHealReadyForRollback(healRecords, url, key, deployPlatform)) {
+        if (isRowReadyForRollback(healRecords, url, key, deployPlatform)) {
           count += 1
         }
       })
@@ -2693,7 +2701,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     const keys: string[] = []
     Object.entries(selectedIssuesByUrl).forEach(([url, rows]) => {
       Object.keys(rows || {}).forEach((key) => {
-        if (isRowActiveHealReadyForRollback(healRecords, url, key, deployPlatform)) {
+        if (isRowReadyForRollback(healRecords, url, key, deployPlatform)) {
           keys.push(healRecordStorageKey(url, key))
         }
       })
@@ -3492,11 +3500,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       const record = healRecords[storageKey]
       if (
         !record ||
-        record.rolledBack ||
-        !record.implementationId ||
-        (deployPlatform !== "gtm" &&
-          deployPlatform !== "adobe_launch" &&
-          deployPlatform !== "aep_websdk")
+        !isHealRecordReadyForRollback(record, deployPlatform)
       ) {
         return
       }
@@ -3544,8 +3548,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       const latest = readHealRecords(pid)
       storageKeys.forEach((storageKey) => {
         const record = latest[storageKey]
-        if (record?.implementationId && !record.rolledBack) {
-          recordHealRollback(pid, storageKey, record.implementationId)
+        const implId = resolveHealRecordImplementationId(record)
+        if (implId && !record.rolledBack) {
+          recordHealRollback(pid, storageKey, implId)
         }
       })
       setHealRecords(readHealRecords(pid))
@@ -3568,7 +3573,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     (pid: number, implementationId: string) => {
       const latest = readHealRecords(pid)
       Object.entries(latest).forEach(([storageKey, record]) => {
-        if (record.implementationId === implementationId && !record.rolledBack) {
+        if (resolveHealRecordImplementationId(record) === implementationId && !record.rolledBack) {
           recordHealRollback(pid, storageKey, implementationId)
         }
       })
@@ -3576,7 +3581,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       setSelectedIssuesByUrl((prev) => {
         const next: Record<string, Record<string, SelectedIssueRow>> = { ...prev }
         Object.entries(latest).forEach(([storageKey, record]) => {
-          if (record.implementationId !== implementationId) return
+          if (resolveHealRecordImplementationId(record) !== implementationId) return
           const perUrl = { ...(next[record.url] || {}) }
           delete perUrl[record.rowKey]
           next[record.url] = perUrl
@@ -3624,10 +3629,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     >()
     for (const storageKey of storageKeys) {
       const record = healRecords[storageKey]
-      if (!record || record.rolledBack || !record.implementationId || !record.configId) {
+      const implementationId = resolveHealRecordImplementationId(record)
+      if (!record || record.rolledBack || !implementationId || !record.configId) {
         continue
       }
-      const implId = record.implementationId
+      const implId = implementationId
       const existing = implGroups.get(implId)
       if (existing) {
         existing.storageKeys.push(storageKey)
@@ -3644,6 +3650,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
     if (implGroups.size === 0) return
 
+    setActiveRollbackStorageKeys(storageKeys)
     setRollingBackRowKey(storageKeys[0])
     setRollbackError(null)
 
@@ -3681,18 +3688,29 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         )
       } finally {
         setRollingBackRowKey(null)
+        setActiveRollbackStorageKeys([])
       }
       return
     }
 
     if (deployPlatform === "adobe_launch") {
+      setRollbackProgressError(null)
+      setRollbackProgressWarning(null)
+      setRollbackConfirmOpen(false)
+      setRollbackDialogOpen(true)
+      setRollbackPhase("running")
+
       const warnings: string[] = []
       let hadError = false
 
       try {
         for (const [implementationId, group] of implGroups) {
           const activeKeysForImpl = Object.entries(healRecords)
-            .filter(([, record]) => record.implementationId === implementationId && !record.rolledBack)
+            .filter(
+              ([, record]) =>
+                resolveHealRecordImplementationId(record) === implementationId &&
+                !record.rolledBack
+            )
             .map(([key]) => key)
           const selectedSet = new Set(group.storageKeys)
           const coversAll = activeKeysForImpl.every((key) => selectedSet.has(key))
@@ -3720,7 +3738,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               result.status === "cancelled"
             ) {
               hadError = true
-              setRollbackError("Adobe Launch rollback was cancelled.")
+              setRollbackProgressError("Adobe Launch rollback was cancelled.")
               break
             }
             if (rollbackOk) {
@@ -3738,7 +3756,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               continue
             }
             hadError = true
-            setRollbackError(result.message || "Failed to roll back Auto Heal.")
+            setRollbackProgressError(result.message || "Failed to roll back Auto Heal.")
             break
           } catch (err) {
             const message =
@@ -3755,13 +3773,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 // keep existing local records if refresh fails
               }
               hadError = true
-              setRollbackError(
+              setRollbackProgressError(
                 "This heal deploy could not be found on the server. The audit view was refreshed from backend heal history. If Roll Back is still shown, run Auto Heal again, then roll back using the new deploy."
               )
               break
             }
             hadError = true
-            setRollbackError(message)
+            setRollbackProgressError(message)
             break
           } finally {
             setActiveAdobeRollbackId(null)
@@ -3769,16 +3787,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         }
 
         if (!hadError) {
-          setRollbackConfirmOpen(false)
+          setRollbackPhase("success")
           setPendingBulkRollbackKeys(null)
           setPendingRollbackKey(null)
           setPendingRollback(null)
           if (warnings.length > 0) {
-            setRollbackError(warnings[0])
+            setRollbackProgressWarning(warnings[0])
           }
+        } else {
+          setRollbackPhase("error")
         }
       } finally {
         setRollingBackRowKey(null)
+        setActiveRollbackStorageKeys([])
       }
       return
     }
@@ -3855,6 +3876,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         }
       } finally {
         setRollingBackRowKey(null)
+        setActiveRollbackStorageKeys([])
       }
       return
     }
@@ -3918,6 +3940,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       }
     } finally {
       setRollingBackRowKey(null)
+      setActiveRollbackStorageKeys([])
     }
   }, [
     deployPlatform,
@@ -4508,7 +4531,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                   : "Rolling back…"
                 : isEditorUser
                   ? "Send request"
-                  : "Roll Back"}
+                  : "Rollback"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -5971,19 +5994,45 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                             </span>
                                           )
                                         }
-                                        const showRollback =
-                                          !!healRecord?.implementationId &&
-                                          !healRecord.rolledBack &&
-                                          (deployPlatform === "gtm" ||
-                                            deployPlatform === "adobe_launch" ||
-                                            deployPlatform === "aep_websdk")
+                                        const showRollback = isHealRecordReadyForRollback(
+                                          healRecord,
+                                          deployPlatform
+                                        )
                                         const showAdobeHealed =
-                                          deployPlatform === "adobe_launch" &&
-                                          !!healRecord?.implementationId &&
-                                          !healRecord.rolledBack
+                                          deployPlatform === "adobe_launch" && showRollback
                                         const isRowHealInProgress =
                                           Boolean(activeImplementationId) &&
                                           activeHealRowKeySet.has(healStorageKey)
+                                        const isRowRollbackInProgress =
+                                          activeRollbackStorageKeys.includes(healStorageKey) &&
+                                          (rollbackPhase === "running" ||
+                                            aepRollbackPhase === "running")
+
+                                        if (isRowRollbackInProgress) {
+                                          return (
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                if (deployPlatform === "aep_websdk") {
+                                                  setAepRollbackDialogOpen(true)
+                                                  return
+                                                }
+                                                setRollbackDialogOpen(true)
+                                              }}
+                                              title="Click to view rollback details"
+                                              className="relative h-7 w-[7.75rem] overflow-hidden rounded-md border border-amber-600 text-xs font-medium text-amber-800 transition-colors"
+                                            >
+                                              <span
+                                                aria-hidden
+                                                className="absolute inset-y-0 left-0 w-2/3 animate-pulse bg-amber-100"
+                                              />
+                                              <span className="relative z-10 inline-flex items-center gap-1.5">
+                                                <span className="h-3 w-3 animate-spin rounded-full border-2 border-amber-600 border-t-transparent" />
+                                                Rolling back…
+                                              </span>
+                                            </button>
+                                          )
+                                        }
 
                                         if (isRowHealInProgress) {
                                           const progress = Math.round(
@@ -6057,9 +6106,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                   "Deploy completed — tracking verification pending"
                                                 }
                                               >
-                                                {healVerifyRunning &&
-                                                (healRecord.verificationStatus === "verifying" ||
-                                                  healRecord.verificationStatus === "pending") ? (
+                                                {healRecord.verificationStatus === "verifying" ||
+                                                healRecord.verificationStatus === "pending" ||
+                                                isHealRecordAwaitingProof(healRecord) ? (
                                                   <span className="text-blue-700">Verifying…</span>
                                                 ) : (
                                                   <span
@@ -6122,7 +6171,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                     : "Rolling back…"
                                                   : isEditorUser
                                                     ? "Request Rollback"
-                                                    : "Roll Back"}
+                                                    : "Rollback"}
                                               </Button>
                                             </div>
                                           )
@@ -6168,7 +6217,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                   : "Rolling back…"
                                                 : isEditorUser
                                                   ? "Request Rollback"
-                                                  : "Roll Back"}
+                                                  : "Rollback"}
                                             </Button>
                                           )
                                         }

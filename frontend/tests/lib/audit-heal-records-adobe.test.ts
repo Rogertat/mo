@@ -1,6 +1,7 @@
 import {
   healScoreDeltaDetail,
   healStatusLabel,
+  isHealRecordReadyForRollback,
   mergeAdobeHealRecordsFromBackend,
   saveHealRecordsForBatch,
   updateHealRecordVerification,
@@ -17,7 +18,7 @@ describe("audit-heal-records adobe verification", () => {
     writeHealRecords(projectId, {})
   })
 
-  it("stores published_unverified for adobe heal until runtime proof runs", () => {
+  it("stores verifying for adobe heal while deferred runtime proof runs", () => {
     saveHealRecordsForBatch(projectId, {
       rowKeys: [storageKey],
       url: "https://example.com/apply",
@@ -38,9 +39,9 @@ describe("audit-heal-records adobe verification", () => {
     })
 
     const record = readHealRecords(projectId)[storageKey]
-    expect(record.verificationStatus).toBe("published_unverified")
+    expect(record.verificationStatus).toBe("verifying")
     expect(healStatusLabel(record.history?.[0] || { action: "healed", at: "" })).toBe(
-      "Published — verification pending"
+      "Healed · Verifying…"
     )
   })
 
@@ -93,6 +94,64 @@ describe("audit-heal-records adobe verification", () => {
       "Healed ✓ Verified"
     )
     expect(healScoreDeltaDetail(record).overall).toBe("Health score 52 → 71 (+19)")
+  })
+
+  it("backfills implementationId from healed history for rollback toggle", () => {
+    writeHealRecords(projectId, {
+      [storageKey]: {
+        rowKey: "Form & Engagement Tracking Audit::form_tracking_1_formStart::0",
+        url: "https://example.com/apply",
+        issueTypes: ["Form"],
+        categories: ["Form & Engagement Tracking Audit"],
+        history: [
+          {
+            action: "healed",
+            at: "2026-07-22T10:00:00Z",
+            implementationId: "adobe_impl_1",
+            verificationStatus: "published_unverified",
+          },
+        ],
+      },
+    })
+
+    const record = readHealRecords(projectId)[storageKey]
+    expect(record.implementationId).toBe("adobe_impl_1")
+    expect(isHealRecordReadyForRollback(record, "adobe_launch")).toBe(true)
+  })
+
+  it("keeps local heal records while backend deploy is still in flight", () => {
+    saveHealRecordsForBatch(projectId, {
+      rowKeys: [storageKey],
+      url: "https://example.com/apply",
+      implementationId: "adobe_impl_inflight",
+      configId: 9,
+      issueTypes: ["Form"],
+      categories: ["Form & Engagement Tracking Audit"],
+      platform: "adobe_launch",
+    })
+
+    const merged = mergeAdobeHealRecordsFromBackend(projectId, {
+      configurations: [
+        {
+          auto_tag_schema_details: {
+            adobe_heal_history: [
+              {
+                implementation_id: "adobe_impl_inflight",
+                config_id: 9,
+                row_keys: [storageKey],
+                heal_manifest: {
+                  deploy_status: "running",
+                  heal_context: { row_keys: [storageKey] },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    })
+
+    expect(merged[storageKey]?.implementationId).toBe("adobe_impl_inflight")
+    expect(isHealRecordReadyForRollback(merged[storageKey], "adobe_launch")).toBe(true)
   })
 
     it("drops orphan local heal records that are missing from backend history", () => {
@@ -199,5 +258,81 @@ describe("audit-heal-records adobe verification", () => {
       healStatusLabel({ action: "healed", at: "", verificationStatus: "inconclusive" })
     ).toBe("Proof inconclusive")
     expect(healStatusLabel({ action: "rolled_back", at: "" })).toBe("Rolled back")
+  })
+
+  it("merges deferred proof VERIFIED from completion_details onto heal records", () => {
+    const pageViewKey =
+      "https://xerabank.xerago.com/about.html::Tag Presence Audit::adobe_page_view::0"
+    saveHealRecordsForBatch(projectId, {
+      rowKeys: [pageViewKey],
+      url: "https://xerabank.xerago.com/about.html",
+      implementationId: "adobe_impl_105_1784712960",
+      configId: 105,
+      issueTypes: ["Tag presence"],
+      categories: ["Tag Presence Audit"],
+      scenarioIds: ["adobe_page_view"],
+      platform: "adobe_launch",
+      beforeSnapshots: {
+        [pageViewKey]: {
+          scenarioId: "adobe_page_view",
+          status: "FAIL",
+          url: "https://xerabank.xerago.com/about.html",
+        },
+      },
+    })
+
+    const merged = mergeAdobeHealRecordsFromBackend(projectId, {
+      configurations: [
+        {
+          id: 105,
+          implementation_id: "adobe_impl_105_1784712960",
+          completion_details: {
+            implementation_id: "adobe_impl_105_1784712960",
+            verification_status: "VERIFIED",
+            last_verified_at: "2026-07-22T09:42:22.000Z",
+            proof: {
+              status: "passed",
+              row_count: 1,
+            },
+          },
+          auto_tag_schema_details: {
+            adobe_heal_history: [
+              {
+                implementation_id: "adobe_impl_105_1784712960",
+                config_id: 105,
+                completed_at: "2026-07-22T09:42:11.000Z",
+                row_keys: [pageViewKey],
+                heal_manifest: {
+                  deploy_status: "completed",
+                  rolled_back: false,
+                  heal_context: {
+                    row_keys: [pageViewKey],
+                    scenario_ids: ["adobe_page_view"],
+                  },
+                  verification: {
+                    verification_status: "VERIFIED",
+                    row_results: [
+                      {
+                        storage_key: pageViewKey,
+                        scenario_id: "adobe_page_view",
+                        category: "Tag Presence Audit",
+                        verification_status: "verified",
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    })
+
+    const record = merged[pageViewKey]
+    expect(record.verificationStatus).toBe("verified")
+    expect(record.history?.[0]?.afterStatus).toBe("PASS")
+    expect(healStatusLabel(record.history?.[0] || { action: "healed", at: "" })).toBe(
+      "Healed ✓ Verified"
+    )
   })
 })

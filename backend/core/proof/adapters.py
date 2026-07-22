@@ -136,14 +136,39 @@ def _launch_proof_rows(
                 "element_context": row.get("element_context"),
                 "element_metadata": row.get("element_metadata"),
                 "discovery_id": row.get("discovery_id"),
+                "contract_provenance": row.get("contract_provenance"),
                 "datalayer_event_name": _extract_datalayer_event_name(row),
                 "trigger_mode": row.get("trigger_mode"),
                 "trigger_mode_reason": row.get("trigger_mode_reason"),
                 "heal_correlation_field": row.get("heal_correlation_field"),
             }
         )
+        proof_row = _apply_adobe_page_view_proof_defaults(proof_row, source_row=row)
         rows.append(proof_row)
     return rows
+
+
+def _apply_adobe_page_view_proof_defaults(
+    proof_row: Dict[str, Any],
+    *,
+    source_row: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Use audit-style page-view proof for Tag Presence heals (listen, no correlation gate)."""
+    scenario = str(proof_row.get("scenario_id") or "").strip().lower()
+    if scenario != "adobe_page_view":
+        return proof_row
+    enriched = dict(proof_row)
+    enriched["proof_evidence_mode"] = "page_view_audit"
+    enriched["require_correlation"] = False
+    if not str(enriched.get("trigger_mode") or "").strip():
+        enriched["trigger_mode"] = "listen"
+        enriched["trigger_mode_reason"] = (
+            enriched.get("trigger_mode_reason") or "adobe_page_view_tag_presence"
+        )
+    if enriched.get("heal_correlation_field") and enriched.get("trigger_mode") == "listen":
+        enriched.pop("heal_correlation_field", None)
+    _ = source_row  # reserved for future observed-contract hints
+    return enriched
 
 
 def build_launch_proof_request(

@@ -68,6 +68,24 @@ export function mapCanonicalVerificationStatus(
   return undefined;
 }
 
+/** Map completion_details proof payload to UI verification status. */
+export function resolveCompletionVerificationStatus(
+  completion?: Record<string, unknown> | null
+): ReturnType<typeof mapCanonicalVerificationStatus> {
+  if (!completion || typeof completion !== "object") return undefined;
+  const proof =
+    completion.proof && typeof completion.proof === "object"
+      ? (completion.proof as Record<string, unknown>)
+      : {};
+  const proofStatus = String(proof.status || proof.result || "")
+    .trim()
+    .toLowerCase();
+  if (proofStatus === "passed" || proofStatus === "pass") return "verified";
+  if (proofStatus === "failed" || proofStatus === "fail") return "failed";
+  const raw = proof.verification_status || completion.verification_status;
+  return mapCanonicalVerificationStatus(String(raw || ""));
+}
+
 export type ProofHistoryEntry = {
   verification_status?: string;
   completed_at?: string;

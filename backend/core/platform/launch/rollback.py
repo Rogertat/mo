@@ -23,7 +23,12 @@ from sqlmodel import Session
 
 
 
-from core.deploy.orchestrator import AdobeCredentials, autotag_service, resolve_adobe_credentials_from_storage
+from core.deploy.orchestrator import (
+    AdobeCredentials,
+    autotag_service,
+    resolve_adobe_credentials_from_storage,
+    revision_attributes_for_launch_resource,
+)
 
 from middleware.exceptions import (
     AdobeRollbackDbSaveError,
@@ -66,6 +71,18 @@ from core.platform.launch.integrity import normalize_launch_publish_environment
 
 logger = logging.getLogger(__name__)
 
+
+def _exception_message(exc: BaseException) -> str:
+    """Prefer HTTPException.detail; never return empty for UI/error aggregation."""
+    detail = getattr(exc, "detail", None)
+    if detail is not None:
+        text = str(detail).strip()
+        if text:
+            return text
+    text = str(exc).strip()
+    if text:
+        return text
+    return type(exc).__name__ or repr(exc)
 
 
 DELETE_PACE_SEC = 1.2
@@ -328,18 +345,37 @@ async def _restore_updated_entities(
                     if not component_result.get("verified"):
                         raise RuntimeError("restored rule component chain did not verify")
                 else:
+                    patch_attributes = revision_attributes_for_launch_resource(
+                        resource_type, attributes
+                    )
+                    if not patch_attributes:
+                        errors.append(
+                            f"{resource_type[:-1]} {resource_name or resource_id}: "
+                            "prior_state has no writable attributes to restore"
+                        )
+                        continue
                     await autotag_service._patch_launch_resource_attributes(
                         access_token,
                         credentials,
                         resource_type,
                         resource_id,
-                        attributes,
+                        patch_attributes,
                         resource_name=resource_name,
                     )
                 restored[resource_type].append({"id": resource_id, "name": resource_name})
             except Exception as exc:  # noqa: BLE001
+                message = _exception_message(exc)
+                log_warning(
+                    logger,
+                    "Adobe Launch restore of updated entity failed",
+                    resource_type=resource_type,
+                    resource_id=resource_id,
+                    resource_name=resource_name,
+                    error=message,
+                    exc_info=True,
+                )
                 errors.append(
-                    f"{resource_type[:-1]} {resource_name or resource_id}: restore failed ({exc})"
+                    f"{resource_type[:-1]} {resource_name or resource_id}: restore failed ({message})"
                 )
             time.sleep(DELETE_PACE_SEC)
 

@@ -558,7 +558,9 @@ export function buildHealVerificationResultsFromRecords(
       latestHealed.scenarioId || record.scenarioIds?.[0] || ""
     ).trim()
     const beforeStatus = String(latestHealed.beforeStatus || "").trim()
-    const afterStatus = String(latestHealed.afterStatus || "").trim()
+    const afterStatus =
+      String(latestHealed.afterStatus || "").trim() ||
+      (verificationStatus === "verified" && beforeStatus ? "PASS" : "")
     if (!scenarioId || !beforeStatus || !afterStatus) return
 
     results[storageKey] = {
