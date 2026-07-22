@@ -147,6 +147,7 @@ class AepHealExecutor:
 
     async def _execute_production(self, heal_rows: list, cfg: Dict[str, Any]) -> dict:
         """Deploy via execute_implementation (UI progress + DB), optional AepProofDriver."""
+        from core.deploy.cancellation import ImplementationCancellationRequested
         from core.deploy.orchestrator import ImplementationRequest, execute_implementation
         from core.heal.manifest import finalize_manifest_for_storage
         from core.governance.activity_log import log_activity_for_actor
@@ -181,6 +182,16 @@ class AepHealExecutor:
 
         try:
             await execute_implementation(implementation_id, impl_req, config_id)
+        except ImplementationCancellationRequested:
+            logger.info("AEP Auto Heal %s cancelled for config %s", implementation_id, config_id)
+            return {
+                "status": "cancelled",
+                "platform": "aep_websdk",
+                "flow": "aep_websdk_heal",
+                "implementation_id": implementation_id,
+                "config_id": config_id,
+                "message": "Auto Heal was cancelled before publishing.",
+            }
         except Exception:
             original_audit_id = heal_context.get("original_audit_id")
             if original_audit_id:
@@ -215,13 +226,44 @@ class AepHealExecutor:
         manifest = completion.get("aep_heal_manifest")
         if not isinstance(manifest, dict):
             manifest = {}
+
+        from core.heal.aep.proof_policy import aep_deferred_proof_enabled
+
+        proof_requested = bool(
+            heal_context.get("proof_requested") or heal_context.get("auto_verify")
+        )
+        deferred_proof = aep_deferred_proof_enabled(proof_requested=proof_requested)
+        proof_job_id = None
+        if deferred_proof:
+            from core.proof.adapters import maybe_schedule_deferred_aep_proof
+
+            project_details = dict(cfg.get("xdr_config") or {})
+            proof_job_id = maybe_schedule_deferred_aep_proof(
+                implementation_id=implementation_id,
+                config_id=config_id,
+                project_id=int(cfg.get("project_id") or 0),
+                heal_context=heal_context,
+                completion=completion,
+                project_details=project_details,
+            )
+
+        completion_status = str(completion.get("verification_status") or "").upper()
+        if completion_status == "VERIFYING" or proof_job_id:
+            manifest_status = "verifying"
+        elif completion_status == "VERIFIED":
+            manifest_status = "verified"
+        elif deferred_proof or proof_requested:
+            manifest_status = "published_unverified"
+        else:
+            manifest_status = "verified"
+
         manifest = finalize_manifest_for_storage(
             manifest,
             platform="aep_websdk",
             heal_id=manifest.get("heal_id") or implementation_id,
             project_id=cfg.get("project_id"),
             actor_user_id=cfg.get("actor_user_id"),
-            status="verified",
+            status=manifest_status,
         )
 
         out: Dict[str, Any] = {
@@ -239,8 +281,11 @@ class AepHealExecutor:
             or cfg.get("heal_url")
             or "",
         }
+        if proof_job_id:
+            out["proof_job_id"] = proof_job_id
+            out["verification_status"] = "VERIFYING"
 
-        if _should_run_inline_proof(cfg):
+        if not deferred_proof and _should_run_inline_proof(cfg):
             from core.platform.aep_websdk.heal_proof_driver import AepProofDriver
 
             proof_contract = dict(completion) if completion else dict(out)
@@ -322,6 +367,9 @@ class AepHealExecutor:
                 cfg.get("xdr_config"),
                 cfg.get("heal_context") or {},
             )
+            from core.heal.aep.tier2_policy import apply_aep_tier2_gate
+
+            heal_plan = apply_aep_tier2_gate(heal_plan)
 
         heal_ctx = cfg.get("heal_context") if isinstance(cfg.get("heal_context"), dict) else {}
         # Only use an explicitly injected proof_driver here. Live Playwright proof must

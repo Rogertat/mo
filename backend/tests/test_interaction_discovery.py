@@ -118,6 +118,51 @@ def test_build_discovery_id_is_stable():
     assert len(first) == 32
 
 
+def test_sibling_candidates_keep_distinct_discovery_ids():
+    """Identical class/text siblings stay separate when unique selectors differ."""
+    first = RawInteractionCandidate(
+        element={
+            "tag": "div",
+            "text": "View Profile",
+            "class": "team-card",
+            "selector": "div.team-card:nth-of-type(1)",
+            "selector_unique": True,
+            "selector_source": "position",
+        },
+        element_metadata={
+            "control_label": "View Profile",
+            "selector": "div.team-card:nth-of-type(1)",
+        },
+        discovery_source="button_collector",
+        classification_signals={"placement": "card_listing"},
+    )
+    second = RawInteractionCandidate(
+        element={
+            "tag": "div",
+            "text": "View Profile",
+            "class": "team-card",
+            "selector": "div.team-card:nth-of-type(2)",
+            "selector_unique": True,
+            "selector_source": "position",
+        },
+        element_metadata={
+            "control_label": "View Profile",
+            "selector": "div.team-card:nth-of-type(2)",
+        },
+        discovery_source="button_collector",
+        classification_signals={"placement": "card_listing"},
+    )
+    discoveries = candidates_to_discoveries(
+        [first, second],
+        page_url="https://example.com/about.html",
+        platform="adobe_launch",
+        include_contracts=False,
+        session=None,
+    )
+    assert len(discoveries) == 2
+    assert discoveries[0].discovery_id != discoveries[1].discovery_id
+
+
 def test_candidates_to_discoveries_generates_contract_for_phone():
     class _Row:
         def __init__(self, data: dict):

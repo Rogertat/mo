@@ -32,7 +32,6 @@ import {
 } from "@/lib/audit-wizard-tools"
 import {
   DEFAULT_DISCOVERY_MODE,
-  AuditApiService,
   type AuditType,
   type DiscoveryMode,
 } from "@/lib/audit-api"
@@ -146,11 +145,6 @@ export function AuditDepthDialog({
   const [manualUrlError, setManualUrlError] = useState("")
   const manualEntryUploadRef = useRef<HTMLDivElement>(null)
   const { handleConflict, dialog: duplicateProjectDialog } = useDuplicateProjectToolDialog()
-  const [launcherDetection, setLauncherDetection] = useState<{
-    adobe?: boolean
-    gtm?: boolean
-    aep?: boolean
-  } | null>(null)
 
   const resolvedAllowedAuditTypes = useMemo(
     () =>
@@ -166,15 +160,11 @@ export function AuditDepthDialog({
       detectedToolsRaw,
       projectAnalyticsTool,
     })
-    if (launcherDetection?.adobe) detected.add("adobe_analytics")
-    if (launcherDetection?.gtm) detected.add(GTM_GA4_WIZARD_TOOL_ID)
-    if (launcherDetection?.aep) detected.add("aep_websdk")
     return detected
   }, [
     resolvedAllowedAuditTypes,
     detectedToolsRaw,
     projectAnalyticsTool,
-    launcherDetection,
   ])
 
   const auditTypes = useMemo(
@@ -198,9 +188,7 @@ export function AuditDepthDialog({
   const isInteractionLastStep = isInteractionStep && step >= totalSteps
   const stepperPhase = getStepperPhase(step)
   const diagnosingDomain = formatDiagnosingDomain(baseUrl, projectName)
-  // Only seed wizard state when the dialog opens. detectedToolIds can change mid-flow
-  // (async detectLaunchers), and resetting step to 1 there sent users back to Tool after
-  // they had already reached Interactions.
+  // Only seed wizard state when the dialog opens.
   const wasOpenRef = useRef(false)
 
   useEffect(() => {
@@ -259,24 +247,6 @@ export function AuditDepthDialog({
     detectedToolsRaw,
     projectAnalyticsTool,
   ])
-
-  useEffect(() => {
-    if (!open || !baseUrl?.trim()) {
-      setLauncherDetection(null)
-      return
-    }
-    let cancelled = false
-    void AuditApiService.detectLaunchers(baseUrl)
-      .then((result) => {
-        if (!cancelled) setLauncherDetection(result)
-      })
-      .catch(() => {
-        if (!cancelled) setLauncherDetection(null)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [open, baseUrl])
 
   useEffect(() => {
     try {

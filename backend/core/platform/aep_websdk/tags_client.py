@@ -10,6 +10,7 @@ visible Launch properties are live client production; never deploy to them.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 from abc import ABC, abstractmethod
 from typing import Any, Awaitable, Callable, Dict, List, Optional
@@ -170,7 +171,9 @@ class TagsClient(ABC):
         updated rule (recorded in the manifest's ``updated`` bucket)."""
 
     @abstractmethod
-    async def restore_firing_rule(self, property_id: str, rule_id: str) -> Dict[str, Any]:
+    async def restore_firing_rule(
+        self, property_id: str, rule_id: str, *, prior_state: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
         """Restore a firing correction — rollback of a Tier-2 fix."""
 
 
@@ -181,6 +184,7 @@ class MockTagsClient(TagsClient):
 
     def __init__(self, property_id: Optional[str] = None):
         self._property_id = property_id
+        self._tier2_prior_by_rule: Dict[str, Dict[str, Any]] = {}
 
     async def ensure_property(self, name: str, domain: str) -> Dict[str, Any]:
         property_id = self._property_id or f"PR{_stable_hex(f'prop:{name}')}"
@@ -358,15 +362,52 @@ class MockTagsClient(TagsClient):
         }
 
     async def correct_firing_rule(self, property_id: str, rule_name: str, correction: str) -> Dict[str, Any]:
+        rule_id = f"RL{_stable_hex(f'fix:{property_id}:{rule_name}')}"
+        prior_state = {
+            "attributes": {"name": rule_name, "enabled": True},
+            "components": [
+                {
+                    "id": f"RC{_stable_hex(f'pre:{rule_id}:a')}",
+                    "attributes": {
+                        "name": f"{rule_name} - sendEvent A",
+                        "delegate_descriptor_id": "adobe-alloy::actions::send-event",
+                        "order": 50,
+                    },
+                },
+                {
+                    "id": f"RC{_stable_hex(f'pre:{rule_id}:b')}",
+                    "attributes": {
+                        "name": f"{rule_name} - sendEvent B",
+                        "delegate_descriptor_id": "adobe-alloy::actions::send-event",
+                        "order": 51,
+                    },
+                },
+            ],
+            "correction": correction,
+        }
+        self._tier2_prior_by_rule[rule_id] = copy.deepcopy(prior_state)
         return {
-            "rule_id": f"RL{_stable_hex(f'fix:{property_id}:{rule_name}')}",
+            "rule_id": rule_id,
+            "rule_name": rule_name,
             "correction": correction,
             "applied": True,
+            "prior_state": prior_state,
             "mock": True,
         }
 
-    async def restore_firing_rule(self, property_id: str, rule_id: str) -> Dict[str, Any]:
-        return {"rule_id": rule_id, "restored": True, "mock": True}
+    async def restore_firing_rule(
+        self, property_id: str, rule_id: str, *, prior_state: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
+        del property_id
+        snapshot = prior_state if isinstance(prior_state, dict) else self._tier2_prior_by_rule.get(rule_id)
+        if snapshot:
+            self._tier2_prior_by_rule[rule_id] = copy.deepcopy(snapshot)
+        return {
+            "rule_id": rule_id,
+            "restored": True,
+            "verified": bool(snapshot),
+            "mock": True,
+        }
 
 
 class RealTagsClient(TagsClient):
@@ -534,13 +575,45 @@ class RealTagsClient(TagsClient):
         return {"deleted": deleted, "errors": errors}
 
     async def correct_firing_rule(self, property_id: str, rule_name: str, correction: str) -> Dict[str, Any]:
-        raise NotImplementedError(
-            "Live AEP firing-correction (Tier-2) is not implemented yet — it needs the live rule "
-            "inventory to identify the misfiring rule."
+        from core.heal.aep.tier2_correction import Tier2CorrectionError, correct_aep_firing_rule
+        from core.heal.aep.tier2_policy import aep_tier2_correction_available
+
+        if not aep_tier2_correction_available(tags_client=self):
+            raise NotImplementedError(
+                "Live AEP Tier-2 firing correction is disabled — enable AEP_LIVE_CORRECTION_ENABLED "
+                "after Release 7B ships, or use a simulated Tags client in tests."
+            )
+        try:
+            return await correct_aep_firing_rule(
+                self._service,
+                self._token,
+                self._credentials,
+                property_id,
+                rule_name,
+                correction,
+            )
+        except Tier2CorrectionError as exc:
+            raise ValueError(str(exc)) from exc
+
+    async def restore_firing_rule(
+        self, property_id: str, rule_id: str, *, prior_state: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
+        from core.heal.aep.tier2_correction import (
+            Tier2CorrectionError,
+            restore_aep_firing_rule_from_prior_state,
         )
 
-    async def restore_firing_rule(self, property_id: str, rule_id: str) -> Dict[str, Any]:
-        raise NotImplementedError("Live AEP firing-correction rollback is not implemented yet.")
+        try:
+            return await restore_aep_firing_rule_from_prior_state(
+                self._service,
+                self._token,
+                self._credentials,
+                property_id,
+                rule_id,
+                prior_state,
+            )
+        except Tier2CorrectionError as exc:
+            raise ValueError(str(exc)) from exc
 
 
 # --------------------------------------------------------------------------- #

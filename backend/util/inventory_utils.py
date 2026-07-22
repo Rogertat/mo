@@ -578,6 +578,20 @@ async def resolve_locator_from_discovery(page, item: Dict[str, Any]):
         except Exception:
             pass
 
+    # Prefer an already uniqueness-verified live selector (from discovery/probe).
+    unique_selector = ""
+    if meta.get("selector_unique") is True:
+        unique_selector = str(meta.get("selector") or "").strip()
+    if not unique_selector and element.get("selector_unique") is True:
+        unique_selector = str(element.get("selector") or "").strip()
+    if unique_selector:
+        try:
+            unique_locator = page.locator(unique_selector)
+            if await unique_locator.count() == 1:
+                return unique_locator.first
+        except Exception:
+            pass
+
     if selector:
         try:
             locator = page.locator(selector)

@@ -146,9 +146,9 @@ def _suppress_noisy_loggers() -> None:
         logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
 
 
-def _configure_heal_validation_logging() -> None:
-    """Emit heal validation lines to console and application log file."""
-    heal_logger = logging.getLogger("heal.validation")
+def _configure_heal_domain_logging(logger_name: str) -> None:
+    """Emit heal.* lines to console and application log file."""
+    heal_logger = logging.getLogger(logger_name)
     heal_logger.setLevel(logging.INFO)
     if is_logs_enabled():
         heal_logger.propagate = True
@@ -165,6 +165,16 @@ def _configure_heal_validation_logging() -> None:
         )
     )
     heal_logger.addHandler(handler)
+
+
+def _configure_heal_validation_logging() -> None:
+    """Emit heal validation lines to console and application log file."""
+    _configure_heal_domain_logging("heal.validation")
+
+
+def _configure_heal_status_logging() -> None:
+    """Emit heal verification / proof status lines to console and application log file."""
+    _configure_heal_domain_logging("heal.status")
 
 
 def _configure_api_access_logging() -> None:
@@ -287,6 +297,7 @@ def _configure_root_logging(
         _current_run_log_path = None
         _configure_api_access_logging()
         _configure_heal_validation_logging()
+        _configure_heal_status_logging()
         _suppress_noisy_loggers()
         return
 
@@ -318,6 +329,7 @@ def _configure_root_logging(
     _suppress_noisy_loggers()
     _configure_api_access_logging()
     _configure_heal_validation_logging()
+    _configure_heal_status_logging()
 
 
 def setup_application_logging() -> None:

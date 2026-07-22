@@ -17,7 +17,7 @@ describe("audit-heal-records adobe verification", () => {
     writeHealRecords(projectId, {})
   })
 
-  it("stores pending verification for adobe heal", () => {
+  it("stores published_unverified for adobe heal until runtime proof runs", () => {
     saveHealRecordsForBatch(projectId, {
       rowKeys: [storageKey],
       url: "https://example.com/apply",
@@ -38,9 +38,9 @@ describe("audit-heal-records adobe verification", () => {
     })
 
     const record = readHealRecords(projectId)[storageKey]
-    expect(record.verificationStatus).toBe("pending")
+    expect(record.verificationStatus).toBe("published_unverified")
     expect(healStatusLabel(record.history?.[0] || { action: "healed", at: "" })).toBe(
-      "Healed · Verifying…"
+      "Published — verification pending"
     )
   })
 
@@ -95,7 +95,7 @@ describe("audit-heal-records adobe verification", () => {
     expect(healScoreDeltaDetail(record).overall).toBe("Health score 52 → 71 (+19)")
   })
 
-  it("drops orphan local heal records that are missing from backend history", () => {
+    it("drops orphan local heal records that are missing from backend history", () => {
     saveHealRecordsForBatch(projectId, {
       rowKeys: [storageKey],
       url: "https://example.com/apply",
@@ -118,5 +118,86 @@ describe("audit-heal-records adobe verification", () => {
 
     expect(merged[storageKey]).toBeUndefined()
     expect(readHealRecords(projectId)[storageKey]).toBeUndefined()
+  })
+
+  it("characterization: healed event without verificationStatus is Published — verification pending", () => {
+    expect(healStatusLabel({ action: "healed", at: "2026-07-20T10:00:00Z" })).toBe(
+      "Published — verification pending"
+    )
+  })
+
+  it("maps event-scoped Adobe rollback flags from a flat backend manifest", () => {
+    const secondKey =
+      "https://example.com/apply::CTA Tracking::cta_tracking_2::0"
+    const merged = mergeAdobeHealRecordsFromBackend(projectId, {
+      configurations: [
+        {
+          auto_tag_schema_details: {
+            adobe_heal_history: [
+              {
+                implementation_id: "adobe_impl_partial",
+                config_id: 9,
+                completed_at: "2026-07-21T10:00:00Z",
+                row_keys: [storageKey, secondKey],
+                heal_manifest: {
+                  deploy_status: "completed",
+                  rolled_back: false,
+                  heal_context: {
+                    row_keys: [storageKey, secondKey],
+                    scenario_ids: ["form_tracking_1_formStart", "cta_tracking_2"],
+                  },
+                  created: [
+                    {
+                      type: "rule",
+                      id: "RL1",
+                      name: "Form start",
+                      scenario_id: "form_tracking_1_formStart",
+                      rolled_back: true,
+                    },
+                    {
+                      type: "rule",
+                      id: "RL2",
+                      name: "CTA",
+                      scenario_id: "cta_tracking_2",
+                    },
+                  ],
+                  updated: [],
+                },
+              },
+            ],
+          },
+        },
+      ],
+    })
+
+    expect(merged[storageKey].rolledBack).toBe(true)
+    expect(merged[storageKey].implementationId).toBeUndefined()
+    expect(merged[secondKey].rolledBack).not.toBe(true)
+    expect(merged[secondKey].implementationId).toBe("adobe_impl_partial")
+  })
+
+  it("characterization: maps every current verificationStatus label", () => {
+    expect(
+      healStatusLabel({ action: "healed", at: "", verificationStatus: "published_unverified" })
+    ).toBe("Published — verification pending")
+    expect(
+      healStatusLabel({ action: "healed", at: "", verificationStatus: "pending" })
+    ).toBe("Healed · Verifying…")
+    expect(
+      healStatusLabel({ action: "healed", at: "", verificationStatus: "verifying" })
+    ).toBe("Healed · Verifying…")
+    expect(
+      healStatusLabel({ action: "healed", at: "", verificationStatus: "verified" })
+    ).toBe("Healed ✓ Verified")
+    expect(
+      healStatusLabel({ action: "healed", at: "", verificationStatus: "partial" })
+    ).toBe("Healed · Partial")
+    expect(
+      healStatusLabel({ action: "healed", at: "", verificationStatus: "failed" })
+    ).toBe("Heal verify failed")
+    expect(
+      healStatusLabel({ action: "healed", at: "", verificationStatus: "inconclusive" })
+    ).toBe("Proof inconclusive")
+    expect(healStatusLabel({ action: "rolled_back", at: "" })).toBe("Rolled back")
   })
 })

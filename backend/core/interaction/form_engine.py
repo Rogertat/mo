@@ -289,6 +289,47 @@ async def _snapshot_heal_proof_pushes(page: Page) -> List[Dict[str, Any]]:
     return []
 
 
+async def _snapshot_heal_proof_capture_state(page: Page) -> Dict[str, Any]:
+    try:
+        value = await page.evaluate(
+            """() => {
+              if (typeof window.__healProofResyncLayers === "function") {
+                window.__healProofResyncLayers();
+              }
+              return {
+                sequence: Number(window.__healProofCaptureSequence || 0),
+                monotonic_ms:
+                  window.performance && typeof window.performance.now === "function"
+                    ? window.performance.now()
+                    : 0,
+                entries: Array.isArray(window.__healProofCaptureEntries)
+                  ? window.__healProofCaptureEntries.map((entry) => entry)
+                  : [],
+              };
+            }"""
+        )
+        return dict(value) if isinstance(value, dict) else {}
+    except Exception:
+        return {}
+
+
+def _capture_entry_delta(
+    before: Dict[str, Any],
+    after: Dict[str, Any],
+) -> List[Dict[str, Any]]:
+    start = int(before.get("sequence") or 0)
+    end = int(after.get("sequence") or 0)
+    entries = after.get("entries") if isinstance(after.get("entries"), list) else []
+    return [
+        dict(entry)
+        for entry in entries
+        if isinstance(entry, dict)
+        and start <= int(entry.get("index", -1)) < end
+        and entry.get("capture_kind") != "existing"
+        and isinstance(entry.get("payload"), dict)
+    ]
+
+
 def _datalayer_push_delta(
     before: List[Dict[str, Any]],
     after: List[Dict[str, Any]],
@@ -923,7 +964,9 @@ async def run_form_tracking_analysis(
 
                 async with attempt_deadline(FORM_PHASE_ATTEMPT_MAX_SECS):
                     t0 = time.time()
+                    route_before = page.url
                     pushes_before = await _snapshot_heal_proof_pushes(page)
+                    capture_before = await _snapshot_heal_proof_capture_state(page)
 
                     # Execute the action (site adobeDataLayer.push should fire here)
                     await action_fn(page.main_frame, sel)
@@ -961,8 +1004,18 @@ async def run_form_tracking_analysis(
                     t1 = time.time()
 
                     pushes_after = await _snapshot_heal_proof_pushes(page)
+                    capture_after = await _snapshot_heal_proof_capture_state(page)
+                    phase_candidates = _capture_entry_delta(
+                        capture_before,
+                        capture_after,
+                    )
                     phase_pushes = _phase_datalayer_pushes(
-                        _datalayer_push_delta(pushes_before, pushes_after),
+                        [
+                            dict(candidate["payload"])
+                            for candidate in phase_candidates
+                            if isinstance(candidate.get("payload"), dict)
+                        ]
+                        or _datalayer_push_delta(pushes_before, pushes_after),
                         phase,
                     )
 
@@ -982,6 +1035,27 @@ async def run_form_tracking_analysis(
                                 "post_data": "",
                                 "datalayer_push": push,
                                 "event": event_name,
+                                "datalayer_candidates": [
+                                    candidate
+                                    for candidate in phase_candidates
+                                    if candidate.get("payload") == push
+                                ],
+                                "capture_window": {
+                                    "before_count": int(
+                                        capture_before.get("sequence") or 0
+                                    ),
+                                    "after_count": int(
+                                        capture_after.get("sequence") or 0
+                                    ),
+                                    "start_monotonic_ms": float(
+                                        capture_before.get("monotonic_ms") or 0
+                                    ),
+                                    "end_monotonic_ms": float(
+                                        capture_after.get("monotonic_ms") or 0
+                                    ),
+                                    "route_before": route_before,
+                                    "route_after": page.url,
+                                },
                             }
                         )
                     found = False

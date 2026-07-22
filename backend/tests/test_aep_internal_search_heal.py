@@ -8,6 +8,7 @@ from core.heal.aep.plan import build_aep_heal_plan
 from core.interaction.probes.internal_search_probe import (
     capture_search_control_metadata,
     run_internal_search_probe,
+    try_internal_search_on_locator,
 )
 from core.platform.aep_websdk.rules import event_settings_for, search_submit_event_source
 
@@ -45,6 +46,43 @@ class _FakeLocator:
 
     async def element_handle(self):
         return self._handle
+
+
+def test_internal_search_types_real_key_events_before_enter():
+    calls = []
+
+    class _Page:
+        async def wait_for_timeout(self, value):
+            calls.append(("wait", value))
+
+    class _SearchLocator:
+        async def is_visible(self, **_kwargs):
+            return True
+
+        async def scroll_into_view_if_needed(self, **_kwargs):
+            calls.append(("scroll", None))
+
+        async def click(self, **_kwargs):
+            calls.append(("click", None))
+
+        async def fill(self, value, **_kwargs):
+            calls.append(("fill", value))
+
+        async def press_sequentially(self, value, **kwargs):
+            calls.append(("type", value, kwargs.get("delay")))
+
+        async def press(self, value, **_kwargs):
+            calls.append(("press", value))
+
+    attempted = asyncio.run(
+        try_internal_search_on_locator(_Page(), _SearchLocator())
+    )
+
+    assert attempted is True
+    assert ("fill", "") in calls
+    assert ("type", "test", 75) in calls
+    assert ("fill", "test") not in calls
+    assert calls.index(("type", "test", 75)) < calls.index(("press", "Enter"))
 
 
 def test_search_metadata_is_heal_ready_for_dedicated_search_form():
@@ -216,6 +254,71 @@ def test_run_internal_search_probe_stamps_selector_metadata(monkeypatch):
     )
     assert plan["fixes"][0]["trigger"] == "submit"
     assert plan["fixes"][0]["element_selector"] == "#searchForm"
+
+
+def test_prescriptive_search_submits_once_inside_capture_window(monkeypatch):
+    locator = object()
+    attempts = []
+
+    async def _resolve(*_args, **_kwargs):
+        return locator
+
+    async def _try(_page, resolved):
+        attempts.append(resolved)
+        return True
+
+    async def _capture(_locator):
+        return {
+            "selector": "#siteSearch",
+            "input_selector": "#siteSearch",
+            "control_label": "Site search",
+            "search_trigger": "searchsubmit",
+        }
+
+    async def _evaluate(_page, action, **_kwargs):
+        await action()
+        return {
+            "scenario_id": "internal_search_tracking",
+            "status": "FAIL",
+            "element_metadata": {},
+        }
+
+    monkeypatch.setattr(
+        "core.interaction.probes.internal_search_probe.resolve_visible_search_locator",
+        _resolve,
+    )
+    monkeypatch.setattr(
+        "core.interaction.probes.internal_search_probe._resolve_search_locator",
+        _resolve,
+    )
+    monkeypatch.setattr(
+        "core.interaction.probes.internal_search_probe.try_internal_search_on_locator",
+        _try,
+    )
+    monkeypatch.setattr(
+        "core.interaction.probes.internal_search_probe.capture_search_control_metadata",
+        _capture,
+    )
+    monkeypatch.setattr(
+        "core.interaction.probes.internal_search_probe.evaluate_probe_interaction",
+        _evaluate,
+    )
+    monkeypatch.setattr(
+        "core.interaction.element_selector.stamp_live_selector_on_element",
+        _capture,
+    )
+
+    rows = asyncio.run(
+        run_internal_search_probe(
+            object(),
+            audit_type="launch",
+            prescriptive_mode=True,
+            platform="adobe_launch",
+        )
+    )
+
+    assert len(rows) == 1
+    assert attempts == [locator]
 
 
 def test_capture_search_control_metadata_rejects_newsletter_form(monkeypatch):

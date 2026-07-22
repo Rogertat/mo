@@ -1,4 +1,4 @@
-import { API_CONFIG } from "@/lib/api-config"
+import { API_CONFIG, getAuthRequestHeaders } from "@/lib/api-config"
 
 const LAUNCH_PROPERTY_PLACEHOLDER_PREFIX = "mock_property_"
 
@@ -148,7 +148,7 @@ export async function fetchLaunchSetupSummary(
     `${API_CONFIG.BASE_URL}/adobe/reactor/properties/${encodeURIComponent(input.propertyId)}/launch-setup-summary`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: getAuthRequestHeaders(),
       body: JSON.stringify({
         access_token: input.accessToken,
         api_key: input.apiKey,

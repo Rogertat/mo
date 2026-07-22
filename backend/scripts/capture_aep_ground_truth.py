@@ -273,13 +273,18 @@ async def _perform_action(page, spec: CaptureSpec, target) -> str:
         await page.locator(submit_sel).first.click(timeout=5000)
         return "submitted form empty (validation errors expected)"
     if kind == "scroll_sequence":
+        # behavior:'instant' overrides css scroll-behavior:smooth — smooth animations
+        # get cancelled by the next milestone jump and the page never reaches depth.
+        await page.evaluate(
+            "() => { document.documentElement.style.scrollBehavior = 'auto'; }"
+        )
         for pct in (25, 50, 75, 90, 100):
             await page.evaluate(
-                "p => window.scrollTo({top: document.body.scrollHeight * p / 100, behavior: 'smooth'})",
+                "p => window.scrollTo({top: document.body.scrollHeight * p / 100, behavior: 'instant'})",
                 pct,
             )
             await page.wait_for_timeout(1800)
-        return "scrolled 25/50/75/90/100% with 1.8s pauses"
+        return "scrolled 25/50/75/90/100% (instant) with 1.8s pauses"
     if kind == "scroll_horizontal":
         await target.evaluate("el => { el.scrollLeft += 300; }")
         await page.wait_for_timeout(800)

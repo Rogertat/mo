@@ -61,6 +61,9 @@ CLICK_PROBE_SCENARIO_IDS = frozenset(
 
 # Prescriptive probe scenarios → blueprint interaction_filter_key (config-driven matching).
 SCENARIO_INTERACTION_FILTER_KEYS: Dict[str, str] = {
+    "adobe_page_view": "page_load",
+    "aep_page_view": "page_load",
+    "ga4_page_view_coverage": "page_load",
     "click_to_phone_tracking": "click_phone",
     "click_to_whatsapp_tracking": "click_whatsapp",
     "click_to_top_tracking": "click_to_top",

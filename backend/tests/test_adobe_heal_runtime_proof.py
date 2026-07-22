@@ -216,3 +216,5 @@ def test_build_runtime_proof_contracts_uses_row_key_fallback():
     )
     assert len(contracts) == 1
     assert contracts[0]["source_url"] == "https://xerabank.xerago.com/products.html"
+    assert contracts[0]["contract_source"] == "legacy_unverified"
+    assert contracts[0]["contract_provenance"]["publish_authorized"] is False

@@ -29,17 +29,16 @@ async def prepare_launch_rollback_resources(
     credentials: Any,
     resources: Dict[str, List[str]],
 ) -> Dict[str, List[str]]:
-    """Disable heal resources and resolve library-ready revision ids for rollback publish."""
+    """Disable healed rules and resolve library-ready revision ids."""
     prepared: Dict[str, List[str]] = {key: [] for key in LAUNCH_LIBRARY_RESOURCE_TYPES}
-    for resource_type in ("rules", "data_elements"):
-        for resource_id in resources.get(resource_type) or []:
-            revised_id = await service.disable_launch_resource_for_rollback(
-                access_token,
-                credentials,
-                resource_type,
-                resource_id,
-            )
-            prepared[resource_type].append(revised_id)
+    for resource_id in resources.get("rules") or []:
+        revised_id = await service.disable_launch_resource_for_rollback(
+            access_token,
+            credentials,
+            "rules",
+            resource_id,
+        )
+        prepared["rules"].append(revised_id)
     return prepared
 
 
@@ -52,9 +51,10 @@ async def publish_launch_rollback(
     library_name: str,
     rollback_resource_ids: Dict[str, List[str]],
     *,
+    restored_resource_ids: Dict[str, List[str]] | None = None,
     target_environment: str = DEFAULT_LAUNCH_PUBLISH_ENVIRONMENT,
 ) -> Dict[str, Any]:
-    """Remove heal resources by disabling them and publishing a rollback library."""
+    """Publish disabled healed rules plus restored pre-heal resource revisions."""
     from core.deploy.orchestrator import (
         _reactor_error_detail,
         extract_launch_build_artifact_url,
@@ -73,12 +73,21 @@ async def publish_launch_rollback(
     staging_env_id = find_launch_environment_id(environments_result, "staging")
     production_env_id = find_launch_environment_id(environments_result, "production")
 
-    resources = {
+    resources_to_disable = {
         "rules": list(rollback_resource_ids.get("rules") or []),
-        "data_elements": list(rollback_resource_ids.get("data_elements") or []),
+        "data_elements": [],
         "extensions": [],
     }
-    total_resources = len(resources["rules"]) + len(resources["data_elements"])
+    restored_resources = {
+        "rules": list((restored_resource_ids or {}).get("rules") or []),
+        "data_elements": list((restored_resource_ids or {}).get("data_elements") or []),
+        "extensions": [],
+    }
+    total_resources = (
+        len(resources_to_disable["rules"])
+        + len(restored_resources["rules"])
+        + len(restored_resources["data_elements"])
+    )
     if total_resources == 0:
         return {"skipped": True, "reason": "no_resources", "environment": target}
 
@@ -92,17 +101,33 @@ async def publish_launch_rollback(
         )
         await service.release_launch_environment(access_token, credentials, env_id)
 
-    resources = await service.prepare_launch_rollback_resources(
-        access_token, credentials, resources
+    disabled_resources = await service.prepare_launch_rollback_resources(
+        access_token, credentials, resources_to_disable
     )
-    resources = await service.prepare_launch_resources_for_library(
+    disabled_resources = await service.prepare_launch_resources_for_library(
         access_token,
         credentials,
-        resources,
+        disabled_resources,
         resources_already_revised=True,
         target_build_environment_id=development_env_id,
         environment_upstream_extension_revision_ids=environment_upstream_extension_revision_ids,
     )
+    restored_resources = await service.prepare_launch_resources_for_library(
+        access_token,
+        credentials,
+        restored_resources,
+        target_build_environment_id=development_env_id,
+        environment_upstream_extension_revision_ids=environment_upstream_extension_revision_ids,
+    )
+    resources = {
+        resource_type: list(
+            dict.fromkeys(
+                list(disabled_resources.get(resource_type) or [])
+                + list(restored_resources.get(resource_type) or [])
+            )
+        )
+        for resource_type in LAUNCH_LIBRARY_RESOURCE_TYPES
+    }
     total_resources = sum(len(resources.get(key) or []) for key in LAUNCH_LIBRARY_RESOURCE_TYPES)
     if total_resources == 0:
         raise HTTPException(
@@ -139,8 +164,12 @@ async def publish_launch_rollback(
         "library_name": library_name,
         "development_build_id": dev_build_id,
         "resources_disabled": {
-            "rules": len(resources.get("rules") or []),
-            "data_elements": len(resources.get("data_elements") or []),
+            "rules": len(disabled_resources.get("rules") or []),
+            "data_elements": 0,
+        },
+        "resources_restored": {
+            "rules": len(restored_resources.get("rules") or []),
+            "data_elements": len(restored_resources.get("data_elements") or []),
         },
     }
 

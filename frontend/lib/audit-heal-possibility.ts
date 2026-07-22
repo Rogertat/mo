@@ -32,7 +32,7 @@ export const HEAL_POSSIBILITY_LABELS = {
 const LAUNCH_TAG_SCENARIO_IDS = new Set(["adobe_launch", "aep_alloy_launch"])
 const GTM_TAG_SCENARIO_IDS = new Set(["gtm_tag_presence"])
 const SITE_DL_SCENARIO_IDS = new Set(["adobe_analytics_js"])
-const SITE_BEACON_SCENARIO_IDS = new Set(["adobe_analytics_beacons"])
+const SITE_BEACON_SCENARIO_IDS = new Set(["adobe_analytics_beacons", "adobe_page_view"])
 
 type UrlGroupIteration = Record<string, unknown>
 

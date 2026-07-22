@@ -202,7 +202,50 @@ def test_collect_deploy_run_resource_ids_from_deploy_results():
     }
 
 
+def test_resolve_heal_library_publish_resource_ids_unions_manifest_and_deploy_run():
+    from core.heal.launch.deploy.manifest import resolve_heal_library_publish_resource_ids
 
+    manifest = {
+        "created": {"rules": [{"id": "RL_NEW", "name": "New"}], "data_elements": []},
+        "updated": {
+            "rules": [],
+            "data_elements": [{"id": "DE_PATCHED", "name": "Patched"}],
+        },
+    }
+    deploy_run = {
+        "rules": ["RL_NEW", "RL_REUSED"],
+        "data_elements": ["DE_REUSED"],
+        "extensions": [],
+    }
+    resolved = resolve_heal_library_publish_resource_ids(manifest, deploy_run)
+    assert resolved["rules"] == ["RL_NEW", "RL_REUSED"]
+    assert resolved["data_elements"] == ["DE_PATCHED", "DE_REUSED"]
+    assert resolved["extensions"] == []
+
+
+def test_resolve_heal_library_publish_resource_ids_deploy_only_without_manifest():
+    from core.heal.launch.deploy.manifest import resolve_heal_library_publish_resource_ids
+
+    resolved = resolve_heal_library_publish_resource_ids(
+        None,
+        {"rules": ["RL1"], "data_elements": ["DE1"], "extensions": ["EX1"]},
+    )
+    assert resolved == {
+        "rules": ["RL1"],
+        "data_elements": ["DE1"],
+        "extensions": ["EX1"],
+    }
+
+
+def test_resolve_heal_library_publish_resource_ids_does_not_invent_dirty_ids():
+    """Only heal-scoped ids — never property-wide dirty resources."""
+    from core.heal.launch.deploy.manifest import resolve_heal_library_publish_resource_ids
+
+    resolved = resolve_heal_library_publish_resource_ids(
+        {"created": {"rules": [{"id": "RL1", "name": "R"}], "data_elements": []}},
+        None,
+    )
+    assert resolved == {"rules": ["RL1"], "data_elements": [], "extensions": []}
 
 
 def test_merge_launch_library_resource_ids_unions_sources_and_dedupes():
@@ -1839,6 +1882,20 @@ def test_collect_heal_publish_resource_ids_uses_manifest_buckets_only():
     }
 
 
+def test_collect_heal_publish_resource_ids_includes_updated_extensions():
+    # Extension settings patches (linkInternalFilters, dataLayerName) must ride
+    # the heal library or the built runtime never sees them.
+    manifest = {
+        "created": {"rules": [{"id": "RL1", "name": "New Rule"}]},
+        "updated": {"extensions": [{"id": "EX1", "name": "client-data-layer"}]},
+    }
+    assert collect_heal_publish_resource_ids(manifest) == {
+        "rules": ["RL1"],
+        "data_elements": [],
+        "extensions": ["EX1"],
+    }
+
+
 def test_heal_manifest_has_publishable_changes():
     from core.deploy.orchestrator import heal_manifest_has_publishable_changes
 
@@ -1850,76 +1907,92 @@ def test_heal_manifest_has_publishable_changes():
     assert not heal_manifest_has_publishable_changes(
         {"created": {"rules": []}, "updated": {"data_elements": []}}
     )
-
-
-def test_resolve_launch_library_resources_uses_manifest_created_updated_only():
-
-    service = AutotagService()
-
-    credentials = AdobeCredentials(
-
-        client_secret="secret",
-
-        api_key="api-key",
-
-        ims_org="org@AdobeOrg",
-
-        technical_account_id="tech-account",
-
-        company_id="COabc",
-
+    # An extension-only patch is publishable — the library build must run.
+    assert heal_manifest_has_publishable_changes(
+        {
+            "created": {},
+            "updated": {
+                "extensions": [{"id": "EX1", "name": "adobe-analytics"}]
+            },
+        }
     )
 
 
+def test_resolve_launch_library_resources_merges_manifest_and_deploy_run_ids():
+    """Manifest created/updated plus heal-scoped deploy-run ids (reused DEs) both publish."""
+    service = AutotagService()
+    credentials = AdobeCredentials(
+        client_secret="secret",
+        api_key="api-key",
+        ims_org="org@AdobeOrg",
+        technical_account_id="tech-account",
+        company_id="COabc",
+    )
 
     async def fail_if_dirty_called(*_args, **_kwargs):
-
         raise AssertionError("property-wide dirty listing must not be used")
-
-
 
     service.list_property_dirty_resource_ids = fail_if_dirty_called  # type: ignore[method-assign]
 
+    resolved = asyncio.run(
+        service.resolve_launch_library_resources(
+            "token",
+            credentials,
+            "PR123",
+            deploy_resource_ids={
+                "rules": ["RL_RUN"],
+                "data_elements": ["DE_REUSED"],
+                "extensions": [],
+            },
+            deploy_manifest={
+                "created": {
+                    "rules": [{"id": "RL_MANIFEST", "name": "Manifest Rule"}],
+                    "data_elements": [],
+                },
+                "updated": {
+                    "rules": [],
+                    "data_elements": [{"id": "DE_UPDATED", "name": "Updated Element"}],
+                },
+            },
+        )
+    )
 
+    assert resolved["rules"] == ["RL_MANIFEST", "RL_RUN"]
+    assert resolved["data_elements"] == ["DE_UPDATED", "DE_REUSED"]
+    assert resolved["extensions"] == []
+
+
+def test_resolve_launch_library_resources_manifest_only_when_no_deploy_ids():
+    service = AutotagService()
+    credentials = AdobeCredentials(
+        client_secret="secret",
+        api_key="api-key",
+        ims_org="org@AdobeOrg",
+        technical_account_id="tech-account",
+        company_id="COabc",
+    )
 
     resolved = asyncio.run(
-
         service.resolve_launch_library_resources(
-
             "token",
-
             credentials,
-
             "PR123",
-
-            deploy_resource_ids={"rules": ["RL_RUN"], "data_elements": ["DE_RUN"], "extensions": []},
-
             deploy_manifest={
-
                 "created": {
-
                     "rules": [{"id": "RL_MANIFEST", "name": "Manifest Rule"}],
-
                     "data_elements": [],
-
                 },
-
                 "updated": {
-
                     "rules": [],
-
                     "data_elements": [{"id": "DE_UPDATED", "name": "Updated Element"}],
-
                 },
-
             },
-
         )
-
     )
 
     assert resolved["rules"] == ["RL_MANIFEST"]
     assert resolved["data_elements"] == ["DE_UPDATED"]
+    assert resolved["extensions"] == []
 
 
 def test_resolve_launch_library_resources_without_manifest_uses_deploy_ids():

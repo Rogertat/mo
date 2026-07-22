@@ -60,7 +60,11 @@ from core.heal.launch.core.history import (
 )
 from core.platform.launch.rollback import (
     AdobeRollbackDbSaveError,
+    AdobeRollbackCancelled,
+    begin_adobe_rollback_operation,
+    finish_adobe_rollback_operation,
     find_adobe_config_by_implementation_id,
+    request_adobe_rollback_cancellation,
     validate_adobe_rollback_request,
 )
 from middleware.exceptions import AppError, ExternalServiceError, ValidationError
@@ -3583,7 +3587,19 @@ async def trigger_gtm_implementation(
             "row_keys": list(request.row_keys or []),
             "heal_rows": list(request.heal_rows or []),
             "scoped_project_data": request.scoped_project_data,
+            "proof_requested": bool(request.auto_verify),
         }
+        from core.heal.gtm.heal_url import resolve_gtm_heal_url
+
+        heal_url = str(getattr(request, "heal_url", "") or "").strip()
+        if not heal_url:
+            heal_url = resolve_gtm_heal_url(
+                heal_context,
+                request.scoped_project_data if isinstance(request.scoped_project_data, dict) else {},
+            )
+        if heal_url:
+            heal_context["heal_url"] = heal_url
+            heal_context["url"] = heal_url
         if request.original_audit_id:
             heal_context["original_audit_id"] = request.original_audit_id
             from core.audit.workflow_timing import start_auto_heal_stage
@@ -3621,6 +3637,8 @@ async def trigger_gtm_implementation(
                 "project_id": request.project_id,
                 "skip_activity_log": True,
                 "skip_publish_proof": True,
+                "skip_proof": True,
+                "heal_url": heal_url,
             },
         )
         from core.jobs.types import JOB_HEAL
@@ -3752,7 +3770,17 @@ async def trigger_adobe_implementation(
                 heal_url=request.heal_url,
             ),
             "heal_url": request.heal_url,
+            "define_goals_contract_confirmed": bool(
+                request.define_goals_contract_confirmed
+            ),
         }
+        for heal_row in heal_context_preview["heal_rows"]:
+            if not isinstance(heal_row, dict):
+                continue
+            if request.original_audit_id and not heal_row.get("audit_id"):
+                heal_row["audit_id"] = request.original_audit_id
+            if request.audit_session_id and not heal_row.get("audit_session_id"):
+                heal_row["audit_session_id"] = request.audit_session_id
 
         complete_details = db.exec(
             select(ProjectCompleteDetailsDB).where(
@@ -3807,6 +3835,7 @@ async def trigger_adobe_implementation(
         heal_context = {
             **heal_context_preview,
             "scoped_project_data": request.scoped_project_data,
+            "proof_requested": bool(request.auto_verify),
             "auto_verify": bool(request.auto_verify) and env_adobe_heal_post_reaudit_enabled(),
             "publish_environment": normalize_launch_publish_environment(
                 request.publish_environment
@@ -3814,6 +3843,8 @@ async def trigger_adobe_implementation(
         }
         if request.original_audit_id:
             heal_context["original_audit_id"] = request.original_audit_id
+        if request.audit_session_id:
+            heal_context["audit_session_id"] = request.audit_session_id
         heal_plan = build_adobe_deploy_plan(project_data, heal_context)
         scoped_project_data = heal_plan.get("scoped_project_data") or resolve_scoped_project_data_for_heal(
             project_data, heal_context
@@ -4072,17 +4103,23 @@ async def run_adobe_heal_runtime_proof(
     Modules 4, 5, 7 — prove data layer pushes and /b/ss/ beacons after heal deploy.
 
     Uses Define Goals contracts + heal row scenario identity (not per-site regex).
+    Routed through the canonical proof adapter (Release 4) while preserving the
+    existing ``skipped`` / ``row_results`` response fields.
     """
     try:
-        from core.heal.launch.core.runtime_proof import run_heal_runtime_proof
         from core.audit.step_tracker import log_verification_step, resolve_audit_logger_for_original_audit
+        from core.proof.adapters import run_adobe_runtime_proof_via_canonical
 
-        result = await run_heal_runtime_proof(
-            request.project_data,
-            list(request.heal_rows or []),
+        result = await run_adobe_runtime_proof_via_canonical(
+            project_data=request.project_data,
+            heal_rows=list(request.heal_rows or []),
             library_build_skipped=bool(request.library_build_skipped),
             row_keys=list(request.row_keys or []),
             heal_url=request.heal_url,
+            project_id=request.project_id,
+            original_audit_id=request.original_audit_id,
+            # Manual UI proof remains read-only unless callers supply ids later.
+            persist=False,
         )
         verify_logger = resolve_audit_logger_for_original_audit(
             request.original_audit_id,
@@ -4236,6 +4273,21 @@ async def persist_adobe_heal_verification(
         db.add(config)
         db.commit()
 
+        from core.heal.launch.core.status_logging import log_heal_verification_persisted
+
+        log_heal_verification_persisted(
+            project_id=request.project_id,
+            config_id=request.config_id,
+            implementation_id=request.implementation_id,
+            original_audit_id=request.original_audit_id,
+            verification_audit_id=request.verification_audit_id,
+            actor_email=getattr(current_user, "email", None),
+            before_health_score=verification.get("before_health_score"),
+            after_health_score=verification.get("after_health_score"),
+            score_delta=verification.get("score_delta"),
+            row_results=verification.get("row_results"),
+        )
+
         log_activity(
             db,
             actor=current_user,
@@ -4386,6 +4438,21 @@ async def preview_aep_heal(
         tags_client = ReadOnlyTagsClient(
             get_tags_client(service=service, access_token=access_token, credentials=deploy_credentials)
         )
+        from core.heal.aep.tier2_policy import apply_aep_tier2_gate
+
+        heal_plan = apply_aep_tier2_gate(heal_plan, tags_client=tags_client)
+
+        from core.platform.aep_websdk.config import resolve_sandbox_name
+        from core.platform.aep_websdk.aep_client import resolve_aep_client
+
+        sandbox_name = resolve_sandbox_name(schema_details)
+        aep_client = await resolve_aep_client(
+            deploy_credentials,
+            sandbox_name,
+            service=service,
+            access_token=access_token,
+            mock_datastream_id=str(heal_context.get("datastream_id") or "") or None,
+        )
 
         preview = await build_aep_heal_preview(
             tags_client,
@@ -4396,6 +4463,7 @@ async def preview_aep_heal(
             datastream_id=str(heal_context.get("datastream_id") or ""),
             dataset_id=str(heal_context.get("aep_dataset_id") or ""),
             schema_id=str(heal_context.get("aep_schema_id") or ""),
+            aep_client=aep_client,
         )
         preview["config_id"] = request.config_id
         preview["project_id"] = request.project_id
@@ -4448,21 +4516,25 @@ async def trigger_aep_implementation(
         property_id = resolve_configured_launch_property_id(schema_details)
 
         heal_context = _build_aep_heal_context(request, schema_details, config.completion_details)
+        heal_context["proof_requested"] = bool(getattr(request, "auto_verify", False))
 
-        if request.preview_fingerprint:
-            # Preview-then-apply (Phase 4): the run must execute EXACTLY the plan the user saw.
-            # Recompute the plan from the same inputs through the same code path and verify the
-            # fingerprint the UI echoed back — BEFORE anything is consumed or stamped. On match,
-            # thread the verified plan into the deploy so the orchestrator applies this object
-            # verbatim instead of rebuilding it.
-            from core.heal.aep.plan import build_aep_heal_plan
-            from core.heal.aep.preview import plan_fingerprint
+        from core.heal.aep.plan import build_aep_heal_plan
+        from core.heal.aep.preview import plan_fingerprint
+        from core.heal.aep.preview_policy import aep_heal_preview_required
+        from core.heal.aep.tier2_policy import apply_aep_tier2_gate
 
-            previewed_plan = build_aep_heal_plan(
-                project_details if isinstance(project_details, dict) else {}, heal_context
+        fingerprint = str(request.preview_fingerprint or "").strip()
+        if fingerprint:
+            # Preview-then-apply (Phase 4 / Release 3): the run must execute EXACTLY the plan
+            # the user saw. Recompute through the same code path and verify the fingerprint
+            # BEFORE anything is consumed or stamped. On match, thread the verified plan.
+            previewed_plan = apply_aep_tier2_gate(
+                build_aep_heal_plan(
+                    project_details if isinstance(project_details, dict) else {}, heal_context
+                )
             )
             computed_fingerprint = plan_fingerprint(previewed_plan)
-            if computed_fingerprint != str(request.preview_fingerprint).strip():
+            if computed_fingerprint != fingerprint:
                 raise HTTPException(
                     status_code=409,
                     detail=(
@@ -4472,6 +4544,40 @@ async def trigger_aep_implementation(
                 )
             previewed_plan["preview_fingerprint"] = computed_fingerprint
             heal_context["preview_plan"] = previewed_plan
+        elif request.deploy_request_id:
+            # Approval replay: never trust a frontend-only plan. Regenerate server-side
+            # immediately before apply so Approve & Run runs a current plan.
+            previewed_plan = apply_aep_tier2_gate(
+                build_aep_heal_plan(
+                    project_details if isinstance(project_details, dict) else {}, heal_context
+                )
+            )
+            previewed_plan["preview_fingerprint"] = plan_fingerprint(previewed_plan)
+            heal_context["preview_plan"] = previewed_plan
+            logger.info(
+                "AEP heal approval replay regenerated preview_plan "
+                "(deploy_request_id=%s, fingerprint=%s…)",
+                request.deploy_request_id,
+                str(previewed_plan["preview_fingerprint"])[:12],
+            )
+        elif aep_heal_preview_required():
+            # Stage B: direct apply requires a reviewed fingerprint.
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "AEP Auto Heal requires a current preview fingerprint. "
+                    "Open Preview, review the plan, then Confirm & Apply."
+                ),
+            )
+        else:
+            # Stage A (default): legacy clients may omit the fingerprint; warn so
+            # operators can measure adoption before flipping Stage B.
+            logger.warning(
+                "AEP heal trigger accepted without preview_fingerprint "
+                "(config_id=%s, project_id=%s) — Stage A compatibility mode",
+                request.config_id,
+                getattr(request, "project_id", None),
+            )
 
         implementation_id = f"aep_impl_{request.config_id}_{int(datetime.now(timezone.utc).timestamp())}"
 
@@ -4533,12 +4639,12 @@ async def trigger_aep_implementation(
         # Deploy still uses execute_implementation for progress UI + DB; proof is
         # available via AepProofDriver when run_proof/auto_verify is set (or
         # /aep/heal-runtime-proof). Inline proof after deploy stays off by default.
-        heal_url = str(
-            (project_details if isinstance(project_details, dict) else {}).get("project_domain_url")
-            or (project_details if isinstance(project_details, dict) else {}).get("project_url")
-            or (project_details if isinstance(project_details, dict) else {}).get("project_domain")
-            or ""
-        ).strip()
+        from core.heal.aep.heal_url import resolve_aep_heal_url
+
+        heal_url = resolve_aep_heal_url(
+            heal_context,
+            project_details if isinstance(project_details, dict) else {},
+        )
         start_heal_kwargs = dict(
             platform="aep_websdk",
             heal_rows=list(heal_context.get("heal_rows") or []),
@@ -4611,6 +4717,10 @@ async def run_aep_heal_runtime_proof(
     ``completion_details``) and drives a headless browser to capture the live Edge beacons. Writes
     NOTHING to Adobe and never rolls back — invoke it after allowing publish/propagation time.
     Mirrors ``/adobe/heal/runtime-proof`` for the Web SDK path.
+
+    Release 4: routed through the canonical proof orchestrator (registry driver + status
+    normalization). Persistence of VERIFYING/result is opt-in via completion updates when
+    an implementation id is present on the config.
     """
     try:
         config = db.get(AutotagConfigureDB, request.config_id)
@@ -4626,12 +4736,19 @@ async def run_aep_heal_runtime_proof(
                 detail="No AEP Web SDK heal found for this configuration; nothing to verify.",
             )
 
-        from core.platform.aep_websdk.heal_proof_driver import AepProofDriver
+        from core.proof.adapters import run_aep_runtime_proof_via_canonical
 
-        # Read-only: drives a headless browser + reads beacons; no Reactor writes, no rollback.
-        return await AepProofDriver().verify(
-            str(completion.get("heal_url") or ""),
-            dict(completion),
+        # Persist additive verification_status onto completion_details when we have
+        # an implementation id; still never rolls back from this manual endpoint.
+        impl_id = str(getattr(config, "implementation_id", None) or completion.get("implementation_id") or "").strip()
+        return await run_aep_runtime_proof_via_canonical(
+            config_id=request.config_id,
+            project_id=request.project_id,
+            completion={
+                **dict(completion),
+                "implementation_id": impl_id or completion.get("implementation_id"),
+            },
+            persist=bool(impl_id),
         )
     except HTTPException:
         raise
@@ -4910,7 +5027,7 @@ async def rollback_adobe_implementation(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
-    """Remove Adobe Launch rules and data elements created by an Auto Heal deploy."""
+    """Disable and publish selected Adobe Launch rules from an Auto Heal deploy."""
     require_admin_deployer(current_user)
     actor_user_id, actor_email = actor_fields(current_user)
     rollback_run_id: Optional[str] = None
@@ -4923,6 +5040,7 @@ async def rollback_adobe_implementation(
             implementation_id=request.implementation_id,
             config_id=request.config_id,
             project_id=request.project_id,
+            scenario_ids=list(request.scenario_ids or []),
         )
         # Session credentials first, hydrated from this config's saved connection when the
         # store is empty (a backend restart wipes it) — raised BEFORE the approval is consumed.
@@ -4945,6 +5063,7 @@ async def rollback_adobe_implementation(
                 action=ACTION_ROLLBACK,
                 implementation_id=rollback_run_id,
             )
+        begin_adobe_rollback_operation(request.implementation_id)
         result = await RollbackOrchestrator().rollback_async(
             platform="launch",
             manifest={},
@@ -4953,42 +5072,61 @@ async def rollback_adobe_implementation(
                 "implementation_id": request.implementation_id,
                 "config_id": request.config_id,
                 "project_id": request.project_id,
+                "scenario_ids": list(request.scenario_ids or []),
                 "include_base": bool(request.include_base),
                 "rolled_back_by_email": actor_email,
                 "rolled_back_by_user_id": actor_user_id,
                 "credentials_override": rollback_credentials,
             },
         )
+        finish_adobe_rollback_operation(request.implementation_id, "completed")
         log_activity_fresh_session(
             actor_user_id=actor_user_id,
             actor_email=actor_email,
             category="deploy",
             action="ADOBE_ROLLBACK",
-            description=f"Rolled back Adobe Launch deploy for project {request.project_id}",
+            description=f"Disabled healed Adobe Launch event rules for project {request.project_id}",
             details={
                 "project_id": request.project_id,
                 "config_id": request.config_id,
                 "implementation_id": request.implementation_id,
                 "platform": "adobe_launch",
+                "scenario_ids": list(request.scenario_ids or []),
             },
         )
         _record_rollback_run_outcome(
             request.deploy_request_id, rollback_run_id, run_status=RUN_ROLLED_BACK
         )
         return result
+    except AdobeRollbackCancelled:
+        finish_adobe_rollback_operation(request.implementation_id, "cancelled")
+        _record_rollback_run_outcome(
+            request.deploy_request_id,
+            rollback_run_id,
+            run_status=RUN_FAILED,
+            error="Adobe rollback cancelled by user",
+        )
+        return {
+            "implementation_id": request.implementation_id,
+            "status": "cancelled",
+            "adobe_rollback_status": "cancelled",
+            "message": "Adobe Launch rollback cancelled.",
+        }
     except AdobeRollbackDbSaveError as e:
+        finish_adobe_rollback_operation(request.implementation_id, "completed")
         logger.warning("Adobe rollback DB save failed after successful Launch changes: %s", e)
         log_activity_fresh_session(
             actor_user_id=actor_user_id,
             actor_email=actor_email,
             category="deploy",
             action="ADOBE_ROLLBACK",
-            description=f"Rolled back Adobe Launch deploy for project {request.project_id}",
+            description=f"Disabled healed Adobe Launch event rules for project {request.project_id}",
             details={
                 "project_id": request.project_id,
                 "config_id": request.config_id,
                 "implementation_id": request.implementation_id,
                 "platform": "adobe_launch",
+                "scenario_ids": list(request.scenario_ids or []),
                 "db_save_status": "failed",
             },
         )
@@ -5003,11 +5141,13 @@ async def rollback_adobe_implementation(
             "message": "Adobe Launch rollback completed, but saving status to the app failed.",
         }
     except AppError as e:
+        finish_adobe_rollback_operation(request.implementation_id, "failed")
         _record_rollback_run_outcome(
             request.deploy_request_id, rollback_run_id, run_status=RUN_FAILED, error=str(e)
         )
         raise
     except HTTPException:
+        finish_adobe_rollback_operation(request.implementation_id, "failed")
         _record_rollback_run_outcome(
             request.deploy_request_id,
             rollback_run_id,
@@ -5016,6 +5156,7 @@ async def rollback_adobe_implementation(
         )
         raise
     except Exception as e:
+        finish_adobe_rollback_operation(request.implementation_id, "failed")
         _record_rollback_run_outcome(
             request.deploy_request_id, rollback_run_id, run_status=RUN_FAILED, error=str(e)
         )
@@ -5024,6 +5165,16 @@ async def rollback_adobe_implementation(
             status_code=500,
             detail="Error rolling back Adobe implementation",
         ) from e
+
+
+@router.post("/adobe/rollback/{implementation_id}/cancel", status_code=202)
+async def cancel_adobe_rollback(
+    implementation_id: str,
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Request cancellation before the Adobe rollback publish gate."""
+    require_admin_deployer(current_user)
+    return request_adobe_rollback_cancellation(implementation_id)
 
 
 @router.post("/gtm/rollback", response_model=Dict[str, Any])
@@ -5366,8 +5517,16 @@ async def get_implementation_status(
             "total_steps": total_steps,
             "steps": formatted_steps,
             "implementation_finalized": bool(implementation_results.get("implementation_finalized")),
+            "cancel_requested": bool(implementation_results.get("cancel_requested")),
+            "cancellable": bool(
+                implementation_results.get(
+                    "cancellable",
+                    status not in {"cancelled", "completed", "error", "failed"},
+                )
+            ),
+            "publish_started": bool(implementation_results.get("publish_started")),
             "started_at": config.created_at.isoformat() if config.created_at else None,
-            "completed_at": config.updated_at.isoformat() if status in ["completed", "error", "failed"] else None,
+            "completed_at": config.updated_at.isoformat() if status in ["cancelled", "completed", "error", "failed"] else None,
             "error": error_message,
             "results": implementation_results.get("results", {}),
             "logs": logs
@@ -5375,12 +5534,28 @@ async def get_implementation_status(
         
         return response
         
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error getting implementation status: {str(e)}")
         raise HTTPException(
             status_code=500,
             detail=f"Error getting implementation status: {str(e)}"
         )
+
+
+@router.post("/implementation-status/{implementation_id}/cancel", status_code=202)
+async def cancel_implementation(
+    implementation_id: str,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Request cooperative cancellation before the deployment publish gate."""
+    require_admin_deployer(current_user)
+    from core.deploy.cancellation import request_implementation_cancellation
+
+    return request_implementation_cancellation(db, implementation_id)
+
 
 @router.get("/extension-task-status/{task_id}", response_model=Dict)
 def get_extension_task_status(task_id: str):

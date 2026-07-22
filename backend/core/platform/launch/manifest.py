@@ -28,6 +28,8 @@ def new_adobe_deploy_manifest(
         "property_id": str(property_id or "").strip() or None,
         "created": {"rules": [], "data_elements": []},
         "updated": {"rules": [], "data_elements": []},
+        # Publish dependencies reused without mutation — never rolled back/deleted.
+        "required": {"rules": [], "data_elements": []},
         "rolled_back": False,
         "rolled_back_at": None,
         "healed_by_email": healed_by_email,
@@ -84,8 +86,11 @@ def record_created(
     if not entry["id"] or not entry["name"]:
         return
     bucket = manifest.setdefault("created", {}).setdefault(entity_type, [])
-    if not any(item.get("id") == entry["id"] for item in bucket):
-        bucket.append(entry)
+    for index, item in enumerate(bucket):
+        if item.get("id") == entry["id"]:
+            bucket[index] = {**item, **entry}
+            return
+    bucket.append(entry)
 
 
 def record_updated(
@@ -121,13 +126,62 @@ def record_updated(
     bucket.append(entry)
 
 
+def record_required(
+    manifest: Dict[str, Any],
+    entity_type: str,
+    entity_id: str,
+    name: str,
+    *,
+    is_global: bool = False,
+    scenario_id: Optional[str] = None,
+) -> None:
+    """Track a reused Launch resource needed for library publish but not mutated.
+
+    ``required`` entities are included in heal library builds so ``%DataElement%``
+    tokens resolve, but they are never deleted/restored by surgical rollback.
+    Skip recording when the same id is already in ``created`` or ``updated``.
+    """
+    entry: Dict[str, Any] = {
+        "id": str(entity_id or "").strip(),
+        "name": str(name or "").strip(),
+    }
+    if is_global:
+        entry["is_global"] = True
+    if scenario_id:
+        entry["scenario_id"] = str(scenario_id)
+    if not entry["id"] or not entry["name"]:
+        return
+
+    for bucket_name in ("created", "updated"):
+        bucket = (manifest.get(bucket_name) or {}).get(entity_type) or []
+        if isinstance(bucket, list) and any(
+            isinstance(item, dict) and str(item.get("id") or "").strip() == entry["id"]
+            for item in bucket
+        ):
+            return
+
+    bucket = manifest.setdefault("required", {}).setdefault(entity_type, [])
+    for index, item in enumerate(bucket):
+        if item.get("id") == entry["id"]:
+            bucket[index] = {**item, **entry}
+            return
+    bucket.append(entry)
+
+
 def filter_manifest_for_rollback(
     manifest: Dict[str, Any],
     *,
     scenario_ids: Optional[List[str]] = None,
     include_base: bool = False,
 ) -> Dict[str, Any]:
-    """Return a shallow copy limited to entities safe to delete/restore on rollback."""
+    """Return a shallow copy limited to entities safe to delete/restore on rollback.
+
+    Global page-load rules use ``|Global|`` naming / ``is_global`` flags. Those are
+    protected during *partial* rollback of unrelated events unless ``include_base``
+    is set. When a global entity carries a matching ``scenario_id``, it was created
+    for that heal event and must be included — otherwise page-view heals report
+    success while leaving Launch rules enabled.
+    """
     out = deepcopy(manifest)
     scenario_filter = {str(s).strip().lower() for s in (scenario_ids or []) if str(s).strip()}
 
@@ -137,23 +191,21 @@ def filter_manifest_for_rollback(
         return "|Global|" in str(item.get("name") or "")
 
     def keep_created(item: Dict[str, Any]) -> bool:
+        sid = str(item.get("scenario_id") or "").strip().lower()
+        if scenario_filter:
+            return bool(sid and sid in scenario_filter)
         if is_global_entity(item) and not include_base:
             return False
-        sid = str(item.get("scenario_id") or "").strip().lower()
-        if not scenario_filter:
-            return True
-        if sid and sid in scenario_filter:
-            return True
-        return not is_global_entity(item)
+        return True
 
     def keep_updated(item: Dict[str, Any]) -> bool:
         """Strict scenario match for restore — only touch selected rows."""
+        sid = str(item.get("scenario_id") or "").strip().lower()
+        if scenario_filter:
+            return bool(sid and sid in scenario_filter)
         if is_global_entity(item) and not include_base:
             return False
-        sid = str(item.get("scenario_id") or "").strip().lower()
-        if not scenario_filter:
-            return True
-        return bool(sid and sid in scenario_filter)
+        return True
 
     def _filter_bucket(field: str, keep_fn) -> None:
         bucket = out.get(field)
@@ -170,6 +222,8 @@ def filter_manifest_for_rollback(
 
     _filter_bucket("created", keep_created)
     _filter_bucket("updated", keep_updated)
+    # Reused publish dependencies are never surgically rolled back.
+    out["required"] = {"rules": [], "data_elements": []}
     return out
 
 
@@ -178,7 +232,7 @@ def compact_adobe_manifest_for_storage(manifest: Optional[Dict[str, Any]]) -> Di
     if not isinstance(manifest, dict):
         return {}
     out = deepcopy(manifest)
-    for bucket_name in ("created", "updated"):
+    for bucket_name in ("created", "updated", "required"):
         bucket = out.get(bucket_name)
         if isinstance(bucket, list):
             out[bucket_name] = [

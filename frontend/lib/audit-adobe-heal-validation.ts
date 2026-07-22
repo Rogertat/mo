@@ -108,7 +108,7 @@ const FAMILY_SELECTOR_FILTER_KEYS = new Set([
 ])
 
 export const WEAK_SELECTOR_WARNING =
-  "Auto Heal can update Launch rules for this interaction, but the CSS selector could not be verified unique. The rule may match multiple elements."
+  "Auto Heal can update Launch rules for this interaction, but the CSS selector could not be verified unique. Prefer a unique id or data-adobe-id / data-analytics-id / data-track attribute on the element so the Launch rule targets only that interaction."
 
 function readRowElementMeta(row: AdobeHealValidationRow): Record<string, unknown> {
   const record = row as Record<string, unknown>

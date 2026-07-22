@@ -18,8 +18,9 @@ from core.heal.launch.core.deploy_plan import (
 )
 from core.heal.launch.deploy.constants import LAUNCH_LIBRARY_RESOURCE_TYPES
 from core.heal.launch.deploy.manifest import (
-    collect_heal_publish_resource_ids,
+    collect_deploy_run_resource_ids,
     heal_manifest_has_publishable_changes,
+    resolve_heal_library_publish_resource_ids,
 )
 
 logger = logging.getLogger(__name__)
@@ -100,6 +101,48 @@ def prepare_heal_deploy_context(
     heal_context = request.heal_context or {}
     config_data = autotag_service._get_config_data(request.xdr_config)
     heal_plan = build_adobe_deploy_plan(config_data, heal_context)
+    provenance_validation = heal_plan.get("provenance_validation") or {}
+    if not provenance_validation.get("publish_authorized", False):
+        blockers = provenance_validation.get("blockers") or []
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "contract_provenance_not_authorized",
+                "message": (
+                    "Auto Heal cannot mutate or publish Launch resources because "
+                    "one or more selected contracts lack fresh, verifiable provenance."
+                ),
+                "blockers": blockers,
+            },
+        )
+    trigger_mode_validation = heal_plan.get("trigger_mode_validation") or {}
+    if not trigger_mode_validation.get("publish_authorized", True):
+        blockers = trigger_mode_validation.get("blockers") or []
+        duplicate_blockers = [
+            blocker
+            for blocker in blockers
+            if str(blocker.get("trigger_mode_reason") or "")
+            == "duplicate_risk_preflight_required"
+        ]
+        code = (
+            "duplicate_risk_blocked"
+            if duplicate_blockers and len(duplicate_blockers) == len(blockers)
+            else "trigger_mode_blocked"
+        )
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": code,
+                "message": (
+                    "Auto Heal blocked one or more interactions: trigger mode "
+                    "requirements are not met (duplicate risk, missing approval, "
+                    "or contradictory evidence)."
+                ),
+                "blockers": blockers,
+                "duplicate_risk_preflight": heal_plan.get("duplicate_risk_preflight"),
+            },
+        )
+
     scoped_data = heal_plan.get("scoped_project_data") or resolve_scoped_project_data_for_heal(
         config_data, heal_context
     )
@@ -116,6 +159,13 @@ def prepare_heal_deploy_context(
         row_keys=list(heal_context.get("row_keys") or []),
         property_id=str(request.existing_property_id or "").strip() or None,
     )
+    deploy_manifest["contract_provenance"] = {
+        "validation": provenance_validation,
+    }
+    deploy_manifest["trigger_mode"] = {
+        "validation": trigger_mode_validation,
+        "duplicate_risk_preflight": heal_plan.get("duplicate_risk_preflight"),
+    }
     logger.info(
         "Adobe heal deploy scoped to scenario_ids=%s issue_types=%s",
         heal_context.get("scenario_ids"),
@@ -170,10 +220,30 @@ async def run_heal_library_publish(
     data_element_results: List[Any],
 ) -> Dict[str, Any]:
     """Publish a heal library to the configured Launch environment."""
+    contract_provenance = deploy_manifest.get("contract_provenance")
+    if isinstance(contract_provenance, dict):
+        validation = contract_provenance.get("validation")
+        if isinstance(validation, dict) and not validation.get(
+            "publish_authorized", False
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "contract_provenance_not_authorized",
+                    "message": "Launch library publish blocked by provenance validation.",
+                    "blockers": validation.get("blockers") or [],
+                },
+            )
     library_name = f"Auto Heal {datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
-    heal_publish_resource_ids = collect_heal_publish_resource_ids(deploy_manifest)
+    # Manifest tracks created/updated only. Reused ("Skipping unchanged") data elements
+    # are still required by Set Variables %DE% tokens, so merge this deploy run's ids
+    # into publish scope. Do not record reused DEs as created/updated (rollback stays surgical).
+    heal_publish_resource_ids = resolve_heal_library_publish_resource_ids(
+        deploy_manifest,
+        collect_deploy_run_resource_ids(rules_results, data_element_results),
+    )
     logger.info(
-        "Heal library publish scope (manifest created/updated only): %s",
+        "Heal library publish scope (manifest created/updated + deploy-run dependencies): %s",
         {
             resource_type: list(heal_publish_resource_ids.get(resource_type) or [])
             for resource_type in LAUNCH_LIBRARY_RESOURCE_TYPES

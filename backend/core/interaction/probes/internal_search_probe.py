@@ -202,7 +202,19 @@ async def try_internal_search_on_locator(page, locator) -> bool:
             return False
         await locator.scroll_into_view_if_needed(timeout=2000)
         await locator.click(timeout=1000)
-        await locator.fill("test", timeout=2000)
+        # Generate the same per-key events as a user. Several search widgets
+        # update query/suggestion state on keydown/keyup and do not fully react
+        # to Playwright's bulk ``fill`` operation.
+        await locator.fill("", timeout=2000)
+        type_sequentially = (
+            getattr(locator, "press_sequentially", None)
+            or getattr(locator, "type", None)
+        )
+        if callable(type_sequentially):
+            await type_sequentially("test", delay=75, timeout=3000)
+        else:
+            # Compatibility for older Playwright/fake locator implementations.
+            await locator.fill("test", timeout=2000)
         await page.wait_for_timeout(300)
         await locator.press("Enter", timeout=2000)
         await page.wait_for_timeout(SEARCH_POST_ENTER_WAIT_MS)
@@ -559,7 +571,18 @@ async def run_internal_search_probe(
         )
         search_action_ok = attempted
 
-    if audit == "gtm" and ga4_hits is not None:
+    if prescriptive_mode:
+        # Prescriptive evaluation owns the capture window below. The old flow
+        # submitted once here and then submitted a second time inside
+        # evaluate_probe_interaction; navigation/state changes from the first
+        # submit made the captured second attempt miss the site's data-layer push.
+        search_locator = await resolve_visible_search_locator(
+            page,
+            interaction_inventory=inventory,
+        )
+        attempted = search_locator is not None
+        search_action_ok = attempted
+    elif audit == "gtm" and ga4_hits is not None:
         try:
             async with attempt_deadline(SEARCH_ATTEMPT_MAX_SECS):
                 await _run_search_probe()
@@ -640,9 +663,18 @@ async def run_internal_search_probe(
         evidence.append("reason_code=click_failed (search fill/Enter did not complete)")
 
     if prescriptive_mode and not attempt_timed_out and search_action_ok:
+        async def _run_prescriptive_search_probe() -> None:
+            nonlocal attempted, search_action_ok
+            if search_locator is None:
+                attempted = False
+                search_action_ok = False
+                return
+            search_action_ok = await try_internal_search_on_locator(page, search_locator)
+            attempted = search_action_ok
+
         scenario = await evaluate_probe_interaction(
             page,
-            _run_search_probe,
+            _run_prescriptive_search_probe,
             scenario_id="internal_search_tracking",
             scenario_title="Internal Search Tracking",
             interaction_filter_key="search",

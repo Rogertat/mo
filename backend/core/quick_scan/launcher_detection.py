@@ -12,6 +12,8 @@ from typing import Dict, Any
 
 from playwright.async_api import async_playwright
 
+from core.platform.aep_websdk.scan_detector import aep_websdk_present
+from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
 from core.platform.launch.library_registry import LAUNCH_SCRIPT_RE
 
 logger = logging.getLogger(__name__)
@@ -31,11 +33,8 @@ GTM_PATTERNS = [
     # Common alternate host patterns (e.g. metrics.unionbankph.com/gtm.js?id=GTM-XXXX)
     re.compile(r"/gtm\.js\?id=GTM-[A-Z0-9]+", re.I),
     re.compile(r"metrics\.unionbankph\.com/gtm\.js\?id=GTM-[A-Z0-9]+", re.I),
-]
-AEP_WEB_SDK_PATTERNS = [
-    re.compile(r"alloy\.min\.js", re.I),
-    re.compile(r"/alloy/", re.I),
-    re.compile(r"adobedc\.net/.*/alloy", re.I),
+    # Google tag/GA loaders map to the same GTM/GA audit category.
+    re.compile(r"/gtag/js\?[^#]*\bid=[^&]+", re.I),
 ]
 
 CONSENT_COOKIE_CANDIDATES = [
@@ -84,10 +83,12 @@ async def detect_launchers(url: str, timeout_ms: int = 15000) -> Dict[str, Any]:
 
     adobe_from_network = False
     gtm_from_network = False
-    aep_from_network = False
+    launch_from_network = False
+    aep_edge_from_network = False
     adobe_from_js = False
     gtm_from_js = False
-    aep_from_js = False
+    launch_from_js = False
+    has_alloy_from_js = False
     request_urls: list = []
 
     async def handle_request(request):
@@ -128,37 +129,45 @@ async def detect_launchers(url: str, timeout_ms: int = 15000) -> Dict[str, Any]:
                 if pattern.search(req_url):
                     adobe_from_network = True
                     break
+            if LAUNCH_SCRIPT_RE.search(req_url) or re.search(
+                r"satelliteLib-[a-zA-Z0-9]+", req_url, re.I
+            ):
+                launch_from_network = True
             # GTM patterns
             if not gtm_from_network:
                 for pattern in GTM_PATTERNS:
                     if pattern.search(req_url):
                         gtm_from_network = True
                         break
-            if not aep_from_network:
-                for pattern in AEP_WEB_SDK_PATTERNS:
-                    if pattern.search(req_url):
-                        aep_from_network = True
-                        break
+            if not aep_edge_from_network and is_aep_tracking_url(req_url):
+                aep_edge_from_network = True
 
         js_check = await page.evaluate(
             """
             () => {
                 return {
                     adobe: typeof window._satellite !== 'undefined' || typeof window.s !== 'undefined' || typeof window.AppMeasurement !== 'undefined',
-                    gtm: (Array.isArray(window.dataLayer) && window.dataLayer.length > 0) ||
-                         typeof window.google_tag_manager !== 'undefined',
-                    aep: typeof window.alloy === 'function' || typeof window.adobeDataLayer !== 'undefined',
+                    launch: typeof window._satellite !== 'undefined',
+                    gtm: typeof window.google_tag_manager !== 'undefined' ||
+                         typeof window.gtag !== 'undefined',
+                    alloy: typeof window.alloy !== 'undefined' ||
+                           (Array.isArray(window.__alloyNS) && window.__alloyNS.length > 0),
                 };
             }
             """
         )
         adobe_from_js = js_check.get("adobe", False)
+        launch_from_js = js_check.get("launch", False)
         gtm_from_js = js_check.get("gtm", False)
-        aep_from_js = js_check.get("aep", False)
+        has_alloy_from_js = js_check.get("alloy", False)
 
         adobe = adobe_from_network or adobe_from_js
         gtm = gtm_from_network or gtm_from_js
-        aep = aep_from_network or aep_from_js
+        aep = aep_websdk_present(
+            has_alloy=has_alloy_from_js,
+            has_launch=launch_from_network or launch_from_js,
+            has_interact_ee=aep_edge_from_network,
+        )
 
         method = "both" if (request_urls and js_check) else ("network" if request_urls else "js")
         return {

@@ -21,14 +21,42 @@ __all__ = [
     "manifest_deploy_resource_ids",
     "merge_launch_library_resource_ids",
     "normalize_launch_settings_value",
+    "resolve_heal_library_publish_resource_ids",
 ]
 
 
 def collect_heal_publish_resource_ids(
     deploy_manifest: Optional[Dict[str, Any]],
 ) -> Dict[str, List[str]]:
-    """Return Launch resource ids recorded as created or updated on the heal manifest."""
+    """Return Launch resource ids recorded as created or updated on the heal manifest.
+
+    This is the mutation/rollback tracking set only. Full library publish scope
+    must use ``resolve_heal_library_publish_resource_ids`` so reused dependencies
+    (e.g. unchanged data elements) are included.
+    """
     return manifest_deploy_resource_ids(deploy_manifest)
+
+
+def resolve_heal_library_publish_resource_ids(
+    deploy_manifest: Optional[Dict[str, Any]] = None,
+    deploy_resource_ids: Optional[Dict[str, List[str]]] = None,
+) -> Dict[str, List[str]]:
+    """Resolve heal-scoped Launch resource ids for a library publish.
+
+    Unions manifest ``created`` / ``updated`` / ``required`` ids with any
+    additional heal-scoped ``deploy_resource_ids``. ``required`` holds reused
+    (unchanged) dependencies that must ship in the library but are not rolled
+    back. Does not expand to property-wide dirty resources.
+    """
+    if isinstance(deploy_manifest, dict):
+        return merge_launch_library_resource_ids(
+            manifest_deploy_resource_ids(
+                deploy_manifest,
+                buckets=("created", "updated", "required"),
+            ),
+            deploy_resource_ids,
+        )
+    return merge_launch_library_resource_ids(deploy_resource_ids)
 
 
 def heal_manifest_has_publishable_changes(
@@ -86,7 +114,9 @@ def manifest_deploy_resource_ids(
         return resources
     for bucket_name in buckets:
         bucket = deploy_manifest.get(bucket_name) or {}
-        for resource_type in ("rules", "data_elements"):
+        # Include extensions: settings patches (linkInternalFilters,
+        # dataLayerName) must ride the heal library to reach the runtime.
+        for resource_type in LAUNCH_LIBRARY_RESOURCE_TYPES:
             for item in bucket.get(resource_type) or []:
                 if not isinstance(item, dict):
                     continue

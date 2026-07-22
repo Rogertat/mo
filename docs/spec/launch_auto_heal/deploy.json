@@ -5,7 +5,8 @@
   "inputs": {
     "AutotagService": "Reactor API delegate with base_url and helper methods",
     "heal_context": "Scenario selection, publish_environment, configure_only flags",
-    "deploy_manifest": "Created/updated Launch resource tracking for publish scope"
+    "deploy_manifest": "Created/updated Launch mutation tracking; required bucket holds reused publish dependencies; publish scope unions created+updated+required via resolve_heal_library_publish_resource_ids",
+    "regression_tests": "tests/test_heal_library_publish_dependencies.py (Fix 1–4 publish dependency + rollback isolation)"
   },
   "outputs": {
     "data_element_results": "List of created/updated data element payloads",

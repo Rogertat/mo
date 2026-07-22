@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import os
 from playwright.async_api import async_playwright
@@ -22,7 +23,9 @@ logger = logging.getLogger(__name__)
 CTA_LOCATOR_SELECTOR = (
     "button, input[type='button'], input[type='submit'], [role='button'], "
     "a.button, a.btn, a[class*='btn'], a[class*='button'], a[class*='cta'], "
-    "a[role='link'], a[href]"
+    "a[role='link'], a[href], [onclick], [data-action], [data-click], "
+    "[data-track-click], [data-track], [data-adobe-id], [data-analytics-id], "
+    "[data-tracking], [data-analytics]"
 )
 
 # ============================================================================
@@ -113,7 +116,7 @@ CTA_SUBTYPE_PRIORITY: Tuple[str, ...] = (
 )
 
 # Safety cap when a scoped audit clicks every matched CTA candidate (accuracy mode).
-DEFAULT_MAX_SCOPED_CTA_CLICKS = 50
+DEFAULT_MAX_SCOPED_CTA_CLICKS = 200
 
 
 def _env_max_scoped_cta_clicks() -> int:
@@ -394,6 +397,11 @@ class WorkerResult:
     link_beacons: List[Dict[str, str]] = field(default_factory=list)
     inventory_item: Optional[Dict[str, Any]] = None
     datalayer_pushes: List[Dict[str, Any]] = field(default_factory=list)
+    datalayer_candidates: List[Dict[str, Any]] = field(default_factory=list)
+    capture_window: Dict[str, Any] = field(default_factory=dict)
+    selector_info: Dict[str, Any] = field(default_factory=dict)
+    miss_reason_code: Optional[str] = None
+    miss_reason: Optional[str] = None
 
 
 async def _snapshot_heal_proof_pushes(page) -> List[Dict[str, Any]]:
@@ -408,6 +416,45 @@ async def _snapshot_heal_proof_pushes(page) -> List[Dict[str, Any]]:
     except Exception:
         pass
     return []
+
+
+async def _snapshot_heal_proof_capture_state(page) -> Dict[str, Any]:
+    """Read namespace-aware capture entries and sequence for one interaction boundary."""
+    try:
+        state = await page.evaluate(
+            """() => {
+              if (typeof window.__healProofResyncLayers === "function") {
+                window.__healProofResyncLayers();
+              }
+              return {
+                sequence: Number(window.__healProofCaptureSequence || 0),
+                monotonic_ms:
+                  window.performance && typeof window.performance.now === "function"
+                    ? window.performance.now()
+                    : 0,
+                entries: Array.isArray(window.__healProofCaptureEntries)
+                  ? window.__healProofCaptureEntries.map((entry) => entry)
+                  : [],
+              };
+            }"""
+        )
+        return dict(state) if isinstance(state, dict) else {}
+    except Exception:
+        return {}
+
+
+def _capture_entry_delta(before: Dict[str, Any], after: Dict[str, Any]) -> List[Dict[str, Any]]:
+    start = int(before.get("sequence") or 0)
+    end = int(after.get("sequence") or 0)
+    entries = after.get("entries") if isinstance(after.get("entries"), list) else []
+    return [
+        dict(entry)
+        for entry in entries
+        if isinstance(entry, dict)
+        and start <= int(entry.get("index", -1)) < end
+        and entry.get("capture_kind") != "existing"
+        and isinstance(entry.get("payload"), dict)
+    ]
 
 
 def _datalayer_push_delta(
@@ -449,6 +496,15 @@ async def _filter_cta_button_entries(entries, filter_fn, page=None):
 
 async def _cta_element_fingerprint(locator) -> str:
     try:
+        from core.interaction.element_selector import build_element_selector
+
+        # Prefer the durable unique CSS address so identical siblings in the same
+        # container do not collapse during DOM/inventory merge.
+        info = await build_element_selector(locator)
+        selector = str((info or {}).get("selector") or "").strip()
+        if selector:
+            return f"sel|{selector}"
+
         fp = await locator.evaluate(
             """
             (el) => {
@@ -457,7 +513,16 @@ async def _cta_element_fingerprint(locator) -> str:
               const id = el.id || '';
               const cls = String(el.className || '').slice(0, 80);
               const text = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 60);
-              return [tag, id, href, cls, text].join('|');
+              let nth = 1;
+              let sib = el;
+              while ((sib = sib.previousElementSibling)) {
+                if (sib.tagName === el.tagName) nth += 1;
+              }
+              const parent = el.parentElement;
+              const parentKey = parent
+                ? (parent.id || String(parent.className || '').slice(0, 40) || parent.tagName)
+                : '';
+              return [tag, id, href, cls, text, parentKey, String(nth)].join('|');
             }
             """
         )
@@ -632,7 +697,7 @@ async def collect_merged_cta_button_entries(
     audit_logger=None,
     url: Optional[str] = None,
     cta_filter_keys: Optional[List[str]] = None,
-    max_entries: int = 40,
+    max_entries: int = 200,
 ) -> Tuple[List[Any], Dict[str, int]]:
     """
     Merge discovery inventory with a full DOM scan so every visible CTA on the page
@@ -1582,7 +1647,8 @@ async def _resolve_cta_buttons_for_page(
 # ============================================================================
 async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asyncio.Queue, 
                 url: str, proxy: Optional[Dict], *, include_nav_ctas: bool = False,
-                shared_browser=None, interaction_inventory=None, audit_logger=None):
+                shared_browser=None, interaction_inventory=None, audit_logger=None,
+                cta_filter_keys: Optional[List[str]] = None):
     """
     Worker that processes iterations from the work queue
     Each worker maintains its own browser context
@@ -1708,12 +1774,16 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                 tested_buttons.append(button)
 
                 button_info = await get_comprehensive_button_info(button)
+                from core.interaction.element_selector import build_element_selector
+
+                selector_info = await build_element_selector(button)
                 print(f"[Worker {worker_id}] Iter {iteration + 1}: {button_info}")
 
                 # Clear interaction tracker
                 interaction_calls.clear()
                 original_url = page.url
                 pushes_before = await _snapshot_heal_proof_pushes(page)
+                capture_before = await _snapshot_heal_proof_capture_state(page)
 
                 # Perform click
                 timeout_occurred = False
@@ -1771,6 +1841,25 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
 
                 pushes_after = await _snapshot_heal_proof_pushes(page)
                 datalayer_pushes = _datalayer_push_delta(pushes_before, pushes_after)
+                capture_after = await _snapshot_heal_proof_capture_state(page)
+                datalayer_candidates = _capture_entry_delta(
+                    capture_before,
+                    capture_after,
+                )
+                capture_window = {
+                    "before_count": int(capture_before.get("sequence") or 0),
+                    "after_count": int(capture_after.get("sequence") or 0),
+                    "start_monotonic_ms": float(
+                        capture_before.get("monotonic_ms") or 0
+                    ),
+                    "end_monotonic_ms": float(
+                        capture_after.get("monotonic_ms") or 0
+                    ),
+                    "navigation_occurred": navigation_occurred,
+                    "popup_occurred": popup_detected,
+                    "route_before": original_url,
+                    "route_after": page.url,
+                }
 
                 # Check for s.tl() link tracking across captured calls in this click window.
                 # Page-view beacons (s.t) must not count as interaction proof.
@@ -1815,6 +1904,9 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                     link_beacons=link_beacons,
                     inventory_item=inventory_item,
                     datalayer_pushes=datalayer_pushes,
+                    datalayer_candidates=datalayer_candidates,
+                    capture_window=capture_window,
+                    selector_info=selector_info,
                 )
 
                 await result_queue.put(result)
@@ -1862,6 +1954,7 @@ async def run_parallel_analysis(
     include_nav_ctas: bool = False,
     shared_browser=None,
     interaction_inventory=None,
+    cta_filter_keys: Optional[List[str]] = None,
 ):
     """
     Main orchestrator that spawns workers and collects results
@@ -1909,6 +2002,7 @@ async def run_parallel_analysis(
                 shared_browser=shared_browser if not worker_proxies[i] else None,
                 interaction_inventory=interaction_inventory,
                 audit_logger=audit_logger,
+                cta_filter_keys=cta_filter_keys,
             )
         )
         for i in range(NUM_WORKERS)
@@ -2196,9 +2290,13 @@ async def run_launch_cta_tracking_with_page(
                 continue
             tested_buttons.append(button)
             button_info = await get_comprehensive_button_info(button)
+            from core.interaction.element_selector import build_element_selector
+
+            selector_info = await build_element_selector(button)
             interaction_calls.clear()
             original_url = page.url
             pushes_before = await _snapshot_heal_proof_pushes(page)
+            capture_before = await _snapshot_heal_proof_capture_state(page)
 
             timeout_occurred = False
             navigation_occurred = False
@@ -2256,6 +2354,20 @@ async def run_launch_cta_tracking_with_page(
 
             pushes_after = await _snapshot_heal_proof_pushes(page)
             datalayer_pushes = _datalayer_push_delta(pushes_before, pushes_after)
+            capture_after = await _snapshot_heal_proof_capture_state(page)
+            datalayer_candidates = _capture_entry_delta(capture_before, capture_after)
+            capture_window = {
+                "before_count": int(capture_before.get("sequence") or 0),
+                "after_count": int(capture_after.get("sequence") or 0),
+                "start_monotonic_ms": float(
+                    capture_before.get("monotonic_ms") or 0
+                ),
+                "end_monotonic_ms": float(capture_after.get("monotonic_ms") or 0),
+                "navigation_occurred": navigation_occurred,
+                "popup_occurred": popup_detected,
+                "route_before": original_url,
+                "route_after": page.url,
+            }
 
             link_calls = [
                 call
@@ -2332,6 +2444,9 @@ async def run_launch_cta_tracking_with_page(
                     link_beacons=link_beacons,
                     inventory_item=inventory_item,
                     datalayer_pushes=datalayer_pushes,
+                    datalayer_candidates=datalayer_candidates,
+                    capture_window=capture_window,
+                    selector_info=selector_info,
                 )
             )
             await asyncio.sleep(0.5)
@@ -2364,7 +2479,7 @@ def _build_launch_cta_analysis_response(
     prescriptive_mode: bool = False,
     platform: str = "adobe_launch",
     session=None,
-    emit_interaction_scenarios_on_zero_success: bool = False,
+    emit_interaction_scenarios_on_zero_success: bool = True,
 ) -> Dict[str, Any]:
     probed_keys = list(getattr(results, "matched_interaction_keys", None) or [])
     if not probed_keys:
@@ -2407,40 +2522,18 @@ def _build_launch_cta_analysis_response(
             "timeout_events": results.timeout_events,
         }
 
-    has_tracking_evidence = results.total_tracking_calls > 0
-    if (not has_tracking_evidence) and (not emit_interaction_scenarios_on_zero_success):
-        details = (
-            "Button tracking analysis failed: no tracking calls fired for the attempted "
-            f"button/CTA interactions ({results.total_iterations} attempts). "
-            "This is not a confirmed '0 interactions' state; it indicates that the automated session "
-            "did not capture any Adobe tracking requests after clicks (potentially due to consent banners, "
-            "overlays, bot protections, or non-trackable UI elements)."
-        )
-        cta_scenarios = _stamp_cta_probed_interaction_keys(
-            [{
-                "scenario_id": "button_tracking_summary",
-                "scenario_title": "Button Click - Summary",
-                "status": "FAIL",
-                "category": "Button Click Tracking",
-                "details": details,
-                "recommendation": "Implement button click tracking properly",
-            }],
-            probed_keys,
-        )
-        if audit_logger:
-            audit_logger.info(
-                "CTA tracking analysis captured no tracking calls; returning summary only"
-            )
-    else:
-        cta_scenarios = _stamp_cta_probed_interaction_keys(
-            _generate_cta_scenarios(
-                results,
-                prescriptive_mode=prescriptive_mode,
-                platform=platform,
-                session=session,
-            ),
-            probed_keys,
-        )
+    # Every attempted element is an independent audit/heal unit. Previously a run
+    # with zero tracking evidence collapsed all attempts into one summary scenario,
+    # which made sibling controls impossible to display or heal separately.
+    cta_scenarios = _stamp_cta_probed_interaction_keys(
+        _generate_cta_scenarios(
+            results,
+            prescriptive_mode=prescriptive_mode,
+            platform=platform,
+            session=session,
+        ),
+        probed_keys,
+    )
 
     if audit_logger:
         audit_logger.info(
@@ -2469,7 +2562,7 @@ async def run_cta_tracking_analysis(
     audit_logger=None,
     audit_session_id: str = None,
     *,
-    emit_interaction_scenarios_on_zero_success: bool = False,
+    emit_interaction_scenarios_on_zero_success: bool = True,
     include_nav_ctas: bool = False,
     prescriptive_mode: bool = False,
     platform: str = "adobe_launch",
@@ -2539,6 +2632,7 @@ async def run_cta_tracking_analysis(
                 include_nav_ctas=include_nav_ctas,
                 shared_browser=use_shared_browser,
                 interaction_inventory=interaction_inventory,
+                cta_filter_keys=cta_filter_keys,
             )
 
         return _build_launch_cta_analysis_response(
@@ -3992,6 +4086,66 @@ def _extract_button_name(button_info: str) -> str:
         # If parsing fails, return the original string
         return button_info
 
+def _cta_scenario_identity_and_metadata(
+    worker_result: WorkerResult,
+    *,
+    index: int,
+    button_name: str,
+) -> Tuple[str, Dict[str, Any]]:
+    """Build a stable per-element scenario id and the metadata needed by heal."""
+    inventory_item = (
+        worker_result.inventory_item
+        if isinstance(worker_result.inventory_item, dict)
+        else {}
+    )
+    inv_element = (
+        dict(inventory_item.get("element") or {})
+        if isinstance(inventory_item.get("element"), dict)
+        else {}
+    )
+    inv_meta = (
+        dict(inventory_item.get("element_metadata") or {})
+        if isinstance(inventory_item.get("element_metadata"), dict)
+        else {}
+    )
+    discovery_id = str(inventory_item.get("discovery_id") or "").strip()
+
+    metadata = {**inv_element, **inv_meta}
+    metadata["control_label"] = (
+        button_name
+        or metadata.get("control_label")
+        or metadata.get("text")
+        or f"Interaction {index}"
+    )
+    if discovery_id:
+        metadata["discovery_id"] = discovery_id
+
+    from core.interaction.element_selector import merge_live_selector_into_metadata
+
+    metadata = merge_live_selector_into_metadata(
+        metadata,
+        selector_info=worker_result.selector_info,
+        inventory_item=inventory_item,
+    )
+    metadata = {key: value for key, value in metadata.items() if value not in (None, "")}
+
+    # Discovery IDs are already stable page+element hashes. Synthetic DOM-only entries
+    # use the live selector as their durable identity instead of document-order indexes.
+    identity = discovery_id or str(metadata.get("selector") or "").strip()
+    if not identity:
+        identity = "|".join(
+            [
+                str(inventory_item.get("page_url") or ""),
+                str(metadata.get("tag") or ""),
+                str(metadata.get("href") or ""),
+                str(metadata.get("control_label") or ""),
+                str(index),
+            ]
+        )
+    identity_hash = hashlib.sha256(identity.encode("utf-8", "replace")).hexdigest()[:16]
+    return f"cta_interaction_{identity_hash}", metadata
+
+
 def _generate_cta_scenarios(
     results: AggregatedResults,
     *,
@@ -4006,15 +4160,14 @@ def _generate_cta_scenarios(
     
     # Generate individual button click scenarios based on actual worker results
     for i, worker_result in enumerate(results.worker_results):
-        # Skip timeout interactions
-        if worker_result.timeout_occurred:
-            continue
-            
         # Generate individual scenarios for each interaction
-        interaction_id = f"cta_interaction_{i+1}"
-        
         # Format button info to extract clean button name
         button_name = _extract_button_name(worker_result.button_info)
+        interaction_id, element_metadata = _cta_scenario_identity_and_metadata(
+            worker_result,
+            index=i + 1,
+            button_name=button_name,
+        )
         section_heading = ""
         placement_heading = ""
         try:
@@ -4125,11 +4278,12 @@ def _generate_cta_scenarios(
         }
         subtype_label = subtype_titles.get(filter_key, "Button Click")
         scenario_dict = {
-            "scenario_id": f"{interaction_id}",
+            "scenario_id": interaction_id,
             "scenario_title": button_name or f"{subtype_label} - Interaction {i+1}",
             "status": status,
             "category": subtype_categories.get(filter_key, "Button Click Tracking"),
             "interaction_filter_key": filter_key,
+            "element_metadata": element_metadata,
             "evidence": [
                 f"Button: {worker_result.button_info}",
                 *( [f'Placement: "{placement_heading}"'] if placement_heading else [] ),

@@ -15,15 +15,33 @@ def test_normalize_element_attrs_prefers_tracking_keys():
                 "data-foo": "x",
                 "data-tracking": "shop",
                 "data-testid": "btn-shop",
+                "data-adobe-id": "cta-shop",
                 "data-other": "y",
             },
         }
     )
     assert attrs["id"] == "cta-1"
-    assert list(attrs["data_attrs"].keys())[0] == "data-testid"
+    # Tracking-purpose attrs rank ahead of test-harness attrs.
+    assert list(attrs["data_attrs"].keys())[0] == "data-adobe-id"
     assert attrs["data_attrs"]["data-tracking"] == "shop"
+    assert attrs["data_attrs"]["data-testid"] == "btn-shop"
     assert "data-foo" in attrs["data_attrs"]
 
+
+def test_normalize_element_attrs_ranks_analytics_id_before_testid():
+    attrs = normalize_element_attrs(
+        {
+            "data_attrs": {
+                "data-testid": "btn",
+                "data-analytics-id": "nav-contact",
+                "data-track": "contact",
+            },
+        }
+    )
+    keys = list(attrs["data_attrs"].keys())
+    assert keys[0] == "data-analytics-id"
+    assert keys[1] == "data-track"
+    assert keys[2] == "data-testid"
 
 def test_normalize_element_attrs_caps_count_and_value_length():
     bloated = {f"data-x{i}": "v" for i in range(20)}

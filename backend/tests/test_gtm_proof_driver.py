@@ -107,6 +107,20 @@ async def test_gtm_proof_uses_injectable_collector():
     assert result["evidence"]["ga4_hit_count"] == 2
 
 
+@pytest.mark.asyncio
+async def test_gtm_proof_collect_consent_block_is_inconclusive():
+    async def consent_blocked_collector(url, cfg):
+        raise RuntimeError("Consent banner blocked page interaction")
+
+    driver = GtmProofDriver(collector=consent_blocked_collector)
+    result = await driver.verify(
+        "https://example.com/",
+        {"expected_events": ["page_view"]},
+    )
+    assert result["status"] == "unverifiable"
+    assert "consent" in result["reason"].lower()
+
+
 def test_heal_orchestrator_gtm_proof_and_auto_rollback(monkeypatch):
     PlatformRegistry.clear_cache()
     plugin = PlatformRegistry.get("gtm")

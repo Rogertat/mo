@@ -522,6 +522,13 @@ export type HealableIssueEntry = {
     source_url?: string
     details?: string
     status?: string
+    evidence?: string[]
+    recommendation?: string
+    expected_contract?: Record<string, unknown> | null
+    observed_contract?: Record<string, unknown> | null
+    interaction_filter_key?: string | null
+    gap_code?: string | null
+    prescriptive_mode?: boolean
     element_metadata?: Record<string, unknown>
   }
 }
@@ -612,6 +619,13 @@ export function collectHealableIssueEntries(
           source_url: url,
           details: row.details,
           status: row.status,
+          evidence: row.evidence as string[],
+          recommendation: row.recommendation,
+          expected_contract: row.expected_contract ?? null,
+          observed_contract: row.observed_contract ?? null,
+          interaction_filter_key: row.interactionFilterKey ?? null,
+          gap_code: row.gap_code ?? null,
+          prescriptive_mode: row.prescriptive_mode,
           // Phase 3: the element's address must ride into the heal request — dropping it
           // here silently degraded every Select-All heal to one grouped rule.
           element_metadata: row.element_metadata ?? undefined,

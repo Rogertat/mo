@@ -161,6 +161,7 @@ async def test_preview_classifies_create_reuse_and_already_healed():
     assert preview["extension"]["action"] == "reuse_existing"
     assert preview["extension"]["extension_id"] == "EXfound1"
     assert preview["datastream_binding"]["will_bind"] is True
+    assert preview["mode"] == "simulated"
     assert preview["nothing_to_do"] is False
     assert preview["preview_fingerprint"] == plan_fingerprint(plan)
     # Every plan/summary line is set (the dialog renders these verbatim).
@@ -226,6 +227,27 @@ async def test_preview_warns_when_dataset_is_missing():
     assert preview["datastream_binding"]["will_bind"] is False
     assert preview["datastream_binding"].get("warning") is True
     assert "Save Configuration" in preview["datastream_binding"]["summary"]
+
+
+async def test_preview_reports_simulated_mode_and_blocks_live_bind():
+    from core.platform.aep_websdk.aep_client import MockAEPClient
+
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_page_view"]})
+    preview = await build_aep_heal_preview(
+        ReadOnlyTagsClient(_StubFinderClient()),
+        heal_plan=plan,
+        manifest=None,
+        property_id="PRtest123",
+        datastream_id="c015ad57-f769-4bbc-9583-073cc37a05a4",
+        dataset_id="dataset-1",
+        schema_id="https://ns.adobe.com/x/schemas/s1",
+        aep_client=MockAEPClient(),
+    )
+
+    assert preview["mode"] == "simulated"
+    assert preview["live_binding_blocked"] is True
+    assert preview["datastream_binding"]["mode"] == "simulated"
+    assert preview["datastream_binding"].get("live_required_error")
 
 
 # --------------------------------------------------------------------------- #
@@ -517,6 +539,60 @@ def test_trigger_without_fingerprint_keeps_legacy_behavior(preview_harness, monk
     assert "preview_plan" not in started[0]["config"]["heal_context"]
 
 
+def test_trigger_without_fingerprint_rejected_when_preview_required(
+    preview_harness, monkeypatch
+):
+    """Stage B: AEP_HEAL_PREVIEW_REQUIRED rejects direct apply without fingerprint."""
+    import controllers.autotag_controller as routes
+
+    client, config, _ = preview_harness
+    started = []
+    monkeypatch.setenv("AEP_HEAL_PREVIEW_REQUIRED", "true")
+    monkeypatch.setattr(
+        routes,
+        "HealOrchestrator",
+        lambda: SimpleNamespace(start_heal=lambda **kwargs: started.append(kwargs)),
+    )
+
+    resp = _post_trigger(client, _trigger_body())
+
+    assert resp.status_code == 400
+    assert "preview fingerprint" in resp.json()["detail"].lower()
+    assert started == []
+    assert config.auto_tag_status == "completed"
+
+
+def test_approval_replay_without_fingerprint_regenerates_plan(
+    preview_harness, monkeypatch
+):
+    """Approval replay regenerates preview_plan server-side (no frontend fingerprint)."""
+    import controllers.autotag_controller as routes
+    from core.heal.aep.preview import plan_fingerprint
+
+    client, config, _ = preview_harness
+    started = []
+    monkeypatch.setenv("AEP_HEAL_PREVIEW_REQUIRED", "true")
+    monkeypatch.setattr(
+        routes,
+        "HealOrchestrator",
+        lambda: SimpleNamespace(start_heal=lambda **kwargs: started.append(kwargs)),
+    )
+    monkeypatch.setattr(
+        routes,
+        "consume_approved_request",
+        lambda *args, **kwargs: SimpleNamespace(id=99),
+    )
+
+    body = _trigger_body()
+    body["deploy_request_id"] = 99
+    resp = _post_trigger(client, body)
+
+    assert resp.status_code == 200, resp.text
+    assert len(started) == 1
+    threaded = started[0]["config"]["heal_context"]["preview_plan"]
+    assert threaded["preview_fingerprint"] == plan_fingerprint(threaded)
+
+
 # --------------------------------------------------------------------------- #
 # execute_implementation applies the previewed plan verbatim (plan shown == plan applied)
 # --------------------------------------------------------------------------- #
@@ -581,10 +657,15 @@ async def test_execute_implementation_applies_the_previewed_plan_verbatim(monkey
     )
     monkeypatch.setattr(orchestrator_module, "DatabaseSessionManager", _FakeSessionManager)
 
-    from core.platform.aep_websdk.aep_client import MockAEPClient
+    class FakeLiveAEPClient:
+        mode = "live"
+        is_mock = False
+
+        async def bind_datastream_dataset(self, datastream_id, dataset_id, schema_id=""):
+            return {"bound": True, "datastream_id": datastream_id, "dataset_id": dataset_id}
 
     async def fake_resolve_aep_client(*args, **kwargs):
-        return MockAEPClient(datastream_id="c015ad57-f769-4bbc-9583-073cc37a05a4")
+        return FakeLiveAEPClient()
 
     monkeypatch.setattr(
         "core.platform.aep_websdk.aep_client.resolve_aep_client", fake_resolve_aep_client
@@ -639,3 +720,8 @@ async def test_execute_implementation_applies_the_previewed_plan_verbatim(monkey
     # The temporary threading key never leaks into the persisted heal context.
     manifest_ctx = fake_config.completion_details["aep_heal_manifest"].get("heal_context") or {}
     assert "preview_plan" not in manifest_ctx
+
+    # This execute_implementation branch performs the heal APPLY + publish only.
+    # Runtime verification is deferred/handled elsewhere, so we must never persist
+    # "verified" without evidence.
+    assert fake_config.completion_details["aep_heal_manifest"]["status"] == "published_unverified"

@@ -6,47 +6,42 @@ import logging
 from typing import Any, Dict, List, Set
 
 from core.interaction.discovery.models import RawInteractionCandidate
+from core.interaction.discovery.snapshot_attrs import (
+    SNAPSHOT_ATTRS_FN_JS,
+    merge_attrs_into_element,
+)
 
 logger = logging.getLogger(__name__)
 
 MAX_PER_KIND = 4
 
-_HOVER_SUBTYPE_JS = """() => {
-  const clean = (t) => String(t || '').replace(/\\s+/g, ' ').trim();
-  const __aaCaptureAttrs = (node) => {
-    const id = (node && node.id && String(node.id)) || '';
-    const PREFERRED = ['data-testid', 'data-test', 'data-qa', 'data-tracking', 'data-analytics'];
-    const raw = [];
-    try {
-      for (const a of Array.from((node && node.attributes) || [])) {
-        if (!a || !a.name || a.name.indexOf('data-') !== 0) continue;
-        const val = String(a.value || '');
-        if (!val || val.length > 80) continue;
-        raw.push({ name: a.name, value: val });
-      }
-    } catch (e) {}
-    raw.sort((x, y) => {
-      const px = PREFERRED.indexOf(x.name); const py = PREFERRED.indexOf(y.name);
-      return (px === -1 ? 99 : px) - (py === -1 ? 99 : py);
-    });
-    const data_attrs = {};
-    for (const a of raw.slice(0, 8)) data_attrs[a.name] = a.value;
-    return { id, data_attrs };
-  };
+# Prefer #id / dedicated data-* on the element; crude class fallback is inventory-only.
+_HOVER_SUBTYPE_JS = (
+    "() => {\n"
+    + SNAPSHOT_ATTRS_FN_JS
+    + r"""
+  const clean = (t) => String(t || '').replace(/\s+/g, ' ').trim();
   const out = [];
   const seen = new Set();
   const push = (el, interaction_kind, extra) => {
     if (!el || seen.has(el)) return;
     seen.add(el);
     const tag = (el.tagName || '').toLowerCase();
+    const attrs = __aaCaptureAttrs(el);
     let selector = tag;
-    if (el.id) selector += '#' + el.id;
-    else if (el.className && typeof el.className === 'string') {
-      const cls = el.className.trim().split(/\\s+/).slice(0, 2).join('.');
-      if (cls) selector += '.' + cls;
+    if (attrs.id) selector += '#' + attrs.id;
+    else {
+      const preferred = Object.keys(attrs.data_attrs || {});
+      if (preferred.length) {
+        const name = preferred[0];
+        const val = String(attrs.data_attrs[name]).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+        selector = tag + '[' + name + '="' + val + '"]';
+      } else if (el.className && typeof el.className === 'string') {
+        const cls = el.className.trim().split(/\s+/).slice(0, 2).join('.');
+        if (cls) selector += '.' + cls;
+      }
     }
     const text = clean(el.innerText || el.textContent || el.getAttribute('aria-label') || '');
-    const attrs = __aaCaptureAttrs(el);
     out.push({
       tag,
       text: text.slice(0, 120),
@@ -82,6 +77,7 @@ _HOVER_SUBTYPE_JS = """() => {
   });
   return out;
 }"""
+)
 
 
 async def collect_hover_subtype_candidates(
@@ -111,16 +107,11 @@ async def collect_hover_subtype_candidates(
         text = str(row.get("text") or "").strip()
         if not selector and not text:
             continue
-        element = {
-            "tag": row.get("tag"),
-            "text": text,
-            "selector": selector,
-        }
-        from core.interaction.discovery.snapshot_attrs import merge_attrs_into_element
-
         element = merge_attrs_into_element(
             {
-                **element,
+                "tag": row.get("tag"),
+                "text": text,
+                "selector": selector,
                 "id": row.get("id"),
                 "data_attrs": row.get("data_attrs"),
             }

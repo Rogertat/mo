@@ -8,9 +8,13 @@ from typing import Any, Dict, List, Optional
 from core.contract.generator import TrackingContract
 
 # Suggested heal UI copy when audit could not prove CSS uniqueness (Phase 4).
+# Prefer #id or dedicated data-* (data-adobe-id / data-analytics-id / data-track)
+# on the interacting element — never shared parents or generic class selectors.
 WEAK_SELECTOR_WARNING = (
     "Auto Heal can update Launch rules for this interaction, but the CSS selector "
-    "could not be verified unique. The rule may match multiple elements."
+    "could not be verified unique. Prefer a unique id or data-adobe-id / "
+    "data-analytics-id / data-track attribute on the element so the Launch rule "
+    "targets only that interaction."
 )
 
 # Phone / WhatsApp / back-to-top always use href/class family selectors.
@@ -23,7 +27,11 @@ def is_family_scoped_filter_key(interaction_filter_key: str) -> bool:
 
 
 def element_selector_is_weak(element: Optional[Dict[str, Any]] = None) -> bool:
-    """True when the audit stamped a non-unique or position-fallback CSS address."""
+    """True when the audit stamped a non-unique or position-fallback CSS address.
+
+    ``selector_source="landmark"`` (e.g. ``footer a.logo-link``) is intentionally
+    not weak: it is uniqueness-verified and stable enough for inject heal.
+    """
     element = element or {}
     if element.get("selector_unique") is False:
         return True
@@ -215,6 +223,17 @@ def build_datalayer_push_condition_source(
     return ""
 
 
+# P2-REQ-005: non-Analytics control marker for injected pushes. Never mapped to
+# an Analytics variable; used only for correlation in proof/duplicate checks.
+HEAL_CORRELATION_FIELD = "healCorrelationId"
+
+
+def contract_prohibits_extra_payload_fields(contract: TrackingContract) -> bool:
+    """True when the customer contract forbids adding control fields to pushes."""
+    provenance = contract.provenance if isinstance(contract.provenance, dict) else {}
+    return provenance.get("prohibit_extra_payload_fields") is True
+
+
 def build_heal_click_push_source(
     contract: TrackingContract,
     element: Optional[Dict[str, Any]] = None,
@@ -235,6 +254,13 @@ def build_heal_click_push_source(
     event_name = json.dumps(raw_event)
     root_json = json.dumps(root)
     category_json = json.dumps(category)
+    correlation_line = ""
+    if not contract_prohibits_extra_payload_fields(contract):
+        correlation_line = (
+            f"payload.{HEAL_CORRELATION_FIELD} = 'xdrh-' + "
+            "Date.now().toString(36) + '-' + "
+            "Math.random().toString(36).slice(2, 8);\n"
+        )
     return (
         "var el = event && event.element;\n"
         "var text = '';\n"
@@ -244,6 +270,7 @@ def build_heal_click_push_source(
         "}\n"
         f"var payload = {{ event: {event_name}, {root_json}: "
         f"{{ label: text, category: {category_json}, subtype: {category_json} }} }};\n"
+        f"{correlation_line}"
         "window.adobeDataLayer = window.adobeDataLayer || [];\n"
         "window.adobeDataLayer.push(payload);"
     )
@@ -253,14 +280,20 @@ def stamp_heal_rule_scope_on_metric(
     metric: Dict[str, Any],
     contract: TrackingContract,
     element: Optional[Dict[str, Any]] = None,
+    heal_row: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Attach element selector and datalayer condition metadata to a heal metric."""
+    """Attach explicit trigger decision and scoped component metadata to a metric."""
     result = dict(metric)
     meta = dict(result.get("metadata") or {}) if isinstance(result.get("metadata"), dict) else {}
     element = element or {}
+    heal_row = heal_row or {}
     filter_key = str(contract.interaction_filter_key or "").strip().lower()
     selector = resolve_element_selector_for_heal(filter_key, element)
     condition = build_datalayer_push_condition_source(contract, element)
+    from core.heal.launch.core.trigger_mode import decide_trigger_mode
+
+    decision = decide_trigger_mode(heal_row, contract, element)
+    meta.update(decision)
 
     if element.get("selector_unique") is not None:
         meta["selector_unique"] = bool(element.get("selector_unique"))
@@ -284,12 +317,20 @@ def stamp_heal_rule_scope_on_metric(
     ):
         meta.pop("element_selector", None)
 
-    if condition:
+    if condition and decision["trigger_mode"] != "inject":
+        # Listen rules use the CDL condition filter. Blocked preview rows keep the
+        # candidate so the UI can show what a listen rule would gate on.
         meta["heal_condition_source"] = condition
+    else:
+        meta.pop("heal_condition_source", None)
     push_source = build_heal_click_push_source(contract, element)
-    if selector and push_source:
+    if (
+        decision["trigger_mode"] == "inject"
+        and selector
+        and push_source
+    ):
         meta["heal_datalayer_push_source"] = push_source
-    elif not selector:
+    else:
         meta.pop("heal_datalayer_push_source", None)
     if meta:
         result["metadata"] = meta
@@ -345,9 +386,11 @@ def rule_deploy_action_summary(rule_name: str) -> Dict[str, str]:
 
 
 __all__ = [
+    "HEAL_CORRELATION_FIELD",
     "WEAK_SELECTOR_WARNING",
     "build_datalayer_push_condition_source",
     "build_heal_click_push_source",
+    "contract_prohibits_extra_payload_fields",
     "collect_heal_selector_warnings",
     "element_selector_is_weak",
     "is_family_scoped_filter_key",

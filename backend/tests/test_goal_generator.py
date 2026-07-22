@@ -68,6 +68,21 @@ def test_dedupe_same_subtype_contracts():
     assert len(deduped) == 1
 
 
+def test_dedupe_keeps_sibling_contracts_with_distinct_discovery_ids():
+    first = _phone_contract()
+    second = _phone_contract()
+    second.discovery_id = "discovery-phone-2"
+    second.scenario_id = "cta_interaction_second"
+    deduped = dedupe_contracts([first, second])
+    assert len(deduped) == 2
+    result = generate_from_contract_dicts(
+        [first.to_api_dict(), second.to_api_dict()],
+        dedupe=True,
+    )
+    assert result["metric_count"] == 2
+    assert result["metrics"][0]["metric_id"] != result["metrics"][1]["metric_id"]
+
+
 def test_generated_goals_match_click_to_phone_row():
     contract = _phone_contract()
     goals = generate_goal_tree_from_contracts([contract])

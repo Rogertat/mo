@@ -726,6 +726,8 @@ async def _evaluate_probe_interaction_core(
                 if capture.datalayer_pushes or capture.beacons:
                     healed["observed_contract"] = {
                         "datalayer_pushes": list(capture.datalayer_pushes),
+                        "datalayer_candidates": list(capture.datalayer_candidates),
+                        "capture_window": dict(capture.capture_window),
                         "beacons": [
                             {"url": b.url, "post_data": b.post_data} for b in capture.beacons
                         ],
@@ -761,9 +763,38 @@ async def _evaluate_probe_interaction_core(
                 "Site must push a data-layer interaction event on this click; "
                 "blueprint fallback is disabled."
             )
+            # Keep the audit verdict grounded in observed site behavior (FAIL and
+            # no expected_event_name), but expose a non-empty Adobe Launch
+            # blueprint as the Technical Fix source. Empty event names and other
+            # platforms retain the explicit site-event-only policy.
+            if (
+                _is_adobe_launch_platform(platform)
+                and blueprint_event
+                and interaction_filter_key in {"dropdown", "search"}
+            ):
+                try:
+                    contract_payload = expected.to_api_dict()
+                    discovery_id = str(element.get("discovery_id") or "").strip()
+                    if discovery_id:
+                        contract_payload["discovery_id"] = discovery_id
+                    if scenario_id:
+                        contract_payload["scenario_id"] = scenario_id
+                    scenario["expected_contract"] = contract_payload
+                    scenario["recommendation"] = (
+                        "Site must push a data-layer interaction event on this click; "
+                        "the blueprint contract is available for review before heal deployment."
+                    )
+                    evidence.append(
+                        "Blueprint expected_contract attached for reviewed Technical Fix only"
+                    )
+                    scenario["evidence"] = evidence
+                except Exception:
+                    pass
             if capture.datalayer_pushes:
                 scenario["observed_contract"] = {
                     "datalayer_pushes": list(capture.datalayer_pushes),
+                    "datalayer_candidates": list(capture.datalayer_candidates),
+                    "capture_window": dict(capture.capture_window),
                     "beacons": [
                         {"url": b.url, "post_data": b.post_data} for b in capture.beacons
                     ],
@@ -848,6 +879,8 @@ async def _evaluate_probe_interaction_core(
         if capture.datalayer_pushes:
             scenario["observed_contract"] = {
                 "datalayer_pushes": list(capture.datalayer_pushes),
+                "datalayer_candidates": list(capture.datalayer_candidates),
+                "capture_window": dict(capture.capture_window),
                 "beacons": [
                     {"url": b.url, "post_data": b.post_data} for b in capture.beacons
                 ],
@@ -1215,6 +1248,8 @@ def enrich_form_scenario_prescriptive(
 
     beacons: List[Dict[str, str]] = []
     pushes: List[Dict[str, Any]] = []
+    capture_candidates: List[Dict[str, Any]] = []
+    capture_window: Dict[str, Any] = {}
     for hit in hits or []:
         if not isinstance(hit, dict):
             continue
@@ -1230,6 +1265,13 @@ def enrich_form_scenario_prescriptive(
         hit_event = str(hit.get("event") or hit.get("eventName") or "").strip()
         if hit_event:
             pushes.append({"event": hit_event})
+        raw_candidates = hit.get("datalayer_candidates")
+        if isinstance(raw_candidates, list):
+            capture_candidates.extend(
+                dict(item) for item in raw_candidates if isinstance(item, dict)
+            )
+        if isinstance(hit.get("capture_window"), dict):
+            capture_window.update(hit["capture_window"])
 
     for push in datalayer_pushes or []:
         if isinstance(push, dict):
@@ -1300,7 +1342,12 @@ def enrich_form_scenario_prescriptive(
             "fallback is disabled."
         )
         if pushes:
-            scenario["observed_contract"] = {"datalayer_pushes": pushes, "beacons": beacons}
+            scenario["observed_contract"] = {
+                "datalayer_pushes": pushes,
+                "datalayer_candidates": capture_candidates,
+                "capture_window": capture_window,
+                "beacons": beacons,
+            }
         return scenario
 
     expected = site_expected
@@ -1339,6 +1386,8 @@ def enrich_form_scenario_prescriptive(
     if phase_pushes or pushes:
         scenario["observed_contract"] = {
             "datalayer_pushes": phase_pushes or pushes,
+            "datalayer_candidates": capture_candidates,
+            "capture_window": capture_window,
             "beacons": beacons,
         }
     return scenario
@@ -1849,6 +1898,14 @@ def enrich_cta_scenario_prescriptive(
 
     beacons = list(link_beacons or [])
     pushes = list(getattr(worker_result, "datalayer_pushes", None) or [])
+    candidates = list(getattr(worker_result, "datalayer_candidates", None) or [])
+    capture_window = dict(getattr(worker_result, "capture_window", None) or {})
+    if candidates:
+        pushes = [
+            dict(candidate["payload"])
+            for candidate in candidates
+            if isinstance(candidate, dict) and isinstance(candidate.get("payload"), dict)
+        ]
     observed = build_observed_tracking(beacons=beacons, datalayer_pushes=pushes)
     if observed.tracking_count == 0 and int(getattr(worker_result, "tracking_calls", 0) or 0) == 0:
         observed = build_observed_tracking(datalayer_pushes=pushes)
@@ -1890,12 +1947,15 @@ def enrich_cta_scenario_prescriptive(
             if pushes or beacons:
                 healed["observed_contract"] = {
                     "datalayer_pushes": pushes,
+                    "datalayer_candidates": candidates,
+                    "capture_window": capture_window,
                     "beacons": beacons,
                 }
             return healed
         evidence = list(scenario.get("evidence") or [])
         evidence.append(
-            "No usable site interaction event crawled; blueprint fallback disabled"
+            "No usable site interaction event crawled; attaching blueprint "
+            "expected_contract for per-element heal only"
         )
         scenario["evidence"] = evidence
         scenario["status"] = "FAIL"
@@ -1905,9 +1965,21 @@ def enrich_cta_scenario_prescriptive(
         scenario["expected_event_source"] = SOURCE_NO_SITE_EVENT
         scenario["interaction_filter_key"] = filter_key
         scenario["element_metadata"] = element_metadata
+        # Keep audit FAIL (no site event), but expose the blueprint contract so
+        # Launch heal can still create a selector-scoped rule for this element.
+        try:
+            contract_payload = expected.to_api_dict()
+            if discovery_id:
+                contract_payload["discovery_id"] = discovery_id
+            scenario_id = str(scenario.get("scenario_id") or "").strip()
+            if scenario_id:
+                contract_payload["scenario_id"] = scenario_id
+            scenario["expected_contract"] = contract_payload
+        except Exception:
+            pass
         scenario["recommendation"] = (
             "Site must push a data-layer interaction event on this click; "
-            "blueprint fallback is disabled."
+            "heal can deploy the blueprint contract scoped to this element."
         )
         scenario["ui_details"] = build_cta_prescriptive_ui_details(
             status="FAIL",
@@ -1940,6 +2012,8 @@ def enrich_cta_scenario_prescriptive(
     if pushes:
         scenario["observed_contract"] = {
             "datalayer_pushes": pushes,
+            "datalayer_candidates": candidates,
+            "capture_window": capture_window,
             "beacons": beacons,
         }
     return scenario

@@ -47,7 +47,10 @@ export function combineVerificationWithProofStatus(
   proofLayers?: AnalyticsProofLayers
 ): HealVerificationStatus {
   const rank: Record<HealVerificationStatus, number> = {
+    published_unverified: -2,
+    verifying: -1,
     pending: -1,
+    inconclusive: 0,
     failed: 0,
     partial: 1,
     verified: 2,

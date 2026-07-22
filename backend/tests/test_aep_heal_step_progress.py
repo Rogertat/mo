@@ -158,10 +158,21 @@ async def test_execute_implementation_heal_branch_uses_short_steps_and_finalizes
     )
     monkeypatch.setattr(autotag_main, "DatabaseSessionManager", _FakeSessionManager)
 
-    from core.platform.aep_websdk.aep_client import MockAEPClient
+    class FakeLiveAEPClient:
+        """Live-flagged AEP client for this test.
+
+        The test asserts heal progress wiring; it should not be blocked by strict-live
+        binding safety checks (those are covered by separate unit tests).
+        """
+
+        mode = "live"
+        is_mock = False
+
+        async def bind_datastream_dataset(self, datastream_id, dataset_id, schema_id=""):
+            return {"bound": True, "datastream_id": datastream_id, "dataset_id": dataset_id}
 
     async def fake_resolve_aep_client(*args, **kwargs):
-        return MockAEPClient(datastream_id="c015ad57-f769-4bbc-9583-073cc37a05a4")
+        return FakeLiveAEPClient()
 
     monkeypatch.setattr("core.platform.aep_websdk.aep_client.resolve_aep_client", fake_resolve_aep_client)
 

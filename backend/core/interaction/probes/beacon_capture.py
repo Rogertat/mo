@@ -8,7 +8,7 @@ import re
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urlparse, parse_qs
 
 from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
@@ -250,6 +250,8 @@ def beacon_positively_rejected(beacon: "CapturedBeacon") -> bool:
 class CaptureResult:
     beacons: List[CapturedBeacon] = field(default_factory=list)
     datalayer_pushes: List[Dict[str, Any]] = field(default_factory=list)
+    datalayer_candidates: List[Dict[str, Any]] = field(default_factory=list)
+    capture_window: Dict[str, Any] = field(default_factory=dict)
 
     @property
     def tracking_count(self) -> int:
@@ -282,6 +284,39 @@ async def _read_datalayer_pushes(page) -> List[Dict[str, Any]]:
     if not isinstance(pushes, list):
         return []
     return [push for push in pushes if isinstance(push, dict)]
+
+
+async def _read_datalayer_candidates(page) -> List[Dict[str, Any]]:
+    try:
+        entries = await page.evaluate("() => window.__healProofCaptureEntries || []")
+    except Exception:
+        return []
+    if not isinstance(entries, list):
+        return []
+    return [
+        dict(entry)
+        for entry in entries
+        if isinstance(entry, dict) and isinstance(entry.get("payload"), dict)
+    ]
+
+
+async def _read_page_monotonic_ms(page) -> float:
+    try:
+        value = await page.evaluate(
+            "() => window.performance && typeof window.performance.now === 'function' "
+            "? window.performance.now() : 0"
+        )
+        return float(value or 0)
+    except Exception:
+        return 0.0
+
+
+async def _read_capture_sequence(page) -> int:
+    try:
+        value = await page.evaluate("() => Number(window.__healProofCaptureSequence || 0)")
+        return int(value or 0)
+    except Exception:
+        return 0
 
 
 async def _read_sendbeacon_count(page) -> int:
@@ -381,6 +416,8 @@ async def capture_tracking_during(
         await quiesce_tracking_traffic(page)
     before_pushes = await _read_datalayer_pushes(page)
     before_count = len(before_pushes)
+    candidate_before_count = await _read_capture_sequence(page)
+    start_monotonic_ms = await _read_page_monotonic_ms(page)
     sendbeacon_before = await _read_sendbeacon_count(page)
     beacons: List[CapturedBeacon] = []
     # Best (lowest) observed HTTP status per beacon URL — the Edge 'delivery receipt'. Only used to
@@ -469,7 +506,27 @@ async def capture_tracking_during(
 
     after_pushes = await _read_datalayer_pushes(page)
     new_pushes = after_pushes[before_count:] if len(after_pushes) > before_count else []
-    return CaptureResult(beacons=beacons, datalayer_pushes=new_pushes)
+    after_candidates = await _read_datalayer_candidates(page)
+    candidate_after_count = await _read_capture_sequence(page)
+    new_candidates = [
+        entry
+        for entry in after_candidates
+        if int(entry.get("index", -1)) >= candidate_before_count
+        and int(entry.get("index", -1)) < candidate_after_count
+        and entry.get("capture_kind") != "existing"
+    ]
+    end_monotonic_ms = await _read_page_monotonic_ms(page)
+    return CaptureResult(
+        beacons=beacons,
+        datalayer_pushes=new_pushes,
+        datalayer_candidates=new_candidates,
+        capture_window={
+            "before_count": candidate_before_count,
+            "after_count": candidate_after_count,
+            "start_monotonic_ms": start_monotonic_ms,
+            "end_monotonic_ms": end_monotonic_ms,
+        },
+    )
 
 
 async def count_tracking_during(page, action: Callable, *, settle_seconds: float = 1.5) -> int:
