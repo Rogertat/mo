@@ -980,6 +980,22 @@ def _scoped_heal_display_name(label: str, section_heading: str = "") -> str:
     return _clean_rule_label(combined, max_len=50)
 
 
+def _scoped_analytics_interaction_name(label: str, section_heading: str = "") -> str:
+    """Human name stamped into ``web.webInteraction.name`` for a scoped heal.
+
+    Duplicate CTA labels (e.g. six "Apply Now" buttons) must carry section/product context
+    in the Edge payload — Launch rule names alone are not visible in analytics reporting.
+    """
+    return _scoped_heal_display_name(label, section_heading)
+
+
+def _scoped_data_element_name(recipe_de_name: str, display_name: str, selector: str) -> str:
+    """Unique XDM data-element name per scoped element (shared recipe DE would collide names)."""
+    base = str(recipe_de_name or "AEP Heal - XDM").strip() or "AEP Heal - XDM"
+    display = _clean_rule_label(display_name, max_len=40)
+    return f"{base}: {display} [{_selector_hash(selector)}]"
+
+
 # Per-element click-family heals need selector + labels so scoped rules can be named and deployed.
 _SCOPED_CLICK_METADATA_TRIGGERS = frozenset(
     {"click", "dropdown", "location", "mouseover", "tabclick", "popupclick"}
@@ -1075,7 +1091,8 @@ def scoped_click_metadata_is_heal_ready(meta: Dict[str, Any]) -> bool:
     selector = str(meta.get("selector") or "").strip()
     control_label = str(meta.get("control_label") or "").strip()
     section = str(meta.get("section_heading") or meta.get("nearest_heading") or "").strip()
-    return bool(selector and control_label and section)
+    product = str(meta.get("product") or meta.get("data_product") or "").strip()
+    return bool(selector and control_label and (section or product))
 
 
 def _scoped_event_selector(trigger: str, selector: str) -> str:
@@ -1236,19 +1253,37 @@ def build_aep_heal_plan(
                 (meta or {}).get("section_heading") or (meta or {}).get("nearest_heading") or ""
             ).strip()
             fix_trigger = effective_trigger if recipe_id == "aep_internal_search_classified" else trigger
-            fixes.append({
+            product = str(
+                (meta or {}).get("product")
+                or (meta or {}).get("data_product")
+                or ""
+            ).strip()
+            context = section or product.replace("-", " ").replace("_", " ").title()
+            display = _scoped_analytics_interaction_name(str(label), context)
+            fix_payload = {
                 "scenario_id": sid,
                 "recipe_id": recipe_id,
                 **recipe,
                 "trigger": fix_trigger,
                 # Name hashes the ROW's selector (the element's identity); the deployed
                 # trigger may fire on a derived selector (focus -> fields inside the form).
-                "rule_name": build_scoped_rule_name(str(label), selector, scoped_kind, section),
+                "rule_name": build_scoped_rule_name(str(label), selector, scoped_kind, context),
                 "element_selector": event_selector,
                 "control_label": _clean_rule_label(label),
-                "section_heading": section,
+                "section_heading": context,
                 "interaction_category": scoped_kind,
-            })
+            }
+            # When the same CTA text appears in multiple sections (Apply Now × N), bake the
+            # section into webInteraction.name AND use a per-element XDM data element — a
+            # shared recipe DE would stamp every scoped rule with the first element's name.
+            if context and str(recipe.get("web_interaction_name") or "") == CLICK_NAME_TOKEN:
+                fix_payload["web_interaction_name"] = display
+                fix_payload["data_element_name"] = _scoped_data_element_name(
+                    str(recipe.get("data_element_name") or ""),
+                    display,
+                    selector,
+                )
+            fixes.append(fix_payload)
             continue
 
         # Grouped fallback: one rule per recipe (pre-Phase-3 behavior).

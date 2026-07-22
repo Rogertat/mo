@@ -446,9 +446,41 @@ def test_popup_heal_fans_out_scoped_rules_per_apply_now():
     names = {fix["rule_name"] for fix in plan["fixes"]}
     assert len(names) == 2
     assert all(name.startswith("AEP Heal - Pop up:") for name in names)
+    # Distinct Edge payloads: section baked into webInteraction.name + unique XDM DEs
+    interaction_names = {fix["web_interaction_name"] for fix in plan["fixes"]}
+    assert interaction_names == {"Apply Now | Savings Account", "Apply Now | Home Loan"}
+    de_names = {fix["data_element_name"] for fix in plan["fixes"]}
+    assert len(de_names) == 2
+    assert all(name.startswith("AEP Heal - Pop up XDM:") for name in de_names)
+    assert all("[" in name and "]" in name for name in de_names)
 
 
-def test_stamp_heal_supported_popup_tracking_requires_section():
+def test_popup_heal_uses_product_when_section_missing():
+    plan = build_aep_heal_plan(
+        {},
+        {
+            "scenario_ids": ["popup_tracking"],
+            "heal_rows": [
+                {
+                    "scenario_id": "popup_tracking",
+                    "interaction_filter_key": "popup",
+                    "element_metadata": {
+                        "selector": "button[data-product='savings']",
+                        "control_label": "Apply Now",
+                        "product": "savings",
+                    },
+                }
+            ],
+        },
+    )
+    assert len(plan["fixes"]) == 1
+    fix = plan["fixes"][0]
+    assert fix["web_interaction_name"] == "Apply Now | Savings"
+    assert fix["data_element_name"].startswith("AEP Heal - Pop up XDM:")
+    assert "Apply Now | Savings" in fix["data_element_name"]
+
+
+def test_stamp_heal_supported_popup_tracking_requires_section_or_product():
     from core.heal.aep.plan import stamp_heal_supported
 
     ready = stamp_heal_supported(
@@ -465,7 +497,21 @@ def test_stamp_heal_supported_popup_tracking_requires_section():
     )
     assert ready[0]["heal_supported"] is True
 
-    missing_section = stamp_heal_supported(
+    ready_via_product = stamp_heal_supported(
+        [
+            {
+                "scenario_id": "popup_tracking",
+                "element_metadata": {
+                    "control_label": "Apply Now",
+                    "selector": "button[data-product='savings']",
+                    "product": "savings",
+                },
+            }
+        ]
+    )
+    assert ready_via_product[0]["heal_supported"] is True
+
+    missing_context = stamp_heal_supported(
         [
             {
                 "scenario_id": "popup_tracking",
@@ -476,4 +522,4 @@ def test_stamp_heal_supported_popup_tracking_requires_section():
             }
         ]
     )
-    assert missing_section[0]["heal_supported"] is False
+    assert missing_context[0]["heal_supported"] is False

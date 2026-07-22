@@ -533,6 +533,8 @@ async def _gather_popup_opener_controls(page) -> List[tuple[Any, str, str, Dict[
             meta = dict(modal_meta or {})
             if section_hint and not meta.get("section_title"):
                 meta["section_title"] = section_hint
+            if product and not meta.get("product"):
+                meta["product"] = product
             ordered.append((control, label, tag, meta))
             if dedupe_key:
                 seen.add(dedupe_key)
@@ -621,6 +623,7 @@ async def _run_popup_trigger_subtype(
                 expanded = await control.get_attribute("aria-expanded")
                 from core.interaction.element_selector import stamp_live_selector_on_element
 
+                product = str(modal_meta.get("product") or "").strip()
                 element = await stamp_live_selector_on_element(
                     control,
                     {
@@ -628,6 +631,7 @@ async def _run_popup_trigger_subtype(
                         "control_label": control_label,
                         "section_heading": section_heading,
                         "nearest_heading": section_heading,
+                        "product": product,
                         "tag": tag,
                         "interaction_kind": "popup",
                     },
@@ -658,6 +662,7 @@ async def _run_popup_trigger_subtype(
                             "control_label": control_label,
                             "section_heading": section_heading,
                             "nearest_heading": section_heading,
+                            "product": product,
                             "selector": selector,
                             "interaction_kind": "popup",
                         },

@@ -156,6 +156,9 @@ def _attach_element_metadata(
     if section:
         meta["section_heading"] = section[:120]
         meta["nearest_heading"] = section[:120]
+    product = str(element.get("product") or "").strip()
+    if product and not meta.get("product"):
+        meta["product"] = product[:80]
     form_heading = str(element.get("form_heading") or "").strip()
     if form_heading:
         meta["form_heading"] = form_heading[:120]
