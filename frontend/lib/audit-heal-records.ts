@@ -1163,7 +1163,9 @@ export function mergeHealRecordsFromBackend(
         scenarioIds: prior?.scenarioIds?.length ? prior.scenarioIds : scenarioIds,
         platform: prior?.platform || platform,
         configId: configId || prior?.configId,
-        healedAt: prior?.healedAt || healedAt,
+        healedAt: preserveLocalActiveHeal
+          ? prior?.healedAt || healedAt
+          : healedAt || prior?.healedAt,
         history,
         category: rowResult?.category
           ? String(rowResult.category)
@@ -1206,8 +1208,11 @@ export function mergeHealRecordsFromBackend(
           : rolledBack
             ? undefined
             : implId || prior?.implementationId,
-        rolledBack: rolledBack ? true : preserveLocalActiveHeal ? prior?.rolledBack : prior?.rolledBack,
-        rolledBackAt: rolledBack ? rolledBackAt : prior?.rolledBackAt,
+        // A new successful heal must clear a leftover local rolledBack=true;
+        // previously both ternary branches kept prior.rolledBack forever, so
+        // Auto Heal Now stayed visible after re-heal + VERIFIED.
+        rolledBack: Boolean(rolledBack),
+        rolledBackAt: rolledBack ? rolledBackAt : undefined,
       }
     }
   }
