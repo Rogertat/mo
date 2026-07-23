@@ -24,9 +24,11 @@ def _client_is_simulated(client: Any) -> bool:
         return False
     if bool(getattr(client, "is_mock", False)):
         return True
+    # Prefer the wrapped live/mock client (e.g. ReadOnlyTagsClient._inner) so we never
+    # need to getattr write-guarded attributes on the wrapper after a live inner check.
     inner = getattr(client, "_inner", None)
-    if inner is not None and inner is not client and _client_is_simulated(inner):
-        return True
+    if inner is not None and inner is not client:
+        return _client_is_simulated(inner)
     mode = str(getattr(client, "mode", "") or "").strip().lower()
     return mode == "mock"
 

@@ -3467,6 +3467,66 @@ async def run_cta_tracking_analysis_with_page(
                             f"(owned by phone/whatsapp probe)"
                         )
                     continue
+                # Modal / dialog openers are owned by popup_overlay_probe — probing them as
+                # card_click / button_click duplicates the same View Profile / Apply Now row.
+                try:
+                    from core.interaction.probes.popup_overlay_probe import (
+                        looks_like_popup_modal_opener,
+                    )
+
+                    btn_cls = ""
+                    btn_tag = ""
+                    btn_attrs: Dict[str, str] = {}
+                    try:
+                        facts = await btn.evaluate(
+                            """(el) => ({
+                              tag: (el.tagName || '').toLowerCase(),
+                              cls: String(el.className || ''),
+                              leader: el.getAttribute('data-leader-id') ||
+                                ((el.closest && el.closest('[data-leader-id]'))
+                                  ? el.closest('[data-leader-id]').getAttribute('data-leader-id')
+                                  : '') || '',
+                              product: el.getAttribute('data-product') || '',
+                              applyModal: el.getAttribute('data-apply-modal') || '',
+                              modal: el.getAttribute('data-modal') || '',
+                              popup: el.getAttribute('data-popup') || '',
+                              bsToggle: el.getAttribute('data-bs-toggle') || '',
+                              toggle: el.getAttribute('data-toggle') || '',
+                            })"""
+                        ) or {}
+                        btn_cls = str(facts.get("cls") or "")
+                        btn_tag = str(facts.get("tag") or "")
+                        btn_attrs = {
+                            "data-leader-id": str(facts.get("leader") or ""),
+                            "data-product": str(facts.get("product") or ""),
+                            "data-apply-modal": str(facts.get("applyModal") or ""),
+                            "data-modal": str(facts.get("modal") or ""),
+                            "data-popup": str(facts.get("popup") or ""),
+                            "data-bs-toggle": str(facts.get("bsToggle") or ""),
+                            "data-toggle": str(facts.get("toggle") or ""),
+                        }
+                    except Exception:
+                        btn_cls = str(element_metadata.get("class") or "")
+                        btn_tag = str(element_metadata.get("tag") or "")
+                    section_for_check = str(
+                        element_metadata.get("section_heading")
+                        or element_metadata.get("nearest_heading")
+                        or ""
+                    )
+                    if looks_like_popup_modal_opener(
+                        label=f"{btn_label} {section_for_check}".strip(),
+                        class_name=btn_cls,
+                        attrs=btn_attrs,
+                        tag=btn_tag,
+                    ):
+                        if audit_logger:
+                            audit_logger.info(
+                                f"AEP CTA button {i+1} skipped: popup/modal opener "
+                                f"'{btn_label}' (owned by popup probe)"
+                            )
+                        continue
+                except Exception:
+                    pass
                 label_key = btn_label.strip().lower()
                 if _should_skip_repeat_failure(
                     label_key, last_failed_label, consecutive_same_label_failures
