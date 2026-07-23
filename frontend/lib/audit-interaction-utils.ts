@@ -1545,7 +1545,6 @@ function isInfrastructureScenarioId(scenarioId?: string): boolean {
     "multiple_report_suite",
     "multiple_server_calls",
     "aep_config_id",
-    "aep_interact_ee",
     "aep_page_view",
     "gtm_tag_presence",
     "gtm_library_validation",

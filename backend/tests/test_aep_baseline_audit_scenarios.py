@@ -20,10 +20,6 @@ def _baseline_scenarios():
             "status": "WARN",
         },
         {
-            "scenario_id": "aep_interact_ee",
-            "status": "FAIL",
-        },
-        {
             "scenario_id": "aep_config_id",
             "status": "WARN",
         },
@@ -47,7 +43,6 @@ def test_infrastructure_filter_preserves_aep_baseline_ids():
     ids = {s["scenario_id"] for s in filtered}
     assert ids == {
         "aep_alloy_launch",
-        "aep_interact_ee",
         "aep_config_id",
         "aep_page_view",
         "button_click_tracking",
@@ -68,10 +63,9 @@ def test_scope_filter_keeps_aep_baseline_when_only_cta_scoped():
         always_keep_scenario_ids=AEP_BASELINE_SCENARIO_IDS,
     )
     ids = {s["scenario_id"] for s in filtered}
-    assert "aep_interact_ee" in ids
     assert "aep_page_view" in ids
     assert "button_click_tracking" in ids
-    assert len(ids) == 5
+    assert len(ids) == 4
 
 
 def test_scope_filter_drops_cta_when_not_in_scope_but_keeps_baseline():
@@ -96,8 +90,8 @@ def test_ensure_aep_scenario_results_adds_fallback_when_empty():
     assert rows[0]["status"] == "FAIL"
 
 
-def test_ee_interact_active_passes_for_demdex_interact_url():
-    """Luma-style traffic: demdex /ee/v1/interact must PASS aep_ee_interact_active."""
+def test_page_load_baseline_emits_alloy_config_and_page_view_only():
+    """Page Load keeps alloy + config + page view; ee/interact noise rows are omitted."""
     engine = AepWebSdkAuditEngine(None)
     detection = {
         "websdk_detected_via_ee": True,
@@ -118,9 +112,13 @@ def test_ee_interact_active_passes_for_demdex_interact_url():
         "xdm_payloads": [],
     }
     rows = engine._generate_aep_scenario_results(detection, None, None, None)
-    interact_row = next(r for r in rows if r["scenario_id"] == "aep_ee_interact_active")
-    assert interact_row["status"] == "PASS"
-    assert "1 /ee interact" in interact_row["details"]
+    ids = {r["scenario_id"] for r in rows}
+    assert {"aep_alloy_launch", "aep_config_id", "aep_page_view"} <= ids
+    assert "aep_ee_interact_active" not in ids
+    assert "aep_interact_ee" not in ids
+    assert "aep_ee_events_present" not in ids
+    page_view = next(r for r in rows if r["scenario_id"] == "aep_page_view")
+    assert page_view["status"] == "PASS"
 
 
 def test_click_tracking_aggregate_omitted_when_per_button_cta_ran():
