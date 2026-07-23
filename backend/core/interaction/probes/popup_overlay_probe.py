@@ -52,6 +52,104 @@ _POPUP_TRIGGER_TEXT_RE = re.compile(
 
 _POPUP_OPENER_STAMP_ATTR = "data-audit-popup-opener"
 
+# Explicit modal-wiring attrs (shared by CTA skip + popup discovery).
+_POPUP_MODAL_ATTR_KEYS = (
+    "data-modal",
+    "data-popup",
+    "data-dialog",
+    "data-modal-open",
+    "data-open-modal",
+    "data-popup-open",
+    "data-modal-target",
+    "data-popup-target",
+    "data-popup-trigger",
+    "data-modal-trigger",
+    "data-apply-modal",
+    "data-bs-toggle",
+    "data-toggle",
+)
+
+
+def looks_like_popup_modal_opener(
+    *,
+    label: str = "",
+    class_name: str = "",
+    attrs: Optional[Dict[str, Any]] = None,
+    tag: str = "",
+) -> bool:
+    """True when a control opens a modal/dialog (popup probe owns it, not card_click/CTA).
+
+    Leadership ``View Profile`` / product ``Apply Now`` cards are modal openers; classifying
+    them again as card_click duplicates the same physical interaction in audit results.
+    """
+    text = str(label or "").strip()
+    cls = str(class_name or "").lower()
+    attr_map = {
+        str(k).lower(): str(v or "").strip().lower()
+        for k, v in dict(attrs or {}).items()
+    }
+    if _POPUP_TRIGGER_TEXT_RE.search(text):
+        return True
+    if "view-profile" in cls or "view_profile" in cls:
+        return True
+    if "team-card" in cls and (
+        attr_map.get("data-leader-id") or "view profile" in text.lower()
+    ):
+        return True
+    for key in _POPUP_MODAL_ATTR_KEYS:
+        val = attr_map.get(key)
+        if not val:
+            continue
+        if key in {"data-bs-toggle", "data-toggle"}:
+            if val == "modal":
+                return True
+            continue
+        return True
+    if attr_map.get("data-product") and (
+        "apply" in text.lower() or attr_map.get("data-apply-modal")
+    ):
+        return True
+    _ = tag  # reserved for future tag-specific heuristics
+    return False
+
+
+def _popup_opener_specificity(tag: str, class_name: str) -> int:
+    """Higher = prefer as the single opener when card + inner button both match."""
+    tag_l = str(tag or "").lower()
+    cls = str(class_name or "").lower()
+    if tag_l in {"button", "a", "input"} or "view-profile" in cls or "view_profile" in cls:
+        return 3
+    if "team-card" in cls or tag_l in {"div", "article", "section"}:
+        return 1
+    return 2
+
+
+def _canonical_popup_opener_key(
+    *,
+    stamp_id: str = "",
+    label: str = "",
+    leader_id: str = "",
+    product: str = "",
+    section_hint: str = "",
+) -> str:
+    """Stable identity for one physical modal opener (card vs inner button share this)."""
+    if stamp_id:
+        return f"stamp:{stamp_id}"
+    action = ""
+    m = _POPUP_TRIGGER_TEXT_RE.search(str(label or ""))
+    if m:
+        action = m.group(0).casefold()
+    else:
+        action = " ".join(str(label or "").split()).casefold()[:40]
+    if leader_id:
+        return f"leader:{leader_id.casefold()}|action:{action or 'open'}"
+    if product:
+        return f"product:{product.casefold()}|action:{action or 'open'}"
+    if section_hint and action:
+        return f"section:{section_hint.casefold()}|action:{action}"
+    return " :: ".join(part for part in (action, section_hint.casefold()) if part)
+
+
 _DISCOVER_MODAL_OPENERS_JS = """
 () => {
   const ATTR = %r;
@@ -471,7 +569,8 @@ async def _gather_popup_opener_controls(page) -> List[tuple[Any, str, str, Dict[
     """Collect clickable controls that open modals/dialogs (not nav dropdown menus)."""
     await _prepare_page_for_popup_discovery(page)
     ordered: List[tuple[Any, str, str, Dict[str, str]]] = []
-    seen: Set[str] = set()
+    # canonical_key -> index in ordered (so we can replace a weak card match with a button)
+    seen_index: Dict[str, int] = {}
 
     async def _consider(control, *, prefer_label: str = "", modal_meta: Optional[Dict[str, str]] = None) -> None:
         try:
@@ -491,11 +590,28 @@ async def _gather_popup_opener_controls(page) -> List[tuple[Any, str, str, Dict[
             if await _is_dropdown_menu_opener(control):
                 return
             tag = (await control.evaluate("el => (el.tagName || '').toLowerCase()") or "").strip()
+            class_name = str(await control.get_attribute("class") or "")
             label = await _read_popup_control_label(
                 control,
                 fallback=prefer_label or f"{tag} control",
             )
-            leader_id = str(await control.get_attribute("data-leader-id") or "").strip()
+            # Prefer ancestor card identity so outer .team-card and inner View Profile share a key.
+            try:
+                leader_id = str(
+                    await control.evaluate(
+                        """
+                        (el) => {
+                          const own = el.getAttribute('data-leader-id');
+                          if (own) return own;
+                          const card = el.closest('[data-leader-id]');
+                          return card ? (card.getAttribute('data-leader-id') || '') : '';
+                        }
+                        """
+                    )
+                    or ""
+                ).strip()
+            except Exception:
+                leader_id = str(await control.get_attribute("data-leader-id") or "").strip()
             product = product_attr or str(await control.get_attribute("data-product") or "").strip()
             if not product and modal_meta:
                 product = str(modal_meta.get("product") or "").strip()
@@ -520,22 +636,38 @@ async def _gather_popup_opener_controls(page) -> List[tuple[Any, str, str, Dict[
                     ).strip()
                 except Exception:
                     section_hint = ""
-            if stamp_id:
-                dedupe_key = f"stamp:{stamp_id}"
-            else:
-                dedupe_key = " :: ".join(
-                    part.casefold()
-                    for part in (label, leader_id, product, section_hint)
-                    if part
-                )
-            if dedupe_key and dedupe_key in seen:
+            dedupe_key = _canonical_popup_opener_key(
+                stamp_id=stamp_id,
+                label=label,
+                leader_id=leader_id,
+                product=product,
+                section_hint=section_hint,
+            )
+            if not dedupe_key:
                 return
+            specificity = _popup_opener_specificity(tag, class_name)
             meta = dict(modal_meta or {})
             if section_hint and not meta.get("section_title"):
                 meta["section_title"] = section_hint
+            if product and not meta.get("product"):
+                meta["product"] = product
+            if leader_id and not meta.get("leader_id"):
+                meta["leader_id"] = leader_id
+            if dedupe_key in seen_index:
+                prev_i = seen_index[dedupe_key]
+                prev_control, prev_label, prev_tag, prev_meta = ordered[prev_i]
+                prev_cls = ""
+                try:
+                    prev_cls = str(await prev_control.get_attribute("class") or "")
+                except Exception:
+                    prev_cls = ""
+                prev_spec = _popup_opener_specificity(prev_tag, prev_cls)
+                if specificity <= prev_spec:
+                    return
+                ordered[prev_i] = (control, label, tag, meta)
+                return
+            seen_index[dedupe_key] = len(ordered)
             ordered.append((control, label, tag, meta))
-            if dedupe_key:
-                seen.add(dedupe_key)
         except Exception as exc:
             logger.debug("popup opener candidate skipped: %s", exc)
 
@@ -621,6 +753,7 @@ async def _run_popup_trigger_subtype(
                 expanded = await control.get_attribute("aria-expanded")
                 from core.interaction.element_selector import stamp_live_selector_on_element
 
+                product = str(modal_meta.get("product") or "").strip()
                 element = await stamp_live_selector_on_element(
                     control,
                     {
@@ -628,6 +761,7 @@ async def _run_popup_trigger_subtype(
                         "control_label": control_label,
                         "section_heading": section_heading,
                         "nearest_heading": section_heading,
+                        "product": product,
                         "tag": tag,
                         "interaction_kind": "popup",
                     },
@@ -658,6 +792,7 @@ async def _run_popup_trigger_subtype(
                             "control_label": control_label,
                             "section_heading": section_heading,
                             "nearest_heading": section_heading,
+                            "product": product,
                             "selector": selector,
                             "interaction_kind": "popup",
                         },

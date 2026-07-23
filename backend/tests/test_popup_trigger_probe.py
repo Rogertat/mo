@@ -31,12 +31,16 @@ class _FakeControl:
     async def evaluate(self, script):
         if "__popup_dropdown_opener_check__" in script:
             return self.is_dropdown
-        if "tagName" in script:
+        if "tagName" in script and "data-leader-id" not in script:
             return self.tag
+        if "data-leader-id" in script and "closest" in script:
+            return self.attrs.get("data-leader-id", "")
         if "closest" in script and "team-card" in script:
             return self.label.split(" View Profile")[0].strip()
         if "querySelector" in script:
             return self.label.split(" View Profile")[0].strip()
+        if "tagName" in script:
+            return self.tag
         return None
 
     async def inner_text(self):
@@ -377,6 +381,66 @@ def test_popup_scope_does_not_emit_not_present_when_triggers_probed():
         "http://localhost:8001/about.html",
     )
     assert gaps == []
+
+
+def test_popup_gather_dedupes_team_card_and_inner_view_profile_button():
+    """Outer .team-card + inner View Profile button must yield ONE popup opener."""
+    import asyncio as aio
+
+    from core.interaction.probes.popup_overlay_probe import _gather_popup_opener_controls
+
+    card = _FakeControl(
+        label="Arun Mehta Managing Director View Profile",
+        tag="div",
+        cls="team-card profile-card",
+        attrs={"data-leader-id": "1"},
+    )
+    button = _FakeControl(
+        label="View Profile",
+        tag="button",
+        cls="team-view-profile",
+        # Ancestor leader id resolved onto the button in real DOM; simulate here.
+        attrs={"data-leader-id": "1"},
+    )
+    page = _FakePage(
+        selector_controls=[card, button],
+        clickable_controls=[card, button],
+    )
+    candidates = aio.run(_gather_popup_opener_controls(page))
+    assert len(candidates) == 1
+    control, label, tag, _meta = candidates[0]
+    assert tag == "button"
+    assert "view profile" in label.casefold()
+
+
+def test_looks_like_popup_modal_opener_for_view_profile_and_apply_now():
+    from core.interaction.probes.popup_overlay_probe import looks_like_popup_modal_opener
+
+    assert looks_like_popup_modal_opener(
+        label="View Profile",
+        class_name="team-view-profile",
+        attrs={"data-leader-id": "1"},
+        tag="button",
+    )
+    assert looks_like_popup_modal_opener(
+        label="Arun Mehta Managing Director View Profile",
+        class_name="team-card profile-card",
+        attrs={"data-leader-id": "1"},
+        tag="div",
+    )
+    assert looks_like_popup_modal_opener(
+        label="Apply Now",
+        class_name="btn",
+        attrs={"data-product": "savings", "data-apply-modal": "true"},
+        tag="button",
+    )
+    # Plain card link that navigates should NOT be treated as a modal opener.
+    assert not looks_like_popup_modal_opener(
+        label="Learn More",
+        class_name="product-card",
+        attrs={},
+        tag="a",
+    )
 
 
 def test_dropdown_discovery_does_not_imply_popup_present():

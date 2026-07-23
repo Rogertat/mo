@@ -52,6 +52,11 @@ class ReadOnlyTagsClient:
     def is_mock(self) -> bool:
         return bool(getattr(self._inner, "is_mock", False))
 
+    @property
+    def mode(self) -> str:
+        """Read-only metadata (live vs mock) — safe to expose; not a Reactor write."""
+        return str(getattr(self._inner, "mode", "") or "")
+
     def __getattr__(self, name: str) -> Any:
         if name.startswith("find_"):
             return getattr(self._inner, name)

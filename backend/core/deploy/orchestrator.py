@@ -2238,6 +2238,50 @@ class AutotagService:
             detail=f"Failed to create custom-code data element '{name}': {response.text}",
         )
 
+    async def update_custom_code_data_element(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        data_element_id: str,
+        source: str,
+        *,
+        name: str = "",
+    ) -> Dict[str, Any]:
+        """PATCH an existing Core custom-code data element's ``settings.source``.
+
+        Used to refresh the shared click-name resolver so every linkClicks heal gets
+        ``Button | section`` metadata without recreating the data element.
+        """
+        de_id = str(data_element_id or "").strip()
+        if not de_id:
+            raise HTTPException(status_code=400, detail="data_element_id is required")
+        headers = self._reactor_request_headers(access_token, credentials, include_content_type=True)
+        url = f"{self.base_url}/data_elements/{de_id}"
+        patch_payload = {
+            "data": {
+                "id": de_id,
+                "type": "data_elements",
+                "attributes": {
+                    "settings": json.dumps({"source": source}),
+                },
+            }
+        }
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.patch(url, headers=headers, json=patch_payload)
+        if response.status_code in (200, 201):
+            return {
+                "data_element_id": de_id,
+                "name": name,
+                "updated": True,
+            }
+        raise HTTPException(
+            status_code=response.status_code,
+            detail=(
+                f"Failed to update custom-code data element "
+                f"'{name or de_id}': {response.text}"
+            ),
+        )
+
     async def create_websdk_rule(
         self,
         access_token: str,
