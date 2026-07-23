@@ -1637,10 +1637,9 @@ async def create_single_extension(
             }
         }
     elif extension_type == "adobe_client_data_layer":
-        settings = {
-            "dataLayerName": "adobeDataLayer",
-            "injectLibrary": True
-        }
+        from core.contract.data_layer_globals import acdl_extension_settings
+
+        settings = acdl_extension_settings()
     else:
         settings = {}
 

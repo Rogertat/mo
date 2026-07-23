@@ -14,6 +14,10 @@ from core.platform.launch.trigger_types import (
     canonicalize_trigger_type,
     is_pageload_trigger,
 )
+from core.contract.data_layer_globals import (
+    NAMESPACE_DIGITAL_DATA,
+    inject_push_source_pattern,
+)
 
 DELEGATE_DATALAYER_PUSH = "gcoe-adobe-client-data-layer::events::datalayer-push"
 DELEGATE_SET_VARIABLES = "adobe-analytics::actions::set-variables"
@@ -22,6 +26,17 @@ DELEGATE_CLEAR_VARIABLES = "adobe-analytics::actions::clear-variables"
 DELEGATE_APPEND_TO_LIST = "common-analytics-plugins::actions::initialize-apl"
 DELEGATE_CORE_CLICK = "core::events::click"
 DELEGATE_CUSTOM_CODE_ACTION = "core::actions::custom-code"
+
+# Multiple Launch rules commonly share these ACDL event keys. Listen rules for
+# them must carry a Heal scope condition or every matching site push fires all
+# of them (false-positive CTA health after a phone/whatsapp-only heal).
+_SHARED_DATALAYER_EVENT_KEYS = frozenset(
+    {
+        "clickinteraction",
+        "internalcampaignclick",
+        "ctaclick",
+    }
+)
 
 EXTENSION_CLIENT_DATA_LAYER = "client-data-layer"
 EXTENSION_ADOBE_ANALYTICS = "adobe-analytics"
@@ -88,6 +103,24 @@ def validate_trigger_mode_intent(rule: Dict[str, Any]) -> Optional[str]:
         return (
             f"Rule '{name}' listen mode must not contain injected data-layer push code."
         )
+    if mode == "listen":
+        event_key = str(
+            rule.get("event_datalayer_name") or rule.get("event_key") or ""
+        ).strip()
+        condition = str(rule.get("condition_source") or "").strip()
+        # Shared ACDL events must be subtype-gated; an unscoped listener fires
+        # on every site push and false-passes unrelated CTA audits.
+        if (
+            event_key
+            and event_key.lower() in _SHARED_DATALAYER_EVENT_KEYS
+            and not condition
+            and not _synthesize_listen_condition_source(rule)
+        ):
+            return (
+                f"Rule '{name}' listen mode for event '{event_key}' requires "
+                "a Heal scope condition (condition_source) so it does not fire "
+                "on every matching data-layer push."
+            )
     if mode == "inject":
         if is_pageload_trigger(rule.get("trigger_type")):
             return f"Rule '{name}' cannot use inject mode for a page-load trigger."
@@ -98,8 +131,40 @@ def validate_trigger_mode_intent(rule: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+def _synthesize_listen_condition_source(rule: Dict[str, Any]) -> str:
+    """Build a last-resort subtype/family condition when stamp metadata was lost."""
+    filter_key = str(rule.get("interaction_filter_key") or "").strip().lower()
+    if not filter_key:
+        return ""
+    try:
+        from core.contract.generator import TrackingContract
+        from core.heal.launch.core.launch_rule_scope import (
+            build_datalayer_push_condition_source,
+        )
+    except ImportError:
+        return ""
+    href = ""
+    if filter_key == "click_phone":
+        href = "tel:"
+    elif filter_key == "click_whatsapp":
+        href = "https://wa.me/"
+    contract = TrackingContract(
+        interaction_filter_key=filter_key,
+        platform="adobe_launch",
+        expected_datalayer_push={},
+        datalayer_event_name=str(
+            rule.get("event_datalayer_name") or rule.get("event_key") or ""
+        ).strip(),
+        datalayer_root="",
+        event_trigger_type=str(rule.get("trigger_type") or "Click").strip() or "Click",
+    )
+    return str(
+        build_datalayer_push_condition_source(contract, {"href": href}) or ""
+    ).strip()
+
+
 _DATALAYER_PUSH_SOURCE_RE = re.compile(
-    r"(adobeDataLayer|dataLayer)\s*(\.push|\[)", re.IGNORECASE
+    inject_push_source_pattern(), re.IGNORECASE
 )
 
 
@@ -489,6 +554,11 @@ def build_rule_component_payloads(
         clear_variables_order = 2
 
     condition_source = str(rule.get("condition_source") or "").strip()
+    if not condition_source and not use_click_trigger:
+        # Recover family/subtype gates when observed merges dropped stamp metadata.
+        condition_source = _synthesize_listen_condition_source(rule)
+        if condition_source:
+            rule = {**rule, "condition_source": condition_source}
     if condition_source and core_id and not use_click_trigger:
         payloads.append(
             {
@@ -549,7 +619,7 @@ def build_rule_component_payloads(
                 "name": "append-to-list",
                 "order": 1,
                 "settings": {
-                    "target": "digitalData.page.pageInfo.pageName",
+                    "target": f"{NAMESPACE_DIGITAL_DATA}.page.pageInfo.pageName",
                     "separator": "|",
                     "overwrite": False,
                 },
@@ -862,6 +932,14 @@ def validate_rule_components_have_send_beacon(
             DELEGATE_CLEAR_VARIABLES,
         }
         if str(rule.get("condition_source") or "").strip():
+            required.add("core::conditions::custom-code")
+        elif (
+            str(rule.get("event_datalayer_name") or rule.get("event_key") or "")
+            .strip()
+            .lower()
+            in _SHARED_DATALAYER_EVENT_KEYS
+            and _synthesize_listen_condition_source(rule)
+        ):
             required.add("core::conditions::custom-code")
     missing = required - delegate_ids
     if missing:

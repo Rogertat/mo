@@ -85,19 +85,50 @@ def _scroll_subtype_match_score(
     push: Dict[str, Any],
     interaction_filter_key: str,
 ) -> int:
-    """Score subtype fit for scroll-family pushes: 2 match, 1 neutral, 0 mismatch.
+    """Score subtype fit for scroll/click pushes: 2 match, 1 neutral, 0 mismatch.
 
-    Non-scroll filter keys always return a constant so their ordering is untouched.
+    Scroll uses keyword hints. Click filter keys use the site category literal
+    map so a card_click row does not adopt a later Button click / Close profile
+    push and bake the wrong Launch scope condition.
     """
-    keywords = _SCROLL_FILTER_SUBTYPE_KEYWORDS.get(
-        str(interaction_filter_key or "").strip().lower()
-    )
-    if not keywords:
+    key = str(interaction_filter_key or "").strip().lower()
+    keywords = _SCROLL_FILTER_SUBTYPE_KEYWORDS.get(key)
+    if keywords:
+        subtype = _push_subtype_text(push).lower()
+        if not subtype:
+            return 1
+        return 2 if any(keyword in subtype for keyword in keywords) else 0
+
+    from core.contract.blueprint.defaults import site_click_category_literal
+
+    expected_category = site_click_category_literal(key).lower()
+    if not expected_category:
         return 1
     subtype = _push_subtype_text(push).lower()
     if not subtype:
         return 1
-    return 2 if any(keyword in subtype for keyword in keywords) else 0
+    return 2 if subtype == expected_category or expected_category in subtype else 0
+
+
+def _resolve_row_platform(row: Optional[Dict[str, Any]] = None) -> str:
+    """Best-effort platform from a heal/audit row (defaults to adobe_launch)."""
+    from core.contract.data_layer_globals import resolve_row_platform
+
+    return resolve_row_platform(row)
+
+
+def default_data_layer_namespace_for_platform(platform: str = "") -> str:
+    """Platform default global when the site capture omitted ``namespace``."""
+    from core.contract.data_layer_globals import default_namespace_for_platform
+
+    return default_namespace_for_platform(platform)
+
+
+def _namespace_preference_score(namespace: Any, platform: str = "") -> int:
+    """Prefer the platform's primary global; keep custom site namespaces usable."""
+    from core.contract.data_layer_globals import namespace_preference_score
+
+    return namespace_preference_score(namespace, platform)
 
 
 # Family-tagged events — skipped only when selecting a *different* interaction family.
@@ -315,7 +346,11 @@ def _build_row_provenance(
         discovery_id = f"page_load:{route}"
     namespace = str(selected.get("namespace") or "").strip()
     if not namespace:
-        namespace = "dataLayer"
+        # Prefer the platform default only when the site capture omitted namespace.
+        # Observed values (adobeDataLayer, dataLayer, digitalData, …) always win.
+        from core.contract.data_layer_globals import resolve_namespace
+
+        namespace = resolve_namespace(platform=_resolve_row_platform(row))
     return build_site_observed_provenance(
         payload=payload,
         audit_session_id=str(
@@ -465,13 +500,20 @@ def _site_push_priority(
     interaction_filter_key: str,
     *,
     recency_index: int,
-) -> Tuple[int, int, int, int]:
-    """Rank candidate pushes; higher tuple wins (structured root > subtype match > name quality > recency)."""
+    namespace: Any = None,
+    platform: str = "",
+) -> Tuple[int, int, int, int, int]:
+    """Rank candidate pushes; higher tuple wins.
+
+    Order: structured root > subtype match > platform namespace preference >
+    event-name quality > recency.
+    """
     family = _interaction_family(interaction_filter_key)
     event_name = _event_name_from_push(push)
     return (
         _push_structured_root_score(push, family),
         _scroll_subtype_match_score(push, interaction_filter_key),
+        _namespace_preference_score(namespace, platform),
         _event_name_quality_score(event_name),
         int(recency_index),
     )
@@ -480,6 +522,8 @@ def _site_push_priority(
 def select_site_interaction_push(
     pushes: List[Dict[str, Any]],
     interaction_filter_key: str = "",
+    *,
+    platform: str = "",
 ) -> Optional[Dict[str, Any]]:
     """Pick the best site interaction push for this interaction family.
 
@@ -490,7 +534,7 @@ def select_site_interaction_push(
     if not pushes:
         return None
     best: Optional[Dict[str, Any]] = None
-    best_score: Optional[Tuple[int, int, int, int]] = None
+    best_score: Optional[Tuple[int, int, int, int, int]] = None
     for index, push in enumerate(pushes):
         if not isinstance(push, dict):
             continue
@@ -501,6 +545,8 @@ def select_site_interaction_push(
             push,
             interaction_filter_key,
             recency_index=index,
+            namespace=push.get("namespace"),
+            platform=platform,
         )
         if best_score is None or score > best_score:
             best_score = score
@@ -511,6 +557,8 @@ def select_site_interaction_push(
 def classify_site_interaction_candidates(
     candidates: List[Dict[str, Any]],
     interaction_filter_key: str = "",
+    *,
+    platform: str = "",
 ) -> Dict[str, Any]:
     """Preserve and score every capture candidate with deterministic explanations."""
     family = _interaction_family(interaction_filter_key)
@@ -518,7 +566,7 @@ def classify_site_interaction_candidates(
 
     evidence: List[Dict[str, Any]] = []
     best_position: Optional[int] = None
-    best_score: Optional[Tuple[int, int, int, int]] = None
+    best_score: Optional[Tuple[int, int, int, int, int]] = None
 
     for position, candidate in enumerate(candidates or []):
         if not isinstance(candidate, dict):
@@ -535,14 +583,17 @@ def classify_site_interaction_candidates(
             event_name, interaction_filter_key
         )
         recency = int(candidate.get("index", position) or 0)
+        namespace = candidate.get("namespace")
         score = _site_push_priority(
             payload,
             interaction_filter_key,
             recency_index=recency,
+            namespace=namespace,
+            platform=platform,
         )
         item = {
             "index": recency,
-            "namespace": candidate.get("namespace"),
+            "namespace": namespace,
             "captured_at": candidate.get("captured_at"),
             "monotonic_ms": candidate.get("monotonic_ms"),
             "capture_kind": candidate.get("capture_kind"),
@@ -552,8 +603,9 @@ def classify_site_interaction_candidates(
                 "family_match": not skipped,
                 "structured_root": score[0],
                 "subtype_match": score[1],
-                "event_name_quality": score[2],
-                "recency": score[3],
+                "namespace_preference": score[2],
+                "event_name_quality": score[3],
+                "recency": score[4],
             },
             "selected": False,
             "rejection_reason": (
@@ -586,6 +638,7 @@ def classify_site_interaction_candidates(
             "score_order": [
                 "structured_root",
                 "subtype_match",
+                "namespace_preference",
                 "event_name_quality",
                 "recency",
             ],
@@ -617,7 +670,11 @@ def prefer_site_contract(
         (blueprint_contract.datalayer_event_name if blueprint_contract else "") or ""
     ).strip()
 
-    push = select_site_interaction_push(pushes, interaction_filter_key=filter_key)
+    push = select_site_interaction_push(
+        pushes,
+        interaction_filter_key=filter_key,
+        platform=platform,
+    )
     if push is None:
         _log_expected_event_source(
             source=SOURCE_NO_SITE_EVENT,
@@ -772,9 +829,11 @@ def apply_site_observed_to_heal_row(row: Dict[str, Any]) -> Dict[str, Any]:
         else None
     )
     filter_key = _infer_interaction_filter_key(row)
+    platform = _resolve_row_platform(row)
     classification = classify_site_interaction_candidates(
         candidates,
         interaction_filter_key=filter_key,
+        platform=platform,
     )
     selected_payload = classification.get("selected_payload")
     preferred = prefer_site_contract(
@@ -782,6 +841,7 @@ def apply_site_observed_to_heal_row(row: Dict[str, Any]) -> Dict[str, Any]:
         [selected_payload] if isinstance(selected_payload, dict) else [],
         interaction_filter_key=filter_key,
         scenario_id=str(row.get("scenario_id") or "").strip() or None,
+        platform=platform,
         audit_logger=None,
     )
     if preferred is None:
@@ -903,6 +963,7 @@ def infer_contracts_from_heal_rows(
             continue
 
         filter_key = _infer_interaction_filter_key(row)
+        platform = _resolve_row_platform(row)
         scenario_id = str(row.get("scenario_id") or "").strip() or None
         expected_event = _read_expected_event_name(row)
         category = str(row.get("category") or "").strip() or None
@@ -912,6 +973,7 @@ def infer_contracts_from_heal_rows(
         classification = classify_site_interaction_candidates(
             candidates,
             interaction_filter_key=filter_key,
+            platform=platform,
         )
         selected = classification.get("selected_payload")
         candidate_pushes = [selected] if selected is not None else []
@@ -921,6 +983,7 @@ def infer_contracts_from_heal_rows(
                 push,
                 interaction_filter_key=filter_key,
                 scenario_id=scenario_id,
+                platform=platform,
                 coarse_interaction=category,
                 issue_types=issue_types,
                 prefer_observed_event=prefer_observed_over_expected,

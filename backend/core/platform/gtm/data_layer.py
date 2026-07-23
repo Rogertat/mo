@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlparse
 from playwright.async_api import async_playwright
 
 from core.validate.common import AsyncXrapper, ValidationCancelledError
+from core.contract.data_layer_globals import NAMESPACE_DATA_LAYER
 
 logger = logging.getLogger(__name__)
 
@@ -27,47 +28,49 @@ GA4_HOSTS_EXACT = {"www.google-analytics.com", "analytics.google.com"}
 GA4_HOST_SUFFIXES = ("google-analytics.com", "g.doubleclick.net")
 GA4_PATHS = {"/collect", "/g/collect", "/mp/collect"}
 
+_DL_NS = json.dumps(NAMESPACE_DATA_LAYER)
+
 # Page probe: inline GTM loader often has no script[src] until after gtm.js injects.
-GTM_PAGE_PROBE_JS = r"""() => {
-  const srcHit = Array.from(document.querySelectorAll('script[src]')).some((s) => {
+GTM_PAGE_PROBE_JS = f"""() => {{
+  const srcHit = Array.from(document.querySelectorAll('script[src]')).some((s) => {{
     const u = (s.src || '').toLowerCase();
     return u.includes('googletagmanager.com') || u.includes('gtm.js');
-  });
-  const inlineHit = Array.from(document.querySelectorAll('script:not([src])')).some((s) => {
+  }});
+  const inlineHit = Array.from(document.querySelectorAll('script:not([src])')).some((s) => {{
     const t = (s.textContent || '').toLowerCase();
     return t.includes('googletagmanager') || t.includes('gtm-') || t.includes('www.googletagmanager');
-  });
-  const iframeHit = Array.from(document.querySelectorAll('iframe[src]')).some((f) => {
+  }});
+  const iframeHit = Array.from(document.querySelectorAll('iframe[src]')).some((f) => {{
     return (f.src || '').toLowerCase().includes('googletagmanager.com');
-  });
+  }});
   const gtmWin =
     typeof window.google_tag_manager === 'object' &&
     window.google_tag_manager !== null &&
     Object.keys(window.google_tag_manager).length > 0;
   let dl = [];
-  try {
-    const raw = window.dataLayer;
-    if (Array.isArray(raw)) {
-      dl = raw.map((entry) => {
+  try {{
+    const raw = window[{_DL_NS}];
+    if (Array.isArray(raw)) {{
+      dl = raw.map((entry) => {{
         if (entry == null) return null;
         if (typeof entry !== 'object') return entry;
-        try {
+        try {{
           return JSON.parse(JSON.stringify(entry));
-        } catch (_) {
-          return { _nonSerializableGtmEntry: true };
-        }
-      }).filter((x) => x != null);
-    }
-  } catch (_) {
+        }} catch (_) {{
+          return {{ _nonSerializableGtmEntry: true }};
+        }}
+      }}).filter((x) => x != null);
+    }}
+  }} catch (_) {{
     dl = [];
-  }
-  const hasDlContent = Array.isArray(window.dataLayer) && window.dataLayer.length > 0;
-  return {
+  }}
+  const hasDlContent = Array.isArray(window[{_DL_NS}]) && window[{_DL_NS}].length > 0;
+  return {{
     gtm_container_detected:
       Boolean(srcHit || inlineHit || iframeHit || gtmWin || hasDlContent),
     data_layer: dl,
-  };
-}"""
+  }};
+}}"""
 
 
 def _is_ga4_collect(host: str, path: str) -> bool:
@@ -360,7 +363,7 @@ class GtmDataLayerService:
                     await page.wait_for_load_state("load", timeout=30000)
                     try:
                         await page.wait_for_function(
-                            "() => { const d = window.dataLayer; return (Array.isArray(d) && d.length > 0) || "
+                            f"() => {{ const d = window[{_DL_NS}]; return (Array.isArray(d) && d.length > 0) || "
                             "(typeof window.google_tag_manager === 'object' && window.google_tag_manager !== null) || "
                             "Array.from(document.querySelectorAll('script[src]')).some(s => { const u = (s.src||'').toLowerCase(); "
                             "return u.includes('googletagmanager.com') || u.includes('gtm.js'); }); }",

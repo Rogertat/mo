@@ -697,13 +697,13 @@ def _metrics_share_heal_collapse_bucket(
     left_selector = _metric_element_selector(left)
     right_selector = _metric_element_selector(right)
 
-    # The selector is the physical interaction identity. Different sibling
-    # elements must produce different Launch rules even when their contracts match.
-    if left_selector or right_selector:
-        if not left_selector or not right_selector:
-            return False
-        if left_selector != right_selector:
-            return False
+    # Distinct non-empty selectors are sibling elements → separate rules.
+    # A selector-less copy next to a scoped one is incomplete evidence (e.g.
+    # observed merge after contract stamp), not a sibling — collapse them so
+    # the scoped+conditioned metric wins and unscoped listen rules are not
+    # published (false-positive beacons on every clickInteraction).
+    if left_selector and right_selector and left_selector != right_selector:
+        return False
 
     if left_fk and left_fk == right_fk:
         if not left_ev or not right_ev:

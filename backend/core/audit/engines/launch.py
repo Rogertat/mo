@@ -5461,6 +5461,10 @@ class AdvancedAnalyticsAuditEngine:
             ),
             "interaction_filter_key": "page_load",
         }
+        from core.contract.data_layer_globals import (
+            NAMESPACE_ADOBE_DATA_LAYER,
+            NAMESPACE_DATA_LAYER,
+        )
         from core.interaction.tracking_evidence import (
             ga4_events_as_datalayer_pushes,
             stamp_page_load_observed_evidence,
@@ -5479,7 +5483,7 @@ class AdvancedAnalyticsAuditEngine:
                 if isinstance(push, dict)
             ],
             fallback_pushes=ga4_events_as_datalayer_pushes(events_for_page),
-            data_layer_namespace="dataLayer",
+            data_layer_namespace=NAMESPACE_DATA_LAYER,
         )
         scenarios.append(ga4_page_view_scenario)
 
@@ -5661,6 +5665,7 @@ class AdvancedAnalyticsAuditEngine:
         }
         # Stamp crawled DL pushes (+ any page-view beacons) so Auto Heal can
         # authorize site_observed contracts without requiring saved Define Goals.
+        from core.contract.data_layer_globals import NAMESPACE_ADOBE_DATA_LAYER
         from core.interaction.tracking_evidence import stamp_page_load_observed_evidence
 
         page_view_scenario = stamp_page_load_observed_evidence(
@@ -5671,6 +5676,7 @@ class AdvancedAnalyticsAuditEngine:
                 for push in (getattr(self, "_audit_data_layer_pushes", None) or [])
                 if isinstance(push, dict)
             ],
+            data_layer_namespace=NAMESPACE_ADOBE_DATA_LAYER,
         )
         scenarios.append(page_view_scenario)
         

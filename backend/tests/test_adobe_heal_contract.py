@@ -438,6 +438,159 @@ def test_merge_observed_goals_upserts_into_existing_goal_instead_of_appending():
     assert metric["events"][0]["datalayer_event_name"] == "internalcampaignClick"
 
 
+def test_collapse_drops_unscoped_duplicate_when_scoped_phone_metric_exists():
+    """Regression: selector-less observed phone metrics must not publish beside scoped ones.
+
+    That duplicate shipped as an unscoped clickInteraction listener and made every
+    CTA appear healed after a phone/whatsapp-only deploy.
+    """
+    from core.contract.goal_generator import SOURCE_BLUEPRINT_GENERATED
+    from core.contract.goal_generator_from_observed import SOURCE_OBSERVED_DATALAYER
+    from core.heal.launch.core.metrics_matcher import (
+        count_deployable_rules,
+        upsert_metrics_into_goals,
+    )
+
+    goals = [
+        {
+            "goal_name": "Audit Prescription",
+            "kpi_categories": [
+                {
+                    "kpi_category_name": "Button / CTA",
+                    "kpis": [
+                        {
+                            "kpi_name": "Click to Phone",
+                            "metrics": [
+                                {
+                                    "metric_name": "Click to Phone [eabd1d]",
+                                    "metadata": {
+                                        "interaction_filter_key": "click_phone",
+                                        "source": SOURCE_BLUEPRINT_GENERATED,
+                                        "element_selector": 'a[href^="tel:"]',
+                                        "heal_condition_source": (
+                                            'return subtype === "click to phone";'
+                                        ),
+                                        "trigger_mode": "listen",
+                                    },
+                                    "events": [
+                                        {
+                                            "event_name": "Click to Phone",
+                                            "datalayer_event_name": "clickInteraction",
+                                            "event_trigger_type": "Click",
+                                        }
+                                    ],
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+    ]
+    upsert_metrics_into_goals(
+        goals,
+        category_name="Button / CTA",
+        kpi_name="Click to Phone",
+        metrics=[
+            {
+                "metric_name": "Click to Phone",
+                "metadata": {
+                    "interaction_filter_key": "click_phone",
+                    "source": SOURCE_OBSERVED_DATALAYER,
+                    "trigger_mode": "listen",
+                },
+                "events": [
+                    {
+                        "event_name": "Click to Phone",
+                        "datalayer_event_name": "clickInteraction",
+                        "event_trigger_type": "Click",
+                    }
+                ],
+            }
+        ],
+    )
+    assert count_deployable_rules(goals) == 1
+    metric = goals[0]["kpi_categories"][0]["kpis"][0]["metrics"][0]
+    assert metric["metadata"]["element_selector"] == 'a[href^="tel:"]'
+    assert metric["metadata"]["heal_condition_source"]
+
+
+def test_phone_exit_link_deploy_plan_rules_all_have_scope_conditions():
+    """Phone/WhatsApp listen heals must never emit an unscoped clickInteraction rule."""
+    from core.heal.launch.core.deploy_plan import build_adobe_deploy_plan
+
+    push = {
+        "event": "clickInteraction",
+        "click": {"subtype": "Click to phone", "label": "+91 1800 123 4567"},
+    }
+    row = {
+        "scenario_id": "click_to_phone_tracking",
+        "row_key": "click_to_phone_tracking::about",
+        "storage_key": "click_to_phone_tracking::about",
+        "category": "Button / CTA",
+        "scenario_title": "+91 1800 123 4567",
+        "status": "WARN",
+        "gap_code": "exit_link",
+        "interaction_filter_key": "click_phone",
+        "source_url": "https://example.test/about.html",
+        "discovery_id": "disc-click-phone",
+        "element_metadata": {
+            "selector": 'a[href^="tel:"]',
+            "discovery_id": "disc-click-phone",
+            "href": "tel:+9118001234567",
+        },
+        "element_context": {
+            "selector": 'a[href^="tel:"]',
+            "selector_unique": True,
+            "selector_source": "href",
+            "href": "tel:+9118001234567",
+        },
+        "observed_contract": {"datalayer_pushes": [push]},
+        "expected_contract": {
+            "interaction_filter_key": "click_phone",
+            "platform": "adobe_launch",
+            "datalayer_event_name": "clickInteraction",
+            "datalayer_root": "click",
+            "event_trigger_type": "Click",
+            "beacon_type": "link",
+            "required_field_paths": ["click.label", "click.subtype"],
+            "expected_datalayer_push": push,
+            "scenario_id": "click_to_phone_tracking",
+            "discovery_id": "disc-click-phone",
+            "provenance": {"contract_source": "site_observed"},
+        },
+    }
+    plan = build_adobe_deploy_plan(
+        {"goals": []},
+        {
+            "scenario_ids": ["click_to_phone_tracking"],
+            "issue_types": ["Button / CTA"],
+            "heal_rows": [row],
+            "original_audit_id": 613,
+            "audit_session_id": "session-phone",
+        },
+    )
+    scoped = plan.get("scoped_project_data") or {}
+    listen_metrics = []
+    for goal in scoped.get("goals") or []:
+        for category in goal.get("kpi_categories") or []:
+            for kpi in category.get("kpis") or []:
+                for metric in kpi.get("metrics") or []:
+                    meta = (
+                        metric.get("metadata")
+                        if isinstance(metric.get("metadata"), dict)
+                        else {}
+                    )
+                    if str(meta.get("trigger_mode") or "").lower() == "listen":
+                        listen_metrics.append(metric)
+    assert listen_metrics, "expected phone listen metrics in deploy plan"
+    for metric in listen_metrics:
+        meta = metric["metadata"]
+        assert meta.get("heal_condition_source"), (
+            f"listen metric {metric.get('metric_name')!r} missing heal_condition_source"
+        )
+
+
 def test_enrich_scoped_project_data_prefers_observed_over_expected_contract():
     """Site push event name wins over a stale blueprint expected_contract."""
     heal_rows = [
