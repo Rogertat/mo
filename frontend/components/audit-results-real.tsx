@@ -5877,6 +5877,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                             </span>
                                           )
                                         }
+                                        const isRowSelected = Boolean(
+                                          selectedIssuesByUrl[ug.url]?.[rowKey]
+                                        )
                                         const showRollback = isHealRecordReadyForRollback(
                                           healRecord,
                                           deployPlatform
@@ -6054,17 +6057,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 size="sm"
                                                 variant="outline"
                                                 className={`h-6 text-[0.6rem] px-2 py-0 leading-none whitespace-nowrap border-amber-200 text-amber-800 hover:bg-amber-50 disabled:opacity-50 ${
-                                                  !deployConfigured
+                                                  !deployConfigured || !isRowSelected
                                                     ? "opacity-50 cursor-not-allowed"
                                                     : ""
                                                 }`}
                                                 disabled={
+                                                  !isRowSelected ||
                                                   rollingBackRowKey === healStorageKey ||
                                                   activeRollbackRowKeys.length > 0 ||
                                                   (deployConfigured && !effectiveProjectId)
                                                 }
                                                 title={
-                                                  isEditorUser
+                                                  !isRowSelected
+                                                    ? "Select this issue first to enable Rollback"
+                                                    : isEditorUser
                                                     ? "Ask an admin to remove the Adobe Launch rules created by Auto Heal for this issue"
                                                     : !deployConfigured
                                                       ? healConnectDisabledTitle
@@ -6073,6 +6079,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                         : "Remove Adobe Launch rules and data elements created by Auto Heal for this issue"
                                                 }
                                                 onClick={() => {
+                                                  if (!isRowSelected) return
                                                   if (
                                                     (!deployConfigured && !isEditorUser) ||
                                                     !effectiveProjectId
@@ -6101,15 +6108,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                               size="sm"
                                               variant="outline"
                                               className={`h-6 text-[0.6rem] px-2 py-0 leading-none whitespace-nowrap border-amber-200 text-amber-800 hover:bg-amber-50 disabled:opacity-50 ${
-                                                !deployConfigured ? "opacity-50 cursor-not-allowed" : ""
+                                                !deployConfigured || !isRowSelected
+                                                  ? "opacity-50 cursor-not-allowed"
+                                                  : ""
                                               }`}
                                               disabled={
+                                                !isRowSelected ||
                                                 rollingBackRowKey === healStorageKey ||
                                                 activeRollbackRowKeys.length > 0 ||
                                                 (deployConfigured && !effectiveProjectId)
                                               }
                                               title={
-                                                isEditorUser
+                                                !isRowSelected
+                                                  ? "Select this issue first to enable Rollback"
+                                                  : isEditorUser
                                                   ? "Ask an admin to remove what Auto Heal created for this issue"
                                                   : !deployConfigured
                                                     ? healConnectDisabledTitle
@@ -6120,6 +6132,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                         : "Remove GTM tags, triggers, and variables created by Auto Heal for this issue"
                                               }
                                               onClick={() => {
+                                                if (!isRowSelected) return
                                                 if (
                                                   (!deployConfigured && !isEditorUser) ||
                                                   !effectiveProjectId
@@ -6146,13 +6159,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                             size="sm"
                                             variant="outline"
                                             className={`${AUTO_HEAL_BUTTON_CLASS} whitespace-nowrap ${
-                                              !deployConfigured && !isEditorUser ? "cursor-not-allowed" : ""
+                                              (!deployConfigured && !isEditorUser) || !isRowSelected
+                                                ? "cursor-not-allowed opacity-50"
+                                                : ""
                                             }`}
                                             disabled={
-                                              deployConfigured && !effectiveProjectId
+                                              !isRowSelected ||
+                                              (deployConfigured && !effectiveProjectId)
                                             }
                                             title={
-                                              isEditorUser
+                                              !isRowSelected
+                                                ? "Select this issue first to enable Auto Heal"
+                                                : isEditorUser
                                                 ? "File an Auto Heal request — an admin reviews, approves and runs it"
                                                 : !deployConfigured
                                                   ? healConnectDisabledTitle
@@ -6161,6 +6179,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                     : `Open goals for this issue category: ${row.category || "—"}`
                                             }
                                             onClick={() => {
+                                              if (!isRowSelected) return
                                               if (!deployConfigured && !isEditorUser) {
                                                 // P2/P3: editors never see connect UI — their
                                                 // request files even on an unconnected project.
