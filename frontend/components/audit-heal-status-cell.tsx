@@ -47,11 +47,6 @@ function HealHistoryEntry({ event }: { event: HealStatusEvent }) {
         const resources = healEventResourceSummary(event)
         return resources ? <p className="text-gray-700">{resources}</p> : null
       })()}
-      {event.beforeStatus && event.afterStatus ? (
-        <p className="text-gray-500">
-          {event.beforeStatus} → {event.afterStatus}
-        </p>
-      ) : null}
       {(() => {
         const detail = healScoreDeltaDetail(event)
         return detail.overall || detail.category ? (
@@ -204,13 +199,16 @@ export function AuditHealStatusCell({ events }: AuditHealStatusCellProps) {
       <div
         className={`text-[0.65rem] font-medium leading-tight ${healStatusToneClassName(latestTone)}`}
       >
-        {healStatusLabel(latest)}
+        {latest.verificationStatus === "verifying" ||
+        latest.verificationStatus === "pending" ? (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 animate-spin rounded-full border-2 border-blue-600 border-t-transparent" />
+            {healStatusLabel(latest)}
+          </span>
+        ) : (
+          healStatusLabel(latest)
+        )}
       </div>
-      {latest.beforeStatus && latest.afterStatus ? (
-        <div className="text-[0.6rem] leading-tight text-gray-500">
-          {latest.beforeStatus} → {latest.afterStatus}
-        </div>
-      ) : null}
       {latestScoreDetail.overall ? (
         <div
           className={`text-[0.6rem] font-medium leading-tight ${

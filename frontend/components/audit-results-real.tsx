@@ -160,7 +160,9 @@ import {
   recordHealRollback,
   resolveHealRecordImplementationId,
   saveHealRecordsForBatch,
+  updateHealRecordVerification,
   type AuditHealRecord,
+  type HealVerificationResult,
 } from "@/lib/audit-heal-records"
 import {
   buildBeforeSnapshotsFromHealRows,
@@ -169,6 +171,7 @@ import {
   isHealVerificationSuccessful,
   runAdobePostHealVerification,
 } from "@/lib/audit-adobe-heal-verify"
+import { runAepPostHealVerification } from "@/lib/audit-aep-heal-verify"
 import { ADOBE_HEAL_ENABLE_POST_DEPLOY_REAUDIT } from "@/lib/audit-adobe-heal-config"
 import {
   clearActiveDeployment,
@@ -929,7 +932,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const hasVerifyingHealRecords = React.useMemo(
     () =>
       Object.values(healRecords).some((record) => {
-        if (deployPlatform === "adobe_launch") {
+        if (deployPlatform === "adobe_launch" || deployPlatform === "aep_websdk") {
           return isHealRecordAwaitingProof(record)
         }
         const status = String(record?.verificationStatus || "").toLowerCase()
@@ -939,14 +942,22 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   )
 
   useEffect(() => {
-    if (!effectiveProjectId || deployPlatform !== "adobe_launch" || !hasVerifyingHealRecords) {
+    if (
+      !effectiveProjectId ||
+      (deployPlatform !== "adobe_launch" && deployPlatform !== "aep_websdk") ||
+      !hasVerifyingHealRecords
+    ) {
       return
     }
     const interval = setInterval(() => {
       getAutotagByProject(effectiveProjectId)
-        .then((res) =>
-          setHealRecords(mergeAdobeHealRecordsFromBackend(effectiveProjectId, res))
-        )
+        .then((res) => {
+          if (deployPlatform === "aep_websdk") {
+            setHealRecords(mergeAepHealRecordsFromBackend(effectiveProjectId, res))
+          } else {
+            setHealRecords(mergeAdobeHealRecordsFromBackend(effectiveProjectId, res))
+          }
+        })
         .catch(() => {
           // Keep the last known heal state if refresh fails.
         })
@@ -3261,10 +3272,81 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         categories: payload.batch.categories,
         scenarioIds: payload.batch.scenarioIds,
         platform: "aep_websdk",
+        beforeSnapshots: payload.batch.beforeSnapshots,
       })
-      setHealRecords(readHealRecords(pid))
+      void getAutotagByProject(pid)
+        .then((res) => setHealRecords(mergeAepHealRecordsFromBackend(pid, res)))
+        .catch(() => setHealRecords(readHealRecords(pid)))
       setSelectedIssuesByUrl({})
       lastHealDeployRef.current = null
+
+      // Prove each healed interaction via Edge /interact (healCorrelationId), like Adobe b/ss proof.
+      setHealVerifyError(null)
+      setHealScoreDeltaBanner(null)
+      setHealVerifyRunning(true)
+      healVerifyAbortRef.current?.abort()
+      const healVerifyController = new AbortController()
+      healVerifyAbortRef.current = healVerifyController
+      const healVerifySignal = healVerifyController.signal
+
+      void runAepPostHealVerification({
+        projectId: pid,
+        configId: payload.result.configId,
+        rowKeys: payload.batch.rowKeys,
+        beforeSnapshots: payload.batch.beforeSnapshots || {},
+        signal: healVerifySignal,
+      })
+        .then((summary) => {
+          if (healVerifySignal.aborted) return
+          setHealRecords(readHealRecords(pid))
+          const values = Object.values(summary.rowResults)
+          const verified = values.filter((r) => r.verificationStatus === "verified").length
+          const failed = values.filter((r) => r.verificationStatus === "failed").length
+          if (values.length > 0) {
+            if (failed === 0 && verified === values.length) {
+              setHealScoreDeltaBanner(
+                `Verification passed — correct /interact call confirmed for ${verified} interaction${verified === 1 ? "" : "s"}.`
+              )
+            } else {
+              setHealVerifyError(
+                `Verification failed — expected /interact call missing or incorrect for ${failed || values.length - verified} interaction${(failed || values.length - verified) === 1 ? "" : "s"}.`
+              )
+            }
+          } else if (summary.error) {
+            setHealVerifyError(summary.error)
+          }
+          // Refresh from backend so completion_details.verification_status stays in sync.
+          void getAutotagByProject(pid)
+            .then((res) => setHealRecords(mergeAepHealRecordsFromBackend(pid, res)))
+            .catch(() => undefined)
+        })
+        .catch((err) => {
+          if (isHealVerificationAborted(err)) return
+          if (err instanceof DOMException && err.name === "AbortError") return
+          const message =
+            err instanceof Error ? err.message : "AEP post-heal /interact verification failed."
+          setHealVerifyError(message)
+          // Don't leave rows stuck on Verifying when the proof call itself failed.
+          const failedResults: Record<string, HealVerificationResult> = {}
+          for (const key of payload.batch.rowKeys) {
+            const snap = payload.batch.beforeSnapshots?.[key]
+            failedResults[key] = {
+              scenarioId: String(snap?.scenarioId || ""),
+              url: String(snap?.url || key.split("::")[0] || ""),
+              beforeStatus: String(snap?.status || "FAIL"),
+              afterStatus: "FAIL",
+              verificationStatus: "failed",
+              proofErrors: [message],
+            }
+          }
+          if (Object.keys(failedResults).length) {
+            updateHealRecordVerification(pid, failedResults)
+          }
+          setHealRecords(readHealRecords(pid))
+        })
+        .finally(() => {
+          setHealVerifyRunning(false)
+        })
       return
     }
 
@@ -4809,7 +4891,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         </AlertDialogContent>
       </AlertDialog>
 
-      {deployPlatform === "adobe_launch" && (healVerifyRunning || healVerifyError || healScoreDeltaBanner) ? (
+      {((deployPlatform === "adobe_launch" || deployPlatform === "aep_websdk") &&
+        (healVerifyRunning || healVerifyError || healScoreDeltaBanner)) ? (
         <div
           className={`mb-4 rounded-lg border px-4 py-3 text-sm ${
             healVerifyError
@@ -4822,12 +4905,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           {healVerifyRunning ? (
             <div className="flex items-center gap-2">
               <div className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-indigo-700 border-t-transparent" />
-              <span>Re-auditing healed URLs to verify Adobe Launch fixes…</span>
+              <span>
+                {deployPlatform === "aep_websdk"
+                  ? "Verifying healed interactions — checking Edge /interact beacons…"
+                  : "Re-auditing healed URLs to verify Adobe Launch fixes…"}
+              </span>
             </div>
           ) : null}
           {!healVerifyRunning && healScoreDeltaBanner ? (
             <span>
-              Auto Heal verified. {healScoreDeltaBanner}
+              {deployPlatform === "aep_websdk"
+                ? healScoreDeltaBanner
+                : `Auto Heal verified. ${healScoreDeltaBanner}`}
             </span>
           ) : null}
           {healVerifyError ? <span>{healVerifyError}</span> : null}

@@ -331,17 +331,21 @@ export function healStatusLabel(event: HealStatusEvent): string {
     return "Re-check · still verified"
   }
   if (event.action === "recheck" && event.verificationStatus === "failed") {
-    return "Re-check · proof failed"
+    return "Re-check · verification failed"
   }
-  if (event.action === "recheck") return "Re-check · inconclusive"
-  if (event.verificationStatus === "verified") return "Healed ✓ Verified"
-  if (event.verificationStatus === "partial") return "Healed · Partial"
-  if (event.verificationStatus === "failed") return "Heal verify failed"
-  if (event.verificationStatus === "inconclusive") return "Proof inconclusive"
+  if (event.action === "recheck") return "Re-check · verification failed"
+  if (event.verificationStatus === "verified") return "Verification passed"
+  if (
+    event.verificationStatus === "failed" ||
+    event.verificationStatus === "partial" ||
+    event.verificationStatus === "inconclusive"
+  ) {
+    return "Verification failed"
+  }
   if (event.verificationStatus === "verifying" || event.verificationStatus === "pending") {
     // "pending" is only shown as Verifying when an actual proof job is in flight.
     // Callers that mean publish-without-proof should use published_unverified.
-    return "Healed · Verifying…"
+    return "Verifying…"
   }
   if (event.verificationStatus === "published_unverified") {
     if (event.executionMode === "simulated") {
@@ -360,12 +364,12 @@ export function healStatusTone(event: HealStatusEvent): HealStatusTone {
   if (event.action === "rolled_back") return "rollback"
   if (event.action === "recheck" && event.regressionDetected) return "failed"
   if (event.verificationStatus === "verified") return "verified"
-  if (event.verificationStatus === "failed") return "failed"
   if (
+    event.verificationStatus === "failed" ||
     event.verificationStatus === "inconclusive" ||
     event.verificationStatus === "partial"
   ) {
-    return "inconclusive"
+    return "failed"
   }
   if (
     event.verificationStatus === "verifying" ||
@@ -585,7 +589,9 @@ export function saveHealRecordsForBatch(
   const healedAt = new Date().toISOString()
   const actorFields = healActorEventFields()
   const initialVerificationStatus: HealVerificationStatus =
-    batch.platform === "adobe_launch" ? "verifying" : "published_unverified"
+    batch.platform === "adobe_launch" || batch.platform === "aep_websdk"
+      ? "verifying"
+      : "published_unverified"
   batch.rowKeys.forEach((key) => {
     const { url, rowKey } = parseStorageKey(key, batch.url)
     const prior = existing[key]
@@ -1335,6 +1341,18 @@ export function mergeAepHealRecordsFromBackend(
         (de) => String(de?.scenario_id || "").trim() === scenarioSegment
       ).length
 
+      const completionVerification = mapCanonicalVerificationStatus(
+        String(completion.verification_status || "")
+      )
+      const preservedVerification =
+        completionVerification ||
+        (prior?.verificationStatus &&
+        ["verifying", "pending", "published_unverified", "verified", "failed", "inconclusive", "partial"].includes(
+          String(prior.verificationStatus)
+        )
+          ? prior.verificationStatus
+          : undefined)
+
       const events: HealStatusEvent[] = [
         ...priorHistory,
         {
@@ -1346,6 +1364,7 @@ export function mergeAepHealRecordsFromBackend(
           createdRuleNames: createdRuleNames.length ? createdRuleNames : undefined,
           createdDataElementCount: createdDataElementCount || undefined,
           executionMode,
+          verificationStatus: preservedVerification,
         },
       ]
       if (isRolledBack) {
@@ -1372,9 +1391,7 @@ export function mergeAepHealRecordsFromBackend(
         healedAt: prior?.healedAt || healedAt,
         history: consolidateHealHistory(events),
         category: prior?.category,
-        verificationStatus: mapCanonicalVerificationStatus(
-          String(completion.verification_status || "")
-        ),
+        verificationStatus: preservedVerification,
         beforeHealthScore: prior?.beforeHealthScore,
         afterHealthScore: prior?.afterHealthScore,
         scoreDelta: prior?.scoreDelta,
