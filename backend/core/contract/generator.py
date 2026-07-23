@@ -163,15 +163,33 @@ def generate_contract(
 def contract_to_adobe_snippet(contract: TrackingContract) -> str:
     import json
 
+    from core.contract.blueprint.defaults import PLATFORM_ADOBE_LAUNCH
+    from core.contract.data_layer_globals import snippet_push_statement
+
     push_body = json.dumps(contract.expected_datalayer_push, indent=2)
-    return f"adobeDataLayer.push({push_body});"
+    return snippet_push_statement(
+        push_body,
+        observed=(contract.provenance or {}).get("data_layer_namespace")
+        if isinstance(contract.provenance, dict)
+        else None,
+        platform=contract.platform or PLATFORM_ADOBE_LAUNCH,
+    )
 
 
 def contract_to_gtm_snippet(contract: TrackingContract) -> str:
     import json
 
+    from core.contract.blueprint.defaults import PLATFORM_GTM
+    from core.contract.data_layer_globals import snippet_push_statement
+
     push_body = json.dumps(contract.expected_datalayer_push, indent=2)
-    return f"dataLayer.push({push_body});"
+    return snippet_push_statement(
+        push_body,
+        observed=(contract.provenance or {}).get("data_layer_namespace")
+        if isinstance(contract.provenance, dict)
+        else None,
+        platform=contract.platform or PLATFORM_GTM,
+    )
 
 
 def _set_nested_xdm_field(target: Dict[str, Any], path_parts: List[str], value: Any) -> None:

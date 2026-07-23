@@ -6,6 +6,7 @@ import zlib
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from core.platform.launch.trigger_types import PATH_ROOT_DEFAULT_TRIGGER_LABEL, canonicalize_trigger_type
+from core.contract.data_layer_globals import push_target_for_platform
 from core.contract.generator import TrackingContract
 
 SOURCE_BLUEPRINT_GENERATED = "blueprint_generated"
@@ -207,15 +208,7 @@ def generate_metric_from_contract(contract: TrackingContract) -> Dict[str, Any]:
             "scenario_id": contract.scenario_id,
             "platform": contract.platform,
             "contract_provenance": dict(contract.provenance),
-            "push_target": (
-                "dataLayer"
-                if str(contract.platform or "").strip().lower() == "gtm"
-                else (
-                    "alloy"
-                    if str(contract.platform or "").strip().lower() == "aep_websdk"
-                    else "adobeDataLayer"
-                )
-            ),
+            "push_target": push_target_for_platform(contract.platform),
         },
         "dimensions": dimensions,
     }

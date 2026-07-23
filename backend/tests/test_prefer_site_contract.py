@@ -282,6 +282,85 @@ def test_select_click_prefers_structured_root_over_display_label():
     assert selected["event"] == "clickInteraction"
 
 
+def test_select_card_click_prefers_matching_subtype_over_later_button_click():
+    """Recency must not steal card_click contracts for a later Close profile push."""
+    pushes = [
+        {
+            "event": "clickInteraction",
+            "click": {"subtype": "Card click", "label": "Arun Mehta"},
+            "namespace": "adobeDataLayer",
+        },
+        {
+            "event": "clickInteraction",
+            "click": {"subtype": "Button click", "label": "Close profile"},
+            "namespace": "adobeDataLayer",
+        },
+    ]
+    selected = select_site_interaction_push(pushes, interaction_filter_key="card_click")
+    assert selected is not None
+    assert selected["click"]["subtype"] == "Card click"
+
+
+def test_classify_prefers_adobe_datalayer_over_gtm_datalayer_for_same_push():
+    from core.contract.goal_generator_from_observed import (
+        classify_site_interaction_candidates,
+    )
+
+    result = classify_site_interaction_candidates(
+        [
+            {
+                "index": 1,
+                "namespace": "dataLayer",
+                "payload": {
+                    "event": "clickInteraction",
+                    "click": {"subtype": "Click to phone", "label": "+91"},
+                },
+            },
+            {
+                "index": 2,
+                "namespace": "adobeDataLayer",
+                "payload": {
+                    "event": "clickInteraction",
+                    "click": {"subtype": "Click to phone", "label": "+91"},
+                },
+            },
+        ],
+        interaction_filter_key="click_phone",
+        platform="adobe_launch",
+    )
+    assert result["selected_candidate"]["namespace"] == "adobeDataLayer"
+
+
+def test_classify_prefers_datalayer_for_gtm_platform():
+    from core.contract.goal_generator_from_observed import (
+        classify_site_interaction_candidates,
+    )
+
+    result = classify_site_interaction_candidates(
+        [
+            {
+                "index": 1,
+                "namespace": "adobeDataLayer",
+                "payload": {
+                    "event": "select_content",
+                    "click": {"subtype": "Click to phone", "label": "+91"},
+                },
+            },
+            {
+                "index": 2,
+                "namespace": "dataLayer",
+                "payload": {
+                    "event": "select_content",
+                    "click": {"subtype": "Click to phone", "label": "+91"},
+                },
+            },
+        ],
+        interaction_filter_key="click_phone",
+        platform="gtm",
+    )
+    assert result["selected_candidate"]["namespace"] == "dataLayer"
+
+
 def test_prefer_site_contract_form_uses_site_event():
     blueprint = TrackingContract(
         interaction_filter_key="form",

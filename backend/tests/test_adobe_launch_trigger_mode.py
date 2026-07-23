@@ -330,7 +330,8 @@ def test_approved_injection_stamps_push_source_with_correlation_marker():
     assert meta["trigger_mode"] == "inject"
     assert meta["element_selector"] == "#buy-now"
     push_source = meta["heal_datalayer_push_source"]
-    assert "adobeDataLayer.push" in push_source
+    assert "adobeDataLayer" in push_source
+    assert ".push(" in push_source or ".push(payload)" in push_source
     assert HEAL_CORRELATION_FIELD in push_source
 
 

@@ -52,6 +52,10 @@ from pydantic import BaseModel
 from typing import Dict, List, Optional
 import time as t
 from urllib.parse import urlparse, parse_qs
+from core.contract.data_layer_globals import (
+    NAMESPACE_ADOBE_DATA_LAYER,
+    NAMESPACE_DATA_LAYER,
+)
 
 # Configure logging first
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
@@ -445,7 +449,9 @@ class ButtonInteractionHandler:
         await new_tab.wait_for_load_state()
         await asyncio.sleep(2)
         
-        adobe_data_layer = await new_tab.evaluate("() => window.adobeDataLayer")
+        adobe_data_layer = await new_tab.evaluate(
+            f"() => window[{json.dumps(NAMESPACE_ADOBE_DATA_LAYER)}]"
+        )
         await new_tab.close()
         return adobe_data_layer
     
@@ -625,13 +631,13 @@ class AsyncAnalyticsCollector:
         
         try:
             await page.wait_for_function(
-                """
+                f"""
                 window.s || 
-                (window.dataLayer && window.dataLayer.length > 0) || 
+                (window[{json.dumps(NAMESPACE_DATA_LAYER)}] && window[{json.dumps(NAMESPACE_DATA_LAYER)}].length > 0) || 
                 window.adobe || 
                 window.gtag || 
                 window.ga ||
-                window.adobeDataLayer
+                window[{json.dumps(NAMESPACE_ADOBE_DATA_LAYER)}]
                 """,
                 timeout=timeout
             )
@@ -885,12 +891,18 @@ class AsyncAnalyticsCollector:
     async def _get_adobe_data_layer(self, page, url: str):
         """Get Adobe Data Layer"""
         try:
-            demo = await page.evaluate("window.adobeDataLayer")
+            demo = await page.evaluate(
+                f"window[{json.dumps(NAMESPACE_ADOBE_DATA_LAYER)}]"
+            )
             data = {"url": url, "console_data": demo if demo else []}
             self.console.append(data)
         except Exception:
             if self.job_id:
-                add_job_log(self.job_id, "WARNING", "Could not get adobeDataLayer")
+                add_job_log(
+                    self.job_id,
+                    "WARNING",
+                    f"Could not get {NAMESPACE_ADOBE_DATA_LAYER}",
+                )
             data = {"url": url, "console_data": []}
             self.console.append(data)
     

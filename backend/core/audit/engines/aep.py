@@ -2667,6 +2667,7 @@ class AepWebSdkAuditEngine:
             "recommendation": pv_rec,
             "interaction_filter_key": "page_load",
         }
+        from core.contract.data_layer_globals import NAMESPACE_ADOBE_DATA_LAYER
         from core.interaction.tracking_evidence import (
             aep_page_view_fallback_pushes,
             stamp_page_load_observed_evidence,
@@ -2689,7 +2690,7 @@ class AepWebSdkAuditEngine:
                     page_view_valid=bool(page_view_valid),
                     page_view_evidence=page_view_evidence,
                 ),
-                data_layer_namespace="adobeDataLayer",
+                data_layer_namespace=NAMESPACE_ADOBE_DATA_LAYER,
             )
         )
 

@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, Dict
 
+from core.contract.data_layer_globals import NAMESPACE_DATA_LAYER
 
-_GTM_DETECT_JS = """() => ({
-    hasDataLayer: typeof window.dataLayer !== 'undefined',
-    dataLayerLength: window.dataLayer ? window.dataLayer.length : 0,
+_DL_NS = json.dumps(NAMESPACE_DATA_LAYER)
+
+_GTM_DETECT_JS = f"""() => ({{
+    hasDataLayer: typeof window[{_DL_NS}] !== 'undefined',
+    dataLayerLength: window[{_DL_NS}] ? window[{_DL_NS}].length : 0,
     hasGoogleTagManager: typeof window.google_tag_manager !== 'undefined',
     hasGtag: typeof window.gtag !== 'undefined',
-})"""
+}})"""
 
 
 class GtmScanDetector:

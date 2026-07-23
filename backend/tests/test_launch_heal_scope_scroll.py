@@ -143,11 +143,56 @@ def test_scroll_condition_rejects_wrong_subtype():
 def test_click_condition_still_passes_for_nested_click_push():
     source = build_datalayer_push_condition_source(_click_contract())
     assert 'data["clickInteraction"]' in source
+    # Filter-key map prefers the site category literal ("CTA click") over the
+    # short blueprint stub ("cta") so Launch scope matches xerabank pushes.
+    assert 'subtype === "cta click"' in source
     push = {
         "event": "clickInteraction",
-        "clickInteraction": {"category": "cta", "subtype": "cta"},
+        "clickInteraction": {"category": "CTA click", "subtype": "CTA click"},
     }
     assert _simulate_condition(source, push) is True
+
+
+def test_card_click_condition_ignores_mismatched_button_click_payload():
+    """card_click must gate on Card click even when expected_push says Button click."""
+    contract = TrackingContract(
+        interaction_filter_key="card_click",
+        platform="adobe_launch",
+        datalayer_event_name="clickInteraction",
+        datalayer_root="click",
+        event_trigger_type="click",
+        expected_datalayer_push={
+            "event": "clickInteraction",
+            "click": {
+                "label": "Close profile",
+                "subtype": "Button click",
+                "placement": "Body",
+            },
+        },
+    )
+    source = build_datalayer_push_condition_source(contract)
+    assert 'subtype === "card click"' in source
+    assert "button click" not in source
+    assert (
+        _simulate_condition(
+            source,
+            {
+                "event": "clickInteraction",
+                "click": {"subtype": "Card click", "label": "Arun Mehta"},
+            },
+        )
+        is True
+    )
+    assert (
+        _simulate_condition(
+            source,
+            {
+                "event": "clickInteraction",
+                "click": {"subtype": "Button click", "label": "Close profile"},
+            },
+        )
+        is False
+    )
 
 
 def test_stamp_metric_embeds_scroll_root_in_heal_condition():
@@ -177,7 +222,11 @@ def test_push_statement_does_not_double_nest_expected_push():
         expected_push=push,
     )
     # Extract the object passed to push(...)
-    match = re.search(r"window\.dataLayer\.push\((\{.*\})\);", statement, re.DOTALL)
+    match = re.search(
+        r"window\.(?:adobeDataLayer|dataLayer)\.push\((\{.*\})\);",
+        statement,
+        re.DOTALL,
+    )
     assert match, statement
     obj = json.loads(match.group(1))
     assert obj["event"] == "scrollInteraction"
@@ -192,7 +241,11 @@ def test_push_statement_nests_flat_fields_under_root():
         datalayer_root="internalCampaign",
         expected_push={"ctatext": "Contact Us", "category": "Internal Campaign"},
     )
-    match = re.search(r"window\.dataLayer\.push\((\{.*\})\);", statement, re.DOTALL)
+    match = re.search(
+        r"window\.(?:adobeDataLayer|dataLayer)\.push\((\{.*\})\);",
+        statement,
+        re.DOTALL,
+    )
     assert match, statement
     obj = json.loads(match.group(1))
     assert obj == {
@@ -220,7 +273,11 @@ def test_resolve_actions_scroll_snippet_is_not_double_nested():
     actions = resolve_heal_actions(ctx)
     snippet = next(a for a in actions if a.action_type == "datalayer_snippet")
     statement = snippet.payload["push_statement"]
-    match = re.search(r"window\.dataLayer\.push\((\{.*\})\);", statement, re.DOTALL)
+    match = re.search(
+        r"window\.(?:adobeDataLayer|dataLayer)\.push\((\{.*\})\);",
+        statement,
+        re.DOTALL,
+    )
     assert match, statement
     obj = json.loads(match.group(1))
     assert obj["scroll"]["subtype"] == "Scroll reveal animation"

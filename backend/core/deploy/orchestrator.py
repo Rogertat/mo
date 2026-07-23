@@ -88,6 +88,10 @@ from core.heal.launch.deploy.manifest import (
     normalize_launch_settings_value,
     resolve_heal_library_publish_resource_ids,
 )
+from core.contract.data_layer_globals import (
+    NAMESPACE_ADOBE_DATA_LAYER,
+    default_namespace_for_platform,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -290,7 +294,7 @@ def adobe_analytics_settings_need_link_internal_filters(settings: Dict[str, Any]
     return merge_link_internal_filters(current) != current
 
 
-DEFAULT_ADOBE_CLIENT_DATA_LAYER_NAME = "adobeDataLayer"
+DEFAULT_ADOBE_CLIENT_DATA_LAYER_NAME = NAMESPACE_ADOBE_DATA_LAYER
 
 
 def client_data_layer_settings_need_data_layer_name(
@@ -302,7 +306,8 @@ def client_data_layer_settings_need_data_layer_name(
     if not target:
         return False
     current = str(
-        (settings or {}).get("dataLayerName") or DEFAULT_ADOBE_CLIENT_DATA_LAYER_NAME
+        (settings or {}).get("dataLayerName")
+        or default_namespace_for_platform("adobe_launch")
     ).strip()
     return current != target
 

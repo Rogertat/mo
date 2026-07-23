@@ -14,6 +14,10 @@ from core.platform.launch.trigger_types import (
     canonicalize_trigger_type,
     is_pageload_trigger,
 )
+from core.contract.data_layer_globals import (
+    NAMESPACE_DIGITAL_DATA,
+    inject_push_source_pattern,
+)
 
 DELEGATE_DATALAYER_PUSH = "gcoe-adobe-client-data-layer::events::datalayer-push"
 DELEGATE_SET_VARIABLES = "adobe-analytics::actions::set-variables"
@@ -160,7 +164,7 @@ def _synthesize_listen_condition_source(rule: Dict[str, Any]) -> str:
 
 
 _DATALAYER_PUSH_SOURCE_RE = re.compile(
-    r"(adobeDataLayer|dataLayer)\s*(\.push|\[)", re.IGNORECASE
+    inject_push_source_pattern(), re.IGNORECASE
 )
 
 
@@ -615,7 +619,7 @@ def build_rule_component_payloads(
                 "name": "append-to-list",
                 "order": 1,
                 "settings": {
-                    "target": "digitalData.page.pageInfo.pageName",
+                    "target": f"{NAMESPACE_DIGITAL_DATA}.page.pageInfo.pageName",
                     "separator": "|",
                     "overwrite": False,
                 },
