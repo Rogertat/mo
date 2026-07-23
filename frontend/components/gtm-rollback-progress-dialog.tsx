@@ -14,6 +14,13 @@ import { AlertCircle, CheckCircle, Clock, RefreshCw } from "lucide-react"
 
 export type GtmRollbackPhase = "idle" | "running" | "success" | "error"
 
+export type RollbackProgressSnapshot = {
+  progress: number
+  done: boolean
+  failed: boolean
+  error: string | null
+}
+
 type RollbackStep = {
   id: string
   name: string
@@ -70,6 +77,7 @@ type GtmRollbackProgressDialogProps = {
   warning?: string | null
   onOpenChange: (open: boolean) => void
   platformLabel?: string
+  onSnapshotChange?: (snapshot: RollbackProgressSnapshot | null) => void
 }
 
 type StepStatus = "pending" | "running" | "completed" | "error"
@@ -81,24 +89,34 @@ export function GtmRollbackProgressDialog({
   warning,
   onOpenChange,
   platformLabel = "GTM",
+  onSnapshotChange,
 }: GtmRollbackProgressDialogProps) {
   const [activeStepIndex, setActiveStepIndex] = useState(0)
+  const onSnapshotChangeRef = React.useRef(onSnapshotChange)
 
   useEffect(() => {
-    if (!open) {
+    onSnapshotChangeRef.current = onSnapshotChange
+  }, [onSnapshotChange])
+
+  useEffect(() => {
+    if (!open && phase !== "running") {
       setActiveStepIndex(0)
     }
-  }, [open])
+  }, [open, phase])
 
   useEffect(() => {
-    if (!open || phase !== "running") return
+    if (phase === "idle") {
+      onSnapshotChangeRef.current?.(null)
+      return
+    }
+    if (phase !== "running") return
 
     const interval = window.setInterval(() => {
       setActiveStepIndex((prev) => Math.min(prev + 1, ROLLBACK_STEPS.length - 2))
     }, 2200)
 
     return () => window.clearInterval(interval)
-  }, [open, phase])
+  }, [phase])
 
   useEffect(() => {
     if (phase === "success") {
@@ -135,18 +153,22 @@ export function GtmRollbackProgressDialog({
             ((activeStepIndex + (phase === "running" ? 0.35 : 0)) / ROLLBACK_STEPS.length) * 100
           )
 
+  useEffect(() => {
+    if (phase === "idle") return
+    onSnapshotChangeRef.current?.({
+      progress,
+      done: phase === "success",
+      failed: phase === "error",
+      error: error || null,
+    })
+  }, [phase, progress, error])
+
   const showSuccess = phase === "success"
   const showError = phase === "error"
   const rollbackProgressColor = showError || progress >= 70 ? "bg-red-500" : undefined
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next && phase === "running") return
-        onOpenChange(next)
-      }}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{platformLabel} Rollback in Progress</DialogTitle>
@@ -214,11 +236,10 @@ export function GtmRollbackProgressDialog({
           <div className="flex justify-end">
             <Button
               type="button"
-              variant="outline"
+              variant={showError ? "default" : "outline"}
               onClick={() => onOpenChange(false)}
-              disabled={phase === "running"}
             >
-              {showSuccess || showError ? "Close" : "Rolling back…"}
+              {showSuccess || showError ? "Close" : "Run in background"}
             </Button>
           </div>
         </div>
