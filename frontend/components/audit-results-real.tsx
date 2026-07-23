@@ -5798,35 +5798,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                           Boolean(activeImplementationId) &&
                                           activeHealRowKeySet.has(healStorageKey)
                                         const isRowRollbackInProgress =
-                                          activeRollbackStorageKeys.includes(healStorageKey) &&
-                                          (rollbackPhase === "running" ||
-                                            aepRollbackPhase === "running")
-
-                                        if (isRowRollbackInProgress) {
-                                          return (
-                                            <button
-                                              type="button"
-                                              onClick={() => {
-                                                if (deployPlatform === "aep_websdk") {
-                                                  setAepRollbackDialogOpen(true)
-                                                  return
-                                                }
-                                                setRollbackDialogOpen(true)
-                                              }}
-                                              title="Click to view rollback details"
-                                              className="relative h-7 w-[7.75rem] overflow-hidden rounded-md border border-amber-600 text-xs font-medium text-amber-800 transition-colors"
-                                            >
-                                              <span
-                                                aria-hidden
-                                                className="absolute inset-y-0 left-0 w-2/3 animate-pulse bg-amber-100"
-                                              />
-                                              <span className="relative z-10 inline-flex items-center gap-1.5">
-                                                <span className="h-3 w-3 animate-spin rounded-full border-2 border-amber-600 border-t-transparent" />
-                                                Rolling back…
-                                              </span>
-                                            </button>
-                                          )
-                                        }
+                                          activeRollbackRowKeySet.has(healStorageKey) ||
+                                          (activeRollbackStorageKeys.includes(healStorageKey) &&
+                                            (rollbackPhase === "running" ||
+                                              aepRollbackPhase === "running"))
 
                                         if (isRowHealInProgress) {
                                           const progress = Math.round(
@@ -5887,8 +5862,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                           )
                                         }
 
-                                        const isRowRollbackInProgress =
-                                          activeRollbackRowKeySet.has(healStorageKey)
                                         if (isRowRollbackInProgress) {
                                           const progress = Math.round(
                                             rollbackSnapshot?.progress || 0
@@ -5899,7 +5872,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                             ? "Failed"
                                             : done
                                               ? "Done"
-                                              : `${progress}%`
+                                              : rollbackSnapshot
+                                                ? `${progress}%`
+                                                : "Rolling back…"
                                           return (
                                             <button
                                               type="button"
