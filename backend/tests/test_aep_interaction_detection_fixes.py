@@ -216,20 +216,24 @@ def _scenario_by_id(scenarios, scenario_id):
     return next(s for s in scenarios if s.get("scenario_id") == scenario_id)
 
 
-def test_interact_ee_row_uses_live_request_list():
-    # has_interact_ee froze False before a late Edge call landed in the (still-listened) list.
+def test_page_view_still_passes_when_late_interact_list_exists():
+    # Late Edge calls still feed page-view evidence; standalone interact_ee row is omitted.
     engine = _engine()
     detection = {
         "has_interact_ee": False,
         "interact_ee_requests": ["https://edgedc.ibm.com/ee/ind1/v1/interact?configId=x"],
+        "has_valid_page_view": True,
+        "page_view_evidence": ["eventType=web.webpagedetails.pageViews"],
         "alloy_object_present": True,
         "js_check": {},
-        "launch_scripts": [],
+        "launch_scripts": ["https://assets.adobedtm.com/launch-abc.min.js"],
+        "config_id": "x",
     }
     scenarios = engine._generate_aep_scenario_results(detection, None, None, None)
-    row = _scenario_by_id(scenarios, "aep_interact_ee")
-    assert row["status"] == "PASS"
-    assert "Found 1" in row["details"]
+    ids = {s["scenario_id"] for s in scenarios}
+    assert "aep_interact_ee" not in ids
+    assert _scenario_by_id(scenarios, "aep_page_view")["status"] == "PASS"
+    assert _scenario_by_id(scenarios, "aep_config_id")["status"] == "PASS"
 
 
 def test_page_view_row_uses_live_evidence_list():
@@ -281,7 +285,7 @@ def test_aep_page_view_stamps_edge_beacons_and_dl_pushes():
     )
 
 
-def test_interact_ee_row_still_fails_with_no_requests():
+def test_page_load_baseline_omits_interact_ee_row_when_no_requests():
     engine = _engine()
     detection = {
         "has_interact_ee": False,
@@ -291,7 +295,10 @@ def test_interact_ee_row_still_fails_with_no_requests():
         "launch_scripts": [],
     }
     scenarios = engine._generate_aep_scenario_results(detection, None, None, None)
-    assert _scenario_by_id(scenarios, "aep_interact_ee")["status"] == "FAIL"
+    ids = {s["scenario_id"] for s in scenarios}
+    assert "aep_interact_ee" not in ids
+    assert "aep_alloy_launch" in ids
+    assert "aep_page_view" in ids
 
 
 # --------------------------------------------------------------------------------------------- #

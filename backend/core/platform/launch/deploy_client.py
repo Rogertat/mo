@@ -24,6 +24,10 @@ from models.adobe_aep_schemas import (
     ExtensionTemplate,
     SimpleDataElementRequest,
 )
+from core.contract.data_layer_globals import (
+    NAMESPACE_DATA_LAYER,
+    acdl_extension_settings,
+)
 from core.constants.adobe_aep import (
     ACCEPT_HEADER,
     CONTENT_TYPE_HEADER,
@@ -225,7 +229,7 @@ class AdobeExtensionService:
             name="Adobe Client Data Layer",
             delegate_descriptor_id="gcoe-adobe-client-data-layer::extensionConfiguration::config",
             extension_package_id="EP6e4c031a8b7640d7ac3fab013fa28b17",
-            settings='{"dataLayerName":"adobeDataLayer","injectLibrary":true}',
+            settings=json.dumps(acdl_extension_settings(), separators=(",", ":")),
             description="Adobe Client Data Layer Extension for data layer management",
             required=True
         ),
@@ -397,7 +401,10 @@ class AdobeExtensionService:
             logger.info(f"🔢 Version: {version}")
             logger.info(f"⏰ Created At: {created_at}")
             logger.info(f"🏠 Property ID: {property_id}")
-            logger.info("Configuration: Data Layer Name: adobeDataLayer, Inject Library: true")
+            logger.info(
+                "Configuration: Data Layer Name: %s, Inject Library: true",
+                acdl_extension_settings()["dataLayerName"],
+            )
             logger.info("=" * 80)
             
         elif extension_type == "common_analytics_plugins":
@@ -932,7 +939,10 @@ class AdobeDataElementService:
         "javascript_variable": DataElementTemplate(
             name="JavaScript Variable",
             delegate_descriptor_id="core::dataElements::javascript-variable",
-            settings='{"path":"window.dataLayer"}',
+            settings=json.dumps(
+                {"path": f"window.{NAMESPACE_DATA_LAYER}"},
+                separators=(",", ":"),
+            ),
             description="JavaScript variable value",
             extension_type="core",
             category="page_info"

@@ -33,9 +33,14 @@ from core.platform.launch.trigger_types import (
 from core.platform.launch.rule_components import (
     build_desired_rule_component_manifest,
     build_global_page_send_beacon_settings,
+    build_global_page_set_variables_settings,
     build_rule_component_payloads,
     components_for_deploy_manifest,
+    components_include_page_name_set_variables,
     DELEGATE_DATALAYER_PUSH,
+    DELEGATE_SET_VARIABLES,
+    GLOBAL_PAGE_INFO_TITLE_DE_NAME,
+    CORE_PAGE_INFO_DELEGATE,
     inspect_rule_send_beacon_structure,
     interaction_rule_requires_send_beacon,
     is_pageload_trigger as _is_pageload_trigger,
@@ -87,6 +92,10 @@ from core.heal.launch.deploy.manifest import (
     merge_launch_library_resource_ids,
     normalize_launch_settings_value,
     resolve_heal_library_publish_resource_ids,
+)
+from core.contract.data_layer_globals import (
+    NAMESPACE_ADOBE_DATA_LAYER,
+    default_namespace_for_platform,
 )
 
 logger = logging.getLogger(__name__)
@@ -290,7 +299,7 @@ def adobe_analytics_settings_need_link_internal_filters(settings: Dict[str, Any]
     return merge_link_internal_filters(current) != current
 
 
-DEFAULT_ADOBE_CLIENT_DATA_LAYER_NAME = "adobeDataLayer"
+DEFAULT_ADOBE_CLIENT_DATA_LAYER_NAME = NAMESPACE_ADOBE_DATA_LAYER
 
 
 def client_data_layer_settings_need_data_layer_name(
@@ -302,7 +311,8 @@ def client_data_layer_settings_need_data_layer_name(
     if not target:
         return False
     current = str(
-        (settings or {}).get("dataLayerName") or DEFAULT_ADOBE_CLIENT_DATA_LAYER_NAME
+        (settings or {}).get("dataLayerName")
+        or default_namespace_for_platform("adobe_launch")
     ).strip()
     return current != target
 
@@ -1318,12 +1328,17 @@ class AutotagService:
                             element_selector = str(metric_meta.get("element_selector") or "").strip()
                             condition_source = str(metric_meta.get("heal_condition_source") or "").strip()
                             push_source = str(metric_meta.get("heal_datalayer_push_source") or "").strip()
+                            interaction_filter_key = str(
+                                metric_meta.get("interaction_filter_key") or ""
+                            ).strip()
                             if element_selector:
                                 rule_payload["element_selector"] = element_selector
                             if condition_source:
                                 rule_payload["condition_source"] = condition_source
                             if push_source:
                                 rule_payload["heal_datalayer_push_source"] = push_source
+                            if interaction_filter_key:
+                                rule_payload["interaction_filter_key"] = interaction_filter_key
                             if metric_meta.get("heal_selector_weak"):
                                 rule_payload["heal_selector_weak"] = True
                                 warning = str(metric_meta.get("heal_selector_warning") or "").strip()
@@ -2226,6 +2241,50 @@ class AutotagService:
         raise HTTPException(
             status_code=response.status_code,
             detail=f"Failed to create custom-code data element '{name}': {response.text}",
+        )
+
+    async def update_custom_code_data_element(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        data_element_id: str,
+        source: str,
+        *,
+        name: str = "",
+    ) -> Dict[str, Any]:
+        """PATCH an existing Core custom-code data element's ``settings.source``.
+
+        Used to refresh the shared click-name resolver so every linkClicks heal gets
+        ``Button | section`` metadata without recreating the data element.
+        """
+        de_id = str(data_element_id or "").strip()
+        if not de_id:
+            raise HTTPException(status_code=400, detail="data_element_id is required")
+        headers = self._reactor_request_headers(access_token, credentials, include_content_type=True)
+        url = f"{self.base_url}/data_elements/{de_id}"
+        patch_payload = {
+            "data": {
+                "id": de_id,
+                "type": "data_elements",
+                "attributes": {
+                    "settings": json.dumps({"source": source}),
+                },
+            }
+        }
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.patch(url, headers=headers, json=patch_payload)
+        if response.status_code in (200, 201):
+            return {
+                "data_element_id": de_id,
+                "name": name,
+                "updated": True,
+            }
+        raise HTTPException(
+            status_code=response.status_code,
+            detail=(
+                f"Failed to update custom-code data element "
+                f"'{name or de_id}': {response.text}"
+            ),
         )
 
     async def create_websdk_rule(
@@ -6846,6 +6905,7 @@ class AutotagService:
         *,
         restored_resource_ids: Optional[Dict[str, List[str]]] = None,
         target_environment: str = DEFAULT_LAUNCH_PUBLISH_ENVIRONMENT,
+        allow_empty_library: bool = False,
     ) -> Dict[str, Any]:
         from core.heal.launch.deploy.rollback import publish_launch_rollback as heal_publish_launch_rollback
 
@@ -6859,6 +6919,7 @@ class AutotagService:
             rollback_resource_ids,
             restored_resource_ids=restored_resource_ids,
             target_environment=target_environment,
+            allow_empty_library=allow_empty_library,
         )
 
     async def republish_launch_pre_snapshot(
@@ -7524,7 +7585,11 @@ class AutotagService:
         resource_type: str,
         resource_id: str,
     ) -> bool:
-        """Delete a Launch rule or data element by id."""
+        """Delete a Launch rule or data element by id.
+
+        Treats 404 as success so rollback stays idempotent when a created rule
+        was already removed (next Auto Heal can recreate it cleanly).
+        """
         resource_id = str(resource_id or "").strip()
         if not resource_id:
             return False
@@ -7537,7 +7602,13 @@ class AutotagService:
         }
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.delete(url, headers=headers)
-            if response.status_code in (200, 204):
+            if response.status_code in (200, 204, 404):
+                if response.status_code == 404:
+                    logger.info(
+                        "Launch %s %s already absent during rollback delete",
+                        resource_type,
+                        resource_id,
+                    )
                 return True
             logger.warning(
                 "Failed to delete Launch %s %s: %s",
@@ -7779,6 +7850,201 @@ class AutotagService:
                     break
         return None
 
+    async def ensure_core_page_info_title_data_element(
+        self,
+        client: httpx.AsyncClient,
+        headers: Dict[str, str],
+        property_id: str,
+        extension_ids: Dict[str, str],
+        *,
+        deploy_manifest: Optional[Dict[str, Any]] = None,
+    ) -> Optional[str]:
+        """
+        Find or create Core ``Page Info - Title`` and record it for library publish.
+
+        The global page-view rule sets pageName from this DE so proof sees RSID+PageName.
+        """
+        core_id = str(extension_ids.get("core") or "").strip()
+        if not core_id:
+            logger.error(
+                "Cannot ensure %s: missing core extension on property %s",
+                GLOBAL_PAGE_INFO_TITLE_DE_NAME,
+                property_id,
+            )
+            return None
+
+        existing = await self.find_property_resource_by_name(
+            client, headers, property_id, "data_elements", GLOBAL_PAGE_INFO_TITLE_DE_NAME
+        )
+        if existing:
+            from core.heal.launch.deploy.manifest import ensure_launch_resource_enabled_for_heal
+            from core.platform.launch.manifest import record_required as record_adobe_required
+
+            existing, _ = await ensure_launch_resource_enabled_for_heal(
+                self,
+                client,
+                headers,
+                "data_elements",
+                existing,
+            )
+            element_id = str(existing.get("id") or "").strip()
+            if deploy_manifest is not None and element_id:
+                record_adobe_required(
+                    deploy_manifest,
+                    "data_elements",
+                    element_id,
+                    GLOBAL_PAGE_INFO_TITLE_DE_NAME,
+                    is_global=True,
+                )
+            return GLOBAL_PAGE_INFO_TITLE_DE_NAME
+
+        payload = {
+            "data": {
+                "attributes": {
+                    "delegate_descriptor_id": CORE_PAGE_INFO_DELEGATE,
+                    "name": GLOBAL_PAGE_INFO_TITLE_DE_NAME,
+                    "settings": json.dumps({"attribute": "title"}),
+                    "enabled": True,
+                },
+                "relationships": {
+                    "extension": {
+                        "data": {"id": core_id, "type": "extensions"}
+                    }
+                },
+                "type": "data_elements",
+            }
+        }
+        response = await self._reactor_request(
+            client,
+            "POST",
+            f"{self.base_url}/properties/{property_id}/data_elements",
+            json=payload,
+            headers=headers,
+        )
+        if response.status_code not in (200, 201):
+            logger.error(
+                "Failed to create %s: %s",
+                GLOBAL_PAGE_INFO_TITLE_DE_NAME,
+                response.text,
+            )
+            return None
+
+        body = response.json()
+        element_data = (body or {}).get("data") or {}
+        from core.heal.launch.deploy.manifest import ensure_launch_resource_enabled_for_heal
+        from core.platform.launch.manifest import record_created as record_adobe_created
+
+        element_data, _ = await ensure_launch_resource_enabled_for_heal(
+            self,
+            client,
+            headers,
+            "data_elements",
+            element_data,
+        )
+        element_id = str(element_data.get("id") or "").strip()
+        if deploy_manifest is not None and element_id:
+            record_adobe_created(
+                deploy_manifest,
+                "data_elements",
+                element_id,
+                GLOBAL_PAGE_INFO_TITLE_DE_NAME,
+                is_global=True,
+            )
+        logger.info(
+            "Created Core data element %s (%s) for global pageName",
+            GLOBAL_PAGE_INFO_TITLE_DE_NAME,
+            element_id,
+        )
+        return GLOBAL_PAGE_INFO_TITLE_DE_NAME
+
+    async def _ensure_global_page_set_variables_component(
+        self,
+        client: httpx.AsyncClient,
+        component_url: str,
+        headers: Dict[str, str],
+        *,
+        rule_id: str,
+        analytics_id: str,
+        components: List[Dict[str, Any]],
+        data_elements_map: Optional[Dict[str, str]] = None,
+    ) -> bool:
+        """Add Set Variables with pageName when the global page-view rule is missing it."""
+        if components_include_page_name_set_variables(components):
+            return True
+
+        set_vars_payload = {
+            "data": {
+                "attributes": {
+                    "delegate_descriptor_id": DELEGATE_SET_VARIABLES,
+                    "name": "set-variables",
+                    "order": 0,
+                    "settings": json.dumps(
+                        build_global_page_set_variables_settings(data_elements_map)
+                    ),
+                },
+                "relationships": {
+                    "extension": {
+                        "data": {"id": analytics_id, "type": "extensions"}
+                    },
+                    "rules": {"data": [{"id": rule_id, "type": "rules"}]},
+                },
+                "type": "rule_components",
+            }
+        }
+        set_response = await client.post(
+            component_url, json=set_vars_payload, headers=headers
+        )
+        if set_response.status_code not in (200, 201):
+            logger.error(
+                "Failed to add Set Variables (pageName) on global page-view rule %s: %s",
+                rule_id,
+                set_response.text,
+            )
+            return False
+
+        # Keep execution order: Set Variables → Send Beacon → Clear Variables.
+        for component in components:
+            if not isinstance(component, dict):
+                continue
+            attrs = component.get("attributes") if isinstance(component.get("attributes"), dict) else {}
+            delegate = str(attrs.get("delegate_descriptor_id") or "")
+            component_id = str(component.get("id") or "").strip()
+            if not component_id:
+                continue
+            new_order: Optional[int] = None
+            if delegate == "adobe-analytics::actions::send-beacon":
+                new_order = 1
+            elif delegate == "adobe-analytics::actions::clear-variables":
+                new_order = 2
+            if new_order is None:
+                continue
+            patch_payload = {
+                "data": {
+                    "id": component_id,
+                    "type": "rule_components",
+                    "attributes": {"order": new_order},
+                }
+            }
+            patch_response = await self._reactor_request(
+                client,
+                "PATCH",
+                f"{self.base_url}/rule_components/{component_id}",
+                json=patch_payload,
+                headers=headers,
+            )
+            if patch_response.status_code not in (200, 201):
+                logger.warning(
+                    "Added pageName Set Variables but failed to reorder %s: %s",
+                    delegate,
+                    patch_response.text,
+                )
+
+        logger.info(
+            "Added Set Variables with pageName on global page-view rule %s",
+            rule_id,
+        )
+        return True
+
     async def ensure_global_page_view_send_beacon(
         self,
         client: httpx.AsyncClient,
@@ -7791,9 +8057,12 @@ class AutotagService:
         *,
         access_token: Optional[str] = None,
         credentials: Optional[AdobeCredentials] = None,
+        data_elements_map: Optional[Dict[str, str]] = None,
+        deploy_manifest: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
         """
-        Repair an existing named global page-view rule that is missing Send Beacon.
+        Repair an existing named global page-view rule that is missing Send Beacon
+        and/or Set Variables pageName.
 
         Used when create_global_page_view_rule fails because the rule name already
         exists, but the rule has no type=page Send Beacon (append-only / empty).
@@ -7812,6 +8081,14 @@ class AutotagService:
                 "or client-data-layer extension."
             )
             return None
+
+        await self.ensure_core_page_info_title_data_element(
+            client,
+            headers,
+            property_id,
+            extension_ids,
+            deploy_manifest=deploy_manifest,
+        )
 
         global_rule: Optional[Dict[str, Any]] = None
         page_number = 1
@@ -7860,13 +8137,22 @@ class AutotagService:
         else:
             components = []
 
+        from core.heal.launch.deploy.manifest import ensure_launch_resource_enabled_for_heal
+
         if components_include_page_send_beacon(components):
+            await self._ensure_global_page_set_variables_component(
+                client,
+                component_url,
+                headers,
+                rule_id=rule_id,
+                analytics_id=str(analytics_id),
+                components=components,
+                data_elements_map=data_elements_map,
+            )
             logger.info(
-                "Global page-view rule %s already has page Send Beacon — no repair needed.",
+                "Global page-view rule %s already has page Send Beacon — ensured pageName.",
                 rule_id,
             )
-            from core.heal.launch.deploy.manifest import ensure_launch_resource_enabled_for_heal
-
             enabled_rule, _ = await ensure_launch_resource_enabled_for_heal(
                 self,
                 client,
@@ -7918,12 +8204,41 @@ class AutotagService:
                 )
                 return None
 
+        set_vars_payload = {
+            "data": {
+                "attributes": {
+                    "delegate_descriptor_id": DELEGATE_SET_VARIABLES,
+                    "name": "set-variables",
+                    "order": 0,
+                    "settings": json.dumps(
+                        build_global_page_set_variables_settings(data_elements_map)
+                    ),
+                },
+                "relationships": {
+                    "extension": {
+                        "data": {"id": analytics_id, "type": "extensions"}
+                    },
+                    "rules": {"data": [{"id": rule_id, "type": "rules"}]},
+                },
+                "type": "rule_components",
+            }
+        }
+        set_response = await client.post(
+            component_url, json=set_vars_payload, headers=headers
+        )
+        if set_response.status_code not in (200, 201):
+            logger.error(
+                "Failed to add Set Variables on global page-view rule: %s",
+                set_response.text,
+            )
+            return None
+
         send_beacon_payload = {
             "data": {
                 "attributes": {
                     "delegate_descriptor_id": "adobe-analytics::actions::send-beacon",
                     "name": "send-beacon",
-                    "order": 0,
+                    "order": 1,
                     "settings": json.dumps(build_global_page_send_beacon_settings()),
                 },
                 "relationships": {
@@ -7950,7 +8265,7 @@ class AutotagService:
                 "attributes": {
                     "delegate_descriptor_id": "adobe-analytics::actions::clear-variables",
                     "name": "clear-variables",
-                    "order": 1,
+                    "order": 2,
                     "settings": json.dumps({}),
                 },
                 "relationships": {
@@ -7973,10 +8288,9 @@ class AutotagService:
             )
 
         logger.info(
-            "Repaired global page-view rule %s with Send Beacon type=page.",
+            "Repaired global page-view rule %s with Set Variables pageName + Send Beacon type=page.",
             rule_id,
         )
-        from core.heal.launch.deploy.manifest import ensure_launch_resource_enabled_for_heal
 
         enabled_rule, _ = await ensure_launch_resource_enabled_for_heal(
             self,
@@ -7991,9 +8305,20 @@ class AutotagService:
                                          component_url: str, headers: Dict[str, str],
                                          extension_ids: Dict[str, str], property_id: str,
                                          client_data_layer_key: str,
-                                         global_page_event_name: str = "pageLoad") -> Dict[str, Any]:
+                                         global_page_event_name: str = "pageLoad",
+                                         *,
+                                         data_elements_map: Optional[Dict[str, str]] = None,
+                                         deploy_manifest: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Create global Page View Rule Using API based on Postman collection"""
         logger.info("Creating global Page View Rule Using API")
+
+        await self.ensure_core_page_info_title_data_element(
+            client,
+            headers,
+            property_id,
+            extension_ids,
+            deploy_manifest=deploy_manifest,
+        )
         
         # Create the global rule
         global_rule_payload = {
@@ -8066,14 +8391,54 @@ class AutotagService:
             return None # Return None if event creation fails
         else:
             logger.info("Global rule event component created successfully")
+
+        # 2. Set Variables — pageName (required for adobe_page_view proof)
+        set_vars_payload = {
+            "data": {
+                "attributes": {
+                    "delegate_descriptor_id": DELEGATE_SET_VARIABLES,
+                    "name": "set-variables",
+                    "order": 0,
+                    "settings": json.dumps(
+                        build_global_page_set_variables_settings(data_elements_map)
+                    ),
+                },
+                "relationships": {
+                    "extension": {
+                        "data": {
+                            "id": extension_ids["adobe-analytics"],
+                            "type": "extensions",
+                        }
+                    },
+                    "rules": {
+                        "data": [
+                            {
+                                "id": global_rule_id,
+                                "type": "rules",
+                            }
+                        ]
+                    },
+                },
+                "type": "rule_components",
+            }
+        }
+        set_response = await client.post(component_url, json=set_vars_payload, headers=headers)
+        if set_response.status_code not in [200, 201]:
+            logger.error(
+                "Global rule Set Variables creation failed with status %s: %s",
+                set_response.status_code,
+                set_response.text,
+            )
+            return None
+        logger.info("Global rule Set Variables (pageName) component created successfully")
         
-        # 2. Create Send Beacon Action
+        # 3. Create Send Beacon Action
         send_beacon_payload = {
             "data": {
                 "attributes": {
                     "delegate_descriptor_id": "adobe-analytics::actions::send-beacon",
                     "name": "send-beacon",
-                    "order": 0,
+                    "order": 1,
                     "settings": json.dumps(build_global_page_send_beacon_settings())
                 },
                 "relationships": {
@@ -8104,13 +8469,13 @@ class AutotagService:
         else:
             logger.info("Global rule send beacon component created successfully")
         
-        # 3. Create Clear Variables Action
+        # 4. Create Clear Variables Action
         clear_vars_payload = {
             "data": {
                 "attributes": {
                     "delegate_descriptor_id": "adobe-analytics::actions::clear-variables",
                     "name": "clear-variables",
-                    "order": 1 # Changed order from 2 to 1 for global rule to be consistent
+                    "order": 2
                 },
                 "relationships": {
                     "extension": {

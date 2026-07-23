@@ -18,12 +18,12 @@ describe("Release 1 heal status truthfulness", () => {
     expect(healStatusLabel(healed("published_unverified"))).toBe(
       "Published — verification pending"
     )
-    expect(healStatusLabel(healed("pending"))).toBe("Healed · Verifying…")
-    expect(healStatusLabel(healed("verifying"))).toBe("Healed · Verifying…")
-    expect(healStatusLabel(healed("verified"))).toBe("Healed ✓ Verified")
-    expect(healStatusLabel(healed("partial"))).toBe("Healed · Partial")
-    expect(healStatusLabel(healed("failed"))).toBe("Heal verify failed")
-    expect(healStatusLabel(healed("inconclusive"))).toBe("Proof inconclusive")
+    expect(healStatusLabel(healed("pending"))).toBe("Verifying…")
+    expect(healStatusLabel(healed("verifying"))).toBe("Verifying…")
+    expect(healStatusLabel(healed("verified"))).toBe("Verification passed")
+    expect(healStatusLabel(healed("partial"))).toBe("Verification failed")
+    expect(healStatusLabel(healed("failed"))).toBe("Verification failed")
+    expect(healStatusLabel(healed("inconclusive"))).toBe("Verification failed")
     expect(healStatusLabel({ action: "rolled_back", at: "" })).toBe("Rolled back")
   })
 
@@ -37,10 +37,10 @@ describe("Release 1 heal status truthfulness", () => {
     expect(healStatusToneClassName(healStatusTone(healed("verified")))).toBe(green)
   })
 
-  it("renders unverifiable / inconclusive as amber inconclusive tone", () => {
-    expect(healStatusTone(healed("inconclusive"))).toBe("inconclusive")
-    expect(healStatusToneClassName(healStatusTone(healed("inconclusive")))).toBe("text-amber-700")
-    expect(healStatusLabel(healed("inconclusive"))).toMatch(/inconclusive/i)
+  it("treats unverifiable / inconclusive as failed (red) — binary pass/fail UX", () => {
+    expect(healStatusTone(healed("inconclusive"))).toBe("failed")
+    expect(healStatusToneClassName(healStatusTone(healed("inconclusive")))).toBe("text-red-700")
+    expect(healStatusLabel(healed("inconclusive"))).toBe("Verification failed")
   })
 
   it("publish success without proof is Published/Unverified (blue pending tone)", () => {
@@ -53,13 +53,13 @@ describe("Release 1 heal status truthfulness", () => {
     )
   })
 
-  it("Release 5 verifying transition uses amber verifying tone until verified", () => {
-    expect(healStatusLabel(healed("verifying"))).toBe("Healed · Verifying…")
+  it("verifying transition uses pending tone until verified", () => {
+    expect(healStatusLabel(healed("verifying"))).toBe("Verifying…")
     expect(healStatusTone(healed("verifying"))).toBe("pending")
     expect(healStatusToneClassName(healStatusTone(healed("verifying")))).not.toBe(
       "text-emerald-700"
     )
-    expect(healStatusLabel(healed("verified"))).toBe("Healed ✓ Verified")
+    expect(healStatusLabel(healed("verified"))).toBe("Verification passed")
     expect(healStatusToneClassName(healStatusTone(healed("verified")))).toBe("text-emerald-700")
   })
 

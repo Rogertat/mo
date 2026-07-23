@@ -25,6 +25,7 @@ from core.platform.aep_websdk.xdm_utils import (
     dedupe_aep_hits_by_payload,
 )
 from core.contract.generator import TrackingContract, generate_contract
+from core.contract.data_layer_globals import push_evidence_keys
 
 ProbeAction = Callable[[], Awaitable[None]]
 
@@ -156,6 +157,9 @@ def _attach_element_metadata(
     if section:
         meta["section_heading"] = section[:120]
         meta["nearest_heading"] = section[:120]
+    product = str(element.get("product") or "").strip()
+    if product and not meta.get("product"):
+        meta["product"] = product[:80]
     form_heading = str(element.get("form_heading") or "").strip()
     if form_heading:
         meta["form_heading"] = form_heading[:120]
@@ -1253,7 +1257,7 @@ def enrich_form_scenario_prescriptive(
         url = str(hit.get("url") or "")
         if url:
             beacons.append({"url": url, "post_data": str(hit.get("post_data") or "")})
-        for push_key in ("datalayer_push", "data_layer_push", "adobeDataLayer", "dataLayer"):
+        for push_key in push_evidence_keys():
             raw_push = hit.get(push_key)
             if isinstance(raw_push, dict):
                 pushes.append(dict(raw_push))
@@ -1483,7 +1487,7 @@ def enrich_scroll_scenario_prescriptive(
             if event.get("percent") is not None and "percent_scrolled" not in push:
                 push["percent_scrolled"] = str(event.get("percent"))
             pushes.append(push)
-        for push_key in ("datalayer_push", "data_layer_push", "adobeDataLayer", "dataLayer"):
+        for push_key in push_evidence_keys():
             raw_push = event.get(push_key)
             if isinstance(raw_push, dict):
                 pushes.append(dict(raw_push))

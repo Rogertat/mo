@@ -85,6 +85,59 @@ async def test_pass_listen_mode_without_correlation():
 
 
 @pytest.mark.asyncio
+async def test_pass_adobe_page_view_audit_without_correlation():
+    """Tag Presence page-view proof passes on RSID + PageName, not correlation eVar."""
+
+    async def driver(row):
+        return {
+            "beacon_count": 1,
+            "matched_event_name": True,
+            "has_correlation_id": False,
+            "page_view_audit_pass": True,
+        }
+
+    runner = RuntimeProofRunner(default_max_attempts=2, default_retry_delay_s=0)
+    rows = [
+        _row(
+            key="page_load",
+            scenario_id="adobe_page_view",
+            interaction_filter_key="page_load",
+            proof_evidence_mode="page_view_audit",
+            trigger_mode="listen",
+        )
+    ]
+    report = await runner.run(
+        rows,
+        url="https://example.com/about.html",
+        correlation_id="cid-page-view",
+        driver=driver,
+    )
+    assert report.rows[0].status == "PASS"
+
+
+@pytest.mark.asyncio
+async def test_fail_adobe_page_view_audit_when_pagename_missing():
+    async def driver(_row):
+        return {
+            "beacon_count": 1,
+            "matched_event_name": False,
+            "has_correlation_id": False,
+            "page_view_audit_pass": False,
+        }
+
+    runner = RuntimeProofRunner(default_max_attempts=2, default_retry_delay_s=0)
+    rows = [_row(key="page_load", scenario_id="adobe_page_view", trigger_mode="listen")]
+    report = await runner.run(
+        rows,
+        url="https://example.com/about.html",
+        correlation_id="cid-page-view",
+        driver=driver,
+    )
+    assert report.rows[0].status == "FAIL"
+    assert "PageName" in report.rows[0].note
+
+
+@pytest.mark.asyncio
 async def test_real_driver_invoke_with_correlation_id():
     """Driver is invoked ``max_attempts`` times per row; correlation_id
     MUST be present on every invocation."""

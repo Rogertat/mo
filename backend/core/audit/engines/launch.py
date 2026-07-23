@@ -3128,6 +3128,45 @@ class AdvancedAnalyticsAuditEngine:
                 action_label = ""
             if not action_label:
                 action_label = button_text
+            # Modal / dialog openers (View Profile, Apply Now) belong to the popup probe —
+            # probing them again as card_click duplicates the same interaction in results.
+            try:
+                from core.interaction.probes.popup_overlay_probe import looks_like_popup_modal_opener
+
+                leader_attr = ""
+                try:
+                    leader_attr = str(await button.get_attribute("data-leader-id") or "").strip()
+                except Exception:
+                    leader_attr = ""
+                apply_modal = ""
+                try:
+                    apply_modal = str(await button.get_attribute("data-apply-modal") or "").strip()
+                except Exception:
+                    apply_modal = ""
+                product_attr = ""
+                try:
+                    product_attr = str(await button.get_attribute("data-product") or "").strip()
+                except Exception:
+                    product_attr = ""
+                if looks_like_popup_modal_opener(
+                    label=action_label or button_text,
+                    class_name=class_lower,
+                    attrs={
+                        "data-leader-id": leader_attr,
+                        "data-apply-modal": apply_modal,
+                        "data-product": product_attr,
+                        "aria-haspopup": aria_haspopup,
+                    },
+                    tag=tag,
+                ):
+                    skipped_out_of_scope += 1
+                    audit_log.info(
+                        "Skipped popup/modal opener from CTA (owned by popup probe): %r",
+                        action_label or button_text,
+                    )
+                    continue
+            except Exception:
+                pass
             inv_for_key = inv_item
             if inv_item and isinstance(inv_item, dict):
                 inv_meta = inv_item.get("element_metadata") or {}
@@ -3158,6 +3197,7 @@ class AdvancedAnalyticsAuditEngine:
             link_kind = str(inv_meta.get("link_kind") or "").strip().lower()
             interaction_kind = str(inv_meta.get("interaction_kind") or "").strip().lower()
             # Segregation overrides beat stale discovery keys (e.g. team-card stored as button_click).
+            # Do NOT force modal openers to card_click — those are skipped above.
             if "team-card" in inv_class or "team-card" in class_lower:
                 interaction_filter_key = "card_click"
             elif (
@@ -5461,6 +5501,10 @@ class AdvancedAnalyticsAuditEngine:
             ),
             "interaction_filter_key": "page_load",
         }
+        from core.contract.data_layer_globals import (
+            NAMESPACE_ADOBE_DATA_LAYER,
+            NAMESPACE_DATA_LAYER,
+        )
         from core.interaction.tracking_evidence import (
             ga4_events_as_datalayer_pushes,
             stamp_page_load_observed_evidence,
@@ -5479,7 +5523,7 @@ class AdvancedAnalyticsAuditEngine:
                 if isinstance(push, dict)
             ],
             fallback_pushes=ga4_events_as_datalayer_pushes(events_for_page),
-            data_layer_namespace="dataLayer",
+            data_layer_namespace=NAMESPACE_DATA_LAYER,
         )
         scenarios.append(ga4_page_view_scenario)
 
@@ -5661,6 +5705,7 @@ class AdvancedAnalyticsAuditEngine:
         }
         # Stamp crawled DL pushes (+ any page-view beacons) so Auto Heal can
         # authorize site_observed contracts without requiring saved Define Goals.
+        from core.contract.data_layer_globals import NAMESPACE_ADOBE_DATA_LAYER
         from core.interaction.tracking_evidence import stamp_page_load_observed_evidence
 
         page_view_scenario = stamp_page_load_observed_evidence(
@@ -5671,6 +5716,7 @@ class AdvancedAnalyticsAuditEngine:
                 for push in (getattr(self, "_audit_data_layer_pushes", None) or [])
                 if isinstance(push, dict)
             ],
+            data_layer_namespace=NAMESPACE_ADOBE_DATA_LAYER,
         )
         scenarios.append(page_view_scenario)
         

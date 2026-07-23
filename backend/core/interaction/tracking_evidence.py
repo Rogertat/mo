@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Union
 
 from core.contract.comparator import build_observed_tracking
+from core.contract.data_layer_globals import NAMESPACE_DATA_LAYER
 from core.contract.provenance import utc_now_iso
 
 
@@ -35,7 +36,7 @@ def _normalize_beacon_rows(
 def _synthesize_page_level_capture(
     pushes: List[Dict[str, Any]],
     *,
-    namespace: str = "dataLayer",
+    namespace: str = NAMESPACE_DATA_LAYER,
 ) -> Dict[str, Any]:
     """Build capture envelopes for page-load DL snapshots (no interaction window).
 
@@ -76,7 +77,7 @@ def attach_observed_tracking_evidence(
     beacons: Optional[List[Union[Dict[str, Any], str]]] = None,
     datalayer_pushes: Optional[List[Dict[str, Any]]] = None,
     synthesize_page_capture: bool = False,
-    data_layer_namespace: str = "dataLayer",
+    data_layer_namespace: str = NAMESPACE_DATA_LAYER,
 ) -> Dict[str, Any]:
     """Merge observed_contract onto a scenario from captured beacons and DL pushes."""
     result = dict(scenario)
@@ -90,7 +91,8 @@ def attach_observed_tracking_evidence(
         contract.update(
             _synthesize_page_level_capture(
                 pushes,
-                namespace=str(data_layer_namespace or "dataLayer").strip() or "dataLayer",
+                namespace=str(data_layer_namespace or NAMESPACE_DATA_LAYER).strip()
+                or NAMESPACE_DATA_LAYER,
             )
         )
     result["observed_contract"] = contract
@@ -107,7 +109,7 @@ def stamp_page_load_observed_evidence(
     beacons: Optional[List[Union[Dict[str, Any], str]]] = None,
     datalayer_pushes: Optional[List[Dict[str, Any]]] = None,
     fallback_pushes: Optional[List[Dict[str, Any]]] = None,
-    data_layer_namespace: str = "dataLayer",
+    data_layer_namespace: str = NAMESPACE_DATA_LAYER,
 ) -> Dict[str, Any]:
     """Stamp page-load infra rows with site-observed evidence for Auto Heal.
 

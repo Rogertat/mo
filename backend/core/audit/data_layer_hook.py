@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+
+from core.contract.data_layer_globals import NAMESPACE_DATA_LAYER, known_globals
+
 
 def as_self_invoking_init_script(script: str) -> str:
     """Wrap a script so Playwright ``add_init_script`` executes it immediately.
@@ -20,6 +24,11 @@ def as_self_invoking_init_script(script: str) -> str:
     elif inner.startswith("() =>"):
         inner = inner[len("() =>") :].strip()
     return f"(() => {inner})();"
+
+
+# Placeholders replaced from known_globals() / NAMESPACE_* when the script is finalized.
+_KNOWN_GLOBALS_PLACEHOLDER = "__XDR_KNOWN_DATA_LAYER_GLOBALS__"
+_GTM_DATA_LAYER_PLACEHOLDER = "__XDR_GTM_DATA_LAYER_NAMESPACE__"
 
 
 # flake8: noqa: E501
@@ -190,8 +199,8 @@ _AUDIT_DATA_LAYER_HOOK_BODY = """
 
   const watchGlobal = (propName) => {
     try {
-      if (propName === "dataLayer" && !window.dataLayer) {
-        window.dataLayer = [];
+      if (propName === __XDR_GTM_DATA_LAYER_NAMESPACE__ && !window[__XDR_GTM_DATA_LAYER_NAMESPACE__]) {
+        window[__XDR_GTM_DATA_LAYER_NAMESPACE__] = [];
       }
       let current = window[propName];
       if (current) hookNamespace(current, propName, "existing");
@@ -216,7 +225,7 @@ _AUDIT_DATA_LAYER_HOOK_BODY = """
     }
   };
 
-  for (const name of ["adobeDataLayer", "dataLayer", "digitalData"]) {
+  for (const name of __XDR_KNOWN_DATA_LAYER_GLOBALS__) {
     watchGlobal(name);
   }
 
@@ -259,7 +268,7 @@ _AUDIT_DATA_LAYER_HOOK_BODY = """
   watchSatellite();
 
   window.__healProofResyncLayers = () => {
-    for (const name of ["adobeDataLayer", "dataLayer", "digitalData"]) {
+    for (const name of __XDR_KNOWN_DATA_LAYER_GLOBALS__) {
       hookNamespace(window[name], name, "snapshot");
     }
     hookSatelliteTrack(window._satellite);
@@ -267,4 +276,12 @@ _AUDIT_DATA_LAYER_HOOK_BODY = """
 }
 """
 
-AUDIT_DATA_LAYER_HOOK_SCRIPT = as_self_invoking_init_script(_AUDIT_DATA_LAYER_HOOK_BODY)
+AUDIT_DATA_LAYER_HOOK_SCRIPT = as_self_invoking_init_script(
+    _AUDIT_DATA_LAYER_HOOK_BODY.replace(
+        _KNOWN_GLOBALS_PLACEHOLDER,
+        json.dumps(list(known_globals())),
+    ).replace(
+        _GTM_DATA_LAYER_PLACEHOLDER,
+        json.dumps(NAMESPACE_DATA_LAYER),
+    )
+)

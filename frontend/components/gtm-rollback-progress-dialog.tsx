@@ -14,54 +14,110 @@ import { AlertCircle, CheckCircle, Clock, RefreshCw } from "lucide-react"
 
 export type GtmRollbackPhase = "idle" | "running" | "success" | "error"
 
+export type RollbackProgressSnapshot = {
+  progress: number
+  done: boolean
+  failed: boolean
+  error: string | null
+}
+
 type RollbackStep = {
   id: string
   name: string
   description: string
 }
 
-const ROLLBACK_STEPS: RollbackStep[] = [
-  {
-    id: "validate_auth",
-    name: "Validate Authentication",
-    description: "Validate OAuth refresh-token flow",
-  },
-  {
-    id: "load_manifest",
-    name: "Load Deploy Manifest",
-    description: "Load entities created by Auto Heal deploy",
-  },
-  {
-    id: "verify_workspace",
-    name: "Verify Workspace",
-    description: "Resolve GTM workspace for rollback edits",
-  },
-  {
-    id: "remove_tags",
-    name: "Remove GTM Tags",
-    description: "Delete Auto Heal tags from the workspace",
-  },
-  {
-    id: "remove_triggers",
-    name: "Remove Triggers",
-    description: "Delete Auto Heal triggers from the workspace",
-  },
-  {
-    id: "remove_variables",
-    name: "Remove Variables",
-    description: "Delete Auto Heal variables from the workspace",
-  },
-  {
-    id: "publish_version",
-    name: "Publish Container",
-    description: "Publish rolled-back GTM container version",
-  },
-  {
-    id: "save_status",
-    name: "Save Rollback Status",
-    description: "Update heal history in the application",
-  },
-]
+function getRollbackSteps(platformLabel: string): RollbackStep[] {
+  const isAdobeLaunch = /adobe\s*launch/i.test(platformLabel)
+
+  if (isAdobeLaunch) {
+    return [
+      {
+        id: "validate_auth",
+        name: "Validate Authentication",
+        description: "Validate OAuth refresh-token flow",
+      },
+      {
+        id: "load_manifest",
+        name: "Load Deploy Manifest",
+        description: "Load entities created by Auto Heal deploy",
+      },
+      {
+        id: "verify_workspace",
+        name: "Verify Property",
+        description: "Resolve Adobe Launch property for rollback edits",
+      },
+      {
+        id: "remove_tags",
+        name: "Remove Rules",
+        description: "Delete Auto Heal rules from the property",
+      },
+      {
+        id: "remove_triggers",
+        name: "Restore Updated Rules",
+        description: "Revert rules updated by Auto Heal to their prior revisions",
+      },
+      {
+        id: "remove_variables",
+        name: "Remove Data Elements",
+        description: "Delete Auto Heal data elements from the property",
+      },
+      {
+        id: "publish_version",
+        name: "Publish Library",
+        description: "Build and publish the rolled-back Adobe Launch library",
+      },
+      {
+        id: "save_status",
+        name: "Save Rollback Status",
+        description: "Update heal history in the application",
+      },
+    ]
+  }
+
+  return [
+    {
+      id: "validate_auth",
+      name: "Validate Authentication",
+      description: "Validate OAuth refresh-token flow",
+    },
+    {
+      id: "load_manifest",
+      name: "Load Deploy Manifest",
+      description: "Load entities created by Auto Heal deploy",
+    },
+    {
+      id: "verify_workspace",
+      name: "Verify Workspace",
+      description: "Resolve GTM workspace for rollback edits",
+    },
+    {
+      id: "remove_tags",
+      name: "Remove GTM Tags",
+      description: "Delete Auto Heal tags from the workspace",
+    },
+    {
+      id: "remove_triggers",
+      name: "Remove Triggers",
+      description: "Delete Auto Heal triggers from the workspace",
+    },
+    {
+      id: "remove_variables",
+      name: "Remove Variables",
+      description: "Delete Auto Heal variables from the workspace",
+    },
+    {
+      id: "publish_version",
+      name: "Publish Container",
+      description: "Publish rolled-back GTM container version",
+    },
+    {
+      id: "save_status",
+      name: "Save Rollback Status",
+      description: "Update heal history in the application",
+    },
+  ]
+}
 
 type GtmRollbackProgressDialogProps = {
   open: boolean
@@ -70,6 +126,7 @@ type GtmRollbackProgressDialogProps = {
   warning?: string | null
   onOpenChange: (open: boolean) => void
   platformLabel?: string
+  onSnapshotChange?: (snapshot: RollbackProgressSnapshot | null) => void
 }
 
 type StepStatus = "pending" | "running" | "completed" | "error"
@@ -81,33 +138,45 @@ export function GtmRollbackProgressDialog({
   warning,
   onOpenChange,
   platformLabel = "GTM",
+  onSnapshotChange,
 }: GtmRollbackProgressDialogProps) {
   const [activeStepIndex, setActiveStepIndex] = useState(0)
+  const onSnapshotChangeRef = React.useRef(onSnapshotChange)
+  const rollbackSteps = useMemo(() => getRollbackSteps(platformLabel), [platformLabel])
+  const isAdobeLaunch = /adobe\s*launch/i.test(platformLabel)
 
   useEffect(() => {
-    if (!open) {
+    onSnapshotChangeRef.current = onSnapshotChange
+  }, [onSnapshotChange])
+
+  useEffect(() => {
+    if (!open && phase !== "running") {
       setActiveStepIndex(0)
     }
-  }, [open])
-
-  useEffect(() => {
-    if (!open || phase !== "running") return
-
-    const interval = window.setInterval(() => {
-      setActiveStepIndex((prev) => Math.min(prev + 1, ROLLBACK_STEPS.length - 2))
-    }, 2200)
-
-    return () => window.clearInterval(interval)
   }, [open, phase])
 
   useEffect(() => {
-    if (phase === "success") {
-      setActiveStepIndex(ROLLBACK_STEPS.length - 1)
+    if (phase === "idle") {
+      onSnapshotChangeRef.current?.(null)
+      return
     }
-  }, [phase])
+    if (phase !== "running") return
+
+    const interval = window.setInterval(() => {
+      setActiveStepIndex((prev) => Math.min(prev + 1, rollbackSteps.length - 2))
+    }, 2200)
+
+    return () => window.clearInterval(interval)
+  }, [phase, rollbackSteps.length])
+
+  useEffect(() => {
+    if (phase === "success") {
+      setActiveStepIndex(rollbackSteps.length - 1)
+    }
+  }, [phase, rollbackSteps.length])
 
   const steps = useMemo(() => {
-    return ROLLBACK_STEPS.map((step, index) => {
+    return rollbackSteps.map((step, index) => {
       let status: StepStatus = "pending"
 
       if (phase === "success") {
@@ -124,34 +193,40 @@ export function GtmRollbackProgressDialog({
 
       return { ...step, status }
     })
-  }, [activeStepIndex, phase])
+  }, [activeStepIndex, phase, rollbackSteps])
 
   const progress =
     phase === "success"
       ? 100
       : phase === "error"
-        ? Math.round((activeStepIndex / ROLLBACK_STEPS.length) * 100)
+        ? Math.round((activeStepIndex / rollbackSteps.length) * 100)
         : Math.round(
-            ((activeStepIndex + (phase === "running" ? 0.35 : 0)) / ROLLBACK_STEPS.length) * 100
+            ((activeStepIndex + (phase === "running" ? 0.35 : 0)) / rollbackSteps.length) * 100
           )
+
+  useEffect(() => {
+    if (phase === "idle") return
+    onSnapshotChangeRef.current?.({
+      progress,
+      done: phase === "success",
+      failed: phase === "error",
+      error: error || null,
+    })
+  }, [phase, progress, error])
 
   const showSuccess = phase === "success"
   const showError = phase === "error"
   const rollbackProgressColor = showError || progress >= 70 ? "bg-red-500" : undefined
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next && phase === "running") return
-        onOpenChange(next)
-      }}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{platformLabel} Rollback in Progress</DialogTitle>
           <DialogDescription>
-            Removing Auto Heal tags, triggers, and variables from GTM. This may take a minute.
+            {isAdobeLaunch
+              ? "Removing Auto Heal rules and data elements from Adobe Launch. This may take a minute."
+              : "Removing Auto Heal tags, triggers, and variables from GTM. This may take a minute."}
           </DialogDescription>
         </DialogHeader>
 
@@ -207,18 +282,17 @@ export function GtmRollbackProgressDialog({
 
           {showSuccess ? (
             <div className="rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
-              GTM rollback completed successfully.
+              {platformLabel} rollback completed successfully.
             </div>
           ) : null}
 
           <div className="flex justify-end">
             <Button
               type="button"
-              variant="outline"
+              variant={showError ? "default" : "outline"}
               onClick={() => onOpenChange(false)}
-              disabled={phase === "running"}
             >
-              {showSuccess || showError ? "Close" : "Rolling back…"}
+              {showSuccess || showError ? "Close" : "Run in background"}
             </Button>
           </div>
         </div>

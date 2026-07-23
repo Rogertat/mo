@@ -14,6 +14,8 @@ from core.heal.aep.tier2_correction import (
     correct_aep_firing_rule,
     restore_aep_firing_rule_from_prior_state,
     restored_components_match_prior_state,
+    sanitize_rule_component_create_payload,
+    sanitize_rule_restore_attributes,
 )
 from core.platform.aep_websdk.rules import (
     MAX_FREQUENCY_CONDITION_DELEGATE,
@@ -235,3 +237,165 @@ async def test_restore_aep_firing_rule_recreates_prior_components():
     assert result.get("verified") is True
     assert deleted == ["RC1", "RC2"]
     assert created == 2
+
+
+def test_sanitize_rule_restore_attributes_drops_readonly_fields():
+    cleaned = sanitize_rule_restore_attributes(
+        {
+            "name": "01|Global|Page Load",
+            "enabled": True,
+            "created_at": "2026-07-21T17:51:40.186Z",
+            "dirty": True,
+            "revision_number": 0,
+            "published": False,
+        }
+    )
+    assert cleaned == {"name": "01|Global|Page Load", "enabled": True}
+
+
+def test_sanitize_rule_component_create_payload_from_reactor_get_snapshot():
+    saved = {
+        "id": "RCe9ce43151d3f44e7962d9f822c4c45fa",
+        "type": "rule_components",
+        "attributes": {
+            "created_at": "2026-07-22T06:12:39.828Z",
+            "delegate_descriptor_id": "adobe-analytics::actions::set-variables",
+            "deleted_at": None,
+            "dirty": False,
+            "name": "Set Variables",
+            "negate": False,
+            "order": 0,
+            "rule_order": 50.0,
+            "timeout": 2000,
+            "delay_next": True,
+            "published": False,
+            "revision_number": 0,
+            "settings": "{\"trackerProperties\":{}}",
+        },
+        "relationships": {
+            "updated_with_extension": {
+                "links": {"related": "https://reactor.adobe.io/x"},
+                "data": {"id": "EX5293e44c62d74018af8d810ee3478c8c", "type": "extensions"},
+            },
+            "extension": {
+                "links": {"related": "https://reactor.adobe.io/y"},
+                "data": {"id": "EXcafddfdd93394843a433c0501d8910ed", "type": "extensions"},
+            },
+            "notes": {"links": {"related": "https://reactor.adobe.io/notes"}},
+            "rules": {
+                "links": {
+                    "related": "https://reactor.adobe.io/rule_components/RC/rules"
+                }
+            },
+        },
+    }
+    payload = sanitize_rule_component_create_payload(
+        saved, rule_id="RLb92f4613c24f4218b475df56369da8f1"
+    )
+    assert payload["data"]["type"] == "rule_components"
+    assert payload["data"]["attributes"] == {
+        "delegate_descriptor_id": "adobe-analytics::actions::set-variables",
+        "name": "Set Variables",
+        "settings": "{\"trackerProperties\":{}}",
+        "order": 0,
+        "rule_order": 50.0,
+        "timeout": 2000,
+        "delay_next": True,
+        "negate": False,
+    }
+    assert payload["data"]["relationships"] == {
+        "extension": {
+            "data": {
+                "id": "EXcafddfdd93394843a433c0501d8910ed",
+                "type": "extensions",
+            }
+        },
+        "rules": {
+            "data": [{"id": "RLb92f4613c24f4218b475df56369da8f1", "type": "rules"}]
+        },
+    }
+
+
+@pytest.mark.asyncio
+async def test_restore_sanitizes_dirty_reactor_get_snapshots():
+    service = SimpleNamespace(base_url="https://reactor.test")
+    service._reactor_request_headers = lambda *a, **k: {"Authorization": "Bearer tok"}
+    dirty_component = {
+        "id": "RC1",
+        "attributes": {
+            "created_at": "2026-07-22T06:12:39.828Z",
+            "delegate_descriptor_id": SEND_EVENT_DELEGATE,
+            "dirty": True,
+            "name": "Send Event",
+            "order": 50,
+            "settings": "{}",
+        },
+        "relationships": {
+            "extension": {
+                "links": {"related": "https://reactor.adobe.io/extension"},
+                "data": {"id": "EXalloy", "type": "extensions"},
+            },
+            "rules": {"links": {"related": "https://reactor.adobe.io/rules"}},
+            "notes": {"links": {"related": "https://reactor.adobe.io/notes"}},
+        },
+    }
+    prior_state = {
+        "attributes": {
+            "name": "Page Rule",
+            "enabled": True,
+            "created_at": "2026-07-21T17:51:40.186Z",
+            "dirty": True,
+            "revision_number": 0,
+        },
+        "components": [dirty_component],
+    }
+
+    async def list_components(access_token, credentials, rule_id):
+        del access_token, credentials, rule_id
+        return [dirty_component]
+
+    service.list_launch_rule_components = list_components
+    patched: list[dict] = []
+    created: list[dict] = []
+
+    async def fake_reactor_request(client, method, url, **kwargs):
+        if method == "PATCH" and "/rules/RL1" in url:
+            patched.append(kwargs.get("json") or {})
+            return SimpleNamespace(status_code=200, text="{}")
+        if method == "DELETE":
+            return SimpleNamespace(status_code=204, text="")
+        if method == "POST" and "/rule_components" in url:
+            created.append(kwargs.get("json") or {})
+            resp = SimpleNamespace(status_code=201, text='{"data":{"id":"RCnew"}}')
+            resp.json = lambda: {"data": {"id": "RCnew"}}
+            return resp
+        raise AssertionError(f"unexpected reactor call {method} {url}")
+
+    service._reactor_request = fake_reactor_request
+
+    result = await restore_aep_firing_rule_from_prior_state(
+        service, "tok", object(), "PR1", "RL1", prior_state
+    )
+
+    assert result["restored"] is True
+    assert patched[0]["data"]["attributes"] == {"name": "Page Rule", "enabled": True}
+    assert "created_at" not in created[0]["data"]["attributes"]
+    assert "dirty" not in created[0]["data"]["attributes"]
+    assert created[0]["data"]["relationships"]["rules"]["data"] == [
+        {"id": "RL1", "type": "rules"}
+    ]
+    assert set(created[0]["data"]["relationships"]) == {"extension", "rules"}
+
+
+def test_sanitize_rule_component_requires_extension():
+    with pytest.raises(Tier2CorrectionError, match="missing extension"):
+        sanitize_rule_component_create_payload(
+            {
+                "attributes": {
+                    "delegate_descriptor_id": SEND_EVENT_DELEGATE,
+                    "name": "Send Event",
+                },
+                "relationships": {},
+            },
+            rule_id="RL1",
+        )

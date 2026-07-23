@@ -1,6 +1,8 @@
 import {
   healScoreDeltaDetail,
   healStatusLabel,
+  healVerificationSummary,
+  isHealRecordReadyForRollback,
   mergeAdobeHealRecordsFromBackend,
   saveHealRecordsForBatch,
   updateHealRecordVerification,
@@ -17,7 +19,7 @@ describe("audit-heal-records adobe verification", () => {
     writeHealRecords(projectId, {})
   })
 
-  it("stores published_unverified for adobe heal until runtime proof runs", () => {
+  it("stores verifying for adobe heal while deferred runtime proof runs", () => {
     saveHealRecordsForBatch(projectId, {
       rowKeys: [storageKey],
       url: "https://example.com/apply",
@@ -38,9 +40,9 @@ describe("audit-heal-records adobe verification", () => {
     })
 
     const record = readHealRecords(projectId)[storageKey]
-    expect(record.verificationStatus).toBe("published_unverified")
+    expect(record.verificationStatus).toBe("verifying")
     expect(healStatusLabel(record.history?.[0] || { action: "healed", at: "" })).toBe(
-      "Published — verification pending"
+      "Verifying…"
     )
   })
 
@@ -90,9 +92,67 @@ describe("audit-heal-records adobe verification", () => {
     expect(record.scoreDelta).toBe(19)
     expect(record.categoryScoreDelta).toBe(18)
     expect(healStatusLabel(record.history?.[0] || { action: "healed", at: "" })).toBe(
-      "Healed ✓ Verified"
+      "Verification passed"
     )
     expect(healScoreDeltaDetail(record).overall).toBe("Health score 52 → 71 (+19)")
+  })
+
+  it("backfills implementationId from healed history for rollback toggle", () => {
+    writeHealRecords(projectId, {
+      [storageKey]: {
+        rowKey: "Form & Engagement Tracking Audit::form_tracking_1_formStart::0",
+        url: "https://example.com/apply",
+        issueTypes: ["Form"],
+        categories: ["Form & Engagement Tracking Audit"],
+        history: [
+          {
+            action: "healed",
+            at: "2026-07-22T10:00:00Z",
+            implementationId: "adobe_impl_1",
+            verificationStatus: "published_unverified",
+          },
+        ],
+      },
+    })
+
+    const record = readHealRecords(projectId)[storageKey]
+    expect(record.implementationId).toBe("adobe_impl_1")
+    expect(isHealRecordReadyForRollback(record, "adobe_launch")).toBe(true)
+  })
+
+  it("keeps local heal records while backend deploy is still in flight", () => {
+    saveHealRecordsForBatch(projectId, {
+      rowKeys: [storageKey],
+      url: "https://example.com/apply",
+      implementationId: "adobe_impl_inflight",
+      configId: 9,
+      issueTypes: ["Form"],
+      categories: ["Form & Engagement Tracking Audit"],
+      platform: "adobe_launch",
+    })
+
+    const merged = mergeAdobeHealRecordsFromBackend(projectId, {
+      configurations: [
+        {
+          auto_tag_schema_details: {
+            adobe_heal_history: [
+              {
+                implementation_id: "adobe_impl_inflight",
+                config_id: 9,
+                row_keys: [storageKey],
+                heal_manifest: {
+                  deploy_status: "running",
+                  heal_context: { row_keys: [storageKey] },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    })
+
+    expect(merged[storageKey]?.implementationId).toBe("adobe_impl_inflight")
+    expect(isHealRecordReadyForRollback(merged[storageKey], "adobe_launch")).toBe(true)
   })
 
     it("drops orphan local heal records that are missing from backend history", () => {
@@ -182,22 +242,418 @@ describe("audit-heal-records adobe verification", () => {
     ).toBe("Published — verification pending")
     expect(
       healStatusLabel({ action: "healed", at: "", verificationStatus: "pending" })
-    ).toBe("Healed · Verifying…")
+    ).toBe("Verifying…")
     expect(
       healStatusLabel({ action: "healed", at: "", verificationStatus: "verifying" })
-    ).toBe("Healed · Verifying…")
+    ).toBe("Verifying…")
     expect(
       healStatusLabel({ action: "healed", at: "", verificationStatus: "verified" })
-    ).toBe("Healed ✓ Verified")
+    ).toBe("Verification passed")
     expect(
       healStatusLabel({ action: "healed", at: "", verificationStatus: "partial" })
-    ).toBe("Healed · Partial")
+    ).toBe("Verification failed")
     expect(
       healStatusLabel({ action: "healed", at: "", verificationStatus: "failed" })
-    ).toBe("Heal verify failed")
+    ).toBe("Verification failed")
     expect(
       healStatusLabel({ action: "healed", at: "", verificationStatus: "inconclusive" })
-    ).toBe("Proof inconclusive")
+    ).toBe("Verification failed")
     expect(healStatusLabel({ action: "rolled_back", at: "" })).toBe("Rolled back")
+  })
+
+  it("merges deferred proof VERIFIED from completion_details onto heal records", () => {
+    const pageViewKey =
+      "https://xerabank.xerago.com/about.html::Tag Presence Audit::adobe_page_view::0"
+    saveHealRecordsForBatch(projectId, {
+      rowKeys: [pageViewKey],
+      url: "https://xerabank.xerago.com/about.html",
+      implementationId: "adobe_impl_105_1784712960",
+      configId: 105,
+      issueTypes: ["Tag presence"],
+      categories: ["Tag Presence Audit"],
+      scenarioIds: ["adobe_page_view"],
+      platform: "adobe_launch",
+      beforeSnapshots: {
+        [pageViewKey]: {
+          scenarioId: "adobe_page_view",
+          status: "FAIL",
+          url: "https://xerabank.xerago.com/about.html",
+        },
+      },
+    })
+
+    const merged = mergeAdobeHealRecordsFromBackend(projectId, {
+      configurations: [
+        {
+          id: 105,
+          implementation_id: "adobe_impl_105_1784712960",
+          completion_details: {
+            implementation_id: "adobe_impl_105_1784712960",
+            verification_status: "VERIFIED",
+            last_verified_at: "2026-07-22T09:42:22.000Z",
+            proof: {
+              status: "passed",
+              row_count: 1,
+            },
+          },
+          auto_tag_schema_details: {
+            adobe_heal_history: [
+              {
+                implementation_id: "adobe_impl_105_1784712960",
+                config_id: 105,
+                completed_at: "2026-07-22T09:42:11.000Z",
+                row_keys: [pageViewKey],
+                heal_manifest: {
+                  deploy_status: "completed",
+                  rolled_back: false,
+                  heal_context: {
+                    row_keys: [pageViewKey],
+                    scenario_ids: ["adobe_page_view"],
+                  },
+                  verification: {
+                    verification_status: "VERIFIED",
+                    row_results: [
+                      {
+                        storage_key: pageViewKey,
+                        scenario_id: "adobe_page_view",
+                        category: "Tag Presence Audit",
+                        verification_status: "verified",
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    })
+
+    const record = merged[pageViewKey]
+    expect(record.verificationStatus).toBe("verified")
+    expect(record.history?.[0]?.afterStatus).toBe("PASS")
+    expect(healStatusLabel(record.history?.[0] || { action: "healed", at: "" })).toBe(
+      "Verification passed"
+    )
+  })
+
+  it("merges deferred proof for click interaction rows", () => {
+    const clickKey =
+      "https://example.com/cta::Interaction Tracking Audit::button_click_tracking::0"
+    saveHealRecordsForBatch(projectId, {
+      rowKeys: [clickKey],
+      url: "https://example.com/cta",
+      implementationId: "adobe_impl_click",
+      configId: 20,
+      issueTypes: ["Button / CTA"],
+      categories: ["Interaction Tracking Audit"],
+      scenarioIds: ["button_click_tracking"],
+      platform: "adobe_launch",
+      beforeSnapshots: {
+        [clickKey]: {
+          scenarioId: "button_click_tracking",
+          status: "FAIL",
+          url: "https://example.com/cta",
+        },
+      },
+    })
+
+    const merged = mergeAdobeHealRecordsFromBackend(projectId, {
+      configurations: [
+        {
+          id: 20,
+          implementation_id: "adobe_impl_click",
+          completion_details: {
+            implementation_id: "adobe_impl_click",
+            verification_status: "VERIFIED",
+            proof: { status: "passed" },
+          },
+          auto_tag_schema_details: {
+            adobe_heal_history: [
+              {
+                implementation_id: "adobe_impl_click",
+                config_id: 20,
+                completed_at: "2026-07-22T10:00:00Z",
+                row_keys: [clickKey],
+                heal_manifest: {
+                  deploy_status: "completed",
+                  heal_context: {
+                    row_keys: [clickKey],
+                    scenario_ids: ["button_click_tracking"],
+                  },
+                  verification: {
+                    row_results: [
+                      {
+                        storage_key: clickKey,
+                        scenario_id: "button_click_tracking",
+                        verification_status: "verified",
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    })
+
+    expect(merged[clickKey].verificationStatus).toBe("verified")
+    expect(healStatusLabel(merged[clickKey].history?.[0] || { action: "healed", at: "" })).toBe(
+      "Verification passed"
+    )
+  })
+
+  it("upgrades stale failed status when deferred proof VERIFIED for a newer implementation", () => {
+    const pageViewKey =
+      "https://xerabank.xerago.com/::Tag Presence Audit::adobe_page_view::0"
+
+    // Simulate leftover localStorage from an earlier PROOF_FAILED heal.
+    saveHealRecordsForBatch(projectId, {
+      rowKeys: [pageViewKey],
+      url: "https://xerabank.xerago.com/",
+      implementationId: "adobe_impl_114_old_failed",
+      configId: 114,
+      issueTypes: ["Tag presence"],
+      categories: ["Tag Presence Audit"],
+      scenarioIds: ["adobe_page_view"],
+      platform: "adobe_launch",
+    })
+    updateHealRecordVerification(projectId, {
+      [pageViewKey]: { verificationStatus: "failed" },
+    })
+
+    const merged = mergeAdobeHealRecordsFromBackend(projectId, {
+      configurations: [
+        {
+          id: 114,
+          implementation_id: "adobe_impl_114_new_verified",
+          completion_details: {
+            implementation_id: "adobe_impl_114_new_verified",
+            verification_status: "VERIFIED",
+            last_verified_at: "2026-07-23T08:57:26.000Z",
+            proof: {
+              status: "passed",
+              implementation_id: "adobe_impl_114_new_verified",
+              row_count: 1,
+            },
+          },
+          auto_tag_schema_details: {
+            adobe_heal_history: [
+              {
+                implementation_id: "adobe_impl_114_old_failed",
+                config_id: 114,
+                completed_at: "2026-07-23T07:26:58.000Z",
+                row_keys: [pageViewKey],
+                heal_manifest: {
+                  deploy_status: "completed",
+                  heal_context: {
+                    row_keys: [pageViewKey],
+                    scenario_ids: ["adobe_page_view"],
+                  },
+                  verification: {
+                    verification_status: "PROOF_FAILED",
+                    row_results: [
+                      {
+                        storage_key: pageViewKey,
+                        scenario_id: "adobe_page_view",
+                        verification_status: "failed",
+                      },
+                    ],
+                  },
+                },
+              },
+              {
+                implementation_id: "adobe_impl_114_new_verified",
+                config_id: 114,
+                completed_at: "2026-07-23T08:57:05.000Z",
+                row_keys: [pageViewKey],
+                heal_manifest: {
+                  deploy_status: "completed",
+                  heal_context: {
+                    row_keys: [pageViewKey],
+                    scenario_ids: ["adobe_page_view"],
+                  },
+                  verification: {
+                    verification_status: "VERIFIED",
+                    row_results: [
+                      {
+                        storage_key: pageViewKey,
+                        scenario_id: "adobe_page_view",
+                        verification_status: "verified",
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    })
+
+    const record = merged[pageViewKey]
+    expect(record.implementationId).toBe("adobe_impl_114_new_verified")
+    expect(record.verificationStatus).toBe("verified")
+    expect(healVerificationSummary(record)).toBe("Healed ✓ Verified")
+  })
+
+  it("clears stale rolledBack when a newer heal is active again", () => {
+    const pageViewKey =
+      "https://xerabank.xerago.com/::Tag Presence Audit::adobe_page_view::0"
+
+    writeHealRecords(projectId, {
+      [pageViewKey]: {
+        rowKey: "Tag Presence Audit::adobe_page_view::0",
+        url: "https://xerabank.xerago.com/",
+        implementationId: "adobe_impl_114_1784796616",
+        configId: 114,
+        healedAt: "2026-07-23T07:26:45.245453+00:00",
+        issueTypes: ["Tag presence"],
+        categories: ["Tag Presence Audit"],
+        scenarioIds: ["adobe_page_view"],
+        platform: "adobe_launch",
+        rolledBack: true,
+        rolledBackAt: "2026-07-23T08:44:24.725656+00:00",
+        verificationStatus: "verified",
+        history: [
+          {
+            action: "healed",
+            at: "2026-07-23T07:26:45.245453+00:00",
+            implementationId: "adobe_impl_114_1784796616",
+            verificationStatus: "verified",
+          },
+          {
+            action: "rolled_back",
+            at: "2026-07-23T08:44:24.725656+00:00",
+            implementationId: "adobe_impl_114_1784796616",
+          },
+        ],
+      },
+    })
+
+    expect(isHealRecordReadyForRollback(readHealRecords(projectId)[pageViewKey], "adobe_launch")).toBe(
+      false
+    )
+
+    const merged = mergeAdobeHealRecordsFromBackend(projectId, {
+      configurations: [
+        {
+          id: 114,
+          implementation_id: "adobe_impl_114_1784796616",
+          completion_details: {
+            implementation_id: "adobe_impl_114_1784796616",
+            verification_status: "VERIFIED",
+            proof: { status: "passed", implementation_id: "adobe_impl_114_1784796616" },
+          },
+          auto_tag_schema_details: {
+            adobe_heal_history: [
+              {
+                implementation_id: "adobe_impl_114_1784796616",
+                config_id: 114,
+                completed_at: "2026-07-23T08:57:05.000Z",
+                row_keys: [pageViewKey],
+                heal_manifest: {
+                  deploy_status: "completed",
+                  rolled_back: false,
+                  heal_context: {
+                    row_keys: [pageViewKey],
+                    scenario_ids: ["adobe_page_view"],
+                  },
+                  verification: {
+                    verification_status: "VERIFIED",
+                    row_results: [
+                      {
+                        storage_key: pageViewKey,
+                        scenario_id: "adobe_page_view",
+                        verification_status: "verified",
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    })
+
+    const record = merged[pageViewKey]
+    expect(record.rolledBack).toBe(false)
+    expect(record.rolledBackAt).toBeUndefined()
+    expect(record.implementationId).toBe("adobe_impl_114_1784796616")
+    expect(record.verificationStatus).toBe("verified")
+    expect(isHealRecordReadyForRollback(record, "adobe_launch")).toBe(true)
+    expect(healVerificationSummary(record)).toBe("Healed ✓ Verified")
+  })
+
+  it("keeps per-row inconclusive when impl-wide completion is VERIFIED", () => {
+    const passKey =
+      "https://example.com/::Form & Engagement::scroll_depth_tracking::0"
+    const lowKey =
+      "https://example.com/::Interaction Tracking Audit::button_click_tracking::0"
+
+    const merged = mergeAdobeHealRecordsFromBackend(projectId, {
+      configurations: [
+        {
+          id: 21,
+          implementation_id: "adobe_impl_mixed",
+          completion_details: {
+            implementation_id: "adobe_impl_mixed",
+            verification_status: "VERIFIED",
+            proof: { status: "passed" },
+          },
+          auto_tag_schema_details: {
+            adobe_heal_history: [
+              {
+                implementation_id: "adobe_impl_mixed",
+                config_id: 21,
+                completed_at: "2026-07-22T11:00:00Z",
+                row_keys: [passKey, lowKey],
+                heal_manifest: {
+                  deploy_status: "completed",
+                  heal_context: {
+                    row_keys: [passKey, lowKey],
+                    scenario_ids: ["scroll_depth_tracking", "button_click_tracking"],
+                  },
+                  created: [
+                    {
+                      type: "rule",
+                      scenario_id: "scroll_depth_tracking",
+                      name: "Scroll",
+                    },
+                    {
+                      type: "rule",
+                      scenario_id: "button_click_tracking",
+                      name: "Click",
+                    },
+                  ],
+                  verification: {
+                    row_results: [
+                      {
+                        storage_key: passKey,
+                        scenario_id: "scroll_depth_tracking",
+                        verification_status: "verified",
+                      },
+                      {
+                        storage_key: lowKey,
+                        scenario_id: "button_click_tracking",
+                        verification_status: "inconclusive",
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    })
+
+    expect(merged[passKey].verificationStatus).toBe("verified")
+    expect(merged[lowKey].verificationStatus).toBe("inconclusive")
+    expect(healStatusLabel(merged[lowKey].history?.[0] || { action: "healed", at: "" })).toBe(
+      "Verification failed"
+    )
   })
 })

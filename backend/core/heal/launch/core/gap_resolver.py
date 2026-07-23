@@ -248,13 +248,17 @@ def build_datalayer_push_statement(
     push_event: str,
     datalayer_root: str,
     expected_push: Any,
+    platform: str = "",
+    data_layer_namespace: str = "",
 ) -> str:
     """
-    Build a CMS-ready ``dataLayer.push(...)`` snippet from the contract.
+    Build a CMS-ready data-layer push snippet from the contract.
 
     When ``expected_push`` already contains the nested root object (e.g.
     ``{event, scroll: {...}}``), use it as-is. Flat field maps are nested
     under ``datalayer_root`` so paths like ``scroll.subtype`` stay correct.
+    Namespace comes from site-observed provenance when present, else the
+    platform default (Adobe → adobeDataLayer, GTM → dataLayer).
     """
     expected = dict(expected_push) if isinstance(expected_push, dict) else {}
     root = str(datalayer_root or "").strip()
@@ -273,9 +277,12 @@ def build_datalayer_push_statement(
             push_obj.setdefault("event", event_name)
 
     serialized = json.dumps(push_obj, ensure_ascii=False)
-    return (
-        "window.dataLayer = window.dataLayer || [];\n"
-        f"window.dataLayer.push({serialized});"
+    from core.contract.data_layer_globals import window_push_statement
+
+    return window_push_statement(
+        serialized,
+        observed=data_layer_namespace,
+        platform=platform,
     )
 
 
@@ -285,10 +292,15 @@ def _action_datalayer_snippet(ctx: ResolveContext) -> HealFixAction:
     push_event = contract.datalayer_event_name
     root = contract.datalayer_root
     payload = build_fix_payload(contract, element)
+    provenance = (
+        contract.provenance if isinstance(getattr(contract, "provenance", None), dict) else {}
+    )
     push_statement = build_datalayer_push_statement(
         push_event=str(push_event or ""),
         datalayer_root=str(root or ""),
         expected_push=payload.get("expected_push"),
+        platform=str(getattr(contract, "platform", "") or ""),
+        data_layer_namespace=str(provenance.get("data_layer_namespace") or ""),
     )
     rationale = (
         f"Site must push dataLayer event '{push_event}' on this interaction. "

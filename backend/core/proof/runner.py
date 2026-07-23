@@ -107,6 +107,10 @@ ProofDriver = Callable[[Dict[str, Any]], Awaitable[Dict[str, Any]]]
 
 def row_requires_correlation_proof(row: Dict[str, Any]) -> bool:
     """Return False for listen-mode rows that verify existing site tracking."""
+    from core.heal.launch.core.proof_evidence import row_uses_page_view_audit_proof
+
+    if row_uses_page_view_audit_proof(row):
+        return False
     explicit = row.get("require_correlation")
     if explicit is not None:
         return bool(explicit)
@@ -226,11 +230,19 @@ class RuntimeProofRunner:
                 if i < max_attempts - 1:
                     await asyncio.sleep(retry_delay_s)
 
+        require_correlation = row_requires_correlation_proof(row)
         status = self._classify(
             passed_attempts=passed_attempts,
             correlation_seen=correlation_seen_on_pass,
             max_attempts=max_attempts,
-            require_correlation=row_requires_correlation_proof(row),
+            require_correlation=require_correlation,
+        )
+        note = self._result_note(
+            row=row,
+            status=status,
+            passed_attempts=passed_attempts,
+            correlation_seen=correlation_seen_on_pass,
+            require_correlation=require_correlation,
         )
         return RowProofResult(
             row_key=str(row.get("row_key") or ""),
@@ -239,11 +251,7 @@ class RuntimeProofRunner:
             passed_attempts=passed_attempts,
             attempts=attempts,
             regression_detected=False,
-            note=(
-                "No correlation eVar on matched beacons — legacy rule may have fired."
-                if passed_attempts and not correlation_seen_on_pass
-                else ""
-            ),
+            note=note,
         )
 
     async def _attempt(
@@ -292,6 +300,31 @@ class RuntimeProofRunner:
                 if corr:
                     corr_seen = True
         return attempts, passed, corr_seen
+
+    @staticmethod
+    def _result_note(
+        *,
+        row: Dict[str, Any],
+        status: str,
+        passed_attempts: int,
+        correlation_seen: bool,
+        require_correlation: bool,
+    ) -> str:
+        from core.heal.launch.core.proof_evidence import row_uses_page_view_audit_proof
+
+        if status == "FAIL" and row_uses_page_view_audit_proof(row):
+            if passed_attempts == 0:
+                return (
+                    "Adobe page-view proof failed — no qualifying /b/ss/ beacon "
+                    "with RSID and PageName."
+                )
+            return (
+                "Adobe page-view proof failed — beacon(s) seen but missing RSID "
+                "and/or PageName."
+            )
+        if passed_attempts and require_correlation and not correlation_seen:
+            return "No correlation eVar on matched beacons — legacy rule may have fired."
+        return ""
 
     @staticmethod
     def _classify(

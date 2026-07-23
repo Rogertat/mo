@@ -68,6 +68,7 @@ def test_plan_fingerprint_is_stable_and_input_sensitive():
 def test_readonly_client_allows_finds_and_blocks_everything_else():
     class _Inner:
         is_mock = True
+        mode = "mock"
 
         async def find_websdk_extension(self, property_id):
             return {"extension_id": "EXro"}
@@ -77,6 +78,7 @@ def test_readonly_client_allows_finds_and_blocks_everything_else():
 
     guard = ReadOnlyTagsClient(_Inner())
     assert guard.is_mock is True
+    assert guard.mode == "mock"
     assert callable(guard.find_websdk_extension)
     for blocked in (
         "create_websdk_rule",
@@ -94,6 +96,22 @@ def test_readonly_client_allows_finds_and_blocks_everything_else():
     ):
         with pytest.raises(RuntimeError, match="read-only"):
             getattr(guard, blocked)
+
+
+def test_readonly_tags_client_mode_works_with_live_inner():
+    from core.heal.aep.preview import ReadOnlyTagsClient
+    from core.platform.aep_websdk.execution_mode import resolve_execution_mode, LIVE
+
+    class _Live:
+        mode = "live"
+        is_mock = False
+
+    guard = ReadOnlyTagsClient(_Live())
+    assert guard.mode == "live"
+    assert guard.is_mock is False
+    assert resolve_execution_mode(tags_client=guard) == LIVE
+    with pytest.raises(RuntimeError, match="read-only"):
+        getattr(guard, "create_websdk_rule")
 
 
 # --------------------------------------------------------------------------- #

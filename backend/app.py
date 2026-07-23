@@ -19,6 +19,7 @@ import os
 from middleware.decorators import ResponseLogger, ResponseMiddleware
 from util.file_manager import LogFileManager
 from monitoring.logging_config import setup_response_logging, get_current_run_log_path
+from core.contract.data_layer_globals import acdl_extension_settings
 
 # 🔁 Define constants at the top
 DOMAIN_REGEX = r'^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
@@ -462,7 +463,7 @@ class AdobeExtensionService:
             name="Adobe Client Data Layer",
             delegate_descriptor_id="gcoe-adobe-client-data-layer::extensionConfiguration::config",
             extension_package_id="EP6e4c031a8b7640d7ac3fab013fa28b17",
-            settings='{"dataLayerName":"adobeDataLayer","injectLibrary":true}',
+            settings=json.dumps(acdl_extension_settings(), separators=(",", ":")),
             description="Adobe Client Data Layer Extension for data layer management",
             required=True
         ),
@@ -635,7 +636,10 @@ class AdobeExtensionService:
             logger.info(f"🔢 Version: {version}")
             logger.info(f"⏰ Created At: {created_at}")
             logger.info(f"🏠 Property ID: {property_id}")
-            logger.info("Configuration: Data Layer Name: adobeDataLayer, Inject Library: true")
+            logger.info(
+                "Configuration: Data Layer Name: %s, Inject Library: true",
+                acdl_extension_settings()["dataLayerName"],
+            )
             logger.info("=" * 80)
             
         elif extension_type == "common_analytics_plugins":

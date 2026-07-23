@@ -111,6 +111,98 @@ def test_candidate_classification_retains_selected_and_rejected_pushes():
     assert result["candidates"][1]["selected"] is True
 
 
+def test_missing_candidate_namespace_defaults_by_platform():
+    """Legacy raw pushes without envelopes use the platform default global."""
+    from core.contract.goal_generator_from_observed import apply_site_observed_to_heal_row
+
+    payload = {
+        "event": "clickInteraction",
+        "click": {"subtype": "Click to phone", "label": "+91 1800 123 4567"},
+    }
+    adobe_row = {
+        "platform": "adobe_launch",
+        "scenario_id": "click_to_phone_tracking",
+        "source_url": "https://xerabank.xerago.com/about.html",
+        "interaction_filter_key": "click_phone",
+        "discovery_id": "discovery-phone",
+        "observed_contract": {
+            "datalayer_pushes": [payload],
+            "capture_window": {
+                "before_count": 0,
+                "after_count": 1,
+                "start_monotonic_ms": 0,
+                "end_monotonic_ms": 10,
+            },
+        },
+    }
+    adobe_enriched = apply_site_observed_to_heal_row(adobe_row)
+    assert (
+        adobe_enriched["expected_contract"]["provenance"]["data_layer_namespace"]
+        == "adobeDataLayer"
+    )
+
+    gtm_payload = {
+        "event": "select_content",
+        "click": {"subtype": "Click to phone", "label": "+91 1800 123 4567"},
+    }
+    gtm_row = {
+        **adobe_row,
+        "platform": "gtm",
+        "observed_contract": {
+            "datalayer_pushes": [gtm_payload],
+            "capture_window": {
+                "before_count": 0,
+                "after_count": 1,
+                "start_monotonic_ms": 0,
+                "end_monotonic_ms": 10,
+            },
+        },
+    }
+    gtm_enriched = apply_site_observed_to_heal_row(gtm_row)
+    assert (
+        gtm_enriched["expected_contract"]["provenance"]["data_layer_namespace"]
+        == "dataLayer"
+    )
+
+
+def test_observed_custom_namespace_wins_over_platform_default():
+    """Site-specific globals (digitalData) must not be overwritten by platform defaults."""
+    from core.contract.goal_generator_from_observed import apply_site_observed_to_heal_row
+
+    payload = {
+        "event": "clickInteraction",
+        "click": {"subtype": "Card click", "label": "Arun Mehta"},
+    }
+    row = {
+        "platform": "adobe_launch",
+        "scenario_id": "cta_interaction_card",
+        "interaction_filter_key": "card_click",
+        "discovery_id": "discovery-card",
+        "source_url": "https://example.com/about.html",
+        "observed_contract": {
+            "datalayer_pushes": [payload],
+            "datalayer_candidates": [
+                {
+                    "index": 1,
+                    "namespace": "digitalData",
+                    "payload": payload,
+                }
+            ],
+            "capture_window": {
+                "before_count": 0,
+                "after_count": 1,
+                "start_monotonic_ms": 0,
+                "end_monotonic_ms": 10,
+            },
+        },
+    }
+    enriched = apply_site_observed_to_heal_row(row)
+    assert (
+        enriched["expected_contract"]["provenance"]["data_layer_namespace"]
+        == "digitalData"
+    )
+
+
 def test_complete_capture_builds_site_observed_contract_provenance():
     payload = {
         "event": "ctaClick",

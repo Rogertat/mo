@@ -12,8 +12,10 @@ from core.heal.launch.core.proof_drivers.registry import (
     resolve_proof_driver_key,
 )
 from core.heal.launch.core.proof_evidence import (
+    evaluate_adobe_page_view_proof_evidence,
     evaluate_negative_control_evidence,
     evaluate_proof_driver_evidence,
+    row_uses_page_view_audit_proof,
 )
 from core.heal.launch.core.runtime_proof import (
     SS_BEACON_PATH_RE,
@@ -77,7 +79,7 @@ class ProfileProofDriver:
         correlation_id = str(row.get("_correlation_id") or "")
         is_control = bool(row.get("_control"))
         driver_key = resolve_proof_driver_key(row)
-        wait_ms = int(row.get("proof_wait_ms") or 500)
+        wait_ms = proof_wait_ms_for_row(row)
         datalayer_event_name = str(row.get("datalayer_event_name") or "")
         event_id = row.get("event_id")
 
@@ -109,9 +111,8 @@ class ProfileProofDriver:
         }
 
         try:
-            if driver_key != "page_load" or is_control:
-                await page.goto(url, wait_until="domcontentloaded", timeout=45000)
-                await page.wait_for_timeout(1000)
+            await page.goto(url, wait_until="domcontentloaded", timeout=45000)
+            await page.wait_for_timeout(1000)
             await perform_proof_interaction(
                 page,
                 driver_key,
@@ -134,6 +135,12 @@ class ProfileProofDriver:
                 beacon_urls,
                 datalayer_event_name=datalayer_event_name,
                 event_id=event_id,
+            )
+
+        if row_uses_page_view_audit_proof(row):
+            return evaluate_adobe_page_view_proof_evidence(
+                beacon_urls,
+                correlation_id=correlation_id,
             )
 
         return evaluate_proof_driver_evidence(

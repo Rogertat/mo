@@ -118,7 +118,7 @@ test.describe("Release 5A heal proof failed/inconclusive", () => {
     expect(labels.verificationStatus).toBe("failed")
     expect(labels.rolledBack).toBe(false)
 
-    await expect(page.getByText(/Healed ✓ Verified/i)).toHaveCount(0)
+    await expect(page.getByText(/Verification passed/i)).toHaveCount(0)
 
   })
 
@@ -155,7 +155,7 @@ test.describe("Release 5A heal proof failed/inconclusive", () => {
     expect(labels.verificationStatus).not.toBe("verified")
     expect(labels.rolledBack).toBe(false)
 
-    await expect(page.getByText(/Healed ✓ Verified/i)).toHaveCount(0)
+    await expect(page.getByText(/Verification passed/i)).toHaveCount(0)
   })
 })
 

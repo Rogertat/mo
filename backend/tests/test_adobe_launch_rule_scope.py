@@ -35,6 +35,48 @@ def test_build_rule_component_payloads_includes_heal_condition():
     assert condition["settings"]["source"] == "return true;"
 
 
+def test_listen_clickinteraction_synthesizes_phone_scope_condition():
+    """Unscoped clickInteraction listeners false-pass every CTA; synthesize a gate."""
+    rule = {
+        "name": "03|Global|Click|Adobe Analytics|Click to Phone",
+        "metric_name": "Click to Phone",
+        "event_datalayer_name": "clickInteraction",
+        "beacon_type": "link",
+        "link_settings": {"linkName": "Click to Phone", "linkType": "o"},
+        "trigger_mode": "listen",
+        "interaction_filter_key": "click_phone",
+        "associated_evars": [],
+    }
+    extension_ids = {
+        "client-data-layer": "EXcdl",
+        "adobe-analytics": "EXaa",
+        "core": "EXcore",
+    }
+    payloads = build_rule_component_payloads(rule, "RL1", extension_ids, {})
+    rows = components_from_rule_payloads(payloads)
+    condition = next(
+        row
+        for row in rows
+        if row["delegate_descriptor_id"] == "core::conditions::custom-code"
+    )
+    source = condition["settings"]["source"].lower()
+    assert "click to phone" in source or "tel:" in source
+    assert validate_rule_components_from_payloads(payloads, rule) is None
+
+
+def test_listen_shared_event_without_scope_or_filter_is_rejected():
+    from core.platform.launch.rule_components import validate_trigger_mode_intent
+
+    error = validate_trigger_mode_intent(
+        {
+            "name": "Unscoped clickInteraction",
+            "trigger_mode": "listen",
+            "event_datalayer_name": "clickInteraction",
+        }
+    )
+    assert error is not None
+    assert "Heal scope condition" in error
+
 def test_build_rule_component_payloads_heal_click_trigger_pushes_datalayer_on_click():
     rule = {
         "name": "01|Global|Click|Adobe Analytics|Click to Phone",

@@ -73,3 +73,8 @@ docs/tracking-discovery/datalayer/*
 backend/venv1/*
 .codecontrol.env
 policy-govern-issues.json
+.codecontrol/*
+
+policy.json
+docs/MASTER_AOP_AUDIT_FILLED.md
+run-backend.bat

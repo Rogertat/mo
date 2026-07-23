@@ -1,0 +1,186 @@
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest"
+import {
+  buildAepHealVerificationResults,
+  runAepPostHealVerification,
+} from "../../lib/audit-aep-heal-verify"
+import {
+  readHealRecords,
+  saveHealRecordsForBatch,
+  writeHealRecords,
+  healStatusLabel,
+} from "../../lib/audit-heal-records"
+
+function installBrowserStubs() {
+  const store = new Map<string, string>()
+  const storage = {
+    getItem: (key: string) => (store.has(key) ? store.get(key)! : null),
+    setItem: (key: string, value: string) => {
+      store.set(key, String(value))
+    },
+    removeItem: (key: string) => {
+      store.delete(key)
+    },
+    clear: () => store.clear(),
+    get length() {
+      return store.size
+    },
+    key: (index: number) => Array.from(store.keys())[index] ?? null,
+  }
+  vi.stubGlobal("window", globalThis)
+  vi.stubGlobal("localStorage", storage)
+  vi.stubGlobal("sessionStorage", storage)
+}
+
+describe("audit-aep-heal-verify", () => {
+  const projectId = 88021
+  const storageKey =
+    "https://example.com/::Interaction Tracking Audit::web.webinteraction.linkClicks::0"
+
+  beforeEach(() => {
+    installBrowserStubs()
+    writeHealRecords(projectId, {})
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => ({
+          status: "ok",
+          verification_status: "VERIFIED",
+          proof: {
+            all_pass: true,
+            rows: [
+              {
+                row_key: "web.webinteraction.linkClicks",
+                scenario_id: "web.webinteraction.linkClicks",
+                status: "PASS",
+                expected_event_type: "web.webinteraction.linkClicks",
+              },
+            ],
+          },
+        }),
+      }))
+    )
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it("maps PASS /interact rows to verified heal status", () => {
+    const results = buildAepHealVerificationResults({
+      rowKeys: [storageKey],
+      beforeSnapshots: {
+        [storageKey]: {
+          scenarioId: "web.webinteraction.linkClicks",
+          status: "FAIL",
+          url: "https://example.com/",
+          category: "Interaction Tracking Audit",
+        },
+      },
+      proof: {
+        status: "ok",
+        verification_status: "VERIFIED",
+        proof: {
+          rows: [
+            {
+              scenario_id: "web.webinteraction.linkClicks",
+              status: "PASS",
+            },
+          ],
+        },
+      },
+    })
+
+    expect(results[storageKey]?.verificationStatus).toBe("verified")
+    expect(results[storageKey]?.afterStatus).toBe("PASS")
+    expect(results[storageKey]?.analyticsProof?.network_beacon).toBe(true)
+  })
+
+  it("maps FAIL /interact rows to failed heal status", () => {
+    const results = buildAepHealVerificationResults({
+      rowKeys: [storageKey],
+      beforeSnapshots: {
+        [storageKey]: {
+          scenarioId: "web.webinteraction.linkClicks",
+          status: "FAIL",
+          url: "https://example.com/",
+        },
+      },
+      proof: {
+        status: "ok",
+        verification_status: "PROOF_FAILED",
+        proof: {
+          rows: [
+            {
+              scenario_id: "web.webinteraction.linkClicks",
+              status: "FAIL",
+              note: "no matching interact beacon",
+            },
+          ],
+        },
+      },
+    })
+
+    expect(results[storageKey]?.verificationStatus).toBe("failed")
+    expect(results[storageKey]?.afterStatus).toBe("FAIL")
+  })
+
+  it("stores verifying for AEP heal while /interact proof runs", () => {
+    saveHealRecordsForBatch(projectId, {
+      rowKeys: [storageKey],
+      url: "https://example.com/",
+      implementationId: "aep_impl_1",
+      configId: 42,
+      issueTypes: ["Button / CTA"],
+      categories: ["Interaction Tracking Audit"],
+      scenarioIds: ["web.webinteraction.linkClicks"],
+      platform: "aep_websdk",
+    })
+
+    const record = readHealRecords(projectId)[storageKey]
+    expect(record.verificationStatus).toBe("verifying")
+    expect(healStatusLabel(record.history?.[0] || { action: "healed", at: "" })).toBe(
+      "Verifying…"
+    )
+  })
+
+  it("runAepPostHealVerification writes verified onto heal records", async () => {
+    saveHealRecordsForBatch(projectId, {
+      rowKeys: [storageKey],
+      url: "https://example.com/",
+      implementationId: "aep_impl_1",
+      configId: 42,
+      issueTypes: ["Button / CTA"],
+      categories: ["Interaction Tracking Audit"],
+      scenarioIds: ["web.webinteraction.linkClicks"],
+      platform: "aep_websdk",
+      beforeSnapshots: {
+        [storageKey]: {
+          scenarioId: "web.webinteraction.linkClicks",
+          status: "FAIL",
+          url: "https://example.com/",
+        },
+      },
+    })
+
+    const summary = await runAepPostHealVerification({
+      projectId,
+      configId: 42,
+      rowKeys: [storageKey],
+      beforeSnapshots: {
+        [storageKey]: {
+          scenarioId: "web.webinteraction.linkClicks",
+          status: "FAIL",
+          url: "https://example.com/",
+        },
+      },
+      settleMs: 0,
+    })
+
+    expect(summary.rowResults[storageKey]?.verificationStatus).toBe("verified")
+    expect(readHealRecords(projectId)[storageKey]?.verificationStatus).toBe("verified")
+    expect(
+      healStatusLabel(readHealRecords(projectId)[storageKey]?.history?.[0] || { action: "healed", at: "" })
+    ).toBe("Verification passed")
+  })
+})

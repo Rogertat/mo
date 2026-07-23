@@ -57,6 +57,22 @@ def _extract_datalayer_event_name(row: Dict[str, Any]) -> str:
     return ""
 
 
+def _extract_event_id(row: Dict[str, Any]) -> Any:
+    """Pull Adobe Analytics event id from the heal row or its contracts."""
+    direct = row.get("event_id")
+    if direct is not None and str(direct).strip():
+        return direct
+    for contract_key in ("expected_contract", "observed_contract"):
+        contract = row.get(contract_key)
+        if not isinstance(contract, dict):
+            continue
+        for key in ("event_id", "eventId", "aa_event_id"):
+            value = contract.get(key)
+            if value is not None and str(value).strip():
+                return value
+    return None
+
+
 def _storage_key_for_heal_row(
     row: Dict[str, Any],
     *,
@@ -136,14 +152,109 @@ def _launch_proof_rows(
                 "element_context": row.get("element_context"),
                 "element_metadata": row.get("element_metadata"),
                 "discovery_id": row.get("discovery_id"),
+                "contract_provenance": row.get("contract_provenance"),
                 "datalayer_event_name": _extract_datalayer_event_name(row),
+                "event_id": _extract_event_id(row),
                 "trigger_mode": row.get("trigger_mode"),
                 "trigger_mode_reason": row.get("trigger_mode_reason"),
                 "heal_correlation_field": row.get("heal_correlation_field"),
+                "proof_driver_key": row.get("proof_driver_key"),
+                "proof_wait_ms": row.get("proof_wait_ms"),
             }
         )
+        proof_row = _apply_launch_proof_row_defaults(proof_row, source_row=row)
         rows.append(proof_row)
     return rows
+
+
+def _stamp_proof_driver_metadata(
+    proof_row: Dict[str, Any],
+    *,
+    source_row: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Ensure proof_driver_key and proof_wait_ms are present for deferred runs."""
+    enriched = dict(proof_row)
+    merged = {**source_row, **enriched}
+    try:
+        from core.heal.launch.core.proof_drivers.registry import get_proof_driver_key_for_row
+        from core.heal.launch.core.proof_runner_bridge import proof_wait_ms_for_row
+
+        if not str(enriched.get("proof_driver_key") or "").strip():
+            enriched["proof_driver_key"] = get_proof_driver_key_for_row(merged)
+        if enriched.get("proof_wait_ms") is None:
+            enriched["proof_wait_ms"] = proof_wait_ms_for_row(merged)
+    except Exception:  # noqa: BLE001
+        logger.debug("failed to stamp proof driver metadata", exc_info=True)
+        if enriched.get("proof_wait_ms") is None:
+            enriched["proof_wait_ms"] = 500
+    return enriched
+
+
+def _apply_listen_no_correlation(
+    proof_row: Dict[str, Any],
+    *,
+    reason: str,
+) -> Dict[str, Any]:
+    enriched = dict(proof_row)
+    enriched["require_correlation"] = False
+    if not str(enriched.get("trigger_mode") or "").strip():
+        enriched["trigger_mode"] = "listen"
+        enriched["trigger_mode_reason"] = enriched.get("trigger_mode_reason") or reason
+    if (
+        enriched.get("heal_correlation_field")
+        and str(enriched.get("trigger_mode") or "").strip().lower() == "listen"
+    ):
+        enriched.pop("heal_correlation_field", None)
+    return enriched
+
+
+def _apply_launch_proof_row_defaults(
+    proof_row: Dict[str, Any],
+    *,
+    source_row: Dict[str, Any],
+) -> Dict[str, Any]:
+    """
+    Scenario-class proof defaults for deferred Launch verification.
+
+    - adobe_page_view → audit-style (RSID + PageName), listen, no correlation
+    - other infrastructure → listen, no correlation (avoid legacy-rule false fails)
+    - interaction listen → no correlation
+    - interaction inject → keep correlation gate (unchanged)
+    """
+    enriched = _stamp_proof_driver_metadata(proof_row, source_row=source_row)
+    scenario = str(enriched.get("scenario_id") or source_row.get("scenario_id") or "").strip().lower()
+    mode = str(enriched.get("trigger_mode") or "").strip().lower()
+    evidence_mode = str(enriched.get("proof_evidence_mode") or "").strip().lower()
+
+    if scenario == "adobe_page_view" or evidence_mode == "page_view_audit":
+        enriched["proof_evidence_mode"] = "page_view_audit"
+        return _apply_listen_no_correlation(
+            enriched, reason="adobe_page_view_tag_presence"
+        )
+
+    try:
+        from core.audit.infrastructure_scenarios import is_infrastructure_scenario_id
+
+        if is_infrastructure_scenario_id(scenario):
+            return _apply_listen_no_correlation(
+                enriched, reason="infrastructure_listen_proof"
+            )
+    except Exception:  # noqa: BLE001
+        logger.debug("infrastructure scenario check failed", exc_info=True)
+
+    if mode == "listen":
+        return _apply_listen_no_correlation(enriched, reason="interaction_listen_proof")
+
+    return enriched
+
+
+def _apply_adobe_page_view_proof_defaults(
+    proof_row: Dict[str, Any],
+    *,
+    source_row: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Backward-compatible alias for page-view audit defaults."""
+    return _apply_launch_proof_row_defaults(proof_row, source_row=source_row)
 
 
 def build_launch_proof_request(

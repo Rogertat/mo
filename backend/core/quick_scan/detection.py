@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from datetime import datetime
@@ -11,18 +12,21 @@ from typing import Any, Dict, List, Optional, Set
 from core.platform.aep_websdk.scan_detector import aep_websdk_present
 from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
 from core.platform.launch.library_registry import is_launch_script_url
+from core.contract.data_layer_globals import NAMESPACE_DATA_LAYER
 
 logger = logging.getLogger(__name__)
 
-JS_OBJECTS_EVAL = """
-() => ({
+_DL_NS = json.dumps(NAMESPACE_DATA_LAYER)
+
+JS_OBJECTS_EVAL = f"""
+() => ({{
     hasS: typeof window.s !== 'undefined',
     hasSatellite: typeof window._satellite !== 'undefined',
     hasAppMeasurement: typeof window.AppMeasurement !== 'undefined',
     hasAlloy: typeof window.alloy !== 'undefined',
     hasAlloyNS: Array.isArray(window.__alloyNS) && window.__alloyNS.length > 0,
     hasUtag: typeof window.utag !== 'undefined',
-    hasDataLayer: typeof window.dataLayer !== 'undefined',
+    hasDataLayer: typeof window[{_DL_NS}] !== 'undefined',
     hasGoogleTagManager: typeof window.google_tag_manager !== 'undefined',
     hasGtag: typeof window.gtag !== 'undefined',
     sAccount: (typeof window.s_account !== 'undefined' && window.s_account)
@@ -31,25 +35,25 @@ JS_OBJECTS_EVAL = """
     sVersion: window.s && window.s.version ? window.s.version : null,
     satelliteVersion: window._satellite && window._satellite.buildInfo
         ? window._satellite.buildInfo.buildDate : null,
-    dataLayerLength: window.dataLayer ? window.dataLayer.length : 0,
-    launchRsid: (() => {
-        try {
-            if (window._satellite && typeof window._satellite.getVar === 'function') {
+    dataLayerLength: window[{_DL_NS}] ? window[{_DL_NS}].length : 0,
+    launchRsid: (() => {{
+        try {{
+            if (window._satellite && typeof window._satellite.getVar === 'function') {{
                 const names = [
                     'report suite id', 'rsid', 'reportSuiteID', 's_account',
                     'reportSuite', 'report suite', 'adobe report suite'
                 ];
-                for (const name of names) {
-                    try {
+                for (const name of names) {{
+                    try {{
                         const val = window._satellite.getVar(name);
                         if (val && typeof val === 'string' && val.trim()) return val.trim();
-                    } catch (e) {}
-                }
-            }
-        } catch (e) {}
+                    }} catch (e) {{}}
+                }}
+            }}
+        }} catch (e) {{}}
         return null;
-    })()
-})
+    }})()
+}})
 """
 
 # Waits for a STRONG platform global. window.dataLayer is deliberately excluded: it is not

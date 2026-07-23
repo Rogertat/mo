@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, urlparse
 from playwright.async_api import async_playwright
 
 from core.validate.common import ValidationCancelledError
+from core.contract.data_layer_globals import NAMESPACE_ADOBE_DATA_LAYER
 
 class AsyncDataLayerService:
     """Async version that replicates data_layer.py exactly"""
@@ -225,7 +226,9 @@ class AsyncDataLayerService:
     async def _collect_adobe_data(self, page, url: str, screenshot_id: str, countt: int, timestamp: str, total_url: int):
         """Collect Adobe data layer information"""
         # Get adobe data layer
-        demo = await page.evaluate("() => window.adobeDataLayer || null")
+        demo = await page.evaluate(
+            f"() => window[{json.dumps(NAMESPACE_ADOBE_DATA_LAYER)}] || null"
+        )
         print("*" * 50)
         print(demo)
         print("*" * 50)
@@ -306,9 +309,14 @@ class AsyncDataLayerService:
             page_url = new_tab.url
 
             try:
-                adobe_data_layer = await new_tab.evaluate("() => window.adobeDataLayer || []")
+                adobe_data_layer = await new_tab.evaluate(
+                    f"() => window[{json.dumps(NAMESPACE_ADOBE_DATA_LAYER)}] || []"
+                )
             except Exception as eval_err:
-                print("[Eval Error] Failed to get adobeDataLayer from %s: %s" % (page_url, eval_err))
+                print(
+                    "[Eval Error] Failed to get %s from %s: %s"
+                    % (NAMESPACE_ADOBE_DATA_LAYER, page_url, eval_err)
+                )
                 adobe_data_layer = []
 
             await new_tab.close()

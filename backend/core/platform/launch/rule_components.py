@@ -14,6 +14,10 @@ from core.platform.launch.trigger_types import (
     canonicalize_trigger_type,
     is_pageload_trigger,
 )
+from core.contract.data_layer_globals import (
+    NAMESPACE_DIGITAL_DATA,
+    inject_push_source_pattern,
+)
 
 DELEGATE_DATALAYER_PUSH = "gcoe-adobe-client-data-layer::events::datalayer-push"
 DELEGATE_SET_VARIABLES = "adobe-analytics::actions::set-variables"
@@ -23,6 +27,17 @@ DELEGATE_APPEND_TO_LIST = "common-analytics-plugins::actions::initialize-apl"
 DELEGATE_CORE_CLICK = "core::events::click"
 DELEGATE_CUSTOM_CODE_ACTION = "core::actions::custom-code"
 
+# Multiple Launch rules commonly share these ACDL event keys. Listen rules for
+# them must carry a Heal scope condition or every matching site push fires all
+# of them (false-positive CTA health after a phone/whatsapp-only heal).
+_SHARED_DATALAYER_EVENT_KEYS = frozenset(
+    {
+        "clickinteraction",
+        "internalcampaignclick",
+        "ctaclick",
+    }
+)
+
 EXTENSION_CLIENT_DATA_LAYER = "client-data-layer"
 EXTENSION_ADOBE_ANALYTICS = "adobe-analytics"
 EXTENSION_COMMON_PLUGINS = "common-analytics-plugins"
@@ -31,6 +46,11 @@ EXTENSION_CORE = "core"
 DATA_ELEMENT_TOKEN_RE = re.compile(r"%([^%]+)%")
 
 DEFAULT_GLOBAL_PAGE_EVENT_NAME = "pageLoad"
+
+# Core extension DE used when no Name/PageName data element is available.
+# Always resolves at runtime (document.title), so page-view proof can see pageName.
+GLOBAL_PAGE_INFO_TITLE_DE_NAME = "Page Info - Title"
+CORE_PAGE_INFO_DELEGATE = "core::dataElements::page-info"
 
 
 def data_element_map_key(kpi_name: str, evar_name: str) -> str:
@@ -88,6 +108,24 @@ def validate_trigger_mode_intent(rule: Dict[str, Any]) -> Optional[str]:
         return (
             f"Rule '{name}' listen mode must not contain injected data-layer push code."
         )
+    if mode == "listen":
+        event_key = str(
+            rule.get("event_datalayer_name") or rule.get("event_key") or ""
+        ).strip()
+        condition = str(rule.get("condition_source") or "").strip()
+        # Shared ACDL events must be subtype-gated; an unscoped listener fires
+        # on every site push and false-passes unrelated CTA audits.
+        if (
+            event_key
+            and event_key.lower() in _SHARED_DATALAYER_EVENT_KEYS
+            and not condition
+            and not _synthesize_listen_condition_source(rule)
+        ):
+            return (
+                f"Rule '{name}' listen mode for event '{event_key}' requires "
+                "a Heal scope condition (condition_source) so it does not fire "
+                "on every matching data-layer push."
+            )
     if mode == "inject":
         if is_pageload_trigger(rule.get("trigger_type")):
             return f"Rule '{name}' cannot use inject mode for a page-load trigger."
@@ -98,8 +136,40 @@ def validate_trigger_mode_intent(rule: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+def _synthesize_listen_condition_source(rule: Dict[str, Any]) -> str:
+    """Build a last-resort subtype/family condition when stamp metadata was lost."""
+    filter_key = str(rule.get("interaction_filter_key") or "").strip().lower()
+    if not filter_key:
+        return ""
+    try:
+        from core.contract.generator import TrackingContract
+        from core.heal.launch.core.launch_rule_scope import (
+            build_datalayer_push_condition_source,
+        )
+    except ImportError:
+        return ""
+    href = ""
+    if filter_key == "click_phone":
+        href = "tel:"
+    elif filter_key == "click_whatsapp":
+        href = "https://wa.me/"
+    contract = TrackingContract(
+        interaction_filter_key=filter_key,
+        platform="adobe_launch",
+        expected_datalayer_push={},
+        datalayer_event_name=str(
+            rule.get("event_datalayer_name") or rule.get("event_key") or ""
+        ).strip(),
+        datalayer_root="",
+        event_trigger_type=str(rule.get("trigger_type") or "Click").strip() or "Click",
+    )
+    return str(
+        build_datalayer_push_condition_source(contract, {"href": href}) or ""
+    ).strip()
+
+
 _DATALAYER_PUSH_SOURCE_RE = re.compile(
-    r"(adobeDataLayer|dataLayer)\s*(\.push|\[)", re.IGNORECASE
+    inject_push_source_pattern(), re.IGNORECASE
 )
 
 
@@ -161,15 +231,20 @@ __all__ = [
     "DELEGATE_SET_VARIABLES",
     "EXTENSION_ADOBE_ANALYTICS",
     "DEFAULT_GLOBAL_PAGE_EVENT_NAME",
+    "GLOBAL_PAGE_INFO_TITLE_DE_NAME",
+    "CORE_PAGE_INFO_DELEGATE",
     "build_global_page_send_beacon_settings",
+    "build_global_page_set_variables_settings",
     "classify_rule_components_trigger_mode",
     "build_rule_component_payloads",
     "resolve_global_page_event_name",
+    "resolve_global_page_name_token",
     "build_send_beacon_settings",
     "normalize_launch_send_beacon_link_type",
     "build_set_variables_tracker_properties",
     "components_for_deploy_manifest",
     "components_from_rule_payloads",
+    "components_include_page_name_set_variables",
     "build_desired_rule_component_manifest",
     "extract_condition_source_from_components",
     "extract_element_selector_from_components",
@@ -180,6 +255,7 @@ __all__ = [
     "is_pageload_trigger",
     "resolve_global_page_beacon_exists",
     "rule_requires_send_beacon",
+    "set_variables_settings_have_page_name",
     "summarize_heal_send_beacon_plan",
     "validate_analytics_mapping_completeness",
     "validate_data_element_dependencies",
@@ -250,6 +326,43 @@ def resolve_global_page_event_name(rules: List[Dict[str, Any]]) -> str:
     return DEFAULT_GLOBAL_PAGE_EVENT_NAME
 
 
+def _is_page_name_data_element_name(name: str) -> bool:
+    """True for PageName / |Name / Page Info - Title DEs (not FormName, ButtonName, …)."""
+    text = str(name or "").strip()
+    if not text:
+        return False
+    lower = text.lower()
+    if lower in {"page info - title", "page name", "pagename"}:
+        return True
+    if "page name" in lower or lower.endswith("|pagename"):
+        return True
+    # Exact trailing segment "|Name" — avoids FormName / ButtonName false positives.
+    return lower.endswith("|name")
+
+
+def _find_page_name_de_in_map(data_elements_map: Dict[str, str]) -> Optional[str]:
+    """Pick the best page-name data element already present in the heal DE map."""
+    candidates: List[str] = []
+    for value in (data_elements_map or {}).values():
+        name = str(value or "").strip()
+        if name and _is_page_name_data_element_name(name):
+            candidates.append(name)
+    if not candidates:
+        return None
+
+    def _rank(name: str) -> Tuple[int, str]:
+        lower = name.lower()
+        if "pagename" in lower or "page name" in lower:
+            return (0, lower)
+        if lower.endswith("|name"):
+            return (1, lower)
+        if "title" in lower:
+            return (2, lower)
+        return (3, lower)
+
+    return sorted(set(candidates), key=_rank)[0]
+
+
 def _pageload_page_name_data_element_token(
     rule: Dict[str, Any],
     data_elements_map: Dict[str, str],
@@ -269,11 +382,72 @@ def _pageload_page_name_data_element_token(
 
     for bucket in (preferred, fallback):
         for evar_info in bucket:
-            evar_key = str(evar_info.get("name") or "").strip()
             data_element_name = lookup_data_element_name(evar_info, rule, data_elements_map)
             if data_element_name:
                 return f"%{data_element_name}%"
+
+    # Tag-presence / adobe_page_view heals often have Name DEs in the map but no
+    # associated_evars on the pageload rule — still wire pageName from the map.
+    mapped_name = _find_page_name_de_in_map(data_elements_map)
+    if mapped_name:
+        return f"%{mapped_name}%"
     return None
+
+
+def resolve_global_page_name_token(
+    data_elements_map: Optional[Dict[str, str]] = None,
+) -> str:
+    """
+    Token for the global Page View rule's pageName.
+
+    Always uses Core Page Info - Title (ensured at deploy) so the page-view
+    beacon carries a non-empty pageName for audit/proof. Name/PageName DEs from
+    the heal map still map to eVars on metric rules; they are not required here.
+    """
+    del data_elements_map  # reserved for future Name-DE preference without empty-wire risk
+    return f"%{GLOBAL_PAGE_INFO_TITLE_DE_NAME}%"
+
+
+def build_global_page_set_variables_settings(
+    data_elements_map: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """Set Variables settings for the global page-view rule (pageName required for proof)."""
+    return {
+        "trackerProperties": {
+            "pageName": resolve_global_page_name_token(data_elements_map),
+        }
+    }
+
+
+def set_variables_settings_have_page_name(settings: Any) -> bool:
+    """True when Set Variables settings already carry a non-empty pageName."""
+    parsed = settings
+    if isinstance(settings, str):
+        try:
+            parsed = json.loads(settings)
+        except Exception:
+            return False
+    if not isinstance(parsed, dict):
+        return False
+    tracker = parsed.get("trackerProperties")
+    if not isinstance(tracker, dict):
+        return False
+    return bool(str(tracker.get("pageName") or "").strip())
+
+
+def components_include_page_name_set_variables(
+    components: List[Dict[str, Any]],
+) -> bool:
+    """True when rule components include Set Variables with pageName populated."""
+    for component in components or []:
+        if not isinstance(component, dict):
+            continue
+        attrs = component.get("attributes") if isinstance(component.get("attributes"), dict) else {}
+        if attrs.get("delegate_descriptor_id") != DELEGATE_SET_VARIABLES:
+            continue
+        if set_variables_settings_have_page_name(attrs.get("settings")):
+            return True
+    return False
 
 
 def build_event_display_name(rule: Dict[str, Any]) -> Optional[str]:
@@ -489,6 +663,11 @@ def build_rule_component_payloads(
         clear_variables_order = 2
 
     condition_source = str(rule.get("condition_source") or "").strip()
+    if not condition_source and not use_click_trigger:
+        # Recover family/subtype gates when observed merges dropped stamp metadata.
+        condition_source = _synthesize_listen_condition_source(rule)
+        if condition_source:
+            rule = {**rule, "condition_source": condition_source}
     if condition_source and core_id and not use_click_trigger:
         payloads.append(
             {
@@ -549,7 +728,7 @@ def build_rule_component_payloads(
                 "name": "append-to-list",
                 "order": 1,
                 "settings": {
-                    "target": "digitalData.page.pageInfo.pageName",
+                    "target": f"{NAMESPACE_DIGITAL_DATA}.page.pageInfo.pageName",
                     "separator": "|",
                     "overwrite": False,
                 },
@@ -862,6 +1041,14 @@ def validate_rule_components_have_send_beacon(
             DELEGATE_CLEAR_VARIABLES,
         }
         if str(rule.get("condition_source") or "").strip():
+            required.add("core::conditions::custom-code")
+        elif (
+            str(rule.get("event_datalayer_name") or rule.get("event_key") or "")
+            .strip()
+            .lower()
+            in _SHARED_DATALAYER_EVENT_KEYS
+            and _synthesize_listen_condition_source(rule)
+        ):
             required.add("core::conditions::custom-code")
     missing = required - delegate_ids
     if missing:

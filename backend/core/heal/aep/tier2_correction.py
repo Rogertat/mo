@@ -31,6 +31,109 @@ class Tier2CorrectionError(ValueError):
     """Safe, pre-write failure — caller should surface as manual-fix-required."""
 
 
+# Writable Reactor fields when restoring a rule / rule_component from a GET snapshot.
+_RULE_RESTORE_ATTRIBUTES = ("name", "enabled")
+_RULE_COMPONENT_RESTORE_ATTRIBUTES = (
+    "delegate_descriptor_id",
+    "name",
+    "settings",
+    "order",
+    "rule_order",
+    "timeout",
+    "delay_next",
+    "negate",
+)
+
+
+def _relationship_resource_data(relationship: Any) -> Any:
+    if not isinstance(relationship, dict):
+        return None
+    data = relationship.get("data")
+    if isinstance(data, dict) and str(data.get("id") or "").strip():
+        return {
+            "id": str(data.get("id") or "").strip(),
+            "type": str(data.get("type") or "").strip() or None,
+        }
+    if isinstance(data, list):
+        rows = [
+            {
+                "id": str(item.get("id") or "").strip(),
+                "type": str(item.get("type") or "").strip() or None,
+            }
+            for item in data
+            if isinstance(item, dict) and str(item.get("id") or "").strip()
+        ]
+        return rows or None
+    return None
+
+
+def sanitize_rule_restore_attributes(attributes: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep only patchable rule attributes from a Reactor GET snapshot."""
+    if not isinstance(attributes, dict):
+        return {}
+    return {
+        key: attributes[key]
+        for key in _RULE_RESTORE_ATTRIBUTES
+        if key in attributes and attributes[key] is not None
+    }
+
+
+def sanitize_rule_component_create_payload(
+    saved_component: Dict[str, Any],
+    *,
+    rule_id: str,
+) -> Dict[str, Any]:
+    """Build a POST payload Reactor accepts from a saved GET rule_component snapshot."""
+    rule_id = str(rule_id or "").strip()
+    attrs_in = saved_component.get("attributes") if isinstance(saved_component, dict) else {}
+    if not isinstance(attrs_in, dict):
+        attrs_in = {}
+    attributes = {
+        key: copy.deepcopy(attrs_in[key])
+        for key in _RULE_COMPONENT_RESTORE_ATTRIBUTES
+        if key in attrs_in and attrs_in[key] is not None
+    }
+    delegate = str(attributes.get("delegate_descriptor_id") or "").strip()
+    if not delegate:
+        raise Tier2CorrectionError(
+            "Saved rule component is missing delegate_descriptor_id — cannot restore."
+        )
+    if not rule_id:
+        raise Tier2CorrectionError("Rule id is required to restore rule components.")
+
+    relationships_in = (
+        saved_component.get("relationships")
+        if isinstance(saved_component, dict)
+        else {}
+    )
+    if not isinstance(relationships_in, dict):
+        relationships_in = {}
+
+    extension = _relationship_resource_data(relationships_in.get("extension"))
+    if not isinstance(extension, dict):
+        # Older snapshots sometimes only retained updated_with_extension.
+        extension = _relationship_resource_data(
+            relationships_in.get("updated_with_extension")
+        )
+    if not isinstance(extension, dict) or not extension.get("id"):
+        raise Tier2CorrectionError(
+            f"Saved rule component “{attributes.get('name') or delegate}” is missing "
+            "extension relationship — cannot restore."
+        )
+    extension["type"] = extension.get("type") or "extensions"
+
+    return {
+        "data": {
+            "type": "rule_components",
+            "attributes": attributes,
+            "relationships": {
+                "extension": {"data": extension},
+                "rules": {"data": [{"id": rule_id, "type": "rules"}]},
+            },
+        }
+    }
+
+
 def _delegate_id(component: Dict[str, Any]) -> str:
     attrs = component.get("attributes") if isinstance(component.get("attributes"), dict) else {}
     return str(attrs.get("delegate_descriptor_id") or "").strip()
@@ -293,7 +396,8 @@ async def _patch_rule_attributes(
     attributes: Dict[str, Any],
 ) -> None:
     rule_id = str(rule_id or "").strip()
-    if not rule_id or not attributes:
+    patch_attributes = sanitize_rule_restore_attributes(attributes)
+    if not rule_id or not patch_attributes:
         return
     write_headers = dict(headers)
     write_headers["Content-Type"] = "application/vnd.api+json"
@@ -301,7 +405,7 @@ async def _patch_rule_attributes(
         "data": {
             "type": "rules",
             "id": rule_id,
-            "attributes": copy.deepcopy(attributes),
+            "attributes": patch_attributes,
         }
     }
     response = await service._reactor_request(
@@ -380,18 +484,13 @@ async def restore_aep_firing_rule_from_prior_state(
         for saved in saved_components:
             if not isinstance(saved, dict):
                 continue
-            attrs = copy.deepcopy(saved.get("attributes") or {})
-            relationships = copy.deepcopy(saved.get("relationships") or {})
-            if not attrs.get("delegate_descriptor_id"):
+            attrs = saved.get("attributes") if isinstance(saved.get("attributes"), dict) else {}
+            if not str(attrs.get("delegate_descriptor_id") or "").strip():
                 continue
-            payload = {
-                "data": {
-                    "type": "rule_components",
-                    "attributes": attrs,
-                    "relationships": relationships,
-                }
-            }
-            new_id = await _create_rule_component(service, client, write_headers, property_id, payload)
+            payload = sanitize_rule_component_create_payload(saved, rule_id=rule_id)
+            new_id = await _create_rule_component(
+                service, client, write_headers, property_id, payload
+            )
             if new_id:
                 recreated.append(new_id)
 

@@ -17,7 +17,6 @@ INFRASTRUCTURE_SCENARIO_IDS = frozenset(
         "multiple_report_suite",
         "multiple_server_calls",
         "aep_config_id",
-        "aep_interact_ee",
         "aep_page_view",
         "gtm_tag_presence",
         "gtm_library_validation",
@@ -44,11 +43,8 @@ INFRASTRUCTURE_SCENARIO_PREFIXES = (
 AEP_BASELINE_SCENARIO_IDS = frozenset(
     {
         "aep_alloy_launch",
-        "aep_interact_ee",
         "aep_config_id",
         "aep_page_view",
-        "aep_ee_interact_active",
-        "aep_ee_events_present",
     }
 )
 

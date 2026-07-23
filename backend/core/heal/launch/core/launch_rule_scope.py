@@ -120,6 +120,19 @@ def _looks_like_css_selector(value: str) -> bool:
 
 
 def _expected_category_literal(contract: TrackingContract) -> str:
+    """Resolve the subtype/category literal used for Launch listen/inject scope.
+
+    Prefer the filter-key → site category map so a card_click row cannot inherit
+    a mismatched Button click / Close profile payload from a later modal push.
+    """
+    filter_key = str(contract.interaction_filter_key or "").strip().lower()
+    if filter_key:
+        from core.contract.blueprint.defaults import site_click_category_literal
+
+        mapped = site_click_category_literal(filter_key)
+        if mapped:
+            return mapped
+
     root = str(contract.datalayer_root or "").strip()
     expected = contract.expected_datalayer_push or {}
     if not isinstance(expected, dict):
@@ -240,7 +253,7 @@ def build_heal_click_push_source(
 ) -> str:
     """
     JavaScript for a Core Custom Code action that pushes the site-aligned
-    adobeDataLayer clickInteraction payload when the audited element is clicked.
+    data-layer clickInteraction payload when the audited element is clicked.
 
     label is resolved from the clicked element at runtime; category uses the
     blueprint literal so phone / WhatsApp / back-to-top rules stay distinct.
@@ -250,6 +263,14 @@ def build_heal_click_push_source(
     category = _expected_category_literal(contract)
     if not raw_event or not category:
         return ""
+
+    provenance = contract.provenance if isinstance(contract.provenance, dict) else {}
+    from core.contract.data_layer_globals import inject_push_js, resolve_namespace
+
+    namespace = resolve_namespace(
+        observed=provenance.get("data_layer_namespace"),
+        platform=getattr(contract, "platform", None),
+    )
 
     event_name = json.dumps(raw_event)
     root_json = json.dumps(root)
@@ -271,8 +292,7 @@ def build_heal_click_push_source(
         f"var payload = {{ event: {event_name}, {root_json}: "
         f"{{ label: text, category: {category_json}, subtype: {category_json} }} }};\n"
         f"{correlation_line}"
-        "window.adobeDataLayer = window.adobeDataLayer || [];\n"
-        "window.adobeDataLayer.push(payload);"
+        f"{inject_push_js('payload', namespace=namespace)}"
     )
 
 
@@ -294,6 +314,8 @@ def stamp_heal_rule_scope_on_metric(
 
     decision = decide_trigger_mode(heal_row, contract, element)
     meta.update(decision)
+    if filter_key:
+        meta["interaction_filter_key"] = filter_key
 
     if element.get("selector_unique") is not None:
         meta["selector_unique"] = bool(element.get("selector_unique"))

@@ -95,7 +95,7 @@ def test_no_runner_keeps_all_rows():
 def test_cta_scope_keeps_aep_baseline_rows_without_page_load_key():
     runner = InteractionScopeRunner(interaction_scope=["button_click"])
     scenarios = [
-        {"scenario_id": "aep_interact_ee", "status": "FAIL"},
+        {"scenario_id": "aep_page_view", "status": "FAIL"},
         {
             "scenario_id": "button_click_tracking",
             "status": "WARN",
@@ -110,7 +110,7 @@ def test_cta_scope_keeps_aep_baseline_rows_without_page_load_key():
         always_keep_scenario_ids=AEP_BASELINE_SCENARIO_IDS,
     )
     ids = {s["scenario_id"] for s in filtered}
-    assert ids == {"aep_interact_ee", "button_click_tracking"}
+    assert ids == {"aep_page_view", "button_click_tracking"}
 
 
 def test_unclassified_rows_are_dropped_when_scoped():

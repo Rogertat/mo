@@ -12,6 +12,11 @@ from core.heal.launch.core.launch_rule_scope import (
     resolve_element_selector_for_heal,
 )
 
+from core.contract.data_layer_globals import (
+    NAMESPACE_ADOBE_DATA_LAYER,
+    default_namespace_for_platform,
+)
+
 TRIGGER_MODE_LISTEN = "listen"
 TRIGGER_MODE_INJECT = "inject"
 TRIGGER_MODE_BLOCKED = "blocked"
@@ -31,8 +36,8 @@ INJECTABLE_GAP_CODES = frozenset(
     }
 )
 
-# Inject push source in ``build_heal_click_push_source`` always targets ACDL.
-DEFAULT_INJECT_DATA_LAYER_NAMESPACE = "adobeDataLayer"
+# Inject push source fallback when provenance omitted a namespace.
+DEFAULT_INJECT_DATA_LAYER_NAMESPACE = NAMESPACE_ADOBE_DATA_LAYER
 
 
 def stamp_trigger_mode_approvals_on_heal_rows(
@@ -88,7 +93,9 @@ def stamp_trigger_mode_approvals_on_heal_rows(
         if event_approved:
             stamped["event_name_approved"] = True
             if not str(stamped.get("data_layer_namespace") or "").strip():
-                stamped["data_layer_namespace"] = DEFAULT_INJECT_DATA_LAYER_NAMESPACE
+                stamped["data_layer_namespace"] = default_namespace_for_platform(
+                    stamped.get("platform") or contract.get("platform")
+                )
         stamped_rows.append(stamped)
     return stamped_rows
 
