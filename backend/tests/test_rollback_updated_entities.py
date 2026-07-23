@@ -291,20 +291,8 @@ async def test_execute_adobe_rollback_prefers_pre_snapshot(monkeypatch):
     async def fake_restore(*_a, **_k):
         return {"rules": [], "data_elements": []}, []
 
-    deleted_calls: List[Any] = []
-
-    async def fake_delete(_token, _creds, created):
-        deleted_calls.append(created)
-        return (
-            {
-                "rules": [
-                    {"id": str(item.get("id")), "name": str(item.get("name") or "")}
-                    for item in (created.get("rules") or [])
-                ],
-                "data_elements": [],
-            },
-            [],
-        )
+    async def fake_delete(*_a, **_k):
+        raise AssertionError("disable-and-retain rollback must not delete resources")
 
     async def fake_list_envs(*_a, **_k):
         return [{"data": {"id": "EN_STG", "attributes": {"stage": "staging"}}}]
@@ -323,6 +311,9 @@ async def test_execute_adobe_rollback_prefers_pre_snapshot(monkeypatch):
         calls.append("surgical")
         return {"library_id": "LB_NEW_RB"}
 
+    async def fake_disable(*_a, **_k):
+        return "RL_NEW_DISABLED"
+
     monkeypatch.setattr(launch_rollback.autotag_service, "authenticate", fake_auth)
     monkeypatch.setattr(launch_rollback, "_restore_updated_entities", fake_restore)
     monkeypatch.setattr(launch_rollback, "_delete_manifest_entities", fake_delete)
@@ -335,6 +326,11 @@ async def test_execute_adobe_rollback_prefers_pre_snapshot(monkeypatch):
     monkeypatch.setattr(
         launch_rollback.autotag_service, "publish_launch_rollback", fake_surgical
     )
+    monkeypatch.setattr(
+        launch_rollback.autotag_service,
+        "disable_launch_resource_for_rollback",
+        fake_disable,
+    )
 
     result = await launch_rollback.execute_adobe_rollback(
         MagicMock(),
@@ -344,10 +340,8 @@ async def test_execute_adobe_rollback_prefers_pre_snapshot(monkeypatch):
     )
     assert result["pre_snapshot_restored"] is True
     assert result["adobe_rollback_status"] == "completed"
-    assert result["deleted"]["rules"][0]["id"] == "RL_NEW"
-    assert result["deleted"]["data_elements"] == []
-    assert result["disabled"] == {"rules": [], "data_elements": []}
-    assert deleted_calls and deleted_calls[0].get("data_elements") == []
+    assert result["deleted"] == {"rules": [], "data_elements": []}
+    assert result["disabled"]["rules"][0]["id"] == "RL_NEW"
     assert calls == ["pre_snapshot:LB_PRIOR"]
 
 
@@ -402,17 +396,8 @@ async def test_execute_adobe_rollback_falls_back_to_surgical(monkeypatch):
     async def fake_restore(*_a, **_k):
         return {"rules": [], "data_elements": []}, []
 
-    async def fake_delete(_token, _creds, created):
-        return (
-            {
-                "rules": [
-                    {"id": str(item.get("id")), "name": str(item.get("name") or "")}
-                    for item in (created.get("rules") or [])
-                ],
-                "data_elements": [],
-            },
-            [],
-        )
+    async def fake_delete(*_a, **_k):
+        raise AssertionError("disable-and-retain rollback must not delete resources")
 
     async def fake_list_envs(*_a, **_k):
         return [{"data": {"id": "EN_STG", "attributes": {"stage": "staging"}}}]
@@ -444,14 +429,14 @@ async def test_execute_adobe_rollback_falls_back_to_surgical(monkeypatch):
     )
     assert result["pre_snapshot_restored"] is False
     assert result["library_build"]["library_id"] == "LB_SURGICAL"
-    assert result["deleted"]["rules"][0]["id"] == "RL_NEW"
+    assert result["disabled"]["rules"][0]["id"] == "RL_NEW"
 
 
 @pytest.mark.asyncio
 async def test_execute_adobe_rollback_includes_global_page_load_on_full_rollback(
     monkeypatch,
 ):
-    """Full rollback must delete ``|Global|`` page-load heal rules (not no_resources)."""
+    """Full rollback must disable ``|Global|`` page-load heal rules (not no_resources)."""
     from core.platform.launch import rollback as launch_rollback
 
     class _Config:
@@ -522,26 +507,12 @@ async def test_execute_adobe_rollback_includes_global_page_load_on_full_rollback
     )
 
     published: List[Dict[str, Any]] = []
-    deleted_payloads: List[Any] = []
 
     async def fake_auth(_creds):
         return "token"
 
     async def fake_restore(*_a, **_k):
         return {"rules": [], "data_elements": []}, []
-
-    async def fake_delete(_token, _creds, created):
-        deleted_payloads.append(created)
-        return (
-            {
-                "rules": [
-                    {"id": str(item.get("id")), "name": str(item.get("name") or "")}
-                    for item in (created.get("rules") or [])
-                ],
-                "data_elements": [],
-            },
-            [],
-        )
 
     async def fake_list_envs(*_a, **_k):
         return [{"data": {"id": "EN_DEV", "attributes": {"stage": "development"}}}]
@@ -555,12 +526,7 @@ async def test_execute_adobe_rollback_includes_global_page_load_on_full_rollback
         rollback_resource_ids,
         **kwargs,
     ):
-        published.append(
-            {
-                "rollback_resource_ids": rollback_resource_ids,
-                "allow_empty_library": kwargs.get("allow_empty_library"),
-            }
-        )
+        published.append(rollback_resource_ids)
         return {
             "library_id": "LB_ROLLBACK",
             "library_name": "Auto Heal Rollback",
@@ -569,7 +535,6 @@ async def test_execute_adobe_rollback_includes_global_page_load_on_full_rollback
 
     monkeypatch.setattr(launch_rollback.autotag_service, "authenticate", fake_auth)
     monkeypatch.setattr(launch_rollback, "_restore_updated_entities", fake_restore)
-    monkeypatch.setattr(launch_rollback, "_delete_manifest_entities", fake_delete)
     monkeypatch.setattr(
         launch_rollback.autotag_service, "list_property_environments", fake_list_envs
     )
@@ -587,12 +552,10 @@ async def test_execute_adobe_rollback_includes_global_page_load_on_full_rollback
 
     assert result["adobe_rollback_status"] == "completed"
     assert result["library_build"]["library_id"] == "LB_ROLLBACK"
-    assert result["deleted"]["rules"][0]["id"] == "RLb92f"
-    assert result["deleted"]["data_elements"] == []
-    assert deleted_payloads and deleted_payloads[0].get("data_elements") == []
-    assert published and published[0]["allow_empty_library"] is True
-    # Created rule ids are not published as disable revisions anymore.
-    assert published[0]["rollback_resource_ids"].get("rules") == []
+    assert result["disabled"]["rules"][0]["id"] == "RLb92f"
+    assert result["deleted"] == {"rules": [], "data_elements": []}
+    assert published and "RLb92f" in (published[0].get("rules") or [])
+    assert published[0].get("data_elements") == []
 
 
 @pytest.mark.asyncio
@@ -659,18 +622,6 @@ async def test_execute_adobe_rollback_scenario_keeps_global_page_view_rule(
     async def fake_restore(*_a, **_k):
         return {"rules": [], "data_elements": []}, []
 
-    async def fake_delete(_token, _creds, created):
-        return (
-            {
-                "rules": [
-                    {"id": str(item.get("id")), "name": str(item.get("name") or "")}
-                    for item in (created.get("rules") or [])
-                ],
-                "data_elements": [],
-            },
-            [],
-        )
-
     async def fake_list_envs(*_a, **_k):
         return [{"data": {"id": "EN_DEV", "attributes": {"stage": "development"}}}]
 
@@ -685,17 +636,11 @@ async def test_execute_adobe_rollback_scenario_keeps_global_page_view_rule(
         rollback_resource_ids,
         **kwargs,
     ):
-        captured.append(
-            {
-                "rollback_resource_ids": rollback_resource_ids,
-                "allow_empty_library": kwargs.get("allow_empty_library"),
-            }
-        )
+        captured.append(rollback_resource_ids)
         return {"library_id": "LB_RB", "environment": "development"}
 
     monkeypatch.setattr(launch_rollback.autotag_service, "authenticate", fake_auth)
     monkeypatch.setattr(launch_rollback, "_restore_updated_entities", fake_restore)
-    monkeypatch.setattr(launch_rollback, "_delete_manifest_entities", fake_delete)
     monkeypatch.setattr(
         launch_rollback.autotag_service, "list_property_environments", fake_list_envs
     )
@@ -712,9 +657,123 @@ async def test_execute_adobe_rollback_scenario_keeps_global_page_view_rule(
         include_base=False,
     )
 
-    assert result["deleted"]["rules"][0]["id"] == "RLb92f"
-    assert captured[0]["allow_empty_library"] is True
-    assert captured[0]["rollback_resource_ids"].get("rules") == []
+    assert result["disabled"]["rules"][0]["id"] == "RLb92f"
+    assert "RLb92f" in (captured[0].get("rules") or [])
+
+@pytest.mark.asyncio
+async def test_execute_adobe_rollback_disables_reused_updated_heal_rules(
+    monkeypatch,
+):
+    """Reused heal rules are recorded as ``updated`` — rollback must disable them.
+
+    Live 2026-07-23: surgical publish restored/co-published those rules with
+    enabled=True, so Auto Heal Rollback libraries still showed Enabled.
+    """
+    from core.platform.launch import rollback as launch_rollback
+
+    class _Config:
+        id = 118
+        auto_tag_schema_details = "{}"
+
+    manifest = {
+        "property_id": "PR1",
+        "heal_context": {"publish_environment": "development"},
+        "created": {"rules": [], "data_elements": []},
+        "updated": {
+            "rules": [
+                {
+                    "id": "RL33b345",
+                    "name": "01|Global|Click|Adobe Analytics|Dropdown Menu [798115]",
+                    "scenario_id": "dropdown_menu_tracking",
+                    "prior_state": {"attributes": {"enabled": True, "name": "prior"}},
+                }
+            ],
+            "data_elements": [],
+        },
+        "publish": {},
+    }
+
+    monkeypatch.setattr(
+        launch_rollback,
+        "find_config_by_implementation_id",
+        lambda *_a, **_k: _Config(),
+    )
+    monkeypatch.setattr(
+        launch_rollback,
+        "_validate_rollback_preconditions",
+        lambda *_a, **_k: (manifest, {}),
+    )
+    monkeypatch.setattr(launch_rollback, "close_read_session", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        launch_rollback,
+        "persist_schema_details_fresh_session",
+        lambda *_a, **_k: None,
+    )
+    monkeypatch.setattr(
+        launch_rollback,
+        "mark_adobe_manifest_rolled_back",
+        lambda *_a, **_k: None,
+    )
+    monkeypatch.setattr(
+        launch_rollback,
+        "_credentials_from_schema",
+        lambda *_a, **_k: SimpleNamespace(
+            client_secret="s", api_key="k", ims_org="o", client_id="c"
+        ),
+    )
+
+    published: List[Dict[str, Any]] = []
+    restored_calls: List[Any] = []
+
+    async def fake_auth(_creds):
+        return "token"
+
+    async def fake_restore(_token, _creds, updated, **_k):
+        restored_calls.append(updated)
+        return {"rules": [], "data_elements": []}, []
+
+    async def fake_list_envs(*_a, **_k):
+        return [{"data": {"id": "EN_DEV", "attributes": {"stage": "development"}}}]
+
+    async def fake_surgical(
+        access_token,
+        credentials,
+        property_id,
+        environments_result,
+        library_name,
+        rollback_resource_ids,
+        **kwargs,
+    ):
+        published.append(
+            {
+                "rollback_resource_ids": rollback_resource_ids,
+                "restored_resource_ids": kwargs.get("restored_resource_ids"),
+            }
+        )
+        return {"library_id": "LB_RB", "environment": "development"}
+
+    monkeypatch.setattr(launch_rollback.autotag_service, "authenticate", fake_auth)
+    monkeypatch.setattr(launch_rollback, "_restore_updated_entities", fake_restore)
+    monkeypatch.setattr(
+        launch_rollback.autotag_service, "list_property_environments", fake_list_envs
+    )
+    monkeypatch.setattr(
+        launch_rollback.autotag_service, "publish_launch_rollback", fake_surgical
+    )
+
+    result = await launch_rollback.execute_adobe_rollback(
+        MagicMock(),
+        implementation_id="adobe_impl_118",
+        config_id=118,
+        project_id=588,
+    )
+
+    assert result["disabled"]["rules"][0]["id"] == "RL33b345"
+    assert result["deleted"] == {"rules": [], "data_elements": []}
+    assert "RL33b345" in (published[0]["rollback_resource_ids"].get("rules") or [])
+    assert published[0]["restored_resource_ids"].get("rules") == []
+    assert restored_calls and restored_calls[0].get("rules") == []
+
 
 def test_gtm_record_updated_stores_prior_state():
     manifest = new_deploy_manifest()

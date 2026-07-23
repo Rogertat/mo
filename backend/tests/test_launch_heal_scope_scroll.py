@@ -195,6 +195,63 @@ def test_card_click_condition_ignores_mismatched_button_click_payload():
     )
 
 
+def test_dropdown_listen_condition_matches_site_dropdown_payload():
+    """dropdown heal must gate on Dropdown — not Button click — or listen never fires.
+
+    Live failure (2026-07-23 xerabank blog): site pushed
+    ``dropdownInteraction`` with ``click.category=Dropdown`` /
+    ``click.subtype=Dropdown menus``, but Auto Heal stamped
+    ``return subtype === "button click"``, so proof stayed FAIL after deploy.
+    """
+    contract = TrackingContract(
+        interaction_filter_key="dropdown",
+        platform="adobe_launch",
+        datalayer_event_name="dropdownInteraction",
+        datalayer_root="click",
+        event_trigger_type="click",
+        expected_datalayer_push={
+            "event": "dropdownInteraction",
+            "click": {
+                "subtype": "Dropdown menus",
+                "action": "open",
+                "label": "Help & Support",
+                "category": "Dropdown",
+                "placement": "Header",
+            },
+        },
+    )
+    source = build_datalayer_push_condition_source(contract)
+    assert 'subtype === "dropdown"' in source
+    assert "button click" not in source
+    assert (
+        _simulate_condition(
+            source,
+            {
+                "event": "dropdownInteraction",
+                "click": {
+                    "subtype": "Dropdown menus",
+                    "action": "open",
+                    "label": "Help & Support",
+                    "category": "Dropdown",
+                    "placement": "Header",
+                    "regionPath": "/blog.html",
+                },
+            },
+        )
+        is True
+    )
+    assert (
+        _simulate_condition(
+            source,
+            {
+                "event": "dropdownInteraction",
+                "click": {"category": "Button click", "label": "Apply now"},
+            },
+        )
+        is False
+    )
+
+
 def test_stamp_metric_embeds_scroll_root_in_heal_condition():
     metric = stamp_heal_rule_scope_on_metric(
         {"metric_name": "Scroll Depth"},

@@ -33,8 +33,11 @@ SITE_CLICK_CATEGORY_BY_FILTER_KEY = {
     "image_click": "Image click",
     "hero_banner": "CTA click",
     "popup": "CTA click",
-    "dropdown": "Button click",
-    "location": "Text link click",
+    # Must match live site pushes (e.g. xerabank dropdownInteraction.click.category).
+    # Mapping dropdown → "Button click" made listen-mode heal conditions reject real
+    # Dropdown payloads, so Set Variables / Send Beacon never ran after Auto Heal.
+    "dropdown": "Dropdown",
+    "location": "Location",
 }
 
 # Back-compat aliases used by older imports / docs.

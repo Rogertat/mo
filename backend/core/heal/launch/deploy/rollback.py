@@ -29,12 +29,17 @@ async def prepare_launch_rollback_resources(
     credentials: Any,
     resources: Dict[str, List[str]],
 ) -> Dict[str, List[str]]:
-    """Legacy helper — created heal rules are deleted, not disabled.
-
-    Kept for call-site compatibility; returns an empty prepared set.
-    """
-    del service, access_token, credentials, resources
-    return {key: [] for key in LAUNCH_LIBRARY_RESOURCE_TYPES}
+    """Disable healed rules and resolve library-ready revision ids."""
+    prepared: Dict[str, List[str]] = {key: [] for key in LAUNCH_LIBRARY_RESOURCE_TYPES}
+    for resource_id in resources.get("rules") or []:
+        revised_id = await service.disable_launch_resource_for_rollback(
+            access_token,
+            credentials,
+            "rules",
+            resource_id,
+        )
+        prepared["rules"].append(revised_id)
+    return prepared
 
 
 async def publish_launch_rollback(
@@ -50,12 +55,10 @@ async def publish_launch_rollback(
     target_environment: str = DEFAULT_LAUNCH_PUBLISH_ENVIRONMENT,
     allow_empty_library: bool = False,
 ) -> Dict[str, Any]:
-    """Publish restored pre-heal revisions (created heal rules are deleted separately).
+    """Publish disabled healed rules plus restored pre-heal resource revisions.
 
-    ``rollback_resource_ids`` is accepted for compatibility but is not published —
-    heal-created rules are removed from Adobe via delete, not disable-and-retain.
-    When ``allow_empty_library`` is True (after rule deletes), an empty rollback
-    library may still be built so the environment drops the heal embed.
+    ``allow_empty_library`` is retained for call-site compatibility; disable-and-
+    publish always attaches at least the disabled rule revisions when present.
     """
     from core.deploy.orchestrator import (
         extract_launch_build_artifact_url,
@@ -63,8 +66,7 @@ async def publish_launch_rollback(
         validate_launch_publish_readiness,
     )
 
-    # Created rules are deleted by execute_adobe_rollback; ignore disable ids.
-    _ = rollback_resource_ids
+    _ = allow_empty_library
 
     target = normalize_launch_publish_environment(target_environment)
     readiness_error = validate_launch_publish_readiness(
@@ -77,16 +79,22 @@ async def publish_launch_rollback(
     staging_env_id = find_launch_environment_id(environments_result, "staging")
     production_env_id = find_launch_environment_id(environments_result, "production")
 
+    resources_to_disable = {
+        "rules": list(rollback_resource_ids.get("rules") or []),
+        "data_elements": [],
+        "extensions": [],
+    }
     restored_resources = {
         "rules": list((restored_resource_ids or {}).get("rules") or []),
         "data_elements": list((restored_resource_ids or {}).get("data_elements") or []),
         "extensions": [],
     }
     total_resources = (
-        len(restored_resources["rules"])
+        len(resources_to_disable["rules"])
+        + len(restored_resources["rules"])
         + len(restored_resources["data_elements"])
     )
-    if total_resources == 0 and not allow_empty_library:
+    if total_resources == 0:
         return {"skipped": True, "reason": "no_resources", "environment": target}
 
     environment_upstream_extension_revision_ids: set[str] = set()
@@ -99,6 +107,18 @@ async def publish_launch_rollback(
         )
         await service.release_launch_environment(access_token, credentials, env_id)
 
+    disabled_resources = await service.prepare_launch_rollback_resources(
+        access_token, credentials, resources_to_disable
+    )
+    disabled_resources = await service.prepare_launch_resources_for_library(
+        access_token,
+        credentials,
+        disabled_resources,
+        resources_already_revised=True,
+        target_build_environment_id=development_env_id,
+        environment_upstream_extension_revision_ids=environment_upstream_extension_revision_ids,
+        force_enabled=False,
+    )
     restored_resources = await service.prepare_launch_resources_for_library(
         access_token,
         credentials,
@@ -107,11 +127,16 @@ async def publish_launch_rollback(
         environment_upstream_extension_revision_ids=environment_upstream_extension_revision_ids,
     )
     resources = {
-        resource_type: list(dict.fromkeys(list(restored_resources.get(resource_type) or [])))
+        resource_type: list(
+            dict.fromkeys(
+                list(disabled_resources.get(resource_type) or [])
+                + list(restored_resources.get(resource_type) or [])
+            )
+        )
         for resource_type in LAUNCH_LIBRARY_RESOURCE_TYPES
     }
     total_resources = sum(len(resources.get(key) or []) for key in LAUNCH_LIBRARY_RESOURCE_TYPES)
-    if total_resources == 0 and not allow_empty_library:
+    if total_resources == 0:
         raise HTTPException(
             status_code=400,
             detail="No Launch heal resources could be prepared for rollback publish.",
@@ -134,11 +159,11 @@ async def publish_launch_rollback(
         )
 
     logger.info(
-        "Building Launch rollback library %s (restored rules=%s data_elements=%s empty=%s)",
+        "Building Launch rollback library %s (disabled rules=%s restored rules=%s data_elements=%s)",
         library_id,
-        len(resources.get("rules") or []),
-        len(resources.get("data_elements") or []),
-        total_resources == 0,
+        len(disabled_resources.get("rules") or []),
+        len(restored_resources.get("rules") or []),
+        len(restored_resources.get("data_elements") or []),
     )
 
     dev_build_id, dev_build = await service._build_launch_library_in_environment(
@@ -154,10 +179,9 @@ async def publish_launch_rollback(
         "library_name": library_name,
         "development_build_id": dev_build_id,
         "resources_disabled": {
-            "rules": 0,
+            "rules": len(disabled_resources.get("rules") or []),
             "data_elements": 0,
         },
-        "resources_deleted_via_property": True,
         "resources_restored": {
             "rules": len(restored_resources.get("rules") or []),
             "data_elements": len(restored_resources.get("data_elements") or []),
