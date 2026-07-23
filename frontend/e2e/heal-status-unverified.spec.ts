@@ -55,7 +55,7 @@ test.describe("Release 1 heal status", () => {
     // No runtime proof ⇒ never Verified.
     expect(labels.verificationStatus).not.toBe("verified")
     expect(["published_unverified", null, undefined]).toContain(labels.verificationStatus)
-    await expect(page.getByText(/Healed ✓ Verified/i)).toHaveCount(0)
+    await expect(page.getByText(/Verification passed/i)).toHaveCount(0)
 
     // Rollback remains available for the published (unverified) deploy.
     expect(labels.implementationId).toBeTruthy()

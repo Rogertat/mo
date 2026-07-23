@@ -863,18 +863,11 @@ class AepWebSdkAuditEngine:
 
             run_infrastructure = infrastructure_enabled(scope_runner, audit_logger)
 
+            # Page Load results keep alloy + page view + config id only. Skip 404 tagging
+            # so Dark Data 404 rows do not clutter the same Page Load interaction filter.
             page404_results = None
-            if run_infrastructure and base_url:
-                normalized_current = url.replace("https://", "").replace("http://", "").rstrip("/")
-                normalized_base = base_url.replace("https://", "").replace("http://", "").rstrip("/")
-                if normalized_current == normalized_base:
-                    audit_logger.info("Running 404 error page tagging analysis (base URL only)...")
-                    page404_results = await self._run_timed_stage(
-                        "page404_tracking",
-                        self._run_404_tracking_analysis(base_url),
-                    )
-                else:
-                    self._skip_timed_stage("page404_tracking")
+            if run_infrastructure:
+                self._skip_timed_stage("page404_tracking")
 
             # Generate scenario results
             scenario_results = self._generate_aep_scenario_results(
@@ -2551,44 +2544,13 @@ class AepWebSdkAuditEngine:
         """Generate AEP-specific scenario results."""
         scenarios = []
         logger.info(
-            "AEP Web SDK audit: omitting aep_websdk_ee_detected, aep_websdk_loaded, aep_tracking_stability, "
-            "aep_ee_event_fields_valid, aep_scroll_tracking_classified from scenario results"
+            "AEP Web SDK audit: page_load baseline keeps aep_alloy_launch, aep_page_view, "
+            "aep_config_id only (omitting ee-interact/parsed-payload/interact-ee noise rows)"
         )
 
-        # Web SDK /ee signal still drives downstream /ee scenarios; no standalone /ee or alloy-loaded rows.
+        # Web SDK /ee signal still drives downstream event-classification scenarios when present.
         websdk_ee = bool(detection.get("websdk_detected_via_ee"))
-        ee_event_records = detection.get("ee_event_records") or []
-        ee_event_issues = detection.get("ee_event_issues") or []
         ee_counts = detection.get("ee_classification_counts") or {}
-
-        if websdk_ee:
-            ee_interact_calls = int(detection.get("ee_interact_calls", 0) or 0)
-            scenarios.append({
-                "scenario_id": "aep_ee_interact_active",
-                "scenario_title": "AEP /ee Interact Calls (active tracking)",
-                "status": "PASS" if ee_interact_calls > 0 else "FAIL",
-                "evidence": [f"/ee interact request(s): {ee_interact_calls}"],
-                "details": (
-                    f"Observed {ee_interact_calls} /ee interact call(s)"
-                    if ee_interact_calls > 0
-                    else "No /ee interact calls observed"
-                ),
-                "recommendation": "Active tracking detected" if ee_interact_calls > 0 else "Ensure sendEvent calls reach /ee/.../interact on user interactions",
-            })
-
-        # If /ee exists but no events -> WARN. If no /ee, these blocks are skipped (no standalone /ee FAIL row).
-        if websdk_ee:
-            scenarios.append({
-                "scenario_id": "aep_ee_events_present",
-                "scenario_title": "AEP /ee Event Payloads (events[].xdm)",
-                "status": "PASS" if len(ee_event_records) > 0 else "WARN",
-                "evidence": [
-                    f"Extracted event records: {len(ee_event_records)}",
-                    f"Payload issues: {len(ee_event_issues)}",
-                ] + (ee_event_issues[:3] if ee_event_issues else []),
-                "details": "Parsed /ee POST payload(s) and extracted events[].xdm" if len(ee_event_records) > 0 else "Found /ee requests but could not extract any events[].xdm records",
-                "recommendation": "Event payloads look valid" if len(ee_event_records) > 0 else "Verify sendEvent payload includes events[].xdm with eventType and required objects",
-            })
 
         # window.alloy AND Launch (_satellite) - both must be detected
         has_both_launch_and_alloy = detection.get("alloy_object_present") and (len(detection.get("launch_scripts", [])) > 0 or detection.get("js_check", {}).get("hasSatellite", False))
@@ -2603,21 +2565,9 @@ class AepWebSdkAuditEngine:
             "recommendation": "Both Alloy and Launch initialized" if has_both_launch_and_alloy else "Load both Launch and window.alloy for proper SDK detection",
         })
 
-        # /interact or /ee requests (no Edge host). Derive from the LIVE request list, not the
-        # boolean frozen inside _detect_aep_websdk: the network listener stays attached after the
-        # detection window closes, so a site whose first Edge call fires late (post-consent/idle —
-        # seen on ibm.com) grows interact_ee_requests AFTER has_interact_ee was computed. Using the
-        # list keeps this row consistent with the beacon-capture step and aep_ee_interact_active.
+        # /interact or /ee request list (used by page-view evidence + late-beacon detection).
+        # Not emitted as its own Accurate/Dark row — page_view + config_id cover that signal.
         interact_ee_requests = detection.get("interact_ee_requests", []) or []
-        has_interact_ee_live = bool(interact_ee_requests) or bool(detection.get("has_interact_ee"))
-        scenarios.append({
-            "scenario_id": "aep_interact_ee",
-            "scenario_title": "AEP /interact or /ee Requests",
-            "status": "PASS" if has_interact_ee_live else "FAIL",
-            "evidence": [u[:80] + "..." for u in interact_ee_requests[:3]],
-            "details": f"Found {len(interact_ee_requests)} /interact or /ee request(s)" if has_interact_ee_live else "No /interact or /ee requests detected",
-            "recommendation": "Interact/ee requests firing" if has_interact_ee_live else "Verify config and sendEvent calls",
-        })
 
         # AEP Config ID (from datastreamId)
         config_id = detection.get("config_id")

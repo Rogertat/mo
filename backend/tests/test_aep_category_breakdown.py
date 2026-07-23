@@ -52,14 +52,19 @@ def test_scenario_results_nonempty_for_real_websdk_site():
     # The "0 scenarios" symptom: a site with real Web SDK must emit the always-on infra rows.
     scenarios = _engine()._generate_aep_scenario_results(_websdk_detection(), None, None, None)
     ids = {s["scenario_id"] for s in scenarios}
-    assert {"aep_alloy_launch", "aep_interact_ee", "aep_config_id", "aep_page_view"} <= ids
+    assert {"aep_alloy_launch", "aep_config_id", "aep_page_view"} <= ids
+    assert "aep_interact_ee" not in ids
+    assert "aep_ee_interact_active" not in ids
+    assert "aep_ee_events_present" not in ids
 
 
-def test_ee_scenarios_emit_when_first_party_websdk_detected():
-    # Fix B effect: first-party /ee sets websdk_detected_via_ee=True -> /ee event-quality rows emit.
+def test_ee_noise_rows_not_emitted_for_page_load_baseline():
+    # Page Load UI keeps alloy + page view + config id only.
     ids = {s["scenario_id"] for s in _engine()._generate_aep_scenario_results(_websdk_detection(True), None, None, None)}
-    assert "aep_ee_interact_active" in ids
-    assert "aep_ee_events_present" in ids
+    assert "aep_ee_interact_active" not in ids
+    assert "aep_ee_events_present" not in ids
+    assert "aep_interact_ee" not in ids
+    assert {"aep_alloy_launch", "aep_config_id", "aep_page_view"} <= ids
 
 
 def test_ee_scenarios_skipped_without_ee_but_infra_still_present():

@@ -41,7 +41,7 @@ describe("audit-heal-records adobe verification", () => {
     const record = readHealRecords(projectId)[storageKey]
     expect(record.verificationStatus).toBe("verifying")
     expect(healStatusLabel(record.history?.[0] || { action: "healed", at: "" })).toBe(
-      "Healed · Verifying…"
+      "Verifying…"
     )
   })
 
@@ -91,7 +91,7 @@ describe("audit-heal-records adobe verification", () => {
     expect(record.scoreDelta).toBe(19)
     expect(record.categoryScoreDelta).toBe(18)
     expect(healStatusLabel(record.history?.[0] || { action: "healed", at: "" })).toBe(
-      "Healed ✓ Verified"
+      "Verification passed"
     )
     expect(healScoreDeltaDetail(record).overall).toBe("Health score 52 → 71 (+19)")
   })
@@ -241,22 +241,22 @@ describe("audit-heal-records adobe verification", () => {
     ).toBe("Published — verification pending")
     expect(
       healStatusLabel({ action: "healed", at: "", verificationStatus: "pending" })
-    ).toBe("Healed · Verifying…")
+    ).toBe("Verifying…")
     expect(
       healStatusLabel({ action: "healed", at: "", verificationStatus: "verifying" })
-    ).toBe("Healed · Verifying…")
+    ).toBe("Verifying…")
     expect(
       healStatusLabel({ action: "healed", at: "", verificationStatus: "verified" })
-    ).toBe("Healed ✓ Verified")
+    ).toBe("Verification passed")
     expect(
       healStatusLabel({ action: "healed", at: "", verificationStatus: "partial" })
-    ).toBe("Healed · Partial")
+    ).toBe("Verification failed")
     expect(
       healStatusLabel({ action: "healed", at: "", verificationStatus: "failed" })
-    ).toBe("Heal verify failed")
+    ).toBe("Verification failed")
     expect(
       healStatusLabel({ action: "healed", at: "", verificationStatus: "inconclusive" })
-    ).toBe("Proof inconclusive")
+    ).toBe("Verification failed")
     expect(healStatusLabel({ action: "rolled_back", at: "" })).toBe("Rolled back")
   })
 
@@ -332,7 +332,7 @@ describe("audit-heal-records adobe verification", () => {
     expect(record.verificationStatus).toBe("verified")
     expect(record.history?.[0]?.afterStatus).toBe("PASS")
     expect(healStatusLabel(record.history?.[0] || { action: "healed", at: "" })).toBe(
-      "Healed ✓ Verified"
+      "Verification passed"
     )
   })
 
@@ -399,7 +399,7 @@ describe("audit-heal-records adobe verification", () => {
 
     expect(merged[clickKey].verificationStatus).toBe("verified")
     expect(healStatusLabel(merged[clickKey].history?.[0] || { action: "healed", at: "" })).toBe(
-      "Healed ✓ Verified"
+      "Verification passed"
     )
   })
 
@@ -469,7 +469,7 @@ describe("audit-heal-records adobe verification", () => {
     expect(merged[passKey].verificationStatus).toBe("verified")
     expect(merged[lowKey].verificationStatus).toBe("inconclusive")
     expect(healStatusLabel(merged[lowKey].history?.[0] || { action: "healed", at: "" })).toBe(
-      "Proof inconclusive"
+      "Verification failed"
     )
   })
 })
