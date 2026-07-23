@@ -118,7 +118,6 @@ import { disconnectGtmByProject, getAutotagByProject } from "@/lib/api/autotag-a
 import {
   isDirectDeployAllowed,
   cancelAdobeAutoHealRollback,
-  previewAepAutoHeal,
   rollbackAdobeAutoHealDeploy,
   rollbackAepAutoHealDeploy,
   rollbackGtmAutoHealDeploy,
@@ -127,17 +126,7 @@ import {
   submitAuditRollbackRequest,
   persistAdobeHealVerification,
   logAdobeHealValidationToBackend,
-  type AepHealPreview,
 } from "@/lib/audit-auto-heal-service"
-import {
-  aepDirectApplyBlockedReason,
-  isAepConfirmApplyDisabled,
-} from "@/lib/aep-heal-preview-gate"
-import { aepSimulatedBanner } from "@/lib/aep-execution-mode"
-import {
-  previewRuleBadgeLabel,
-  previewRuleBadgeToneClass,
-} from "@/lib/aep-tier2-preview"
 import { AuditHealHistoryProvider, AuditHealStatusCell } from "@/components/audit-heal-status-cell"
 import { AuditResultsFiltersPanel } from "@/components/audit-results-filters-panel"
 import {
@@ -235,6 +224,7 @@ import {
 import {
   AepRollbackProgressDialog,
   type AepRollbackPhase,
+  type RollbackProgressSnapshot,
 } from "@/components/aep-rollback-progress-dialog"
 import { AuditAdobeHealBlockersDialog } from "@/components/audit-adobe-heal-blockers-dialog"
 import {
@@ -649,6 +639,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const [aepRollbackPhase, setAepRollbackPhase] = useState<AepRollbackPhase>("idle")
   const [rollbackProgressError, setRollbackProgressError] = useState<string | null>(null)
   const [rollbackProgressWarning, setRollbackProgressWarning] = useState<string | null>(null)
+  const [rollbackSnapshot, setRollbackSnapshot] = useState<RollbackProgressSnapshot | null>(null)
+  const [activeRollbackRowKeys, setActiveRollbackRowKeys] = useState<string[]>([])
+  const activeRollbackRowKeySet = React.useMemo(
+    () => new Set(activeRollbackRowKeys),
+    [activeRollbackRowKeys]
+  )
   const [healVerifyRunning, setHealVerifyRunning] = useState(false)
   const [healVerifyError, setHealVerifyError] = useState<string | null>(null)
   const [healScoreDeltaBanner, setHealScoreDeltaBanner] = useState<string | null>(null)
@@ -680,12 +676,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   } | null>(null)
   const [healTechnicalFixSnippets, setHealTechnicalFixSnippets] = useState<string[]>([])
   const [showHealTechnicalFix, setShowHealTechnicalFix] = useState(false)
-  // AEP preview-then-apply (Phase 4): the plan shown in the confirm dialog. Confirm is
-  // gated on it; its fingerprint rides into the trigger so the backend runs exactly this.
-  const [healPreview, setHealPreview] = useState<AepHealPreview | null>(null)
-  const [healPreviewLoading, setHealPreviewLoading] = useState(false)
-  const [healPreviewError, setHealPreviewError] = useState<string | null>(null)
-  const healPreviewForRef = useRef<unknown>(null)
   const [adobeHealBlockersOpen, setAdobeHealBlockersOpen] = useState(false)
   const [adobeHealValidation, setAdobeHealValidation] =
     useState<AdobeHealValidationResult | null>(null)
@@ -893,6 +883,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     setActiveHealRowKeys([])
     setDeployDialogOpen(false)
     clearActiveDeployment(implementationId || undefined)
+  }, [])
+
+  const clearRollbackProgressUi = React.useCallback(() => {
+    setActiveRollbackRowKeys([])
+    setRollbackSnapshot(null)
+    setRollbackPhase("idle")
+    setAepRollbackPhase("idle")
+    setRollbackProgressError(null)
+    setRollbackProgressWarning(null)
   }, [])
 
   useEffect(() => {
@@ -3107,62 +3106,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     })
   }, [selectedIssuesByUrl, effectiveProjectId, openHealConfirm])
 
-  /**
-   * AEP admin path: fetch the read-only heal preview the confirm dialog shows.
-   * Nothing is written to Adobe by this call. Credentials come from the saved
-   * project connection (Configuration tab).
-   */
-  const runHealPreview = React.useCallback(async () => {
-    const healProjectId = effectiveProjectId ?? projectId
-    if (!healProjectId || !pendingHeal) return
-    if (deployPlatform !== "aep_websdk" || !isDirectDeployAllowed()) return
-    setHealPreviewLoading(true)
-    setHealPreviewError(null)
-    try {
-      const preview = await previewAepAutoHeal(
-        healProjectId,
-        pendingHeal.categories,
-        pendingHeal.deployAllGoals ? [] : pendingHeal.issueTypes || [],
-        {
-          deployAllGoals: pendingHeal.deployAllGoals === true,
-          rowKeys: pendingHeal.rowKeys,
-          scenarioIds: pendingHeal.scenarioIds || [],
-          rows: pendingHeal.rows || [],
-          healUrl: pendingHeal.url !== "__all__" ? pendingHeal.url : undefined,
-          publishEnvironment: healPublishEnvironment,
-          originalAuditId: auditData?.id,
-          auditSessionId: auditSessionId || auditData?.audit_session_id,
-        }
-      )
-      setHealPreview(preview)
-    } catch (err) {
-      setHealPreviewError(
-        err instanceof Error ? err.message : "Failed to preview the heal plan."
-      )
-    } finally {
-      setHealPreviewLoading(false)
-    }
-  }, [
-    effectiveProjectId,
-    projectId,
-    pendingHeal,
-    deployPlatform,
-    healPublishEnvironment,
-    auditData?.id,
-  ])
-
-  // Stable handle so the deploy's 409 recovery can re-enter the latest preview callback.
-  const runHealPreviewRef = useRef<(() => Promise<void>) | null>(null)
-  runHealPreviewRef.current = runHealPreview
-
-  React.useEffect(() => {
-    if (!healConfirmOpen || !pendingHeal) return
-    if (deployPlatform !== "aep_websdk" || !isDirectDeployAllowed()) return
-    if (healPreviewForRef.current === pendingHeal) return
-    healPreviewForRef.current = pendingHeal
-    void runHealPreview()
-  }, [healConfirmOpen, pendingHeal, deployPlatform, runHealPreview])
-
   const handleAutoHealProceed = React.useCallback(async () => {
     const healProjectId = effectiveProjectId ?? projectId
     if (!healProjectId || healDeploying) return
@@ -3205,15 +3148,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       }
       // Credentials come from the project's saved Configuration connection
       // (hydrated server-side). GTM uses its stored refresh token.
-      // AEP preview-then-apply: nothing deploys without a reviewed plan, and the plan's
-      // fingerprint rides into the trigger so the backend provably runs what was shown.
-      if (deployPlatform === "aep_websdk") {
-        const blocked = aepDirectApplyBlockedReason({ preview: healPreview })
-        if (blocked) {
-          setHealDeployError(blocked)
-          return
-        }
-      }
       const healSnapshot = {
         ...pendingHeal,
         beforeSnapshots:
@@ -3244,10 +3178,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           originalAuditId: auditData?.id,
           auditSessionId: auditSessionId || auditData?.audit_session_id,
           defineGoalsContractConfirmed: deployPlatform === "adobe_launch",
-          previewFingerprint:
-            deployPlatform === "aep_websdk"
-              ? healPreview?.preview_fingerprint
-              : undefined,
         }
       )
       lastHealDeployRef.current = { batch: healSnapshot, result }
@@ -3278,18 +3208,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         rowKeys: healSnapshot.rowKeys || [],
       })
     } catch (err) {
-      // 409 → the plan drifted since it was previewed; fetch a fresh preview to review.
-      if (
-        deployPlatform === "aep_websdk" &&
-        err instanceof ApiError &&
-        err.status === 409
-      ) {
-        setHealPreview(null)
-        healPreviewForRef.current = null
-        setHealDeployError(err.message)
-        void runHealPreviewRef.current?.()
-        return
-      }
       setHealDeployError(
         err instanceof Error ? err.message : "Failed to start Auto Heal deploy."
       )
@@ -3302,7 +3220,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     projectId,
     pendingHeal,
     healDeploying,
-    healPreview,
     refreshDeployRequests,
   ])
 
@@ -3613,7 +3530,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
   const handleRollbackProceed = React.useCallback(async () => {
     const pid = effectiveProjectId ?? projectId
-    if (!pid || rollingBackRowKey) return
+    if (!pid || rollingBackRowKey || activeRollbackRowKeys.length > 0) return
 
     const storageKeys =
       pendingBulkRollbackKeys && pendingBulkRollbackKeys.length > 0
@@ -3808,6 +3725,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       setRollbackProgressError(null)
       setRollbackProgressWarning(null)
       setRollbackConfirmOpen(false)
+      setActiveRollbackRowKeys(storageKeys)
+      setRollbackSnapshot({ progress: 0, done: false, failed: false, error: null })
       setAepRollbackDialogOpen(true)
       setAepRollbackPhase("running")
 
@@ -3884,6 +3803,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     setRollbackProgressError(null)
     setRollbackProgressWarning(null)
     setRollbackConfirmOpen(false)
+    setActiveRollbackRowKeys(storageKeys)
+    setRollbackSnapshot({ progress: 0, done: false, failed: false, error: null })
     setRollbackDialogOpen(true)
     setRollbackPhase("running")
 
@@ -3943,6 +3864,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       setActiveRollbackStorageKeys([])
     }
   }, [
+    activeRollbackRowKeys.length,
     deployPlatform,
     effectiveProjectId,
     finalizePartialRollbackUi,
@@ -4574,11 +4496,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             setHealDeployError(null)
             setAdobeHealValidation(null)
             setHealGoalsSource(null)
-            // Cancel = nothing sent, nothing changed; drop the previewed plan with it.
-            setHealPreview(null)
-            setHealPreviewError(null)
-            setHealPreviewLoading(false)
-            healPreviewForRef.current = null
           }
         }}
       >
@@ -4633,119 +4550,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                             : `${lead} auto-select related goals and deploy Adobe Launch configuration for the selected issue.`
                     })()}
                   </div>
-                  {deployPlatform === "aep_websdk" && !isEditorUser ? (
-                    <div className="mt-4 rounded-md border bg-background px-4 py-3">
-                      <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-foreground">
-                        Preview of changes
-                      </div>
-                      {healPreviewLoading ? (
-                        <div className="text-sm text-muted-foreground">
-                          Checking the Adobe property and preparing the plan…
-                        </div>
-                      ) : healPreviewError ? (
-                        <div>
-                          <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-                            {healPreviewError}
-                          </div>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            className="mt-2"
-                            onClick={() => void runHealPreview()}
-                          >
-                            Retry preview
-                          </Button>
-                        </div>
-                      ) : healPreview ? (
-                        <div className="space-y-3 text-sm text-muted-foreground">
-                          {(() => {
-                            const simulatedBanner = aepSimulatedBanner(healPreview.mode)
-                            if (!simulatedBanner) return null
-                            return (
-                              <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-amber-950">
-                                <div className="text-xs font-semibold uppercase tracking-wide">
-                                  {simulatedBanner.title}
-                                </div>
-                                <div className="mt-1">{simulatedBanner.message}</div>
-                              </div>
-                            )
-                          })()}
-                          <div
-                            className={
-                              healPreview.nothing_to_do
-                                ? "font-medium text-amber-700"
-                                : "font-medium text-foreground"
-                            }
-                          >
-                            {healPreview.headline}
-                          </div>
-                          {healPreview.rules.length > 0 ? (
-                            <ul className="space-y-2">
-                              {healPreview.rules.map((item, idx) => (
-                                <li
-                                  key={`preview-rule-${idx}-${item.name}`}
-                                  className="flex items-start gap-2"
-                                >
-                                  <span
-                                    className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[0.65rem] font-semibold ${previewRuleBadgeToneClass(item)}`}
-                                  >
-                                    {previewRuleBadgeLabel(item)}
-                                  </span>
-                                  <span>{item.summary}</span>
-                                </li>
-                              ))}
-                            </ul>
-                          ) : null}
-                          {healPreview.data_elements.length > 0 ? (
-                            <ul className="space-y-2 border-t pt-2">
-                              {healPreview.data_elements.map((item, idx) => (
-                                <li
-                                  key={`preview-de-${idx}-${item.name}`}
-                                  className="flex items-start gap-2"
-                                >
-                                  <span
-                                    className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[0.65rem] font-semibold ${
-                                      item.action === "create"
-                                        ? "bg-emerald-100 text-emerald-800"
-                                        : "bg-sky-100 text-sky-800"
-                                    }`}
-                                  >
-                                    {item.action === "create" ? "NEW" : "REUSE"}
-                                  </span>
-                                  <span>{item.summary}</span>
-                                </li>
-                              ))}
-                            </ul>
-                          ) : null}
-                          <ul className="space-y-1 border-t pt-2">
-                            <li>{healPreview.extension.summary}</li>
-                            <li
-                              className={
-                                healPreview.datastream_binding.warning
-                                  ? "text-amber-700"
-                                  : undefined
-                              }
-                            >
-                              {healPreview.datastream_binding.summary}
-                            </li>
-                            <li>{healPreview.library.summary}</li>
-                          </ul>
-                          {healPreview.skipped_scenarios.length > 0 ? (
-                            <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
-                              No automatic fix is available for:{" "}
-                              {healPreview.skipped_scenarios.join(", ")} — these are left
-                              unchanged.
-                            </div>
-                          ) : null}
-                          <div className="text-xs">
-                            Nothing is changed in Adobe until you press Confirm &amp; Apply.
-                            Cancel closes this dialog and leaves everything exactly as it is.
-                          </div>
-                        </div>
-                      ) : null}
-                    </div>
-                  ) : null}
                   {adobeHealValidation?.healScope?.warningMessage ? (
                     <div
                       className={`mt-3 rounded-md border px-3 py-2 text-sm ${
@@ -4890,17 +4694,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             <div className="flex w-full flex-row flex-wrap justify-end gap-2 sm:mt-0 sm:w-auto">
               <AlertDialogCancel className="mt-0">Cancel</AlertDialogCancel>
               <AlertDialogAction
-                disabled={
-                  healDeploying ||
-                  (deployPlatform === "aep_websdk" &&
-                    isAepConfirmApplyDisabled({
-                      deploying: healDeploying,
-                      isEditor: isEditorUser,
-                      loading: healPreviewLoading,
-                      preview: healPreview,
-                      previewError: healPreviewError,
-                    }))
-                }
+                disabled={healDeploying}
                 onClick={(e) => {
                   e.preventDefault()
                   void handleAutoHealProceed()
@@ -4959,13 +4753,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         warning={rollbackProgressWarning}
         onOpenChange={(open) => {
           setRollbackDialogOpen(open)
-          if (!open) {
-            setRollbackPhase("idle")
-            setRollbackProgressError(null)
-            setRollbackProgressWarning(null)
+          // Keep running rollback alive when the user chooses "Run in background" / X.
+          if (!open && rollbackPhase !== "running") {
+            clearRollbackProgressUi()
           }
         }}
         platformLabel={deployPlatformLabel(deployPlatform)}
+        onSnapshotChange={setRollbackSnapshot}
       />
 
       <AepRollbackProgressDialog
@@ -4975,12 +4769,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         warning={rollbackProgressWarning}
         onOpenChange={(open) => {
           setAepRollbackDialogOpen(open)
-          if (!open) {
-            setAepRollbackPhase("idle")
-            setRollbackProgressError(null)
-            setRollbackProgressWarning(null)
+          // Keep running rollback alive when the user chooses "Run in background" / X.
+          if (!open && aepRollbackPhase !== "running") {
+            clearRollbackProgressUi()
           }
         }}
+        onSnapshotChange={setRollbackSnapshot}
       />
 
       <AlertDialog
@@ -6004,35 +5798,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                           Boolean(activeImplementationId) &&
                                           activeHealRowKeySet.has(healStorageKey)
                                         const isRowRollbackInProgress =
-                                          activeRollbackStorageKeys.includes(healStorageKey) &&
-                                          (rollbackPhase === "running" ||
-                                            aepRollbackPhase === "running")
-
-                                        if (isRowRollbackInProgress) {
-                                          return (
-                                            <button
-                                              type="button"
-                                              onClick={() => {
-                                                if (deployPlatform === "aep_websdk") {
-                                                  setAepRollbackDialogOpen(true)
-                                                  return
-                                                }
-                                                setRollbackDialogOpen(true)
-                                              }}
-                                              title="Click to view rollback details"
-                                              className="relative h-7 w-[7.75rem] overflow-hidden rounded-md border border-amber-600 text-xs font-medium text-amber-800 transition-colors"
-                                            >
-                                              <span
-                                                aria-hidden
-                                                className="absolute inset-y-0 left-0 w-2/3 animate-pulse bg-amber-100"
-                                              />
-                                              <span className="relative z-10 inline-flex items-center gap-1.5">
-                                                <span className="h-3 w-3 animate-spin rounded-full border-2 border-amber-600 border-t-transparent" />
-                                                Rolling back…
-                                              </span>
-                                            </button>
-                                          )
-                                        }
+                                          activeRollbackRowKeySet.has(healStorageKey) ||
+                                          (activeRollbackStorageKeys.includes(healStorageKey) &&
+                                            (rollbackPhase === "running" ||
+                                              aepRollbackPhase === "running"))
 
                                         if (isRowHealInProgress) {
                                           const progress = Math.round(
@@ -6093,6 +5862,64 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                           )
                                         }
 
+                                        if (isRowRollbackInProgress) {
+                                          const progress = Math.round(
+                                            rollbackSnapshot?.progress || 0
+                                          )
+                                          const failed = Boolean(rollbackSnapshot?.failed)
+                                          const done = Boolean(rollbackSnapshot?.done)
+                                          const label = failed
+                                            ? "Failed"
+                                            : done
+                                              ? "Done"
+                                              : rollbackSnapshot
+                                                ? `${progress}%`
+                                                : "Rolling back…"
+                                          return (
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                if (deployPlatform === "aep_websdk") {
+                                                  setAepRollbackDialogOpen(true)
+                                                } else {
+                                                  setRollbackDialogOpen(true)
+                                                }
+                                              }}
+                                              title="Click to view rollback details"
+                                              className={`relative h-7 w-[7.75rem] overflow-hidden rounded-md border text-xs font-medium tabular-nums transition-colors ${
+                                                failed
+                                                  ? "border-red-500 text-red-700"
+                                                  : done
+                                                    ? "border-emerald-600 text-emerald-700"
+                                                    : "border-amber-600 text-amber-800"
+                                              }`}
+                                            >
+                                              <span
+                                                aria-hidden
+                                                className={`absolute inset-y-0 left-0 transition-[width] duration-300 ${
+                                                  failed
+                                                    ? "bg-red-100"
+                                                    : done
+                                                      ? "bg-emerald-100"
+                                                      : "bg-amber-100"
+                                                }`}
+                                                style={{
+                                                  width: `${Math.min(
+                                                    100,
+                                                    Math.max(progress, failed || done ? 100 : 8)
+                                                  )}%`,
+                                                }}
+                                              />
+                                              <span className="relative z-10 inline-flex items-center gap-1.5">
+                                                {!failed && !done ? (
+                                                  <span className="h-3 w-3 animate-spin rounded-full border-2 border-amber-700 border-t-transparent" />
+                                                ) : null}
+                                                {label}
+                                              </span>
+                                            </button>
+                                          )
+                                        }
+
                                         if (showRollback && showAdobeHealed) {
                                           const scoreLine = healScoreDeltaSummary(healRecord)
                                           return (
@@ -6144,6 +5971,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 }`}
                                                 disabled={
                                                   rollingBackRowKey === healStorageKey ||
+                                                  activeRollbackRowKeys.length > 0 ||
                                                   (deployConfigured && !effectiveProjectId)
                                                 }
                                                 title={
@@ -6188,6 +6016,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                               }`}
                                               disabled={
                                                 rollingBackRowKey === healStorageKey ||
+                                                activeRollbackRowKeys.length > 0 ||
                                                 (deployConfigured && !effectiveProjectId)
                                               }
                                               title={
