@@ -489,23 +489,28 @@ async def create_rules(
 
             Always force-enable the rule before publish — a disabled page beacon
             in the library leaves Omnibug empty even when Send Beacon components exist.
+
+            Also ensures Set Variables pageName (adobe_page_view proof) via the
+            ensure_global_page_view_send_beacon repair path.
             """
-            page_rule = await service.find_page_send_beacon_rule(
-                access_token,
-                credentials,
+            page_rule = await service.ensure_global_page_view_send_beacon(
+                client,
+                component_url,
+                headers,
+                extension_ids,
                 property_id,
+                client_data_layer_key,
+                global_event_name,
+                access_token=access_token,
+                credentials=credentials,
+                data_elements_map=data_elements_map,
+                deploy_manifest=deploy_manifest,
             )
             if page_rule is None:
-                page_rule = await service.ensure_global_page_view_send_beacon(
-                    client,
-                    component_url,
-                    headers,
-                    extension_ids,
+                page_rule = await service.find_page_send_beacon_rule(
+                    access_token,
+                    credentials,
                     property_id,
-                    client_data_layer_key,
-                    global_event_name,
-                    access_token=access_token,
-                    credentials=credentials,
                 )
             if page_rule is None:
                 return None
@@ -602,6 +607,8 @@ async def create_rules(
                     property_id,
                     client_data_layer_key,
                     global_event_name,
+                    data_elements_map=data_elements_map,
+                    deploy_manifest=deploy_manifest,
                 )
                 if not global_rule:
                     global_rule = await service.ensure_global_page_view_send_beacon(
@@ -614,6 +621,8 @@ async def create_rules(
                         global_event_name,
                         access_token=access_token,
                         credentials=credentials,
+                        data_elements_map=data_elements_map,
+                        deploy_manifest=deploy_manifest,
                     )
                     if global_rule:
                         logger.info(

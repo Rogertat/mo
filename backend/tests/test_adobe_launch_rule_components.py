@@ -143,6 +143,62 @@ def test_build_set_variables_pageload_omits_placeholder_without_data_element():
     assert "pageName" not in tracker
 
 
+def test_build_set_variables_pageload_uses_name_de_from_map_without_evars():
+    """adobe_page_view heals often publish |Name DEs without associated_evars on the rule."""
+    rule = {
+        "trigger_type": "pageload",
+        "metric_name": "Page Load",
+        "associated_evars": [],
+    }
+    tracker = build_set_variables_tracker_properties(
+        rule,
+        {"eVar9": "02|Global|Name", "eVar2": "03|Global|FormName"},
+    )
+    assert tracker["pageName"] == "%02|Global|Name%"
+
+
+def test_build_global_page_set_variables_uses_page_info_title():
+    from core.platform.launch.rule_components import (
+        GLOBAL_PAGE_INFO_TITLE_DE_NAME,
+        build_global_page_set_variables_settings,
+    )
+
+    settings = build_global_page_set_variables_settings({"eVar1": "02|Global|Name"})
+    assert settings == {
+        "trackerProperties": {
+            "pageName": f"%{GLOBAL_PAGE_INFO_TITLE_DE_NAME}%",
+        }
+    }
+
+
+def test_components_include_page_name_set_variables():
+    from core.platform.launch.rule_components import (
+        DELEGATE_SET_VARIABLES,
+        components_include_page_name_set_variables,
+    )
+
+    missing = [
+        {
+            "attributes": {
+                "delegate_descriptor_id": DELEGATE_SET_VARIABLES,
+                "settings": json.dumps({"trackerProperties": {"eVars": []}}),
+            }
+        }
+    ]
+    present = [
+        {
+            "attributes": {
+                "delegate_descriptor_id": DELEGATE_SET_VARIABLES,
+                "settings": json.dumps(
+                    {"trackerProperties": {"pageName": "%Page Info - Title%"}}
+                ),
+            }
+        }
+    ]
+    assert components_include_page_name_set_variables(missing) is False
+    assert components_include_page_name_set_variables(present) is True
+
+
 def test_build_send_beacon_settings_for_link_rule():
     settings = build_send_beacon_settings(_interaction_rule())
     assert settings == {
