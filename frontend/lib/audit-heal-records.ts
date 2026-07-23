@@ -420,11 +420,31 @@ export function healEventResourceSummary(event: HealStatusEvent): string | null 
 
 export function healVerificationSummary(record?: AuditHealRecord | null): string | null {
   if (!record?.implementationId || record.rolledBack) return null
-  const latestHeal = [...(record.history || [])]
-    .filter((event) => event.action === "healed")
-    .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())[0]
+  const implId = String(record.implementationId).trim()
+  const healedEvents = [...(record.history || [])].filter(
+    (event) => event.action === "healed"
+  )
+  // Prefer the active implementation's heal event. Sorting all heals by `at`
+  // alone can surface a leftover PROOF_FAILED chip from an earlier impl when
+  // localStorage timestamps are newer than the backend completed_at values.
+  const forActiveImpl = healedEvents.filter(
+    (event) => String(event.implementationId || "").trim() === implId
+  )
+  const latestHeal = (forActiveImpl.length ? forActiveImpl : healedEvents).sort(
+    (a, b) => new Date(b.at).getTime() - new Date(a.at).getTime()
+  )[0]
   if (!latestHeal) return null
-  return healStatusLabel(latestHeal)
+  // Prefer record-level status when it is more recent / stronger than a stale
+  // event chip (deferred proof often updates completion before history events).
+  const labelSource: HealStatusEvent = {
+    ...latestHeal,
+    verificationStatus:
+      pickStrongerVerificationStatus(
+        latestHeal.verificationStatus,
+        record.verificationStatus
+      ) || latestHeal.verificationStatus,
+  }
+  return healStatusLabel(labelSource)
 }
 
 /** True while deferred runtime proof may still be running for an Adobe heal row. */
@@ -816,20 +836,32 @@ function applyCompletionProofState(
     })
   }
 
-  // Prefer per-row definitive status (from manifest.verification.row_results)
-  // over impl-wide completion_details.verification_status so multi-row heals
-  // can show mixed verified / failed / inconclusive outcomes.
-  const definitiveStatuses = new Set([
-    "verified",
-    "failed",
-    "inconclusive",
-    "partial",
-  ])
+  // Prefer per-row inconclusive/partial over impl-wide VERIFIED so multi-row
+  // heals can show mixed outcomes. Do NOT prefer a leftover "failed" from an
+  // earlier heal on the same storage key — that blocked UI from showing
+  // deferred proof VERIFIED after a successful re-heal.
+  const mixedRowStatuses = new Set(["inconclusive", "partial"])
   const existingStatus = String(record.verificationStatus || "").toLowerCase()
-  const preferRowStatus = definitiveStatuses.has(existingStatus)
+  const completionImplId = String(
+    completion.implementation_id ||
+      (completion.proof && typeof completion.proof === "object"
+        ? (completion.proof as Record<string, unknown>).implementation_id
+        : "") ||
+      ""
+  ).trim()
+  const recordImplId = String(record.implementationId || "").trim()
+  const sameImplementation =
+    !completionImplId || !recordImplId || completionImplId === recordImplId
+  const preferRowStatus =
+    sameImplementation &&
+    mapped === "verified" &&
+    mixedRowStatuses.has(existingStatus)
+
   const effectiveStatus = preferRowStatus
     ? (record.verificationStatus as HealVerificationStatus)
-    : mapped || record.verificationStatus
+    : pickStrongerVerificationStatus(mapped, record.verificationStatus) ||
+      mapped ||
+      record.verificationStatus
 
   if (effectiveStatus) {
     for (let index = 0; index < historyEvents.length; index += 1) {
@@ -839,11 +871,11 @@ function applyCompletionProofState(
         String(event.implementationId || "") === String(record.implementationId || "")
       ) {
         const beforeStatus = String(event.beforeStatus || "").trim()
-        const eventAlreadyDefinitive = definitiveStatuses.has(
+        const eventAlreadyMixed = mixedRowStatuses.has(
           String(event.verificationStatus || "").toLowerCase()
         )
         const nextStatus =
-          preferRowStatus && eventAlreadyDefinitive
+          preferRowStatus && eventAlreadyMixed
             ? event.verificationStatus
             : effectiveStatus
         historyEvents[index] = {
@@ -903,6 +935,18 @@ export function mergeHealRecordsFromBackend(
   const platform = options?.platform || (historyKey === "adobe_heal_history" ? "adobe_launch" : "gtm")
   const merged = { ...readHealRecords(projectId) }
   const backendHistory = collectHealHistoryEntries(autotagRes, historyKey)
+    .slice()
+    .sort((left, right) => {
+      const leftAt = Date.parse(
+        String((left as { completed_at?: string })?.completed_at || "")
+      )
+      const rightAt = Date.parse(
+        String((right as { completed_at?: string })?.completed_at || "")
+      )
+      const leftTs = Number.isFinite(leftAt) ? leftAt : 0
+      const rightTs = Number.isFinite(rightAt) ? rightAt : 0
+      return leftTs - rightTs
+    })
   const backendRollbackReadyIds = collectBackendRollbackReadyImplementationIds(
     autotagRes,
     historyKey
@@ -1103,6 +1147,14 @@ export function mergeHealRecordsFromBackend(
         backendImplMatchesLocal &&
         backendRollbackReadyIds.has(localImplId)
 
+      // Never carry a previous implementation's verificationStatus onto a new
+      // heal of the same storage key (stale "failed" blocked VERIFIED in the UI).
+      const rowMappedStatus = mapCanonicalVerificationStatus(
+        String(rowResult?.verification_status || "")
+      )
+      const inheritedPriorStatus =
+        backendImplMatchesLocal ? prior?.verificationStatus : undefined
+
       merged[key] = {
         rowKey: prior?.rowKey || rowKey,
         url: prior?.url || url,
@@ -1116,9 +1168,7 @@ export function mergeHealRecordsFromBackend(
         category: rowResult?.category
           ? String(rowResult.category)
           : prior?.category,
-        verificationStatus:
-          mapCanonicalVerificationStatus(String(rowResult?.verification_status || "")) ||
-          prior?.verificationStatus,
+        verificationStatus: rowMappedStatus || inheritedPriorStatus,
         beforeHealthScore:
           typeof verification.before_health_score === "number"
             ? verification.before_health_score

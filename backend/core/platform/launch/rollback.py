@@ -909,7 +909,7 @@ async def execute_adobe_rollback(
                 "Adobe Launch rollback found no resources to publish, but the heal "
                 "still has active rules",
                 client_message=(
-                    "Rollback could not select any Launch rules to disable or restore. "
+                    "Rollback could not select any Launch rules to delete or restore. "
                     "The heal still has active rules in Adobe Launch (often Global "
                     "page-load). Retry the full deployment rollback."
                 ),
@@ -1004,7 +1004,7 @@ async def execute_adobe_rollback(
     access_token = await autotag_service.authenticate(credentials)
     _check_adobe_rollback_cancelled(implementation_id)
 
-    # Restore selected updated entities before publishing disabled created rules.
+    # Restore updated entities, then DELETE heal-created rules (keep data elements).
     restored, restore_errors = await _restore_updated_entities(
         access_token,
         credentials,
@@ -1013,8 +1013,21 @@ async def execute_adobe_rollback(
     )
     _check_adobe_rollback_cancelled(implementation_id)
 
+    # Never delete data elements — next Auto Heal must reuse them and recreate rules.
+    created_rules_only = {
+        "rules": list(created.get("rules") or []),
+        "data_elements": [],
+    }
+    deleted, delete_errors = await _delete_manifest_entities(
+        access_token,
+        credentials,
+        created_rules_only,
+    )
+    _check_adobe_rollback_cancelled(implementation_id)
+
     rollback_resource_ids = manifest_rollback_resource_ids(created)
-    # Data elements remain available for later re-enable/reuse.
+    # Created rules are deleted above; publish path only restores updated resources.
+    rollback_resource_ids["rules"] = []
     rollback_resource_ids["data_elements"] = []
     restored_resource_ids = {
         resource_type: [
@@ -1024,6 +1037,7 @@ async def execute_adobe_rollback(
         ]
         for resource_type in ("rules", "data_elements")
     }
+    deleted_rule_count = len(deleted.get("rules") or [])
 
     pre_snapshot = get_publish_pre_snapshot(manifest)
     pre_library_id = str(pre_snapshot.get("library_id") or "").strip()
@@ -1037,8 +1051,6 @@ async def execute_adobe_rollback(
     library_build: Dict[str, Any] = {}
     library_publish_error: Optional[str] = None
     pre_snapshot_restored = False
-    disabled: List[Dict[str, str]] = []
-    disable_errors: List[str] = []
 
     try:
         environments = await autotag_service.list_property_environments(
@@ -1047,7 +1059,7 @@ async def execute_adobe_rollback(
         _check_adobe_rollback_cancelled(implementation_id)
 
         # A pre-heal snapshot is safe only for a full rollback. Partial rollback
-        # must surgically publish selected disabled revisions so other heals stay live.
+        # must surgically publish restored revisions so other heals stay live.
         if pre_library_id and not partial_requested:
             try:
                 _check_adobe_rollback_cancelled(implementation_id)
@@ -1064,14 +1076,6 @@ async def execute_adobe_rollback(
                     library_build.get("pre_snapshot_restored")
                     or library_build.get("library_id")
                 )
-                if pre_snapshot_restored:
-                    disabled, disable_errors = await _disable_manifest_rules(
-                        access_token,
-                        credentials,
-                        list(created.get("rules") or []),
-                    )
-                    if disable_errors:
-                        raise RuntimeError("; ".join(disable_errors[:8]))
             except Exception as snap_exc:  # noqa: BLE001 — fall back to surgical Option A
                 log_warning(
                     logger,
@@ -1099,15 +1103,10 @@ async def execute_adobe_rollback(
                 rollback_resource_ids,
                 restored_resource_ids=restored_resource_ids,
                 target_environment=publish_environment,
+                # After deleting created rules, allow an empty library so the
+                # environment drops the prior heal embed before the next Auto Heal.
+                allow_empty_library=deleted_rule_count > 0,
             )
-            if library_build.get("library_id"):
-                disabled = [
-                    {
-                        "id": str(item.get("id") or ""),
-                        "name": str(item.get("name") or ""),
-                    }
-                    for item in (created.get("rules") or [])
-                ]
             # Clear Option B failure only when surgical publish actually ran (or
             # when there was never a prior library to restore and nothing remained).
             if library_build.get("library_id"):
@@ -1115,14 +1114,14 @@ async def execute_adobe_rollback(
             elif library_build.get("skipped"):
                 skip_reason = str(library_build.get("reason") or "").strip()
                 has_rollback_targets = bool(
-                    rollback_resource_ids.get("rules")
+                    deleted_rule_count
                     or restored_resource_ids.get("rules")
                     or restored_resource_ids.get("data_elements")
                 )
                 if skip_reason == "no_resources" and has_rollback_targets:
                     library_publish_error = (
                         "Rollback library publish skipped (no_resources) while "
-                        "heal rules were still selected for disable/restore"
+                        "heal rules were still selected for delete/restore"
                     )
                 elif skip_reason == "no_resources" and not pre_library_id:
                     # Truly empty heal (already rolled back / no created rules).
@@ -1145,7 +1144,7 @@ async def execute_adobe_rollback(
             exc_info=True,
         )
 
-    errors = list(restore_errors) + list(disable_errors)
+    errors = list(restore_errors) + list(delete_errors)
     if library_publish_error:
         raise ExternalServiceError(
             f"Rollback library publish failed: {library_publish_error}"
@@ -1200,8 +1199,8 @@ async def execute_adobe_rollback(
         ],
     }
     rollback_result = {
-        "deleted": {"rules": [], "data_elements": []},
-        "disabled": {"rules": disabled, "data_elements": []},
+        "deleted": deleted,
+        "disabled": {"rules": [], "data_elements": []},
         "retained": retained,
         "restored": restored,
         "errors": errors,
@@ -1235,8 +1234,8 @@ async def execute_adobe_rollback(
         "implementation_id": implementation_id,
         "status": "completed",
         "adobe_rollback_status": "completed",
-        "deleted": {"rules": [], "data_elements": []},
-        "disabled": {"rules": disabled, "data_elements": []},
+        "deleted": deleted,
+        "disabled": {"rules": [], "data_elements": []},
         "retained": retained,
         "restored": restored,
         "errors": errors,
