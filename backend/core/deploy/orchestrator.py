@@ -1318,12 +1318,17 @@ class AutotagService:
                             element_selector = str(metric_meta.get("element_selector") or "").strip()
                             condition_source = str(metric_meta.get("heal_condition_source") or "").strip()
                             push_source = str(metric_meta.get("heal_datalayer_push_source") or "").strip()
+                            interaction_filter_key = str(
+                                metric_meta.get("interaction_filter_key") or ""
+                            ).strip()
                             if element_selector:
                                 rule_payload["element_selector"] = element_selector
                             if condition_source:
                                 rule_payload["condition_source"] = condition_source
                             if push_source:
                                 rule_payload["heal_datalayer_push_source"] = push_source
+                            if interaction_filter_key:
+                                rule_payload["interaction_filter_key"] = interaction_filter_key
                             if metric_meta.get("heal_selector_weak"):
                                 rule_payload["heal_selector_weak"] = True
                                 warning = str(metric_meta.get("heal_selector_warning") or "").strip()

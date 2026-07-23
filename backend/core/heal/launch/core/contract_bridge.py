@@ -516,6 +516,112 @@ def merge_contract_goals_into_scoped_data(
     return result
 
 
+def _stamp_observed_goals_with_heal_scope(
+    observed_goals: List[Dict[str, Any]],
+    heal_rows: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Attach listen-mode scope conditions/selectors to observed-only metrics.
+
+    Observed goal generation historically omitted ``heal_condition_source``,
+    which let unscoped ``clickInteraction`` listeners publish and fire on every
+    site click. Stamp the same scope metadata contract goals already receive.
+    """
+    from core.heal.launch.core.metrics_matcher import _metric_interaction_filter_key
+
+    rows_by_key: Dict[str, List[Dict[str, Any]]] = {}
+    contract_list = extract_contracts_from_heal_rows(heal_rows)
+    for row in heal_rows:
+        if not isinstance(row, dict):
+            continue
+        contract = read_contract_with_row_identity(row)
+        if contract is None:
+            continue
+        rows_by_key.setdefault(_contract_dedupe_key(contract), []).append(row)
+
+    if not contract_list:
+        from core.contract.goal_generator_from_observed import (
+            infer_contracts_from_heal_rows,
+        )
+
+        contract_list = list(infer_contracts_from_heal_rows(heal_rows) or [])
+        for row in heal_rows:
+            if not isinstance(row, dict):
+                continue
+            filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
+            matched = next(
+                (
+                    c
+                    for c in contract_list
+                    if str(c.interaction_filter_key or "").strip().lower() == filter_key
+                ),
+                None,
+            )
+            if matched is not None:
+                rows_by_key.setdefault(_contract_dedupe_key(matched), []).append(row)
+
+    if not contract_list:
+        return observed_goals
+
+    stamped_goals = copy.deepcopy(observed_goals)
+    for goal in stamped_goals:
+        if not isinstance(goal, dict):
+            continue
+        for category in goal.get("kpi_categories") or []:
+            if not isinstance(category, dict):
+                continue
+            for kpi in category.get("kpis") or []:
+                if not isinstance(kpi, dict):
+                    continue
+                patched_metrics: List[Dict[str, Any]] = []
+                for metric in kpi.get("metrics") or []:
+                    if not isinstance(metric, dict):
+                        continue
+                    matched_contract = next(
+                        (c for c in contract_list if _metric_matches_contract(metric, c)),
+                        None,
+                    )
+                    if matched_contract is None:
+                        # Fall back to filter-key match so phone/whatsapp still
+                        # get family selectors + subtype conditions.
+                        filter_key = _metric_interaction_filter_key(metric)
+                        matched_contract = next(
+                            (
+                                c
+                                for c in contract_list
+                                if str(c.interaction_filter_key or "").strip().lower()
+                                == filter_key
+                            ),
+                            None,
+                        )
+                    if matched_contract is None:
+                        patched_metrics.append(metric)
+                        continue
+                    matching_rows = rows_by_key.get(
+                        _contract_dedupe_key(matched_contract), []
+                    ) or [{}]
+                    for row in matching_rows:
+                        element = element_context_from_heal_row(row)
+                        patched = stamp_heal_rule_scope_on_metric(
+                            copy.deepcopy(metric),
+                            matched_contract,
+                            element,
+                            row,
+                        )
+                        patched_meta = (
+                            dict(patched.get("metadata") or {})
+                            if isinstance(patched.get("metadata"), dict)
+                            else {}
+                        )
+                        scenario_id = str(row.get("scenario_id") or "").strip()
+                        if scenario_id:
+                            patched_meta["scenario_id"] = scenario_id
+                        if patched_meta:
+                            patched["metadata"] = patched_meta
+                        patched_metrics.append(patched)
+                kpi["metrics"] = patched_metrics
+    return stamped_goals
+
+
 def merge_observed_goals_into_scoped_data(
     scoped_data: Dict[str, Any],
     heal_rows: List[Dict[str, Any]],
@@ -531,7 +637,10 @@ def merge_observed_goals_into_scoped_data(
         return scoped_data
 
     generated = generate_from_observed_heal_rows(heal_rows)
-    observed_goals = generated.get("goals") or []
+    observed_goals = _stamp_observed_goals_with_heal_scope(
+        generated.get("goals") or [],
+        heal_rows,
+    )
     if not observed_goals:
         return scoped_data
 

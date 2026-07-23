@@ -294,6 +294,8 @@ def stamp_heal_rule_scope_on_metric(
 
     decision = decide_trigger_mode(heal_row, contract, element)
     meta.update(decision)
+    if filter_key:
+        meta["interaction_filter_key"] = filter_key
 
     if element.get("selector_unique") is not None:
         meta["selector_unique"] = bool(element.get("selector_unique"))
