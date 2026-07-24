@@ -147,6 +147,44 @@ def test_plan_skips_click_rows_missing_section():
     assert plan["skipped_scenarios"] == ["aep_cta_1"]
 
 
+def test_plan_image_click_heals_without_section_heading():
+    """Team-card image clicks often lack nearest heading; label+selector must still heal."""
+    from core.heal.aep.plan import build_aep_heal_plan, stamp_heal_supported
+
+    rows = [
+        {
+            "scenario_id": "image_click_tracking",
+            "interaction_filter_key": "image_click",
+            "element_metadata": {
+                "control_label": "Arun Mehta Managing Director & CEO View Profile",
+                "selector": "div.team-card[data-leader-id='1']",
+                "interaction_kind": "image_click",
+            },
+        },
+        {
+            "scenario_id": "image_click_tracking",
+            "interaction_filter_key": "image_click",
+            "element_metadata": {
+                "control_label": "Rajiv Sharma Chief Technology Officer View Profile",
+                "selector": "div.team-card[data-leader-id='3']",
+                "interaction_kind": "image_click",
+            },
+        },
+    ]
+    stamped = stamp_heal_supported([{**row} for row in rows])
+    assert all(row["heal_supported"] is True for row in stamped)
+
+    plan = build_aep_heal_plan(
+        {},
+        {"scenario_ids": ["image_click_tracking"], "heal_rows": rows},
+    )
+    assert plan["skipped_scenarios"] == []
+    assert len(plan["fixes"]) == 2
+    labels = {fix.get("control_label") for fix in plan["fixes"]}
+    assert any("Arun Mehta" in str(label) for label in labels)
+    assert any("Rajiv Sharma" in str(label) for label in labels)
+
+
 def test_plan_fans_out_four_tabs_same_scenario_id():
     rows = [
         {

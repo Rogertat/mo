@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest"
 import {
   buildAepHealVerificationResults,
+  buildAepVerificationBanner,
   runAepPostHealVerification,
 } from "../../lib/audit-aep-heal-verify"
 import {
@@ -182,5 +183,37 @@ describe("audit-aep-heal-verify", () => {
     expect(
       healStatusLabel(readHealRecords(projectId)[storageKey]?.history?.[0] || { action: "healed", at: "" })
     ).toBe("Verification passed")
+  })
+
+  it("buildAepVerificationBanner stays aligned with History-cell statuses", () => {
+    expect(
+      buildAepVerificationBanner({
+        verificationStatuses: ["verified"],
+        fallbackVerified: 0,
+        fallbackFailed: 1,
+      })?.kind
+    ).toBe("passed")
+
+    expect(
+      buildAepVerificationBanner({
+        verificationStatuses: ["failed"],
+        fallbackVerified: 1,
+        fallbackFailed: 0,
+      })?.message
+    ).toMatch(/Verification failed/)
+
+    expect(
+      buildAepVerificationBanner({
+        verificationStatuses: ["verified", "failed"],
+      })?.kind
+    ).toBe("mixed")
+
+    expect(
+      buildAepVerificationBanner({
+        verificationStatuses: [],
+        fallbackVerified: 1,
+        fallbackFailed: 0,
+      })?.kind
+    ).toBe("passed")
   })
 })

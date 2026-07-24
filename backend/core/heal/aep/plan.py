@@ -912,7 +912,12 @@ def stamp_heal_supported(scenarios: List[Dict[str, Any]]) -> List[Dict[str, Any]
             # Per-element click rows from audit carry selector + labels; grouped heals
             # (no element context) keep today's healable=True behavior.
             if str(meta.get("selector") or "").strip() or str(meta.get("control_label") or "").strip():
-                healable = scoped_click_metadata_is_heal_ready(meta)
+                filter_key = str(
+                    scenario.get("interaction_filter_key")
+                    or meta.get("interaction_kind")
+                    or ""
+                ).strip().lower()
+                healable = scoped_click_metadata_is_heal_ready(meta, filter_key=filter_key)
         scenario["heal_supported"] = healable
     return scenarios
 
@@ -1019,8 +1024,15 @@ _INTERACTION_FILTER_CATEGORY = {
     "click": "Click",
     "cta": "Click",
     "text_link": "Click",
+    "image_click": "Image",
+    "card_click": "Card",
+    "logo_home": "Logo",
     "popup": "Pop up",
 }
+
+# Image/card/logo clicks often carry the full CTA in control_label (e.g. "Arun Mehta …")
+# without a separate nearest heading — still enough to deploy a scoped rule.
+_SCOPED_CLICK_LABEL_ONLY_KEYS = frozenset({"image_click", "card_click", "logo_home"})
 
 
 def _selector_hash(selector: str) -> str:
@@ -1093,13 +1105,26 @@ def enrich_heal_row_element_metadata(row: Dict[str, Any]) -> Dict[str, Any]:
     return enriched_row
 
 
-def scoped_click_metadata_is_heal_ready(meta: Dict[str, Any]) -> bool:
+def scoped_click_metadata_is_heal_ready(
+    meta: Dict[str, Any],
+    *,
+    filter_key: str = "",
+) -> bool:
     """True when a click-family row has the address + labels required for scoped heal."""
     selector = str(meta.get("selector") or "").strip()
     control_label = str(meta.get("control_label") or "").strip()
     section = str(meta.get("section_heading") or meta.get("nearest_heading") or "").strip()
     product = str(meta.get("product") or meta.get("data_product") or "").strip()
-    return bool(selector and control_label and (section or product))
+    if selector and control_label and (section or product):
+        return True
+    key = str(
+        filter_key
+        or meta.get("interaction_kind")
+        or meta.get("interaction_filter_key")
+        or ""
+    ).strip().lower()
+    # Image/card/logo rows: selector + control label is enough (section often absent).
+    return bool(key in _SCOPED_CLICK_LABEL_ONLY_KEYS and selector and control_label)
 
 
 def _scoped_event_selector(trigger: str, selector: str) -> str:
@@ -1231,7 +1256,7 @@ def build_aep_heal_plan(
                 skipped.append(sid)
                 continue
         elif trigger in _SCOPED_CLICK_METADATA_TRIGGERS and selector:
-            if not scoped_click_metadata_is_heal_ready(meta or {}):
+            if not scoped_click_metadata_is_heal_ready(meta or {}, filter_key=filter_key):
                 skipped.append(sid)
                 continue
 
@@ -1247,6 +1272,7 @@ def build_aep_heal_plan(
             selector
             and scoped_kind
             and recipe.get("fix_type") != "correct_firing"
+            and scoped_click_metadata_is_heal_ready(meta or {}, filter_key=filter_key)
         ):
             # Dedup per (recipe, element): two rows pointing the SAME recipe at the SAME
             # physical element share one switch. The recipe is part of the key — healing
@@ -1266,6 +1292,10 @@ def build_aep_heal_plan(
                 or ""
             ).strip()
             context = section or product.replace("-", " ").replace("_", " ").title()
+            # Image/card rows without a heading: keep a short unique context from the label
+            # so multi-card grids (Arun / Priya / Rajiv / Sunita) do not collide on name.
+            if not context and filter_key in _SCOPED_CLICK_LABEL_ONLY_KEYS:
+                context = _clean_rule_label(str(label)).split("|")[0].strip()[:48]
             display = _scoped_analytics_interaction_name(str(label), context)
             fix_payload = {
                 "scenario_id": sid,
