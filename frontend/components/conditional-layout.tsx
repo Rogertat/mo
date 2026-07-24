@@ -8,11 +8,12 @@ import AuthGuard from "@/components/AuthGuard"
 import { Toaster } from "@/components/ui/toaster"
 import { TipsProvider } from "@/context/tips-context"
 import { ProgressProvider } from "@/context/progress-context"
+import { WhiteLabelProvider } from "@/components/white-label/provider"
 import { deferToIdle } from "@/lib/performance-utils"
 
 // Inline placeholder so server and client output identical JSX (no shared reference).
 const getPlaceholder = () => (
-  <div className="flex items-center justify-center min-h-screen" suppressHydrationWarning />
+  <div className="flex min-h-screen items-center justify-center" suppressHydrationWarning />
 )
 
 // Conditionally load heavy components only for non-login pages
@@ -42,29 +43,28 @@ const ConditionalProviders = ({ children }: { children: React.ReactNode }) => {
     return getPlaceholder()
   }
 
-  // Login page: minimal providers
+  // Login page: minimal providers + branding
   if (isPublicAuthPage) {
-    return <>{children}</>
+    return <WhiteLabelProvider>{children}</WhiteLabelProvider>
   }
 
   // Non-login: full component stack. ProgressProvider wraps routes that use useProgress (xdr/goals, auto-tag, xrapper).
   return (
     <Suspense fallback={getPlaceholder()}>
-      <QueryProvider>
-        <AuthGuard>
-          <ProgressProvider>
-            <TipsProvider>
-              <LayoutWrapper>
-                {children}
-              </LayoutWrapper>
-            </TipsProvider>
-          </ProgressProvider>
-        </AuthGuard>
-        <Toaster />
-      </QueryProvider>
+      <WhiteLabelProvider>
+        <QueryProvider>
+          <AuthGuard>
+            <ProgressProvider>
+              <TipsProvider>
+                <LayoutWrapper>{children}</LayoutWrapper>
+              </TipsProvider>
+            </ProgressProvider>
+          </AuthGuard>
+          <Toaster />
+        </QueryProvider>
+      </WhiteLabelProvider>
     </Suspense>
   )
 }
 
 export default ConditionalProviders
-

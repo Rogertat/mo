@@ -191,6 +191,10 @@ import {
   normalizeDeployAuditType,
 } from "@/lib/audit-deploy-connection"
 import {
+  fetchPlatformIntegrationStatus,
+  platformStatusKeyForDeployOption,
+} from "@/lib/api/configuration-api"
+import {
   transformAuditData,
   generateCSVReport,
   generateXLSXReport,
@@ -856,11 +860,29 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       setDeployConfigured(false)
       return
     }
-    getAutotagByProject(effectiveProjectId)
-      .then((res) =>
-        setDeployConfigured(isDeployConfigurationSaved(res, deployPlatform))
+    let cancelled = false
+    const statusKey = platformStatusKeyForDeployOption(
+      deployOptionForAuditType(deployPlatform)
+    )
+    Promise.all([
+      getAutotagByProject(effectiveProjectId).catch(() => null),
+      fetchPlatformIntegrationStatus().catch(() => null),
+    ]).then(([res, platformStatus]) => {
+      if (cancelled) return
+      const integrationConnected = Boolean(
+        statusKey && platformStatus?.platforms?.[statusKey]?.connected
       )
-      .catch(() => setDeployConfigured(false))
+      if (integrationConnected) {
+        setDeployConfigured(true)
+        return
+      }
+      setDeployConfigured(
+        res ? isDeployConfigurationSaved(res, deployPlatform, false) : false
+      )
+    })
+    return () => {
+      cancelled = true
+    }
   }, [effectiveProjectId, deployPlatform])
 
   // Restore in-progress Auto Heal onto this page only (no global floating tracker).
@@ -2729,16 +2751,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   }, [effectiveProjectId])
 
   const handleConnectDeploy = React.useCallback(() => {
-    gtmResumeOpenedRef.current = false
-    if (deployPlatform === "gtm") {
-      storeGtmOAuthAuditReturnUrl(buildAuditReturnUrl())
-      const hasOAuthResume = Boolean(
-        effectiveProjectId && peekGtmOAuthResumeStep2(effectiveProjectId)
-      )
-      setGtmSetupPhase(hasOAuthResume ? "configuration" : "credentials")
-    }
-    setGtmDialogOpen(true)
-  }, [buildAuditReturnUrl, deployPlatform, effectiveProjectId])
+    // Platform credentials live in Configuration → App Integrations (single source of truth).
+    navigate("/configuration/integrations")
+  }, [navigate])
 
   const openConnectForHeal = React.useCallback(() => {
     if (!effectiveProjectId) {
@@ -2747,14 +2762,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       )
       return
     }
-    // Already connected: reuse the saved Adobe/GTM connection from Configuration.
+    // Already connected via App Integrations — no project-level login needed.
     if (deployConfigured) {
       setHealFlowError(null)
       return
     }
-    setHealFlowError(null)
+    setHealFlowError(
+      `${deployPlatformLabel(deployPlatform)} is not connected. Open Configuration → App Integrations to connect it, then retry Auto Heal.`
+    )
     handleConnectDeploy()
-  }, [deployConfigured, effectiveProjectId, handleConnectDeploy])
+  }, [deployConfigured, deployPlatform, effectiveProjectId, handleConnectDeploy])
 
   const openHealConfirmInternal = React.useCallback(
     (

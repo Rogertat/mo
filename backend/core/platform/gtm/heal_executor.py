@@ -573,17 +573,65 @@ def _execute_gtm_implementation_with_db_update(
             return
 
         schema = json.loads(config.auto_tag_schema_details or "{}")
+        # App Integrations is the SoT for GTM OAuth + container connection.
+        try:
+            from core.configuration.platform_credentials import (
+                get_connected_credentials,
+                log_heal_connection,
+                merge_schema_with_integration,
+            )
+
+            _gtm_creds = get_connected_credentials(db, "gtm")
+            log_heal_connection(
+                "gtm",
+                _gtm_creds,
+                phase="gtm_heal_executor",
+                extra={
+                    "config_id": config_id,
+                    "project_id": getattr(config, "project_id", None),
+                },
+            )
+            if _gtm_creds:
+                schema = merge_schema_with_integration(schema, _gtm_creds)
+            else:
+                logger.warning(
+                    "GTM heal: App Integrations gtm not connected (config_id=%s)",
+                    config_id,
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("GTM heal: App Integrations merge failed: %s", exc)
         project = db.get(ProjectDB, config.project_id) if config.project_id else None
         account_id = str(schema.get("gtm_account_id", "")).strip()
         container_id = str(schema.get("gtm_container_id", "")).strip()
+        logger.info(
+            "GTM heal connection resolved: account_id=%s container_id=%s "
+            "has_oauth=%s (config_id=%s)",
+            (account_id[:8] + "…") if len(account_id) > 8 else account_id,
+            (container_id[:8] + "…") if len(container_id) > 8 else container_id,
+            bool(
+                str(schema.get("gtm_client_id") or "").strip()
+                and str(schema.get("gtm_client_secret") or "").strip()
+                and str(schema.get("gtm_refresh_token") or "").strip()
+            ),
+            config_id,
+        )
         if heal_run_logger is not None and container_id:
             heal_run_logger.note(f"container_id={container_id} account_id={account_id}")
+            heal_run_logger.note(
+                "app_integrations_gtm="
+                + ("connected" if str(schema.get("gtm_client_id") or "").strip() else "missing")
+            )
         workspace_id = str(schema.get("gtm_workspace_id", "")).strip()
         client_id = str(schema.get("gtm_client_id", "")).strip()
         client_secret = str(schema.get("gtm_client_secret", "")).strip()
         refresh_token = str(schema.get("gtm_refresh_token", "")).strip()
         measurement_id = str(schema.get("gtm_measurement_id", "")).strip()
         deploy_type = str(schema.get("gtm_deploy_type", "client")).strip().lower()
+        if not client_id or not client_secret or not refresh_token:
+            raise RuntimeError(
+                "GTM integration is not connected. Open Configuration → App Integrations "
+                "to connect Google Tag Manager, then retry."
+            )
         if deploy_type not in ("client", "server"):
             deploy_type = "client"
         deploy_type_label = "Server Side GTM Deploy" if deploy_type == "server" else "Client Side GTM Deploy"

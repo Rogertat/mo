@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { getProjectById, type Project, updateProjectStatus } from "@/app/actions";
 import {
   Card,
@@ -33,6 +34,11 @@ import {
   isDeployConfigurationSaved,
 } from "@/lib/audit-deploy-connection";
 import { getStoredUserRole, isViewerRole } from "@/lib/user-roles";
+import { IntegrationRequiredGate } from "@/components/configuration/integration-required-gate";
+import {
+  fetchPlatformIntegrationStatus,
+  platformStatusKeyForDeployOption,
+} from "@/lib/api/configuration-api";
 
 /** Role-accurate copy when a non-admin lands on the connect/deploy form
  * (approval gate: connections are admin work; editors go through requests). */
@@ -379,6 +385,23 @@ export function AutoTagConfigureForm({
       : deployOption === "websdk"
       ? "AEP"
       : "Adobe Analytics";
+
+  const platformStatusKey = platformStatusKeyForDeployOption(deployOption);
+  const { data: platformStatus, isLoading: platformStatusLoading } = useQuery({
+    queryKey: ["platformIntegrationStatus"],
+    queryFn: fetchPlatformIntegrationStatus,
+    staleTime: 15_000,
+    enabled: deployOption !== "tealium",
+  });
+  const integrationConnected = Boolean(
+    platformStatusKey && platformStatus?.platforms?.[platformStatusKey]?.connected
+  );
+  const platformGateLabel =
+    deployOption === "gtm"
+      ? "Google Tag Manager"
+      : deployOption === "websdk"
+        ? "Adobe Experience Platform"
+        : "Adobe Launch";
 
   // Form states for credentials (Step 1)
   const [clientId, setClientId] = useState("");
@@ -1306,10 +1329,6 @@ export function AutoTagConfigureForm({
     if (step === 1) {
       setIsSubmitting(true);
       try {
-        if (isGtm(selectedAnalyticsTool) && !gtmRefreshToken.trim()) {
-          throw new Error("Complete Google OAuth consent to generate refresh token before continuing.");
-        }
-
         if (isTealium(selectedAnalyticsTool)) {
           const sessionToken = `mock_access_token_${Date.now()}`;
           setToken(sessionToken);
@@ -1322,54 +1341,23 @@ export function AutoTagConfigureForm({
           return;
         }
 
-        if (isGtm(selectedAnalyticsTool)) {
-          const sessionToken = `mock_access_token_${Date.now()}`;
-          setToken(sessionToken);
-          toast({
-            title: "Step 1 Completed",
-            description: "Moving to tag configuration.",
-            variant: "default",
-          });
-          setStep(2);
-          onSetupPhaseChange?.("configuration");
-          return;
-        }
-
-        const tokenRes = await fetch(
-          `${API_CONFIG.BASE_URL}/adobe/auth/token/dynamic`,
-          {
-            method: "POST",
-            headers: getAuthRequestHeaders(),
-            body: JSON.stringify({
-              ims: ADOBE_IMS_ORIGIN,
-              api_key: clientId.trim(),
-              client_secret: clientSecret.trim(),
-              scopes: scope.trim(),
-            }),
-          }
-        );
-        const tokenJson = (await tokenRes.json().catch(() => ({}))) as {
-          access_token?: string;
-          detail?: string;
-        };
-        if (!tokenRes.ok) {
+        if (!integrationConnected) {
           throw new Error(
-            typeof tokenJson.detail === "string"
-              ? tokenJson.detail
-              : `Adobe IMS token failed (${tokenRes.status})`
+            `${platformGateLabel} is not connected. Open Configuration → App Integrations first.`
           );
         }
-        if (!tokenJson.access_token?.trim()) {
-          throw new Error("IMS response did not include access_token");
-        }
-        setToken(tokenJson.access_token);
-        console.log(" Adobe IMS access token issued for Launch / AEP calls");
+
+        // App Integrations supplies credentials — link the project by saving (backend overlays).
+        const sessionToken = `app_integrations_${Date.now()}`;
+        setToken(sessionToken);
         toast({
-          title: "Access token generated",
+          title: "Using App Integrations",
+          description: `${platformGateLabel} credentials will be loaded from Configuration.`,
           variant: "default",
         });
-        setStep(2);
-        onSetupPhaseChange?.("configuration");
+        await handleSaveConfiguration();
+        onSetupPhaseChange?.("saved");
+        return;
       } catch (error) {
         console.error("Error in step 1:", error);
         toast({
@@ -1863,30 +1851,29 @@ export function AutoTagConfigureForm({
             </Card>
           )}
 
-          {/* Step 1: Credentials */}
+          {/* Step 1: Credentials — GTM / Launch / AEP use App Integrations as SoT */}
           {step === 1 && (
             <Card>
               <CardHeader>
                 <CardTitle>
                   {isTealium(selectedAnalyticsTool)
                     ? "Tealium iQ Credentials"
-                    : isGtm(selectedAnalyticsTool)
-                    ? `${gtmDeployType === "server" ? "Server Side" : "Client Side"} GTM Credentials`
-                    : isWebSdk(selectedAnalyticsTool)
-                    ? "AEP Credentials"
-                    : "Adobe Analytics Credentials"}
+                    : `${platformGateLabel} Connection`}
                 </CardTitle>
                 <CardDescription>
                   {isTealium(selectedAnalyticsTool)
                     ? "Enter your Tealium iQ API credentials."
-                    : isGtm(selectedAnalyticsTool)
-                    ? `Enter your Google Tag Manager credentials and configuration details for ${gtmDeployType === "server" ? "server-side" : "client-side"} GTM.`
-                    : isWebSdk(selectedAnalyticsTool)
-                    ? "Enter your AEP API credentials to authenticate with Adobe IMS."
-                    : "Enter your Adobe Analytics API credentials to authenticate with Adobe IMS."}
+                    : "Platform credentials are managed once under Configuration → App Integrations and reused by every project."}
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
+                {!isTealium(selectedAnalyticsTool) && (
+                  <IntegrationRequiredGate
+                    platformLabel={platformGateLabel}
+                    connected={integrationConnected}
+                    loading={platformStatusLoading}
+                  />
+                )}
                 {isTealium(selectedAnalyticsTool) ? (
                   // Tealium iQ fields
                   <>
@@ -1915,161 +1902,12 @@ export function AutoTagConfigureForm({
                       />
                     </div>
                   </>
-                ) : isGtm(selectedAnalyticsTool) ? (
-                  // GTM fields
-                  <>
-                    <p className="text-xs text-muted-foreground">
-                      Fields marked with <span className="text-red-500">*</span> are required.
-                    </p>
-                    <div className="flex justify-end">
-                      <div className="rounded-lg border bg-muted/30 px-3 py-2">
-                        <div className="flex items-center gap-3">
-                          <span
-                            className={cn(
-                              "text-sm",
-                              gtmDeploySide === "client" ? "font-semibold text-foreground" : "text-muted-foreground"
-                            )}
-                          >
-                            Client-side
-                          </span>
-                          <Switch
-                            id="gtm-deploy-side"
-                            checked={gtmDeploySide === "server"}
-                            onCheckedChange={(checked) => {
-                              setGtmDeploySide(checked ? "server" : "client");
-                              if (!checked) {
-                                setGtmWebContainerPublicId("");
-                                setGtmServerTaggingUrl("");
-                              }
-                            }}
-                            disabled={step !== 1}
-                          />
-                          <span
-                            className={cn(
-                              "text-sm",
-                              gtmDeploySide === "server" ? "font-semibold text-foreground" : "text-muted-foreground"
-                            )}
-                          >
-                            Server-side
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div className="space-y-2">
-                        <FormFieldLabel htmlFor="gtmClientId" required>
-                          Client ID
-                        </FormFieldLabel>
-                        <Input
-                          id="gtmClientId"
-                          name="gtm_client_id"
-                          autoComplete="off"
-                          autoCorrect="off"
-                          autoCapitalize="none"
-                          spellCheck={false}
-                          placeholder="Google OAuth Client ID"
-                          value={gtmClientId}
-                          onChange={(e) => {
-                            setGtmClientId(e.target.value);
-                            setIsGtmOAuthComplete(false);
-                            setGtmRefreshToken("");
-                          }}
-                          required
-                        />
-                      </div>
-                      <div className="space-y-2">
-                        <FormFieldLabel htmlFor="gtmClientSecret" required>
-                          Client Secret
-                        </FormFieldLabel>
-                        <Input
-                          id="gtmClientSecret"
-                          name="gtm_client_secret"
-                          type="password"
-                          autoComplete="new-password"
-                          autoCorrect="off"
-                          autoCapitalize="none"
-                          spellCheck={false}
-                          placeholder="Google OAuth Client Secret"
-                          value={gtmClientSecret}
-                          onChange={(e) => {
-                            setGtmClientSecret(e.target.value);
-                            setIsGtmOAuthComplete(false);
-                            setGtmRefreshToken("");
-                          }}
-                          required
-                        />
-                      </div>
-                    </div>
-                    <div className="space-y-2">
-                      <FormFieldLabel required>Google OAuth Consent</FormFieldLabel>
-                      <div className="flex flex-col md:flex-row md:items-center gap-3">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          onClick={handleStartGtmOAuth}
-                          disabled={isDeployLockedForUser || isGtmOAuthLoading || !gtmClientId.trim() || !gtmClientSecret.trim()}
-                        >
-                          {isGtmOAuthLoading ? "Redirecting..." : "Authenticate with Google"}
-                        </Button>
-                        <span className={`text-sm ${isGtmOAuthComplete ? "text-green-700" : "text-muted-foreground"}`}>
-                          {isGtmOAuthComplete ? "OAuth completed, refresh token generated." : "Consent pending. Complete Google consent to continue."}
-                        </span>
-                      </div>
-                    </div>
-                  </>
                 ) : (
-                  // Adobe fields
-                  <>
-                    <div className="space-y-2">
-                      <Label htmlFor="clientId">Client ID</Label>
-                      <Input
-                        id="clientId"
-                        name="adobe_client_id"
-                        autoComplete="off"
-                        autoCorrect="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        placeholder="Enter your Adobe Client ID"
-                        value={clientId}
-                        onChange={(e) => setClientId(e.target.value)}
-                        required
-                        onBlur={handleClientIdBlur}
-                      />
-                    </div>
-                    
-                    <div className="space-y-2">
-                      <Label htmlFor="clientSecret">Client Secret</Label>
-                      {/* Shown in plain text by user decision (2026-07-05): customers type
-                          this by hand and a masked field hides one-character typos. */}
-                      <Input
-                        id="clientSecret"
-                        name="adobe_client_secret"
-                        type="text"
-                        autoComplete="off"
-                        autoCorrect="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        placeholder="Enter your Adobe Client Secret"
-                        value={clientSecret}
-                        onChange={(e) => setClientSecret(e.target.value)}
-                        required
-                        onBlur={handleClientSecretBlur}
-                      />
-                    </div>
-                    
-                    <div className="space-y-2">
-                      <Label htmlFor="scope">Scope</Label>
-                      <Input
-                        id="scope"
-                        name="scope"
-                        placeholder="Enter API scope"
-                        value={scope}
-                        onChange={(e) => setScope(e.target.value)}
-                        required
-                        onBlur={handleScopeBlur}
-                      />
-                    </div>
-                  </>
+                  <div className="rounded-lg border border-dashed border-border bg-muted/20 px-4 py-5 text-sm text-muted-foreground">
+                    {integrationConnected
+                      ? `Credential entry has moved to Configuration → App Integrations. Click Save to link this project to the shared ${platformGateLabel} connection.`
+                      : `Connect ${platformGateLabel} under Configuration → App Integrations first. OAuth and credential forms are no longer collected in this wizard.`}
+                  </div>
                 )}
               </CardContent>
             </Card>
@@ -2655,12 +2493,16 @@ export function AutoTagConfigureForm({
                     disabled={
                       isDeployLockedForUser ||
                       isSubmitting ||
-                      (isGtm(selectedAnalyticsTool)
-                        ? (!gtmClientId.trim() || !gtmClientSecret.trim() || !isGtmOAuthComplete || !gtmRefreshToken.trim())
-                        : (!clientId.trim() || !clientSecret.trim() || !scope.trim()))
+                      (isTealium(selectedAnalyticsTool)
+                        ? (!username.trim() || !key.trim())
+                        : !integrationConnected || platformStatusLoading)
                     }
                   >
-                    {isSubmitting ? "Authenticating..." : "Next"}
+                    {isSubmitting
+                      ? "Saving..."
+                      : isTealium(selectedAnalyticsTool)
+                        ? "Next"
+                        : "Save with App Integrations"}
                     <ArrowRight className="w-4 h-4 ml-2" />
                   </Button>
                 )

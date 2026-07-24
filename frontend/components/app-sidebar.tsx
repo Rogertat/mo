@@ -1,6 +1,6 @@
 "use client"
 
-import { Settings, Home, Menu, FileSearch, ClipboardCheck } from "lucide-react"
+import { Settings, Home, Menu, FileSearch, ClipboardCheck, Blocks } from "lucide-react"
 import { Link, useLocation } from "react-router-dom"
 import { useState, useEffect, useCallback } from "react"
 
@@ -122,6 +122,12 @@ export function AppSidebar() {
           },
         ]
       : []),
+    {
+      title: "Configuration",
+      url: "/configuration/integrations",
+      icon: Blocks,
+      matchPaths: ["/configuration"],
+    },
   ]
 
   const settingsItem = {
@@ -136,6 +142,7 @@ export function AppSidebar() {
     Audit: "",
     Approvals: "",
     "My Requests": "",
+    Configuration: "",
     Settings: "-translate-x-1.5",
   }
 

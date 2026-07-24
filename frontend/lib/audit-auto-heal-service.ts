@@ -32,6 +32,10 @@ import {
 } from "@/lib/audit-deploy-connection"
 import { selectAdobeHealAutotagConfiguration } from "@/lib/adobe-launch-setup"
 import type { AdobeLaunchEmbedEnvironment } from "@/lib/adobe-launch-setup"
+import {
+  fetchIntegrationCredentials,
+  fetchPlatformIntegrationStatus,
+} from "@/lib/api/configuration-api"
 import { selectGtmHealAutotagConfiguration } from "@/lib/audit-gtm-connection"
 import type { AdobeHealValidationResult } from "@/lib/audit-adobe-heal-validation"
 import {
@@ -459,12 +463,32 @@ export async function runAuditAutoHealDeploy(
     })
 
     const autotagRes = await getAutotagByProject(projectId)
+    const platformStatus = await fetchPlatformIntegrationStatus().catch(() => null)
+    const adobeConnected =
+      platformStatus?.platforms?.adobe_launch?.connected === true
+    let integrationPropertyId = ""
+    if (adobeConnected) {
+      try {
+        const creds = await fetchIntegrationCredentials("adobe_launch")
+        integrationPropertyId = String(
+          creds.propertyId || creds.property_id || ""
+        ).trim()
+      } catch {
+        integrationPropertyId = ""
+      }
+    }
     const healableConfig = selectAdobeHealAutotagConfiguration(
-      autotagRes?.configurations
+      autotagRes?.configurations,
+      {
+        appIntegrationConnected: adobeConnected,
+        integrationPropertyId,
+      }
     )
     if (!healableConfig) {
       throw new Error(
-        "Adobe Launch property is not configured. Select an existing Launch property in Auto-Tag configuration, save, then retry Auto Heal."
+        adobeConnected
+          ? "No Auto-Tag configuration found for this project. Open Configure, save once (credentials come from App Integrations), then retry Auto Heal."
+          : "Connect Adobe Launch under Configuration → App Integrations, then retry Auto Heal."
       )
     }
 

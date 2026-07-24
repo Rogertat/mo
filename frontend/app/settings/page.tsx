@@ -7,10 +7,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Separator } from "@/components/ui/separator"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Shield, Pencil, Trash2, Check, Search, Users, Settings, Save, ChevronLeft, ChevronDown, ChevronUp, ScrollText, Network, KeyRound, GitBranch } from "lucide-react"
+import { Shield, Pencil, Trash2, Check, Search, Users, Settings, Save, ChevronLeft, ChevronDown, ChevronUp, ScrollText, Network, KeyRound, GitBranch, Palette } from "lucide-react"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Checkbox } from "@/components/ui/checkbox"
 import { useState, useEffect } from "react"
+import { useNavigate } from "react-router-dom"
 import {
   addUser,
   changeOwnPassword,
@@ -32,7 +33,8 @@ import { HealInteractionMappingsSettings } from "@/components/heal-interaction-m
 import { ProjectPagination } from "@/components/project-pagination"
 
 export default function SettingsPage() {
-  const [settingsTab, setSettingsTab] = useState<"users" | "integrations" | "activity" | "password" | "heal_mappings">("integrations")
+  const [settingsTab, setSettingsTab] = useState<"users" | "integrations" | "activity" | "password" | "heal_mappings" | "white_labeling">("integrations")
+  const navigate = useNavigate()
   const [currentUserRole, setCurrentUserRole] = useState<string>("")
   const [currentUserId, setCurrentUserId] = useState<string | number | null>(null)
   const [users, setUsers] = useState<User[]>([])
@@ -104,7 +106,7 @@ export default function SettingsPage() {
   const isAdmin = currentUserRole === "admin"
 
   useEffect(() => {
-    if (!isAdmin && (settingsTab === "users" || settingsTab === "heal_mappings")) {
+    if (!isAdmin && (settingsTab === "users" || settingsTab === "heal_mappings" || settingsTab === "white_labeling")) {
       setSettingsTab("integrations")
     }
   }, [isAdmin, settingsTab])
@@ -422,6 +424,25 @@ export default function SettingsPage() {
               >
                 <GitBranch className="h-4 w-4" />
                 Heal Mappings
+              </button>
+            )}
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSettingsTab("white_labeling")
+                  navigate("/settings/white-labeling")
+                }}
+                className={[
+                  "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
+                  settingsTab === "white_labeling"
+                    ? "bg-green-600 text-white shadow"
+                    : "text-muted-foreground hover:text-foreground",
+                ].join(" ")}
+              >
+                <Palette className="h-4 w-4" />
+                White Labeling
               </button>
             )}
 

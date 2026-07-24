@@ -308,6 +308,26 @@ def execute_gtm_rollback(
         schema = json.loads(config.auto_tag_schema_details or "{}")
     except json.JSONDecodeError:
         schema = {}
+    try:
+        from core.configuration.platform_credentials import (
+            get_connected_credentials,
+            log_heal_connection,
+            merge_schema_with_integration,
+        )
+
+        _gtm_creds = get_connected_credentials(db, "gtm")
+        log_heal_connection(
+            "gtm",
+            _gtm_creds,
+            phase="gtm_rollback",
+            extra={"config_id": getattr(config, "id", None)},
+        )
+        if _gtm_creds:
+            schema = merge_schema_with_integration(schema, _gtm_creds)
+        else:
+            logger.warning("GTM rollback: App Integrations gtm not connected")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("GTM rollback: App Integrations merge failed: %s", exc)
     implementation_id_match = str(config.implementation_id or "")
     implementation_results_raw = config.implementation_results
     db_config_id = int(config.id)
@@ -320,7 +340,10 @@ def execute_gtm_rollback(
     refresh_token = str(schema.get("gtm_refresh_token", "")).strip()
 
     if not all([account_id, container_id, client_id, client_secret, refresh_token]):
-        raise ValueError("GTM credentials are incomplete")
+        raise ValueError(
+            "GTM integration is not connected or incomplete. "
+            "Open Configuration → App Integrations to connect Google Tag Manager."
+        )
 
     rollback_run_logger = None
     try:

@@ -106,8 +106,12 @@ export function isAepWebSdkConfigurationSaved(res: unknown): boolean {
 
 export function isDeployConfigurationSaved(
   res: unknown,
-  auditType?: string | null
+  auditType?: string | null,
+  platformConnected?: boolean | null,
 ): boolean {
+  // App Integrations is authoritative when the caller already checked platform status.
+  if (platformConnected === true) return true
+  if (platformConnected === false) return false
   const platform = normalizeDeployAuditType(auditType)
   if (platform === "gtm") return isGtmConfigurationSaved(res)
   if (platform === "aep_websdk") return isAepWebSdkConfigurationSaved(res)
@@ -139,9 +143,9 @@ export function deployConnectBannerText(
 ): string {
   const label = deployPlatformLabel(auditType)
   if (configured) {
-    return `${label} is connected. Select individual issues and use Auto Heal Now on each row.`
+    return `${label} is connected via App Integrations. Select individual issues and use Auto Heal Now on each row.`
   }
-  return `Connect ${label} to enable Auto Heal.`
+  return `Connect ${label} under Configuration → App Integrations to enable Auto Heal.`
 }
 
 export function deployConnectButtonLabel(
@@ -153,17 +157,17 @@ export function deployConnectButtonLabel(
   const platform = normalizeDeployAuditType(auditType)
   if (configured) {
     if (platform === "gtm") {
-      return disconnecting ? "Disconnecting…" : "Disconnect GTM"
+      return disconnecting ? "Disconnecting…" : "Manage in App Integrations"
     }
-    return `Reconfigure ${label}`
+    return `Manage ${label} in App Integrations`
   }
-  return `Connect with ${label}`
+  return `Connect ${label} in App Integrations`
 }
 
 export function autoHealConnectDisabledTitle(auditType?: string | null): string {
-  return `Connect ${deployPlatformLabel(auditType)} to enable Auto Heal`
+  return `Connect ${deployPlatformLabel(auditType)} under Configuration → App Integrations to enable Auto Heal`
 }
 
 export function deployConnectDialogTitle(auditType?: string | null): string {
-  return `Connect ${deployPlatformLabel(auditType)} for Auto Heal`
+  return `Connect ${deployPlatformLabel(auditType)} in App Integrations`
 }
