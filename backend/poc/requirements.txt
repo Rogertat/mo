@@ -1,0 +1,3 @@
+# Isolated POC deps — do not mix into backend production until Phase 2.
+nodriver>=0.45
+playwright>=1.40

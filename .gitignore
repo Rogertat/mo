@@ -67,7 +67,12 @@ frontend/dist/*
 backend/venv1/*
 .kilo/*
 
-docs/tracking-discovery/datalayer/*
+docs/tracking-discovery/datalayer/
+
+# CDP / nodriver POC artifacts
+poc/out/
+poc/.venv/
+poc/**/__pycache__/*
 
 
 backend/venv1/*
@@ -78,3 +83,5 @@ policy-govern-issues.json
 policy.json
 docs/MASTER_AOP_AUDIT_FILLED.md
 run-backend.bat
+
+backend/poc/out/
