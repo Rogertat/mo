@@ -19,6 +19,7 @@ from models.app_integration_api_schemas import (
     ConnectPostgresRequest,
     ConnectPrometheusRequest,
     ConnectTrueNasRequest,
+    EnsureHealConfigRequest,
     SetIntegrationEnabledRequest,
 )
 
@@ -44,6 +45,32 @@ def read_platform_status(
     from core.configuration.platform_credentials import platform_connection_status
 
     return platform_connection_status(db)
+
+
+@router.post("/ensure-heal-config")
+def ensure_heal_config(
+    payload: EnsureHealConfigRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Create or reuse the project AutotagConfigure row needed for Auto Heal.
+
+    Credentials come from App Integrations; this only ensures a project run-config id exists.
+    """
+    from core.configuration.platform_credentials import ensure_autotag_configure_for_heal
+
+    require_admin(current_user)
+    platform = str(payload.platform or "adobe_launch").strip() or "adobe_launch"
+    row = ensure_autotag_configure_for_heal(
+        db, project_id=int(payload.project_id), platform=platform
+    )
+    return {
+        "ok": True,
+        "config_id": row.id,
+        "project_id": row.project_id,
+        "status": row.auto_tag_status,
+        "platform": platform,
+    }
 
 
 @router.get("/connections")

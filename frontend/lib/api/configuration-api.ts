@@ -150,6 +150,16 @@ export async function fetchPlatformIntegrationStatus(): Promise<PlatformStatusRe
   return ApiClient.get<PlatformStatusResponse>(`${BASE}/platform-status`)
 }
 
+export async function ensureHealAutotagConfig(input: {
+  projectId: number
+  platform?: string
+}): Promise<{ ok: boolean; config_id: number; project_id: number; status?: string }> {
+  return ApiClient.post(`${BASE}/ensure-heal-config`, {
+    project_id: input.projectId,
+    platform: input.platform || "adobe_launch",
+  })
+}
+
 /** Map deploy option / audit platform → App Integrations status key. */
 export function platformStatusKeyForDeployOption(
   option: string | null | undefined,

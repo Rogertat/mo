@@ -480,3 +480,101 @@ def platform_connection_status(db: Session) -> Dict[str, Any]:
             "status": (row.status if row else "disconnected"),
         }
     return {"platforms": statuses}
+
+
+def ensure_autotag_configure_for_heal(
+    db: Session,
+    *,
+    project_id: int,
+    platform: str = "adobe_launch",
+):
+    """Return the project's AutotagConfigure row, creating one from App Integrations if missing.
+
+    Auto Heal still needs a per-project ``autotag_configure`` id for run state, even though
+    credentials live in App Integrations. Projects that never opened Configure would otherwise
+    fail with "No Auto-Tag configuration found".
+    """
+    import json
+    from datetime import datetime, timezone
+
+    from sqlmodel import desc, select
+
+    from models import AutotagConfigureDB, ProjectCompleteDetailsDB, ProjectDB
+
+    project = db.get(ProjectDB, project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail=f"Project with ID {project_id} not found")
+
+    existing = db.exec(
+        select(AutotagConfigureDB)
+        .where(AutotagConfigureDB.project_id == project_id)
+        .order_by(desc(AutotagConfigureDB.created_at), desc(AutotagConfigureDB.id))
+    ).first()
+    if existing is not None:
+        logger.info(
+            "Heal config ensure: reusing config_id=%s project_id=%s platform=%s",
+            existing.id,
+            project_id,
+            integration_key_for_platform(platform),
+        )
+        return existing
+
+    creds = require_connected_credentials(db, platform)
+    schema = dict(creds)
+    key = integration_key_for_platform(platform)
+    if key != "gtm":
+        schema.setdefault("property_mode", "existing")
+        prop_id = str(schema.get("property_id") or schema.get("propertyId") or "").strip()
+        if prop_id.startswith("PR"):
+            schema["property_id"] = prop_id
+            schema["selected_existing_property"] = prop_id
+        prop_name = str(schema.get("property_name") or schema.get("propertyName") or "").strip()
+        if prop_name and not prop_id.startswith("PR"):
+            try:
+                enriched = enrich_adobe_launch_credentials_with_property_id(schema)
+                schema.update(enriched)
+                prop_id = str(schema.get("property_id") or "").strip()
+                if prop_id.startswith("PR"):
+                    schema["selected_existing_property"] = prop_id
+            except ValueError as exc:
+                logger.warning(
+                    "Heal config ensure: property name resolve failed project_id=%s: %s",
+                    project_id,
+                    exc,
+                )
+
+    complete = db.exec(
+        select(ProjectCompleteDetailsDB).where(
+            ProjectCompleteDetailsDB.project_id == project_id,
+            ProjectCompleteDetailsDB.is_active == True,  # noqa: E712
+        )
+    ).first()
+    project_details: Dict[str, Any] = {}
+    if complete and isinstance(complete.project_data, dict):
+        project_details = complete.project_data
+
+    now = datetime.now(timezone.utc)
+    row = AutotagConfigureDB(
+        project_id=project_id,
+        auto_tag_schema_details=json.dumps(schema),
+        auto_tag_project_details=json.dumps(project_details),
+        auto_tag_status="configured",
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    log_heal_connection(
+        platform,
+        creds,
+        phase="ensure_autotag_configure",
+        extra={"config_id": row.id, "project_id": project_id, "created": True},
+    )
+    logger.info(
+        "Heal config ensure: created config_id=%s project_id=%s platform=%s",
+        row.id,
+        project_id,
+        key,
+    )
+    return row

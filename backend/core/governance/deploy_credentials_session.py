@@ -189,6 +189,19 @@ def resolve_deploy_credentials(
                             user_id,
                             platform,
                         )
+                        try:
+                            from core.configuration.platform_credentials import (
+                                log_heal_connection,
+                            )
+
+                            log_heal_connection(
+                                platform,
+                                integration_creds,
+                                phase="resolve_deploy_credentials",
+                                extra={"user_id": user_id, "source": "app_integrations"},
+                            )
+                        except Exception:  # noqa: BLE001
+                            pass
                         with _guard:
                             entry = _store.get(int(user_id))
                         if entry:

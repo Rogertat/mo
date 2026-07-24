@@ -1,6 +1,18 @@
 import { API_CONFIG, getAuthRequestHeaders } from "@/lib/api-config"
 
 const LAUNCH_PROPERTY_PLACEHOLDER_PREFIX = "mock_property_"
+const HEAL_CONNECTION_LOG = "[heal-connection]"
+
+function logAdobeHealConnection(
+  message: string,
+  details?: Record<string, unknown>
+): void {
+  if (details) {
+    console.info(HEAL_CONNECTION_LOG, "adobe_launch", message, details)
+  } else {
+    console.info(HEAL_CONNECTION_LOG, "adobe_launch", message)
+  }
+}
 
 export type AdobeLaunchAutotagConfiguration = {
   id?: number
@@ -88,6 +100,12 @@ export function selectAdobeHealAutotagConfiguration(
     }
 
     if (isUsableLaunchPropertyId(propertyId)) {
+      logAdobeHealConnection("selected heal config", {
+        configId: id,
+        propertyId: `${propertyId.slice(0, 8)}…`,
+        source: options?.integrationPropertyId ? "app_integrations_or_schema" : "project_schema",
+        appIntegrationConnected: Boolean(options?.appIntegrationConnected),
+      })
       return { id, schema, propertyId }
     }
 
@@ -95,6 +113,20 @@ export function selectAdobeHealAutotagConfiguration(
     if (options?.appIntegrationConnected && !connectedFallback) {
       connectedFallback = { id, schema, propertyId: "" }
     }
+  }
+
+  if (connectedFallback) {
+    logAdobeHealConnection("selected heal config via App Integrations fallback", {
+      configId: connectedFallback.id,
+      propertyId: null,
+      appIntegrationConnected: true,
+    })
+  } else {
+    logAdobeHealConnection("no healable autotag configuration", {
+      configCount: configurations.length,
+      appIntegrationConnected: Boolean(options?.appIntegrationConnected),
+      hasIntegrationPropertyId: isUsableLaunchPropertyId(integrationPropertyId),
+    })
   }
 
   return connectedFallback

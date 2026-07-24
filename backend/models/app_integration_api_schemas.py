@@ -103,6 +103,11 @@ class SetIntegrationEnabledRequest(BaseModel):
     enabled: bool
 
 
+class EnsureHealConfigRequest(BaseModel):
+    project_id: int
+    platform: str = "adobe_launch"
+
+
 class IntegrationActionResponse(BaseModel):
     ok: bool
     message: str

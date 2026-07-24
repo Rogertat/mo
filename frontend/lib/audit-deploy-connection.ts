@@ -6,6 +6,21 @@ import {
 } from "@/lib/adobe-launch-setup"
 import { isGtmConfigurationSaved } from "@/lib/audit-gtm-connection"
 
+const HEAL_CONNECTION_LOG = "[heal-connection]"
+
+/** Browser console logs for Adobe / AEP / GTM connection checks during heal. */
+export function logHealConnection(
+  platform: string,
+  message: string,
+  details?: Record<string, unknown>
+): void {
+  if (details) {
+    console.info(HEAL_CONNECTION_LOG, platform, message, details)
+  } else {
+    console.info(HEAL_CONNECTION_LOG, platform, message)
+  }
+}
+
 export type DeployAuditType = AuditType
 
 export function normalizeDeployAuditType(auditType?: string | null): DeployAuditType {
@@ -81,20 +96,32 @@ export function isAdobeLaunchConfigurationSaved(res: unknown): boolean {
     res as { configurations?: Array<{ auto_tag_schema_details?: unknown }> }
   )?.configurations
   const healable = selectAdobeHealAutotagConfiguration(configurations)
-  if (!healable) return false
-  return adobeLaunchCredentialsComplete(healable.schema)
+  const ok = Boolean(healable && adobeLaunchCredentialsComplete(healable.schema))
+  logHealConnection("adobe_launch", ok ? "project schema healable" : "project schema incomplete", {
+    hasHealableConfig: Boolean(healable),
+    propertyId: healable?.propertyId
+      ? `${String(healable.propertyId).slice(0, 8)}…`
+      : null,
+    credentialsComplete: healable
+      ? adobeLaunchCredentialsComplete(healable.schema)
+      : false,
+  })
+  return ok
 }
 
 export function isAepWebSdkConfigurationSaved(res: unknown): boolean {
   const schema = parseAutotagSchema(res)
-  if (!schema) return false
+  if (!schema) {
+    logHealConnection("aep_websdk", "no autotag schema")
+    return false
+  }
 
   const hasProperty = Boolean(
     String(schema.property_id || schema.selected_existing_property || "").trim() ||
       String(schema.property_name || "").trim()
   )
 
-  return !!(
+  const ok = !!(
     String(schema.client_id || "").trim() &&
     String(schema.client_secret || "").trim() &&
     String(schema.organization_id || "").trim() &&
@@ -102,6 +129,14 @@ export function isAepWebSdkConfigurationSaved(res: unknown): boolean {
     hasProperty &&
     String(schema.x_sandbox_name || schema.sandbox_name || "").trim()
   )
+  logHealConnection("aep_websdk", ok ? "project schema healable" : "project schema incomplete", {
+    hasProperty,
+    hasSandbox: Boolean(
+      String(schema.x_sandbox_name || schema.sandbox_name || "").trim()
+    ),
+    propertyName: String(schema.property_name || "").trim() || null,
+  })
+  return ok
 }
 
 export function isDeployConfigurationSaved(
@@ -110,8 +145,22 @@ export function isDeployConfigurationSaved(
   platformConnected?: boolean | null,
 ): boolean {
   // App Integrations is authoritative when the caller already checked platform status.
-  if (platformConnected === true) return true
-  if (platformConnected === false) return false
+  if (platformConnected === true) {
+    logHealConnection(
+      normalizeDeployAuditType(auditType),
+      "App Integrations connected — heal enabled",
+      { platformConnected: true }
+    )
+    return true
+  }
+  if (platformConnected === false) {
+    logHealConnection(
+      normalizeDeployAuditType(auditType),
+      "App Integrations not connected — heal blocked",
+      { platformConnected: false }
+    )
+    return false
+  }
   const platform = normalizeDeployAuditType(auditType)
   if (platform === "gtm") return isGtmConfigurationSaved(res)
   if (platform === "aep_websdk") return isAepWebSdkConfigurationSaved(res)
