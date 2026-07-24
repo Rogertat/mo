@@ -4578,6 +4578,24 @@ async def trigger_aep_implementation(
                 getattr(request, "project_id", None),
             )
 
+        effective_plan = heal_context.get("preview_plan")
+        if not isinstance(effective_plan, dict):
+            # Stage A / no threaded plan: still reject empty deployable sets early.
+            effective_plan = apply_aep_tier2_gate(
+                build_aep_heal_plan(
+                    project_details if isinstance(project_details, dict) else {}, heal_context
+                )
+            )
+        if not list(effective_plan.get("fixes") or []):
+            skipped = list(effective_plan.get("skipped_scenarios") or [])
+            detail = (
+                "None of the selected rows produced a deployable AEP heal fix "
+                "(missing element context or no matching recipe)."
+            )
+            if skipped:
+                detail += f" Skipped: {', '.join(str(s) for s in skipped[:8])}."
+            raise HTTPException(status_code=400, detail=detail)
+
         implementation_id = f"aep_impl_{request.config_id}_{int(datetime.now(timezone.utc).timestamp())}"
 
         if request.deploy_request_id:
@@ -4729,11 +4747,31 @@ async def run_aep_heal_runtime_proof(
             raise HTTPException(status_code=400, detail="Config ID and Project ID mismatch")
 
         completion = config.completion_details if isinstance(config.completion_details, dict) else {}
-        if completion.get("flow") != "aep_websdk_heal" or not ((completion.get("heal_plan") or {}).get("fixes")):
+        if completion.get("flow") != "aep_websdk_heal":
             raise HTTPException(
                 status_code=400,
                 detail="No AEP Web SDK heal found for this configuration; nothing to verify.",
             )
+        heal_fixes = list(((completion.get("heal_plan") or {}).get("fixes") or []))
+        if not heal_fixes:
+            # Heal completed with an empty plan (e.g. all rows skipped for missing section).
+            # Return skipped instead of 400 so post-heal UI verification does not hard-fail.
+            return {
+                "status": "skipped",
+                "reason": (
+                    "No deployable AEP Web SDK heal fixes were stored for this configuration; "
+                    "nothing to verify."
+                ),
+                "verification_status": "UNVERIFIED",
+                "proof": {
+                    "all_pass": False,
+                    "rows": [],
+                    "summary": {"PASS": 0, "FAIL": 0, "SKIP": 0},
+                    "correlation_id": completion.get("correlation_id"),
+                    "url": completion.get("heal_url"),
+                },
+                "rows": [],
+            }
 
         from core.proof.adapters import run_aep_runtime_proof_via_canonical
 

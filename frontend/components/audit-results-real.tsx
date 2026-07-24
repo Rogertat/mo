@@ -171,7 +171,7 @@ import {
   isHealVerificationSuccessful,
   runAdobePostHealVerification,
 } from "@/lib/audit-adobe-heal-verify"
-import { runAepPostHealVerification } from "@/lib/audit-aep-heal-verify"
+import { runAepPostHealVerification, buildAepVerificationBanner } from "@/lib/audit-aep-heal-verify"
 import { ADOBE_HEAL_ENABLE_POST_DEPLOY_REAUDIT } from "@/lib/audit-adobe-heal-config"
 import {
   clearActiveDeployment,
@@ -3296,35 +3296,54 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         beforeSnapshots: payload.batch.beforeSnapshots || {},
         signal: healVerifySignal,
       })
-        .then((summary) => {
+        .then(async (summary) => {
           if (healVerifySignal.aborted) return
           setHealRecords(readHealRecords(pid))
           const values = Object.values(summary.rowResults)
-          const verified = values.filter((r) => r.verificationStatus === "verified").length
-          const failed = values.filter((r) => r.verificationStatus === "failed").length
-          if (values.length > 0) {
-            if (failed === 0 && verified === values.length) {
-              setHealScoreDeltaBanner(
-                `Verification passed — correct /interact call confirmed for ${verified} interaction${verified === 1 ? "" : "s"}.`
-              )
-            } else {
-              setHealVerifyError(
-                `Verification failed — expected /interact call missing or incorrect for ${failed || values.length - verified} interaction${(failed || values.length - verified) === 1 ? "" : "s"}.`
-              )
+          const localVerified = values.filter((r) => r.verificationStatus === "verified").length
+          const localFailed = values.filter((r) => r.verificationStatus === "failed").length
+
+          const applyBanner = (statuses: Array<string | null | undefined>) => {
+            const banner = buildAepVerificationBanner({
+              verificationStatuses: statuses,
+              fallbackVerified: localVerified,
+              fallbackFailed: localFailed,
+              fallbackError: summary.error,
+            })
+            if (!banner) {
+              if (summary.error) setHealVerifyError(summary.error)
+              return
             }
-          } else if (summary.error) {
-            setHealVerifyError(summary.error)
+            if (banner.kind === "passed") {
+              setHealVerifyError(null)
+              setHealScoreDeltaBanner(banner.message)
+            } else {
+              setHealScoreDeltaBanner(null)
+              setHealVerifyError(banner.message)
+            }
           }
-          // Refresh from backend so completion_details.verification_status stays in sync.
-          void getAutotagByProject(pid)
-            .then((res) => setHealRecords(mergeAepHealRecordsFromBackend(pid, res)))
-            .catch(() => undefined)
+
+          applyBanner(payload.batch.rowKeys.map((key) => readHealRecords(pid)[key]?.verificationStatus))
+
+          // Refresh from backend, then re-align the banner with History-cell statuses.
+          // Without this, merge can promote a row to "Verification passed" while the
+          // top banner still shows the pre-merge local failure count.
+          try {
+            const res = await getAutotagByProject(pid)
+            if (healVerifySignal.aborted) return
+            const merged = mergeAepHealRecordsFromBackend(pid, res)
+            setHealRecords(merged)
+            applyBanner(payload.batch.rowKeys.map((key) => merged[key]?.verificationStatus))
+          } catch {
+            // Local heal records already hold verification; backend sync is best-effort.
+          }
         })
         .catch((err) => {
           if (isHealVerificationAborted(err)) return
           if (err instanceof DOMException && err.name === "AbortError") return
           const message =
             err instanceof Error ? err.message : "AEP post-heal /interact verification failed."
+          setHealScoreDeltaBanner(null)
           setHealVerifyError(message)
           // Don't leave rows stuck on Verifying when the proof call itself failed.
           const failedResults: Record<string, HealVerificationResult> = {}

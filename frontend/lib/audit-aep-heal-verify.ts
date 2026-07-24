@@ -228,3 +228,59 @@ export async function runAepPostHealVerification(input: {
     error: proof.reason || null,
   }
 }
+
+export type AepVerificationBanner = {
+  kind: "passed" | "failed" | "mixed"
+  message: string
+}
+
+/**
+ * Banner copy must match History-cell status after backend merge — otherwise the
+ * top banner can say "failed" while the row shows "Verification passed".
+ */
+export function buildAepVerificationBanner(input: {
+  verificationStatuses: Array<string | null | undefined>
+  /** When records are not ready yet, fall back to counts from the local proof map. */
+  fallbackVerified?: number
+  fallbackFailed?: number
+  fallbackError?: string | null
+}): AepVerificationBanner | null {
+  const statuses = input.verificationStatuses
+    .map((status) => String(status || "").trim().toLowerCase())
+    .filter(Boolean)
+
+  let verified = statuses.filter((status) => status === "verified").length
+  let failed = statuses.filter((status) =>
+    status === "failed" || status === "partial" || status === "inconclusive"
+  ).length
+
+  if (statuses.length === 0) {
+    verified = Number(input.fallbackVerified || 0)
+    failed = Number(input.fallbackFailed || 0)
+    if (verified <= 0 && failed <= 0) {
+      const err = String(input.fallbackError || "").trim()
+      return err ? { kind: "failed", message: err } : null
+    }
+  }
+
+  const total = verified + failed
+  if (total <= 0) return null
+
+  if (failed === 0 && verified > 0) {
+    return {
+      kind: "passed",
+      message: `Verification passed — correct /interact call confirmed for ${verified} interaction${verified === 1 ? "" : "s"}.`,
+    }
+  }
+  if (verified === 0 && failed > 0) {
+    return {
+      kind: "failed",
+      message: `Verification failed — expected /interact call missing or incorrect for ${failed} interaction${failed === 1 ? "" : "s"}.`,
+    }
+  }
+  return {
+    kind: "mixed",
+    message: `Verification mixed — ${verified} passed, ${failed} failed (expected /interact call missing or incorrect).`,
+  }
+}
+
