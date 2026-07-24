@@ -14,11 +14,13 @@ from core.interaction.probes.prescriptive_probe import evaluate_probe_interactio
 from core.interaction.probes.probe_common import live_click_control_label, restore_page_if_navigated
 from core.interaction.discovery.collectors.image_link_collector import (
     IMAGE_LINK_SELECTOR,
+    prepare_page_for_image_discovery,
 )
 
 logger = logging.getLogger(__name__)
 
-MAX_IMAGE_CLICK_PROBES = 3
+# Leadership grids commonly have 4+ image cards; keep headroom beyond the old hard cap of 3.
+MAX_IMAGE_CLICK_PROBES = 12
 
 # Probe/config stubs that must never be used as AEP webInteraction.name attribution keys.
 _GENERIC_IMAGE_LABELS = frozenset(
@@ -43,6 +45,8 @@ async def run_image_click_probe(
 ) -> List[Dict[str, Any]]:
     if page is None:
         return []
+
+    await prepare_page_for_image_discovery(page)
 
     scenarios: List[Dict[str, Any]] = []
     tested = 0
@@ -85,7 +89,7 @@ async def run_image_click_probe(
         attribution_label = (
             "" if label.strip().lower() in _GENERIC_IMAGE_LABELS else label
         )
-        if len(samples) < 3:
+        if len(samples) < MAX_IMAGE_CLICK_PROBES:
             samples.append(
                 {
                     "tag": "a",
