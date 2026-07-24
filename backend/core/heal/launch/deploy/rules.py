@@ -551,6 +551,32 @@ async def create_rules(
             )
             return page_rule
 
+        async def _co_publish_page_beacon_for_library() -> None:
+            """Always keep page Send Beacon in the heal library.
+
+            Interaction-only heals (dropdown/click/…) used to publish a library
+            with metric rules alone. That replaces the development embed and
+            drops the page rule, leaving AppMeasurement loaded but ``s`` unset
+            and zero ``/b/ss/`` beacons — so click Send Beacon also cannot fire.
+            """
+            page_rule = await _publish_existing_page_beacon_rule()
+            if page_rule:
+                created_rules.append(page_rule)
+                return
+            if batch_has_pageload:
+                message = (
+                    "Pageload heal found no publishable Global Page View rule with "
+                    "Send Beacon (type=page). Metric rules alone do not send hits."
+                )
+                logger.error(message)
+                if fail_on_rule_error:
+                    raise ValueError(message)
+            else:
+                logger.warning(
+                    "Heal library has no page Send Beacon rule to co-publish; "
+                    "interaction-only publish may leave Omnibug empty on development."
+                )
+
         if skip_global_rule_creation:
             synced = await service.sync_global_page_view_rule_event(
                 access_token,
@@ -563,18 +589,7 @@ async def create_rules(
                     "Synced existing global page-view rule to eventKey '%s'.",
                     global_event_name,
                 )
-            if batch_has_pageload:
-                page_rule = await _publish_existing_page_beacon_rule()
-                if page_rule:
-                    created_rules.append(page_rule)
-                else:
-                    message = (
-                        "Pageload heal found no publishable Global Page View rule with "
-                        "Send Beacon (type=page). Metric rules alone do not send hits."
-                    )
-                    logger.error(message)
-                    if fail_on_rule_error:
-                        raise ValueError(message)
+            await _co_publish_page_beacon_for_library()
         else:
             has_global = await service.property_has_global_pageload_rule(
                 access_token,
@@ -593,10 +608,7 @@ async def create_rules(
                         "Synced existing global page-view rule to eventKey '%s'.",
                         global_event_name,
                     )
-                if batch_has_pageload:
-                    page_rule = await _publish_existing_page_beacon_rule()
-                    if page_rule:
-                        created_rules.append(page_rule)
+                await _co_publish_page_beacon_for_library()
             else:
                 global_rule = await service.create_global_page_view_rule(
                     client,

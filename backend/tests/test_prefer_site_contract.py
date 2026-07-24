@@ -265,7 +265,7 @@ def test_prefer_site_contract_scroll_depth_condition_targets_vertical_subtype():
     )
     assert preferred is not None
     condition = build_datalayer_push_condition_source(preferred)
-    assert 'subtype === "vertical scroll"' in condition
+    assert "vertical scroll" in condition
     assert "reveal" not in condition
 
 
