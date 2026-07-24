@@ -14,11 +14,13 @@ from core.interaction.probes.prescriptive_probe import evaluate_probe_interactio
 from core.interaction.probes.probe_common import live_click_control_label, restore_page_if_navigated
 from core.interaction.discovery.collectors.image_link_collector import (
     IMAGE_LINK_SELECTOR,
+    prepare_page_for_image_discovery,
 )
 
 logger = logging.getLogger(__name__)
 
-MAX_IMAGE_CLICK_PROBES = 3
+# Leadership grids commonly have 4+ image cards; keep headroom beyond the old hard cap of 3.
+MAX_IMAGE_CLICK_PROBES = 12
 
 # Probe/config stubs that must never be used as AEP webInteraction.name attribution keys.
 _GENERIC_IMAGE_LABELS = frozenset(
@@ -43,6 +45,8 @@ async def run_image_click_probe(
 ) -> List[Dict[str, Any]]:
     if page is None:
         return []
+
+    await prepare_page_for_image_discovery(page)
 
     scenarios: List[Dict[str, Any]] = []
     tested = 0
@@ -85,7 +89,23 @@ async def run_image_click_probe(
         attribution_label = (
             "" if label.strip().lower() in _GENERIC_IMAGE_LABELS else label
         )
-        if len(samples) < 3:
+        section_heading = ""
+        try:
+            from core.interaction.cta_engine import read_cta_context_fields
+
+            cta_ctx = await read_cta_context_fields(control)
+            section_heading = str(cta_ctx.get("section_heading") or "").strip()
+        except Exception:
+            section_heading = ""
+        if not section_heading and item:
+            inv_meta = item.get("element_metadata") if isinstance(item.get("element_metadata"), dict) else {}
+            section_heading = str(
+                inv_meta.get("section_heading")
+                or inv_meta.get("nearest_heading")
+                or item.get("section_heading")
+                or ""
+            ).strip()
+        if len(samples) < MAX_IMAGE_CLICK_PROBES:
             samples.append(
                 {
                     "tag": "a",
@@ -106,7 +126,13 @@ async def run_image_click_probe(
 
             element = await stamp_live_selector_on_element(
                 control,
-                {"text": label, "control_label": label},
+                {
+                    "text": label,
+                    "control_label": label,
+                    "section_heading": section_heading,
+                    "nearest_heading": section_heading,
+                    "interaction_kind": "image_click",
+                },
             )
             scenarios.append(
                 await evaluate_probe_interaction(

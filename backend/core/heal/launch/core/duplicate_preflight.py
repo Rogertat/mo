@@ -221,10 +221,83 @@ def run_duplicate_risk_preflight(
     }
 
 
-def collect_trigger_mode_decisions(goals: List[Any]) -> Dict[str, Any]:
-    """Collect persisted trigger-mode decisions from scoped heal metrics (P2-REQ-006)."""
+# User-facing copy for blocked trigger modes (deploy 409 + heal UI).
+TRIGGER_MODE_BLOCKER_MESSAGES = {
+    "event_name_not_approved": (
+        "Inject blocked: save Define Goals with a datalayer_event_name for this "
+        "interaction and confirm the contract. Blueprint auto-select alone cannot "
+        "approve inject (P2-REQ-002)."
+    ),
+    "data_layer_namespace_unknown": (
+        "Inject blocked: data layer namespace is unknown. Confirm Define Goals "
+        "so Auto Heal can push into adobeDataLayer (or the site namespace)."
+    ),
+    "payload_contract_incomplete": (
+        "Inject blocked: the tracking contract is missing datalayer_root or "
+        "required field paths."
+    ),
+    "selector_not_approved": (
+        "Inject blocked: the CSS selector is not unique enough to scope a Core "
+        "Click rule. Prefer a unique id or data-adobe-id on the element."
+    ),
+    "duplicate_risk_preflight_required": (
+        "Inject blocked: duplicate-risk preflight found an overlapping rule or "
+        "batch intent. Resolve the conflict or supply an explicit override."
+    ),
+    "injection_requires_missing_tracking": (
+        "Inject blocked: this gap code is not injectable. Fix the site push or "
+        "select a missing_tracking / missing_datalayer / exit_link row."
+    ),
+    "site_observed_injection_conflict": (
+        "Inject blocked: the site already pushes this event. Use listen mode "
+        "instead of inject."
+    ),
+    "ambiguous_observed_pushes": (
+        "Inject blocked: observed data-layer pushes for this row are ambiguous."
+    ),
+    "trigger_mode_decision_missing": (
+        "Inject blocked: Auto Heal could not compute a trigger-mode decision for "
+        "the selected interaction (missing contract). Confirm Define Goals and retry."
+    ),
+}
+
+
+def trigger_mode_blocker_message(reason: Any) -> str:
+    """Return a stable user-facing message for a trigger_mode_reason code."""
+    key = str(reason or "").strip().lower()
+    return TRIGGER_MODE_BLOCKER_MESSAGES.get(
+        key,
+        (
+            "Auto Heal blocked this interaction: trigger mode requirements are "
+            "not met (missing event approval, selector, or contradictory evidence)."
+        ),
+    )
+
+
+def _decision_from_meta(
+    *,
+    metric_name: str = "",
+    scenario_id: Any = None,
+    mode: str,
+    reason: Any = None,
+    contract_source: Any = None,
+    trigger_mode_inputs: Any = None,
+) -> Dict[str, Any]:
+    decision = {
+        "metric_name": str(metric_name or ""),
+        "scenario_id": scenario_id,
+        "trigger_mode": mode,
+        "trigger_mode_reason": reason,
+        "contract_source": contract_source,
+        "trigger_mode_inputs": trigger_mode_inputs,
+    }
+    if mode == "blocked":
+        decision["message"] = trigger_mode_blocker_message(reason)
+    return decision
+
+
+def _decisions_from_goals(goals: List[Any]) -> List[Dict[str, Any]]:
     decisions: List[Dict[str, Any]] = []
-    blockers: List[Dict[str, Any]] = []
     for goal in goals or []:
         if not isinstance(goal, dict):
             continue
@@ -245,25 +318,101 @@ def collect_trigger_mode_decisions(goals: List[Any]) -> Dict[str, Any]:
                     mode = str(meta.get("trigger_mode") or "").strip().lower()
                     if not mode:
                         continue
-                    decision = {
-                        "metric_name": str(metric.get("metric_name") or ""),
-                        "scenario_id": meta.get("scenario_id"),
-                        "trigger_mode": mode,
-                        "trigger_mode_reason": meta.get("trigger_mode_reason"),
-                        "contract_source": meta.get("contract_source"),
-                        "trigger_mode_inputs": meta.get("trigger_mode_inputs"),
-                    }
-                    decisions.append(decision)
-                    if mode == "blocked":
-                        blockers.append(decision)
+                    decisions.append(
+                        _decision_from_meta(
+                            metric_name=str(metric.get("metric_name") or ""),
+                            scenario_id=meta.get("scenario_id"),
+                            mode=mode,
+                            reason=meta.get("trigger_mode_reason"),
+                            contract_source=meta.get("contract_source"),
+                            trigger_mode_inputs=meta.get("trigger_mode_inputs"),
+                        )
+                    )
+    return decisions
+
+
+def _decisions_from_heal_rows(heal_rows: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """Recompute trigger-mode decisions from heal rows (fail-closed safety net).
+
+    Metric metadata can be dropped during collapse / client scoping. Re-running
+    ``decide_trigger_mode`` on the selected rows ensures blocked inject cannot
+    silently publish a Click rule without push code.
+    """
+    if not heal_rows:
+        return []
+
+    from core.heal.launch.core.contract_bridge import (
+        element_context_from_heal_row,
+        read_expected_contract,
+    )
+    from core.heal.launch.core.trigger_mode import decide_trigger_mode
+
+    decisions: List[Dict[str, Any]] = []
+    for row in heal_rows:
+        if not isinstance(row, dict):
+            continue
+        contract = read_expected_contract(row)
+        if contract is None:
+            continue
+        element = element_context_from_heal_row(row)
+        decision = decide_trigger_mode(row, contract, element)
+        mode = str(decision.get("trigger_mode") or "").strip().lower()
+        if not mode:
+            continue
+        decisions.append(
+            _decision_from_meta(
+                metric_name="",
+                scenario_id=row.get("scenario_id"),
+                mode=mode,
+                reason=decision.get("trigger_mode_reason"),
+                contract_source=decision.get("contract_source"),
+                trigger_mode_inputs=decision.get("trigger_mode_inputs"),
+            )
+        )
+    return decisions
+
+
+def collect_trigger_mode_decisions(
+    goals: List[Any],
+    heal_rows: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Collect trigger-mode decisions from scoped metrics and heal rows (P2-REQ-006)."""
+    goal_decisions = _decisions_from_goals(goals)
+    row_decisions = _decisions_from_heal_rows(heal_rows)
+
+    # Row-level recomputation is authoritative per scenario so blocked inject
+    # cannot be missed when metric metadata was dropped during collapse.
+    merged: Dict[str, Dict[str, Any]] = {}
+    anonymous: List[Dict[str, Any]] = []
+    for index, decision in enumerate(goal_decisions):
+        sid = str(decision.get("scenario_id") or "").strip()
+        if sid:
+            merged[sid] = decision
+        else:
+            anonymous.append(decision)
+    for decision in row_decisions:
+        sid = str(decision.get("scenario_id") or "").strip()
+        if sid:
+            merged[sid] = decision
+        else:
+            anonymous.append(decision)
+
+    decisions = anonymous + list(merged.values())
+    blockers = [
+        d for d in decisions if str(d.get("trigger_mode") or "").lower() == "blocked"
+    ]
+    has_rows = bool(heal_rows)
     return {
         "decisions": decisions,
         "blockers": blockers,
         "publish_authorized": not blockers,
+        "not_applicable": not has_rows and not goal_decisions,
     }
 
 
 __all__ = [
+    "TRIGGER_MODE_BLOCKER_MESSAGES",
     "collect_trigger_mode_decisions",
     "run_duplicate_risk_preflight",
+    "trigger_mode_blocker_message",
 ]

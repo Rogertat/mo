@@ -4979,19 +4979,22 @@ class AutotagService:
         resource_id: str,
         attributes: Dict[str, Any],
         resource_name: str,
+        *,
+        force_enabled: bool = True,
     ) -> str:
         """Create a new Launch revision snapshot from the working copy."""
         revise_attributes = revision_attributes_for_launch_resource(resource_type, attributes)
         if resource_type == "rules":
             if "name" not in revise_attributes and resource_name:
                 revise_attributes["name"] = resource_name
-            # Always publish rules enabled — dirty-toggle / Adobe defaults must not
-            # bake enabled=False into the library revision.
-            revise_attributes["enabled"] = True
+            # Heal publish always forces enabled=True so dirty-toggle / Adobe defaults
+            # cannot bake a disabled rule into the library. Rollback co-publish passes
+            # force_enabled=False so the disabled revision is preserved.
+            revise_attributes["enabled"] = bool(force_enabled)
         elif resource_type == "data_elements":
             if "name" not in revise_attributes and resource_name:
                 revise_attributes["name"] = resource_name
-            revise_attributes["enabled"] = True
+            revise_attributes["enabled"] = bool(force_enabled)
 
         if not revise_attributes:
             raise HTTPException(
@@ -5119,6 +5122,7 @@ class AutotagService:
         head_attrs: Dict[str, Any],
         *,
         resource_name: str = "",
+        force_enabled: bool = True,
     ) -> None:
         """
         Mark a clean rule or data element working copy dirty so Reactor allocates a fresh
@@ -5131,15 +5135,16 @@ class AutotagService:
             return
         if head_attrs.get("dirty") is True:
             return
-        # Always flip disabled→enabled (or enabled→disabled→enabled) so the
-        # working copy is dirty AND ends enabled. Restoring a prior disabled
-        # state was publishing disabled rule revisions to the heal library.
+        # Flip enabled so the working copy is dirty, then land on the desired
+        # enabled state. Heal defaults to enabled=True; rollback co-publish uses
+        # force_enabled=False so disable-and-publish stays disabled.
+        desired_enabled = bool(force_enabled)
         await self._patch_launch_resource_attributes(
             access_token,
             credentials,
             resource_type,
             head_id,
-            {"enabled": False},
+            {"enabled": not desired_enabled},
             resource_name=resource_name,
         )
         await self._patch_launch_resource_attributes(
@@ -5147,7 +5152,7 @@ class AutotagService:
             credentials,
             resource_type,
             head_id,
-            {"enabled": True},
+            {"enabled": desired_enabled},
             resource_name=resource_name,
         )
 
@@ -5246,6 +5251,8 @@ class AutotagService:
         credentials: AdobeCredentials,
         resource_type: str,
         resource_id: str,
+        *,
+        force_enabled: bool = True,
     ) -> str:
         """
         Always allocate a fresh library-ready revision for co-publish.
@@ -5253,6 +5260,9 @@ class AutotagService:
         Unlike revise_launch_resource(), never reuses an existing revision snapshot on a
         clean working copy — required so data elements bind to the extension revision
         scheduled in the same library build.
+
+        ``force_enabled=False`` is for rollback: keep the disabled revision after
+        extension co-publish reconcile instead of re-enabling heal rules.
         """
         resource_type = str(resource_type or "").strip()
         resource_id = str(resource_id or "").strip()
@@ -5292,6 +5302,7 @@ class AutotagService:
                 head_id,
                 head_attrs,
                 resource_name=resource_name,
+                force_enabled=force_enabled,
             )
             head_payload = await self.get_launch_resource(
                 access_token, credentials, resource_type, head_id
@@ -5306,6 +5317,7 @@ class AutotagService:
             head_id,
             head_attrs,
             resource_name,
+            force_enabled=force_enabled,
         )
         library_revision_id = await self._wait_for_library_ready_revision_id(
             access_token,
@@ -5387,6 +5399,7 @@ class AutotagService:
         *,
         bumped_extension_heads: AbstractSet[str],
         copublish_session: Optional[LaunchCoPublishSession] = None,
+        force_enabled: bool = True,
     ) -> Dict[str, List[str]]:
         """Re-revise rules and data elements after extension bumps so dependencies align."""
         if not bumped_extension_heads:
@@ -5424,6 +5437,7 @@ class AutotagService:
                 credentials,
                 resource_type,
                 resource_id,
+                force_enabled=force_enabled,
             )
             if copublish_session is not None:
                 head_payload = await self.get_launch_resource(
@@ -6566,8 +6580,13 @@ class AutotagService:
         resources_already_revised: bool = False,
         target_build_environment_id: str = "",
         environment_upstream_extension_revision_ids: Optional[AbstractSet[str]] = None,
+        force_enabled: bool = True,
     ) -> Dict[str, List[str]]:
-        """Revise deploy-scoped Launch resources and include required extension revisions."""
+        """Revise deploy-scoped Launch resources and include required extension revisions.
+
+        ``force_enabled=False`` preserves disabled rule/data-element revisions during
+        rollback co-publish reconcile (heal publish keeps the default True).
+        """
         prepared: Dict[str, List[str]] = {key: [] for key in LAUNCH_LIBRARY_RESOURCE_TYPES}
         copublish_session = LaunchCoPublishSession()
         logger.info(
@@ -6686,6 +6705,7 @@ class AutotagService:
                         credentials,
                         resource_type,
                         resource_id,
+                        force_enabled=force_enabled,
                     )
                     copublish_session.record_resource_revision(
                         resource_type,
@@ -6787,6 +6807,7 @@ class AutotagService:
                 prepared,
                 bumped_extension_heads=copublish_session.bumped_extension_heads,
                 copublish_session=copublish_session,
+                force_enabled=force_enabled,
             )
         elif extension_first_copublish and copublish_session.bumped_extension_heads:
             logger.info(

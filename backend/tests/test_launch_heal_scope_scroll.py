@@ -83,12 +83,12 @@ def _simulate_condition(source: str, event_payload: dict) -> bool:
     Mirrors the deployed custom-code shape:
       var data = event.detail || event;
       var root = data[<root>] || data.clickInteraction || data.internalCampaign || data;
-      return subtype === \"...\";
+      return allowed.indexOf(category) >= 0 || allowed.indexOf(subtype) >= 0;
     """
     assert "var data = event && (event.detail || event);" in source
-    match = re.search(r'return subtype === "([^"]+)";', source)
-    assert match, f"missing subtype literal in:\n{source}"
-    expected = match.group(1)
+    allowed_match = re.search(r"var allowed = (\[[^\]]*\]);", source)
+    assert allowed_match, f"missing allowed literals in:\n{source}"
+    allowed = [str(v).lower() for v in json.loads(allowed_match.group(1))]
 
     data = event_payload
     # Prefer explicit data["root"] access from the generated source.
@@ -100,11 +100,12 @@ def _simulate_condition(source: str, event_payload: dict) -> bool:
         nested = data.get("clickInteraction") or data.get("internalCampaign")
     root = nested if nested is not None else data
     if isinstance(root, dict):
-        from_root = root.get("category") or root.get("subtype")
+        category = str(root.get("category") or data.get("category") or "").lower()
+        subtype = str(root.get("subtype") or data.get("subtype") or "").lower()
     else:
-        from_root = None
-    subtype = str(from_root or data.get("category") or data.get("subtype") or "").lower()
-    return subtype == expected
+        category = str(data.get("category") or "").lower()
+        subtype = str(data.get("subtype") or "").lower()
+    return category in allowed or subtype in allowed
 
 
 def test_scroll_condition_prefers_contract_datalayer_root():
@@ -143,18 +144,18 @@ def test_scroll_condition_rejects_wrong_subtype():
 def test_click_condition_still_passes_for_nested_click_push():
     source = build_datalayer_push_condition_source(_click_contract())
     assert 'data["clickInteraction"]' in source
-    # Filter-key map prefers the site category literal ("CTA click") over the
-    # short blueprint stub ("cta") so Launch scope matches xerabank pushes.
-    assert 'subtype === "cta click"' in source
+    # Site expected_push wins over the filter-key map ("CTA click").
+    assert '"cta"' in source
+    assert "cta click" not in source
     push = {
         "event": "clickInteraction",
-        "clickInteraction": {"category": "CTA click", "subtype": "CTA click"},
+        "clickInteraction": {"category": "cta", "subtype": "cta"},
     }
     assert _simulate_condition(source, push) is True
 
 
-def test_card_click_condition_ignores_mismatched_button_click_payload():
-    """card_click must gate on Card click even when expected_push says Button click."""
+def test_card_click_condition_uses_site_expected_push():
+    """Listen scope prefers crawled category/subtype for every interaction."""
     contract = TrackingContract(
         interaction_filter_key="card_click",
         platform="adobe_launch",
@@ -164,15 +165,14 @@ def test_card_click_condition_ignores_mismatched_button_click_payload():
         expected_datalayer_push={
             "event": "clickInteraction",
             "click": {
-                "label": "Close profile",
-                "subtype": "Button click",
+                "label": "Arun Mehta",
+                "subtype": "Card click",
                 "placement": "Body",
             },
         },
     )
     source = build_datalayer_push_condition_source(contract)
-    assert 'subtype === "card click"' in source
-    assert "button click" not in source
+    assert "card click" in source
     assert (
         _simulate_condition(
             source,
@@ -192,6 +192,172 @@ def test_card_click_condition_ignores_mismatched_button_click_payload():
             },
         )
         is False
+    )
+
+
+def test_card_click_falls_back_to_map_when_expected_push_has_no_category():
+    """Map is only used when the crawled push has neither category nor subtype."""
+    contract = TrackingContract(
+        interaction_filter_key="card_click",
+        platform="adobe_launch",
+        datalayer_event_name="clickInteraction",
+        datalayer_root="click",
+        event_trigger_type="click",
+        expected_datalayer_push={
+            "event": "clickInteraction",
+            "click": {"label": "Arun Mehta", "placement": "Body"},
+        },
+    )
+    source = build_datalayer_push_condition_source(contract)
+    assert "card click" in source
+    assert (
+        _simulate_condition(
+            source,
+            {
+                "event": "clickInteraction",
+                "click": {"subtype": "Card click", "label": "Arun Mehta"},
+            },
+        )
+        is True
+    )
+
+
+def test_dropdown_listen_condition_matches_site_dropdown_payload():
+    """dropdown heal must use live site category/subtype — not the hardcoded map alone.
+
+    Live failure (2026-07-23 xerabank blog): site pushed
+    ``dropdownInteraction`` with ``click.category=Dropdown`` /
+    ``click.subtype=Dropdown menus``, but Auto Heal stamped a map literal that
+    did not match, so proof stayed FAIL after deploy.
+    """
+    contract = TrackingContract(
+        interaction_filter_key="dropdown",
+        platform="adobe_launch",
+        datalayer_event_name="dropdownInteraction",
+        datalayer_root="click",
+        event_trigger_type="click",
+        expected_datalayer_push={
+            "event": "dropdownInteraction",
+            "click": {
+                "subtype": "Dropdown menus",
+                "action": "open",
+                "label": "Help & Support",
+                "category": "Dropdown",
+                "placement": "Header",
+            },
+        },
+    )
+    source = build_datalayer_push_condition_source(contract)
+    assert "dropdown" in source
+    assert "dropdown menus" in source
+    assert "button click" not in source
+    assert (
+        _simulate_condition(
+            source,
+            {
+                "event": "dropdownInteraction",
+                "click": {
+                    "subtype": "Dropdown menus",
+                    "action": "open",
+                    "label": "Help & Support",
+                    "category": "Dropdown",
+                    "placement": "Header",
+                    "regionPath": "/blog.html",
+                },
+            },
+        )
+        is True
+    )
+    # Category-only live push still matches when site category was crawled.
+    assert (
+        _simulate_condition(
+            source,
+            {
+                "event": "dropdownInteraction",
+                "click": {"category": "Dropdown", "label": "Help & Support"},
+            },
+        )
+        is True
+    )
+    assert (
+        _simulate_condition(
+            source,
+            {
+                "event": "dropdownInteraction",
+                "click": {"category": "Button click", "label": "Apply now"},
+            },
+        )
+        is False
+    )
+
+
+@pytest.mark.parametrize(
+    "filter_key,expected_push,live_push,should_pass",
+    [
+        (
+            "button_click",
+            {"click": {"category": "Button click", "label": "Apply"}},
+            {"click": {"category": "Button click", "label": "Apply"}},
+            True,
+        ),
+        (
+            "text_link",
+            {"click": {"subtype": "Text link click", "label": "Learn more"}},
+            {"click": {"subtype": "Text link click", "label": "Learn more"}},
+            True,
+        ),
+        (
+            "click_phone",
+            {"click": {"category": "Phone Click", "label": "+91"}},
+            {"click": {"category": "Phone Click", "label": "+91"}},
+            True,
+        ),
+        (
+            "location",
+            {"click": {"category": "Branch Finder", "subtype": "Location"}},
+            {"click": {"category": "Branch Finder", "label": "Chennai"}},
+            True,
+        ),
+        (
+            "popup",
+            {"click": {"subtype": "Modal interaction", "label": "Close"}},
+            {"click": {"subtype": "Modal interaction", "label": "Close"}},
+            True,
+        ),
+        (
+            "popup",
+            {"click": {"subtype": "Modal interaction", "label": "Close"}},
+            {"click": {"subtype": "CTA click", "label": "Close"}},
+            False,
+        ),
+    ],
+)
+def test_listen_condition_prefers_site_literals_for_all_click_keys(
+    filter_key, expected_push, live_push, should_pass
+):
+    """Every mapped click key gates on crawled site values, not the hardcoded map."""
+    contract = TrackingContract(
+        interaction_filter_key=filter_key,
+        platform="adobe_launch",
+        datalayer_event_name="clickInteraction",
+        datalayer_root="click",
+        event_trigger_type="click",
+        expected_datalayer_push={"event": "clickInteraction", **expected_push},
+    )
+    source = build_datalayer_push_condition_source(contract)
+    # Site literals must appear; map-only CTA click must not override Modal.
+    for payload in expected_push.values():
+        if isinstance(payload, dict):
+            for field in ("category", "subtype"):
+                value = str(payload.get(field) or "").strip()
+                if value:
+                    assert value.lower() in source
+    assert (
+        _simulate_condition(
+            source,
+            {"event": "clickInteraction", **live_push},
+        )
+        is should_pass
     )
 
 
