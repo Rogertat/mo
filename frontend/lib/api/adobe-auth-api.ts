@@ -1,4 +1,4 @@
-import { API_CONFIG } from '../api-config';
+import { API_CONFIG, getAuthRequestHeaders } from '../api-config';
 
 /**
  * Interface for Adobe authentication request
@@ -24,6 +24,200 @@ export interface AdobeAuthResponse {
     scopes: string;
     client_secret: string;
   };
+}
+
+export interface ReactorCompanyOption {
+  id: string;
+  name: string;
+  org_id: string;
+}
+
+export interface ReactorCompaniesResponse {
+  companies: ReactorCompanyOption[];
+  organization_id: string;
+  company_id: string;
+}
+
+export interface AepDatastreamsResponse {
+  sandbox_name: string;
+  datastreams: Array<{ id: string; name: string }>;
+}
+
+/**
+ * Get Adobe authentication token using provided credentials
+ */
+export async function getAdobeAuthToken(authData: AdobeAuthRequest): Promise<AdobeAuthResponse> {
+  const response = await fetch(`${API_CONFIG.BASE_URL}/adobe/auth/token/dynamic`, {
+    method: 'POST',
+    headers: getAuthRequestHeaders(),
+    body: JSON.stringify(authData),
+  });
+
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}));
+    throw new Error(errorData.detail || 'Failed to authenticate with Adobe');
+  }
+
+  return response.json();
+}
+
+/** Discover Launch companies (and org id) after IMS token exchange. */
+export async function listReactorCompanies(input: {
+  access_token: string;
+  api_key: string;
+  ims_org?: string;
+}): Promise<ReactorCompaniesResponse> {
+  const response = await fetch(`${API_CONFIG.BASE_URL}/adobe/reactor/companies/list`, {
+    method: 'POST',
+    headers: getAuthRequestHeaders(),
+    body: JSON.stringify({
+      access_token: input.access_token,
+      api_key: input.api_key,
+      ims_org: input.ims_org || '',
+    }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(
+      typeof data?.detail === 'string' ? data.detail : 'Failed to list Adobe companies'
+    );
+  }
+  return data as ReactorCompaniesResponse;
+}
+
+export interface AepSandboxesResponse {
+  sandboxes: Array<{ name: string; title: string; state: string; type: string }>;
+}
+
+/** List org sandboxes for the AEP connect-form dropdown. */
+export async function listAepSandboxes(input: {
+  access_token: string;
+  api_key: string;
+  ims_org: string;
+}): Promise<AepSandboxesResponse> {
+  const response = await fetch(`${API_CONFIG.BASE_URL}/adobe/aep/sandboxes/list`, {
+    method: 'POST',
+    headers: getAuthRequestHeaders(),
+    body: JSON.stringify(input),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(
+      typeof data?.detail === 'string' ? data.detail : 'Failed to list AEP sandboxes'
+    );
+  }
+  return data as AepSandboxesResponse;
+}
+
+/** List Reactor properties for a company. */
+export async function listReactorProperties(input: {
+  company_id: string;
+  access_token: string;
+  api_key: string;
+  ims_org: string;
+}): Promise<{ data?: unknown }> {
+  const response = await fetch(
+    `${API_CONFIG.BASE_URL}/adobe/reactor/companies/${encodeURIComponent(input.company_id)}/properties/list`,
+    {
+      method: 'POST',
+      headers: getAuthRequestHeaders(),
+      body: JSON.stringify({
+        access_token: input.access_token,
+        api_key: input.api_key,
+        ims_org: input.ims_org,
+      }),
+    }
+  );
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(
+      typeof data?.detail === 'string' ? data.detail : 'Failed to list Adobe properties'
+    );
+  }
+  return data;
+}
+
+/** Create a Launch property for the connect-form. */
+export async function createReactorProperty(input: {
+  company_id: string;
+  access_token: string;
+  api_key: string;
+  ims_org: string;
+  name: string;
+  domains: string[];
+  platform?: string;
+}): Promise<{ property_id: string }> {
+  const response = await fetch(
+    `${API_CONFIG.BASE_URL}/adobe/reactor/companies/${encodeURIComponent(input.company_id)}/properties/create`,
+    {
+      method: 'POST',
+      headers: getAuthRequestHeaders(),
+      body: JSON.stringify({
+        access_token: input.access_token,
+        api_key: input.api_key,
+        ims_org: input.ims_org,
+        name: input.name,
+        domains: input.domains,
+        platform: input.platform || 'web',
+      }),
+    }
+  );
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(
+      typeof data?.detail === 'string' ? data.detail : 'Failed to create Adobe property'
+    );
+  }
+  return { property_id: String(data?.property_id || '') };
+}
+
+/** Fetch property publish environments + Web SDK status. */
+export async function fetchPropertyAepSetup(input: {
+  property_id: string;
+  access_token: string;
+  api_key: string;
+  ims_org: string;
+}): Promise<unknown> {
+  const response = await fetch(
+    `${API_CONFIG.BASE_URL}/adobe/reactor/properties/${encodeURIComponent(input.property_id)}/aep-setup`,
+    {
+      method: 'POST',
+      headers: getAuthRequestHeaders(),
+      body: JSON.stringify({
+        access_token: input.access_token,
+        api_key: input.api_key,
+        ims_org: input.ims_org,
+      }),
+    }
+  );
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(
+      typeof data?.detail === 'string' ? data.detail : 'Failed to load property setup'
+    );
+  }
+  return data;
+}
+
+/** List sandbox datastreams for the AEP connect-form dropdown. */
+export async function listAepDatastreams(input: {
+  access_token: string;
+  api_key: string;
+  ims_org: string;
+  sandbox_name: string;
+}): Promise<AepDatastreamsResponse> {
+  const response = await fetch(`${API_CONFIG.BASE_URL}/adobe/aep/datastreams/list`, {
+    method: 'POST',
+    headers: getAuthRequestHeaders(),
+    body: JSON.stringify(input),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(
+      typeof data?.detail === 'string' ? data.detail : 'Failed to list AEP datastreams'
+    );
+  }
+  return data as AepDatastreamsResponse;
 }
 
 /**
@@ -52,33 +246,6 @@ export interface AdobePropertyResponse {
     links: any;
     meta: any;
   };
-}
-
-/**
- * Get Adobe authentication token using provided credentials
- * @param authData Authentication data
- * @returns Promise with authentication response
- */
-export async function getAdobeAuthToken(authData: AdobeAuthRequest): Promise<AdobeAuthResponse> {
-  try {
-    const response = await fetch(`${API_CONFIG.BASE_URL}/api/adobe/auth/token/dynamic`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(authData),
-    });
-
-    if (!response.ok) {
-      const errorData = await response.json();
-      throw new Error(errorData.detail || 'Failed to authenticate with Adobe');
-    }
-
-    return await response.json();
-  } catch (error) {
-    console.error('Error authenticating with Adobe:', error);
-    throw error;
-  }
 }
 
 /**

@@ -48,6 +48,7 @@ _ADOBE_KEY_MAP = {
     "scopes": "scope",
     "propertyId": "property_id",
     "propertyName": "property_name",
+    "propertyMode": "property_mode",
     "extensionId": "extension_id",
     "reportSuiteDev": "report_suite_dev",
     "reportSuiteStaging": "report_suite_staging",

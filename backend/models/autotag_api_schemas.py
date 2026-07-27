@@ -223,6 +223,13 @@ class GtmListContainersRequest(BaseModel):
     account_id: str
     usage_context: Optional[str] = None
 
+class GtmListWorkspacesRequest(BaseModel):
+    client_id: str
+    client_secret: str
+    refresh_token: str
+    account_id: str
+    container_id: str
+
 class GtmListClientsRequest(BaseModel):
     client_id: str
     client_secret: str

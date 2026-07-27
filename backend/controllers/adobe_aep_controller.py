@@ -16,7 +16,7 @@ from middleware.rbac import require_admin_user
 
 logger = logging.getLogger(__name__)
 
-from models.adobe_aep_schemas import AdobeOAuthTokenResponse, RuleAttributes, RuleRequest, RuleData, PropertyAttributes, PropertyRequest, PropertyData, PropertyResponseAttributes, PropertyResponse, CreatePropertyRequest, AdobeFormatPropertyRequest, DynamicPropertyParams, DynamicPropertyRequest, DynamicAdobeFormatPropertyRequest, PropertyWithExtensionsRequest, AdobeFormatWithExtensionsRequest, PropertyWithExtensionsResponse, ExtensionTemplate, ExtensionCreationResult, ExtensionBatchRequest, ExtensionBatchResponse, TokenRequestParams, ReactorListPropertiesBody, AepListSchemasBody, DataElementAttributes, DataElementRelationshipExtension, DataElementRelationships, DataElementRequest, DataElementData, SimpleDataElementRequest, DynamicDataElementRequest, BulkDataElementItem, BulkDataElementRequest, BulkDataElementDynamicRequest, DataElementCreationResult, BulkDataElementResponse, DataElementTemplate, RuleWithCredentialsRequest, LaunchSetupSummaryBody
+from models.adobe_aep_schemas import AdobeOAuthTokenResponse, RuleAttributes, RuleRequest, RuleData, PropertyAttributes, PropertyRequest, PropertyData, PropertyResponseAttributes, PropertyResponse, CreatePropertyRequest, AdobeFormatPropertyRequest, DynamicPropertyParams, DynamicPropertyRequest, DynamicAdobeFormatPropertyRequest, PropertyWithExtensionsRequest, AdobeFormatWithExtensionsRequest, PropertyWithExtensionsResponse, ExtensionTemplate, ExtensionCreationResult, ExtensionBatchRequest, ExtensionBatchResponse, TokenRequestParams, ReactorAuthBody, ReactorCreatePropertyBody, ReactorListPropertiesBody, AepListSchemasBody, DataElementAttributes, DataElementRelationshipExtension, DataElementRelationships, DataElementRequest, DataElementData, SimpleDataElementRequest, DynamicDataElementRequest, BulkDataElementItem, BulkDataElementRequest, BulkDataElementDynamicRequest, DataElementCreationResult, BulkDataElementResponse, DataElementTemplate, RuleWithCredentialsRequest, LaunchSetupSummaryBody
 router = APIRouter(
     prefix="/api/adobe",
     tags=["Adobe AEP Integration"],
@@ -55,11 +55,13 @@ from core.platform.launch.auth_client import AdobeAuthService, token_storage
 from core.platform.launch.configure_client import (
     create_reactor_property,
     get_autotag_config,
+    reactor_list_companies,
     reactor_list_company_properties,
 )
 from core.platform.aep_websdk.configure_client import (
     get_property_aep_setup as fetch_property_aep_setup,
     list_datastreams,
+    list_sandboxes,
     list_tenant_schemas,
 )
 from core.platform.launch.deploy_client import (
@@ -97,6 +99,12 @@ async def get_access_token_dynamic(token_params: TokenRequestParams):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.post("/reactor/companies/list")
+async def list_reactor_companies(body: ReactorAuthBody):
+    """List Launch companies for org/company discovery after IMS token exchange."""
+    return await reactor_list_companies(body.access_token, body.api_key, body.ims_org)
+
+
 @router.get("/reactor/companies/{company_id}/properties/list")
 async def list_reactor_company_properties_get(
     company_id: str,
@@ -123,6 +131,34 @@ async def list_reactor_company_properties(
         body.api_key,
         body.ims_org,
     )
+
+
+@router.post("/reactor/companies/{company_id}/properties/create")
+async def create_reactor_company_property(
+    company_id: str,
+    body: ReactorCreatePropertyBody,
+):
+    """Create a Launch property for the connect-form (body auth, avoids session cookies)."""
+    result = await create_reactor_property(
+        company_id=company_id,
+        bearer_token=body.access_token,
+        api_key=body.api_key,
+        name=body.name,
+        domains=body.domains,
+        platform=body.platform or "web",
+        ims_org=body.ims_org,
+    )
+    data = result.get("data") if isinstance(result, dict) else None
+    property_id = ""
+    if isinstance(data, dict):
+        property_id = str(data.get("id") or "").strip()
+    return {"property_id": property_id, "data": data}
+
+
+@router.post("/aep/sandboxes/list")
+async def list_aep_sandboxes(body: ReactorListPropertiesBody):
+    """List org sandboxes for the connect-form dropdown (read-only Platform GET)."""
+    return await list_sandboxes(body.access_token, body.api_key, body.ims_org)
 
 
 @router.post("/aep/schemas/list")
