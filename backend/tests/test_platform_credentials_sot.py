@@ -7,6 +7,7 @@ from sqlmodel.pool import StaticPool
 
 from core.configuration import app_integrations as svc
 from core.configuration.platform_credentials import (
+    ensure_autotag_configure_for_heal,
     get_connected_credentials,
     merge_schema_with_integration,
     normalize_adobe_credentials,
@@ -15,6 +16,9 @@ from core.configuration.platform_credentials import (
     require_connected_credentials,
 )
 from fastapi import HTTPException
+from models import AutotagConfigureDB, ProjectDB
+from models.app_integration import AppIntegrationConnectionDB, AppIntegrationLogDB
+import json
 import pytest
 
 
@@ -88,3 +92,47 @@ def test_connected_credentials_used_for_merge():
     status = platform_connection_status(db)
     assert status["platforms"]["adobe_launch"]["connected"] is True
     assert status["platforms"]["gtm"]["connected"] is False
+
+
+def test_ensure_autotag_configure_for_aep_creates_from_app_integrations():
+    """AEP Auto Heal can seed a project config when App Integrations is connected."""
+    db = _session()
+    for model in (
+        ProjectDB,
+        AutotagConfigureDB,
+        AppIntegrationConnectionDB,
+        AppIntegrationLogDB,
+    ):
+        model.__table__.create(bind=db.get_bind(), checkfirst=True)
+
+    db.add(ProjectDB(id=598, title="Xerabankaep", project_name="Xerabankaep"))
+    db.commit()
+
+    svc.connect_integration(
+        db,
+        integration_key="adobe_experience_platform",
+        credentials={
+            "clientId": "aep-cid",
+            "clientSecret": "aep-sec",
+            "organizationId": "aep-org@AdobeOrg",
+            "companyId": "COaep",
+            "propertyId": "PRaep123",
+            "xSandboxName": "xerago3",
+            "datastreamId": "11111111-2222-3333-4444-555555555555",
+        },
+    )
+
+    row = ensure_autotag_configure_for_heal(db, project_id=598, platform="aep_websdk")
+    assert row.id is not None
+    assert row.project_id == 598
+    assert row.auto_tag_status == "configured"
+
+    schema = json.loads(row.auto_tag_schema_details or "{}")
+    assert schema["client_id"] == "aep-cid"
+    assert schema["organization_id"] == "aep-org@AdobeOrg"
+    assert schema["property_id"] == "PRaep123"
+    assert schema["x_sandbox_name"] == "xerago3"
+    assert schema["datastream_id"] == "11111111-2222-3333-4444-555555555555"
+
+    reused = ensure_autotag_configure_for_heal(db, project_id=598, platform="aep_websdk")
+    assert reused.id == row.id

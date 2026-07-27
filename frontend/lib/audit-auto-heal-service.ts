@@ -346,16 +346,61 @@ function buildAepHealRequestBody(
   }
 }
 
-/** Resolve the AEP configuration id the heal (and its preview) runs against. */
+/**
+ * Resolve the AEP configuration id the heal (and its preview) runs against.
+ * Parity with Adobe Launch: if the project has no autotag_configure row yet but
+ * App Integrations adobe_experience_platform is connected, create one from those
+ * credentials so Auto Heal is not blocked on a prior Configure visit.
+ */
 async function resolveAepHealConfigId(projectId: number): Promise<number> {
-  const autotagRes = await getAutotagByProject(projectId)
-  const latestConfig = autotagRes?.configurations?.[0]
-  if (!latestConfig?.id) {
+  let autotagRes = await getAutotagByProject(projectId)
+  let latestConfig = autotagRes?.configurations?.[0]
+  if (latestConfig?.id) {
+    return Number(latestConfig.id)
+  }
+
+  const platformStatus = await fetchPlatformIntegrationStatus().catch(() => null)
+  const aepConnected =
+    platformStatus?.platforms?.adobe_experience_platform?.connected === true
+  logHealConnection("aep_websdk", "heal start — App Integrations status", {
+    projectId,
+    connected: aepConnected,
+    status: platformStatus?.platforms?.adobe_experience_platform?.status ?? null,
+  })
+
+  if (!aepConnected) {
     throw new Error(
-      "AEP Web SDK configuration not found. Connect AEP Web SDK before Auto Heal."
+      "AEP Web SDK configuration not found. Connect AEP Web SDK under Configuration → App Integrations before Auto Heal."
     )
   }
-  return Number(latestConfig.id)
+
+  logHealConnection("aep_websdk", "no project config — ensuring from App Integrations", {
+    projectId,
+  })
+  try {
+    const ensured = await ensureHealAutotagConfig({
+      projectId,
+      platform: "aep_websdk",
+    })
+    autotagRes = await getAutotagByProject(projectId)
+    latestConfig = autotagRes?.configurations?.[0]
+    const configId = Number(latestConfig?.id || ensured?.config_id || 0)
+    if (configId > 0) {
+      logHealConnection("aep_websdk", "ensured project heal config", { configId })
+      return configId
+    }
+  } catch (error) {
+    logHealConnection("aep_websdk", "ensure heal config failed", {
+      error: error instanceof Error ? error.message : String(error),
+    })
+    if (error instanceof Error && error.message.trim()) {
+      throw error
+    }
+  }
+
+  throw new Error(
+    "No Auto-Tag configuration found for this project. Connect AEP Web SDK under Configuration → App Integrations, then retry Auto Heal."
+  )
 }
 
 /**
@@ -737,10 +782,14 @@ export async function runAuditAutoHealDeploy(
     deployPlatform === "gtm"
       ? selectGtmHealAutotagConfiguration(autotagRes?.configurations)
       : null
-  const latestConfig =
+  let latestConfig =
     gtmConfig != null
       ? { id: gtmConfig.id, auto_tag_project_details: undefined }
       : autotagRes?.configurations?.[0]
+  // AEP parity with Adobe Launch: seed a project config from App Integrations when missing.
+  if (deployPlatform === "aep_websdk" && !latestConfig?.id) {
+    latestConfig = { id: await resolveAepHealConfigId(projectId) }
+  }
   if (!latestConfig?.id) {
     const label =
       deployPlatform === "gtm"
