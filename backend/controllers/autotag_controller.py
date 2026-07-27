@@ -179,7 +179,7 @@ data_processor = SimpleDataProcessor()
 
 logger = logging.getLogger(__name__)
 
-from models.autotag_api_schemas import DynamicImplementationRequest, OAuthRequest, GtmSchemaDetails, GtmConfigureRequest, GtmTriggerImplementationRequest, AdobeTriggerImplementationRequest, AdobeHealImpactRequest, AdobeHealVerificationRequest, AdobeHealValidationLogRequest, AdobeHealRuntimeProofRequest, AdobeSendBeaconPreviewRequest, GtmRollbackRequest, AdobeRollbackRequest, AepTriggerImplementationRequest, AepHealPreviewRequest, AepHealRuntimeProofRequest, AepRollbackRequest, GtmOAuthStartRequest, GtmOAuthExchangeRequest, GtmApiCredentialsBody, GtmListContainersRequest, GtmListClientsRequest, PropertyCreateRequest, ExtensionCreateRequest, ReportSuites, AutotagProcess, ComprehensiveExtensionRequest, ExtensionResult, ComprehensiveExtensionResponse, BackgroundExtensionRequest, BackgroundExtensionResponse, ExtensionProgressUpdate
+from models.autotag_api_schemas import DynamicImplementationRequest, OAuthRequest, GtmSchemaDetails, GtmConfigureRequest, GtmTriggerImplementationRequest, AdobeTriggerImplementationRequest, AdobeHealImpactRequest, AdobeHealVerificationRequest, AdobeHealValidationLogRequest, AdobeHealRuntimeProofRequest, AdobeSendBeaconPreviewRequest, GtmRollbackRequest, AdobeRollbackRequest, AepTriggerImplementationRequest, AepHealPreviewRequest, AepHealRuntimeProofRequest, AepRollbackRequest, GtmOAuthStartRequest, GtmOAuthExchangeRequest, GtmApiCredentialsBody, GtmListContainersRequest, GtmListWorkspacesRequest, GtmListClientsRequest, PropertyCreateRequest, ExtensionCreateRequest, ReportSuites, AutotagProcess, ComprehensiveExtensionRequest, ExtensionResult, ComprehensiveExtensionResponse, BackgroundExtensionRequest, BackgroundExtensionResponse, ExtensionProgressUpdate
 router = APIRouter(prefix="/api/autotag", tags=["Autotag Configuration"])
 
 from core.constants.autotag import (
@@ -2507,7 +2507,12 @@ async def save_autotag_configuration(
                 auto_tag_schema_details = merge_schema_with_integration(
                     schema_dict, _int_creds
                 )
-            else:
+            elif not (
+                str(schema_dict.get("client_id") or "").strip()
+                and str(schema_dict.get("client_secret") or "").strip()
+                and str(schema_dict.get("organization_id") or "").strip()
+                and str(schema_dict.get("company_id") or "").strip()
+            ):
                 raise HTTPException(
                     status_code=428,
                     detail=(
@@ -2545,16 +2550,17 @@ async def save_autotag_configuration(
             )
 
         property_mode = str(auto_tag_schema_details.get("property_mode") or "").strip().lower()
-        if property_mode == "existing":
-            property_id = resolve_configured_launch_property_id(auto_tag_schema_details)
-            if not is_usable_launch_property_id(property_id):
-                raise HTTPException(
-                    status_code=400,
-                    detail=(
-                        "Select an existing Adobe Launch property before saving. "
-                        "Auto Heal deploys to a connected Reactor property id (PR…), not a property name."
-                    ),
-                )
+        property_id = resolve_configured_launch_property_id(auto_tag_schema_details)
+        has_launch_property = is_usable_launch_property_id(property_id)
+        if property_mode == "existing" and not has_launch_property:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Select an existing Adobe Launch property before saving. "
+                    "Auto Heal deploys to a connected Reactor property id (PR…), not a property name."
+                ),
+            )
+        if property_mode in ("existing", "new") and has_launch_property:
             launch_credentials = resolve_adobe_credentials_from_storage(auto_tag_schema_details)
             await AutotagService().verify_launch_deploy_access(
                 launch_credentials,
@@ -2668,7 +2674,7 @@ async def save_autotag_configuration(
                     "created": bool(schema_result.get("created")),
                     "source": schema_result.get("source"),
                 }
-        elif property_mode == "new":
+        elif property_mode == "new" and not has_launch_property:
             auto_tag_schema_details["property_id"] = ""
             auto_tag_schema_details["selected_existing_property"] = ""
 
@@ -2970,6 +2976,62 @@ async def gtm_list_containers(
     except Exception as e:
         logger.error(f"gtm_list_containers failed: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to list GTM containers: {str(e)}")
+
+
+@router.post("/gtm/list-workspaces", response_model=Dict[str, Any])
+async def gtm_list_workspaces(
+    body: GtmListWorkspacesRequest,
+    _: UserDB = Depends(require_connect_admin_user),
+):
+    """List workspaces for a GTM container."""
+    try:
+        account_id = (body.account_id or "").strip()
+        container_id = (body.container_id or "").strip()
+        if not account_id:
+            raise HTTPException(status_code=400, detail="account_id is required")
+        if not container_id:
+            raise HTTPException(status_code=400, detail="container_id is required")
+        access_token = await _gtm_access_token_from_refresh(
+            body.client_id,
+            body.client_secret,
+            body.refresh_token,
+        )
+        url = (
+            f"https://tagmanager.googleapis.com/tagmanager/v2/accounts/{account_id}"
+            f"/containers/{container_id}/workspaces"
+        )
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.get(
+                url,
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+        payload = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        if resp.status_code != 200:
+            err = payload.get("error", {}).get("message") if isinstance(payload.get("error"), dict) else payload.get("error")
+            raise HTTPException(
+                status_code=resp.status_code if 400 <= resp.status_code < 600 else 502,
+                detail=err or resp.text or "Failed to list GTM workspaces",
+            )
+        raw_list = payload.get("workspace", []) or []
+        workspaces = []
+        for w in raw_list:
+            wid = str(w.get("workspaceId", "") or "").strip()
+            if not wid:
+                continue
+            wname = (w.get("name") or "").strip() or wid
+            workspaces.append(
+                {
+                    "workspace_id": wid,
+                    "name": wname,
+                    "label": f"{wname} ({wid})",
+                }
+            )
+        return {"workspaces": workspaces}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"gtm_list_workspaces failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to list GTM workspaces: {str(e)}")
 
 
 @router.post("/gtm/list-clients", response_model=Dict[str, Any])

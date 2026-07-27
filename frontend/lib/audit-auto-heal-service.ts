@@ -589,6 +589,16 @@ export async function runAuditAutoHealDeploy(
       options?.scenarioIds || []
     )
 
+    const savedPublishEnvironment = String(
+      healableConfig.schema?.launch_embed_environment ||
+        healableConfig.schema?.launchEmbedEnvironment ||
+        ""
+    ).trim()
+    const publishEnvironment =
+      options?.publishEnvironment ||
+      savedPublishEnvironment ||
+      "staging"
+
     const triggerResp = await fetch(
       `${API_CONFIG.AUTOTAG_API_BASE}/adobe/trigger-implementation`,
       {
@@ -627,7 +637,7 @@ export async function runAuditAutoHealDeploy(
           })),
           scoped_project_data: scopedProjectData,
           auto_verify: shouldRequestHealProof("adobe_launch"),
-          publish_environment: options?.publishEnvironment || "development",
+          publish_environment: publishEnvironment,
           original_audit_id: options?.originalAuditId,
           audit_session_id: options?.auditSessionId,
           define_goals_contract_confirmed: options?.defineGoalsContractConfirmed === true,

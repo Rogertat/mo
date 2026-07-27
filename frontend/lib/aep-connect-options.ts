@@ -2,6 +2,9 @@
  * (property environments, property-bound datastreams from Web SDK extension).
  * Backed by POST /api/adobe/reactor/properties/{id}/aep-setup. */
 
+export type AepSandboxOption = { name: string; title: string; state: string; type: string }
+export type AepSandboxesResult = { sandboxes: AepSandboxOption[] }
+
 export type AepSchemaOption = { id: string; title: string; version: string }
 export type AepEnvironmentOption = {
   id: string
@@ -24,6 +27,35 @@ export type AepSetupResult = {
 
 function asString(value: unknown): string {
   return value == null ? "" : String(value).trim()
+}
+
+export function parseAepSandboxesResponse(res: unknown): AepSandboxesResult {
+  const body = (res ?? {}) as { sandboxes?: unknown }
+  const sandboxes: AepSandboxOption[] = []
+  if (Array.isArray(body.sandboxes)) {
+    for (const raw of body.sandboxes) {
+      if (!raw || typeof raw !== "object") continue
+      const row = raw as { name?: unknown; title?: unknown; state?: unknown; type?: unknown }
+      const name = asString(row.name)
+      if (!name) continue
+      sandboxes.push({
+        name,
+        title: asString(row.title) || name,
+        state: asString(row.state),
+        type: asString(row.type),
+      })
+    }
+  }
+  return { sandboxes }
+}
+
+export function sandboxOptionLabel(sandbox: AepSandboxOption): string {
+  const detail = sandbox.title && sandbox.title !== sandbox.name ? sandbox.title : sandbox.type
+  return detail ? `${sandbox.name} — ${detail}` : sandbox.name
+}
+
+export function autoSelectSandboxName(sandboxes: AepSandboxOption[]): string {
+  return sandboxes.length === 1 ? sandboxes[0].name : ""
 }
 
 export function parseAepSchemasResponse(res: unknown): AepSchemasResult {
@@ -145,6 +177,97 @@ export function autoSelectEnvironmentId(
 
 export function autoSelectDatastreamId(datastreams: AepDatastreamOption[]): string {
   return datastreams.length === 1 ? datastreams[0].id : ""
+}
+
+function normalizeMatchName(value: string): string {
+  return value
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/\s*-\s*datastream$/i, "")
+    .replace(/\s*datastream$/i, "")
+}
+
+/** Tokens from Launch property names such as `01|example.com|web`. */
+export function extractPropertyNameTokens(propertyName: string): string[] {
+  const tokens = new Set<string>()
+  const trimmed = propertyName.trim()
+  if (!trimmed) return []
+
+  tokens.add(normalizeMatchName(trimmed))
+
+  const pipeParts = trimmed.split("|").map((part) => part.trim()).filter(Boolean)
+  if (pipeParts.length >= 2) {
+    tokens.add(normalizeMatchName(pipeParts[0].replace(/^01$/i, "")))
+    tokens.add(normalizeMatchName(pipeParts[1]))
+    if (pipeParts[2]) tokens.add(normalizeMatchName(pipeParts[2]))
+    tokens.add(normalizeMatchName(pipeParts.slice(1).join(" ")))
+  }
+
+  const withoutPrefix = trimmed.replace(/^01\|/i, "").replace(/\|/g, " ")
+  tokens.add(normalizeMatchName(withoutPrefix))
+
+  return [...tokens].filter((token) => token.length >= 2)
+}
+
+/** Match a sandbox datastream to a Launch property name. Returns id or "". */
+export function matchDatastreamForPropertyName(
+  propertyName: string,
+  datastreams: AepDatastreamOption[]
+): string {
+  const name = propertyName.trim()
+  if (!name || !datastreams.length) return ""
+
+  const propertyNorm = normalizeMatchName(name)
+  const exact = datastreams.filter((stream) => normalizeMatchName(stream.name) === propertyNorm)
+  if (exact.length === 1) return exact[0].id
+
+  const tokens = extractPropertyNameTokens(name)
+  const tokenMatches = datastreams.filter((stream) => {
+    const streamNorm = normalizeMatchName(stream.name)
+    if (!streamNorm) return false
+    return tokens.some((token) => {
+      if (token.length < 3) return streamNorm === token
+      return streamNorm.includes(token) || token.includes(streamNorm)
+    })
+  })
+  if (tokenMatches.length === 1) return tokenMatches[0].id
+
+  if (tokenMatches.length > 1) {
+    const strong = tokenMatches.filter((stream) => {
+      const streamNorm = normalizeMatchName(stream.name)
+      return tokens.some((token) => token.length >= 3 && streamNorm === token)
+    })
+    if (strong.length === 1) return strong[0].id
+  }
+
+  return autoSelectDatastreamId(datastreams)
+}
+
+export function resolveDatastreamForProperty(input: {
+  propertyName: string
+  datastreams: AepDatastreamOption[]
+  propertyBoundId?: string
+  currentSelection?: string
+}): string {
+  const { propertyName, datastreams, propertyBoundId, currentSelection } = input
+  if (!datastreams.length) return ""
+
+  if (
+    currentSelection &&
+    datastreams.some((stream) => stream.id === currentSelection)
+  ) {
+    return currentSelection
+  }
+
+  if (
+    propertyBoundId &&
+    datastreams.some((stream) => stream.id === propertyBoundId)
+  ) {
+    return propertyBoundId
+  }
+
+  return matchDatastreamForPropertyName(propertyName, datastreams)
 }
 
 /** Resolve the datastream id bound on the property's Web SDK extension for a publish environment. */
