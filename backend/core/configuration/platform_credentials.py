@@ -121,6 +121,84 @@ def normalize_gtm_credentials(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     return _normalize_keys(dict(raw or {}), _GTM_KEY_MAP)
 
 
+async def enrich_gtm_credentials_with_resources(
+    credentials: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Resolve/create GTM container + workspace IDs when only names are provided."""
+    creds = normalize_gtm_credentials(credentials)
+    client_id = str(creds.get("gtm_client_id") or "").strip()
+    client_secret = str(creds.get("gtm_client_secret") or "").strip()
+    refresh_token = str(creds.get("gtm_refresh_token") or "").strip()
+    account_id = str(creds.get("gtm_account_id") or "").strip()
+    container_id = str(creds.get("gtm_container_id") or "").strip()
+    container_name = str(creds.get("gtm_container_name") or "").strip()
+    workspace_id = str(creds.get("gtm_workspace_id") or "").strip()
+    workspace_name = str(creds.get("gtm_workspace_name") or "").strip()
+    deploy_type = str(creds.get("gtm_deploy_type") or "client").strip() or "client"
+    tagging_url = str(creds.get("gtm_server_tagging_url") or "").strip()
+
+    if not account_id:
+        raise ValueError("GTM account ID is required")
+    if not container_id and not container_name:
+        raise ValueError("Either GTM container ID or container name is required")
+    if not workspace_id and not workspace_name:
+        raise ValueError("Either GTM workspace ID or workspace name is required")
+
+    # Token helper lives on the autotag controller; keep a local exchange here to avoid cycles.
+    import httpx
+
+    from core.platform.gtm.resource_resolve import (
+        resolve_or_create_container,
+        resolve_or_create_workspace,
+    )
+
+    token_url = "https://oauth2.googleapis.com/token"
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        token_resp = await client.post(
+            token_url,
+            data={
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "refresh_token": refresh_token,
+                "grant_type": "refresh_token",
+            },
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        token_data = (
+            token_resp.json()
+            if token_resp.headers.get("content-type", "").startswith("application/json")
+            else {}
+        )
+    if token_resp.status_code != 200 or not token_data.get("access_token"):
+        err = token_data.get("error_description") or token_data.get("error") or token_resp.text
+        raise ValueError(f"Failed to obtain GTM access token: {err}")
+    access_token = str(token_data["access_token"])
+
+    container = await resolve_or_create_container(
+        access_token=access_token,
+        account_id=account_id,
+        container_id=container_id or None,
+        container_name=container_name or None,
+        deploy_type=deploy_type,
+        tagging_server_url=tagging_url or None,
+    )
+    creds["gtm_container_id"] = container["container_id"]
+    if container.get("name"):
+        creds["gtm_container_name"] = container["name"]
+
+    workspace = await resolve_or_create_workspace(
+        access_token=access_token,
+        account_id=account_id,
+        container_id=str(container["container_id"]),
+        workspace_id=workspace_id or None,
+        workspace_name=workspace_name or None,
+    )
+    creds["gtm_workspace_id"] = workspace["workspace_id"]
+    if workspace.get("name"):
+        creds["gtm_workspace_name"] = workspace["name"]
+    return creds
+
+
 def _mask_id(value: Any, *, keep: int = 8) -> str:
     text = str(value or "").strip()
     if not text:

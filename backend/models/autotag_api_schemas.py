@@ -230,6 +230,25 @@ class GtmListWorkspacesRequest(BaseModel):
     account_id: str
     container_id: str
 
+class GtmResolveContainerRequest(BaseModel):
+    client_id: str
+    client_secret: str
+    refresh_token: str
+    account_id: str
+    container_id: Optional[str] = None
+    container_name: Optional[str] = None
+    deploy_type: Optional[str] = "client"
+    tagging_server_url: Optional[str] = None
+
+class GtmResolveWorkspaceRequest(BaseModel):
+    client_id: str
+    client_secret: str
+    refresh_token: str
+    account_id: str
+    container_id: str
+    workspace_id: Optional[str] = None
+    workspace_name: Optional[str] = None
+
 class GtmListClientsRequest(BaseModel):
     client_id: str
     client_secret: str

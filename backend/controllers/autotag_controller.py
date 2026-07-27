@@ -179,7 +179,7 @@ data_processor = SimpleDataProcessor()
 
 logger = logging.getLogger(__name__)
 
-from models.autotag_api_schemas import DynamicImplementationRequest, OAuthRequest, GtmSchemaDetails, GtmConfigureRequest, GtmTriggerImplementationRequest, AdobeTriggerImplementationRequest, AdobeHealImpactRequest, AdobeHealVerificationRequest, AdobeHealValidationLogRequest, AdobeHealRuntimeProofRequest, AdobeSendBeaconPreviewRequest, GtmRollbackRequest, AdobeRollbackRequest, AepTriggerImplementationRequest, AepHealPreviewRequest, AepHealRuntimeProofRequest, AepRollbackRequest, GtmOAuthStartRequest, GtmOAuthExchangeRequest, GtmApiCredentialsBody, GtmListContainersRequest, GtmListWorkspacesRequest, GtmListClientsRequest, PropertyCreateRequest, ExtensionCreateRequest, ReportSuites, AutotagProcess, ComprehensiveExtensionRequest, ExtensionResult, ComprehensiveExtensionResponse, BackgroundExtensionRequest, BackgroundExtensionResponse, ExtensionProgressUpdate
+from models.autotag_api_schemas import DynamicImplementationRequest, OAuthRequest, GtmSchemaDetails, GtmConfigureRequest, GtmTriggerImplementationRequest, AdobeTriggerImplementationRequest, AdobeHealImpactRequest, AdobeHealVerificationRequest, AdobeHealValidationLogRequest, AdobeHealRuntimeProofRequest, AdobeSendBeaconPreviewRequest, GtmRollbackRequest, AdobeRollbackRequest, AepTriggerImplementationRequest, AepHealPreviewRequest, AepHealRuntimeProofRequest, AepRollbackRequest, GtmOAuthStartRequest, GtmOAuthExchangeRequest, GtmApiCredentialsBody, GtmListContainersRequest, GtmListWorkspacesRequest, GtmResolveContainerRequest, GtmResolveWorkspaceRequest, GtmListClientsRequest, PropertyCreateRequest, ExtensionCreateRequest, ReportSuites, AutotagProcess, ComprehensiveExtensionRequest, ExtensionResult, ComprehensiveExtensionResponse, BackgroundExtensionRequest, BackgroundExtensionResponse, ExtensionProgressUpdate
 router = APIRouter(prefix="/api/autotag", tags=["Autotag Configuration"])
 
 from core.constants.autotag import (
@@ -3032,6 +3032,69 @@ async def gtm_list_workspaces(
     except Exception as e:
         logger.error(f"gtm_list_workspaces failed: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to list GTM workspaces: {str(e)}")
+
+
+@router.post("/gtm/resolve-container", response_model=Dict[str, Any])
+async def gtm_resolve_container(
+    body: GtmResolveContainerRequest,
+    _: UserDB = Depends(require_connect_admin_user),
+):
+    """Reuse an existing GTM container or create one by name."""
+    try:
+        from core.platform.gtm.resource_resolve import resolve_or_create_container
+
+        access_token = await _gtm_access_token_from_refresh(
+            body.client_id,
+            body.client_secret,
+            body.refresh_token,
+        )
+        result = await resolve_or_create_container(
+            access_token=access_token,
+            account_id=body.account_id,
+            container_id=body.container_id,
+            container_name=body.container_name,
+            deploy_type=(body.deploy_type or "client").strip() or "client",
+            tagging_server_url=body.tagging_server_url,
+        )
+        return result
+    except HTTPException:
+        raise
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"gtm_resolve_container failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to resolve GTM container: {str(e)}")
+
+
+@router.post("/gtm/resolve-workspace", response_model=Dict[str, Any])
+async def gtm_resolve_workspace(
+    body: GtmResolveWorkspaceRequest,
+    _: UserDB = Depends(require_connect_admin_user),
+):
+    """Reuse an existing GTM workspace or create one by name."""
+    try:
+        from core.platform.gtm.resource_resolve import resolve_or_create_workspace
+
+        access_token = await _gtm_access_token_from_refresh(
+            body.client_id,
+            body.client_secret,
+            body.refresh_token,
+        )
+        result = await resolve_or_create_workspace(
+            access_token=access_token,
+            account_id=body.account_id,
+            container_id=body.container_id,
+            workspace_id=body.workspace_id,
+            workspace_name=body.workspace_name,
+        )
+        return result
+    except HTTPException:
+        raise
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"gtm_resolve_workspace failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to resolve GTM workspace: {str(e)}")
 
 
 @router.post("/gtm/list-clients", response_model=Dict[str, Any])
