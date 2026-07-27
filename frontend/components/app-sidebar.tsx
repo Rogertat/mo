@@ -135,25 +135,15 @@ export function AppSidebar() {
       icon: Blocks,
       matchPaths: ["/configuration"],
     },
+    {
+      title: "Settings",
+      url: "/settings",
+      icon: Settings,
+      matchPaths: ["/settings"],
+    },
   ]
 
-  const settingsItem = {
-    title: "Settings",
-    url: "/settings",
-    icon: Settings,
-    matchPaths: ["/settings"],
-  }
-
-  const iconAlignmentClasses: Record<string, string> = {
-    Dashboard: "",
-    Audit: "",
-    Approvals: "",
-    "My Requests": "",
-    Configuration: "",
-    Settings: "-translate-x-1.5",
-  }
-
-  const isMenuItemActive = (item: typeof menuItems[0] | typeof settingsItem) => {
+  const isMenuItemActive = (item: SidebarNavItem) => {
     if (item.url === "/" && pathname === "/") {
       return true
     }
@@ -207,11 +197,9 @@ export function AppSidebar() {
                     className="data-[active=true]:text-primary hover:bg-transparent transition-colors duration-200 rounded-lg h-11 px-3"
                   >
                     <Link to={item.url} onClick={() => handleNavItemClick(item)}>
-                      <span className="inline-flex h-4 w-4 items-center justify-center">
+                      <span className="inline-flex size-4 shrink-0 items-center justify-center">
                         <item.icon
-                          className={`h-4 w-4 ${iconAlignmentClasses[item.title] || ""} ${
-                            isMenuItemActive(item) ? "text-primary" : ""
-                          }`}
+                          className={`size-4 ${isMenuItemActive(item) ? "text-primary" : ""}`}
                         />
                       </span>
                       <span
@@ -236,61 +224,30 @@ export function AppSidebar() {
       </SidebarContent>
 
       <SidebarFooter>
-        <div className="border-t border-border/40">
-          <div className={`${collapsed ? "px-2 py-2" : "px-2 py-2"}`}>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  isActive={isMenuItemActive(settingsItem)}
-                  className="data-[active=true]:text-primary hover:bg-transparent transition-colors duration-200 rounded-lg h-11 px-3"
-                >
-                  <Link to={settingsItem.url} onClick={() => handleNavItemClick(settingsItem)}>
-                    <span className="inline-flex h-4 w-4 items-center justify-center">
-                      <Settings
-                        className={`h-4 w-4 ${iconAlignmentClasses.Settings} ${
-                          isMenuItemActive(settingsItem) ? "text-primary" : ""
-                        }`}
-                      />
-                    </span>
-                    <span
-                      className={`text-sm font-medium ${
-                        isMenuItemActive(settingsItem) ? "text-primary" : ""
-                      }`}
-                    >
-                      {settingsItem.title}
-                    </span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </div>
-
-          <div className={`border-t border-border/40 ${collapsed ? "py-3 px-2" : "p-3"}`}>
-            <div className={`flex items-center ${collapsed ? "justify-center" : "gap-3"}`}>
-              <div
-                className={`${
-                  collapsed ? "w-6 h-6" : "w-8 h-8"
-                } rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0 border border-primary/20`}
-              >
-                <span className={`text-primary font-semibold ${collapsed ? "text-xs" : "text-sm"}`}>
-                  {(user?.name || user?.email || "U").charAt(0).toUpperCase()}
-                </span>
-              </div>
-              {!collapsed && (
-                <>
-                  <div className="flex-1 min-w-0">
-                    <div className="text-sm font-medium text-foreground truncate">
-                      {user?.name || user?.email || "User"}
-                    </div>
-                    <div className="text-xs text-muted-foreground truncate">{roleDisplayName}</div>
-                  </div>
-                  <div className="flex-shrink-0">
-                    <Logout />
-                  </div>
-                </>
-              )}
+        <div className={`border-t border-border/40 ${collapsed ? "py-3 px-2" : "p-3"}`}>
+          <div className={`flex items-center ${collapsed ? "justify-center" : "gap-3"}`}>
+            <div
+              className={`${
+                collapsed ? "w-6 h-6" : "w-8 h-8"
+              } rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0 border border-primary/20`}
+            >
+              <span className={`text-primary font-semibold ${collapsed ? "text-xs" : "text-sm"}`}>
+                {(user?.name || user?.email || "U").charAt(0).toUpperCase()}
+              </span>
             </div>
+            {!collapsed && (
+              <>
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-medium text-foreground truncate">
+                    {user?.name || user?.email || "User"}
+                  </div>
+                  <div className="text-xs text-muted-foreground truncate">{roleDisplayName}</div>
+                </div>
+                <div className="flex-shrink-0">
+                  <Logout />
+                </div>
+              </>
+            )}
           </div>
         </div>
       </SidebarFooter>
