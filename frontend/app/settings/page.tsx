@@ -11,7 +11,7 @@ import { Shield, Pencil, Trash2, Check, Search, Users, Settings, Save, ChevronLe
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Checkbox } from "@/components/ui/checkbox"
 import { useState, useEffect } from "react"
-import { useNavigate } from "react-router-dom"
+import { useSearchParams } from "react-router-dom"
 import {
   addUser,
   changeOwnPassword,
@@ -30,11 +30,36 @@ import { toast } from "@/components/ui/use-toast"
 import { Badge } from "@/components/ui/badge"
 import { SettingsActivityLog } from "@/components/settings-activity-log"
 import { HealInteractionMappingsSettings } from "@/components/heal-interaction-mappings-settings"
+import { WhiteLabelingSettings } from "@/components/white-label/white-labeling"
 import { ProjectPagination } from "@/components/project-pagination"
 
+type SettingsTab =
+  | "users"
+  | "integrations"
+  | "activity"
+  | "password"
+  | "heal_mappings"
+  | "white_labeling"
+
+const SETTINGS_TABS = new Set<SettingsTab>([
+  "users",
+  "integrations",
+  "activity",
+  "password",
+  "heal_mappings",
+  "white_labeling",
+])
+
+function parseSettingsTab(value: string | null): SettingsTab | null {
+  if (!value || !SETTINGS_TABS.has(value as SettingsTab)) return null
+  return value as SettingsTab
+}
+
 export default function SettingsPage() {
-  const [settingsTab, setSettingsTab] = useState<"users" | "integrations" | "activity" | "password" | "heal_mappings" | "white_labeling">("integrations")
-  const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>(
+    () => parseSettingsTab(searchParams.get("tab")) ?? "integrations",
+  )
   const [currentUserRole, setCurrentUserRole] = useState<string>("")
   const [currentUserId, setCurrentUserId] = useState<string | number | null>(null)
   const [users, setUsers] = useState<User[]>([])
@@ -105,11 +130,39 @@ export default function SettingsPage() {
 
   const isAdmin = currentUserRole === "admin"
 
+  const selectSettingsTab = (tab: SettingsTab) => {
+    setSettingsTab(tab)
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        if (tab === "integrations") next.delete("tab")
+        else next.set("tab", tab)
+        return next
+      },
+      { replace: true },
+    )
+  }
+
   useEffect(() => {
+    const fromUrl = parseSettingsTab(searchParams.get("tab")) ?? "integrations"
+    setSettingsTab((current) => (current === fromUrl ? current : fromUrl))
+  }, [searchParams])
+
+  useEffect(() => {
+    // Wait until role is known so we don't bounce admin deep-links during initial load.
+    if (!currentUserRole) return
     if (!isAdmin && (settingsTab === "users" || settingsTab === "heal_mappings" || settingsTab === "white_labeling")) {
       setSettingsTab("integrations")
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          next.delete("tab")
+          return next
+        },
+        { replace: true },
+      )
     }
-  }, [isAdmin, settingsTab])
+  }, [currentUserRole, isAdmin, settingsTab, setSearchParams])
 
   const handleAddUser = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -384,7 +437,7 @@ export default function SettingsPage() {
             {isAdmin && (
               <button
                 type="button"
-                onClick={() => setSettingsTab("users")}
+                onClick={() => selectSettingsTab("users")}
                 className={[
                   "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                   settingsTab === "users"
@@ -399,7 +452,7 @@ export default function SettingsPage() {
 
             <button
               type="button"
-              onClick={() => setSettingsTab("integrations")}
+              onClick={() => selectSettingsTab("integrations")}
               className={[
                 "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                 settingsTab === "integrations"
@@ -414,7 +467,7 @@ export default function SettingsPage() {
             {isAdmin && (
               <button
                 type="button"
-                onClick={() => setSettingsTab("heal_mappings")}
+                onClick={() => selectSettingsTab("heal_mappings")}
                 className={[
                   "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                   settingsTab === "heal_mappings"
@@ -430,10 +483,7 @@ export default function SettingsPage() {
             {isAdmin && (
               <button
                 type="button"
-                onClick={() => {
-                  setSettingsTab("white_labeling")
-                  navigate("/settings/white-labeling")
-                }}
+                onClick={() => selectSettingsTab("white_labeling")}
                 className={[
                   "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                   settingsTab === "white_labeling"
@@ -448,7 +498,7 @@ export default function SettingsPage() {
 
             <button
               type="button"
-              onClick={() => setSettingsTab("activity")}
+              onClick={() => selectSettingsTab("activity")}
               className={[
                 "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                 settingsTab === "activity"
@@ -463,7 +513,7 @@ export default function SettingsPage() {
             {!isAdmin && (
               <button
                 type="button"
-                onClick={() => setSettingsTab("password")}
+                onClick={() => selectSettingsTab("password")}
                 className={[
                   "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                   settingsTab === "password"
@@ -1118,6 +1168,10 @@ export default function SettingsPage() {
 
       {isAdmin && settingsTab === "heal_mappings" && (
         <HealInteractionMappingsSettings />
+      )}
+
+      {isAdmin && settingsTab === "white_labeling" && (
+        <WhiteLabelingSettings embedded />
       )}
 
       {settingsTab === "integrations" && (
