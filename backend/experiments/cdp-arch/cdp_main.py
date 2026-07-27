@@ -1253,5 +1253,13 @@ async def run_cli() -> dict[str, object]:
     return report
 
 
+async def run_interactive_cli() -> dict[str, object]:
+    from interactive_scan import main as interactive_main
+
+    return await interactive_main()
+
+
 if __name__ == "__main__":
-    asyncio.run(run_cli())
+    # Always prompt in the terminal (site URL + platform). Does not read cdp_input.json.
+    # Architecture fixture run (uses cdp_input.json): python -c "import asyncio; from cdp_main import run_cli; asyncio.run(run_cli())"
+    asyncio.run(run_interactive_cli())

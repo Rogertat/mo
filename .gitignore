@@ -85,3 +85,5 @@ docs/MASTER_AOP_AUDIT_FILLED.md
 run-backend.bat
 
 backend/poc/out/
+backend/experiments/cdp-arch/scan_report.json
+backend/experiments/cdp-arch/cdp_report.json
