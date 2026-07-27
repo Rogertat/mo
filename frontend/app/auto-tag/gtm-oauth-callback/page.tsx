@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { API_CONFIG } from "@/lib/api-config";
+import { API_CONFIG, getAuthRequestHeaders } from "@/lib/api-config";
 import { appendGtmConnectResumeParam } from "@/lib/audit-gtm-connection";
 
 const GTM_OAUTH_REDIRECT_PATH = "/deploy/gtm-oauth-callback";
@@ -90,7 +90,7 @@ export default function GtmOAuthCallbackPage() {
       try {
         const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/oauth/exchange`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: getAuthRequestHeaders(),
           body: JSON.stringify({ code, state, redirect_uri: redirectUri }),
         });
         const data = await response.json().catch(() => ({}));
