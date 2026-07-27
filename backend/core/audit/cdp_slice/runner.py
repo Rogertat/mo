@@ -1,15 +1,25 @@
-"""CDP/nodriver interaction slice: page_load, button_click, scroll for Launch/GTM/AEP."""
+"""CDP/nodriver interaction slice.
+
+- Launch / GTM: page_load, button_click, scroll
+- AEP: all 70 interaction_filter_keys (catalog-driven)
+"""
 
 from __future__ import annotations
 
 import asyncio
 import logging
 import os
+import tempfile
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
-from urllib.parse import urlparse
 
 from core.audit.cdp_slice import runtime as cdp_runtime
+from core.audit.cdp_slice.aep_catalog import (
+    aep_slice_keys,
+    aep_specs_for_keys,
+)
 from core.audit.cdp_slice.beacon import (
+    aep_verdict_for_window,
     extract_payload_summary,
     pick_evidence_beacon,
 )
@@ -23,7 +33,9 @@ from core.platform.ids import (
 
 logger = logging.getLogger(__name__)
 
-CDP_SLICE_KEYS: Set[str] = {"page_load", "button_click", "scroll"}
+BASE_SLICE_KEYS: Set[str] = {"page_load", "button_click", "scroll"}
+AEP_SLICE_KEYS: Set[str] = set(aep_slice_keys())
+CDP_SLICE_KEYS: Set[str] = set(BASE_SLICE_KEYS)  # default export for Launch/GTM merge
 
 PLATFORM_LABELS = {
     PLATFORM_LAUNCH: "Adobe Analytics",
@@ -39,11 +51,31 @@ def _max_buttons() -> int:
         return 25
 
 
+def _max_per_key() -> int:
+    try:
+        return max(1, int(os.getenv("AUDIT_CDP_MAX_PER_KEY", "3")))
+    except ValueError:
+        return 3
+
+
 def _beacon_wait_s() -> float:
     try:
-        return max(1.0, float(os.getenv("AUDIT_CDP_BEACON_WAIT_SECONDS", "5")))
+        return max(1.0, float(os.getenv("AUDIT_CDP_BEACON_WAIT_SECONDS", "4")))
     except ValueError:
-        return 5.0
+        return 4.0
+
+
+def scoped_cdp_keys(
+    interaction_scope: Optional[List[str]],
+    *,
+    platform_id: str = PLATFORM_LAUNCH,
+) -> Set[str]:
+    platform = normalize_platform_id(platform_id)
+    universe = AEP_SLICE_KEYS if platform == PLATFORM_AEP_WEBSDK else BASE_SLICE_KEYS
+    if not interaction_scope:
+        return set(universe)
+    wanted = {str(k).strip().lower() for k in interaction_scope if str(k).strip()}
+    return wanted.intersection(universe)
 
 
 def _payload_evidence(beacon: Optional[Dict[str, Any]]) -> List[str]:
@@ -61,146 +93,384 @@ def _payload_evidence(beacon: Optional[Dict[str, Any]]) -> List[str]:
     return lines[:8]
 
 
-def _build_page_load_scenario(
+def _tmp_upload_file() -> str:
+    path = Path(tempfile.gettempdir()) / "cdp_audit_upload.txt"
+    if not path.exists():
+        path.write_text("cdp audit upload\n", encoding="utf-8")
+    return str(path)
+
+
+def _build_scenario(
     *,
-    page_url: str,
     platform_id: str,
-    beacon: Optional[Dict[str, Any]],
+    page_url: str,
+    filter_key: str,
+    title: str,
+    category: str,
+    status: str,
+    details: str,
+    evidence: List[str],
+    metadata: Optional[Dict[str, Any]] = None,
+    index: int = 0,
 ) -> Dict[str, Any]:
     label = PLATFORM_LABELS.get(platform_id, platform_id)
-    if beacon:
-        return {
-            "scenario_id": f"cdp_{platform_id}_page_load",
-            "scenario_title": f"{label} Page View",
-            "status": "PASS",
-            "interaction_filter_key": "page_load",
-            "category": "Page Lifecycle",
-            "source_url": page_url,
-            "evidence": _payload_evidence(beacon),
-            "details": f"{label} page view beacon observed via CDP/nodriver.",
-            "ui_details": f"{label} page view detected.",
-            "recommendation": "Page view tracking is firing correctly.",
-            "element_metadata": {"engine": "nodriver_cdp"},
-        }
-    return {
-        "scenario_id": f"cdp_{platform_id}_page_load",
-        "scenario_title": f"{label} Page View",
-        "status": "FAIL",
-        "interaction_filter_key": "page_load",
-        "category": "Page Lifecycle",
+    sid = f"cdp_{platform_id}_{filter_key}"
+    if index:
+        sid = f"{sid}_{index}"
+    row: Dict[str, Any] = {
+        "scenario_id": sid,
+        "scenario_title": title if title.startswith(label) else f"{label} {title}",
+        "status": status,
+        "interaction_filter_key": filter_key,
+        "category": category,
         "source_url": page_url,
-        "evidence": [],
-        "details": f"No {label} page view beacon observed after load (CDP/nodriver).",
-        "ui_details": f"No {label} page view detected.",
-        "recommendation": f"Ensure {label} page view fires on page load.",
-        "element_metadata": {"engine": "nodriver_cdp"},
+        "evidence": evidence,
+        "details": details,
+        "ui_details": details,
+        "recommendation": (
+            "Tracking looks correct."
+            if status == "PASS"
+            else (
+                "No matching control on this page."
+                if status == "INFO"
+                else f"Ensure {label} fires the expected signal for this interaction."
+            )
+        ),
+        "element_metadata": {"engine": "nodriver_cdp", **(metadata or {})},
     }
+    if status == "INFO":
+        row["gap_code"] = "interaction_not_on_page"
+    return row
 
 
-def _build_button_scenario(
-    *,
+async def _perform_action(
+    tab: Any,
+    action: str,
+    selector: str,
     page_url: str,
-    platform_id: str,
-    index: int,
-    button: Dict[str, Any],
-    beacon: Optional[Dict[str, Any]],
-    click_ok: bool,
-) -> Dict[str, Any]:
-    label = PLATFORM_LABELS.get(platform_id, platform_id)
-    name = str(button.get("text") or f"button-{index}")
-    heading = str(button.get("heading") or "")
-    meta = {
-        "engine": "nodriver_cdp",
-        "control_label": name,
-        "text": name,
-        "section_heading": heading,
-        "tag": str(button.get("tag") or ""),
-        "href": str(button.get("href") or ""),
-    }
-    if not click_ok:
-        return {
-            "scenario_id": f"cdp_{platform_id}_cta_{index}",
-            "scenario_title": f"{label} Button Click - {name}",
-            "status": "FAIL",
-            "interaction_filter_key": "button_click",
-            "category": "Click Interactions",
-            "source_url": page_url,
-            "evidence": [],
-            "details": "Could not click control in CDP/nodriver audit browser.",
-            "ui_details": f"Click failed for '{name}'.",
-            "recommendation": "Ensure the control is visible and clickable.",
-            "element_metadata": meta,
-        }
-    if beacon:
-        return {
-            "scenario_id": f"cdp_{platform_id}_cta_{index}",
-            "scenario_title": f"{label} Button Click - {name}",
-            "status": "PASS",
-            "interaction_filter_key": "button_click",
-            "category": "Click Interactions",
-            "source_url": page_url,
-            "evidence": _payload_evidence(beacon),
-            "details": f"{label} beacon observed after clicking '{name}'.",
-            "ui_details": f"Pass: '{name}' fired {label} tracking.",
-            "recommendation": "CTA tracking is firing correctly.",
-            "element_metadata": meta,
-        }
-    return {
-        "scenario_id": f"cdp_{platform_id}_cta_{index}",
-        "scenario_title": f"{label} Button Click - {name}",
-        "status": "FAIL",
-        "interaction_filter_key": "button_click",
-        "category": "Click Interactions",
-        "source_url": page_url,
-        "evidence": [],
-        "details": f"No {label} beacon observed after clicking '{name}' (CDP/nodriver).",
-        "ui_details": f"Fail: '{name}' did not fire {label} tracking.",
-        "recommendation": f"Attach {label} click tracking to this control.",
-        "element_metadata": meta,
-    }
+) -> bool:
+    if action in ("click", "click_nav", "click_to_top"):
+        if action == "click_to_top":
+            await cdp_runtime.bounded_scroll(tab, steps=4)
+        ok = await cdp_runtime.click_selector(tab, selector)
+        if action == "click_nav":
+            await asyncio.sleep(0.4)
+            await cdp_runtime.restore_url_if_needed(tab, page_url)
+        return ok
+    if action == "hover":
+        return await cdp_runtime.hover_selector(tab, selector)
+    if action == "fill":
+        return await cdp_runtime.fill_selector(tab, selector, "1" if "otp" in selector.lower() else "audit-test")
+    if action == "fill_submit":
+        return await cdp_runtime.fill_and_submit(tab, selector, "audit query")
+    if action == "form":
+        return await cdp_runtime.form_engage(tab, selector)
+    if action == "observe":
+        return await cdp_runtime.observe_selector(tab, selector)
+    if action == "video":
+        return await cdp_runtime.video_play(tab, selector)
+    if action == "scroll":
+        await cdp_runtime.bounded_scroll(tab)
+        return True
+    if action == "scroll_h":
+        return await cdp_runtime.horizontal_scroll(tab, selector)
+    if action == "file":
+        return await cdp_runtime.set_file_input(tab, selector, _tmp_upload_file())
+    if action.startswith("gesture_"):
+        return await cdp_runtime.run_gesture(tab, action, selector)
+    if action == "page_load":
+        return True
+    return False
 
 
-def _build_scroll_scenario(
-    *,
-    page_url: str,
-    platform_id: str,
-    beacon: Optional[Dict[str, Any]],
-) -> Dict[str, Any]:
-    label = PLATFORM_LABELS.get(platform_id, platform_id)
-    if beacon:
-        return {
-            "scenario_id": f"cdp_{platform_id}_scroll",
-            "scenario_title": f"{label} Scroll Depth Tracking",
-            "status": "PASS",
-            "interaction_filter_key": "scroll",
-            "category": "Scroll Interactions",
-            "source_url": page_url,
-            "evidence": _payload_evidence(beacon),
-            "details": f"{label} scroll beacon observed via CDP/nodriver.",
-            "ui_details": f"{label} scroll tracking detected.",
-            "recommendation": "Scroll tracking is firing correctly.",
-            "element_metadata": {"engine": "nodriver_cdp"},
-        }
-    return {
-        "scenario_id": f"cdp_{platform_id}_scroll",
-        "scenario_title": f"{label} Scroll Depth Tracking",
-        "status": "FAIL",
-        "interaction_filter_key": "scroll",
-        "category": "Scroll Interactions",
-        "source_url": page_url,
-        "evidence": [],
-        "details": f"No {label} scroll beacon observed while scrolling (CDP/nodriver).",
-        "ui_details": f"No {label} scroll tracking detected.",
-        "recommendation": f"Implement {label} scroll depth tracking.",
-        "element_metadata": {"engine": "nodriver_cdp"},
-    }
+async def _run_aep_full_slice(
+    tab: Any,
+    bucket: List[Dict[str, Any]],
+    url: str,
+    keys: Set[str],
+) -> List[Dict[str, Any]]:
+    scenarios: List[Dict[str, Any]] = []
+    platform = PLATFORM_AEP_WEBSDK
+    specs = aep_specs_for_keys(sorted(keys))
+
+    # page_load first from current bucket
+    if "page_load" in keys:
+        page_beacon = pick_evidence_beacon(bucket, platform, prefer="page_view")
+        if page_beacon is None:
+            page_beacon = pick_evidence_beacon(bucket, platform, prefer="any")
+        if page_beacon:
+            scenarios.append(
+                _build_scenario(
+                    platform_id=platform,
+                    page_url=url,
+                    filter_key="page_load",
+                    title="Page View",
+                    category="Page Lifecycle",
+                    status="PASS",
+                    details="AEP page view beacon observed via CDP/nodriver.",
+                    evidence=_payload_evidence(page_beacon),
+                )
+            )
+        else:
+            scenarios.append(
+                _build_scenario(
+                    platform_id=platform,
+                    page_url=url,
+                    filter_key="page_load",
+                    title="Page View",
+                    category="Page Lifecycle",
+                    status="FAIL",
+                    details="No AEP page view beacon observed after load (CDP/nodriver).",
+                    evidence=[],
+                )
+            )
+
+    for spec in specs:
+        if spec.key == "page_load":
+            continue
+        if spec.key not in keys:
+            continue
+
+        # Page-level scroll actions (no per-control needed beyond optional marker)
+        if spec.action in ("scroll",) and spec.key != "horizontal_scroll":
+            before = len(bucket)
+            if spec.key == "scroll_reveal_animation":
+                await cdp_runtime.discover_by_selector(
+                    tab, css_selector=spec.selector, prefix=spec.key, max_items=1
+                )
+            await cdp_runtime.bounded_scroll(tab)
+            await cdp_runtime.wait_for_platform_beacon(
+                bucket, platform, _beacon_wait_s(), since=before
+            )
+            await cdp_runtime.drain_hooks(tab, bucket)
+            status, detail, best = aep_verdict_for_window(
+                spec.key, bucket[before:], control_label=""
+            )
+            scenarios.append(
+                _build_scenario(
+                    platform_id=platform,
+                    page_url=url,
+                    filter_key=spec.key,
+                    title=spec.label,
+                    category=spec.category,
+                    status=status,
+                    details=detail,
+                    evidence=_payload_evidence(best),
+                )
+            )
+            continue
+
+        controls = await cdp_runtime.discover_by_selector(
+            tab,
+            css_selector=spec.selector,
+            prefix=spec.key,
+            max_items=_max_per_key() if spec.key != "button_click" else _max_buttons(),
+        )
+        if not controls:
+            scenarios.append(
+                _build_scenario(
+                    platform_id=platform,
+                    page_url=url,
+                    filter_key=spec.key,
+                    title=f"{spec.label} Tracking",
+                    category=spec.category,
+                    status="INFO",
+                    details=f"No {spec.label.lower()} control found on this page.",
+                    evidence=[],
+                )
+            )
+            continue
+
+        for control in controls:
+            before = len(bucket)
+            selector = str(control.get("selector") or "")
+            name = str(control.get("text") or spec.label)
+            heading = str(control.get("heading") or "")
+            ok = await _perform_action(tab, spec.action, selector, url)
+            if ok:
+                await cdp_runtime.wait_for_platform_beacon(
+                    bucket, platform, _beacon_wait_s(), since=before
+                )
+                await cdp_runtime.drain_hooks(tab, bucket)
+            if not ok:
+                scenarios.append(
+                    _build_scenario(
+                        platform_id=platform,
+                        page_url=url,
+                        filter_key=spec.key,
+                        title=f"{spec.label} - {name}",
+                        category=spec.category,
+                        status="FAIL",
+                        details=f"Could not exercise control '{name}' in CDP/nodriver.",
+                        evidence=[],
+                        metadata={
+                            "control_label": name,
+                            "text": name,
+                            "section_heading": heading,
+                            "tag": str(control.get("tag") or ""),
+                            "href": str(control.get("href") or ""),
+                        },
+                        index=int(control.get("index") or 0),
+                    )
+                )
+                continue
+
+            # Observe-only feedback: presence is enough for INFO/PASS soft
+            if spec.action == "observe":
+                scenarios.append(
+                    _build_scenario(
+                        platform_id=platform,
+                        page_url=url,
+                        filter_key=spec.key,
+                        title=f"{spec.label} - {name}",
+                        category=spec.category,
+                        status="PASS" if pick_evidence_beacon(bucket[before:], platform) else "INFO",
+                        details=(
+                            "Control present; AEP beacon observed."
+                            if pick_evidence_beacon(bucket[before:], platform)
+                            else "Control present on page (observe-only); no AEP beacon required in window."
+                        ),
+                        evidence=_payload_evidence(pick_evidence_beacon(bucket[before:], platform)),
+                        metadata={
+                            "control_label": name,
+                            "text": name,
+                            "section_heading": heading,
+                        },
+                        index=int(control.get("index") or 0),
+                    )
+                )
+            else:
+                status, detail, best = aep_verdict_for_window(
+                    spec.key, bucket[before:], control_label=name
+                )
+                scenarios.append(
+                    _build_scenario(
+                        platform_id=platform,
+                        page_url=url,
+                        filter_key=spec.key,
+                        title=f"{spec.label} - {name}",
+                        category=spec.category,
+                        status=status,
+                        details=detail,
+                        evidence=_payload_evidence(best),
+                        metadata={
+                            "control_label": name,
+                            "text": name,
+                            "section_heading": heading,
+                            "tag": str(control.get("tag") or ""),
+                            "href": str(control.get("href") or ""),
+                        },
+                        index=int(control.get("index") or 0),
+                    )
+                )
+            await cdp_runtime.restore_url_if_needed(tab, url)
+
+    return scenarios
 
 
-def scoped_cdp_keys(interaction_scope: Optional[List[str]]) -> Set[str]:
-    if not interaction_scope:
-        return set(CDP_SLICE_KEYS)
-    wanted = {str(k).strip().lower() for k in interaction_scope if str(k).strip()}
-    return wanted.intersection(CDP_SLICE_KEYS)
+async def _run_base_slice(
+    tab: Any,
+    bucket: List[Dict[str, Any]],
+    url: str,
+    platform: str,
+    keys: Set[str],
+) -> List[Dict[str, Any]]:
+    scenarios: List[Dict[str, Any]] = []
+    label = PLATFORM_LABELS.get(platform, platform)
+
+    if "page_load" in keys:
+        page_beacon = pick_evidence_beacon(bucket, platform, prefer="page_view")
+        if page_beacon is None:
+            page_beacon = pick_evidence_beacon(bucket, platform, prefer="any")
+        scenarios.append(
+            _build_scenario(
+                platform_id=platform,
+                page_url=url,
+                filter_key="page_load",
+                title="Page View",
+                category="Page Lifecycle",
+                status="PASS" if page_beacon else "FAIL",
+                details=(
+                    f"{label} page view beacon observed via CDP/nodriver."
+                    if page_beacon
+                    else f"No {label} page view beacon observed after load."
+                ),
+                evidence=_payload_evidence(page_beacon),
+            )
+        )
+
+    if "button_click" in keys:
+        buttons = await cdp_runtime.discover_buttons(tab)
+        for button in buttons[: _max_buttons()]:
+            before = len(bucket)
+            selector = str(button.get("selector") or "")
+            clicked = await cdp_runtime.click_selector(tab, selector)
+            name = str(button.get("text") or selector)
+            heading = str(button.get("heading") or "")
+            if clicked:
+                await cdp_runtime.wait_for_platform_beacon(
+                    bucket, platform, _beacon_wait_s(), since=before
+                )
+                await cdp_runtime.drain_hooks(tab, bucket)
+            beacon = None
+            if clicked:
+                beacon = pick_evidence_beacon(bucket[before:], platform, prefer="click")
+                if beacon is None:
+                    beacon = pick_evidence_beacon(bucket[before:], platform, prefer="any")
+            status = "PASS" if beacon else ("FAIL" if clicked else "FAIL")
+            scenarios.append(
+                _build_scenario(
+                    platform_id=platform,
+                    page_url=url,
+                    filter_key="button_click",
+                    title=f"Button Click - {name}",
+                    category="Click Interactions",
+                    status=status,
+                    details=(
+                        f"{label} beacon observed after clicking '{name}'."
+                        if beacon
+                        else (
+                            f"Could not click '{name}'."
+                            if not clicked
+                            else f"No {label} beacon after clicking '{name}'."
+                        )
+                    ),
+                    evidence=_payload_evidence(beacon),
+                    metadata={
+                        "control_label": name,
+                        "text": name,
+                        "section_heading": heading,
+                    },
+                    index=int(button.get("index") or 0),
+                )
+            )
+            await cdp_runtime.restore_url_if_needed(tab, url)
+
+    if "scroll" in keys:
+        before = len(bucket)
+        await cdp_runtime.bounded_scroll(tab)
+        await cdp_runtime.wait_for_platform_beacon(
+            bucket, platform, _beacon_wait_s(), since=before
+        )
+        await cdp_runtime.drain_hooks(tab, bucket)
+        beacon = pick_evidence_beacon(bucket[before:], platform, prefer="scroll")
+        scenarios.append(
+            _build_scenario(
+                platform_id=platform,
+                page_url=url,
+                filter_key="scroll",
+                title="Scroll Depth Tracking",
+                category="Scroll Interactions",
+                status="PASS" if beacon else "FAIL",
+                details=(
+                    f"{label} scroll beacon observed via CDP/nodriver."
+                    if beacon
+                    else f"No {label} scroll beacon while scrolling."
+                ),
+                evidence=_payload_evidence(beacon),
+            )
+        )
+    return scenarios
 
 
 async def run_cdp_interaction_slice(
@@ -210,16 +480,14 @@ async def run_cdp_interaction_slice(
     interaction_scope: Optional[List[str]] = None,
     audit_logger: Any = None,
 ) -> List[Dict[str, Any]]:
-    """Run page_load / button_click / scroll via nodriver for one platform."""
     platform = normalize_platform_id(platform_id)
-    keys = scoped_cdp_keys(interaction_scope)
+    keys = scoped_cdp_keys(interaction_scope, platform_id=platform)
     if not keys:
         return []
 
     pool = NodriverBrowserPool.get()
     lease = await pool.checkout()
     tab = None
-    scenarios: List[Dict[str, Any]] = []
     try:
         browser = lease.browser
         tab = await browser.get("about:blank", new_tab=True)
@@ -232,72 +500,18 @@ async def run_cdp_interaction_slice(
         await cdp_runtime.wait_for_platform_beacon(bucket, platform, _beacon_wait_s())
         await cdp_runtime.drain_hooks(tab, bucket)
 
-        if "page_load" in keys:
-            page_beacon = pick_evidence_beacon(bucket, platform, prefer="page_view")
-            if page_beacon is None:
-                page_beacon = pick_evidence_beacon(bucket, platform, prefer="any")
-            scenarios.append(
-                _build_page_load_scenario(page_url=url, platform_id=platform, beacon=page_beacon)
-            )
-
-        if "button_click" in keys:
-            buttons = await cdp_runtime.discover_buttons(tab)
-            host = (urlparse(url).hostname or "").lower()
-            for index, button in enumerate(buttons[: _max_buttons()], start=1):
-                before = len(bucket)
-                selector = str(button.get("selector") or "")
-                clicked = await cdp_runtime.click_selector(tab, selector)
-                if clicked:
-                    await cdp_runtime.wait_for_platform_beacon(
-                        bucket, platform, _beacon_wait_s(), since=before
-                    )
-                    await cdp_runtime.drain_hooks(tab, bucket)
-                click_beacon = None
-                if clicked:
-                    slice_beacons = bucket[before:]
-                    click_beacon = pick_evidence_beacon(slice_beacons, platform, prefer="click")
-                    if click_beacon is None:
-                        click_beacon = pick_evidence_beacon(slice_beacons, platform, prefer="any")
-                scenarios.append(
-                    _build_button_scenario(
-                        page_url=url,
-                        platform_id=platform,
-                        index=index,
-                        button=button,
-                        beacon=click_beacon,
-                        click_ok=clicked,
-                    )
-                )
-                current = await tab.evaluate("location.href")
-                if isinstance(current, str):
-                    cur_host = (urlparse(current).hostname or "").lower()
-                    if cur_host == host and current.rstrip("/") != url.rstrip("/"):
-                        await tab.get(url)
-                        await asyncio.sleep(1.0)
-                        await cdp_runtime.discover_buttons(tab)
-
-        if "scroll" in keys:
-            before_scroll = len(bucket)
-            await cdp_runtime.bounded_scroll(tab)
-            await cdp_runtime.wait_for_platform_beacon(
-                bucket, platform, _beacon_wait_s(), since=before_scroll
-            )
-            await cdp_runtime.drain_hooks(tab, bucket)
-            scroll_beacon = pick_evidence_beacon(bucket[before_scroll:], platform, prefer="scroll")
-            scenarios.append(
-                _build_scroll_scenario(
-                    page_url=url,
-                    platform_id=platform,
-                    beacon=scroll_beacon,
-                )
-            )
+        if platform == PLATFORM_AEP_WEBSDK:
+            scenarios = await _run_aep_full_slice(tab, bucket, url, keys)
+        else:
+            scenarios = await _run_base_slice(tab, bucket, url, platform, keys)
 
         if audit_logger is not None:
             passed = len([s for s in scenarios if s.get("status") == "PASS"])
             failed = len([s for s in scenarios if s.get("status") == "FAIL"])
+            info = len([s for s in scenarios if s.get("status") == "INFO"])
             audit_logger.info(
                 f"CDP/nodriver slice ({platform}) on {url}: "
-                f"{len(scenarios)} scenarios ({passed} pass / {failed} fail)"
+                f"{len(scenarios)} scenarios ({passed} pass / {failed} fail / {info} info)"
             )
         return scenarios
     except Exception as exc:
@@ -305,19 +519,16 @@ async def run_cdp_interaction_slice(
         if audit_logger is not None:
             audit_logger.warning(f"CDP/nodriver slice failed for {url}: {exc}")
         return [
-            {
-                "scenario_id": f"cdp_{platform}_slice_error",
-                "scenario_title": f"{PLATFORM_LABELS.get(platform, platform)} CDP slice error",
-                "status": "FAIL",
-                "interaction_filter_key": "page_load",
-                "category": "Page Lifecycle",
-                "source_url": url,
-                "evidence": [str(exc)],
-                "details": f"Nodriver CDP slice crashed: {exc}",
-                "ui_details": "CDP/nodriver scan failed for this page.",
-                "recommendation": "Check nodriver/Chrome install and retry.",
-                "element_metadata": {"engine": "nodriver_cdp"},
-            }
+            _build_scenario(
+                platform_id=platform,
+                page_url=url,
+                filter_key="page_load",
+                title="CDP slice error",
+                category="Page Lifecycle",
+                status="FAIL",
+                details=f"Nodriver CDP slice crashed: {exc}",
+                evidence=[str(exc)],
+            )
         ]
     finally:
         if tab is not None:
@@ -331,8 +542,7 @@ def merge_cdp_slice_scenarios(
     *,
     replace_keys: Optional[Set[str]] = None,
 ) -> List[Dict[str, Any]]:
-    """Replace Playwright rows for CDP keys with nodriver scenarios; keep all other rows."""
-    keys = replace_keys or set(CDP_SLICE_KEYS)
+    keys = replace_keys or set(BASE_SLICE_KEYS)
     kept = [
         row
         for row in existing

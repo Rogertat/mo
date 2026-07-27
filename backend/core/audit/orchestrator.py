@@ -2129,11 +2129,11 @@ class ComprehensiveAuditService:
                             scope_list = list(
                                 getattr(interaction_scope_runner, "interaction_scope", None) or []
                             )
-                        cdp_keys = scoped_cdp_keys(scope_list)
+                        cdp_keys = scoped_cdp_keys(scope_list, platform_id=audit_type_val)
                         if cdp_keys:
                             audit_logger.info(
                                 f"Running CDP/nodriver slice for {normalized_url} "
-                                f"(platform={audit_type_val}, keys={sorted(cdp_keys)})"
+                                f"(platform={audit_type_val}, keys={len(cdp_keys)})"
                             )
                             cdp_scenarios = await run_cdp_interaction_slice(
                                 normalized_url,

@@ -1,34 +1,41 @@
 # CDP / nodriver audit interaction slice
 
-When `AUDIT_BROWSER_ENGINE=nodriver` (or `cdp`), the audit orchestrator runs a
-**nodriver CDP slice** for every audited URL and platform (Launch/Adobe, GTM, AEP):
+When `AUDIT_BROWSER_ENGINE=nodriver` (in `backend/.env`), the audit orchestrator
+runs a **nodriver CDP slice** after each URL engine pass and **replaces** matching
+Playwright scenario rows (same UI schema).
 
-- `page_load`
-- `button_click` (discovered controls + metadata / section heading)
-- `scroll`
+## Coverage
 
-Those scenarios **replace** matching Playwright rows and keep the same UI schema
-(`status`, `interaction_filter_key`, `element_metadata`, `evidence`, …).
-
-All other interaction types still use Playwright until later migration phases.
+| Platform | CDP keys |
+|----------|----------|
+| **AEP** (`aep_websdk`) | **All 70** `interaction_filter_keys` (catalog in `aep_catalog.py`) |
+| Adobe Launch | `page_load`, `button_click`, `scroll` |
+| GTM | `page_load`, `button_click`, `scroll` |
 
 ## Enable
 
-```powershell
-cd backend
-$env:AUDIT_BROWSER_ENGINE="nodriver"
-# optional:
-# $env:AUDIT_CDP_MAX_BUTTONS="25"
-# $env:AUDIT_CDP_BEACON_WAIT_SECONDS="5"
-# $env:AUDIT_NODRIVER_HEADLESS="true"
+```env
+AUDIT_BROWSER_ENGINE=nodriver
 ```
 
-Then start the API and run an audit from the UI as usual (any of Adobe / GTM / AEP).
+Optional:
+
+```env
+AUDIT_CDP_MAX_BUTTONS=25
+AUDIT_CDP_MAX_PER_KEY=3
+AUDIT_CDP_BEACON_WAIT_SECONDS=4
+AUDIT_NODRIVER_HEADLESS=true
+```
+
+Restart the API after changing `.env`.
 
 ## Modules
 
 | Path | Role |
 |------|------|
 | `core/browser/nodriver_pool.py` | Per-loop nodriver Chromium pool |
-| `core/audit/cdp_slice/` | Beacon classify + page runtime + scenario merge |
-| `core/audit/orchestrator.py` | Hooks slice after each engine URL run |
+| `core/audit/cdp_slice/aep_catalog.py` | AEP selectors + actions for all 70 keys |
+| `core/audit/cdp_slice/runtime.py` | click/hover/fill/scroll/gesture/network |
+| `core/audit/cdp_slice/beacon.py` | Platform classify + AEP verdict |
+| `core/audit/cdp_slice/runner.py` | Slice orchestration + merge |
+| `core/audit/orchestrator.py` | Hooks after each URL |

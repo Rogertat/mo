@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from core.audit.cdp_slice.beacon import classify_platform
 
@@ -51,73 +51,70 @@ FETCH_HOOK = r"""
 })();
 """
 
-DISCOVER_BUTTONS_JS = f"""
-(() => {{
-  const ATTR = {json.dumps(STAMP_ATTR)};
-  document.querySelectorAll('[' + ATTR + ']').forEach((el) => el.removeAttribute(ATTR));
-  document.querySelectorAll('.animate-on-scroll:not(.visible)').forEach((el) => {{
+DISCOVER_GENERIC_JS = r"""
+(() => {
+  const ATTR = %ATTR%;
+  const SEL = %SEL%;
+  const PREFIX = %PREFIX%;
+  const MAX = %MAX%;
+  document.querySelectorAll('[' + ATTR + ']').forEach((el) => {
+    if (String(el.getAttribute(ATTR) || '').startsWith(PREFIX + ':')) el.removeAttribute(ATTR);
+  });
+  document.querySelectorAll('.animate-on-scroll:not(.visible)').forEach((el) => {
     el.classList.add('visible');
-  }});
-  const clean = (t) => String(t || '').replace(/\\s+/g, ' ').trim();
-  const sel = [
-    'button:not([disabled])',
-    'input[type="button"]:not([disabled])',
-    'input[type="submit"]:not([disabled])',
-    'a[role="button"]',
-    '[role="button"]',
-    'a.btn',
-    'a.button',
-    'a.btn-primary',
-    '.btn:not(div):not(section)',
-    '.team-card',
-    '[data-leader-id]',
-  ].join(',');
-  const nodes = Array.from(document.querySelectorAll(sel));
+  });
+  const clean = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+  let nodes = [];
+  try {
+    nodes = Array.from(document.querySelectorAll(SEL));
+  } catch (e) {
+    return JSON.stringify([]);
+  }
   const seen = new Set();
   const out = [];
-  const isVisible = (el) => {{
+  const isVisible = (el) => {
     const st = window.getComputedStyle(el);
     if (!st || st.display === 'none' || st.visibility === 'hidden') return false;
     const r = el.getBoundingClientRect();
-    return r.width > 2 && r.height > 2;
-  }};
-  for (const el of nodes) {{
+    return r.width > 1 && r.height > 1;
+  };
+  for (const el of nodes) {
+    if (out.length >= MAX) break;
     if (!isVisible(el)) continue;
-    const interactiveParent = el.closest('[role="button"], button, a, .team-card, [data-leader-id]');
-    const target = interactiveParent || el;
-    if (seen.has(target)) continue;
-    seen.add(target);
+    if (seen.has(el)) continue;
+    seen.add(el);
     const idx = out.length + 1;
-    target.setAttribute(ATTR, String(idx));
+    const stamp = PREFIX + ':' + idx;
+    el.setAttribute(ATTR, stamp);
     const text = clean(
-      target.getAttribute('aria-label')
-      || target.innerText
-      || target.textContent
-      || target.getAttribute('value')
-      || target.getAttribute('title')
-      || target.tagName
+      el.getAttribute('aria-label')
+      || el.innerText
+      || el.textContent
+      || el.getAttribute('value')
+      || el.getAttribute('title')
+      || el.tagName
     ).slice(0, 120);
-    const section = target.closest('section, article, .card, .team-card, li, header');
+    const section = el.closest('section, article, .card, .team-card, li, header, form, nav');
     const headingEl = section
-      ? section.querySelector('h1,h2,h3,h4,.title,.card-title,.heading')
+      ? section.querySelector('h1,h2,h3,h4,.title,.card-title,.heading,legend')
       : null;
     const heading = clean(
       (headingEl && headingEl.innerText)
-      || target.getAttribute('aria-label')
-      || target.getAttribute('title')
+      || el.getAttribute('aria-label')
+      || el.getAttribute('title')
       || ''
     ).slice(0, 120);
-    out.push({{
+    out.push({
       index: idx,
-      tag: (target.tagName || '').toLowerCase(),
-      text: text || ('control-' + idx),
+      tag: (el.tagName || '').toLowerCase(),
+      text: text || (PREFIX + '-' + idx),
       heading: heading,
-      href: clean(target.getAttribute('href') || target.href || ''),
-      selector: '[' + ATTR + '=\"' + idx + '\"]',
-    }});
-  }}
+      href: clean(el.getAttribute('href') || el.href || ''),
+      selector: '[' + ATTR + '="' + stamp + '"]',
+    });
+  }
   return JSON.stringify(out);
-}})()
+})()
 """
 
 SCROLL_JS = r"""
@@ -244,27 +241,264 @@ async def click_selector(tab: Any, selector: str) -> bool:
     return bool(await tab.evaluate(script))
 
 
-async def discover_buttons(tab: Any) -> List[Dict[str, Any]]:
-    await tab.evaluate(
-        """
-        (() => {
-          document.querySelectorAll('.animate-on-scroll:not(.visible)').forEach((el) => {
-            el.classList.add('visible');
-          });
-          window.scrollTo(0, Math.min(800, document.body.scrollHeight || 800));
+async def hover_selector(tab: Any, selector: str) -> bool:
+    script = f"""
+    (() => {{
+      const el = document.querySelector({json.dumps(selector)});
+      if (!el) return false;
+      el.scrollIntoView({{block: 'center', inline: 'nearest'}});
+      const rect = el.getBoundingClientRect();
+      const x = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      el.dispatchEvent(new MouseEvent('mouseover', {{ bubbles: true, clientX: x, clientY: y }}));
+      el.dispatchEvent(new MouseEvent('mouseenter', {{ bubbles: true, clientX: x, clientY: y }}));
+      el.dispatchEvent(new MouseEvent('mousemove', {{ bubbles: true, clientX: x, clientY: y }}));
+      return true;
+    }})()
+    """
+    return bool(await tab.evaluate(script))
+
+
+async def fill_selector(tab: Any, selector: str, value: str) -> bool:
+    script = f"""
+    (() => {{
+      const el = document.querySelector({json.dumps(selector)});
+      if (!el) return false;
+      el.scrollIntoView({{block: 'center', inline: 'nearest'}});
+      el.focus();
+      el.value = {json.dumps(value)};
+      el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+      el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+      return true;
+    }})()
+    """
+    return bool(await tab.evaluate(script))
+
+
+async def fill_and_submit(tab: Any, selector: str, value: str) -> bool:
+    ok = await fill_selector(tab, selector, value)
+    if not ok:
+        return False
+    script = f"""
+    (() => {{
+      const el = document.querySelector({json.dumps(selector)});
+      if (!el) return false;
+      el.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'Enter', bubbles: true }}));
+      const form = el.closest('form');
+      if (form) {{
+        const btn = form.querySelector('button[type="submit"], input[type="submit"]');
+        if (btn) btn.click();
+      }}
+      return true;
+    }})()
+    """
+    return bool(await tab.evaluate(script))
+
+
+async def form_engage(tab: Any, selector: str) -> bool:
+    script = f"""
+    (() => {{
+      const form = document.querySelector({json.dumps(selector)});
+      if (!form) return false;
+      form.scrollIntoView({{block: 'center', inline: 'nearest'}});
+      const field = form.querySelector(
+        'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), textarea, select'
+      );
+      if (field) {{
+        field.focus();
+        if (field.tagName === 'SELECT') {{
+          if (field.options && field.options.length > 1) field.selectedIndex = 1;
+        }} else if (field.type === 'checkbox' || field.type === 'radio') {{
+          field.click();
+        }} else {{
+          field.value = field.type === 'email' ? 'audit@example.com' : 'audit-test';
+          field.dispatchEvent(new Event('input', {{ bubbles: true }}));
+          field.dispatchEvent(new Event('change', {{ bubbles: true }}));
+        }}
+      }}
+      const submit = form.querySelector('button[type="submit"], input[type="submit"], button:not([type])');
+      if (submit) submit.click();
+      else if (form.requestSubmit) form.requestSubmit();
+      else form.submit();
+      return true;
+    }})()
+    """
+    return bool(await tab.evaluate(script))
+
+
+async def observe_selector(tab: Any, selector: str) -> bool:
+    script = f"""
+    (() => {{
+      const el = document.querySelector({json.dumps(selector)});
+      if (!el) return false;
+      el.scrollIntoView({{block: 'center', inline: 'nearest'}});
+      return true;
+    }})()
+    """
+    return bool(await tab.evaluate(script))
+
+
+async def video_play(tab: Any, selector: str) -> bool:
+    script = f"""
+    (() => {{
+      const el = document.querySelector({json.dumps(selector)});
+      if (!el) return false;
+      el.scrollIntoView({{block: 'center', inline: 'nearest'}});
+      if (el.tagName === 'VIDEO') {{
+        try {{ el.play(); }} catch (e) {{}}
+        el.click();
+        return true;
+      }}
+      el.click();
+      return true;
+    }})()
+    """
+    return bool(await tab.evaluate(script))
+
+
+async def horizontal_scroll(tab: Any, selector: str) -> bool:
+    script = f"""
+    (() => {{
+      const el = document.querySelector({json.dumps(selector)});
+      if (!el) {{
+        window.scrollBy(200, 0);
+        return true;
+      }}
+      el.scrollLeft = (el.scrollLeft || 0) + Math.max(120, Math.floor((el.clientWidth || 200) * 0.6));
+      return true;
+    }})()
+    """
+    return bool(await tab.evaluate(script))
+
+
+async def run_gesture(tab: Any, kind: str, selector: str) -> bool:
+    if kind == "gesture_swipe":
+        script = f"""
+        (() => {{
+          const el = document.querySelector({json.dumps(selector)});
+          if (!el) return false;
+          const rect = el.getBoundingClientRect();
+          const cx = rect.left + rect.width / 2;
+          const cy = rect.top + rect.height / 2;
+          const mk = (type, x) => new TouchEvent(type, {{
+            bubbles: true, cancelable: true,
+            touches: type === 'touchend' ? [] : [new Touch({{ identifier: 1, target: el, clientX: x, clientY: cy }})],
+            changedTouches: [new Touch({{ identifier: 1, target: el, clientX: x, clientY: cy }})]
+          }});
+          el.dispatchEvent(mk('touchstart', cx));
+          el.dispatchEvent(mk('touchmove', cx - 120));
+          el.dispatchEvent(mk('touchend', cx - 120));
           return true;
-        })()
+        }})()
         """
+        return bool(await tab.evaluate(script))
+    if kind == "gesture_longpress":
+        ok = bool(
+            await tab.evaluate(
+                f"""
+                (() => {{
+                  const el = document.querySelector({json.dumps(selector)});
+                  if (!el) return false;
+                  const rect = el.getBoundingClientRect();
+                  const x = rect.left + rect.width / 2;
+                  const y = rect.top + rect.height / 2;
+                  el.dispatchEvent(new PointerEvent('pointerdown', {{ bubbles: true, clientX: x, clientY: y }}));
+                  el.dispatchEvent(new MouseEvent('mousedown', {{ bubbles: true, clientX: x, clientY: y }}));
+                  return true;
+                }})()
+                """
+            )
+        )
+        await asyncio.sleep(0.7)
+        await tab.evaluate(
+            f"""
+            (() => {{
+              const el = document.querySelector({json.dumps(selector)});
+              if (!el) return false;
+              el.dispatchEvent(new PointerEvent('pointerup', {{ bubbles: true }}));
+              el.dispatchEvent(new MouseEvent('mouseup', {{ bubbles: true }}));
+              return true;
+            }})()
+            """
+        )
+        return ok
+    script = f"""
+    (() => {{
+      const el = document.querySelector({json.dumps(selector)});
+      if (!el) return false;
+      const rect = el.getBoundingClientRect();
+      const x = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      el.dispatchEvent(new PointerEvent('pointerdown', {{ bubbles: true, clientX: x, clientY: y }}));
+      el.dispatchEvent(new PointerEvent('pointermove', {{ bubbles: true, clientX: x + 40, clientY: y + 20 }}));
+      el.dispatchEvent(new PointerEvent('pointerup', {{ bubbles: true, clientX: x + 40, clientY: y + 20 }}));
+      return true;
+    }})()
+    """
+    return bool(await tab.evaluate(script))
+
+
+async def set_file_input(tab: Any, selector: str, file_path: str) -> bool:
+    from nodriver import cdp
+
+    exists = await tab.evaluate(f"!!document.querySelector({json.dumps(selector)})")
+    if not exists:
+        return False
+    try:
+        doc = await tab.send(cdp.dom.get_document())
+        node = await tab.send(cdp.dom.query_selector(doc.root.node_id, selector))
+        if not node:
+            return False
+        await tab.send(cdp.dom.set_file_input_files(files=[file_path], node_id=node))
+        return True
+    except Exception:
+        return bool(
+            await tab.evaluate(
+                f"""
+                (() => {{
+                  const el = document.querySelector({json.dumps(selector)});
+                  if (!el) return false;
+                  el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+                  return true;
+                }})()
+                """
+            )
+        )
+
+
+async def discover_by_selector(
+    tab: Any,
+    *,
+    css_selector: str,
+    prefix: str,
+    max_items: int = 3,
+) -> List[Dict[str, Any]]:
+    script = (
+        DISCOVER_GENERIC_JS.replace("%ATTR%", json.dumps(STAMP_ATTR))
+        .replace("%SEL%", json.dumps(css_selector))
+        .replace("%PREFIX%", json.dumps(prefix))
+        .replace("%MAX%", str(max(1, max_items)))
     )
-    await asyncio.sleep(0.35)
-    await tab.evaluate("window.scrollTo(0, 0); true;")
-    await asyncio.sleep(0.2)
-    raw = await tab.evaluate(DISCOVER_BUTTONS_JS)
+    raw = await tab.evaluate(script)
     if isinstance(raw, str):
         data = json.loads(raw)
         if isinstance(data, list):
             return [x for x in data if isinstance(x, dict)]
     return []
+
+
+async def discover_buttons(tab: Any) -> List[Dict[str, Any]]:
+    return await discover_by_selector(
+        tab,
+        css_selector=(
+            "button:not([disabled]), input[type='button']:not([disabled]), "
+            "input[type='submit']:not([disabled]), a[role='button'], [role='button'], "
+            "a.btn, a.button, a.btn-primary, .btn:not(div):not(section), "
+            ".team-card, [data-leader-id]"
+        ),
+        prefix="btn",
+        max_items=30,
+    )
 
 
 async def bounded_scroll(tab: Any, steps: int = 8) -> None:
@@ -285,3 +519,10 @@ async def bounded_scroll(tab: Any, steps: int = 8) -> None:
         last_height = height
         if stable >= 2:
             break
+
+
+async def restore_url_if_needed(tab: Any, url: str) -> None:
+    current = await tab.evaluate("location.href")
+    if isinstance(current, str) and current.rstrip("/") != url.rstrip("/"):
+        await tab.get(url)
+        await asyncio.sleep(0.8)

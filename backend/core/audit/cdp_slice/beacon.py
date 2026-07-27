@@ -189,3 +189,53 @@ def pick_evidence_beacon(
                 return item
         return candidates[0] if candidates else None
     return candidates[0]
+
+
+def aep_verdict_for_window(
+    filter_key: str,
+    beacons: List[Dict[str, Any]],
+    *,
+    control_label: str = "",
+) -> tuple[str, str, Optional[Dict[str, Any]]]:
+    """Return (status, detail, best_beacon) for an AEP interaction window."""
+    from core.interaction.probes.beacon_capture import CapturedBeacon, CaptureResult
+    from core.interaction.probes.expected_signals import aep_signal_verdict
+    from util.aep_xdm_utils import parse_aep_post_data, push_is_xdm_interaction
+
+    aep_beacons = filter_platform_beacons(beacons, PLATFORM_AEP_WEBSDK)
+    best = aep_beacons[0] if aep_beacons else None
+    if not aep_beacons:
+        return ("FAIL", "No AEP Edge beacon observed after interaction (CDP/nodriver).", None)
+
+    captured = [
+        CapturedBeacon(
+            url=str(item.get("url") or ""),
+            post_data=str(item.get("body") or ""),
+        )
+        for item in aep_beacons
+    ]
+    capture = CaptureResult(beacons=captured)
+    # Ensure interaction_count sees interaction-shaped XDM when possible
+    has_interaction = False
+    for item in aep_beacons:
+        for push in parse_aep_post_data(str(item.get("body") or "")):
+            if push_is_xdm_interaction(push):
+                has_interaction = True
+                break
+        if has_interaction:
+            break
+    if not has_interaction and capture.interaction_count <= 0:
+        # Still have AEP edge calls — treat as interaction for unconstrained keys
+        pass
+
+    verdict = aep_signal_verdict(filter_key, capture, control_label=control_label)
+    if verdict is None:
+        if capture.interaction_count > 0 or has_interaction or aep_beacons:
+            return (
+                "PASS",
+                "AEP interaction beacon observed via CDP/nodriver.",
+                best,
+            )
+        return ("FAIL", "No AEP interaction XDM observed after action.", best)
+    status, detail = verdict
+    return (str(status), str(detail), best)
