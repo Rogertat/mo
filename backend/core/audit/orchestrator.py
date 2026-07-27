@@ -1961,7 +1961,25 @@ class ComprehensiveAuditService:
             
             normalized_base_url = self._normalize_url(url) if hasattr(self, '_normalize_url') else url
             audit_data = await engine.run_comprehensive_audit(url, audit_logger, audit_session_id=audit_session_id, base_url=normalized_base_url)
-            
+
+            try:
+                from core.browser.nodriver_pool import nodriver_enabled
+                from core.audit.cdp_slice import merge_cdp_slice_scenarios, run_cdp_interaction_slice
+
+                if nodriver_enabled():
+                    audit_logger.info(f"Running CDP/nodriver slice for single URL {url} (launch)")
+                    cdp_scenarios = await run_cdp_interaction_slice(
+                        normalized_base_url,
+                        "launch",
+                        audit_logger=audit_logger,
+                    )
+                    audit_data["scenario_results"] = merge_cdp_slice_scenarios(
+                        audit_data.get("scenario_results") or [],
+                        cdp_scenarios,
+                    )
+            except Exception as cdp_err:
+                audit_logger.warning(f"CDP/nodriver slice skipped for single URL: {cdp_err}")
+
             audit_logger.info(f"Audit engine completed for URL {url_index}/{total_urls}")
             audit_logger.info(f"Results for URL {url_index}/{total_urls}:")
             audit_logger.info(f"   Audit data session ID: {audit_data.get('audit_session_id', 'N/A')}")
@@ -2092,6 +2110,53 @@ class ComprehensiveAuditService:
                 audit_data = await engine.run_comprehensive_audit(
                     normalized_url, audit_logger, audit_session_id=audit_session_id, base_url=base_url
                 )
+
+                # Optional CDP/nodriver slice: replace page_load / button_click / scroll
+                # scenarios for Launch, GTM, and AEP with nodriver evidence (same UI schema).
+                try:
+                    from core.browser.nodriver_pool import nodriver_enabled
+                    from core.audit.cdp_slice import (
+                        merge_cdp_slice_scenarios,
+                        run_cdp_interaction_slice,
+                        scoped_cdp_keys,
+                    )
+
+                    if nodriver_enabled():
+                        scope_list = None
+                        if interaction_scope_runner is not None and getattr(
+                            interaction_scope_runner, "is_scoped", False
+                        ):
+                            scope_list = list(
+                                getattr(interaction_scope_runner, "interaction_scope", None) or []
+                            )
+                        cdp_keys = scoped_cdp_keys(scope_list)
+                        if cdp_keys:
+                            audit_logger.info(
+                                f"Running CDP/nodriver slice for {normalized_url} "
+                                f"(platform={audit_type_val}, keys={sorted(cdp_keys)})"
+                            )
+                            cdp_scenarios = await run_cdp_interaction_slice(
+                                normalized_url,
+                                audit_type_val,
+                                interaction_scope=scope_list,
+                                audit_logger=audit_logger,
+                            )
+                            merged = merge_cdp_slice_scenarios(
+                                audit_data.get("scenario_results") or [],
+                                cdp_scenarios,
+                                replace_keys=cdp_keys,
+                            )
+                            audit_data["scenario_results"] = merged
+                            audit_data["cdp_nodriver_slice"] = {
+                                "enabled": True,
+                                "platform": audit_type_val,
+                                "keys": sorted(cdp_keys),
+                                "scenario_count": len(cdp_scenarios),
+                            }
+                except Exception as cdp_err:
+                    audit_logger.warning(
+                        f"CDP/nodriver slice skipped for {normalized_url}: {cdp_err}"
+                    )
 
                 audit_logger.info(f"Successfully completed URL {url_index}/{total_urls}")
 
