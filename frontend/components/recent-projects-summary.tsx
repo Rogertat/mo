@@ -425,6 +425,7 @@ export function RecentProjectsSummary({
                 }}
                 className="h-8 rounded-lg border border-[#E8ECEF] bg-white px-2 text-[13px] text-[#202124]"
               >
+                <option value={5}>5</option>
                 <option value={10}>10</option>
                 <option value={20}>20</option>
                 <option value={50}>50</option>

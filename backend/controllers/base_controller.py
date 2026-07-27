@@ -4979,29 +4979,100 @@ def get_analytics_presence_audit_dashboard(
                 continue
         filtered_projects.append(row)
 
-    # Expand filtered projects into audit-run rows (table grain).
-    all_rows: List[Dict[str, Any]] = []
-    for row in filtered_projects:
-        all_rows.extend(_expand_dashboard_audit_runs(row["project"], row["audits"]))
-
     sort_norm = (sort or "newest").strip().lower()
-    if sort_norm in {"health_asc", "health_desc"}:
-        def health_key(item: Dict[str, Any]):
-            has_audit = item["latest_status"] and item["latest_status"] != "Yet to start"
-            if not has_audit:
-                return (1, -1)
-            score = item["latest_health_score"]
-            try:
-                return (0, float(score) if score is not None else -1)
-            except (TypeError, ValueError):
-                return (0, -1)
+    paginate = page is not None or page_size is not None
 
-        reverse = sort_norm == "health_desc"
-        all_rows.sort(key=health_key, reverse=reverse)
-    elif sort_norm == "oldest":
-        all_rows.sort(key=lambda r: r.get("run_timestamp") or datetime.min)
+    if paginate:
+        page_n, size_n, offset = normalize_page_params(page, page_size)
+        keep_n = offset + size_n
     else:
-        all_rows.sort(key=lambda r: r.get("run_timestamp") or datetime.min, reverse=True)
+        page_n, size_n, offset = 1, None, 0
+        keep_n = None
+
+    def health_key(item: Dict[str, Any]):
+        has_audit = item["latest_status"] and item["latest_status"] != "Yet to start"
+        if not has_audit:
+            return (1, -1)
+        score = item["latest_health_score"]
+        try:
+            return (0, float(score) if score is not None else -1)
+        except (TypeError, ValueError):
+            return (0, -1)
+
+    def run_timestamp_key_value(item: Dict[str, Any]) -> float:
+        dt = item.get("run_timestamp") or datetime.min
+        if dt == datetime.min:
+            return float("-inf")
+        try:
+            return float(dt.timestamp())
+        except (OverflowError, OSError):
+            # Fallback for unusual datetime ranges.
+            return float(dt.toordinal())
+
+    total_count = 0
+    page_rows: List[Dict[str, Any]] = []
+
+    if paginate:
+        # Avoid building/sorting the entire `all_rows` list.
+        # Keep only the top (offset + page_size) rows by the requested ordering.
+        import heapq
+
+        # Python sorts "oldest" ascending, and everything else descending.
+        want_largest = sort_norm not in {"health_asc", "oldest"}
+        row_heap: List[tuple] = []
+        seq = 0  # insertion order for stable tie-breaking
+
+        for row in filtered_projects:
+            runs = _expand_dashboard_audit_runs(row["project"], row["audits"])
+            total_count += len(runs)
+
+            for run in runs:
+                seq += 1
+
+                if sort_norm in {"health_asc", "health_desc"}:
+                    key = health_key(run)
+                    # For the "keep smallest" case, invert the key so heap pops the worst.
+                    heap_primary = key if want_largest else tuple(-v for v in key)
+                else:
+                    key = run_timestamp_key_value(run)
+                    heap_primary = key if want_largest else -key
+
+                # heap tie-breaker: keep earlier `seq` and discard later ones when keys match.
+                # heap entry = (primary_for_heap, -seq_for_heap, seq, run)
+                heapq.heappush(row_heap, (heap_primary, -seq, seq, run))
+                if len(row_heap) > keep_n:
+                    heapq.heappop(row_heap)
+
+        # Extract heap candidates and sort only that small subset.
+        candidates: List[tuple] = [(entry[2], entry[3]) for entry in row_heap]
+        candidates.sort(key=lambda t: t[0])  # seq asc
+
+        if sort_norm in {"health_asc", "health_desc"}:
+            reverse = sort_norm == "health_desc"
+            candidates.sort(key=lambda t: health_key(t[1]), reverse=reverse)
+        elif sort_norm == "oldest":
+            candidates.sort(key=lambda t: t[1].get("run_timestamp") or datetime.min, reverse=False)
+        else:
+            candidates.sort(key=lambda t: t[1].get("run_timestamp") or datetime.min, reverse=True)
+
+        page_rows = [run for _seq, run in candidates[offset : offset + size_n]]
+    else:
+        # No pagination requested: keep existing behavior.
+        all_rows: List[Dict[str, Any]] = []
+        for row in filtered_projects:
+            all_rows.extend(_expand_dashboard_audit_runs(row["project"], row["audits"]))
+
+        if sort_norm in {"health_asc", "health_desc"}:
+            reverse = sort_norm == "health_desc"
+            all_rows.sort(key=health_key, reverse=reverse)
+        elif sort_norm == "oldest":
+            all_rows.sort(key=lambda r: r.get("run_timestamp") or datetime.min)
+        else:
+            all_rows.sort(key=lambda r: r.get("run_timestamp") or datetime.min, reverse=True)
+
+        total_count = len(all_rows)
+        page_n, size_n = 1, max(total_count, 1)
+        page_rows = all_rows
 
     # Summary over matching projects (not expanded rows).
     now = datetime.utcnow()
@@ -5034,17 +5105,8 @@ def get_analytics_presence_audit_dashboard(
         "cancelled_this_quarter": _created_in(cancelled_rows, quarter_start),
         "action_needed": len(action_needed_rows),
         "project_count": len(filtered_projects),
-        "row_count": len(all_rows),
+        "row_count": total_count,
     }
-
-    total_count = len(all_rows)
-    paginate = page is not None or page_size is not None
-    if paginate:
-        page_n, size_n, offset = normalize_page_params(page, page_size)
-        page_rows = all_rows[offset : offset + size_n]
-    else:
-        page_n, size_n = 1, max(total_count, 1)
-        page_rows = all_rows
 
     page_audits = [audit for item in page_rows for audit in item["audits"]]
     scenarios_by_audit_id = _scenario_rows_by_audit_id_for_scoped_audits(db, page_audits)
