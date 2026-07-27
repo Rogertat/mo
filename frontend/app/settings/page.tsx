@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Shield, Pencil, Trash2, Check, Search, Users, Settings, Save, ChevronLeft, ChevronDown, ChevronUp, ScrollText, Network, KeyRound, GitBranch, Palette } from "lucide-react"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Checkbox } from "@/components/ui/checkbox"
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback } from "react"
 import { useSearchParams } from "react-router-dom"
 import {
   addUser,
@@ -73,7 +73,10 @@ export default function SettingsPage() {
   const [newUserPassword, setNewUserPassword] = useState("")
   const [newUserPasswordConfirm, setNewUserPasswordConfirm] = useState("")
   const [usersCurrentPage, setUsersCurrentPage] = useState(1)
-  const [usersPageSize, setUsersPageSize] = useState(5)
+  const [usersPageSize, setUsersPageSize] = useState(10)
+  const [usersTotalCount, setUsersTotalCount] = useState(0)
+  const [usersTotalPages, setUsersTotalPages] = useState(1)
+  const [debouncedUserSearch, setDebouncedUserSearch] = useState("")
   const [editOpen, setEditOpen] = useState(false)
   const [editingUser, setEditingUser] = useState<User | null>(null)
   const [editName, setEditName] = useState("")
@@ -204,12 +207,31 @@ export default function SettingsPage() {
   }
 
   useEffect(() => {
-    const fetchUsers = async () => {
-      const fetchedUsers = await getUsers()
-      setUsers(fetchedUsers)
-    }
-    fetchUsers()
-  }, [])
+    const timer = window.setTimeout(() => setDebouncedUserSearch(search.trim()), 300)
+    return () => window.clearTimeout(timer)
+  }, [search])
+
+  useEffect(() => {
+    setUsersCurrentPage(1)
+  }, [debouncedUserSearch, statusFilter, roleFilter, usersPageSize])
+
+  const loadUsersPage = useCallback(async () => {
+    if (!isAdmin) return
+    const result = await getUsers({
+      q: debouncedUserSearch || undefined,
+      role: roleFilter,
+      status: statusFilter,
+      page: usersCurrentPage,
+      pageSize: usersPageSize,
+    })
+    setUsers(result.users)
+    setUsersTotalCount(result.count)
+    setUsersTotalPages(result.totalPages)
+  }, [isAdmin, debouncedUserSearch, roleFilter, statusFilter, usersCurrentPage, usersPageSize])
+
+  useEffect(() => {
+    void loadUsersPage()
+  }, [loadUsersPage])
 
   useEffect(() => {
     if (addUserState?.success) {
@@ -225,12 +247,7 @@ export default function SettingsPage() {
       setNewUserStatus("active") // Reset status
       setNewUserPassword("")
       setNewUserPasswordConfirm("")
-      // Re-fetch users to update the list
-      const fetchUsers = async () => {
-        const fetchedUsers = await getUsers()
-        setUsers(fetchedUsers)
-      }
-      fetchUsers()
+      void loadUsersPage()
     } else if (addUserState?.message && !addUserState.success) {
       toast({
         title: "Error",
@@ -238,7 +255,7 @@ export default function SettingsPage() {
         variant: "destructive",
       })
     }
-  }, [addUserState])
+  }, [addUserState, loadUsersPage])
 
   const loadWebProxySettings = async () => {
     setIsWebProxyLoading(true)
@@ -377,29 +394,8 @@ export default function SettingsPage() {
     return d.toLocaleDateString(undefined, { year: "numeric", month: "2-digit", day: "2-digit" })
   }
 
-  const filteredUsers = users.filter((u) => {
-    const q = search.trim().toLowerCase()
-    const matchesQuery = !q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)
-    const matchesStatus = statusFilter === "all" ? true : u.status === statusFilter
-    const matchesRole = roleFilter === "all" ? true : u.role === roleFilter
-    return matchesQuery && matchesStatus && matchesRole
-  }).sort((a, b) => {
-    const aTime = new Date((a as any).created_date ?? (a as any).createdAt ?? 0).getTime()
-    const bTime = new Date((b as any).created_date ?? (b as any).createdAt ?? 0).getTime()
-    return bTime - aTime
-  })
-
-  const usersTotalPages = Math.max(1, Math.ceil(filteredUsers.length / usersPageSize))
-  const paginatedUsers = filteredUsers.slice(
-    (usersCurrentPage - 1) * usersPageSize,
-    usersCurrentPage * usersPageSize
-  )
-
-  useEffect(() => {
-    if (usersCurrentPage > usersTotalPages) {
-      setUsersCurrentPage(usersTotalPages)
-    }
-  }, [usersCurrentPage, usersTotalPages])
+  const filteredUsers = users
+  const paginatedUsers = users
 
   const allVisibleSelected =
     paginatedUsers.length > 0 && paginatedUsers.every((u) => selectedIds[normalizeId(u.id)])
@@ -726,7 +722,7 @@ export default function SettingsPage() {
                 <ProjectPagination
                   currentPage={usersCurrentPage}
                   totalPages={usersTotalPages}
-                  totalCount={filteredUsers.length}
+                  totalCount={usersTotalCount}
                   pageSize={usersPageSize}
                   onPageChange={setUsersCurrentPage}
                   onPageSizeChange={(size) => {
@@ -922,8 +918,7 @@ export default function SettingsPage() {
                     }
                   }
 
-                  const fetched = await getUsers()
-                  setUsers(fetched)
+                  await loadUsersPage()
                   setIsEditingUser(false)
                   setEditOpen(false)
                   toast({
@@ -1061,8 +1056,7 @@ export default function SettingsPage() {
                       return
                     }
 
-                    const fetched = await getUsers()
-                    setUsers(fetched)
+                    await loadUsersPage()
                     setIsDeletingUser(false)
                     setDeleteOpen(false)
                     toast({
@@ -1135,8 +1129,7 @@ export default function SettingsPage() {
                           return
                         }
                       }
-                      const fetched = await getUsers()
-                      setUsers(fetched)
+                      await loadUsersPage()
                       clearUserSelection()
                       setBulkDeleteOpen(false)
                       toast({

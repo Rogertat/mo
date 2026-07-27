@@ -26,19 +26,13 @@ import {
 } from "@/components/ui/alert-dialog";
 import React, { useEffect, useState, useMemo, useCallback, useRef, Suspense } from "react";
 import {
-  getProjects,
   getProjectById,
   type ProjectStage,
   type ProjectStatus,
-  getDashboardCounts,
-  getDeployStatusConfigurationsCount,
-  getXrapperValidatedProjectsCount,
-  getAutotagStats,
   getIndustries,
 } from "@/app/actions";
 import { ProjectsApi } from "@/lib/api/projects-api";
 import { useToast } from "@/components/ui/use-toast";
-import { deferToIdle } from "@/lib/performance-utils";
 import { DashboardSectionDivider } from "@/components/dashboard-section-divider";
 import { getStoredUserFirstName } from "@/lib/dashboard-ui";
 import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog";
@@ -181,20 +175,17 @@ export default function Dashboard() {
   const [projectToDelete, setProjectToDelete] = useState<number | null>(null);
   const [showDeleteConfirmation, setShowDeleteConfirmation] = useState(false);
 
-  const [dashboardCounts, setDashboardCounts] = useState({
-    total_websites: 0,
-    total_projects: 0,
-    total_goals: 0,
-  });
-  const [isProjectCountsLoading, setIsProjectCountsLoading] = useState(true);
-  const [isValidatedCountLoading, setIsValidatedCountLoading] = useState(true);
-  const [isDeployCountLoading, setIsDeployCountLoading] = useState(true);
-
-  const [configurationsCount, setConfigurationsCount] = useState(0);
-  const [validatedCount, setValidatedCount] = useState(0);
-  const [deployCount, setDeployCount] = useState(0);
-
   const navigate = useNavigate();
+
+  const broadcastProjectListChange = useCallback((type: "PROJECT_CREATED" | "PROJECT_DELETED", projectId?: number) => {
+    try {
+      const channel = new BroadcastChannel("project-updates");
+      channel.postMessage({ type, projectId, timestamp: new Date().toISOString() });
+      channel.close();
+    } catch {
+      // BroadcastChannel unavailable — RecentProjectsSummary will refresh on next navigation.
+    }
+  }, []);
   
   const [domainUrl, setDomainUrl] = useState("");
   const [createdProject, setCreatedProject] = useState<{ id: number; name: string; url: string; analyticsTool?: string; detectedTools?: string } | null>(null);
@@ -278,94 +269,23 @@ export default function Dashboard() {
     },
   });
 
-  // Critical: Fetch projects immediately (needed for main content)
+  // Resolve role only — project table is owned by RecentProjectsSummary (paginated).
   useEffect(() => {
-    const fetchProjects = async () => {
-      try {
-        const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user");
-        let ownerFilter: string | undefined;
-        if (rawUser) {
-          try {
-            const parsed = JSON.parse(rawUser) as { role?: string; email?: string };
-            const role = getStoredUserRole() || String(parsed?.role || "").toLowerCase();
-            setUserRole(role);
-            setIsAdminUser(isAdminRole(role));
-            // Approval gate: viewers observe EVERY project read-only; editors
-            // stay scoped to their own.
-            if (!isAdminRole(role) && !isViewerRole(role) && parsed?.email) {
-              ownerFilter = parsed.email;
-            }
-          } catch {
-            // If user parsing fails, fall back to unfiltered call.
-          }
-        }
-
-        const fetchedProjects = await getProjects(ownerFilter);
-        setProjects(fetchedProjects);
-      } finally {
-        setIsProjectsLoading(false);
-      }
-    };
-    fetchProjects();
-  }, []);
-
-  // Non-critical: Defer dashboard counts (can load after initial render)
-  useEffect(() => {
-    const fetchCounts = async () => {
-      try {
-        const counts = await getDashboardCounts();
-        setDashboardCounts(counts);
-        console.log("Dashboard Counts API response:", counts);
-      } finally {
-        setIsProjectCountsLoading(false);
-      }
-    };
-    // Defer to idle to avoid blocking main thread
-    deferToIdle(fetchCounts);
-  }, []);
-
-  // Non-critical: Defer configurations count (can load after initial render)
-  useEffect(() => {
-    const fetchConfigurationsCount = async () => {
-      const count = await getDeployStatusConfigurationsCount();
-      setConfigurationsCount(count);
-      console.log("Deploy Status Configurations Count:", count);
-    };
-    // Defer to idle to avoid blocking main thread
-    deferToIdle(fetchConfigurationsCount);
-  }, []);
-
-  // Non-critical: Defer validated projects count (can load after initial render)
-  useEffect(() => {
-    const fetchValidatedCount = async () => {
-      try {
-        const { validated_projects_count } = await getXrapperValidatedProjectsCount();
-        setValidatedCount(validated_projects_count ?? 0);
-        console.log("Validated Projects Count:", validated_projects_count);
-      } finally {
-        setIsValidatedCountLoading(false);
-      }
-    };
-    // Defer to idle to avoid blocking main thread
-    deferToIdle(fetchValidatedCount);
-  }, []);
-
-  // Non-critical: Defer deploy count (can load after initial render)
-  useEffect(() => {
-    const fetchDeployCount = async () => {
-      try {
-        const stats = await getAutotagStats();
-        setDeployCount(stats.successful_integrations || 0);
-        console.log("Deploy Count:", stats.successful_integrations);
-      } catch (error) {
-        console.error("Error fetching deploy count:", error);
-        setDeployCount(0);
-      } finally {
-        setIsDeployCountLoading(false);
-      }
-    };
-    // Defer to idle to avoid blocking main thread
-    deferToIdle(fetchDeployCount);
+    const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user");
+    if (!rawUser) {
+      setIsProjectsLoading(false);
+      return;
+    }
+    try {
+      const parsed = JSON.parse(rawUser) as { role?: string };
+      const role = getStoredUserRole() || String(parsed?.role || "").toLowerCase();
+      setUserRole(role);
+      setIsAdminUser(isAdminRole(role));
+    } catch {
+      // Ignore invalid storage payload.
+    } finally {
+      setIsProjectsLoading(false);
+    }
   }, []);
 
   const { toast } = useToast();
@@ -388,12 +308,7 @@ export default function Dashboard() {
       setCreatedProject(null);
       setScanResults(null);
       setProjects((prev) => prev.filter((p) => p.id !== projectId));
-      try {
-        const updatedProjects = await getProjects();
-        setProjects(updatedProjects);
-      } catch {
-        // Local list already filtered above.
-      }
+      broadcastProjectListChange("PROJECT_DELETED", projectId);
     },
   });
   const { handleConflict: baseHandleConflict, dialog: duplicateProjectDialog } =
@@ -1267,14 +1182,12 @@ export default function Dashboard() {
   // Memoize callbacks to prevent unnecessary re-renders
   const handleProjectCreated = useCallback(async () => {
     setIsCreateModalOpen(false);
-    const updatedProjects = await getProjects();
-    setProjects(updatedProjects);
-  }, []);
+    broadcastProjectListChange("PROJECT_CREATED");
+  }, [broadcastProjectListChange]);
 
   const refreshProjectsList = useCallback(async () => {
-    const updatedProjects = await getProjects();
-    setProjects(updatedProjects);
-  }, []);
+    broadcastProjectListChange("PROJECT_CREATED");
+  }, [broadcastProjectListChange]);
 
   const handleViewProject = useCallback(async (projectId: number) => {
     setLoadingDetails(true);
@@ -1308,12 +1221,7 @@ export default function Dashboard() {
       
       // Update local state to remove the deleted project
       setProjects(prev => prev.filter(p => p.id !== projectToDelete));
-      
-      // Update dashboard counts immediately
-      setDashboardCounts(prev => ({
-        ...prev,
-        total_projects: Math.max(0, prev.total_projects - 1)
-      }));
+      broadcastProjectListChange("PROJECT_DELETED", projectToDelete);
       
       // Close all dialogs
       setShowDeleteConfirmation(false);
@@ -1336,7 +1244,7 @@ export default function Dashboard() {
         variant: "destructive",
       });
     }
-  }, [toast, projectToDelete]);
+  }, [toast, projectToDelete, broadcastProjectListChange]);
 
   // Memoize project details content to avoid re-rendering
   const projectDetailsContent = useMemo(() => {
@@ -1567,20 +1475,16 @@ export default function Dashboard() {
           ) : null}
         </header>
 
-        {/* Website list — show from projects even if dashboard-counts is slow or fails */}
-        {(isProjectsLoading || projects.length > 0 || dashboardCounts.total_projects > 0) && (
-          <section className="space-y-6">
-            <DashboardSectionDivider title="YOUR WEBSITES" />
-            <Suspense fallback={<LoadingFallback />}>
-              <RecentProjectsSummary
-                projects={projects}
-                isLoading={isProjectsLoading}
-                onViewProject={handleViewProject}
-                isAdminUser={isAdminUser}
-              />
-            </Suspense>
-          </section>
-        )}
+        {/* Website list — paginated table owns its own fetch */}
+        <section className="space-y-6">
+          <DashboardSectionDivider title="YOUR WEBSITES" />
+          <Suspense fallback={<LoadingFallback />}>
+            <RecentProjectsSummary
+              onViewProject={handleViewProject}
+              isAdminUser={isAdminUser}
+            />
+          </Suspense>
+        </section>
       </div>
 
       {/* Hidden Create Project Modal */}

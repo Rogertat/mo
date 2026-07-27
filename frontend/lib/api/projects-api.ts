@@ -44,36 +44,87 @@ export interface UpdateProjectData extends Partial<CreateProjectData> {
 }
 
 // Define the structure for the API response
-interface ProjectsApiResponse {
-  count: number;
-  projects: Project[];
+export interface ProjectsApiResponse {
+  count: number
+  projects: Project[]
+  page?: number
+  page_size?: number
+  total_pages?: number
+}
+
+export interface ProjectListParams {
+  owner?: string
+  q?: string
+  industry?: string
+  platform?: string
+  analytics_tool?: string
+  stage?: string
+  exclude_stages?: string
+  include_stages?: string
+  xdr_goal_status?: string
+  sort?: "newest" | "oldest" | string
+  page?: number
+  page_size?: number
+  is_active?: boolean
+}
+
+export interface PaginatedProjects {
+  projects: Project[]
+  count: number
+  page: number
+  pageSize: number
+  totalPages: number
 }
 
 export interface XdrDashboardCounts {
-  total_projects: number;
+  total_projects: number
   /** Active projects with XDR goals complete (xdr_status === 100). */
-  total_goals_mapped: number;
-  total_kpis_mapped: number;
+  total_goals_mapped: number
+  total_kpis_mapped: number
 }
 
 // Add this interface
 export interface DashboardCounts {
-  total_websites: number;
-  total_projects: number;
-  total_goals: number;
-  configurations_count?: number;
+  total_websites: number
+  total_projects: number
+  total_goals: number
+  configurations_count?: number
 }
 
 // Projects API service
 export class ProjectsApi {
-  // Fetch all projects
-  static async getProjects(owner?: string): Promise<Project[]> {
+  // Fetch projects (optionally paginated)
+  static async getProjects(ownerOrParams?: string | ProjectListParams): Promise<Project[]> {
+    const params: Record<string, string | number | boolean | undefined> =
+      typeof ownerOrParams === "string"
+        ? { owner: ownerOrParams }
+        : { ...(ownerOrParams || {}) }
+
     const response = await ApiClient.get<ProjectsApiResponse>(
       '/projects',
-      owner ? { owner } : undefined,
+      params,
       { timeoutMs: API_TIMEOUT_PROFILES.projectRead },
     );
     return response.projects || [];
+  }
+
+  static async getProjectsPaginated(params: ProjectListParams = {}): Promise<PaginatedProjects> {
+    const page = params.page ?? 1
+    const pageSize = params.page_size ?? 10
+    const response = await ApiClient.get<ProjectsApiResponse>(
+      "/projects",
+      { ...params, page, page_size: pageSize },
+      { timeoutMs: API_TIMEOUT_PROFILES.projectRead },
+    )
+    const count = Number(response.count ?? 0)
+    const resolvedPageSize = Number(response.page_size ?? pageSize) || pageSize
+    return {
+      projects: response.projects || [],
+      count,
+      page: Number(response.page ?? page) || page,
+      pageSize: resolvedPageSize,
+      totalPages: Number(response.total_pages) || Math.max(1, Math.ceil(count / resolvedPageSize)),
+    }
   }
 
   // Fetch single project by ID

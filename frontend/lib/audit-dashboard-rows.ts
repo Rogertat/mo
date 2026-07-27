@@ -21,6 +21,14 @@ type DashboardRow = Record<string, unknown> & {
   group_audit_session_ids?: string[]
 }
 
+export type BuildAuditDashboardRowsOptions = {
+  /**
+   * When true (default), emit at most one row per project — the latest audit run
+   * or multi-platform group. Required so page_size maps 1:1 to visible table rows.
+   */
+  latestOnly?: boolean
+}
+
 function getAuditGroupKey(audit: DashboardAudit): string | null {
   const key = String(
     audit.audit_group_id ||
@@ -60,6 +68,15 @@ function auditRunTimestamp(audit: DashboardAudit, project: AuditDashboardProject
     project.created_date ||
     null
   return typeof value === "string" ? value : null
+}
+
+function runTimestampMs(audits: DashboardAudit[], project: AuditDashboardProject): number {
+  let max = 0
+  for (const audit of audits) {
+    const ts = new Date(String(auditRunTimestamp(audit, project) || 0)).getTime()
+    if (Number.isFinite(ts) && ts > max) max = ts
+  }
+  return max
 }
 
 function groupRowStatus(audits: DashboardAudit[]): string {
@@ -199,88 +216,147 @@ function buildGroupedAuditRow(
   }
 }
 
-export function buildAuditDashboardRows(
-  projects: AuditDashboardProject[],
+type CandidateRun = {
+  kind: "single" | "group"
+  groupId?: string
+  audits: DashboardAudit[]
+  timestampMs: number
+}
+
+function collectCandidateRuns(
+  project: AuditDashboardProject,
+  audits: DashboardAudit[]
+): CandidateRun[] {
+  const ungrouped: DashboardAudit[] = []
+  const groups = new Map<string, DashboardAudit[]>()
+
+  for (const audit of audits) {
+    const groupKey = getAuditGroupKey(audit)
+    if (groupKey) {
+      const existing = groups.get(groupKey) || []
+      existing.push(audit)
+      groups.set(groupKey, existing)
+    } else {
+      ungrouped.push(audit)
+    }
+  }
+
+  const candidates: CandidateRun[] = []
+
+  for (const audit of ungrouped) {
+    candidates.push({
+      kind: "single",
+      audits: [audit],
+      timestampMs: runTimestampMs([audit], project),
+    })
+  }
+
+  for (const [groupId, groupAudits] of groups.entries()) {
+    candidates.push({
+      kind: "group",
+      groupId,
+      audits: groupAudits,
+      timestampMs: runTimestampMs(groupAudits, project),
+    })
+  }
+
+  return candidates
+}
+
+function buildRowsForProject(
+  project: AuditDashboardProject,
   normalizeAuditType: (value: unknown) => AuditType | "",
-  persistedAuditTypeBySession: Record<string, string> = {}
+  persistedAuditTypeBySession: Record<string, string>,
+  latestOnly: boolean
 ): DashboardRow[] {
-  const projectRows = projects.flatMap((project) => {
-    if (!project?.id) {
-      return [project as DashboardRow]
-    }
+  if (!project?.id) {
+    return [project as DashboardRow]
+  }
 
-    const audits: DashboardAudit[] = Array.isArray(project.audits)
-      ? (project.audits as DashboardAudit[])
-      : []
+  const audits: DashboardAudit[] = Array.isArray(project.audits)
+    ? (project.audits as DashboardAudit[])
+    : []
 
-    if (audits.length === 0) {
-      return [
-        {
-          ...project,
-          latest_status: "Yet to start",
-          latest_health_score: undefined,
-          latest_audit_session_id: undefined,
-          audit_row_id: `project-${project.id}-no-audit`,
-          audit_run_created_at: project.created_date || null,
-          is_multi_platform: false,
-        },
-      ]
-    }
+  if (audits.length === 0) {
+    return [
+      {
+        ...project,
+        latest_status: "Yet to start",
+        latest_health_score: undefined,
+        latest_audit_session_id: undefined,
+        audit_row_id: `project-${project.id}-no-audit`,
+        audit_run_created_at: project.created_date || null,
+        is_multi_platform: false,
+      },
+    ]
+  }
 
-    const ungrouped: DashboardAudit[] = []
-    const groups = new Map<string, DashboardAudit[]>()
+  const candidates = collectCandidateRuns(project, audits)
+  const selected = latestOnly
+    ? [
+        [...candidates].sort((a, b) => b.timestampMs - a.timestampMs)[0],
+      ].filter(Boolean)
+    : candidates
 
-    for (const audit of audits) {
-      const groupKey = getAuditGroupKey(audit)
-      if (groupKey) {
-        const existing = groups.get(groupKey) || []
-        existing.push(audit)
-        groups.set(groupKey, existing)
-      } else {
-        ungrouped.push(audit)
-      }
-    }
-
-    const rows: DashboardRow[] = []
-
-    for (const [index, audit] of ungrouped.entries()) {
+  const rows: DashboardRow[] = []
+  for (const [index, candidate] of selected.entries()) {
+    if (candidate.kind === "group" && candidate.groupId && candidate.audits.length > 1) {
+      rows.push(
+        buildGroupedAuditRow(
+          project,
+          candidate.groupId,
+          candidate.audits,
+          normalizeAuditType,
+          persistedAuditTypeBySession
+        )
+      )
+    } else if (candidate.kind === "group" && candidate.groupId && candidate.audits.length === 1) {
       rows.push(
         buildSingleAuditRow(
           project,
-          audit,
+          candidate.audits[0],
+          index,
+          normalizeAuditType,
+          persistedAuditTypeBySession
+        )
+      )
+    } else {
+      rows.push(
+        buildSingleAuditRow(
+          project,
+          candidate.audits[0],
           index,
           normalizeAuditType,
           persistedAuditTypeBySession
         )
       )
     }
+  }
 
-    for (const [groupId, groupAudits] of groups.entries()) {
-      if (groupAudits.length === 1) {
-        rows.push(
-          buildSingleAuditRow(
-            project,
-            groupAudits[0],
-            0,
-            normalizeAuditType,
-            persistedAuditTypeBySession
-          )
-        )
-      } else {
-        rows.push(
-          buildGroupedAuditRow(
-            project,
-            groupId,
-            groupAudits,
-            normalizeAuditType,
-            persistedAuditTypeBySession
-          )
-        )
-      }
-    }
+  return rows
+}
 
-    return rows
-  })
+/**
+ * Build Website Audit Results table rows from dashboard API projects.
+ * Default `latestOnly: true` keeps one visible row per project so server
+ * page_size maps directly to the number of main table rows.
+ */
+export function buildAuditDashboardRows(
+  projects: AuditDashboardProject[],
+  normalizeAuditType: (value: unknown) => AuditType | "",
+  persistedAuditTypeBySession: Record<string, string> = {},
+  options: BuildAuditDashboardRowsOptions = {}
+): DashboardRow[] {
+  const latestOnly = options.latestOnly !== false
+
+  const projectRows = projects.flatMap((project) =>
+    buildRowsForProject(
+      project,
+      normalizeAuditType,
+      persistedAuditTypeBySession,
+      latestOnly
+    )
+  )
 
   return projectRows.sort((a, b) => {
     const aTime = a.audit_run_created_at ? new Date(String(a.audit_run_created_at)).getTime() : 0

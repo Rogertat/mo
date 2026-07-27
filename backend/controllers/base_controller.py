@@ -1137,50 +1137,99 @@ def get_projects(
     environment: Optional[str] = None,
     analytics_tool: Optional[str] = None,
     is_active: Optional[bool] = True,
+    q: Optional[str] = Query(None, description="Search name, domain, tool, or platform"),
+    sort: Optional[str] = Query("newest", description="newest | oldest"),
+    stage: Optional[str] = Query(None, description="Filter by product stage"),
+    exclude_stages: Optional[str] = Query(
+        None, description="Comma-separated stages to exclude (e.g. Design)"
+    ),
+    include_stages: Optional[str] = Query(
+        None, description="Comma-separated stages to include (e.g. Validate,Complete)"
+    ),
+    xdr_goal_status: Optional[str] = Query(
+        None, description="Goal Defined | In Progress"
+    ),
+    page: Optional[int] = Query(None, ge=1),
+    page_size: Optional[int] = Query(None, ge=1, le=100),
     db: Session = Depends(get_db_readonly),
     current_user: UserDB = Depends(get_current_user),
 ):
-    """Get all projects or filter by query parameters - refactored to reduce complexity"""
+    """Get projects with optional filters and server-side pagination."""
     import time as _time
+    from db.query.project_queries import (
+        build_project_filter_statement,
+        count_projects_matching,
+    )
+    from util.pagination import normalize_page_params, pagination_meta
 
     started = _time.perf_counter()
     try:
-        # Build query with filters
         effective_owner = _get_effective_owner_filter(owner, current_user)
-        statement = build_project_query(
-            effective_owner, project_type, industry, platform,
-            environment, analytics_tool, is_active
+
+        include_list = None
+        if include_stages:
+            include_list = [s.strip() for s in str(include_stages).split(",") if s.strip()]
+        elif stage:
+            include_list = [str(stage).strip()]
+
+        exclude_list = None
+        if exclude_stages:
+            exclude_list = [s.strip() for s in str(exclude_stages).split(",") if s.strip()]
+
+        statement = build_project_filter_statement(
+            owner=effective_owner,
+            project_type=project_type,
+            industry=industry,
+            platform=platform,
+            environment=environment,
+            analytics_tool=analytics_tool,
+            is_active=is_active,
+            q=q,
+            exclude_stages=exclude_list,
+            include_stages=include_list,
+            xdr_goal_status=xdr_goal_status,
+            sort=sort or "newest",
         )
-        
-        projects = db.exec(statement).all()
-        
-        # Get industry lookup once to optimize queries
+
+        # When page/page_size omitted, preserve legacy "return all" behavior.
+        paginate = page is not None or page_size is not None
+        if paginate:
+            page_n, size_n, offset = normalize_page_params(page, page_size)
+            total_count = count_projects_matching(db, statement)
+            page_statement = statement.offset(offset).limit(size_n)
+            projects = list(db.exec(page_statement).all())
+        else:
+            projects = list(db.exec(statement).all())
+            total_count = len(projects)
+            page_n, size_n = 1, max(total_count, 1)
+
         industry_lookup = get_industry_lookup(db, projects)
-        
-        # Convert projects to response format
+
         result = []
         for project in projects:
-            # Safely get industry name without triggering relationship loading
             industry_name = None
             if project.project_industry_id and project.project_industry_id in industry_lookup:
                 industry_name = industry_lookup[project.project_industry_id]
-            
-            project_dict = format_project_dict(project, industry_name)
-            result.append(project_dict)
+            result.append(format_project_dict(project, industry_name))
 
         elapsed_ms = round((_time.perf_counter() - started) * 1000, 1)
         logger.info(
-            "PROJECT_LIST_OK count=%s owner_filter=%s duration_ms=%s",
+            "PROJECT_LIST_OK count=%s returned=%s owner_filter=%s paginate=%s duration_ms=%s",
+            total_count,
             len(result),
             effective_owner or "(all)",
+            paginate,
             elapsed_ms,
         )
-        
-        return {
-            'count': len(result),
-            'projects': result
+
+        payload = {
+            "count": total_count,
+            "projects": result,
         }
-        
+        if paginate:
+            payload.update(pagination_meta(total_count=total_count, page=page_n, page_size=size_n))
+        return payload
+
     except Exception as e:
         elapsed_ms = round((_time.perf_counter() - started) * 1000, 1)
         logger.error(
@@ -2277,49 +2326,60 @@ def get_activity_log(
     search: Optional[str] = Query(None),
     skip: int = 0,
     limit: int = 100,
+    page: Optional[int] = Query(None, ge=1),
+    page_size: Optional[int] = Query(None, ge=1, le=100),
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
     """
     User-scoped activity log for the signed-in user.
     """
-    try:
-        limit = max(1, min(int(limit), 500))
-        skip = max(0, int(skip))
-    except Exception:
-        limit = 100
-        skip = 0
+    from util.pagination import normalize_page_params, pagination_meta
+    from sqlalchemy import func as sa_func, or_
+
+    paginate = page is not None or page_size is not None
+    if paginate:
+        page_n, size_n, offset = normalize_page_params(page, page_size)
+    else:
+        try:
+            size_n = max(1, min(int(limit), 500))
+            offset = max(0, int(skip))
+        except Exception:
+            size_n = 100
+            offset = 0
+        page_n = (offset // size_n) + 1 if size_n else 1
 
     stmt_actor_id = None
     if not _is_admin(current_user):
         actor_id = getattr(current_user, "id", None)
         if actor_id is None:
-            return {"count": 0, "activities": []}
+            return {"count": 0, "page": page_n, "page_size": size_n, "total_pages": 1, "activities": []}
         stmt_actor_id = actor_id
 
     category_filter = category if category and category != "all" else None
+    q = (search or "").strip()
 
-    # Fetch a bounded window then filter in Python for details search.
     _ensure_activity_schema(db)
-    from db.query.activity_queries import list_activity
 
-    window = list_activity(
-        db,
-        actor_user_id=stmt_actor_id,
-        category=category_filter,
-        skip=skip,
-        limit=limit,
-    )
-
-    q = (search or "").strip().lower()
+    statement = select(ActivityLogDB)
+    if stmt_actor_id is not None:
+        statement = statement.where(ActivityLogDB.actor_user_id == stmt_actor_id)
+    if category_filter:
+        statement = statement.where(ActivityLogDB.category == category_filter)
     if q:
-        filtered = []
-        for row in window:
-            desc_text = (row.description or "").lower()
-            details_text = safe_json_string(row.details or {}).lower()
-            if q in desc_text or q in details_text:
-                filtered.append(row)
-        window = filtered
+        like = f"%{q}%"
+        statement = statement.where(
+            or_(
+                ActivityLogDB.description.ilike(like),
+                ActivityLogDB.action.ilike(like),
+            )
+        )
+    statement = statement.order_by(desc(ActivityLogDB.created_at))
+
+    count_stmt = select(sa_func.count()).select_from(statement.order_by(None).subquery())
+    total_count = int(db.exec(count_stmt).one() or 0)
+
+    rows = list(db.exec(statement.offset(offset).limit(size_n)).all())
 
     activities = [
         {
@@ -2336,23 +2396,70 @@ def get_activity_log(
             "description": r.description,
             "details": r.details or {},
         }
-        for r in window
+        for r in rows
     ]
-    return {"count": len(activities), "activities": activities}
+    return {
+        **pagination_meta(total_count=total_count, page=page_n, page_size=size_n),
+        "activities": activities,
+    }
 
-@router.get("/api/users", response_model=List[User], tags=["Users"])
+@router.get("/api/users", tags=["Users"])
 def list_users(
     role: Optional[str] = None,
+    q: Optional[str] = Query(None, description="Search name or email"),
+    status: Optional[str] = Query(None, description="active | inactive | all"),
     skip: int = 0,
     limit: int = 100,
+    page: Optional[int] = Query(None, ge=1),
+    page_size: Optional[int] = Query(None, ge=1, le=100),
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
     """Admin-only: list registered users (feeds the admin-gated settings tab)."""
+    from util.pagination import normalize_page_params, pagination_meta
+    from sqlalchemy import func as sa_func
+
     require_admin(current_user)
     # Ensure default admin exists so the first list always contains it.
     init_admin_user(db)
-    return get_users(db, skip, limit, role)
+
+    paginate = page is not None or page_size is not None
+    if paginate:
+        page_n, size_n, offset = normalize_page_params(page, page_size)
+    else:
+        page_n, size_n, offset = 1, max(1, int(limit or 100)), max(0, int(skip or 0))
+
+    status_norm = (status or "all").strip().lower()
+    search = (q or "").strip()
+
+    statement = select(UserDB)
+    if role:
+        statement = statement.where(UserDB.role == role)
+    if status_norm == "active":
+        statement = statement.where(UserDB.is_active == True)  # noqa: E712
+    elif status_norm == "inactive":
+        statement = statement.where(UserDB.is_active == False)  # noqa: E712
+    if search:
+        like = f"%{search}%"
+        statement = statement.where(
+            (UserDB.name.ilike(like)) | (UserDB.email.ilike(like))
+        )
+    statement = statement.order_by(desc(UserDB.created_date))
+
+    count_stmt = select(sa_func.count()).select_from(statement.order_by(None).subquery())
+    total_count = int(db.exec(count_stmt).one() or 0)
+
+    page_statement = statement.offset(offset).limit(size_n if paginate else limit)
+    users = list(db.exec(page_statement).all())
+
+    if not paginate:
+        # Legacy bare-array response for existing callers/tests.
+        return users
+
+    return {
+        **pagination_meta(total_count=total_count, page=page_n, page_size=size_n),
+        "users": users,
+    }
 
 
 @router.post("/api/users", response_model=User, tags=["Users"])
@@ -2998,49 +3105,23 @@ def get_properties(
         } for prop in properties]
     }
     
+def _dashboard_owner_filter(current_user: UserDB) -> Optional[str]:
+    """Owner email filter for dashboard aggregates (admins see all)."""
+    return None if _is_admin_user(current_user) else current_user.email
+
+
 @router.get("/api/dashboard-counts", response_model=Dict, tags=["Dashboard"])
 def get_dashboard_counts(
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db_readonly),
     current_user: UserDB = Depends(get_current_user),
 ):
-    owner_filter = None if _is_admin_user(current_user) else current_user.email
+    from db.query.dashboard_queries import get_dashboard_counts as _get_dashboard_counts
 
-    # Total Active Projects
-    active_projects_statement = select(ProjectDB).where(ProjectDB.is_active == True)
-    if owner_filter:
-        active_projects_statement = active_projects_statement.where(ProjectDB.owner == owner_filter)
-    total_projects = len(db.exec(active_projects_statement).all())
-    
-    # Total Goals - Count projects with goals defined and Auto-Tag started (but not yet deployed)
-    # This state shows as "In Progress" in the frontend (not "Completed" since project is not deployed yet)
-    # Criteria: xdr_status >= 100 AND tagxpert_status >= 25 AND tagxpert_status < 100
-    # AND has ProjectCompleteDetailsDB with is_active = True (goals successfully defined)
-    goals_completed_statement = select(ProjectDB.id).where(
-        ProjectDB.is_active == True,
-        ProjectDB.xdr_status == 100
-    )
-    if owner_filter:
-        goals_completed_statement = goals_completed_statement.where(ProjectDB.owner == owner_filter)
-    total_goals = len(db.exec(goals_completed_statement).all())
-    
-    # Total Active Websites (count of non-null, non-empty project_domain_url for active projects)
-    websites_statement = select(ProjectDB).where(
-        ProjectDB.project_domain_url.isnot(None),
-        ProjectDB.project_domain_url != "",
-        ProjectDB.is_active == True
-    )
-    if owner_filter:
-        websites_statement = websites_statement.where(ProjectDB.owner == owner_filter)
-    total_websites = len(db.exec(websites_statement).all())
-    return {
-        "total_websites": total_websites,
-        "total_projects": total_projects,
-        "total_goals": total_goals
-    }
+    return _get_dashboard_counts(db, owner=_dashboard_owner_filter(current_user))
 
 @router.get("/api/dashboard/deploy-status/configurations", response_model=Dict, tags=["Dashboard"])
 def get_deploy_status_configurations_count(
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db_readonly),
     current_user: UserDB = Depends(get_current_user),
 ):
     """
@@ -3053,27 +3134,12 @@ def get_deploy_status_configurations_count(
     - Returns the total count as configurations_count
     """
     try:
-        # Import the join function from sqlmodel
-        from sqlmodel import select, join
-        
-        # Create the join query with distinct project_id to avoid duplicates
-        query = select(AutotagConfigureDB.project_id).distinct() \
-            .join(ProjectCompleteDetailsDB, AutotagConfigureDB.project_id == ProjectCompleteDetailsDB.project_id) \
-            .join(ProjectDB, AutotagConfigureDB.project_id == ProjectDB.id) \
-            .where(
-                ProjectCompleteDetailsDB.is_active == True,
-                ProjectDB.is_active == True,
-                AutotagConfigureDB.auto_tag_status == "completed"
-            )
-        if not _is_admin_user(current_user):
-            query = query.where(ProjectDB.owner == current_user.email)
-        
-        # Execute the query and count the distinct project_ids
-        configurations = db.exec(query).all()
-        configurations_count = len(configurations)
-        
+        from db.query.dashboard_queries import count_completed_deploy_configurations
+
         return {
-            "configurations_count": configurations_count
+            "configurations_count": count_completed_deploy_configurations(
+                db, owner=_dashboard_owner_filter(current_user)
+            )
         }
         
     except Exception as e:
@@ -3085,86 +3151,22 @@ def get_deploy_status_configurations_count(
 
 @router.get("/api/dashboard/autotag-stats", response_model=Dict, tags=["Dashboard"])
 def get_autotag_statistics(
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db_readonly),
     current_user: UserDB = Depends(get_current_user),
 ):
     """
     Get autotag statistics for the dashboard.
     
     Logic:
-    - Joins autotag_configure and project_complete_details tables on project_id
-    - Filters for is_active = 1 on both tables and ProjectDB.is_active = 1
-    - Counts unique project_ids for each category:
-      - Auto Tags Initiated: Projects with auto_tag_status = "configured"
-      - Successful Integrations: Projects with auto_tag_status = "configured" OR "completed"
-      - Integration Errors: Projects with auto_tag_status = "configured" OR "failed"
-    - Uses sets to ensure no duplicate project counts within each category
+    - Auto Tags Initiated: active projects with xdr_status == 100
+    - Successful Integrations: active projects with xdr_status == 100 and tagxpert_status == 100
+    - Integration Errors: distinct projects with failed autotag_configure rows
+      (joined to active project_complete_details + active projects)
     """
     try:
-        # Import the join function from sqlmodel
-        from sqlmodel import select, join
-        
-        # Count projects whose XDR workflow is complete (treated as auto tag initiated)
-        initiated_query = (
-            select(ProjectDB.id)
-            .where(
-                ProjectDB.is_active == True,
-                ProjectDB.xdr_status == 100,
-            )
-            .distinct()
-        )
-        if not _is_admin_user(current_user):
-            initiated_query = initiated_query.where(ProjectDB.owner == current_user.email)
-        initiated_projects = db.exec(initiated_query).all()
-        auto_tags_initiated = len(set(initiated_projects))
+        from db.query.dashboard_queries import get_autotag_statistics as _get_autotag_statistics
 
-        # Count successful integrations: active projects with tagxpert_status = 100
-        successful_integrations_query = (
-            select(ProjectDB.id)
-            .where(
-                ProjectDB.is_active == True,
-                ProjectDB.xdr_status == 100,
-                ProjectDB.tagxpert_status == 100,
-            )
-            .distinct()
-        )
-        if not _is_admin_user(current_user):
-            successful_integrations_query = successful_integrations_query.where(ProjectDB.owner == current_user.email)
-        successful_integrations_projects = db.exec(successful_integrations_query).all()
-        successful_integrations = len(set(successful_integrations_projects))
-
-        # Base query for integration errors (still using autotag_configure table)
-        base_query = select(AutotagConfigureDB.project_id, AutotagConfigureDB.auto_tag_status).distinct() \
-            .join(ProjectCompleteDetailsDB, AutotagConfigureDB.project_id == ProjectCompleteDetailsDB.project_id) \
-            .join(ProjectDB, AutotagConfigureDB.project_id == ProjectDB.id) \
-            .where(
-                ProjectCompleteDetailsDB.is_active == True,
-                ProjectDB.is_active == True
-            )
-        if not _is_admin_user(current_user):
-            base_query = base_query.where(ProjectDB.owner == current_user.email)
-        
-        # Execute the base query to get all distinct project configurations
-        all_configurations = db.exec(base_query).all()
-        
-        # Track unique projects for integration errors
-        failed_projects = set()
-        
-        for config in all_configurations:
-            project_id = config.project_id
-            status = config.auto_tag_status
-            
-            if status == "failed":
-                failed_projects.add(project_id)
-        
-        # Count integration errors
-        integration_errors = len(failed_projects)  # Projects that failed configuration
-        
-        return {
-            "auto_tags_initiated": auto_tags_initiated,
-            "successful_integrations": successful_integrations,
-            "integration_errors": integration_errors
-        }
+        return _get_autotag_statistics(db, owner=_dashboard_owner_filter(current_user))
         
     except Exception as e:
         logger.error(f"Error getting autotag statistics: {str(e)}")
@@ -3175,49 +3177,16 @@ def get_autotag_statistics(
 
 @router.get("/api/dashboard/xrapper/validated-projects", response_model=Dict, tags=["Dashboard"])
 def get_xrapper_validated_projects_count(
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db_readonly),
     current_user: UserDB = Depends(get_current_user),
 ):
     """
     Get the count of unique projects validated by xrapper (successful integrations).
-    Logic:
-    - Join autotag_configure and project_complete_details on project_id
-    - Filter: autotag_configure.auto_tag_status = 'completed', project_complete_details.is_active = 1
-    - Count unique project_id
     """
     try:
-        from sqlmodel import select
-        validation_initiated_query = (
-            select(ProjectDB.id)
-            .where(
-                ProjectDB.is_active == True,
-                ProjectDB.xdr_status == 100,
-                ProjectDB.tagxpert_status == 100,
-            )
-            .distinct()
-        )
-        if not _is_admin_user(current_user):
-            validation_initiated_query = validation_initiated_query.where(ProjectDB.owner == current_user.email)
-        validation_initiated_projects = db.exec(validation_initiated_query).all()
-        validation_initiated_count = len(set(validation_initiated_projects))
+        from db.query.dashboard_queries import get_xrapper_validated_counts
 
-        validated_query = (
-            select(ProjectDB.id)
-            .where(
-                ProjectDB.is_active == True,
-                ProjectDB.validate_status == 100,
-            )
-            .distinct()
-        )
-        if not _is_admin_user(current_user):
-            validated_query = validated_query.where(ProjectDB.owner == current_user.email)
-        validated_projects = db.exec(validated_query).all()
-        validated_projects_count = len(set(validated_projects))
-
-        return {
-            "validation_initiated_count": validation_initiated_count,
-            "validated_projects_count": validated_projects_count,
-        }
+        return get_xrapper_validated_counts(db, owner=_dashboard_owner_filter(current_user))
     except Exception as e:
         logger.error(f"Error getting xrapper validated projects count: {str(e)}")
         raise HTTPException(
@@ -4798,6 +4767,115 @@ def get_analytics_presence_audit_summary(db: Session = Depends(get_db)):
     return AnalyticsPresenceAuditSummary(**summary)
 
 
+def _clean_audit_dashboard_status(overall_status: Optional[str]) -> str:
+    """Map DB overall_status to dashboard UI labels (mirrors frontend getCleanStatus)."""
+    if not overall_status:
+        return "Yet to start"
+    status = str(overall_status).upper().replace("-", "_")
+    if status in {"COMPLETED", "UNKNOWN", "FAIL", "WARN", "PASS", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL"}:
+        return "Completed"
+    if status in {"CANCELLED", "CANCELED"}:
+        return "Cancelled"
+    if status == "FAILED":
+        return "Failed"
+    if status in {"RUNNING", "IN_PROGRESS", "IN PROGRESS"}:
+        return "In Progress"
+    spaced = str(overall_status).upper().replace("-", " ")
+    if spaced in {"IN PROGRESS"}:
+        return "In Progress"
+    return "Yet to start"
+
+
+def _audit_group_key(audit: AnalyticsPresenceAuditDB) -> Optional[str]:
+    technical = audit.technical_details if isinstance(audit.technical_details, dict) else {}
+    key = str(getattr(audit, "audit_group_id", None) or technical.get("audit_group_id") or "").strip()
+    return key or None
+
+
+def _audit_run_timestamp(audit: AnalyticsPresenceAuditDB) -> datetime:
+    created = getattr(audit, "created_date", None)
+    if isinstance(created, datetime):
+        return created.replace(tzinfo=None) if created.tzinfo else created
+    return datetime.min
+
+
+def _expand_dashboard_audit_runs(
+    project: ProjectDB,
+    audits: List[AnalyticsPresenceAuditDB],
+) -> List[Dict[str, Any]]:
+    """
+    Expand a project into one dashboard row unit per audit run.
+
+    Mirrors frontend buildAuditDashboardRows (latestOnly=false):
+    - ungrouped audits => one row each
+    - same audit_group_id => one combined row
+    """
+    if not audits:
+        return [
+            {
+                "project": project,
+                "audits": [],
+                "run_timestamp": getattr(project, "created_date", None) or datetime.min,
+                "latest_status": "Yet to start",
+                "latest_health_score": None,
+            }
+        ]
+
+    ungrouped: List[AnalyticsPresenceAuditDB] = []
+    groups: Dict[str, List[AnalyticsPresenceAuditDB]] = {}
+    for audit in audits:
+        group_key = _audit_group_key(audit)
+        if group_key:
+            groups.setdefault(group_key, []).append(audit)
+        else:
+            ungrouped.append(audit)
+
+    runs: List[Dict[str, Any]] = []
+
+    for audit in ungrouped:
+        status = _clean_audit_dashboard_status(audit.overall_status)
+        if status == "Yet to start" and audit.audit_session_id:
+            raw = str(audit.overall_status or "").strip()
+            if raw and _clean_audit_dashboard_status(raw) == "Yet to start":
+                status = "Completed"
+        runs.append(
+            {
+                "project": project,
+                "audits": [audit],
+                "run_timestamp": _audit_run_timestamp(audit),
+                "latest_status": status,
+                "latest_health_score": audit.health_score,
+            }
+        )
+
+    for _group_id, group_audits in groups.items():
+        sorted_group = sorted(group_audits, key=_audit_run_timestamp, reverse=True)
+        statuses = [_clean_audit_dashboard_status(a.overall_status) for a in sorted_group]
+        if any(s == "In Progress" for s in statuses):
+            status = "In Progress"
+        elif any(s == "Cancelled" for s in statuses):
+            status = "Cancelled"
+        elif statuses and all(s == "Failed" for s in statuses):
+            status = "Failed"
+        elif statuses and all(s == "Completed" for s in statuses):
+            status = "Completed"
+        else:
+            status = "In Progress"
+        scores = [a.health_score for a in sorted_group if isinstance(a.health_score, (int, float))]
+        health = min(scores) if scores else None
+        runs.append(
+            {
+                "project": project,
+                "audits": sorted_group,
+                "run_timestamp": max((_audit_run_timestamp(a) for a in sorted_group), default=datetime.min),
+                "latest_status": status,
+                "latest_health_score": health,
+            }
+        )
+
+    return runs
+
+
 @router.get("/api/analytics-presence-audit/dashboard", response_model=Dict, tags=["AnalyticsPresenceAudit"])
 def get_analytics_presence_audit_dashboard(
     per_project_limit: int = Query(default=30, ge=1, le=500),
@@ -4808,44 +4886,178 @@ def get_analytics_presence_audit_dashboard(
     environment: Optional[str] = None,
     analytics_tool: Optional[str] = None,
     is_active: Optional[bool] = True,
+    q: Optional[str] = Query(None, description="Search name, tool, or platform"),
+    status: Optional[str] = Query(
+        None,
+        description="completed | yet-to-start | in-progress | cancelled | failed | all-status",
+    ),
+    action_needed: bool = Query(False),
+    sort: Optional[str] = Query(
+        "newest",
+        description="newest | oldest | health_asc | health_desc",
+    ),
+    page: Optional[int] = Query(None, ge=1),
+    page_size: Optional[int] = Query(None, ge=1, le=100),
+    require_domain_url: bool = Query(True),
+    require_analytics_tool: bool = Query(True),
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
-    """Return all visible projects with recent analytics presence audits in one request."""
+    """Return dashboard rows (one per audit run) with optional server-side pagination."""
+    from db.query.project_queries import build_project_filter_statement
+    from util.pagination import normalize_page_params, pagination_meta
+
     effective_owner = _get_effective_owner_filter(owner, current_user)
-    statement = build_project_query(
-        effective_owner,
-        project_type,
-        industry,
-        platform,
-        environment,
-        analytics_tool,
-        is_active,
+    statement = build_project_filter_statement(
+        owner=effective_owner,
+        project_type=project_type,
+        industry=industry,
+        platform=platform,
+        environment=environment,
+        analytics_tool=analytics_tool,
+        is_active=is_active,
+        q=q,
+        require_domain_url=require_domain_url,
+        require_analytics_tool=require_analytics_tool,
+        sort="oldest" if (sort or "").lower() == "oldest" else "newest",
     )
-    projects = db.exec(statement).all()
-    industry_lookup = get_industry_lookup(db, projects)
+    projects = list(db.exec(statement).all())
     project_ids = [project.id for project in projects if project.id is not None]
+
+    # Need audits for ALL matching projects before row expansion + row pagination.
     audits_by_project = _fetch_analytics_presence_audits_for_projects(
         db,
         project_ids,
         per_project_limit,
     )
 
-    all_dashboard_audits = [
-        audit for audits in audits_by_project.values() for audit in audits
+    # Lightweight latest status (for project-level status filter / summary cards).
+    enriched_projects: List[Dict[str, Any]] = []
+    for project in projects:
+        project_audits = audits_by_project.get(project.id, [])
+        latest = project_audits[0] if project_audits else None
+        clean_status = (
+            _clean_audit_dashboard_status(latest.overall_status if latest else None)
+            if latest
+            else "Yet to start"
+        )
+        if latest and clean_status == "Yet to start" and latest.audit_session_id:
+            raw = str(latest.overall_status or "").strip()
+            if raw and _clean_audit_dashboard_status(raw) == "Yet to start":
+                clean_status = "Completed"
+        health_score = latest.health_score if latest else None
+        enriched_projects.append(
+            {
+                "project": project,
+                "latest_status": clean_status,
+                "latest_health_score": health_score,
+                "audits": project_audits,
+            }
+        )
+
+    status_norm = (status or "all-status").strip().lower()
+    filtered_projects: List[Dict[str, Any]] = []
+    for row in enriched_projects:
+        clean_status = row["latest_status"]
+        health_score = row["latest_health_score"]
+        if action_needed:
+            if not (
+                clean_status == "Completed"
+                and health_score is not None
+                and float(health_score) < 60
+            ):
+                continue
+        elif status_norm not in {"", "all", "all-status"}:
+            wanted = {
+                "completed": "Completed",
+                "yet-to-start": "Yet to start",
+                "in-progress": "In Progress",
+                "cancelled": "Cancelled",
+                "failed": "Failed",
+            }.get(status_norm)
+            if wanted and clean_status != wanted:
+                continue
+        filtered_projects.append(row)
+
+    # Expand filtered projects into audit-run rows (table grain).
+    all_rows: List[Dict[str, Any]] = []
+    for row in filtered_projects:
+        all_rows.extend(_expand_dashboard_audit_runs(row["project"], row["audits"]))
+
+    sort_norm = (sort or "newest").strip().lower()
+    if sort_norm in {"health_asc", "health_desc"}:
+        def health_key(item: Dict[str, Any]):
+            has_audit = item["latest_status"] and item["latest_status"] != "Yet to start"
+            if not has_audit:
+                return (1, -1)
+            score = item["latest_health_score"]
+            try:
+                return (0, float(score) if score is not None else -1)
+            except (TypeError, ValueError):
+                return (0, -1)
+
+        reverse = sort_norm == "health_desc"
+        all_rows.sort(key=health_key, reverse=reverse)
+    elif sort_norm == "oldest":
+        all_rows.sort(key=lambda r: r.get("run_timestamp") or datetime.min)
+    else:
+        all_rows.sort(key=lambda r: r.get("run_timestamp") or datetime.min, reverse=True)
+
+    # Summary over matching projects (not expanded rows).
+    now = datetime.utcnow()
+    month_start = datetime(now.year, now.month, 1)
+    quarter_month = ((now.month - 1) // 3) * 3 + 1
+    quarter_start = datetime(now.year, quarter_month, 1)
+
+    completed_rows = [r for r in filtered_projects if r["latest_status"] == "Completed"]
+    yet_to_start_rows = [r for r in filtered_projects if r["latest_status"] == "Yet to start"]
+    cancelled_rows = [r for r in filtered_projects if r["latest_status"] == "Cancelled"]
+    action_needed_rows = [
+        r
+        for r in completed_rows
+        if r["latest_health_score"] is not None and float(r["latest_health_score"]) < 60
     ]
-    scenarios_by_audit_id = _scenario_rows_by_audit_id_for_scoped_audits(
-        db,
-        all_dashboard_audits,
-    )
+
+    def _created_in(rows: List[Dict[str, Any]], since: datetime) -> int:
+        count = 0
+        for r in rows:
+            created = getattr(r["project"], "created_date", None)
+            if created and created.replace(tzinfo=None) >= since:
+                count += 1
+        return count
+
+    summary = {
+        "completed": len(completed_rows),
+        "completed_this_month": _created_in(completed_rows, month_start),
+        "yet_to_start": len(yet_to_start_rows),
+        "cancelled": len(cancelled_rows),
+        "cancelled_this_quarter": _created_in(cancelled_rows, quarter_start),
+        "action_needed": len(action_needed_rows),
+        "project_count": len(filtered_projects),
+        "row_count": len(all_rows),
+    }
+
+    total_count = len(all_rows)
+    paginate = page is not None or page_size is not None
+    if paginate:
+        page_n, size_n, offset = normalize_page_params(page, page_size)
+        page_rows = all_rows[offset : offset + size_n]
+    else:
+        page_n, size_n = 1, max(total_count, 1)
+        page_rows = all_rows
+
+    page_audits = [audit for item in page_rows for audit in item["audits"]]
+    scenarios_by_audit_id = _scenario_rows_by_audit_id_for_scoped_audits(db, page_audits)
+    industry_lookup = get_industry_lookup(db, [item["project"] for item in page_rows])
 
     result_projects: List[Dict[str, Any]] = []
-    for project in projects:
+    for item in page_rows:
+        project = item["project"]
         industry_name = None
         if project.project_industry_id and project.project_industry_id in industry_lookup:
             industry_name = industry_lookup[project.project_industry_id]
 
-        project_audits = audits_by_project.get(project.id, [])
+        project_audits = item["audits"]
         project_dict = format_project_dict(project, industry_name)
         project_dict["audits"] = [
             _serialize_analytics_presence_audit_summary(
@@ -4855,12 +5067,32 @@ def get_analytics_presence_audit_dashboard(
             for audit in project_audits
         ]
         project_dict["audit_count"] = len(project_audits)
+        # Helpful for FE uniqueness when the same project appears on multiple rows.
+        if project_audits:
+            primary = project_audits[0]
+            project_dict["dashboard_row_key"] = (
+                f"project-{project.id}-audit-{primary.audit_session_id or primary.id}"
+            )
+        else:
+            project_dict["dashboard_row_key"] = f"project-{project.id}-no-audit"
         result_projects.append(project_dict)
 
-    return {
-        "count": len(result_projects),
+    payload: Dict[str, Any] = {
+        "count": total_count,
         "projects": result_projects,
+        "summary": summary,
     }
+    if paginate:
+        payload.update(pagination_meta(total_count=total_count, page=page_n, page_size=size_n))
+    logger.info(
+        "AUDIT_DASHBOARD_OK projects=%s rows=%s returned=%s page=%s page_size=%s",
+        len(filtered_projects),
+        total_count,
+        len(result_projects),
+        page_n if paginate else None,
+        size_n if paginate else None,
+    )
+    return payload
 
 
 @router.get("/api/analytics-presence-audit/{audit_session_id}", response_model=AnalyticsPresenceAudit, tags=["AnalyticsPresenceAudit"])
