@@ -180,8 +180,13 @@ function LivePreview({ draft }: { draft: WhiteLabelConfig }) {
         >
           <div className="flex min-h-[320px]">
             <aside
-              className="flex shrink-0 flex-col border-r border-border bg-white"
-              style={{ width: Math.max(64, Math.min(110, sidebarPreviewW)) }}
+              className="flex shrink-0 flex-col border-r"
+              style={{
+                width: Math.max(64, Math.min(110, sidebarPreviewW)),
+                backgroundColor: theme.surfaceColor,
+                borderColor: theme.borderColor,
+                color: theme.textColor,
+              }}
             >
               <div className="flex h-9 items-center justify-center border-b border-border px-2">
                 <img

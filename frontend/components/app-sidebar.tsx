@@ -197,19 +197,19 @@ export function AppSidebar() {
                   <SidebarMenuButton
                     asChild
                     isActive={isMenuItemActive(item)}
-                    className="data-[active=true]:text-green-600 hover:bg-transparent transition-colors duration-200 rounded-lg h-11 px-3"
+                    className="data-[active=true]:text-primary hover:bg-transparent transition-colors duration-200 rounded-lg h-11 px-3"
                   >
                     <Link to={item.url} onClick={() => handleNavItemClick(item)}>
                       <span className="inline-flex h-4 w-4 items-center justify-center">
                         <item.icon
                           className={`h-4 w-4 ${iconAlignmentClasses[item.title] || ""} ${
-                            isMenuItemActive(item) ? "text-green-600" : ""
+                            isMenuItemActive(item) ? "text-primary" : ""
                           }`}
                         />
                       </span>
                       <span
                         className={`text-sm font-medium ${
-                          isMenuItemActive(item) ? "text-green-600" : ""
+                          isMenuItemActive(item) ? "text-primary" : ""
                         }`}
                       >
                         {item.title}
@@ -236,19 +236,19 @@ export function AppSidebar() {
                 <SidebarMenuButton
                   asChild
                   isActive={isMenuItemActive(settingsItem)}
-                  className="data-[active=true]:text-green-600 hover:bg-transparent transition-colors duration-200 rounded-lg h-11 px-3"
+                  className="data-[active=true]:text-primary hover:bg-transparent transition-colors duration-200 rounded-lg h-11 px-3"
                 >
                   <Link to={settingsItem.url} onClick={() => handleNavItemClick(settingsItem)}>
                     <span className="inline-flex h-4 w-4 items-center justify-center">
                       <Settings
                         className={`h-4 w-4 ${iconAlignmentClasses.Settings} ${
-                          isMenuItemActive(settingsItem) ? "text-green-600" : ""
+                          isMenuItemActive(settingsItem) ? "text-primary" : ""
                         }`}
                       />
                     </span>
                     <span
                       className={`text-sm font-medium ${
-                        isMenuItemActive(settingsItem) ? "text-green-600" : ""
+                        isMenuItemActive(settingsItem) ? "text-primary" : ""
                       }`}
                     >
                       {settingsItem.title}
