@@ -32,6 +32,9 @@ const ConditionalProviders = ({ children }: { children: React.ReactNode }) => {
   useEffect(() => {
     if (!mounted || isPublicAuthPage) return
     return deferToIdle(() => {
+      void import("@/lib/approval-mode").then((mod) => {
+        void mod.loadApprovalMode()
+      })
       void import("@/lib/audit-interaction-filter-config").then((mod) => {
         mod.preloadAuditInteractionFilters()
       })

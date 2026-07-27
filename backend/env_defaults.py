@@ -70,6 +70,17 @@ def env_adobe_heal_legacy_contract_publish_enabled() -> bool:
     return value in {"1", "true", "yes", "on"}
 
 
+def env_approval_enabled() -> bool:
+    """Whether the manager-approval gate is active for heal/rollback (default OFF).
+
+    Set ``APPROVAL_ENABLED=true`` in ``backend/.env`` (or the process env) to
+    require the deploy-request queue. When unset/false, editors execute
+    heal/rollback immediately. Connect/configure stay admin-gated either way.
+    """
+    value = _first_non_blank(os.getenv("APPROVAL_ENABLED"), "false").lower()
+    return value in ("1", "true", "yes", "on")
+
+
 def env_deploy_notifications_enabled() -> bool:
     """Whether deploy-request approval emails actually send (default OFF).
 

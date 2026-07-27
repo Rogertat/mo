@@ -31,7 +31,8 @@ from sqlmodel import Session, desc, select
 
 from models import AutotagConfigureDB, DeployRequestDB, ProjectDB, UserDB
 from models.base import utc_now
-from core.governance.deploy_request import APPROVED, normalize_status
+from core.governance.deploy_request import APPROVED, can_submit_deploy, normalize_status
+from env_defaults import env_approval_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +83,16 @@ def is_viewer(user: Any) -> bool:
     return _role(user) == "viewer"
 
 
+def is_approval_enabled() -> bool:
+    """True when the manager-approval queue is required (``APPROVAL_ENABLED``).
+
+    Single process-wide switch — heal/rollback executors and the public features
+    endpoint both call this so backend + frontend stay in lockstep without
+    redeploying code.
+    """
+    return env_approval_enabled()
+
+
 def require_admin(user: Any, detail: str = ADMIN_ONLY_DETAIL) -> None:
     """403 unless the user is an admin."""
     if not is_admin(user):
@@ -89,8 +100,30 @@ def require_admin(user: Any, detail: str = ADMIN_ONLY_DETAIL) -> None:
 
 
 def require_admin_deployer(user: Any) -> None:
-    """403 on the deploy/rollback surface for every non-admin role."""
+    """403 on admin-only deploy surfaces (connect, greenfield, property writes).
+
+    Always admin-gated — independent of ``APPROVAL_ENABLED``. Heal/rollback
+    triggers use ``require_deploy_executor`` instead so editors can run
+    immediately when the approval gate is off.
+    """
     require_admin(user, DEPLOY_FORBIDDEN_DETAIL)
+
+
+def require_deploy_executor(user: Any) -> None:
+    """Gate heal/rollback (and cancel) endpoints.
+
+    * Admin: always allowed.
+    * Viewer: always denied.
+    * Editor (and other submitter roles): allowed only when
+      ``APPROVAL_ENABLED=false``; otherwise directed to the deploy-request queue.
+    """
+    if is_viewer(user):
+        raise HTTPException(status_code=403, detail=VIEWER_READONLY_DETAIL)
+    if is_admin(user):
+        return
+    if not is_approval_enabled() and can_submit_deploy(user):
+        return
+    raise HTTPException(status_code=403, detail=DEPLOY_FORBIDDEN_DETAIL)
 
 
 def deny_viewer_write(user: Any) -> None:

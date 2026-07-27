@@ -45,12 +45,8 @@ import {
   type DeployRequest,
   type DeployRequestPlatform,
 } from "@/lib/api/approvals-api"
-import { getStoredUserRole, isAdminRole } from "@/lib/user-roles"
 
-/** Only admins deploy directly; editors file requests through the queue. */
-export function isDirectDeployAllowed(): boolean {
-  return isAdminRole(getStoredUserRole())
-}
+export { isDirectDeployAllowed, shouldQueueDeployRequests } from "@/lib/approval-mode"
 
 function deployRequestPlatform(deployPlatform: string): DeployRequestPlatform {
   if (deployPlatform === "gtm") return "gtm"

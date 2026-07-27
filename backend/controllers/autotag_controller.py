@@ -102,6 +102,7 @@ from core.governance.deploy_authz import (
     repoint_deploy_request_config,
     require_admin,
     require_admin_deployer,
+    require_deploy_executor,
     run_deploy_request_bound_task,
 )
 from core.governance.deploy_credentials_session import (
@@ -3612,7 +3613,7 @@ async def trigger_gtm_implementation(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Trigger GTM deployment process and expose progress via implementation status APIs."""
-    require_admin_deployer(current_user)
+    require_deploy_executor(current_user)
     consumed_run_id: Optional[str] = None
     try:
         if request.deploy_request_id:
@@ -3805,7 +3806,7 @@ async def trigger_adobe_implementation(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Trigger scoped Adobe Launch Auto-Heal deploy on the connected property."""
-    require_admin_deployer(current_user)
+    require_deploy_executor(current_user)
     actor_user_id, actor_email = actor_fields(current_user)
     consumed_run_id: Optional[str] = None
     try:
@@ -4540,7 +4541,7 @@ async def preview_aep_heal(
     provably the plan shown. D4: resolves Adobe credentials from the per-login session store
     only (428 when absent) — same gate as the heal itself.
     """
-    require_admin_deployer(current_user)
+    require_deploy_executor(current_user)
     actor_user_id, _actor_email = actor_fields(current_user)
     try:
         config = db.get(AutotagConfigureDB, request.config_id)
@@ -4670,7 +4671,7 @@ async def trigger_aep_implementation(
     scenarios with **empty report suites** + an **AEP marker** so ``execute_implementation``
     routes through the AEP heal branch. Always uses live Reactor writes via ``RealTagsClient``.
     """
-    require_admin_deployer(current_user)
+    require_deploy_executor(current_user)
     actor_user_id, actor_email = actor_fields(current_user)
     consumed_run_id: Optional[str] = None
     try:
@@ -5052,7 +5053,7 @@ async def rollback_aep_implementation(
     and runs the Web SDK rollback engine through the live ``RealTagsClient``. Mirrors
     ``/adobe/rollback`` for the Web SDK path.
     """
-    require_admin_deployer(current_user)
+    require_deploy_executor(current_user)
     actor_user_id, actor_email = actor_fields(current_user)
     rollback_run_id: Optional[str] = None
     try:
@@ -5291,7 +5292,7 @@ async def rollback_adobe_implementation(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Disable and publish selected Adobe Launch rules from an Auto Heal deploy."""
-    require_admin_deployer(current_user)
+    require_deploy_executor(current_user)
     actor_user_id, actor_email = actor_fields(current_user)
     rollback_run_id: Optional[str] = None
     try:
@@ -5441,7 +5442,7 @@ async def cancel_adobe_rollback(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Request cancellation before the Adobe rollback publish gate."""
-    require_admin_deployer(current_user)
+    require_deploy_executor(current_user)
     return request_adobe_rollback_cancellation(implementation_id)
 
 
@@ -5452,7 +5453,7 @@ async def rollback_gtm_implementation(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Remove GTM entities created by an Auto Heal deploy and publish a new container version."""
-    require_admin_deployer(current_user)
+    require_deploy_executor(current_user)
     actor_user_id, actor_email = actor_fields(current_user)
     rollback_run_id: Optional[str] = None
     try:

@@ -50,6 +50,7 @@ from core.deploy.recheck_runner import NoDeployUrlError, run_recheck_for_request
 from core.governance.deploy_authz import (
     DEPLOY_REQUEST_ACTIONS,
     assert_project_read_access,
+    is_approval_enabled,
     is_config_connected,
     is_viewer,
 )
@@ -73,6 +74,17 @@ logger = logging.getLogger(__name__)
 
 from models.deploy_api_schemas import DeployRequestSubmit, DeployDecision
 router = APIRouter(prefix="/api/deploy-requests", tags=["Deploy Request Queue"])
+public_router = APIRouter(prefix="/api/public", tags=["Public"])
+
+
+@public_router.get("/features")
+def public_features():
+    """Runtime feature flags for the SPA (no auth).
+
+    ``approval_enabled`` mirrors ``APPROVAL_ENABLED`` so the UI can switch
+    between queue vs direct-execute without a rebuild.
+    """
+    return {"approval_enabled": is_approval_enabled()}
 
 
 # --- Request bodies ----------------------------------------------------------

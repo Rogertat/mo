@@ -955,6 +955,9 @@ if routers_available:
     ):
         if _routes is not None:
             app.include_router(_routes.router)
+            public_router = getattr(_routes, "public_router", None)
+            if public_router is not None:
+                app.include_router(public_router)
     logger.info(" Base routers included successfully")
     _agent_dbg(
         "H3",

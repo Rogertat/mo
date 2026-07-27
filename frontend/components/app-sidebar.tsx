@@ -6,6 +6,7 @@ import { useState, useEffect, useCallback } from "react"
 
 import { listDeployRequests } from "@/lib/api/approvals-api"
 import { approvalsNavForRole } from "@/lib/approvals-nav"
+import { isApprovalEnabled, loadApprovalMode } from "@/lib/approval-mode"
 import { useVisibleInterval } from "@/hooks/use-visible-interval"
 
 import {
@@ -85,18 +86,24 @@ export function AppSidebar() {
 
   const isAdmin = normalizedRole === "admin"
   const [pendingApprovals, setPendingApprovals] = useState(0)
+  const [approvalGateOn, setApprovalGateOn] = useState(isApprovalEnabled)
+  useEffect(() => {
+    void loadApprovalMode().then((enabled) => setApprovalGateOn(enabled))
+  }, [pathname])
   const refreshPendingApprovals = useCallback(async () => {
-    if (!isAdmin) return
+    if (!isAdmin || !approvalGateOn) return
     try {
       const rows = await listDeployRequests({ status: "pending" })
       setPendingApprovals(rows.length)
     } catch {
       // Badge is best-effort; the next tick retries.
     }
-  }, [isAdmin])
+  }, [isAdmin, approvalGateOn])
   useVisibleInterval(refreshPendingApprovals, 30_000)
 
-  const approvalsNav = approvalsNavForRole(normalizedRole, pendingApprovals)
+  const approvalsNav = approvalGateOn
+    ? approvalsNavForRole(normalizedRole, pendingApprovals)
+    : null
 
   const menuItems: SidebarNavItem[] = [
     {

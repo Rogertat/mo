@@ -42,6 +42,7 @@ import {
 } from "@/lib/approvals-status"
 import { submitAuditRollbackRequest } from "@/lib/audit-auto-heal-service"
 import { getStoredUserRole, isAdminRole, isViewerRole } from "@/lib/user-roles"
+import { isApprovalEnabled, loadApprovalMode } from "@/lib/approval-mode"
 import { useVisibleInterval } from "@/hooks/use-visible-interval"
 import { ApiError } from "@/lib/api-config"
 import { formatRecheckSummary, recheckMethodLabel } from "@/lib/heal-recheck"
@@ -100,6 +101,11 @@ export default function ApprovalsPage() {
   const role = getStoredUserRole()
   const isAdmin = isAdminRole(role)
   const isViewer = isViewerRole(role)
+  const [approvalGateOn, setApprovalGateOn] = React.useState(isApprovalEnabled)
+
+  React.useEffect(() => {
+    void loadApprovalMode().then(setApprovalGateOn)
+  }, [])
 
   const [requests, setRequests] = React.useState<DeployRequest[]>([])
   const [loaded, setLoaded] = React.useState(false)
@@ -122,7 +128,7 @@ export default function ApprovalsPage() {
   >({})
 
   const refresh = React.useCallback(async () => {
-    if (isViewer) return
+    if (isViewer || !approvalGateOn) return
     try {
       setRequests(await listDeployRequests())
       setError(null)
@@ -131,7 +137,7 @@ export default function ApprovalsPage() {
     } finally {
       setLoaded(true)
     }
-  }, [isViewer])
+  }, [isViewer, approvalGateOn])
   useVisibleInterval(refresh, 30_000)
 
   React.useEffect(() => {
@@ -310,6 +316,24 @@ export default function ApprovalsPage() {
     },
     [busyId, refresh]
   )
+
+  if (!approvalGateOn) {
+    return (
+      <div className="mx-auto max-w-3xl px-6 py-10">
+        <h1 className="text-xl font-semibold">Approvals disabled</h1>
+        <p className="mt-3 text-sm text-muted-foreground">
+          The manager-approval gate is turned off (
+          <code className="rounded bg-muted px-1">APPROVAL_ENABLED=false</code>
+          ). Heal and rollback run immediately for editors and admins — no queue is
+          used. Set <code className="rounded bg-muted px-1">APPROVAL_ENABLED=true</code>{" "}
+          in <code className="rounded bg-muted px-1">backend/.env</code> (and{" "}
+          <code className="rounded bg-muted px-1">VITE_APPROVAL_ENABLED=true</code> in{" "}
+          <code className="rounded bg-muted px-1">frontend/.env</code>), then restart
+          to re-enable this page.
+        </p>
+      </div>
+    )
+  }
 
   if (isViewer) {
     return (

@@ -3,8 +3,16 @@ import {
   approvalsNavTitle,
   shouldShowApprovalsNav,
 } from "@/lib/approvals-nav"
+import { setApprovalEnabledForTests } from "@/lib/approval-mode"
 
 describe("approvals nav (Release 2)", () => {
+  beforeEach(() => {
+    setApprovalEnabledForTests(true)
+  })
+  afterEach(() => {
+    setApprovalEnabledForTests(null)
+  })
+
   it("shows for Admin and Editor only", () => {
     expect(shouldShowApprovalsNav("admin")).toBe(true)
     expect(shouldShowApprovalsNav("editor")).toBe(true)

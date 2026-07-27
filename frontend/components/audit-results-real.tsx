@@ -117,6 +117,7 @@ import { AutoTagConfigureForm } from "@/components/auto-tag-configure-form"
 import { disconnectGtmByProject, getAutotagByProject } from "@/lib/api/autotag-api"
 import {
   isDirectDeployAllowed,
+  shouldQueueDeployRequests,
   cancelAdobeAutoHealRollback,
   rollbackAdobeAutoHealDeploy,
   rollbackAepAutoHealDeploy,
@@ -210,6 +211,7 @@ import {
 } from "@/lib/user-roles"
 import { listDeployRequests, type DeployRequest } from "@/lib/api/approvals-api"
 import { describeDeployRequest, isTerminalRunState } from "@/lib/approvals-status"
+import { isApprovalEnabled } from "@/lib/approval-mode"
 import { useVisibleInterval } from "@/hooks/use-visible-interval"
 import {
   clearGtmSessionData,
@@ -1968,25 +1970,25 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
   const navigate = useNavigate()
   const userRole = getStoredUserRole()
-  const isNonAdminUser = userRole.length > 0 && !isAdminRole(userRole)
   const isAdminUser = isAdminRole(userRole)
   const isViewerUser = isViewerRole(userRole)
-  const isEditorUser = isNonAdminUser && !isViewerUser
+  // Request-queue UX only when APPROVAL_ENABLED and the user is an editor.
+  const isEditorUser = shouldQueueDeployRequests(userRole)
 
   // Deploy-request state for this project (editor chips + viewer visibility).
-  // Admins act directly, so they skip the fetch; editors and viewers refresh
-  // every ~30 s (paused while the tab is hidden).
+  // Admins act directly. When APPROVAL_ENABLED is off, nobody uses the queue.
   const [deployRequests, setDeployRequests] = React.useState<DeployRequest[]>([])
   const [requestNotice, setRequestNotice] = React.useState<"heal" | "rollback" | null>(null)
   const refreshDeployRequests = React.useCallback(async () => {
     const pid = effectiveProjectId ?? projectId
-    if (!pid || isAdminUser) return
+    if (!pid || isAdminUser || !isApprovalEnabled()) return
+    if (!isEditorUser && !isViewerUser) return
     try {
       setDeployRequests(await listDeployRequests({ projectId: pid }))
     } catch {
       // Chips are best-effort; the next tick retries.
     }
-  }, [effectiveProjectId, projectId, isAdminUser])
+  }, [effectiveProjectId, projectId, isAdminUser, isEditorUser, isViewerUser])
   useVisibleInterval(refreshDeployRequests, 30_000)
 
   const requestChipToneClasses: Record<string, string> = {
