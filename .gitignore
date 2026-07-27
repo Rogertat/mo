@@ -84,6 +84,9 @@ policy.json
 docs/MASTER_AOP_AUDIT_FILLED.md
 run-backend.bat
 
+# White-label uploaded assets (runtime)
+backend/data/white_label/
+
 backend/poc/out/
 backend/experiments/cdp-arch/scan_report.json
 backend/experiments/cdp-arch/cdp_report.json

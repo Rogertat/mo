@@ -107,7 +107,16 @@ const router = createBrowserRouter([
       { path: "xrapper/results", element: <Navigate to="/validate/results" replace /> },
 
       { path: "approvals", lazy: lazyPage(() => import("@/app/approvals/page")) },
+      { path: "configuration", lazy: lazyPage(() => import("@/app/configuration/page")) },
+      {
+        path: "configuration/integrations",
+        lazy: lazyPage(() => import("@/app/configuration/integrations/page")),
+      },
       { path: "settings", lazy: lazyPage(() => import("@/app/settings/page")) },
+      {
+        path: "settings/white-labeling",
+        lazy: lazyPage(() => import("@/app/settings/white-labeling/page")),
+      },
       { path: "debug", lazy: lazyPage(() => import("@/app/debug/page")) },
       { path: "*", lazy: lazyPage(() => import("@/app/not-found/page")) },
     ],

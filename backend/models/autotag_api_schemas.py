@@ -21,8 +21,9 @@ class OAuthRequest(BaseModel):
     scope: str
 
 class GtmSchemaDetails(BaseModel):
-    gtm_account_id: str
-    gtm_container_id: str
+    # Optional on the wire — App Integrations overlays secrets/container before validation.
+    gtm_account_id: str = ""
+    gtm_container_id: str = ""
     gtm_container_name: Optional[str] = None
     gtm_workspace_id: Optional[str] = None
     gtm_workspace_name: Optional[str] = None
@@ -33,10 +34,10 @@ class GtmSchemaDetails(BaseModel):
     gtm_server_client_name: Optional[str] = None
     gtm_server_client_region: Optional[str] = None
     gtm_deploy_type: Optional[str] = "client"
-    gtm_client_id: str
-    gtm_client_secret: str
-    gtm_refresh_token: str
-    gtm_measurement_id: str
+    gtm_client_id: str = ""
+    gtm_client_secret: str = ""
+    gtm_refresh_token: str = ""
+    gtm_measurement_id: str = ""
 
 class GtmConfigureRequest(BaseModel):
     project_id: int
@@ -221,6 +222,13 @@ class GtmListContainersRequest(BaseModel):
     refresh_token: str
     account_id: str
     usage_context: Optional[str] = None
+
+class GtmListWorkspacesRequest(BaseModel):
+    client_id: str
+    client_secret: str
+    refresh_token: str
+    account_id: str
+    container_id: str
 
 class GtmListClientsRequest(BaseModel):
     client_id: str

@@ -1,5 +1,5 @@
 from sqlmodel import SQLModel, Field, Relationship, Column, JSON
-from sqlalchemy import Text, UniqueConstraint
+from sqlalchemy import Text, UniqueConstraint, Index
 from typing import Optional, List, Dict
 from datetime import datetime, timezone
 import pytz
@@ -8,14 +8,33 @@ from models.base import utc_now
 
 class ProjectDB(SQLModel, table=True):
     __tablename__ = "projects"
+    __table_args__ = (
+        # owner is TEXT in some DBs — mysql_length keeps the composite index valid
+        Index(
+            "idx_projects_active_owner",
+            "is_active",
+            "owner",
+            mysql_length={"owner": 191},
+        ),
+        Index("idx_projects_active_xdr", "is_active", "xdr_status"),
+        Index(
+            "idx_projects_active_xdr_tagxpert",
+            "is_active",
+            "xdr_status",
+            "tagxpert_status",
+        ),
+        Index("idx_projects_active_validate", "is_active", "validate_status"),
+        Index("idx_projects_active_created", "is_active", "created_date"),
+    )
     
     id: Optional[int] = Field(default=None, primary_key=True)
     title: Optional[str] = Field(default=None, max_length=255)
+    # Do not put index=True on owner: production column is TEXT and needs prefix length
     owner: Optional[str] = Field(default="Ganesh", max_length=100)
-    created_date: datetime = Field(default_factory=utc_now)
-    xdr_status: int = Field(default=50)
-    tagxpert_status: int = Field(default=50)
-    validate_status: int = Field(default=0)
+    created_date: datetime = Field(default_factory=utc_now, index=True)
+    xdr_status: int = Field(default=50, index=True)
+    tagxpert_status: int = Field(default=50, index=True)
+    validate_status: int = Field(default=0, index=True)
     project_type: Optional[str] = Field(default=None, max_length=50)
     project_name: Optional[str] = Field(default=None, max_length=255)
     project_description: Optional[str] = Field(default=None, max_length=1000)
@@ -29,7 +48,7 @@ class ProjectDB(SQLModel, table=True):
     project_detected_tools: Optional[str] = Field(default=None, max_length=255)
     project_industry_id: Optional[int] = Field(default=None, foreign_key="industries.id")
     tag_management_type: Optional[str] = Field(default="Manual", max_length=100)
-    is_active: bool = Field(default=True)
+    is_active: bool = Field(default=True, index=True)
     
     # New JSON columns for xrapper
     xdr_excel_json: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
@@ -58,6 +77,13 @@ class ProjectDB(SQLModel, table=True):
 
 class ProjectCompleteDetailsDB(SQLModel, table=True):
     __tablename__ = "project_complete_details"
+    __table_args__ = (
+        Index(
+            "idx_project_complete_details_active_project",
+            "is_active",
+            "project_id",
+        ),
+    )
     
     id: Optional[int] = Field(default=None, primary_key=True)
     project_id: int = Field(foreign_key="projects.id", index=True)
@@ -72,6 +98,6 @@ class ProjectCompleteDetailsDB(SQLModel, table=True):
     )
     created_date: Optional[datetime] = Field(default_factory=utc_now)
     updated_date: Optional[datetime] = Field(default=None) 
-    is_active: bool = Field(default=True)
+    is_active: bool = Field(default=True, index=True)
     project: Optional["ProjectDB"] = Relationship(back_populates="complete_details")
 

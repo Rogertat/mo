@@ -29,9 +29,15 @@ import {
 import {
   normalizeDeployAuditType,
   parseAutotagSchema,
+  logHealConnection,
 } from "@/lib/audit-deploy-connection"
 import { selectAdobeHealAutotagConfiguration } from "@/lib/adobe-launch-setup"
 import type { AdobeLaunchEmbedEnvironment } from "@/lib/adobe-launch-setup"
+import {
+  fetchIntegrationCredentials,
+  fetchPlatformIntegrationStatus,
+  ensureHealAutotagConfig,
+} from "@/lib/api/configuration-api"
 import { selectGtmHealAutotagConfiguration } from "@/lib/audit-gtm-connection"
 import type { AdobeHealValidationResult } from "@/lib/audit-adobe-heal-validation"
 import {
@@ -39,12 +45,8 @@ import {
   type DeployRequest,
   type DeployRequestPlatform,
 } from "@/lib/api/approvals-api"
-import { getStoredUserRole, isAdminRole } from "@/lib/user-roles"
 
-/** Only admins deploy directly; editors file requests through the queue. */
-export function isDirectDeployAllowed(): boolean {
-  return isAdminRole(getStoredUserRole())
-}
+export { isDirectDeployAllowed, shouldQueueDeployRequests } from "@/lib/approval-mode"
 
 function deployRequestPlatform(deployPlatform: string): DeployRequestPlatform {
   if (deployPlatform === "gtm") return "gtm"
@@ -340,16 +342,61 @@ function buildAepHealRequestBody(
   }
 }
 
-/** Resolve the AEP configuration id the heal (and its preview) runs against. */
+/**
+ * Resolve the AEP configuration id the heal (and its preview) runs against.
+ * Parity with Adobe Launch: if the project has no autotag_configure row yet but
+ * App Integrations adobe_experience_platform is connected, create one from those
+ * credentials so Auto Heal is not blocked on a prior Configure visit.
+ */
 async function resolveAepHealConfigId(projectId: number): Promise<number> {
-  const autotagRes = await getAutotagByProject(projectId)
-  const latestConfig = autotagRes?.configurations?.[0]
-  if (!latestConfig?.id) {
+  let autotagRes = await getAutotagByProject(projectId)
+  let latestConfig = autotagRes?.configurations?.[0]
+  if (latestConfig?.id) {
+    return Number(latestConfig.id)
+  }
+
+  const platformStatus = await fetchPlatformIntegrationStatus().catch(() => null)
+  const aepConnected =
+    platformStatus?.platforms?.adobe_experience_platform?.connected === true
+  logHealConnection("aep_websdk", "heal start — App Integrations status", {
+    projectId,
+    connected: aepConnected,
+    status: platformStatus?.platforms?.adobe_experience_platform?.status ?? null,
+  })
+
+  if (!aepConnected) {
     throw new Error(
-      "AEP Web SDK configuration not found. Connect AEP Web SDK before Auto Heal."
+      "AEP Web SDK configuration not found. Connect AEP Web SDK under Configuration → App Integrations before Auto Heal."
     )
   }
-  return Number(latestConfig.id)
+
+  logHealConnection("aep_websdk", "no project config — ensuring from App Integrations", {
+    projectId,
+  })
+  try {
+    const ensured = await ensureHealAutotagConfig({
+      projectId,
+      platform: "aep_websdk",
+    })
+    autotagRes = await getAutotagByProject(projectId)
+    latestConfig = autotagRes?.configurations?.[0]
+    const configId = Number(latestConfig?.id || ensured?.config_id || 0)
+    if (configId > 0) {
+      logHealConnection("aep_websdk", "ensured project heal config", { configId })
+      return configId
+    }
+  } catch (error) {
+    logHealConnection("aep_websdk", "ensure heal config failed", {
+      error: error instanceof Error ? error.message : String(error),
+    })
+    if (error instanceof Error && error.message.trim()) {
+      throw error
+    }
+  }
+
+  throw new Error(
+    "No Auto-Tag configuration found for this project. Connect AEP Web SDK under Configuration → App Integrations, then retry Auto Heal."
+  )
 }
 
 /**
@@ -459,12 +506,81 @@ export async function runAuditAutoHealDeploy(
     })
 
     const autotagRes = await getAutotagByProject(projectId)
-    const healableConfig = selectAdobeHealAutotagConfiguration(
-      autotagRes?.configurations
+    const platformStatus = await fetchPlatformIntegrationStatus().catch(() => null)
+    const adobeConnected =
+      platformStatus?.platforms?.adobe_launch?.connected === true
+    logHealConnection("adobe_launch", "heal start — App Integrations status", {
+      projectId,
+      connected: adobeConnected,
+      status: platformStatus?.platforms?.adobe_launch?.status ?? null,
+    })
+    let integrationPropertyId = ""
+    if (adobeConnected) {
+      try {
+        const creds = await fetchIntegrationCredentials("adobe_launch")
+        integrationPropertyId = String(
+          creds.propertyId || creds.property_id || ""
+        ).trim()
+        logHealConnection("adobe_launch", "loaded App Integrations credentials", {
+          hasPropertyId: Boolean(integrationPropertyId),
+          propertyId: integrationPropertyId
+            ? `${integrationPropertyId.slice(0, 8)}…`
+            : null,
+          propertyName: String(creds.propertyName || creds.property_name || "") || null,
+          hasCompanyId: Boolean(String(creds.companyId || creds.company_id || "").trim()),
+        })
+      } catch (error) {
+        logHealConnection("adobe_launch", "failed to load App Integrations credentials", {
+          error: error instanceof Error ? error.message : String(error),
+        })
+        integrationPropertyId = ""
+      }
+    }
+    let healableConfig = selectAdobeHealAutotagConfiguration(
+      autotagRes?.configurations,
+      {
+        appIntegrationConnected: adobeConnected,
+        integrationPropertyId,
+      }
     )
+    if (!healableConfig && adobeConnected) {
+      logHealConnection("adobe_launch", "no project config — ensuring from App Integrations", {
+        projectId,
+      })
+      try {
+        const ensured = await ensureHealAutotagConfig({
+          projectId,
+          platform: "adobe_launch",
+        })
+        const refreshed = await getAutotagByProject(projectId)
+        healableConfig = selectAdobeHealAutotagConfiguration(
+          refreshed?.configurations,
+          {
+            appIntegrationConnected: true,
+            integrationPropertyId,
+          }
+        )
+        if (!healableConfig && ensured?.config_id) {
+          healableConfig = {
+            id: Number(ensured.config_id),
+            schema: {},
+            propertyId: integrationPropertyId || "",
+          }
+        }
+        logHealConnection("adobe_launch", "ensured project heal config", {
+          configId: healableConfig?.id ?? ensured?.config_id ?? null,
+        })
+      } catch (error) {
+        logHealConnection("adobe_launch", "ensure heal config failed", {
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
     if (!healableConfig) {
       throw new Error(
-        "Adobe Launch property is not configured. Select an existing Launch property in Auto-Tag configuration, save, then retry Auto Heal."
+        adobeConnected
+          ? "No Auto-Tag configuration found for this project. Open Configure, save once (credentials come from App Integrations), then retry Auto Heal."
+          : "Connect Adobe Launch under Configuration → App Integrations, then retry Auto Heal."
       )
     }
 
@@ -472,6 +588,16 @@ export async function runAuditAutoHealDeploy(
       issueTypes,
       options?.scenarioIds || []
     )
+
+    const savedPublishEnvironment = String(
+      healableConfig.schema?.launch_embed_environment ||
+        healableConfig.schema?.launchEmbedEnvironment ||
+        ""
+    ).trim()
+    const publishEnvironment =
+      options?.publishEnvironment ||
+      savedPublishEnvironment ||
+      "staging"
 
     const triggerResp = await fetch(
       `${API_CONFIG.AUTOTAG_API_BASE}/adobe/trigger-implementation`,
@@ -511,7 +637,7 @@ export async function runAuditAutoHealDeploy(
           })),
           scoped_project_data: scopedProjectData,
           auto_verify: shouldRequestHealProof("adobe_launch"),
-          publish_environment: options?.publishEnvironment || "development",
+          publish_environment: publishEnvironment,
           original_audit_id: options?.originalAuditId,
           audit_session_id: options?.auditSessionId,
           define_goals_contract_confirmed: options?.defineGoalsContractConfirmed === true,
@@ -652,14 +778,24 @@ export async function runAuditAutoHealDeploy(
   } // end legacy industry goal auto-selection
 
   const autotagRes = await getAutotagByProject(projectId)
+  logHealConnection(deployPlatform, "heal start — resolving config", {
+    projectId,
+    configCount: Array.isArray(autotagRes?.configurations)
+      ? autotagRes.configurations.length
+      : 0,
+  })
   const gtmConfig =
     deployPlatform === "gtm"
       ? selectGtmHealAutotagConfiguration(autotagRes?.configurations)
       : null
-  const latestConfig =
+  let latestConfig =
     gtmConfig != null
       ? { id: gtmConfig.id, auto_tag_project_details: undefined }
       : autotagRes?.configurations?.[0]
+  // AEP parity with Adobe Launch: seed a project config from App Integrations when missing.
+  if (deployPlatform === "aep_websdk" && !latestConfig?.id) {
+    latestConfig = { id: await resolveAepHealConfigId(projectId) }
+  }
   if (!latestConfig?.id) {
     const label =
       deployPlatform === "gtm"
@@ -667,6 +803,9 @@ export async function runAuditAutoHealDeploy(
         : deployPlatform === "aep_websdk"
           ? "AEP Web SDK"
           : "Adobe Launch"
+    logHealConnection(deployPlatform, "heal blocked — no configuration", {
+      projectId,
+    })
     throw new Error(`${label} configuration not found. Connect ${label} before Auto Heal.`)
   }
 

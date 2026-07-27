@@ -244,6 +244,37 @@ def test_collect_trigger_mode_decisions_reports_blockers():
     assert len(validation["blockers"]) == 1
     assert validation["publish_authorized"] is False
     assert validation["blockers"][0]["trigger_mode_reason"] == "event_name_not_approved"
+    assert "Define Goals" in str(validation["blockers"][0].get("message") or "")
+
+
+def test_collect_trigger_mode_decisions_from_heal_rows_blocks_unapproved_inject():
+    """Row recomputation must block publish even when metric metadata is missing."""
+    validation = collect_trigger_mode_decisions(
+        goals=[],
+        heal_rows=[_inject_row()],
+    )
+    assert validation["publish_authorized"] is False
+    assert validation["blockers"]
+    assert validation["blockers"][0]["trigger_mode_reason"] == "event_name_not_approved"
+    assert validation["blockers"][0]["scenario_id"] == "cta_click_tracking"
+
+
+def test_build_adobe_deploy_plan_blocks_unapproved_inject_publish():
+    from core.heal.launch.core.deploy_plan import build_adobe_deploy_plan
+
+    plan = build_adobe_deploy_plan(
+        {"goals": []},
+        {
+            "scenario_ids": ["cta_click_tracking"],
+            "heal_rows": [_inject_row()],
+        },
+    )
+    validation = plan["trigger_mode_validation"]
+    assert validation["publish_authorized"] is False
+    assert any(
+        str(b.get("trigger_mode_reason") or "") == "event_name_not_approved"
+        for b in validation.get("blockers") or []
+    )
 
 
 def test_build_adobe_deploy_plan_persists_trigger_mode_and_preflight():

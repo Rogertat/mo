@@ -112,7 +112,7 @@ export default function AuditControllerPage() {
   const [schedules, setSchedules] = useState<AuditSchedule[]>([])
   const [summarySchedules, setSummarySchedules] = useState<AuditSchedule[]>([])
   const [page, setPage] = useState<number>(1)
-  const [pageSize] = useState<number>(5)
+  const [pageSize] = useState<number>(10)
   const [totalPages, setTotalPages] = useState<number>(1)
   const [totalCount, setTotalCount] = useState<number>(0)
   const [isLoading, setIsLoading] = useState<boolean>(false)

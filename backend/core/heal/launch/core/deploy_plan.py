@@ -757,7 +757,8 @@ def build_adobe_deploy_plan(
 
     selector_warnings = collect_heal_selector_warnings(heal_rows)
     trigger_mode_validation = collect_trigger_mode_decisions(
-        scoped_data.get("goals") or []
+        scoped_data.get("goals") or [],
+        heal_rows=heal_rows,
     )
 
     return {

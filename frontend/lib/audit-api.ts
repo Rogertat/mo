@@ -356,6 +356,29 @@ export interface AuditDashboardProject extends Record<string, unknown> {
 export interface AuditDashboardResponse {
   count: number
   projects: AuditDashboardProject[]
+  page?: number
+  page_size?: number
+  total_pages?: number
+  summary?: {
+    completed?: number
+    completed_this_month?: number
+    yet_to_start?: number
+    cancelled?: number
+    cancelled_this_quarter?: number
+    action_needed?: number
+  }
+}
+
+export interface AuditDashboardParams {
+  per_project_limit?: number
+  page?: number
+  page_size?: number
+  q?: string
+  platform?: string
+  analytics_tool?: string
+  status?: string
+  action_needed?: boolean
+  sort?: string
 }
 
 export interface DetectLaunchersResponse {
@@ -450,10 +473,8 @@ export class AuditApiService {
     return ApiClient.get<ProjectAudits>(`/projects/${projectId}/analytics-presence-audits`, params)
   }
 
-  /** Single request for audit dashboard rows (all projects + recent audits). */
-  static async getAuditDashboard(params?: {
-    per_project_limit?: number
-  }): Promise<AuditDashboardResponse> {
+  /** Paginated audit dashboard rows (projects + recent audits). */
+  static async getAuditDashboard(params?: AuditDashboardParams): Promise<AuditDashboardResponse> {
     return ApiClient.get<AuditDashboardResponse>(
       "/analytics-presence-audit/dashboard",
       params,

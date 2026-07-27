@@ -4,7 +4,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Eye, ChevronLeft, ChevronRight, Search } from "lucide-react";
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useCallback } from "react";
+import { getProjectsPage } from "@/app/actions";
 import {
   getStageBadgeClasses,
   getStatusBadgeClasses,
@@ -43,8 +44,6 @@ const DETECTED_AUDIT_TYPES_UPDATED_EVENT = "detected_audit_types_updated";
 type AuditTypeKey = "adobe_launch" | "aep_websdk" | "gtm";
 
 interface RecentProjectsSummaryProps {
-  readonly projects: Project[];
-  readonly isLoading?: boolean;
   readonly onViewProject?: (projectId: number) => void;
   readonly isAdminUser?: boolean;
 }
@@ -53,28 +52,89 @@ const getDashboardStatus = (stage: string): "Completed" | "In Progress" => {
   return stage === "Complete" ? "Completed" : "In Progress";
 };
 
+const STAGE_OPTIONS = ["Design", "Deploy", "Validate", "Complete"];
+const STATUS_OPTIONS = ["Completed", "In Progress"] as const;
+
 export function RecentProjectsSummary({
-  projects,
-  isLoading = false,
   onViewProject,
 }: RecentProjectsSummaryProps) {
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(5);
+  const [pageSize, setPageSize] = useState(10);
+  const [totalCount, setTotalCount] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [filterIndustry, setFilterIndustry] = useState<string>("all");
   const [filterStage, setFilterStage] = useState<string>("all");
   const [filterStatus, setFilterStatus] = useState<string>("all");
   const [detectedAuditTypesByProject, setDetectedAuditTypesByProject] = useState<Record<string, AuditTypeKey[]>>({});
 
-  const safeProjects = Array.isArray(projects) ? projects : [];
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(searchQuery), 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [debouncedSearch, filterIndustry, filterStage, filterStatus]);
+
+  const fetchProjectsPage = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const stageParam =
+        filterStage !== "all"
+          ? filterStage
+          : filterStatus === "Completed"
+            ? "Complete"
+            : undefined;
+      const excludeStages =
+        filterStage === "all" && filterStatus === "In Progress" ? "Complete" : undefined;
+
+      const result = await getProjectsPage({
+        q: debouncedSearch || undefined,
+        industry: filterIndustry !== "all" ? filterIndustry : undefined,
+        stage: stageParam,
+        excludeStages,
+        sort: "newest",
+        page: currentPage,
+        pageSize,
+      });
+
+      setProjects(result.projects as Project[]);
+      setTotalCount(result.count);
+      setTotalPages(result.totalPages);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [debouncedSearch, filterIndustry, filterStage, filterStatus, currentPage, pageSize]);
+
+  useEffect(() => {
+    void fetchProjectsPage();
+  }, [fetchProjectsPage]);
+
+  useEffect(() => {
+    const channel = new BroadcastChannel("project-updates");
+    channel.onmessage = (event) => {
+      if (
+        event.data.type === "PROJECT_CREATED" ||
+        event.data.type === "PROJECT_DELETED" ||
+        event.data.type === "PROJECT_STATUS_UPDATED"
+      ) {
+        void fetchProjectsPage();
+      }
+    };
+    return () => channel.close();
+  }, [fetchProjectsPage]);
 
   const projectsStorageSyncKey = useMemo(
     () =>
-      [...safeProjects]
+      [...projects]
         .sort((a, b) => a.id - b.id)
         .map((p) => `${p.id}:${String(p.analyticsTool ?? "").trim()}`)
         .join("|"),
-    [safeProjects]
+    [projects]
   );
 
   useEffect(() => {
@@ -110,7 +170,6 @@ export function RecentProjectsSummary({
       if (fallback) return displayAnalyticsToolLabel(fallback);
       return "Not specified";
     };
-    // A stale first-hit source (old scan) must not hide AEP seen by another source.
     const base = resolveBaseLabel();
     const hasAep = anySourceIndicatesAepWebSdk(
       [normalized],
@@ -120,57 +179,12 @@ export function RecentProjectsSummary({
   };
 
   const uniqueIndustries = useMemo(() => {
-    return safeProjects
+    const values = projects
       .map((p) => p.industry)
-      .filter((industry): industry is string => Boolean(industry))
-      .filter((value, index, self) => self.indexOf(value) === index)
-      .sort();
-  }, [safeProjects]);
-
-  const uniqueStages = useMemo(() => {
-    return safeProjects
-      .map((p) => p.stage)
-      .filter((value, index, self) => self.indexOf(value) === index)
-      .sort();
-  }, [safeProjects]);
-
-  const uniqueStatuses = useMemo(() => {
-    return safeProjects
-      .map((p) => getDashboardStatus(p.stage))
-      .filter((value, index, self) => self.indexOf(value) === index)
-      .sort();
-  }, [safeProjects]);
-
-  const filteredAndSortedProjects = useMemo(() => {
-    let filtered = [...safeProjects];
-
-    if (searchQuery.trim()) {
-      const query = searchQuery.toLowerCase().trim();
-      filtered = filtered.filter(
-        (project) =>
-          project.name.toLowerCase().includes(query) ||
-          (project.domain && project.domain.toLowerCase().includes(query))
-      );
-    }
-
-    if (filterIndustry !== "all") {
-      filtered = filtered.filter((project) => project.industry === filterIndustry);
-    }
-
-    if (filterStage !== "all") {
-      filtered = filtered.filter((project) => project.stage === filterStage);
-    }
-
-    if (filterStatus !== "all") {
-      filtered = filtered.filter((project) => getDashboardStatus(project.stage) === filterStatus);
-    }
-
-    return filtered.sort((a, b) => {
-      const dateA = a.createdDate ? new Date(a.createdDate).getTime() : 0;
-      const dateB = b.createdDate ? new Date(b.createdDate).getTime() : 0;
-      return dateB - dateA;
-    });
-  }, [safeProjects, searchQuery, filterIndustry, filterStage, filterStatus]);
+      .filter((industry): industry is string => Boolean(industry));
+    if (filterIndustry !== "all") values.push(filterIndustry);
+    return [...new Set(values)].sort();
+  }, [projects, filterIndustry]);
 
   const handleFilterChange = () => {
     setCurrentPage(1);
@@ -190,21 +204,13 @@ export function RecentProjectsSummary({
     filterStage !== "all" ||
     filterStatus !== "all";
 
-  const paginatedProjects = useMemo(() => {
-    const startIdx = (currentPage - 1) * pageSize;
-    return filteredAndSortedProjects.slice(startIdx, startIdx + pageSize);
-  }, [filteredAndSortedProjects, currentPage, pageSize]);
-
-  const totalPages = Math.ceil(filteredAndSortedProjects.length / pageSize) || 1;
-
   return (
     <div className="website-list-panel min-w-0">
-      {/* Panel header */}
       <div className="mb-5 flex items-start justify-between gap-4">
         <div>
           <h3 className="text-base font-semibold text-[#202124]">Your Website List</h3>
           <p className="mt-1 text-[13px] text-[#5F6368]">
-            Showing {paginatedProjects.length} of {filteredAndSortedProjects.length}
+            Showing {projects.length} of {totalCount}
           </p>
         </div>
         <span className="shrink-0 text-[13px] text-[#5F6368]">
@@ -212,7 +218,6 @@ export function RecentProjectsSummary({
         </span>
       </div>
 
-      {/* Filter box */}
       <div className="website-list-filter-box mb-5 space-y-3">
         <div className="relative">
           <Search
@@ -272,7 +277,7 @@ export function RecentProjectsSummary({
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Stages</SelectItem>
-                {uniqueStages.map((stage) => (
+                {STAGE_OPTIONS.map((stage) => (
                   <SelectItem key={stage} value={stage}>
                     {stage}
                   </SelectItem>
@@ -297,7 +302,7 @@ export function RecentProjectsSummary({
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Status</SelectItem>
-                {uniqueStatuses.map((status) => (
+                {STATUS_OPTIONS.map((status) => (
                   <SelectItem key={status} value={status}>
                     {status}
                   </SelectItem>
@@ -310,7 +315,7 @@ export function RecentProjectsSummary({
 
       {isLoading ? (
         <div className="py-12 text-center text-sm text-[#5F6368]">Loading projects...</div>
-      ) : filteredAndSortedProjects.length === 0 ? (
+      ) : totalCount === 0 ? (
         <div className="py-12 text-center">
           <p className="text-sm text-[#5F6368]">
             {hasActiveFilters ? "No projects match your filters" : "No projects found"}
@@ -328,7 +333,6 @@ export function RecentProjectsSummary({
         </div>
       ) : (
         <>
-          {/* Table with outer border */}
           <div className="overflow-x-auto rounded-lg border border-[#D1D5DB]">
             <table className="w-full min-w-[960px] border-collapse">
               <thead>
@@ -344,7 +348,7 @@ export function RecentProjectsSummary({
                 </tr>
               </thead>
               <tbody>
-                {paginatedProjects.map((project) => {
+                {projects.map((project) => {
                   const dashboardStatus = getDashboardStatus(project.stage);
                   return (
                     <tr
@@ -410,7 +414,6 @@ export function RecentProjectsSummary({
             </table>
           </div>
 
-          {/* Pagination footer */}
           <div className="mt-5 flex flex-wrap items-center justify-between gap-4 border-t border-[#E8ECEF] pt-4">
             <div className="flex items-center gap-2">
               <span className="text-[13px] text-[#5F6368]">Rows per page:</span>

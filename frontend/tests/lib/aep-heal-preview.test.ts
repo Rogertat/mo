@@ -25,14 +25,49 @@ jest.mock("@/lib/api/autotag-api", () => ({
   triggerDynamicImplementation: jest.fn(),
   updateConfigDirect: jest.fn(),
 }))
+jest.mock("@/lib/api/configuration-api", () => ({
+  fetchIntegrationCredentials: jest.fn(),
+  fetchPlatformIntegrationStatus: jest.fn(async () => ({
+    platforms: {
+      gtm: { integration: "gtm", connected: false, status: "disconnected" },
+      adobe_launch: { integration: "adobe_launch", connected: false, status: "disconnected" },
+      adobe_experience_platform: {
+        integration: "adobe_experience_platform",
+        connected: true,
+        status: "connected",
+      },
+    },
+  })),
+  ensureHealAutotagConfig: jest.fn(async () => ({
+    ok: true,
+    config_id: 99,
+    project_id: 396,
+    status: "configured",
+  })),
+}))
 
 import { ApiError } from "@/lib/api-config"
+import { getAutotagByProject } from "@/lib/api/autotag-api"
+import {
+  ensureHealAutotagConfig,
+  fetchPlatformIntegrationStatus,
+} from "@/lib/api/configuration-api"
 import { isCredentialsRequiredError } from "@/lib/api/approvals-api"
 import {
   previewAepAutoHeal,
   runAuditAutoHealDeploy,
   type AuditAutoHealOptions,
 } from "@/lib/audit-auto-heal-service"
+
+const mockedGetAutotagByProject = getAutotagByProject as jest.MockedFunction<
+  typeof getAutotagByProject
+>
+const mockedEnsureHealAutotagConfig = ensureHealAutotagConfig as jest.MockedFunction<
+  typeof ensureHealAutotagConfig
+>
+const mockedFetchPlatformStatus = fetchPlatformIntegrationStatus as jest.MockedFunction<
+  typeof fetchPlatformIntegrationStatus
+>
 
 const PREVIEW_RESPONSE = {
   preview_fingerprint: "fp-abc123",
@@ -86,6 +121,30 @@ function installFetchRecorder(responses: Array<{ status: number; body: unknown }
   return calls
 }
 
+beforeEach(() => {
+  mockedGetAutotagByProject.mockReset()
+  mockedGetAutotagByProject.mockResolvedValue({ configurations: [{ id: 61 }] })
+  mockedEnsureHealAutotagConfig.mockReset()
+  mockedEnsureHealAutotagConfig.mockResolvedValue({
+    ok: true,
+    config_id: 99,
+    project_id: 396,
+    status: "configured",
+  })
+  mockedFetchPlatformStatus.mockReset()
+  mockedFetchPlatformStatus.mockResolvedValue({
+    platforms: {
+      gtm: { integration: "gtm", connected: false, status: "disconnected" },
+      adobe_launch: { integration: "adobe_launch", connected: false, status: "disconnected" },
+      adobe_experience_platform: {
+        integration: "adobe_experience_platform",
+        connected: true,
+        status: "connected",
+      },
+    },
+  })
+})
+
 describe("previewAepAutoHeal", () => {
   it("POSTs the selection to /aep/heal-preview and returns the parsed preview", async () => {
     const calls = installFetchRecorder([{ status: 200, body: PREVIEW_RESPONSE }])
@@ -102,6 +161,43 @@ describe("previewAepAutoHeal", () => {
     expect(calls[0].body).not.toHaveProperty("preview_fingerprint")
     expect(preview.preview_fingerprint).toBe("fp-abc123")
     expect(preview.nothing_to_do).toBe(false)
+    expect(mockedEnsureHealAutotagConfig).not.toHaveBeenCalled()
+  })
+
+  it("ensures a project config from App Integrations when none exists", async () => {
+    mockedGetAutotagByProject
+      .mockResolvedValueOnce({ configurations: [] })
+      .mockResolvedValueOnce({ configurations: [{ id: 99 }] })
+    const calls = installFetchRecorder([{ status: 200, body: PREVIEW_RESPONSE }])
+
+    await previewAepAutoHeal(396, ["Selection Interactions"], ["Selection"], HEAL_OPTIONS)
+
+    expect(mockedFetchPlatformStatus).toHaveBeenCalled()
+    expect(mockedEnsureHealAutotagConfig).toHaveBeenCalledWith({
+      projectId: 396,
+      platform: "aep_websdk",
+    })
+    expect(calls[0].body.config_id).toBe(99)
+  })
+
+  it("throws when App Integrations AEP is not connected and no project config exists", async () => {
+    mockedGetAutotagByProject.mockResolvedValue({ configurations: [] })
+    mockedFetchPlatformStatus.mockResolvedValue({
+      platforms: {
+        gtm: { integration: "gtm", connected: false, status: "disconnected" },
+        adobe_launch: { integration: "adobe_launch", connected: false, status: "disconnected" },
+        adobe_experience_platform: {
+          integration: "adobe_experience_platform",
+          connected: false,
+          status: "disconnected",
+        },
+      },
+    })
+
+    await expect(
+      previewAepAutoHeal(396, ["Selection Interactions"], ["Selection"], HEAL_OPTIONS)
+    ).rejects.toThrow(/Connect AEP Web SDK under Configuration → App Integrations/)
+    expect(mockedEnsureHealAutotagConfig).not.toHaveBeenCalled()
   })
 
   it("throws a 428 ApiError the credentials dialog can act on", async () => {
@@ -178,5 +274,30 @@ describe("preview → apply body parity (the no-drift contract)", () => {
 
     expect(calls[0].body.deploy_request_id).toBe(88)
     expect(calls[0].body.preview_fingerprint).toBeUndefined()
+  })
+
+  it("ensures a project config before AEP trigger when none exists", async () => {
+    mockedGetAutotagByProject
+      .mockResolvedValueOnce({ configurations: [] }) // shared resolve in runAuditAutoHealDeploy
+      .mockResolvedValueOnce({ configurations: [] }) // resolveAepHealConfigId first lookup
+      .mockResolvedValueOnce({ configurations: [{ id: 99 }] }) // after ensure
+    const calls = installFetchRecorder([
+      { status: 200, body: { implementation_id: "aep_impl_99_1", status: "started" } },
+    ])
+
+    const result = await runAuditAutoHealDeploy(
+      396,
+      ["Selection Interactions"],
+      ["Selection"],
+      "aep_websdk",
+      HEAL_OPTIONS
+    )
+
+    expect(mockedEnsureHealAutotagConfig).toHaveBeenCalledWith({
+      projectId: 396,
+      platform: "aep_websdk",
+    })
+    expect(result.configId).toBe(99)
+    expect(calls[0].body.config_id).toBe(99)
   })
 })

@@ -117,6 +117,7 @@ import { AutoTagConfigureForm } from "@/components/auto-tag-configure-form"
 import { disconnectGtmByProject, getAutotagByProject } from "@/lib/api/autotag-api"
 import {
   isDirectDeployAllowed,
+  shouldQueueDeployRequests,
   cancelAdobeAutoHealRollback,
   rollbackAdobeAutoHealDeploy,
   rollbackAepAutoHealDeploy,
@@ -191,6 +192,10 @@ import {
   normalizeDeployAuditType,
 } from "@/lib/audit-deploy-connection"
 import {
+  fetchPlatformIntegrationStatus,
+  platformStatusKeyForDeployOption,
+} from "@/lib/api/configuration-api"
+import {
   transformAuditData,
   generateCSVReport,
   generateXLSXReport,
@@ -206,6 +211,7 @@ import {
 } from "@/lib/user-roles"
 import { listDeployRequests, type DeployRequest } from "@/lib/api/approvals-api"
 import { describeDeployRequest, isTerminalRunState } from "@/lib/approvals-status"
+import { isApprovalEnabled } from "@/lib/approval-mode"
 import { useVisibleInterval } from "@/hooks/use-visible-interval"
 import {
   clearGtmSessionData,
@@ -856,11 +862,29 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       setDeployConfigured(false)
       return
     }
-    getAutotagByProject(effectiveProjectId)
-      .then((res) =>
-        setDeployConfigured(isDeployConfigurationSaved(res, deployPlatform))
+    let cancelled = false
+    const statusKey = platformStatusKeyForDeployOption(
+      deployOptionForAuditType(deployPlatform)
+    )
+    Promise.all([
+      getAutotagByProject(effectiveProjectId).catch(() => null),
+      fetchPlatformIntegrationStatus().catch(() => null),
+    ]).then(([res, platformStatus]) => {
+      if (cancelled) return
+      const integrationConnected = Boolean(
+        statusKey && platformStatus?.platforms?.[statusKey]?.connected
       )
-      .catch(() => setDeployConfigured(false))
+      if (integrationConnected) {
+        setDeployConfigured(true)
+        return
+      }
+      setDeployConfigured(
+        res ? isDeployConfigurationSaved(res, deployPlatform, false) : false
+      )
+    })
+    return () => {
+      cancelled = true
+    }
   }, [effectiveProjectId, deployPlatform])
 
   // Restore in-progress Auto Heal onto this page only (no global floating tracker).
@@ -1946,25 +1970,25 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
   const navigate = useNavigate()
   const userRole = getStoredUserRole()
-  const isNonAdminUser = userRole.length > 0 && !isAdminRole(userRole)
   const isAdminUser = isAdminRole(userRole)
   const isViewerUser = isViewerRole(userRole)
-  const isEditorUser = isNonAdminUser && !isViewerUser
+  // Request-queue UX only when APPROVAL_ENABLED and the user is an editor.
+  const isEditorUser = shouldQueueDeployRequests(userRole)
 
   // Deploy-request state for this project (editor chips + viewer visibility).
-  // Admins act directly, so they skip the fetch; editors and viewers refresh
-  // every ~30 s (paused while the tab is hidden).
+  // Admins act directly. When APPROVAL_ENABLED is off, nobody uses the queue.
   const [deployRequests, setDeployRequests] = React.useState<DeployRequest[]>([])
   const [requestNotice, setRequestNotice] = React.useState<"heal" | "rollback" | null>(null)
   const refreshDeployRequests = React.useCallback(async () => {
     const pid = effectiveProjectId ?? projectId
-    if (!pid || isAdminUser) return
+    if (!pid || isAdminUser || !isApprovalEnabled()) return
+    if (!isEditorUser && !isViewerUser) return
     try {
       setDeployRequests(await listDeployRequests({ projectId: pid }))
     } catch {
       // Chips are best-effort; the next tick retries.
     }
-  }, [effectiveProjectId, projectId, isAdminUser])
+  }, [effectiveProjectId, projectId, isAdminUser, isEditorUser, isViewerUser])
   useVisibleInterval(refreshDeployRequests, 30_000)
 
   const requestChipToneClasses: Record<string, string> = {
@@ -2729,16 +2753,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   }, [effectiveProjectId])
 
   const handleConnectDeploy = React.useCallback(() => {
-    gtmResumeOpenedRef.current = false
-    if (deployPlatform === "gtm") {
-      storeGtmOAuthAuditReturnUrl(buildAuditReturnUrl())
-      const hasOAuthResume = Boolean(
-        effectiveProjectId && peekGtmOAuthResumeStep2(effectiveProjectId)
-      )
-      setGtmSetupPhase(hasOAuthResume ? "configuration" : "credentials")
-    }
-    setGtmDialogOpen(true)
-  }, [buildAuditReturnUrl, deployPlatform, effectiveProjectId])
+    // Platform credentials live in Configuration → App Integrations (single source of truth).
+    navigate("/configuration/integrations")
+  }, [navigate])
 
   const openConnectForHeal = React.useCallback(() => {
     if (!effectiveProjectId) {
@@ -2747,14 +2764,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       )
       return
     }
-    // Already connected: reuse the saved Adobe/GTM connection from Configuration.
+    // Already connected via App Integrations — no project-level login needed.
     if (deployConfigured) {
       setHealFlowError(null)
       return
     }
-    setHealFlowError(null)
+    setHealFlowError(
+      `${deployPlatformLabel(deployPlatform)} is not connected. Open Configuration → App Integrations to connect it, then retry Auto Heal.`
+    )
     handleConnectDeploy()
-  }, [deployConfigured, effectiveProjectId, handleConnectDeploy])
+  }, [deployConfigured, deployPlatform, effectiveProjectId, handleConnectDeploy])
 
   const openHealConfirmInternal = React.useCallback(
     (

@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -116,26 +116,21 @@ export function SettingsActivityLog() {
   const [isLoading, setIsLoading] = useState(false)
   const [isExporting, setIsExporting] = useState(false)
   const [activitySearch, setActivitySearch] = useState("")
+  const [debouncedSearch, setDebouncedSearch] = useState("")
   const [categoryFilter, setCategoryFilter] = useState<ActivityCategory | "all">("all")
   const [currentPage, setCurrentPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
+  const [totalCount, setTotalCount] = useState(0)
+  const [totalPages, setTotalPages] = useState(1)
 
-  const filtered = useMemo(() => {
-    const q = activitySearch.trim().toLowerCase()
-    return rows.filter((r) => {
-      const catOk = categoryFilter === "all" || r.category === categoryFilter
-      if (!catOk) return false
-      if (!q) return true
-      const detailsStr = JSON.stringify(r.details).toLowerCase()
-      return r.description.toLowerCase().includes(q) || detailsStr.includes(q)
-    })
-  }, [rows, activitySearch, categoryFilter])
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(activitySearch.trim()), 300)
+    return () => window.clearTimeout(timer)
+  }, [activitySearch])
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
-  const paginatedRows = useMemo(() => {
-    const start = (currentPage - 1) * pageSize
-    return filtered.slice(start, start + pageSize)
-  }, [filtered, currentPage, pageSize])
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [debouncedSearch, categoryFilter, pageSize])
 
   const handleRefresh = () => {
     void fetchActivities()
@@ -156,22 +151,29 @@ export function SettingsActivityLog() {
     const batchSize = 500
     const maxRows = 20000
     const allRows: ActivityLogRow[] = []
-    let skip = 0
+    let page = 1
 
     while (allRows.length < maxRows) {
-      const res = await ApiClient.get<{ activities?: any[] }>("/activity", {
+      const res = await ApiClient.get<{
+        activities?: any[]
+        count?: number
+        page?: number
+        page_size?: number
+        total_pages?: number
+      }>("/activity", {
         category: categoryFilter,
-        search: activitySearch || undefined,
-        skip,
-        limit: batchSize,
+        search: debouncedSearch || undefined,
+        page,
+        page_size: batchSize,
       })
 
       const activities = Array.isArray(res?.activities) ? res.activities : []
       if (activities.length === 0) break
 
       allRows.push(...mapActivities(activities))
-      if (activities.length < batchSize) break
-      skip += activities.length
+      const pages = Number(res?.total_pages ?? 1)
+      if (page >= pages || activities.length < batchSize) break
+      page += 1
     }
 
     return allRows
@@ -230,15 +232,23 @@ export function SettingsActivityLog() {
   const fetchActivities = async () => {
     setIsLoading(true)
     try {
-      const res = await ApiClient.get<{ activities?: any[] }>("/activity", {
+      const res = await ApiClient.get<{
+        activities?: any[]
+        count?: number
+        page?: number
+        page_size?: number
+        total_pages?: number
+      }>("/activity", {
         category: categoryFilter,
-        search: activitySearch || undefined,
-        skip: 0,
-        limit: 200,
+        search: debouncedSearch || undefined,
+        page: currentPage,
+        page_size: pageSize,
       })
       const activities = Array.isArray(res?.activities) ? res.activities : []
-      const mapped: ActivityLogRow[] = mapActivities(activities)
-      setRows(mapped)
+      setRows(mapActivities(activities))
+      const count = Number(res?.count ?? activities.length)
+      setTotalCount(count)
+      setTotalPages(Number(res?.total_pages) || Math.max(1, Math.ceil(count / pageSize)))
     } catch (e: any) {
       toast({
         title: "Failed to load activities",
@@ -253,17 +263,9 @@ export function SettingsActivityLog() {
   useEffect(() => {
     void fetchActivities()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [currentPage, pageSize, debouncedSearch, categoryFilter])
 
-  useEffect(() => {
-    setCurrentPage(1)
-  }, [activitySearch, categoryFilter, pageSize])
-
-  useEffect(() => {
-    if (currentPage > totalPages) {
-      setCurrentPage(totalPages)
-    }
-  }, [currentPage, totalPages])
+  const paginatedRows = rows
 
   return (
     <div className="space-y-6">
@@ -324,7 +326,7 @@ export function SettingsActivityLog() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {filtered.length === 0 ? (
+            {totalCount === 0 ? (
               <TableRow>
                 <TableCell colSpan={4} className="h-24 text-center text-muted-foreground">
                   {isLoading ? "Loading activities..." : "No activities match your filters."}
@@ -360,7 +362,7 @@ export function SettingsActivityLog() {
       <ProjectPagination
         currentPage={currentPage}
         totalPages={totalPages}
-        totalCount={filtered.length}
+        totalCount={totalCount}
         pageSize={pageSize}
         onPageChange={setCurrentPage}
         onPageSizeChange={setPageSize}

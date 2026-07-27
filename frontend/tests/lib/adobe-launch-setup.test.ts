@@ -117,4 +117,39 @@ describe("adobe launch property resolution", () => {
     })
     expect(adobeLaunchCredentialsComplete(selected!.schema)).toBe(true)
   })
+
+  it("uses App Integrations property when project schema has none", () => {
+    const selected = selectAdobeHealAutotagConfiguration(
+      [
+        {
+          id: 30,
+          auto_tag_schema_details: {
+            property_mode: "existing",
+            property_id: "",
+          },
+        },
+      ],
+      {
+        appIntegrationConnected: true,
+        integrationPropertyId: "PR08543f33ca8f4617b3442d8df4472363",
+      }
+    )
+    expect(selected).toEqual({
+      id: 30,
+      propertyId: "PR08543f33ca8f4617b3442d8df4472363",
+      schema: expect.objectContaining({ property_mode: "existing" }),
+    })
+  })
+
+  it("falls back to any config when App Integrations is connected", () => {
+    const selected = selectAdobeHealAutotagConfiguration(
+      [{ id: 31, auto_tag_schema_details: { notes: "no property yet" } }],
+      { appIntegrationConnected: true }
+    )
+    expect(selected).toEqual({
+      id: 31,
+      propertyId: "",
+      schema: { notes: "no property yet" },
+    })
+  })
 })

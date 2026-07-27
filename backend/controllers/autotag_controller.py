@@ -102,6 +102,7 @@ from core.governance.deploy_authz import (
     repoint_deploy_request_config,
     require_admin,
     require_admin_deployer,
+    require_deploy_executor,
     run_deploy_request_bound_task,
 )
 from core.governance.deploy_credentials_session import (
@@ -178,7 +179,7 @@ data_processor = SimpleDataProcessor()
 
 logger = logging.getLogger(__name__)
 
-from models.autotag_api_schemas import DynamicImplementationRequest, OAuthRequest, GtmSchemaDetails, GtmConfigureRequest, GtmTriggerImplementationRequest, AdobeTriggerImplementationRequest, AdobeHealImpactRequest, AdobeHealVerificationRequest, AdobeHealValidationLogRequest, AdobeHealRuntimeProofRequest, AdobeSendBeaconPreviewRequest, GtmRollbackRequest, AdobeRollbackRequest, AepTriggerImplementationRequest, AepHealPreviewRequest, AepHealRuntimeProofRequest, AepRollbackRequest, GtmOAuthStartRequest, GtmOAuthExchangeRequest, GtmApiCredentialsBody, GtmListContainersRequest, GtmListClientsRequest, PropertyCreateRequest, ExtensionCreateRequest, ReportSuites, AutotagProcess, ComprehensiveExtensionRequest, ExtensionResult, ComprehensiveExtensionResponse, BackgroundExtensionRequest, BackgroundExtensionResponse, ExtensionProgressUpdate
+from models.autotag_api_schemas import DynamicImplementationRequest, OAuthRequest, GtmSchemaDetails, GtmConfigureRequest, GtmTriggerImplementationRequest, AdobeTriggerImplementationRequest, AdobeHealImpactRequest, AdobeHealVerificationRequest, AdobeHealValidationLogRequest, AdobeHealRuntimeProofRequest, AdobeSendBeaconPreviewRequest, GtmRollbackRequest, AdobeRollbackRequest, AepTriggerImplementationRequest, AepHealPreviewRequest, AepHealRuntimeProofRequest, AepRollbackRequest, GtmOAuthStartRequest, GtmOAuthExchangeRequest, GtmApiCredentialsBody, GtmListContainersRequest, GtmListWorkspacesRequest, GtmListClientsRequest, PropertyCreateRequest, ExtensionCreateRequest, ReportSuites, AutotagProcess, ComprehensiveExtensionRequest, ExtensionResult, ComprehensiveExtensionResponse, BackgroundExtensionRequest, BackgroundExtensionResponse, ExtensionProgressUpdate
 router = APIRouter(prefix="/api/autotag", tags=["Autotag Configuration"])
 
 from core.constants.autotag import (
@@ -2477,6 +2478,53 @@ async def save_autotag_configuration(
         if not project:
             raise HTTPException(status_code=404, detail=f"Project with ID {project_id} not found")
 
+        # App Integrations is the SoT — overlay Launch/AEP credentials onto the save payload.
+        try:
+            from core.configuration.platform_credentials import (
+                get_connected_credentials,
+                merge_schema_with_integration,
+            )
+
+            schema_dict = (
+                auto_tag_schema_details
+                if isinstance(auto_tag_schema_details, dict)
+                else {}
+            )
+            project_tool = str(getattr(project, "analytics_tool", "") or "").lower()
+            looks_aep = bool(
+                schema_dict.get("datastream_id")
+                or schema_dict.get("x_sandbox_name")
+                or schema_dict.get("sandbox_name")
+                or "web" in project_tool
+                or "aep" in project_tool
+                or "sdk" in project_tool
+            )
+            _platform = "adobe_experience_platform" if looks_aep else "adobe_launch"
+            _int_creds = get_connected_credentials(db, _platform)
+            if not _int_creds and looks_aep:
+                _int_creds = get_connected_credentials(db, "adobe_launch")
+            if _int_creds:
+                auto_tag_schema_details = merge_schema_with_integration(
+                    schema_dict, _int_creds
+                )
+            elif not (
+                str(schema_dict.get("client_id") or "").strip()
+                and str(schema_dict.get("client_secret") or "").strip()
+                and str(schema_dict.get("organization_id") or "").strip()
+                and str(schema_dict.get("company_id") or "").strip()
+            ):
+                raise HTTPException(
+                    status_code=428,
+                    detail=(
+                        "Platform integration is not connected. Open Configuration → "
+                        "App Integrations to connect Adobe Launch or AEP, then retry."
+                    ),
+                )
+        except HTTPException:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("App Integrations overlay on /configure failed: %s", exc)
+
         aep_provisioning: Optional[Dict[str, Any]] = None
 
         existing_config = db.exec(
@@ -2502,16 +2550,17 @@ async def save_autotag_configuration(
             )
 
         property_mode = str(auto_tag_schema_details.get("property_mode") or "").strip().lower()
-        if property_mode == "existing":
-            property_id = resolve_configured_launch_property_id(auto_tag_schema_details)
-            if not is_usable_launch_property_id(property_id):
-                raise HTTPException(
-                    status_code=400,
-                    detail=(
-                        "Select an existing Adobe Launch property before saving. "
-                        "Auto Heal deploys to a connected Reactor property id (PR…), not a property name."
-                    ),
-                )
+        property_id = resolve_configured_launch_property_id(auto_tag_schema_details)
+        has_launch_property = is_usable_launch_property_id(property_id)
+        if property_mode == "existing" and not has_launch_property:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Select an existing Adobe Launch property before saving. "
+                    "Auto Heal deploys to a connected Reactor property id (PR…), not a property name."
+                ),
+            )
+        if property_mode in ("existing", "new") and has_launch_property:
             launch_credentials = resolve_adobe_credentials_from_storage(auto_tag_schema_details)
             await AutotagService().verify_launch_deploy_access(
                 launch_credentials,
@@ -2625,7 +2674,7 @@ async def save_autotag_configuration(
                     "created": bool(schema_result.get("created")),
                     "source": schema_result.get("source"),
                 }
-        elif property_mode == "new":
+        elif property_mode == "new" and not has_launch_property:
             auto_tag_schema_details["property_id"] = ""
             auto_tag_schema_details["selected_existing_property"] = ""
 
@@ -2929,6 +2978,62 @@ async def gtm_list_containers(
         raise HTTPException(status_code=500, detail=f"Failed to list GTM containers: {str(e)}")
 
 
+@router.post("/gtm/list-workspaces", response_model=Dict[str, Any])
+async def gtm_list_workspaces(
+    body: GtmListWorkspacesRequest,
+    _: UserDB = Depends(require_connect_admin_user),
+):
+    """List workspaces for a GTM container."""
+    try:
+        account_id = (body.account_id or "").strip()
+        container_id = (body.container_id or "").strip()
+        if not account_id:
+            raise HTTPException(status_code=400, detail="account_id is required")
+        if not container_id:
+            raise HTTPException(status_code=400, detail="container_id is required")
+        access_token = await _gtm_access_token_from_refresh(
+            body.client_id,
+            body.client_secret,
+            body.refresh_token,
+        )
+        url = (
+            f"https://tagmanager.googleapis.com/tagmanager/v2/accounts/{account_id}"
+            f"/containers/{container_id}/workspaces"
+        )
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.get(
+                url,
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+        payload = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        if resp.status_code != 200:
+            err = payload.get("error", {}).get("message") if isinstance(payload.get("error"), dict) else payload.get("error")
+            raise HTTPException(
+                status_code=resp.status_code if 400 <= resp.status_code < 600 else 502,
+                detail=err or resp.text or "Failed to list GTM workspaces",
+            )
+        raw_list = payload.get("workspace", []) or []
+        workspaces = []
+        for w in raw_list:
+            wid = str(w.get("workspaceId", "") or "").strip()
+            if not wid:
+                continue
+            wname = (w.get("name") or "").strip() or wid
+            workspaces.append(
+                {
+                    "workspace_id": wid,
+                    "name": wname,
+                    "label": f"{wname} ({wid})",
+                }
+            )
+        return {"workspaces": workspaces}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"gtm_list_workspaces failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to list GTM workspaces: {str(e)}")
+
+
 @router.post("/gtm/list-clients", response_model=Dict[str, Any])
 async def gtm_list_clients(
     body: GtmListClientsRequest,
@@ -2989,6 +3094,44 @@ async def save_gtm_configuration(
             raise HTTPException(status_code=404, detail=f"Project with ID {request.project_id} not found")
 
         schema = request.auto_tag_schema_details
+        # App Integrations SoT — require connected GTM and overlay OAuth/container fields.
+        try:
+            from core.configuration.platform_credentials import (
+                get_connected_credentials,
+                merge_schema_with_integration,
+            )
+
+            _gtm_creds = get_connected_credentials(db, "gtm")
+            if not _gtm_creds:
+                raise HTTPException(
+                    status_code=428,
+                    detail=(
+                        "GTM integration is not connected. Open Configuration → "
+                        "App Integrations to connect Google Tag Manager, then retry."
+                    ),
+                )
+            merged = merge_schema_with_integration(schema.model_dump(), _gtm_creds)
+            for field in (
+                "gtm_client_id",
+                "gtm_client_secret",
+                "gtm_refresh_token",
+                "gtm_account_id",
+                "gtm_container_id",
+                "gtm_container_name",
+                "gtm_workspace_id",
+                "gtm_workspace_name",
+                "gtm_measurement_id",
+                "gtm_deploy_type",
+                "gtm_web_container_public_id",
+                "gtm_server_tagging_url",
+            ):
+                if merged.get(field) is not None:
+                    setattr(schema, field, merged[field])
+        except HTTPException:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("App Integrations overlay on /gtm/configure failed: %s", exc)
+
         # Config reads mask secrets ("***"); restore stored values BEFORE the
         # Google OAuth validation below or a re-save would fail on the mask.
         _existing_gtm_config = db.exec(
@@ -3532,7 +3675,7 @@ async def trigger_gtm_implementation(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Trigger GTM deployment process and expose progress via implementation status APIs."""
-    require_admin_deployer(current_user)
+    require_deploy_executor(current_user)
     consumed_run_id: Optional[str] = None
     try:
         if request.deploy_request_id:
@@ -3725,7 +3868,7 @@ async def trigger_adobe_implementation(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Trigger scoped Adobe Launch Auto-Heal deploy on the connected property."""
-    require_admin_deployer(current_user)
+    require_deploy_executor(current_user)
     actor_user_id, actor_email = actor_fields(current_user)
     consumed_run_id: Optional[str] = None
     try:
@@ -3747,13 +3890,76 @@ async def trigger_adobe_implementation(
         except json.JSONDecodeError as e:
             raise HTTPException(status_code=400, detail=f"Invalid configuration data: {str(e)}")
 
+        # App Integrations SoT — merge connection (property + IMS) before any readiness checks.
+        try:
+            from core.configuration.platform_credentials import (
+                get_connected_credentials,
+                log_heal_connection,
+                merge_schema_with_integration,
+            )
+
+            _int_creds = get_connected_credentials(db, "adobe_launch")
+            log_heal_connection(
+                "adobe_launch",
+                _int_creds,
+                phase="adobe_heal_trigger",
+                extra={
+                    "config_id": request.config_id,
+                    "project_id": request.project_id,
+                },
+            )
+            if _int_creds:
+                schema_details = merge_schema_with_integration(schema_details, _int_creds)
+            else:
+                logger.warning(
+                    "Adobe heal trigger: App Integrations adobe_launch not connected "
+                    "(config_id=%s project_id=%s)",
+                    request.config_id,
+                    request.project_id,
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Adobe heal trigger: App Integrations merge failed: %s",
+                exc,
+            )
+
         property_id = resolve_configured_launch_property_id(schema_details)
+        if not is_usable_launch_property_id(property_id):
+            property_name = str(
+                schema_details.get("property_name") or schema_details.get("propertyName") or ""
+            ).strip()
+            logger.info(
+                "Adobe heal trigger: property_id missing; resolving by name=%r "
+                "(config_id=%s)",
+                property_name or None,
+                request.config_id,
+            )
+            if property_name:
+                try:
+                    from core.configuration.platform_credentials import (
+                        enrich_adobe_launch_credentials_with_property_id,
+                    )
+
+                    enriched = enrich_adobe_launch_credentials_with_property_id(schema_details)
+                    schema_details = {**schema_details, **enriched}
+                    property_id = resolve_configured_launch_property_id(schema_details)
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logger.info(
+            "Adobe heal trigger: using property_id=%s property_name=%r "
+            "(config_id=%s project_id=%s)",
+            (property_id[:10] + "…") if property_id and len(property_id) > 10 else property_id,
+            str(schema_details.get("property_name") or schema_details.get("propertyName") or "")
+            or None,
+            request.config_id,
+            request.project_id,
+        )
         if not is_usable_launch_property_id(property_id):
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    "Adobe Launch property is not configured. Select an existing Launch property "
-                    "in Auto-Tag configuration, save, then retry Auto-Heal."
+                    "Adobe Launch is not connected. Open Configuration → App Integrations, "
+                    "connect Adobe Launch with a property name, then retry Auto-Heal."
                 ),
             )
 
@@ -3795,11 +4001,13 @@ async def trigger_adobe_implementation(
         if not project_data.get("goals"):
             project_data = project_details if isinstance(project_details, dict) else {}
 
-        # D4: resolve from the scalar actor id captured at request start — never pass the
-        # ORM UserDB here. repoint_deploy_request_config may db.commit() (expire_on_commit)
-        # and close_read_session detaches everything; getattr on current_user after that
-        # raises DetachedInstanceError.
-        launch_credentials = resolve_deploy_credentials(actor_user_id, schema_details)
+        # App Integrations is the credential source of truth.
+        launch_credentials = resolve_deploy_credentials(
+            actor_user_id,
+            schema_details,
+            db=db,
+            platform="adobe_launch",
+        )
 
         # Release the request DB connection before Adobe API calls that may take minutes.
         close_read_session(db, context="Adobe heal trigger verification")
@@ -4395,7 +4603,7 @@ async def preview_aep_heal(
     provably the plan shown. D4: resolves Adobe credentials from the per-login session store
     only (428 when absent) — same gate as the heal itself.
     """
-    require_admin_deployer(current_user)
+    require_deploy_executor(current_user)
     actor_user_id, _actor_email = actor_fields(current_user)
     try:
         config = db.get(AutotagConfigureDB, request.config_id)
@@ -4409,11 +4617,49 @@ async def preview_aep_heal(
         except json.JSONDecodeError as e:
             raise HTTPException(status_code=400, detail=f"Invalid configuration data: {str(e)}")
 
-        # D4: previews use the admin's per-login session credentials only — 428 when absent,
-        # exactly like the heal run the preview describes. Resolve by scalar id (not ORM).
-        deploy_credentials = resolve_deploy_credentials(actor_user_id, schema_details)
+        # App Integrations SoT for AEP preview credentials.
+        deploy_credentials = resolve_deploy_credentials(
+            actor_user_id,
+            schema_details,
+            db=db,
+            platform="adobe_experience_platform",
+        )
+        try:
+            from core.configuration.platform_credentials import (
+                get_connected_credentials,
+                log_heal_connection,
+                merge_schema_with_integration,
+            )
+
+            _int_creds = get_connected_credentials(db, "adobe_experience_platform")
+            log_heal_connection(
+                "adobe_experience_platform",
+                _int_creds,
+                phase="aep_heal_preview",
+                extra={
+                    "config_id": request.config_id,
+                    "project_id": request.project_id,
+                },
+            )
+            if _int_creds:
+                schema_details = merge_schema_with_integration(schema_details, _int_creds)
+            else:
+                logger.warning(
+                    "AEP heal preview: App Integrations adobe_experience_platform not connected "
+                    "(config_id=%s project_id=%s)",
+                    request.config_id,
+                    request.project_id,
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("AEP heal preview: App Integrations merge failed: %s", exc)
 
         property_id = resolve_configured_launch_property_id(schema_details)
+        logger.info(
+            "AEP heal preview: property_id=%s (config_id=%s project_id=%s)",
+            (property_id[:10] + "…") if property_id and len(property_id) > 10 else property_id,
+            request.config_id,
+            request.project_id,
+        )
         if not property_id:
             raise HTTPException(
                 status_code=400,
@@ -4487,7 +4733,7 @@ async def trigger_aep_implementation(
     scenarios with **empty report suites** + an **AEP marker** so ``execute_implementation``
     routes through the AEP heal branch. Always uses live Reactor writes via ``RealTagsClient``.
     """
-    require_admin_deployer(current_user)
+    require_deploy_executor(current_user)
     actor_user_id, actor_email = actor_fields(current_user)
     consumed_run_id: Optional[str] = None
     try:
@@ -4508,11 +4754,51 @@ async def trigger_aep_implementation(
         except json.JSONDecodeError as e:
             raise HTTPException(status_code=400, detail=f"Invalid configuration data: {str(e)}")
 
-        # D4: heal runs use the admin's per-login session credentials only (428
-        # when absent) — resolved by scalar id (repoint may commit/expire ORM UserDB).
-        deploy_credentials = resolve_deploy_credentials(actor_user_id, schema_details)
+        # App Integrations SoT for AEP heal credentials.
+        deploy_credentials = resolve_deploy_credentials(
+            actor_user_id,
+            schema_details,
+            db=db,
+            platform="adobe_experience_platform",
+        )
+        try:
+            from core.configuration.platform_credentials import (
+                get_connected_credentials,
+                log_heal_connection,
+                merge_schema_with_integration,
+            )
+
+            _int_creds = get_connected_credentials(db, "adobe_experience_platform")
+            log_heal_connection(
+                "adobe_experience_platform",
+                _int_creds,
+                phase="aep_heal_trigger",
+                extra={
+                    "config_id": request.config_id,
+                    "project_id": request.project_id,
+                },
+            )
+            if _int_creds:
+                schema_details = merge_schema_with_integration(schema_details, _int_creds)
+            else:
+                logger.warning(
+                    "AEP heal trigger: App Integrations adobe_experience_platform not connected "
+                    "(config_id=%s project_id=%s)",
+                    request.config_id,
+                    request.project_id,
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("AEP heal trigger: App Integrations merge failed: %s", exc)
 
         property_id = resolve_configured_launch_property_id(schema_details)
+        logger.info(
+            "AEP heal trigger: property_id=%s sandbox=%r (config_id=%s project_id=%s)",
+            (property_id[:10] + "…") if property_id and len(property_id) > 10 else property_id,
+            str(schema_details.get("x_sandbox_name") or schema_details.get("sandbox_name") or "")
+            or None,
+            request.config_id,
+            request.project_id,
+        )
 
         heal_context = _build_aep_heal_context(request, schema_details, config.completion_details)
         heal_context["proof_requested"] = bool(getattr(request, "auto_verify", False))
@@ -4829,7 +5115,7 @@ async def rollback_aep_implementation(
     and runs the Web SDK rollback engine through the live ``RealTagsClient``. Mirrors
     ``/adobe/rollback`` for the Web SDK path.
     """
-    require_admin_deployer(current_user)
+    require_deploy_executor(current_user)
     actor_user_id, actor_email = actor_fields(current_user)
     rollback_run_id: Optional[str] = None
     try:
@@ -4923,10 +5209,13 @@ async def rollback_aep_implementation(
             stored_schema = json.loads(config.auto_tag_schema_details or "{}")
         except (json.JSONDecodeError, TypeError):
             stored_schema = {}
-        # D4: rollbacks use the admin's per-login session credentials only (428
-        # when absent) — raised BEFORE the approval is consumed. Scalar id avoids
-        # DetachedInstanceError if the ORM UserDB is expired.
-        rollback_credentials = resolve_deploy_credentials(actor_user_id, stored_schema)
+        # App Integrations SoT for AEP rollback credentials.
+        rollback_credentials = resolve_deploy_credentials(
+            actor_user_id,
+            stored_schema,
+            db=db,
+            platform="adobe_experience_platform",
+        )
         rollback_service = AutotagService()
         rollback_token = await rollback_service.authenticate(rollback_credentials)
         raw_tags_client = get_tags_client(
@@ -5065,7 +5354,7 @@ async def rollback_adobe_implementation(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Disable and publish selected Adobe Launch rules from an Auto Heal deploy."""
-    require_admin_deployer(current_user)
+    require_deploy_executor(current_user)
     actor_user_id, actor_email = actor_fields(current_user)
     rollback_run_id: Optional[str] = None
     try:
@@ -5090,7 +5379,12 @@ async def rollback_adobe_implementation(
             )
         except (json.JSONDecodeError, TypeError):
             rollback_stored_schema = {}
-        rollback_credentials = resolve_deploy_credentials(actor_user_id, rollback_stored_schema)
+        rollback_credentials = resolve_deploy_credentials(
+            actor_user_id,
+            rollback_stored_schema,
+            db=db,
+            platform="adobe_launch",
+        )
         if request.deploy_request_id:
             rollback_run_id = _rollback_run_id(request.config_id)
             consume_approved_request(
@@ -5210,7 +5504,7 @@ async def cancel_adobe_rollback(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Request cancellation before the Adobe rollback publish gate."""
-    require_admin_deployer(current_user)
+    require_deploy_executor(current_user)
     return request_adobe_rollback_cancellation(implementation_id)
 
 
@@ -5221,7 +5515,7 @@ async def rollback_gtm_implementation(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Remove GTM entities created by an Auto Heal deploy and publish a new container version."""
-    require_admin_deployer(current_user)
+    require_deploy_executor(current_user)
     actor_user_id, actor_email = actor_fields(current_user)
     rollback_run_id: Optional[str] = None
     try:

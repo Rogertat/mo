@@ -1,6 +1,18 @@
 import { API_CONFIG, getAuthRequestHeaders } from "@/lib/api-config"
 
 const LAUNCH_PROPERTY_PLACEHOLDER_PREFIX = "mock_property_"
+const HEAL_CONNECTION_LOG = "[heal-connection]"
+
+function logAdobeHealConnection(
+  message: string,
+  details?: Record<string, unknown>
+): void {
+  if (details) {
+    console.info(HEAL_CONNECTION_LOG, "adobe_launch", message, details)
+  } else {
+    console.info(HEAL_CONNECTION_LOG, "adobe_launch", message)
+  }
+}
 
 export type AdobeLaunchAutotagConfiguration = {
   id?: number
@@ -50,23 +62,74 @@ function parseAutotagSchemaRecord(raw: unknown): Record<string, unknown> | null 
   return null
 }
 
+export type SelectAdobeHealAutotagOptions = {
+  /** Reactor PR… id from App Integrations (preferred SoT after migration). */
+  integrationPropertyId?: string
+  /**
+   * When true, any project autotag row is usable — property + IMS come from
+   * App Integrations on the server. Prefer rows that already have a PR… id.
+   */
+  appIntegrationConnected?: boolean
+}
+
 /** Pick the newest autotag row that can run Adobe Launch Auto-Heal. */
 export function selectAdobeHealAutotagConfiguration(
-  configurations: ReadonlyArray<AdobeLaunchAutotagConfiguration> | null | undefined
+  configurations: ReadonlyArray<AdobeLaunchAutotagConfiguration> | null | undefined,
+  options?: SelectAdobeHealAutotagOptions
 ): { id: number; schema: Record<string, unknown>; propertyId: string } | null {
   if (!Array.isArray(configurations) || configurations.length === 0) return null
 
+  const integrationPropertyId = normalizeLaunchPropertyId(options?.integrationPropertyId)
+  let connectedFallback: {
+    id: number
+    schema: Record<string, unknown>
+    propertyId: string
+  } | null = null
+
   for (const config of configurations) {
-    const schema = parseAutotagSchemaRecord(config.auto_tag_schema_details)
-    if (!schema) continue
-    const propertyId = resolveConfiguredLaunchPropertyId(schema)
-    if (!isUsableLaunchPropertyId(propertyId)) continue
     const id = Number(config.id)
     if (!Number.isFinite(id)) continue
-    return { id, schema, propertyId }
+
+    const schema = parseAutotagSchemaRecord(config.auto_tag_schema_details) ?? {}
+    let propertyId = resolveConfiguredLaunchPropertyId(schema)
+    if (
+      !isUsableLaunchPropertyId(propertyId) &&
+      isUsableLaunchPropertyId(integrationPropertyId)
+    ) {
+      propertyId = integrationPropertyId
+    }
+
+    if (isUsableLaunchPropertyId(propertyId)) {
+      logAdobeHealConnection("selected heal config", {
+        configId: id,
+        propertyId: `${propertyId.slice(0, 8)}…`,
+        source: options?.integrationPropertyId ? "app_integrations_or_schema" : "project_schema",
+        appIntegrationConnected: Boolean(options?.appIntegrationConnected),
+      })
+      return { id, schema, propertyId }
+    }
+
+    // App Integrations holds the Launch property — project schema may omit PR….
+    if (options?.appIntegrationConnected && !connectedFallback) {
+      connectedFallback = { id, schema, propertyId: "" }
+    }
   }
 
-  return null
+  if (connectedFallback) {
+    logAdobeHealConnection("selected heal config via App Integrations fallback", {
+      configId: connectedFallback.id,
+      propertyId: null,
+      appIntegrationConnected: true,
+    })
+  } else {
+    logAdobeHealConnection("no healable autotag configuration", {
+      configCount: configurations.length,
+      appIntegrationConnected: Boolean(options?.appIntegrationConnected),
+      hasIntegrationPropertyId: isUsableLaunchPropertyId(integrationPropertyId),
+    })
+  }
+
+  return connectedFallback
 }
 
 export function adobeLaunchCredentialsComplete(

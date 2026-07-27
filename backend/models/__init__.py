@@ -33,6 +33,8 @@ from models.analytics_presence import AnalyticsPresenceAuditDB, AnalyticsPresenc
 from models.heal_interaction import HealInteractionMappingDB
 from models.audit_interaction_filter import AuditInteractionFilterKeyDB, AuditInteractionFilterMappingDB
 from models.tracking_blueprint import TrackingBlueprintDB
+from models.app_integration import AppIntegrationConnectionDB, AppIntegrationLogDB
+from models.white_label import WhiteLabelConfigDB
 from models.user_schemas import (
     UserBase,
     UserCreate,
@@ -223,6 +225,9 @@ __all__ = [
     "AuditInteractionFilterKeyDB",
     "AuditInteractionFilterMappingDB",
     "TrackingBlueprintDB",
+    "AppIntegrationConnectionDB",
+    "AppIntegrationLogDB",
+    "WhiteLabelConfigDB",
     "UserBase",
     "UserCreate",
     "UserLogin",

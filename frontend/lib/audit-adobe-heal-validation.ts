@@ -20,6 +20,7 @@ import { computeHealScopeCoverage } from "@/lib/audit-heal-scope"
 export type AdobeHealBlockerId =
   | "launch_script_missing"
   | "data_layer_values_missing"
+  | "inject_event_not_approved"
   | "form_button_data_missing"
   | "cms_code_changes_required"
 
@@ -60,7 +61,10 @@ const SITE_BLOCKER_IDS = new Set<AdobeHealBlockerId>([
   "cms_code_changes_required",
 ])
 
-const LAUNCH_BLOCKER_IDS = new Set<AdobeHealBlockerId>(["data_layer_values_missing"])
+const LAUNCH_BLOCKER_IDS = new Set<AdobeHealBlockerId>([
+  "data_layer_values_missing",
+  "inject_event_not_approved",
+])
 
 function partitionHealBlockers(blockers: AdobeHealValidationCheck[]): {
   siteBlockers: AdobeHealValidationCheck[]
@@ -387,6 +391,17 @@ function checkDataLayerValuesDefined(
   }
 
   if (!goalsConfigured && mergedMetricsCoverSelection) {
+    // Click/form heals with no site push need inject. Blueprint auto-select
+    // alone cannot approve inject (P2-REQ-002) — require saved Define Goals.
+    if (requiresSiteDataLayerPush && !healRowsHaveAdobeDataLayerEvidence(rows)) {
+      return {
+        id: "data_layer_values_missing",
+        label: "Required data layer values (Define Goals)",
+        passed: false,
+        message:
+          "Selected clicks have no site data-layer event. Save Define Goals with a datalayer_event_name (for example clickInteraction) so Auto Heal can inject tracking. Blueprint auto-select alone cannot approve inject.",
+      }
+    }
     return {
       id: "data_layer_values_missing",
       label: "Required data layer values (Define Goals)",
@@ -407,6 +422,16 @@ function checkDataLayerValuesDefined(
   }
 
   if (!goalsConfigured && goalsAutoSelectable && requiresSiteDataLayerPush) {
+    // Missing site pushes require inject → saved Define Goals event approval.
+    if (!healRowsHaveAdobeDataLayerEvidence(rows)) {
+      return {
+        id: "data_layer_values_missing",
+        label: "Required data layer values (Define Goals)",
+        passed: false,
+        message:
+          "Selected interactions have no site data-layer event. Save Define Goals with datalayer_event_name and data layer paths, then retry Auto Heal so inject can be approved.",
+      }
+    }
     const metricsToCheck = scopeMetricsForHealSelection(deployReadyMetrics, rows, scenarioIds)
     if (
       metricsToCheck.length > 0 &&
@@ -556,6 +581,55 @@ function checkDataLayerValuesDefined(
   }
 }
 
+function checkInjectEventApproved(
+  goalsConfigured: boolean,
+  goalsLoaded: boolean,
+  rows: AdobeHealValidationRow[],
+  scenarioIds: string[]
+): AdobeHealValidationCheck {
+  const requiresSiteDataLayerPush = healSelectionRequiresSiteDataLayerPush(rows, scenarioIds)
+  const hasSitePush = healRowsHaveAdobeDataLayerEvidence(rows)
+
+  if (!requiresSiteDataLayerPush || hasSitePush) {
+    return {
+      id: "inject_event_not_approved",
+      label: "Inject event approval (Define Goals)",
+      passed: true,
+      message: hasSitePush
+        ? "Site data-layer pushes were observed; Auto Heal can listen without inject approval."
+        : "Selected issues do not require inject event approval.",
+    }
+  }
+
+  if (!goalsLoaded) {
+    return {
+      id: "inject_event_not_approved",
+      label: "Inject event approval (Define Goals)",
+      passed: false,
+      message:
+        "Define Goals are still loading. Wait for the project contract before Auto Heal can approve inject.",
+    }
+  }
+
+  if (!goalsConfigured) {
+    return {
+      id: "inject_event_not_approved",
+      label: "Inject event approval (Define Goals)",
+      passed: false,
+      message:
+        "Inject blocked: selected clicks have no site data-layer event. Save Define Goals with a datalayer_event_name (for example clickInteraction) and confirm the contract so Auto Heal can inject tracking. Blueprint auto-select alone cannot approve inject.",
+    }
+  }
+
+  return {
+    id: "inject_event_not_approved",
+    label: "Inject event approval (Define Goals)",
+    passed: true,
+    message:
+      "Define Goals are saved. Auto Heal can approve inject for interactions that have no site data-layer push.",
+  }
+}
+
 function detailsIndicateZeroInteractionAttempts(row: AdobeHealValidationRow): boolean {
   const blob = [row.details, row.recommendation, ...(row.evidence || [])]
     .filter(Boolean)
@@ -692,6 +766,12 @@ export function validateAdobeHealPrerequisites(input: {
     input.rows,
     scenarioIds
   )
+  const injectApprovalCheck = checkInjectEventApproved(
+    goalsConfigured,
+    input.goalsLoaded,
+    input.rows,
+    scenarioIds
+  )
   const formButtonCheck = checkFormButtonDataOnPage(input.rows)
   const cmsCheck = checkCmsCodeChangesRequired(
     launchCheck,
@@ -701,7 +781,7 @@ export function validateAdobeHealPrerequisites(input: {
     scenarioIds
   )
 
-  const checks = [launchCheck, dataLayerCheck, formButtonCheck, cmsCheck]
+  const checks = [launchCheck, dataLayerCheck, injectApprovalCheck, formButtonCheck, cmsCheck]
   const blockers = checks.filter((check) => !check.passed)
   const { siteBlockers, launchBlockers } = partitionHealBlockers(blockers)
 

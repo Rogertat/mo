@@ -45,7 +45,7 @@ describe("buildAuditDashboardRows", () => {
     expect(rows[0].audit_row_id).toBe("project-7-no-audit")
   })
 
-  it("creates one row per audit run with latest status", () => {
+  it("keeps only the latest audit run per project by default", () => {
     const rows = buildAuditDashboardRows(
       [
         {
@@ -74,9 +74,45 @@ describe("buildAuditDashboardRows", () => {
       normalizeAuditType
     )
 
-    expect(rows).toHaveLength(2)
+    expect(rows).toHaveLength(1)
     expect(rows[0].latest_status).toBe("In Progress")
     expect(rows[0].latest_audit_type).toBe("adobe_launch")
+    expect(rows[0].latest_audit_session_id).toBe("sess-running")
+  })
+
+  it("can still emit one row per audit run when latestOnly is false", () => {
+    const rows = buildAuditDashboardRows(
+      [
+        {
+          id: 7,
+          title: "Demo",
+          created_date: "January 1, 2026",
+          audits: [
+            {
+              id: 11,
+              audit_session_id: "sess-running",
+              overall_status: "RUNNING",
+              health_score: 0,
+              created_date: "2026-06-12T10:00:00Z",
+              technical_details: { audit_type: "launch" },
+            },
+            {
+              id: 10,
+              audit_session_id: "sess-done",
+              overall_status: "PASS",
+              health_score: 88,
+              created_date: "2026-06-11T10:00:00Z",
+            },
+          ],
+        },
+      ] as unknown as AuditDashboardProject[],
+      normalizeAuditType,
+      {},
+      { latestOnly: false }
+    )
+
+    expect(rows).toHaveLength(2)
+    expect(rows[0].latest_status).toBe("In Progress")
     expect(rows[1].latest_status).toBe("Completed")
     expect(rows[1].latest_health_score).toBe(88)
   })
@@ -122,5 +158,50 @@ describe("buildAuditDashboardRows", () => {
     expect(rows[0].latest_health_score).toBe(31)
     expect(rows[0].latest_status).toBe("Completed")
     expect(rows[0].audit_row_id).toBe("project-42-group-group-abc")
+  })
+
+  it("prefers the newest group over older ungrouped audits", () => {
+    const rows = buildAuditDashboardRows(
+      [
+        {
+          id: 42,
+          title: "Xerabank",
+          created_date: "July 3, 2026",
+          audits: [
+            {
+              id: 90,
+              audit_session_id: "sess-old",
+              overall_status: "PASS",
+              health_score: 90,
+              created_date: "2026-06-01T10:00:00Z",
+              technical_details: { audit_type: "launch" },
+            },
+            {
+              id: 101,
+              audit_session_id: "sess-launch",
+              audit_group_id: "group-new",
+              overall_status: "POOR",
+              health_score: 31,
+              created_date: "2026-07-03T10:00:00Z",
+              technical_details: { audit_type: "launch" },
+            },
+            {
+              id: 102,
+              audit_session_id: "sess-gtm",
+              audit_group_id: "group-new",
+              overall_status: "POOR",
+              health_score: 43,
+              created_date: "2026-07-03T10:00:01Z",
+              technical_details: { audit_type: "gtm" },
+            },
+          ],
+        },
+      ] as unknown as AuditDashboardProject[],
+      normalizeAuditType
+    )
+
+    expect(rows).toHaveLength(1)
+    expect(rows[0].audit_group_id).toBe("group-new")
+    expect(rows[0].is_multi_platform).toBe(true)
   })
 })

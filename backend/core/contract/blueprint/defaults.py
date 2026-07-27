@@ -20,7 +20,9 @@ CLICK_INTERACTION_DIMENSIONS = [
     {"name": "Category", "data_layer_path": "clickInteraction.category"},
 ]
 
-# interaction_filter_key → value pushed as clickInteraction.category (site subtype).
+# Fallback when the crawled expected push has no category/subtype.
+# Listen/inject scope prefers live site values from expected_datalayer_push first
+# (see launch_rule_scope._expected_category_literals).
 SITE_CLICK_CATEGORY_BY_FILTER_KEY = {
     "button_click": "Button click",
     "text_link": "Text link click",
@@ -33,8 +35,8 @@ SITE_CLICK_CATEGORY_BY_FILTER_KEY = {
     "image_click": "Image click",
     "hero_banner": "CTA click",
     "popup": "CTA click",
-    "dropdown": "Button click",
-    "location": "Text link click",
+    "dropdown": "Dropdown",
+    "location": "Location",
 }
 
 # Back-compat aliases used by older imports / docs.

@@ -185,12 +185,20 @@ export default function AuditPage() {
         persistedAuditTypeBySession = {}
       }
 
-      const dashboard = await AuditApiService.getAuditDashboard({ per_project_limit: 30 })
+      // This call is ONLY for the project-selector dropdown (which project to audit).
+      // The table data is fetched and paged inside AuditDashboard itself.
+      // Use per_project_limit=1 + latestOnly so we get one row per project quickly.
+      const dashboard = await AuditApiService.getAuditDashboard({
+        per_project_limit: 1,
+        sort: "newest",
+        // No page/page_size → returns all projects (needed for the dropdown)
+      })
       const list = Array.isArray(dashboard?.projects) ? dashboard.projects : []
       const sortedRows = buildAuditDashboardRows(
         list,
         normalizeAuditType,
-        persistedAuditTypeBySession
+        persistedAuditTypeBySession,
+        { latestOnly: true }
       )
       setProjects(sortedRows)
     } catch (err) {

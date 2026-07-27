@@ -1,8 +1,10 @@
 import type { AppRole } from "@/lib/user-roles"
 import { normalizeRole } from "@/lib/user-roles"
+import { isApprovalEnabled } from "@/lib/approval-mode"
 
-/** Release 2 — who sees Approvals / My Requests in the sidebar. */
+/** Who sees Approvals / My Requests — only when the approval gate is on. */
 export function shouldShowApprovalsNav(role: unknown): boolean {
+  if (!isApprovalEnabled()) return false
   const normalized = normalizeRole(role) || String(role || "").trim().toLowerCase()
   return normalized === "admin" || normalized === "editor"
 }

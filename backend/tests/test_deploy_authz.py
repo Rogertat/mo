@@ -107,6 +107,25 @@ def test_require_admin_deployer_directs_editors_to_the_queue():
     assert "deploy request" in exc.value.detail.lower()
 
 
+def test_require_deploy_executor_respects_approval_flag(monkeypatch):
+    from core.governance import deploy_authz
+
+    monkeypatch.setattr(deploy_authz, "is_approval_enabled", lambda: True)
+    deploy_authz.require_deploy_executor(ADMIN)
+    with pytest.raises(HTTPException) as exc:
+        deploy_authz.require_deploy_executor(EDITOR)
+    assert _status(exc) == 403
+    assert "deploy request" in exc.value.detail.lower()
+
+    monkeypatch.setattr(deploy_authz, "is_approval_enabled", lambda: False)
+    deploy_authz.require_deploy_executor(ADMIN)
+    deploy_authz.require_deploy_executor(EDITOR)  # direct execute when gate off
+    with pytest.raises(HTTPException) as exc:
+        deploy_authz.require_deploy_executor(VIEWER)
+    assert _status(exc) == 403
+    assert "read-only" in exc.value.detail.lower()
+
+
 def test_deny_viewer_write_blocks_only_viewers():
     deny_viewer_write(ADMIN)
     deny_viewer_write(EDITOR)

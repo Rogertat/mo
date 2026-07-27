@@ -1856,8 +1856,8 @@ def test_revision_attributes_force_enabled_for_rules_and_data_elements():
     )
     assert rule_attrs == {"name": "CTA", "enabled": False}
 
-    # _patch_launch_resource_revision overlays enabled=True; unit-check the allow-list
-    # includes enabled so the overlay is revisable for both resource types.
+    # _patch_launch_resource_revision overlays enabled (default True); unit-check the
+    # allow-list includes enabled so the overlay is revisable for both resource types.
     de_attrs = revision_attributes_for_launch_resource(
         "data_elements",
         {"name": "PageName", "enabled": False, "settings": "{}"},

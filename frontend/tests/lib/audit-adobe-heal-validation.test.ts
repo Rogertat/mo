@@ -526,4 +526,91 @@ describe("audit-adobe-heal-validation", () => {
       result.checks.some((c) => c.message.includes("could not be verified unique"))
     ).toBe(false)
   })
+
+  it("blocks inject when click heal has no site push and Define Goals are not saved", () => {
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://xerabank.xerago.com/contact.html",
+      rows: [
+        {
+          scenario_id: "cta_interaction_2b6c06205cbcc839",
+          category: "Button Click Tracking",
+          status: "FAIL",
+          gap_code: "missing_datalayer",
+          interaction_filter_key: "button_click",
+          scenario_title: '<button> "Subscribe"',
+        } as AdobeHealValidationRow,
+      ],
+      scenarioIds: ["cta_interaction_2b6c06205cbcc839"],
+      urlGroups: [
+        {
+          url: "https://xerabank.xerago.com/contact.html",
+          allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [
+        {
+          ...baseMetric,
+          metricId: 11,
+          metricName: "Button Click",
+          eventName: "clickInteraction",
+          eventPaths: ["clickInteraction.label"],
+          dimensions: [
+            { name: "CTA Text", datalayerPaths: ["clickInteraction.label"] },
+          ],
+          triggerTypes: new Set(["click"]),
+        },
+      ],
+      goalsLoaded: true,
+      goalsConfigured: false,
+      goalsAutoSelectable: true,
+    })
+
+    const inject = result.checks.find((c) => c.id === "inject_event_not_approved")
+    expect(inject?.passed).toBe(false)
+    expect(inject?.message).toContain("Inject blocked")
+    expect(result.launchBlockers.some((b) => b.id === "inject_event_not_approved")).toBe(true)
+    expect(result.hasBlockers).toBe(true)
+  })
+
+  it("passes inject approval when Define Goals are saved for a missing-datalayer click", () => {
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://xerabank.xerago.com/contact.html",
+      rows: [
+        {
+          scenario_id: "cta_interaction_2b6c06205cbcc839",
+          category: "Button Click Tracking",
+          status: "FAIL",
+          gap_code: "missing_datalayer",
+          interaction_filter_key: "button_click",
+        } as AdobeHealValidationRow,
+      ],
+      scenarioIds: ["cta_interaction_2b6c06205cbcc839"],
+      urlGroups: [
+        {
+          url: "https://xerabank.xerago.com/contact.html",
+          allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [
+        {
+          ...baseMetric,
+          metricId: 11,
+          metricName: "Button Click",
+          eventName: "clickInteraction",
+          eventPaths: ["clickInteraction.label"],
+          dimensions: [
+            { name: "CTA Text", datalayerPaths: ["clickInteraction.label"] },
+          ],
+          triggerTypes: new Set(["click"]),
+        },
+      ],
+      goalsLoaded: true,
+      goalsConfigured: true,
+      goalsAutoSelectable: false,
+    })
+
+    const inject = result.checks.find((c) => c.id === "inject_event_not_approved")
+    expect(inject?.passed).toBe(true)
+    expect(result.launchBlockers.some((b) => b.id === "inject_event_not_approved")).toBe(false)
+  })
 })

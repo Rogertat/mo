@@ -174,10 +174,39 @@ GATED_CALLS = [
 
 @pytest.mark.parametrize("path,body", GATED_CALLS)
 @pytest.mark.parametrize("user", [EDITOR, VIEWER])
-def test_non_admin_gets_403_on_every_deploy_route(engine, path, body, user):
+def test_non_admin_gets_403_on_every_deploy_route(engine, path, body, user, monkeypatch):
+    # Approval gate ON (default product mode): editors must use the queue for
+    # heal/rollback; greenfield/admin surfaces stay admin-only either way.
+    monkeypatch.setenv("APPROVAL_ENABLED", "true")
     resp = _client(engine, user).post(f"{BASE}{path}", json=body)
     assert resp.status_code == 403, f"{path}: {resp.text}"
-    assert "admin" in resp.json()["detail"].lower()
+    assert "admin" in resp.json()["detail"].lower() or "read-only" in resp.json()["detail"].lower()
+
+
+HEAL_ROLLBACK_CALLS = [
+    ("/gtm/trigger-implementation", {"config_id": 1, "project_id": 1}),
+    ("/adobe/trigger-implementation", {"config_id": 1, "project_id": 1}),
+    ("/aep/trigger-implementation", {"config_id": 1, "project_id": 1}),
+    ("/gtm/rollback", {"implementation_id": "i", "config_id": 1, "project_id": 1}),
+    ("/adobe/rollback", {"implementation_id": "i", "config_id": 1, "project_id": 1}),
+    ("/aep/rollback", {"implementation_id": "i", "config_id": 1, "project_id": 1}),
+]
+
+
+@pytest.mark.parametrize("path,body", HEAL_ROLLBACK_CALLS)
+def test_editor_not_role_blocked_when_approval_disabled(engine, path, body, monkeypatch):
+    """With APPROVAL_ENABLED=false, editors may hit heal/rollback (not 403-for-role)."""
+    monkeypatch.setenv("APPROVAL_ENABLED", "false")
+    resp = _client(engine, EDITOR).post(f"{BASE}{path}", json=body)
+    assert resp.status_code != 403, f"{path}: unexpectedly role-blocked: {resp.text}"
+
+
+@pytest.mark.parametrize("path,body", HEAL_ROLLBACK_CALLS)
+def test_viewer_still_blocked_when_approval_disabled(engine, path, body, monkeypatch):
+    monkeypatch.setenv("APPROVAL_ENABLED", "false")
+    resp = _client(engine, VIEWER).post(f"{BASE}{path}", json=body)
+    assert resp.status_code == 403, f"{path}: {resp.text}"
+    assert "read-only" in resp.json()["detail"].lower()
 
 
 def test_anonymous_gets_401_on_dynamic_implementations(engine):
