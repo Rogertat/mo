@@ -1,0 +1,528 @@
+"""Low-level nodriver/CDP helpers for the audit interaction slice."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from typing import Any, Dict, List
+
+from core.audit.cdp_slice.beacon import classify_platform
+
+STAMP_ATTR = "data-cdp-audit-btn"
+
+SENDBEACON_HOOK = r"""
+(() => {
+  if (window.__cdpAuditBeaconPatched) return true;
+  window.__cdpAuditBeaconPatched = true;
+  window.__cdpAuditBeaconCapture = window.__cdpAuditBeaconCapture || [];
+  if (!navigator.sendBeacon) return true;
+  var orig = navigator.sendBeacon.bind(navigator);
+  navigator.sendBeacon = function(url, data) {
+    var entry = { url: String(url || ""), body: "", t: Date.now() };
+    window.__cdpAuditBeaconCapture.push(entry);
+    if (typeof data === "string") {
+      entry.body = data;
+    } else if (data && typeof data.text === "function") {
+      Promise.resolve(data.text()).then(function(t) { entry.body = t || ""; });
+    }
+    return orig(url, data);
+  };
+  return true;
+})();
+"""
+
+FETCH_HOOK = r"""
+(() => {
+  if (window.__cdpAuditFetchPatched) return true;
+  window.__cdpAuditFetchPatched = true;
+  window.__cdpAuditBeaconCapture = window.__cdpAuditBeaconCapture || [];
+  if (!window.fetch) return true;
+  var origFetch = window.fetch.bind(window);
+  window.fetch = function(input, init) {
+    var url = (typeof input === "string") ? input : ((input && input.url) || "");
+    var body = init && init.body;
+    if (typeof body === "string") {
+      window.__cdpAuditBeaconCapture.push({ url: String(url), body: body, t: Date.now() });
+    }
+    return origFetch(input, init);
+  };
+  return true;
+})();
+"""
+
+DISCOVER_GENERIC_JS = r"""
+(() => {
+  const ATTR = %ATTR%;
+  const SEL = %SEL%;
+  const PREFIX = %PREFIX%;
+  const MAX = %MAX%;
+  document.querySelectorAll('[' + ATTR + ']').forEach((el) => {
+    if (String(el.getAttribute(ATTR) || '').startsWith(PREFIX + ':')) el.removeAttribute(ATTR);
+  });
+  document.querySelectorAll('.animate-on-scroll:not(.visible)').forEach((el) => {
+    el.classList.add('visible');
+  });
+  const clean = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+  let nodes = [];
+  try {
+    nodes = Array.from(document.querySelectorAll(SEL));
+  } catch (e) {
+    return JSON.stringify([]);
+  }
+  const seen = new Set();
+  const out = [];
+  const isVisible = (el) => {
+    const st = window.getComputedStyle(el);
+    if (!st || st.display === 'none' || st.visibility === 'hidden') return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 1 && r.height > 1;
+  };
+  for (const el of nodes) {
+    if (out.length >= MAX) break;
+    if (!isVisible(el)) continue;
+    if (seen.has(el)) continue;
+    seen.add(el);
+    const idx = out.length + 1;
+    const stamp = PREFIX + ':' + idx;
+    el.setAttribute(ATTR, stamp);
+    const text = clean(
+      el.getAttribute('aria-label')
+      || el.innerText
+      || el.textContent
+      || el.getAttribute('value')
+      || el.getAttribute('title')
+      || el.tagName
+    ).slice(0, 120);
+    const section = el.closest('section, article, .card, .team-card, li, header, form, nav');
+    const headingEl = section
+      ? section.querySelector('h1,h2,h3,h4,.title,.card-title,.heading,legend')
+      : null;
+    const heading = clean(
+      (headingEl && headingEl.innerText)
+      || el.getAttribute('aria-label')
+      || el.getAttribute('title')
+      || ''
+    ).slice(0, 120);
+    out.push({
+      index: idx,
+      tag: (el.tagName || '').toLowerCase(),
+      text: text || (PREFIX + '-' + idx),
+      heading: heading,
+      href: clean(el.getAttribute('href') || el.href || ''),
+      selector: '[' + ATTR + '="' + stamp + '"]',
+    });
+  }
+  return JSON.stringify(out);
+})()
+"""
+
+SCROLL_JS = r"""
+(() => {
+  const before = window.scrollY || 0;
+  const height = Math.max(
+    document.body ? document.body.scrollHeight : 0,
+    document.documentElement ? document.documentElement.scrollHeight : 0
+  );
+  const view = window.innerHeight || 800;
+  window.scrollBy(0, Math.max(200, Math.floor(view * 0.8)));
+  return JSON.stringify({
+    before: before,
+    after: window.scrollY || 0,
+    height: height,
+    view: view
+  });
+})()
+"""
+
+CONSENT_SELECTORS = [
+    "#onetrust-accept-btn-handler",
+    "button[data-consent=accept]",
+    "button#accept-cookies",
+    ".cookie-accept",
+]
+
+
+async def install_hooks(tab: Any) -> None:
+    from nodriver import cdp
+
+    await tab.send(
+        cdp.page.add_script_to_evaluate_on_new_document(source=SENDBEACON_HOOK + "\n" + FETCH_HOOK)
+    )
+    await tab.evaluate(SENDBEACON_HOOK)
+    await tab.evaluate(FETCH_HOOK)
+
+
+async def attach_network(tab: Any, bucket: List[Dict[str, Any]]) -> None:
+    from nodriver import cdp
+
+    await tab.send(cdp.network.enable())
+
+    def on_request(event: Any) -> None:
+        request = event.request
+        url = str(getattr(request, "url", "") or "")
+        body = str(getattr(request, "post_data", "") or "")
+        platform = classify_platform(url)
+        bucket.append(
+            {
+                "url": url,
+                "body": body,
+                "platform": platform,
+                "source": "cdp",
+                "t": time.time(),
+            }
+        )
+
+    tab.add_handler(cdp.network.RequestWillBeSent, on_request)
+
+
+async def drain_hooks(tab: Any, bucket: List[Dict[str, Any]]) -> None:
+    raw = await tab.evaluate("JSON.stringify(window.__cdpAuditBeaconCapture || [])")
+    if not isinstance(raw, str):
+        return
+    items = json.loads(raw)
+    if not isinstance(items, list):
+        return
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "")
+        body = str(item.get("body") or "")
+        platform = classify_platform(url)
+        if not platform:
+            continue
+        bucket.append(
+            {
+                "url": url,
+                "body": body,
+                "platform": platform,
+                "source": "hook",
+                "t": time.time(),
+            }
+        )
+    await tab.evaluate("window.__cdpAuditBeaconCapture = []; true;")
+
+
+async def wait_for_platform_beacon(
+    bucket: List[Dict[str, Any]],
+    platform_id: str,
+    timeout_s: float,
+    *,
+    since: int = 0,
+) -> bool:
+    deadline = time.time() + max(0.2, timeout_s)
+    while time.time() < deadline:
+        for item in bucket[since:]:
+            if item.get("platform") == platform_id:
+                return True
+        await asyncio.sleep(0.05)
+    return False
+
+
+async def apply_consent(tab: Any) -> None:
+    for selector in CONSENT_SELECTORS:
+        exists = await tab.evaluate(f"!!document.querySelector({json.dumps(selector)})")
+        if exists:
+            await click_selector(tab, selector)
+            await asyncio.sleep(0.4)
+            return
+
+
+async def click_selector(tab: Any, selector: str) -> bool:
+    script = f"""
+    (() => {{
+      const el = document.querySelector({json.dumps(selector)});
+      if (!el) return false;
+      el.scrollIntoView({{block: 'center', inline: 'nearest'}});
+      el.click();
+      return true;
+    }})()
+    """
+    return bool(await tab.evaluate(script))
+
+
+async def hover_selector(tab: Any, selector: str) -> bool:
+    script = f"""
+    (() => {{
+      const el = document.querySelector({json.dumps(selector)});
+      if (!el) return false;
+      el.scrollIntoView({{block: 'center', inline: 'nearest'}});
+      const rect = el.getBoundingClientRect();
+      const x = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      el.dispatchEvent(new MouseEvent('mouseover', {{ bubbles: true, clientX: x, clientY: y }}));
+      el.dispatchEvent(new MouseEvent('mouseenter', {{ bubbles: true, clientX: x, clientY: y }}));
+      el.dispatchEvent(new MouseEvent('mousemove', {{ bubbles: true, clientX: x, clientY: y }}));
+      return true;
+    }})()
+    """
+    return bool(await tab.evaluate(script))
+
+
+async def fill_selector(tab: Any, selector: str, value: str) -> bool:
+    script = f"""
+    (() => {{
+      const el = document.querySelector({json.dumps(selector)});
+      if (!el) return false;
+      el.scrollIntoView({{block: 'center', inline: 'nearest'}});
+      el.focus();
+      el.value = {json.dumps(value)};
+      el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+      el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+      return true;
+    }})()
+    """
+    return bool(await tab.evaluate(script))
+
+
+async def fill_and_submit(tab: Any, selector: str, value: str) -> bool:
+    ok = await fill_selector(tab, selector, value)
+    if not ok:
+        return False
+    script = f"""
+    (() => {{
+      const el = document.querySelector({json.dumps(selector)});
+      if (!el) return false;
+      el.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'Enter', bubbles: true }}));
+      const form = el.closest('form');
+      if (form) {{
+        const btn = form.querySelector('button[type="submit"], input[type="submit"]');
+        if (btn) btn.click();
+      }}
+      return true;
+    }})()
+    """
+    return bool(await tab.evaluate(script))
+
+
+async def form_engage(tab: Any, selector: str) -> bool:
+    script = f"""
+    (() => {{
+      const form = document.querySelector({json.dumps(selector)});
+      if (!form) return false;
+      form.scrollIntoView({{block: 'center', inline: 'nearest'}});
+      const field = form.querySelector(
+        'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), textarea, select'
+      );
+      if (field) {{
+        field.focus();
+        if (field.tagName === 'SELECT') {{
+          if (field.options && field.options.length > 1) field.selectedIndex = 1;
+        }} else if (field.type === 'checkbox' || field.type === 'radio') {{
+          field.click();
+        }} else {{
+          field.value = field.type === 'email' ? 'audit@example.com' : 'audit-test';
+          field.dispatchEvent(new Event('input', {{ bubbles: true }}));
+          field.dispatchEvent(new Event('change', {{ bubbles: true }}));
+        }}
+      }}
+      const submit = form.querySelector('button[type="submit"], input[type="submit"], button:not([type])');
+      if (submit) submit.click();
+      else if (form.requestSubmit) form.requestSubmit();
+      else form.submit();
+      return true;
+    }})()
+    """
+    return bool(await tab.evaluate(script))
+
+
+async def observe_selector(tab: Any, selector: str) -> bool:
+    script = f"""
+    (() => {{
+      const el = document.querySelector({json.dumps(selector)});
+      if (!el) return false;
+      el.scrollIntoView({{block: 'center', inline: 'nearest'}});
+      return true;
+    }})()
+    """
+    return bool(await tab.evaluate(script))
+
+
+async def video_play(tab: Any, selector: str) -> bool:
+    script = f"""
+    (() => {{
+      const el = document.querySelector({json.dumps(selector)});
+      if (!el) return false;
+      el.scrollIntoView({{block: 'center', inline: 'nearest'}});
+      if (el.tagName === 'VIDEO') {{
+        try {{ el.play(); }} catch (e) {{}}
+        el.click();
+        return true;
+      }}
+      el.click();
+      return true;
+    }})()
+    """
+    return bool(await tab.evaluate(script))
+
+
+async def horizontal_scroll(tab: Any, selector: str) -> bool:
+    script = f"""
+    (() => {{
+      const el = document.querySelector({json.dumps(selector)});
+      if (!el) {{
+        window.scrollBy(200, 0);
+        return true;
+      }}
+      el.scrollLeft = (el.scrollLeft || 0) + Math.max(120, Math.floor((el.clientWidth || 200) * 0.6));
+      return true;
+    }})()
+    """
+    return bool(await tab.evaluate(script))
+
+
+async def run_gesture(tab: Any, kind: str, selector: str) -> bool:
+    if kind == "gesture_swipe":
+        script = f"""
+        (() => {{
+          const el = document.querySelector({json.dumps(selector)});
+          if (!el) return false;
+          const rect = el.getBoundingClientRect();
+          const cx = rect.left + rect.width / 2;
+          const cy = rect.top + rect.height / 2;
+          const mk = (type, x) => new TouchEvent(type, {{
+            bubbles: true, cancelable: true,
+            touches: type === 'touchend' ? [] : [new Touch({{ identifier: 1, target: el, clientX: x, clientY: cy }})],
+            changedTouches: [new Touch({{ identifier: 1, target: el, clientX: x, clientY: cy }})]
+          }});
+          el.dispatchEvent(mk('touchstart', cx));
+          el.dispatchEvent(mk('touchmove', cx - 120));
+          el.dispatchEvent(mk('touchend', cx - 120));
+          return true;
+        }})()
+        """
+        return bool(await tab.evaluate(script))
+    if kind == "gesture_longpress":
+        ok = bool(
+            await tab.evaluate(
+                f"""
+                (() => {{
+                  const el = document.querySelector({json.dumps(selector)});
+                  if (!el) return false;
+                  const rect = el.getBoundingClientRect();
+                  const x = rect.left + rect.width / 2;
+                  const y = rect.top + rect.height / 2;
+                  el.dispatchEvent(new PointerEvent('pointerdown', {{ bubbles: true, clientX: x, clientY: y }}));
+                  el.dispatchEvent(new MouseEvent('mousedown', {{ bubbles: true, clientX: x, clientY: y }}));
+                  return true;
+                }})()
+                """
+            )
+        )
+        await asyncio.sleep(0.7)
+        await tab.evaluate(
+            f"""
+            (() => {{
+              const el = document.querySelector({json.dumps(selector)});
+              if (!el) return false;
+              el.dispatchEvent(new PointerEvent('pointerup', {{ bubbles: true }}));
+              el.dispatchEvent(new MouseEvent('mouseup', {{ bubbles: true }}));
+              return true;
+            }})()
+            """
+        )
+        return ok
+    script = f"""
+    (() => {{
+      const el = document.querySelector({json.dumps(selector)});
+      if (!el) return false;
+      const rect = el.getBoundingClientRect();
+      const x = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      el.dispatchEvent(new PointerEvent('pointerdown', {{ bubbles: true, clientX: x, clientY: y }}));
+      el.dispatchEvent(new PointerEvent('pointermove', {{ bubbles: true, clientX: x + 40, clientY: y + 20 }}));
+      el.dispatchEvent(new PointerEvent('pointerup', {{ bubbles: true, clientX: x + 40, clientY: y + 20 }}));
+      return true;
+    }})()
+    """
+    return bool(await tab.evaluate(script))
+
+
+async def set_file_input(tab: Any, selector: str, file_path: str) -> bool:
+    from nodriver import cdp
+
+    exists = await tab.evaluate(f"!!document.querySelector({json.dumps(selector)})")
+    if not exists:
+        return False
+    try:
+        doc = await tab.send(cdp.dom.get_document())
+        node = await tab.send(cdp.dom.query_selector(doc.root.node_id, selector))
+        if not node:
+            return False
+        await tab.send(cdp.dom.set_file_input_files(files=[file_path], node_id=node))
+        return True
+    except Exception:
+        return bool(
+            await tab.evaluate(
+                f"""
+                (() => {{
+                  const el = document.querySelector({json.dumps(selector)});
+                  if (!el) return false;
+                  el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+                  return true;
+                }})()
+                """
+            )
+        )
+
+
+async def discover_by_selector(
+    tab: Any,
+    *,
+    css_selector: str,
+    prefix: str,
+    max_items: int = 3,
+) -> List[Dict[str, Any]]:
+    script = (
+        DISCOVER_GENERIC_JS.replace("%ATTR%", json.dumps(STAMP_ATTR))
+        .replace("%SEL%", json.dumps(css_selector))
+        .replace("%PREFIX%", json.dumps(prefix))
+        .replace("%MAX%", str(max(1, max_items)))
+    )
+    raw = await tab.evaluate(script)
+    if isinstance(raw, str):
+        data = json.loads(raw)
+        if isinstance(data, list):
+            return [x for x in data if isinstance(x, dict)]
+    return []
+
+
+async def discover_buttons(tab: Any) -> List[Dict[str, Any]]:
+    return await discover_by_selector(
+        tab,
+        css_selector=(
+            "button:not([disabled]), input[type='button']:not([disabled]), "
+            "input[type='submit']:not([disabled]), a[role='button'], [role='button'], "
+            "a.btn, a.button, a.btn-primary, .btn:not(div):not(section), "
+            ".team-card, [data-leader-id]"
+        ),
+        prefix="btn",
+        max_items=30,
+    )
+
+
+async def bounded_scroll(tab: Any, steps: int = 8) -> None:
+    last_height = -1
+    stable = 0
+    for _ in range(steps):
+        raw = await tab.evaluate(SCROLL_JS)
+        height = 0
+        if isinstance(raw, str):
+            meta = json.loads(raw)
+            if isinstance(meta, dict):
+                height = int(meta.get("height") or 0)
+        await asyncio.sleep(0.25)
+        if height == last_height:
+            stable += 1
+        else:
+            stable = 0
+        last_height = height
+        if stable >= 2:
+            break
+
+
+async def restore_url_if_needed(tab: Any, url: str) -> None:
+    current = await tab.evaluate("location.href")
+    if isinstance(current, str) and current.rstrip("/") != url.rstrip("/"):
+        await tab.get(url)
+        await asyncio.sleep(0.8)

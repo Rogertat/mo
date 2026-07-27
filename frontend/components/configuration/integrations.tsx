@@ -271,8 +271,15 @@ export function Integrations({
       setMarketingIsSubmitting(true)
       toast({ title: `Connecting ${name}…` })
       const out = await connectIntegration(integrationId, credentials)
-      if (out?.ok) toast({ title: out?.message || `${name} connected` })
-      else toast({ title: out?.message || "Connection failed", variant: "destructive" })
+      if (out?.ok) {
+        const provisioned = Boolean(out?.aep_provisioning?.schema_id)
+        toast({
+          title: out?.message || `${name} connected`,
+          description: provisioned
+            ? "Web Events schema, dataset, and datastream binding completed."
+            : undefined,
+        })
+      } else toast({ title: out?.message || "Connection failed", variant: "destructive" })
       await refreshConnectionState()
       setMarketingValues(
         (await fetchIntegrationCredentials(integrationId)) as Record<string, string | boolean>,

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>CDP PoC Fixture Home</title>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    window.dataLayer.push({ page: { pageInfo: { pageName: "fixture-home" } } });
+    window.digitalData = { page: { pageInfo: { pageName: "fixture-home" } } };
+  </script>
+</head>
+<body>
+  <h1>Fixture Home</h1>
+  <nav>
+    <a href="/a.html">Page A</a>
+    <a href="/b.html">Page B</a>
+    <a href="/spa.html">SPA</a>
+    <a href="/journey.html">Journey</a>
+    <a href="/no-beacon.html">No Beacon</a>
+    <a href="/a.html?utm_source=test&utm_medium=email&page=1">Tracked Dup</a>
+  </nav>
+  <button id="cta-home" data-track-cta="home">Home CTA</button>
+  <script>
+    function fireBeacons(name) {
+      fetch("/b/ss/fixture/1/SS?pageName=" + encodeURIComponent(name) + "&events=event1", { method: "GET" });
+      fetch("/g/collect?v=2&tid=G-FIXTURE&en=page_view&dl=" + encodeURIComponent(location.href), { method: "POST", body: "en=page_view" });
+      fetch("/ee/or123/v1/interact", {
+        method: "POST",
+        keepalive: true,
+        body: JSON.stringify({ events: [{ xdm: { eventType: "web.webpagedetails.pageViews", web: { webPageDetails: { name: name } } } }] })
+      });
+    }
+    fireBeacons("fixture-home");
+    document.getElementById("cta-home").addEventListener("click", function () {
+      fireBeacons("fixture-home-cta");
+      fetch("/b/ss/fixture/1/SS?pageName=fixture-home-cta&pev2=cta_click&events=event2");
+    });
+  </script>
+</body>
+</html>

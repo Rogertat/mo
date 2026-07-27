@@ -170,7 +170,7 @@ def read_credentials(
 
 
 @router.post("/{integration}/connect")
-def connect_generic(
+async def connect_generic(
     integration: str,
     payload: ConnectIntegrationRequest,
     db: Session = Depends(get_db),
@@ -178,7 +178,7 @@ def connect_generic(
 ) -> Dict[str, Any]:
     require_admin(current_user)
     try:
-        return svc.connect_integration(
+        return await svc.connect_integration_async(
             db,
             integration_key=integration,
             credentials=payload.credentials or {},
@@ -186,7 +186,14 @@ def connect_generic(
         )
     except AppIntegrationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-
+    except Exception as exc:  # noqa: BLE001 — AEP live API failures
+        # Unexpected Adobe/AEP errors during cloud setup should not be opaque 500s with no detail.
+        if str(integration or "").strip().lower() == "adobe_experience_platform":
+            raise HTTPException(
+                status_code=502,
+                detail=f"AEP cloud setup failed during Connect & Save. {exc}",
+            ) from exc
+        raise
 
 @router.post("/{integration}/disconnect")
 def disconnect(

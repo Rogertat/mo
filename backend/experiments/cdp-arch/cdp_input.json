@@ -1,0 +1,209 @@
+{
+  "entry_url": "https://xerabankaep.xerago.com/",
+  "xdr_specification": {
+    "platforms": ["aep"],
+    "required_data_layer_paths": [],
+    "required_beacons": [
+      {
+        "platform": "aep",
+        "url_contains": "/ee/",
+        "required_parameters": []
+      }
+    ],
+    "interaction_expectations": [
+      {
+        "interaction_type": "cta",
+        "selector": ".team-card",
+        "expected_event": "linkClicks"
+      },
+      {
+        "interaction_type": "cta",
+        "selector": "[data-leader-id]",
+        "expected_event": "linkClicks"
+      },
+      {
+        "interaction_type": "cta",
+        "selector": "a.btn-primary",
+        "expected_event": "linkClicks"
+      },
+      {
+        "interaction_type": "cta",
+        "selector": "a.btn",
+        "expected_event": "linkClicks"
+      },
+      {
+        "interaction_type": "cta",
+        "selector": "a.button",
+        "expected_event": "linkClicks"
+      },
+      {
+        "interaction_type": "cta",
+        "selector": "[aria-label='Open search']",
+        "expected_event": "linkClicks"
+      },
+      {
+        "interaction_type": "cta",
+        "selector": "button[aria-label*='search' i]",
+        "expected_event": "linkClicks"
+      },
+      {
+        "interaction_type": "cta",
+        "selector": "button[aria-label*='Products' i]",
+        "expected_event": "linkClicks"
+      },
+      {
+        "interaction_type": "cta",
+        "selector": "button[aria-label*='Help' i]",
+        "expected_event": "linkClicks"
+      },
+      {
+        "interaction_type": "cta",
+        "selector": "a[href*='product']",
+        "expected_event": "linkClicks"
+      },
+      {
+        "interaction_type": "cta",
+        "selector": "#subscribe, button.subscribe, .subscribe-btn, form.subscribe button[type='submit']",
+        "expected_event": "linkClicks"
+      },
+      {
+        "interaction_type": "cta",
+        "selector": "a[href='#top'], .back-to-top, button.back-to-top, [aria-label*='Back to top' i]",
+        "expected_event": "linkClicks"
+      },
+      {
+        "interaction_type": "cta",
+        "selector": "a.nav-link, nav a[href$='.html']",
+        "expected_event": "linkClicks"
+      },
+      {
+        "interaction_type": "button_click",
+        "selector": "button:not([disabled])",
+        "expected_event": "linkClicks"
+      },
+      {
+        "interaction_type": "button_click",
+        "selector": "input[type='button']:not([disabled]), input[type='submit']:not([disabled])",
+        "expected_event": "linkClicks"
+      },
+      {
+        "interaction_type": "button_click",
+        "selector": "[role='button']",
+        "expected_event": "linkClicks"
+      },
+      {
+        "interaction_type": "form",
+        "selector": "form button[type='submit'], form input[type='submit']",
+        "expected_event": "linkClicks"
+      },
+      {
+        "interaction_type": "form",
+        "selector": "form#contact-form button[type='submit'], form.contact-form button[type='submit'], form[action*='contact'] button[type='submit']",
+        "expected_event": "linkClicks"
+      },
+      {
+        "interaction_type": "form",
+        "selector": "form input[type='search'], form[role='search'] button, form.search button",
+        "expected_event": "search"
+      },
+      {
+        "interaction_type": "scroll",
+        "selector": "body",
+        "expected_event": "scroll"
+      },
+      {
+        "interaction_type": "scroll",
+        "selector": "main, #main, .main-content, #content",
+        "expected_event": "scroll"
+      },
+      {
+        "interaction_type": "page_view",
+        "selector": "body",
+        "expected_event": "page_view"
+      },
+      {
+        "interaction_type": "page_view",
+        "selector": "html",
+        "expected_event": "web.webpagedetails.pageViews"
+      }
+    ]
+  },
+  "url_seeds": [
+    "https://xerabankaep.xerago.com/about.html"
+  ],
+  "authorized_journeys": [
+    {
+      "name": "about-team-card-click",
+      "steps": [
+        {
+          "action": "navigate",
+          "value": "https://xerabankaep.xerago.com/about.html"
+        },
+        {
+          "action": "wait_for_selector",
+          "selector": ".team-card"
+        },
+        {
+          "action": "click",
+          "selector": ".team-card"
+        }
+      ],
+      "expected_beacon": "/ee/"
+    }
+  ],
+  "canonical_url_rules": {
+    "allowed_domains": [
+      "xerabankaep.xerago.com",
+      "xerago.com"
+    ],
+    "remove_fragments": true,
+    "remove_query_parameters": [
+      "utm_source",
+      "utm_medium",
+      "utm_campaign",
+      "utm_term",
+      "utm_content"
+    ],
+    "allowed_query_parameters": [
+      "page",
+      "category",
+      "q",
+      "id"
+    ],
+    "trailing_slash": "remove",
+    "maximum_urls": 25
+  },
+  "domain_concurrency_limits": {
+    "default": 2,
+    "xerabankaep.xerago.com": 2,
+    "queued_page_workers": 4
+  },
+  "consent_configuration": {
+    "enabled": true,
+    "accept_selectors": [
+      "#onetrust-accept-btn-handler",
+      "button[data-consent=accept]",
+      "button#accept-cookies",
+      ".cookie-accept"
+    ]
+  },
+  "authentication_configuration": {
+    "cookies": [],
+    "headers": {},
+    "local_storage": {}
+  },
+  "proxy_configuration": {
+    "enabled": false,
+    "server": "",
+    "username": "",
+    "password": "",
+    "health_check_url": "https://xerabankaep.xerago.com/"
+  },
+  "timeouts": {
+    "navigation_seconds": 45,
+    "beacon_seconds": 6,
+    "interaction_seconds": 6,
+    "journey_step_seconds": 15
+  },
+  "output_path": "cdp_report.json"
+}

@@ -681,7 +681,8 @@ export function AepConfigureWizard({
         setConfigSaved(true);
         toast({
           title: "AEP connected",
-          description: "Adobe Experience Platform configuration saved to App Integrations.",
+          description:
+            "Credentials saved and AEP cloud setup completed (schema, dataset, datastream).",
         });
         return;
       }
@@ -770,7 +771,7 @@ export function AepConfigureWizard({
           ? "Choose organization, Launch property, sandbox, publish environment, and datastream."
           : "Choose organization, Launch property, sandbox, publish environment, and datastream for this project."
         : saveMode === "integration"
-          ? "Confirm your selections. Saving stores credentials in App Integrations for all projects."
+          ? "Confirm your selections. Saving stores credentials and runs AEP cloud setup (schema, dataset, datastream) for all projects."
           : "Confirm your selections. Saving will provision schema and dataset in AEP.";
 
   return (
@@ -1118,7 +1119,7 @@ export function AepConfigureWizard({
                 !(scope || DEFAULT_SCOPE).trim()
               }
             >
-              {isBusy ? "Connecting…" : "Connect"}
+              {isBusy ? "Working…" : "Next"}
               <ArrowRight className="ml-2 h-4 w-4" />
             </Button>
           ) : step === 2 ? (

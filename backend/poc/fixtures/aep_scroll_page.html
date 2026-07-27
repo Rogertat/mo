@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>AEP CDP POC — Scroll Fixture</title>
+  <style>
+    body { font-family: Segoe UI, sans-serif; margin: 0; background: #0f172a; color: #e2e8f0; }
+    header { padding: 1.5rem 2rem; position: sticky; top: 0; background: #020617; border-bottom: 1px solid #1e293b; }
+    h1 { font-size: 1.25rem; margin: 0 0 0.35rem; }
+    p { color: #94a3b8; margin: 0; max-width: 40rem; }
+    #log {
+      margin: 1rem 2rem; padding: 1rem; border-radius: 8px;
+      background: #020617; border: 1px solid #1e293b; white-space: pre-wrap;
+      font-family: Consolas, monospace; font-size: 12px; min-height: 5rem;
+      position: sticky; top: 5.5rem;
+    }
+    .tall { height: 220vh; padding: 2rem; }
+    .marker {
+      margin: 40vh auto; max-width: 28rem; padding: 1.25rem;
+      border-radius: 12px; background: #14532d; color: #bbf7d0; text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>AEP scroll POC fixture</h1>
+    <p>
+      Scrolls fire mock alloy events to <code>/ee/v1/interact</code> with
+      <code>eventType: web.webinteraction.scroll</code> at ~25% / 50% / 75%.
+    </p>
+  </header>
+  <div id="log">Ready — scroll the page.</div>
+  <div class="tall">
+    <div class="marker">Scroll past this block to trigger depth milestones.</div>
+    <div class="marker">Mid page</div>
+    <div class="marker">Lower page</div>
+  </div>
+
+  <script>
+    const EDGE = "/ee/v1/interact?configId=poc-scroll";
+    const logEl = document.getElementById("log");
+    const fired = new Set();
+
+    function log(msg) {
+      logEl.textContent += "\n" + msg;
+    }
+
+    function sendScroll(percent) {
+      const key = String(percent);
+      if (fired.has(key)) return;
+      fired.add(key);
+      const body = JSON.stringify({
+        events: [{
+          xdm: {
+            eventType: "web.webinteraction.scroll",
+            web: {
+              webInteraction: {
+                name: String(percent),
+                type: "other",
+                linkClicks: { value: 1 }
+              }
+            }
+          }
+        }]
+      });
+      fetch(EDGE, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+        keepalive: true
+      }).then(() => log("scroll " + percent + "% /ee/v1/interact sent"))
+        .catch((e) => log("scroll " + percent + "% failed: " + e));
+    }
+
+    window.addEventListener("scroll", () => {
+      const doc = document.documentElement;
+      const max = Math.max(1, doc.scrollHeight - window.innerHeight);
+      const pct = Math.round((window.scrollY / max) * 100);
+      if (pct >= 25) sendScroll(25);
+      if (pct >= 50) sendScroll(50);
+      if (pct >= 75) sendScroll(75);
+    }, { passive: true });
+  </script>
+</body>
+</html>
