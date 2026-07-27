@@ -770,7 +770,9 @@ _AEP_KEYWORD_RECIPE = (
     (("loading_indicator", "loadingindicator", "spinner"), "aep_loading_indicator_tracking"),
     (("progress_bar", "progressbar"), "aep_progress_bar_tracking"),
     (("form",), "aep_form_submit_classified"),
-    (("page_view", "pageview", "page_views"), "aep_page_view"),
+    # page_load is the audit interaction_filter_key (and CDP scenario suffix); page_view is
+    # the recipe/scenario naming. Both must resolve — CDP emits ``cdp_aep_websdk_page_load``.
+    (("page_view", "pageview", "page_views", "page_load", "pageload"), "aep_page_view"),
     (("button", "cta", "click", "link"), "aep_button_click_tracking"),
 )
 
@@ -862,11 +864,39 @@ _AEP_GAP_TIER2_RECIPE: Dict[str, str] = {
 }
 
 
-def resolve_aep_recipe(scenario_id: str) -> Optional[str]:
-    """Resolve a detected scenario id to a recipe id: exact → alias → keyword match.
+def _filter_key_from_cdp_scenario_id(scenario_id: str) -> str:
+    """Extract ``interaction_filter_key`` from CDP ids like ``cdp_aep_websdk_page_load``.
+
+    Nodriver CDP audits emit ``cdp_{platform}_{filter_key}`` (optional ``_{index}``). Those
+    ids do not always contain recipe keywords (``page_load`` ≠ ``page_view``), so the heal
+    planner must recover the filter key and map via ``_AEP_FILTER_KEY_RECIPE``.
+    """
+    low = str(scenario_id or "").strip().lower()
+    for prefix in ("cdp_aep_websdk_", "cdp_launch_", "cdp_gtm_"):
+        if not low.startswith(prefix):
+            continue
+        rest = low[len(prefix) :]
+        if not rest:
+            return ""
+        parts = rest.rsplit("_", 1)
+        if len(parts) == 2 and parts[1].isdigit():
+            rest = parts[0]
+        return rest
+    return ""
+
+
+def resolve_aep_recipe(
+    scenario_id: str,
+    *,
+    interaction_filter_key: Optional[str] = None,
+) -> Optional[str]:
+    """Resolve a detected scenario id to a recipe id: exact → alias → keyword → filter key.
 
     Returns the canonical recipe id (a key in ``AEP_HEAL_RECIPES``), or ``None`` if the scenario
     has no fix (infrastructure signals, deferred scenarios, unrecognised ids).
+
+    ``interaction_filter_key`` is an optional fallback used by CDP/nodriver rows, which carry
+    stable filter keys even when the scenario id is ``cdp_aep_websdk_<filter_key>``.
     """
     sid = str(scenario_id or "").strip()
     if not sid or sid in AEP_DEFERRED_SCENARIOS:
@@ -879,12 +909,24 @@ def resolve_aep_recipe(scenario_id: str) -> Optional[str]:
     for keywords, recipe_id in _AEP_KEYWORD_RECIPE:
         if any(k in low for k in keywords):
             return recipe_id
+    cdp_key = _filter_key_from_cdp_scenario_id(sid)
+    if cdp_key and cdp_key in _AEP_FILTER_KEY_RECIPE:
+        return _AEP_FILTER_KEY_RECIPE[cdp_key]
+    filter_key = str(interaction_filter_key or "").strip().lower()
+    if filter_key and filter_key in _AEP_FILTER_KEY_RECIPE:
+        return _AEP_FILTER_KEY_RECIPE[filter_key]
     return None
 
 
-def aep_scenario_is_healable(scenario_id: str) -> bool:
+def aep_scenario_is_healable(
+    scenario_id: str,
+    *,
+    interaction_filter_key: Optional[str] = None,
+) -> bool:
     """True if this detected scenario resolves to a Web SDK fix recipe (exact / alias / keyword)."""
-    return resolve_aep_recipe(scenario_id) is not None
+    return resolve_aep_recipe(
+        scenario_id, interaction_filter_key=interaction_filter_key
+    ) is not None
 
 
 def stamp_heal_supported(scenarios: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -901,8 +943,11 @@ def stamp_heal_supported(scenarios: List[Dict[str, Any]]) -> List[Dict[str, Any]
         if not isinstance(scenario, dict) or "heal_supported" in scenario:
             continue
         sid = str(scenario.get("scenario_id") or "")
-        healable = aep_scenario_is_healable(sid)
-        recipe_id = resolve_aep_recipe(sid) if healable else None
+        filter_key = str(scenario.get("interaction_filter_key") or "").strip().lower() or None
+        healable = aep_scenario_is_healable(sid, interaction_filter_key=filter_key)
+        recipe_id = (
+            resolve_aep_recipe(sid, interaction_filter_key=filter_key) if healable else None
+        )
         meta = scenario.get("element_metadata") if isinstance(scenario.get("element_metadata"), dict) else {}
         if healable and recipe_id == "aep_internal_search_classified":
             from core.interaction.probes.internal_search_probe import search_metadata_is_heal_ready
@@ -912,12 +957,12 @@ def stamp_heal_supported(scenarios: List[Dict[str, Any]]) -> List[Dict[str, Any]
             # Per-element click rows from audit carry selector + labels; grouped heals
             # (no element context) keep today's healable=True behavior.
             if str(meta.get("selector") or "").strip() or str(meta.get("control_label") or "").strip():
-                filter_key = str(
+                scoped_key = str(
                     scenario.get("interaction_filter_key")
                     or meta.get("interaction_kind")
                     or ""
                 ).strip().lower()
-                healable = scoped_click_metadata_is_heal_ready(meta, filter_key=filter_key)
+                healable = scoped_click_metadata_is_heal_ready(meta, filter_key=scoped_key)
         scenario["heal_supported"] = healable
     return scenarios
 
@@ -944,7 +989,9 @@ def aep_fix_action_payload(
     gap = str(gap_code or "").strip().lower()
     recipe_id: Optional[str] = _AEP_GAP_TIER2_RECIPE.get(gap)
     if recipe_id is None and scenario_id:
-        recipe_id = resolve_aep_recipe(scenario_id)
+        recipe_id = resolve_aep_recipe(
+            scenario_id, interaction_filter_key=interaction_filter_key
+        )
     if recipe_id is None and interaction_filter_key:
         recipe_id = _AEP_FILTER_KEY_RECIPE.get(str(interaction_filter_key).strip().lower())
     if recipe_id is None or recipe_id not in AEP_HEAL_RECIPES:
@@ -1237,14 +1284,14 @@ def build_aep_heal_plan(
     seen_recipes = set()
     seen_selectors = set()
     for sid, row in work_items:
-        recipe_id = resolve_aep_recipe(sid)
+        filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
+        recipe_id = resolve_aep_recipe(sid, interaction_filter_key=filter_key or None)
         if recipe_id is None:
             skipped.append(sid)
             continue
         recipe = AEP_HEAL_RECIPES[recipe_id]
 
         meta_raw = row.get("element_metadata") if isinstance(row.get("element_metadata"), dict) else {}
-        filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
         trigger = str(recipe.get("trigger") or "")
         meta = enrich_scoped_heal_element_metadata(meta_raw, filter_key=filter_key, trigger=trigger)
         selector = str((meta or {}).get("selector") or "").strip()

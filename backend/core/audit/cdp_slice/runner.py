@@ -207,7 +207,7 @@ async def _run_aep_full_slice(
                     title="Page View",
                     category="Page Lifecycle",
                     status="PASS",
-                    details="AEP page view beacon observed via CDP/nodriver.",
+                    details="AEP page view beacon observed.",
                     evidence=_payload_evidence(page_beacon),
                 )
             )
@@ -220,7 +220,7 @@ async def _run_aep_full_slice(
                     title="Page View",
                     category="Page Lifecycle",
                     status="FAIL",
-                    details="No AEP page view beacon observed after load (CDP/nodriver).",
+                    details="No AEP page view beacon observed after load.",
                     evidence=[],
                 )
             )
@@ -301,7 +301,7 @@ async def _run_aep_full_slice(
                         title=f"{spec.label} - {name}",
                         category=spec.category,
                         status="FAIL",
-                        details=f"Could not exercise control '{name}' in CDP/nodriver.",
+                        details=f"Could not exercise control '{name}'.",
                         evidence=[],
                         metadata={
                             "control_label": name,
@@ -391,7 +391,7 @@ async def _run_base_slice(
                 category="Page Lifecycle",
                 status="PASS" if page_beacon else "FAIL",
                 details=(
-                    f"{label} page view beacon observed via CDP/nodriver."
+                    f"{label} page view beacon observed."
                     if page_beacon
                     else f"No {label} page view beacon observed after load."
                 ),
@@ -463,7 +463,7 @@ async def _run_base_slice(
                 category="Scroll Interactions",
                 status="PASS" if beacon else "FAIL",
                 details=(
-                    f"{label} scroll beacon observed via CDP/nodriver."
+                    f"{label} scroll beacon observed."
                     if beacon
                     else f"No {label} scroll beacon while scrolling."
                 ),
@@ -513,6 +513,10 @@ async def run_cdp_interaction_slice(
                 f"CDP/nodriver slice ({platform}) on {url}: "
                 f"{len(scenarios)} scenarios ({passed} pass / {failed} fail / {info} info)"
             )
+        if platform == PLATFORM_AEP_WEBSDK:
+            from core.heal.aep.plan import stamp_heal_supported
+
+            scenarios = stamp_heal_supported(scenarios)
         return scenarios
     except Exception as exc:
         logger.exception("CDP interaction slice failed for %s (%s): %s", url, platform, exc)
@@ -523,10 +527,10 @@ async def run_cdp_interaction_slice(
                 platform_id=platform,
                 page_url=url,
                 filter_key="page_load",
-                title="CDP slice error",
+                title="Interaction scan error",
                 category="Page Lifecycle",
                 status="FAIL",
-                details=f"Nodriver CDP slice crashed: {exc}",
+                details=f"Interaction scan failed: {exc}",
                 evidence=[str(exc)],
             )
         ]

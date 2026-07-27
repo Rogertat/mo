@@ -205,7 +205,7 @@ def aep_verdict_for_window(
     aep_beacons = filter_platform_beacons(beacons, PLATFORM_AEP_WEBSDK)
     best = aep_beacons[0] if aep_beacons else None
     if not aep_beacons:
-        return ("FAIL", "No AEP Edge beacon observed after interaction (CDP/nodriver).", None)
+        return ("FAIL", "No AEP Edge beacon observed after interaction.", None)
 
     captured = [
         CapturedBeacon(
@@ -233,7 +233,7 @@ def aep_verdict_for_window(
         if capture.interaction_count > 0 or has_interaction or aep_beacons:
             return (
                 "PASS",
-                "AEP interaction beacon observed via CDP/nodriver.",
+                "AEP interaction beacon observed.",
                 best,
             )
         return ("FAIL", "No AEP interaction XDM observed after action.", best)
