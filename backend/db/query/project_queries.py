@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional, Sequence
 
-from sqlalchemy import func
+from sqlalchemy import and_, func, or_
 from sqlmodel import Session, desc, select
 
 from models import Industry, ProjectCompleteDetailsDB, ProjectDB
@@ -19,8 +19,15 @@ def build_project_filter_statement(
     environment: Optional[str] = None,
     analytics_tool: Optional[str] = None,
     is_active: Optional[bool] = True,
+    q: Optional[str] = None,
+    require_domain_url: bool = False,
+    require_analytics_tool: bool = False,
+    exclude_stages: Optional[Sequence[str]] = None,
+    include_stages: Optional[Sequence[str]] = None,
+    xdr_goal_status: Optional[str] = None,
+    sort: str = "newest",
 ):
-    """Build project list SELECT with optional filters (newest first)."""
+    """Build project list SELECT with optional filters."""
     statement = select(ProjectDB)
 
     if owner:
@@ -30,15 +37,150 @@ def build_project_filter_statement(
     if industry:
         statement = statement.where(ProjectDB.project_industry == industry)
     if platform:
-        statement = statement.where(ProjectDB.project_platform == platform)
+        # FE uses "web"/"mobile"; DB stores "Web"/"Mobile"
+        platform_norm = str(platform).strip().lower()
+        if platform_norm == "web":
+            statement = statement.where(
+                or_(
+                    ProjectDB.project_platform == "Web",
+                    ProjectDB.project_platform.is_(None),
+                    ProjectDB.project_platform == "",
+                )
+            )
+        elif platform_norm == "mobile":
+            statement = statement.where(ProjectDB.project_platform == "Mobile")
+        else:
+            statement = statement.where(ProjectDB.project_platform == platform)
     if environment:
         statement = statement.where(ProjectDB.project_environment == environment)
     if analytics_tool:
-        statement = statement.where(ProjectDB.project_analytics_tool == analytics_tool)
+        tool = str(analytics_tool).strip().lower()
+        if tool == "google tag manager" or tool == "gtm":
+            statement = statement.where(
+                or_(
+                    func.lower(ProjectDB.project_analytics_tool).contains("google tag manager"),
+                    func.lower(ProjectDB.project_analytics_tool) == "gtm",
+                )
+            )
+        elif tool in {"adobe experience platform web sdk", "aep", "aep web sdk"}:
+            statement = statement.where(
+                or_(
+                    func.lower(ProjectDB.project_analytics_tool).contains("web sdk"),
+                    func.lower(ProjectDB.project_analytics_tool).contains("aep"),
+                )
+            )
+        elif tool == "adobe analytics":
+            statement = statement.where(
+                func.lower(ProjectDB.project_analytics_tool).contains("adobe analytics")
+            )
+        elif tool == "no analytics":
+            statement = statement.where(
+                func.lower(ProjectDB.project_analytics_tool).contains("no analytics")
+            )
+        else:
+            statement = statement.where(ProjectDB.project_analytics_tool == analytics_tool)
     if is_active is not None:
         statement = statement.where(ProjectDB.is_active == is_active)
 
-    return statement.order_by(desc(ProjectDB.created_date))
+    if require_domain_url:
+        statement = statement.where(
+            ProjectDB.project_domain_url.is_not(None),
+            ProjectDB.project_domain_url != "",
+        )
+    if require_analytics_tool:
+        statement = statement.where(
+            ProjectDB.project_analytics_tool.is_not(None),
+            ProjectDB.project_analytics_tool != "",
+        )
+
+    search = (q or "").strip()
+    if search:
+        like = f"%{search}%"
+        statement = statement.where(
+            or_(
+                ProjectDB.title.ilike(like),
+                ProjectDB.project_name.ilike(like),
+                ProjectDB.project_domain_url.ilike(like),
+                ProjectDB.project_analytics_tool.ilike(like),
+                ProjectDB.project_platform.ilike(like),
+            )
+        )
+
+    stage_clause = _stage_filter_clause(include_stages=include_stages, exclude_stages=exclude_stages)
+    if stage_clause is not None:
+        statement = statement.where(stage_clause)
+
+    if xdr_goal_status:
+        status_norm = str(xdr_goal_status).strip().lower()
+        if status_norm in {"goal defined", "goal_defined"}:
+            statement = statement.where(ProjectDB.xdr_status == 100)
+        elif status_norm in {"in progress", "in_progress"}:
+            statement = statement.where(
+                or_(ProjectDB.xdr_status.is_(None), ProjectDB.xdr_status != 100)
+            )
+
+    sort_norm = (sort or "newest").strip().lower()
+    if sort_norm == "oldest":
+        statement = statement.order_by(ProjectDB.created_date.asc())
+    else:
+        statement = statement.order_by(desc(ProjectDB.created_date))
+
+    return statement
+
+
+def _stage_filter_clause(
+    *,
+    include_stages: Optional[Sequence[str]] = None,
+    exclude_stages: Optional[Sequence[str]] = None,
+):
+    """Map product stage labels onto xdr/tagxpert/validate status columns."""
+    include = {str(s).strip().lower() for s in (include_stages or []) if str(s).strip()}
+    exclude = {str(s).strip().lower() for s in (exclude_stages or []) if str(s).strip()}
+    if not include and not exclude:
+        return None
+
+    def clause_for(stage: str):
+        if stage == "design":
+            return or_(ProjectDB.xdr_status.is_(None), ProjectDB.xdr_status < 100)
+        if stage == "deploy":
+            return and_(
+                ProjectDB.xdr_status == 100,
+                or_(ProjectDB.tagxpert_status.is_(None), ProjectDB.tagxpert_status < 100),
+            )
+        if stage == "validate":
+            return and_(
+                ProjectDB.xdr_status == 100,
+                ProjectDB.tagxpert_status == 100,
+                or_(ProjectDB.validate_status.is_(None), ProjectDB.validate_status < 100),
+            )
+        if stage == "complete":
+            return and_(
+                ProjectDB.xdr_status == 100,
+                ProjectDB.tagxpert_status == 100,
+                ProjectDB.validate_status == 100,
+            )
+        return None
+
+    if include:
+        parts = [clause_for(s) for s in include]
+        parts = [p for p in parts if p is not None]
+        if not parts:
+            return None
+        return or_(*parts) if len(parts) > 1 else parts[0]
+
+    # exclude: NOT (excluded stages)
+    parts = [clause_for(s) for s in exclude]
+    parts = [p for p in parts if p is not None]
+    if not parts:
+        return None
+    excluded = or_(*parts) if len(parts) > 1 else parts[0]
+    return ~excluded
+
+
+def count_projects_matching(db: Session, statement) -> int:
+    """Count rows for a project filter statement (ignores ORDER BY)."""
+    count_stmt = select(func.count()).select_from(statement.order_by(None).subquery())
+    return int(db.exec(count_stmt).one() or 0)
 
 
 def list_projects(
@@ -51,6 +193,15 @@ def list_projects(
     environment: Optional[str] = None,
     analytics_tool: Optional[str] = None,
     is_active: Optional[bool] = True,
+    q: Optional[str] = None,
+    require_domain_url: bool = False,
+    require_analytics_tool: bool = False,
+    exclude_stages: Optional[Sequence[str]] = None,
+    include_stages: Optional[Sequence[str]] = None,
+    xdr_goal_status: Optional[str] = None,
+    sort: str = "newest",
+    offset: Optional[int] = None,
+    limit: Optional[int] = None,
 ) -> List[ProjectDB]:
     statement = build_project_filter_statement(
         owner=owner,
@@ -60,7 +211,18 @@ def list_projects(
         environment=environment,
         analytics_tool=analytics_tool,
         is_active=is_active,
+        q=q,
+        require_domain_url=require_domain_url,
+        require_analytics_tool=require_analytics_tool,
+        exclude_stages=exclude_stages,
+        include_stages=include_stages,
+        xdr_goal_status=xdr_goal_status,
+        sort=sort,
     )
+    if offset is not None and offset > 0:
+        statement = statement.offset(offset)
+    if limit is not None:
+        statement = statement.limit(limit)
     return list(db.exec(statement).all())
 
 

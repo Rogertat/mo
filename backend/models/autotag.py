@@ -1,5 +1,5 @@
 from sqlmodel import SQLModel, Field, Relationship, Column, JSON
-from sqlalchemy import Text, UniqueConstraint
+from sqlalchemy import Text, UniqueConstraint, Index
 from typing import Optional, List, Dict
 from datetime import datetime, timezone
 import pytz
@@ -81,12 +81,19 @@ class AutotagDB(SQLModel, table=True):
 class AutotagConfigureDB(SQLModel, table=True):
     """Autotag configure table for storing configuration details"""
     __tablename__ = "autotag_configure"
+    __table_args__ = (
+        Index(
+            "idx_autotag_configure_status_project",
+            "auto_tag_status",
+            "project_id",
+        ),
+    )
     
     id: Optional[int] = Field(default=None, primary_key=True)
     project_id: int = Field(foreign_key="projects.id", index=True)
     auto_tag_schema_details: Optional[str] = Field(default=None)  # JSON string
     auto_tag_project_details: Optional[str] = Field(default=None)  # JSON string
-    auto_tag_status: str = Field(default="pending")  # pending, running, completed, failed
+    auto_tag_status: str = Field(default="pending", index=True)  # pending, running, completed, failed
     implementation_id: Optional[str] = Field(default=None)
     implementation_results: Optional[str] = Field(default=None)  # JSON string
     implementation_logs: Optional[str] = Field(default="[]")  # JSON string for log entries

@@ -16,6 +16,7 @@ import leftPanelBg from '../image 1.png';
 import trueMeasureLoginPanelLogo from '@/src/assets/xerago-truemeasure-lockup.svg';
 import { joinApiPath, resolveApiBaseUrl } from "@/lib/api-config";
 import { getAuthToken, persistAuthSession } from "@/lib/auth";
+import { useWhiteLabel } from "@/components/white-label/provider";
 
 // Validation functions
 const validateEmailInline = (email: string): { isValid: boolean; message?: string } => {
@@ -158,6 +159,11 @@ const SHOW_COMPLIANCE_FOOTER = import.meta.env.VITE_SHOW_COMPLIANCE_FOOTER === '
 const NewLogin = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const { brandName, productName, assetUrl } = useWhiteLabel();
+  const loginLogo =
+    assetUrl("login_logo") || assetUrl("logo") || trueMeasureLoginPanelLogo;
+  const loginBackground = assetUrl("login_background");
+  const displayBrand = productName || brandName || "TrueMeasure";
   const [submitError, setSubmitError] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isProcessingSSO, setIsProcessingSSO] = useState(false);
@@ -480,7 +486,7 @@ const NewLogin = () => {
       <div 
         className="hidden lg:flex lg:w-2/5 items-center justify-center relative overflow-hidden pb-14"
         style={{
-          backgroundImage: `url('${imgUrl(leftPanelBg)}')`,
+          backgroundImage: `url('${loginBackground || imgUrl(leftPanelBg)}')`,
           backgroundSize: 'cover',
           backgroundPosition: 'center',
           backgroundRepeat: 'no-repeat'
@@ -510,8 +516,8 @@ const NewLogin = () => {
             {/* true measure logo */}
             <div className="mb-4 mx-auto flex max-w-full justify-center px-2">
               <img
-                src={trueMeasureLoginPanelLogo}
-                alt="TrueMeasure by Xerago — Digital measurement assurance"
+                src={loginLogo}
+                alt={`${displayBrand} — Digital measurement assurance`}
                 className="h-auto w-full max-w-[min(100%,22rem)] object-contain"
                 loading="eager"
                 decoding="async"
@@ -589,7 +595,7 @@ const NewLogin = () => {
                 margin: '0px 0px 4px'
               }}
             >
-              {isProcessingSSO ? 'Processing SSO authentication...' : 'Sign in to TrueMeasure'}
+              {isProcessingSSO ? 'Processing SSO authentication...' : `Sign in to ${displayBrand}`}
             </h1>
           </div>
 

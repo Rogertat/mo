@@ -6,8 +6,8 @@ import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Target, BarChart3, Plus, Search, Filter, ArrowDownWideNarrow, Play, CheckCircle } from "lucide-react"
 import { Link } from "react-router-dom"
-import { useEffect, useState, useMemo } from "react" // Added useEffect and useState
-import { getProjects, type Project, type ProjectStage, type ProjectStatus, getXdrDashboardCounts } from "@/app/actions" // Import getProjects and Project type
+import { useEffect, useState, useMemo, useCallback } from "react"
+import { getProjectsPage, type Project, type ProjectStage, getXdrDashboardCounts } from "@/app/actions"
 import {
   Dialog,
   DialogContent,
@@ -88,26 +88,15 @@ const displayAnalyticsToolLabel = (toolRaw: unknown): string => {
   return tool
 }
 
-const analyticsToolSearchText = (toolRaw: unknown): string => {
-  const tool = String(toolRaw ?? "").trim()
-  const lower = tool.toLowerCase()
-  // Allow searching for "aep" even if stored value is "Adobe Experience Platform Web SDK".
-  if (
-    lower === "adobe experience platform web sdk" ||
-    lower.includes("experience platform web sdk") ||
-    lower.includes("aep web sdk") ||
-    lower === "adobe web sdk"
-  ) {
-    return `${lower} aep`
-  }
-  return lower
-}
+const PROJECT_STAGES: ProjectStage[] = ["Design", "Deploy", "Validate", "Complete"]
+const GOAL_STATUSES = ["Goal Defined", "In Progress"] as const
 
 export default function DesignPage() {
   const [projects, setProjects] = useState<Project[]>([]) // State for projects
   const [isProjectsLoading, setIsProjectsLoading] = useState(true)
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false) // State for modal visibility
   const [searchTerm, setSearchTerm] = useState("")
+  const [debouncedSearch, setDebouncedSearch] = useState("")
   const [filterIndustry, setFilterIndustry] = useState("")
   const [filterPlatform, setFilterPlatform] = useState("")
   const [filterTool, setFilterTool] = useState("")
@@ -123,162 +112,126 @@ export default function DesignPage() {
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(5);
+  const [pageSize, setPageSize] = useState(10);
+  const [totalCount, setTotalCount] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
 
   const { setCurrentMainStep, setCurrentSubStep } = useProgress()
 
   useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const [fetchedProjects, fetchedCounts] = await Promise.all([
-          getProjects(),
-          getXdrDashboardCounts(),
-        ]);
-        setProjects(fetchedProjects);
-        setDashboardCounts(fetchedCounts);
-        setCurrentMainStep("xdr")
-        setCurrentSubStep("define-goals")
+    const timer = setTimeout(() => setDebouncedSearch(searchTerm), 300)
+    return () => clearTimeout(timer)
+  }, [searchTerm])
 
-        // Console log the dashboard counts here
-        console.log("XDR Dashboard Counts API response:", fetchedCounts);
-      } finally {
-        setIsProjectsLoading(false)
-        setIsCountsLoading(false)
-      }
-    };
-    fetchData();
-  }, []);
-
-  // Tips are now managed by the TipsProvider
-
-  // ADD THIS NEW useEffect for auto-refresh
-useEffect(() => {
-  const handleVisibilityChange = () => {
-    if (!document.hidden) {
-      // Page became visible, refresh the data
-      fetchDashboardData();
-    }
-  };
-
-  const handleFocus = () => {
-    // Window regained focus, refresh the data
-    fetchDashboardData();
-  };
-
-
-  // Listen for project creation and status updates broadcasts
-  const channel = new BroadcastChannel('project-updates');
-  channel.onmessage = (event) => {
-    if (event.data.type === 'PROJECT_CREATED' || event.data.type === 'PROJECT_STATUS_UPDATED') {
-      fetchDashboardData();
-    }
-  };
-
-  document.addEventListener('visibilitychange', handleVisibilityChange);
-  window.addEventListener('focus', handleFocus);
-
-  return () => {
-    document.removeEventListener('visibilitychange', handleVisibilityChange);
-    window.removeEventListener('focus', handleFocus);
-    channel.close();
-  };
-}, []);
-
-// ADD THIS function to refetch data
-const fetchDashboardData = async () => {
-  try {
-    const [fetchedProjects, fetchedCounts] = await Promise.all([
-      getProjects(),
-      getXdrDashboardCounts(),
-    ]);
-    setProjects(fetchedProjects);
-    setDashboardCounts(fetchedCounts);
-    console.log("Dashboard data refreshed:", fetchedCounts);
-  } catch (error) {
-    console.error('Failed to refresh dashboard data:', error);
-  } finally {
-    setIsCountsLoading(false)
-  }
-};
-
-  const filteredAndSortedProjects = useMemo(() => {
-    let currentProjects = [...projects]
-
-    // Apply search term
-    if (searchTerm) {
-      currentProjects = currentProjects.filter(
-        (project) =>
-          project.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          project.domain.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          analyticsToolSearchText(project.analyticsTool).includes(searchTerm.toLowerCase()),
-      )
-    }
-
-    // Apply filters
-    if (filterIndustry) {
-      currentProjects = currentProjects.filter((project) => project.industry === filterIndustry)
-    }
-    if (filterPlatform) {
-      currentProjects = currentProjects.filter((project) => project.platform === filterPlatform)
-    }
-    if (filterTool) {
-      currentProjects = currentProjects.filter((project) => project.analyticsTool === filterTool)
-    }
-    if (filterStage) {
-      currentProjects = currentProjects.filter((project) => project.stage === filterStage)
-    }
-    if (filterStatus) {
-      currentProjects = currentProjects.filter(
-        (project) => getGoalStatus(project.xdrStatus) === filterStatus
-      )
-    }
-
-    // Apply sort
-    if (sortOrder === "newest") {
-      currentProjects.sort((a, b) => new Date(b.createdDate).getTime() - new Date(a.createdDate).getTime())
-    } else if (sortOrder === "oldest") {
-      currentProjects.sort((a, b) => new Date(a.createdDate).getTime() - new Date(b.createdDate).getTime())
-    }
-
-    return currentProjects
-  }, [projects, searchTerm, filterIndustry, filterPlatform, filterTool, filterStage, filterStatus, sortOrder])
-
-  // Extract unique values for filter options
-  const uniqueIndustries = useMemo(() => ["Banking"], [])
-  const uniquePlatforms = useMemo(() => [...new Set(projects.map((p) => p.platform))], [projects])
-  const uniqueTools = useMemo(() => [...new Set(projects.map((p) => p.analyticsTool))], [projects])
-  const uniqueStages = useMemo(() => [...new Set(projects.map((p) => p.stage))], [projects])
-  const uniqueStatuses = useMemo(
-    () => [...new Set(projects.map((p) => getGoalStatus(p.xdrStatus)))],
-    [projects]
-  )
-
-  // Same rule as the Status column (xdrStatus === 100); avoids mismatch with API aggregates.
-  const goalsDefinedProjectCount = useMemo(
-    () => projects.filter((p) => getGoalStatus(p.xdrStatus) === "Goal Defined").length,
-    [projects]
-  )
-
-  // Calculate paginated projects
-  const paginatedProjects = useMemo(() => {
-    const startIdx = (currentPage - 1) * pageSize;
-    return filteredAndSortedProjects.slice(startIdx, startIdx + pageSize);
-  }, [filteredAndSortedProjects, currentPage, pageSize]);
-
-  // Calculate total pages
-  const totalPages = Math.ceil(filteredAndSortedProjects.length / pageSize) || 1;
-
-  // Reset to first page if filters/search change and current page is out of range
   useEffect(() => {
-    if (currentPage > totalPages) {
-      setCurrentPage(1);
-    }
-  }, [filteredAndSortedProjects, totalPages]);
+    setCurrentPage(1)
+  }, [debouncedSearch, filterIndustry, filterPlatform, filterTool, filterStage, filterStatus, sortOrder])
 
+  const fetchProjectsPage = useCallback(async () => {
+    setIsProjectsLoading(true)
+    try {
+      const result = await getProjectsPage({
+        q: debouncedSearch || undefined,
+        industry: filterIndustry || undefined,
+        platform: filterPlatform || undefined,
+        analyticsTool: filterTool || undefined,
+        stage: filterStage || undefined,
+        xdrGoalStatus: filterStatus || undefined,
+        sort: sortOrder || "newest",
+        page: currentPage,
+        pageSize,
+      })
+      setProjects(result.projects)
+      setTotalCount(result.count)
+      setTotalPages(result.totalPages)
+    } finally {
+      setIsProjectsLoading(false)
+    }
+  }, [
+    debouncedSearch,
+    filterIndustry,
+    filterPlatform,
+    filterTool,
+    filterStage,
+    filterStatus,
+    sortOrder,
+    currentPage,
+    pageSize,
+  ])
+
+  const fetchDashboardCounts = useCallback(async () => {
+    try {
+      const fetchedCounts = await getXdrDashboardCounts()
+      setDashboardCounts(fetchedCounts)
+      console.log("XDR Dashboard Counts API response:", fetchedCounts)
+    } finally {
+      setIsCountsLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    setCurrentMainStep("xdr")
+    setCurrentSubStep("define-goals")
+    void fetchDashboardCounts()
+  }, [fetchDashboardCounts, setCurrentMainStep, setCurrentSubStep])
+
+  useEffect(() => {
+    void fetchProjectsPage()
+  }, [fetchProjectsPage])
+
+  const fetchDashboardData = useCallback(async () => {
+    try {
+      await Promise.all([fetchProjectsPage(), fetchDashboardCounts()])
+      console.log("Dashboard data refreshed")
+    } catch (error) {
+      console.error("Failed to refresh dashboard data:", error)
+    }
+  }, [fetchProjectsPage, fetchDashboardCounts])
+
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        void fetchDashboardData()
+      }
+    }
+
+    const handleFocus = () => {
+      void fetchDashboardData()
+    }
+
+    const channel = new BroadcastChannel("project-updates")
+    channel.onmessage = (event) => {
+      if (event.data.type === "PROJECT_CREATED" || event.data.type === "PROJECT_STATUS_UPDATED") {
+        void fetchDashboardData()
+      }
+    }
+
+    document.addEventListener("visibilitychange", handleVisibilityChange)
+    window.addEventListener("focus", handleFocus)
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange)
+      window.removeEventListener("focus", handleFocus)
+      channel.close()
+    }
+  }, [fetchDashboardData])
+
+  const uniqueIndustries = useMemo(() => ["Banking"], [])
+  const uniquePlatforms = useMemo(() => {
+    const values = projects.map((p) => p.platform).filter(Boolean)
+    if (filterPlatform) values.push(filterPlatform)
+    return [...new Set(values)]
+  }, [projects, filterPlatform])
+  const uniqueTools = useMemo(() => {
+    const values = projects.map((p) => p.analyticsTool).filter(Boolean)
+    if (filterTool) values.push(filterTool)
+    return [...new Set(values)]
+  }, [projects, filterTool])
+  const uniqueStages = PROJECT_STAGES
+  const uniqueStatuses = GOAL_STATUSES
 
   const handleProjectCreated = async () => {
     setIsCreateModalOpen(false)
-    // Refresh both projects and dashboard counts
     await fetchDashboardData()
     
     // Broadcast to other tabs/windows
@@ -355,7 +308,7 @@ const fetchDashboardData = async () => {
           <CardContent>
             <StatCardValue
               isLoading={isCountsLoading}
-              value={goalsDefinedProjectCount}
+              value={dashboardCounts.total_goals_mapped}
               className="text-xl font-bold"
             />
           </CardContent>
@@ -513,14 +466,14 @@ const fetchDashboardData = async () => {
                     Loading projects...
                   </TableCell>
                 </TableRow>
-              ) : paginatedProjects.length === 0 ? (
+              ) : projects.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
                     No projects found
                   </TableCell>
                 </TableRow>
               ) : (
-                paginatedProjects.map((project) => (
+                projects.map((project) => (
                   <TableRow key={project.id}>
                     <TableCell className="font-medium pl-7">{project.name}</TableCell>
                     <TableCell className="text-center">{displayAnalyticsToolLabel(project.analyticsTool)}</TableCell>
@@ -547,11 +500,11 @@ const fetchDashboardData = async () => {
           </Table>
         </div>
         {/* Pagination Controls */}
-        {!isProjectsLoading && filteredAndSortedProjects.length > 0 && (
+        {!isProjectsLoading && totalCount > 0 && (
           <ProjectPagination
             currentPage={currentPage}
             totalPages={totalPages}
-            totalCount={filteredAndSortedProjects.length}
+            totalCount={totalCount}
             pageSize={pageSize}
             onPageChange={setCurrentPage}
             onPageSizeChange={(size) => {

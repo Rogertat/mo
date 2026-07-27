@@ -110,6 +110,9 @@ class _FakeDb:
     def add(self, _obj):
         return None
 
+    def commit(self):
+        return None
+
 
 async def test_execute_implementation_heal_branch_uses_short_steps_and_finalizes(monkeypatch, tmp_path):
     import core.deploy.orchestrator  # noqa: F401 - binds the core package for the setattr targets below
@@ -235,3 +238,126 @@ async def test_execute_implementation_heal_branch_uses_short_steps_and_finalizes
     else:
         assert created["rules"]
     assert fake_config.auto_tag_status == "completed"
+
+
+async def test_execute_implementation_provisions_xdm_schema_when_missing(monkeypatch, tmp_path):
+    """App Integrations–seeded configs have no aep_schema_id; heal must create the stack."""
+    import core.deploy.orchestrator  # noqa: F401
+    import core.deploy.orchestrator as autotag_main
+    import core.heal.aep.run_logger as run_logger_module
+    import core.platform.aep_websdk.tags_client as tags_client_module
+    from core.platform.aep_websdk.tags_client import MockTagsClient
+
+    monkeypatch.setattr(
+        tags_client_module,
+        "get_tags_client",
+        lambda **kwargs: MockTagsClient(property_id="PRtest123"),
+    )
+    monkeypatch.setenv("ENABLE_LOGS", "true")
+    monkeypatch.setenv("INTERACTION_LOG", "true")
+    monkeypatch.setattr(run_logger_module, "LOGS_ROOT", tmp_path)
+
+    async def fake_update_step_status(*args, **kwargs):
+        return None
+
+    async def fake_authenticate(self, credentials):
+        return "test-token"
+
+    fake_config = _FakeConfig()
+    fake_config.auto_tag_schema_details = json.dumps(
+        {
+            "client_id": "cid",
+            "property_id": "PRtest123",
+            "x_sandbox_name": "xerago3",
+            "datastream_id": "c015ad57-f769-4bbc-9583-073cc37a05a4",
+        }
+    )
+
+    class _FakeSessionManager:
+        def __enter__(self):
+            return _FakeDb(fake_config)
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(autotag_main, "update_step_status", fake_update_step_status)
+    monkeypatch.setattr(core.deploy.orchestrator.AutotagService, "authenticate", fake_authenticate)
+    monkeypatch.setattr(
+        core.deploy.orchestrator.AutotagService,
+        "_get_config_data",
+        lambda self, cfg: {
+            "project_title": "Xerabankaep",
+            "project_domain_url": "https://site.example",
+        },
+    )
+    monkeypatch.setattr(autotag_main, "DatabaseSessionManager", _FakeSessionManager)
+
+    ensure_calls = []
+
+    async def fake_ensure(**kwargs):
+        ensure_calls.append(kwargs)
+        return {
+            "schema_id": "https://ns.adobe.com/x/schemas/provisioned",
+            "schema_version": "1.0",
+            "schema_title": "Xerabankaep Web Events Schema",
+            "tenant_id": "tenant1",
+            "dataset_id": "dataset-provisioned",
+            "dataset_name": "Xerabankaep Web Event Dataset",
+            "datatype_ids": {},
+            "fieldgroup_id": "",
+            "created": True,
+            "source": "created_on_save",
+        }
+
+    monkeypatch.setattr(
+        "core.platform.aep_websdk.cloud_setup.ensure_aep_web_event_schema_for_connect",
+        fake_ensure,
+    )
+
+    class FakeLiveAEPClient:
+        mode = "live"
+        is_mock = False
+
+        async def bind_datastream_dataset(self, datastream_id, dataset_id, schema_id=""):
+            return {"bound": True, "datastream_id": datastream_id, "dataset_id": dataset_id}
+
+    async def fake_resolve_aep_client(*args, **kwargs):
+        return FakeLiveAEPClient()
+
+    monkeypatch.setattr("core.platform.aep_websdk.aep_client.resolve_aep_client", fake_resolve_aep_client)
+
+    request = SimpleNamespace(
+        xdr_config={"aep_websdk_heal": "aep web sdk heal"},
+        heal_context={
+            "scenario_ids": ["aep_button_click_tracking"],
+            "publish_environment": "development",
+            "publish_environment_id": "EN123",
+            # No schema/dataset — mirrors App Integrations ensure output.
+            "aep_schema_id": "",
+            "aep_schema_version": "",
+            "aep_dataset_id": "",
+            "datastream_id": "c015ad57-f769-4bbc-9583-073cc37a05a4",
+            "aep_sandbox_name": "xerago3",
+        },
+        report_suite_dev="",
+        report_suite_staging="",
+        report_suite_prod="",
+        credentials=SimpleNamespace(api_key="k", client_secret="s", ims_org="org@AdobeOrg"),
+        existing_property_id="PRtest123",
+        healed_by_email="tester@example.com",
+        healed_by_user_id=1,
+    )
+
+    await core.deploy.orchestrator.execute_implementation("impl-provision-1", request, config_id=7)
+
+    assert len(ensure_calls) == 1
+    assert ensure_calls[0]["project_title"] == "Xerabankaep"
+    assert ensure_calls[0]["property_id"] == "PRtest123"
+
+    stored = json.loads(fake_config.auto_tag_schema_details)
+    assert stored["aep_schema_id"] == "https://ns.adobe.com/x/schemas/provisioned"
+    assert stored["aep_dataset_id"] == "dataset-provisioned"
+    assert stored["aep_tenant"] == "tenant1"
+    assert fake_config.auto_tag_status == "completed"
+    assert request.heal_context["aep_schema_id"] == "https://ns.adobe.com/x/schemas/provisioned"
+    assert request.heal_context["aep_dataset_id"] == "dataset-provisioned"

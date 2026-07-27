@@ -1,4 +1,4 @@
-import { parseAutotagSchemaRecord } from "@/lib/audit-deploy-connection"
+import { parseAutotagSchemaRecord, logHealConnection } from "@/lib/audit-deploy-connection"
 
 /** Detect whether a project has a saved GTM deploy configuration (enables Auto Heal). */
 
@@ -25,16 +25,28 @@ export function gtmSchemaIsComplete(schema: Record<string, unknown>): boolean {
 export function selectGtmHealAutotagConfiguration(
   configurations: ReadonlyArray<{ id?: number; auto_tag_schema_details?: unknown }> | null | undefined
 ): { id: number; schema: Record<string, unknown> } | null {
-  if (!Array.isArray(configurations) || configurations.length === 0) return null
+  if (!Array.isArray(configurations) || configurations.length === 0) {
+    logHealConnection("gtm", "no autotag configurations for heal")
+    return null
+  }
 
   for (const config of configurations) {
     const schema = parseAutotagSchemaRecord(config.auto_tag_schema_details)
     if (!schema || !gtmSchemaIsComplete(schema)) continue
     const id = Number(config.id)
     if (!Number.isFinite(id)) continue
+    logHealConnection("gtm", "selected heal config", {
+      configId: id,
+      accountId: String(schema.gtm_account_id || "").slice(0, 8) || null,
+      containerId: String(schema.gtm_container_id || "").slice(0, 8) || null,
+      measurementId: String(schema.gtm_measurement_id || "").trim() || null,
+    })
     return { id, schema }
   }
 
+  logHealConnection("gtm", "no complete GTM schema on project configs", {
+    configCount: configurations.length,
+  })
   return null
 }
 
@@ -42,7 +54,9 @@ export function isGtmConfigurationSaved(res: unknown): boolean {
   const configurations = (
     res as { configurations?: Array<{ id?: number; auto_tag_schema_details?: unknown }> }
   )?.configurations
-  return selectGtmHealAutotagConfiguration(configurations) !== null
+  const ok = selectGtmHealAutotagConfiguration(configurations) !== null
+  logHealConnection("gtm", ok ? "project schema healable" : "project schema incomplete")
+  return ok
 }
 
 export const GTM_OAUTH_RETURN_AUDIT_URL_KEY = "gtm_oauth_return_audit_url"

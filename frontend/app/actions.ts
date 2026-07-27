@@ -222,6 +222,79 @@ export async function getProjects(owner?: string): Promise<Project[]> {
   }
 }
 
+export type GetProjectsPageParams = {
+  owner?: string
+  q?: string
+  industry?: string
+  platform?: string
+  analyticsTool?: string
+  stage?: string
+  excludeStages?: string
+  includeStages?: string
+  xdrGoalStatus?: string
+  sort?: "newest" | "oldest" | string
+  page?: number
+  pageSize?: number
+}
+
+export async function getProjectsPage(params: GetProjectsPageParams = {}): Promise<{
+  projects: Project[]
+  count: number
+  page: number
+  pageSize: number
+  totalPages: number
+}> {
+  try {
+    let resolvedOwner = params.owner
+    if (!resolvedOwner && typeof window !== "undefined") {
+      try {
+        const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user")
+        if (rawUser) {
+          const parsed = JSON.parse(rawUser) as { role?: string; email?: string }
+          const role = String(parsed?.role || "").toLowerCase()
+          if (role !== "admin" && role !== "viewer" && parsed?.email) {
+            resolvedOwner = parsed.email
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    const result = await ProjectsApi.getProjectsPaginated({
+      owner: resolvedOwner,
+      q: params.q || undefined,
+      industry: params.industry || undefined,
+      platform: params.platform || undefined,
+      analytics_tool: params.analyticsTool || undefined,
+      stage: params.stage || undefined,
+      exclude_stages: params.excludeStages || undefined,
+      include_stages: params.includeStages || undefined,
+      xdr_goal_status: params.xdrGoalStatus || undefined,
+      sort: params.sort || "newest",
+      page: params.page ?? 1,
+      page_size: params.pageSize ?? 10,
+    })
+
+    return {
+      projects: result.projects.map(transformApiProject),
+      count: result.count,
+      page: result.page,
+      pageSize: result.pageSize,
+      totalPages: result.totalPages,
+    }
+  } catch (error) {
+    console.error("[actions] Error fetching paginated projects:", error)
+    return {
+      projects: [],
+      count: 0,
+      page: params.page ?? 1,
+      pageSize: params.pageSize ?? 10,
+      totalPages: 1,
+    }
+  }
+}
+
 export async function getProjectById(id: number): Promise<Project | undefined> {
   try {
     const apiProject = await ProjectsApi.getProjectById(id);
@@ -372,24 +445,69 @@ function isValidEmail(email: string): boolean {
   return emailRegex.test(email) && email.length <= 254; // RFC 5321 limit
 }
 
-export async function getUsers(): Promise<User[]> {
+export async function getUsers(params?: {
+  q?: string
+  role?: string
+  status?: string
+  page?: number
+  pageSize?: number
+}): Promise<{ users: User[]; count: number; page: number; pageSize: number; totalPages: number }> {
   try {
     const { API_CONFIG } = await import("@/lib/api-config");
     const token = getStoredAuthToken();
-    if (!token) return [];
+    const empty = {
+      users: [] as User[],
+      count: 0,
+      page: params?.page ?? 1,
+      pageSize: params?.pageSize ?? 10,
+      totalPages: 1,
+    }
+    if (!token) return empty;
 
-    const res = await fetch(`${API_CONFIG.BASE_URL}/users`, {
+    const page = params?.page ?? 1
+    const pageSize = params?.pageSize ?? 10
+    const searchParams = new URLSearchParams()
+    searchParams.set("page", String(page))
+    searchParams.set("page_size", String(pageSize))
+    if (params?.q) searchParams.set("q", params.q)
+    if (params?.role && params.role !== "all") searchParams.set("role", params.role)
+    if (params?.status && params.status !== "all") searchParams.set("status", params.status)
+
+    const res = await fetch(`${API_CONFIG.BASE_URL}/users?${searchParams.toString()}`, {
       headers: {
         Authorization: `Bearer ${token}`,
       },
     });
-    if (!res.ok) return [];
-    const backendUsers = await res.json();
-    if (!Array.isArray(backendUsers)) return [];
-    return backendUsers.map(mapBackendUserToFrontend);
+    if (!res.ok) return empty;
+    const body = await res.json();
+    if (Array.isArray(body)) {
+      return {
+        users: body.map(mapBackendUserToFrontend),
+        count: body.length,
+        page: 1,
+        pageSize: body.length || pageSize,
+        totalPages: 1,
+      }
+    }
+    const users = Array.isArray(body?.users) ? body.users.map(mapBackendUserToFrontend) : []
+    const count = Number(body?.count ?? users.length)
+    const resolvedPageSize = Number(body?.page_size ?? pageSize) || pageSize
+    return {
+      users,
+      count,
+      page: Number(body?.page ?? page) || page,
+      pageSize: resolvedPageSize,
+      totalPages: Number(body?.total_pages) || Math.max(1, Math.ceil(count / resolvedPageSize)),
+    }
   } catch (error) {
     console.error("[actions] Error fetching users:", error);
-    return [];
+    return {
+      users: [],
+      count: 0,
+      page: params?.page ?? 1,
+      pageSize: params?.pageSize ?? 10,
+      totalPages: 1,
+    };
   }
 }
 

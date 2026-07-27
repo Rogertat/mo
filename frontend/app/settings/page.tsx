@@ -7,10 +7,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Separator } from "@/components/ui/separator"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Shield, Pencil, Trash2, Check, Search, Users, Settings, Save, ChevronLeft, ChevronDown, ChevronUp, ScrollText, Network, KeyRound, GitBranch } from "lucide-react"
+import { Shield, Pencil, Trash2, Check, Search, Users, Settings, Save, ChevronLeft, ChevronDown, ChevronUp, ScrollText, Network, KeyRound, GitBranch, Palette } from "lucide-react"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Checkbox } from "@/components/ui/checkbox"
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback } from "react"
+import { useSearchParams } from "react-router-dom"
 import {
   addUser,
   changeOwnPassword,
@@ -29,10 +30,36 @@ import { toast } from "@/components/ui/use-toast"
 import { Badge } from "@/components/ui/badge"
 import { SettingsActivityLog } from "@/components/settings-activity-log"
 import { HealInteractionMappingsSettings } from "@/components/heal-interaction-mappings-settings"
+import { WhiteLabelingSettings } from "@/components/white-label/white-labeling"
 import { ProjectPagination } from "@/components/project-pagination"
 
+type SettingsTab =
+  | "users"
+  | "integrations"
+  | "activity"
+  | "password"
+  | "heal_mappings"
+  | "white_labeling"
+
+const SETTINGS_TABS = new Set<SettingsTab>([
+  "users",
+  "integrations",
+  "activity",
+  "password",
+  "heal_mappings",
+  "white_labeling",
+])
+
+function parseSettingsTab(value: string | null): SettingsTab | null {
+  if (!value || !SETTINGS_TABS.has(value as SettingsTab)) return null
+  return value as SettingsTab
+}
+
 export default function SettingsPage() {
-  const [settingsTab, setSettingsTab] = useState<"users" | "integrations" | "activity" | "password" | "heal_mappings">("integrations")
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>(
+    () => parseSettingsTab(searchParams.get("tab")) ?? "integrations",
+  )
   const [currentUserRole, setCurrentUserRole] = useState<string>("")
   const [currentUserId, setCurrentUserId] = useState<string | number | null>(null)
   const [users, setUsers] = useState<User[]>([])
@@ -46,7 +73,10 @@ export default function SettingsPage() {
   const [newUserPassword, setNewUserPassword] = useState("")
   const [newUserPasswordConfirm, setNewUserPasswordConfirm] = useState("")
   const [usersCurrentPage, setUsersCurrentPage] = useState(1)
-  const [usersPageSize, setUsersPageSize] = useState(5)
+  const [usersPageSize, setUsersPageSize] = useState(10)
+  const [usersTotalCount, setUsersTotalCount] = useState(0)
+  const [usersTotalPages, setUsersTotalPages] = useState(1)
+  const [debouncedUserSearch, setDebouncedUserSearch] = useState("")
   const [editOpen, setEditOpen] = useState(false)
   const [editingUser, setEditingUser] = useState<User | null>(null)
   const [editName, setEditName] = useState("")
@@ -103,11 +133,39 @@ export default function SettingsPage() {
 
   const isAdmin = currentUserRole === "admin"
 
+  const selectSettingsTab = (tab: SettingsTab) => {
+    setSettingsTab(tab)
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        if (tab === "integrations") next.delete("tab")
+        else next.set("tab", tab)
+        return next
+      },
+      { replace: true },
+    )
+  }
+
   useEffect(() => {
-    if (!isAdmin && (settingsTab === "users" || settingsTab === "heal_mappings")) {
+    const fromUrl = parseSettingsTab(searchParams.get("tab")) ?? "integrations"
+    setSettingsTab((current) => (current === fromUrl ? current : fromUrl))
+  }, [searchParams])
+
+  useEffect(() => {
+    // Wait until role is known so we don't bounce admin deep-links during initial load.
+    if (!currentUserRole) return
+    if (!isAdmin && (settingsTab === "users" || settingsTab === "heal_mappings" || settingsTab === "white_labeling")) {
       setSettingsTab("integrations")
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          next.delete("tab")
+          return next
+        },
+        { replace: true },
+      )
     }
-  }, [isAdmin, settingsTab])
+  }, [currentUserRole, isAdmin, settingsTab, setSearchParams])
 
   const handleAddUser = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -149,12 +207,31 @@ export default function SettingsPage() {
   }
 
   useEffect(() => {
-    const fetchUsers = async () => {
-      const fetchedUsers = await getUsers()
-      setUsers(fetchedUsers)
-    }
-    fetchUsers()
-  }, [])
+    const timer = window.setTimeout(() => setDebouncedUserSearch(search.trim()), 300)
+    return () => window.clearTimeout(timer)
+  }, [search])
+
+  useEffect(() => {
+    setUsersCurrentPage(1)
+  }, [debouncedUserSearch, statusFilter, roleFilter, usersPageSize])
+
+  const loadUsersPage = useCallback(async () => {
+    if (!isAdmin) return
+    const result = await getUsers({
+      q: debouncedUserSearch || undefined,
+      role: roleFilter,
+      status: statusFilter,
+      page: usersCurrentPage,
+      pageSize: usersPageSize,
+    })
+    setUsers(result.users)
+    setUsersTotalCount(result.count)
+    setUsersTotalPages(result.totalPages)
+  }, [isAdmin, debouncedUserSearch, roleFilter, statusFilter, usersCurrentPage, usersPageSize])
+
+  useEffect(() => {
+    void loadUsersPage()
+  }, [loadUsersPage])
 
   useEffect(() => {
     if (addUserState?.success) {
@@ -170,12 +247,7 @@ export default function SettingsPage() {
       setNewUserStatus("active") // Reset status
       setNewUserPassword("")
       setNewUserPasswordConfirm("")
-      // Re-fetch users to update the list
-      const fetchUsers = async () => {
-        const fetchedUsers = await getUsers()
-        setUsers(fetchedUsers)
-      }
-      fetchUsers()
+      void loadUsersPage()
     } else if (addUserState?.message && !addUserState.success) {
       toast({
         title: "Error",
@@ -183,7 +255,7 @@ export default function SettingsPage() {
         variant: "destructive",
       })
     }
-  }, [addUserState])
+  }, [addUserState, loadUsersPage])
 
   const loadWebProxySettings = async () => {
     setIsWebProxyLoading(true)
@@ -322,29 +394,8 @@ export default function SettingsPage() {
     return d.toLocaleDateString(undefined, { year: "numeric", month: "2-digit", day: "2-digit" })
   }
 
-  const filteredUsers = users.filter((u) => {
-    const q = search.trim().toLowerCase()
-    const matchesQuery = !q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)
-    const matchesStatus = statusFilter === "all" ? true : u.status === statusFilter
-    const matchesRole = roleFilter === "all" ? true : u.role === roleFilter
-    return matchesQuery && matchesStatus && matchesRole
-  }).sort((a, b) => {
-    const aTime = new Date((a as any).created_date ?? (a as any).createdAt ?? 0).getTime()
-    const bTime = new Date((b as any).created_date ?? (b as any).createdAt ?? 0).getTime()
-    return bTime - aTime
-  })
-
-  const usersTotalPages = Math.max(1, Math.ceil(filteredUsers.length / usersPageSize))
-  const paginatedUsers = filteredUsers.slice(
-    (usersCurrentPage - 1) * usersPageSize,
-    usersCurrentPage * usersPageSize
-  )
-
-  useEffect(() => {
-    if (usersCurrentPage > usersTotalPages) {
-      setUsersCurrentPage(usersTotalPages)
-    }
-  }, [usersCurrentPage, usersTotalPages])
+  const filteredUsers = users
+  const paginatedUsers = users
 
   const allVisibleSelected =
     paginatedUsers.length > 0 && paginatedUsers.every((u) => selectedIds[normalizeId(u.id)])
@@ -382,7 +433,7 @@ export default function SettingsPage() {
             {isAdmin && (
               <button
                 type="button"
-                onClick={() => setSettingsTab("users")}
+                onClick={() => selectSettingsTab("users")}
                 className={[
                   "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                   settingsTab === "users"
@@ -397,7 +448,7 @@ export default function SettingsPage() {
 
             <button
               type="button"
-              onClick={() => setSettingsTab("integrations")}
+              onClick={() => selectSettingsTab("integrations")}
               className={[
                 "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                 settingsTab === "integrations"
@@ -412,7 +463,7 @@ export default function SettingsPage() {
             {isAdmin && (
               <button
                 type="button"
-                onClick={() => setSettingsTab("heal_mappings")}
+                onClick={() => selectSettingsTab("heal_mappings")}
                 className={[
                   "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                   settingsTab === "heal_mappings"
@@ -425,9 +476,25 @@ export default function SettingsPage() {
               </button>
             )}
 
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => selectSettingsTab("white_labeling")}
+                className={[
+                  "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
+                  settingsTab === "white_labeling"
+                    ? "bg-green-600 text-white shadow"
+                    : "text-muted-foreground hover:text-foreground",
+                ].join(" ")}
+              >
+                <Palette className="h-4 w-4" />
+                White Labeling
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={() => setSettingsTab("activity")}
+              onClick={() => selectSettingsTab("activity")}
               className={[
                 "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                 settingsTab === "activity"
@@ -442,7 +509,7 @@ export default function SettingsPage() {
             {!isAdmin && (
               <button
                 type="button"
-                onClick={() => setSettingsTab("password")}
+                onClick={() => selectSettingsTab("password")}
                 className={[
                   "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                   settingsTab === "password"
@@ -655,7 +722,7 @@ export default function SettingsPage() {
                 <ProjectPagination
                   currentPage={usersCurrentPage}
                   totalPages={usersTotalPages}
-                  totalCount={filteredUsers.length}
+                  totalCount={usersTotalCount}
                   pageSize={usersPageSize}
                   onPageChange={setUsersCurrentPage}
                   onPageSizeChange={(size) => {
@@ -851,8 +918,7 @@ export default function SettingsPage() {
                     }
                   }
 
-                  const fetched = await getUsers()
-                  setUsers(fetched)
+                  await loadUsersPage()
                   setIsEditingUser(false)
                   setEditOpen(false)
                   toast({
@@ -990,8 +1056,7 @@ export default function SettingsPage() {
                       return
                     }
 
-                    const fetched = await getUsers()
-                    setUsers(fetched)
+                    await loadUsersPage()
                     setIsDeletingUser(false)
                     setDeleteOpen(false)
                     toast({
@@ -1064,8 +1129,7 @@ export default function SettingsPage() {
                           return
                         }
                       }
-                      const fetched = await getUsers()
-                      setUsers(fetched)
+                      await loadUsersPage()
                       clearUserSelection()
                       setBulkDeleteOpen(false)
                       toast({
@@ -1097,6 +1161,10 @@ export default function SettingsPage() {
 
       {isAdmin && settingsTab === "heal_mappings" && (
         <HealInteractionMappingsSettings />
+      )}
+
+      {isAdmin && settingsTab === "white_labeling" && (
+        <WhiteLabelingSettings embedded />
       )}
 
       {settingsTab === "integrations" && (
