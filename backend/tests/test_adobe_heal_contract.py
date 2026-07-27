@@ -157,6 +157,22 @@ def test_merge_contract_goals_blocks_unapproved_phone_injection():
     assert meta["trigger_mode_reason"] == "event_name_not_approved"
     assert "heal_datalayer_push_source" not in meta
 
+    from core.heal.launch.core.deploy_plan import build_adobe_deploy_plan
+
+    plan = build_adobe_deploy_plan(
+        {"goals": []},
+        {
+            "scenario_ids": ["click_to_phone_tracking"],
+            "issue_types": ["Button / CTA"],
+            "heal_rows": heal_rows,
+        },
+    )
+    assert plan["trigger_mode_validation"]["publish_authorized"] is False
+    assert any(
+        str(b.get("trigger_mode_reason") or "") == "event_name_not_approved"
+        for b in plan["trigger_mode_validation"].get("blockers") or []
+    )
+
 
 def test_merge_contract_goals_fans_out_same_contract_by_element_selector():
     first_contract = dict(_button_contract_dict())

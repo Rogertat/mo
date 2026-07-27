@@ -117,6 +117,7 @@ import { AutoTagConfigureForm } from "@/components/auto-tag-configure-form"
 import { disconnectGtmByProject, getAutotagByProject } from "@/lib/api/autotag-api"
 import {
   isDirectDeployAllowed,
+  shouldQueueDeployRequests,
   cancelAdobeAutoHealRollback,
   rollbackAdobeAutoHealDeploy,
   rollbackAepAutoHealDeploy,
@@ -171,7 +172,7 @@ import {
   isHealVerificationSuccessful,
   runAdobePostHealVerification,
 } from "@/lib/audit-adobe-heal-verify"
-import { runAepPostHealVerification } from "@/lib/audit-aep-heal-verify"
+import { runAepPostHealVerification, buildAepVerificationBanner } from "@/lib/audit-aep-heal-verify"
 import { ADOBE_HEAL_ENABLE_POST_DEPLOY_REAUDIT } from "@/lib/audit-adobe-heal-config"
 import {
   clearActiveDeployment,
@@ -191,6 +192,10 @@ import {
   normalizeDeployAuditType,
 } from "@/lib/audit-deploy-connection"
 import {
+  fetchPlatformIntegrationStatus,
+  platformStatusKeyForDeployOption,
+} from "@/lib/api/configuration-api"
+import {
   transformAuditData,
   generateCSVReport,
   generateXLSXReport,
@@ -206,6 +211,7 @@ import {
 } from "@/lib/user-roles"
 import { listDeployRequests, type DeployRequest } from "@/lib/api/approvals-api"
 import { describeDeployRequest, isTerminalRunState } from "@/lib/approvals-status"
+import { isApprovalEnabled } from "@/lib/approval-mode"
 import { useVisibleInterval } from "@/hooks/use-visible-interval"
 import {
   clearGtmSessionData,
@@ -856,11 +862,29 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       setDeployConfigured(false)
       return
     }
-    getAutotagByProject(effectiveProjectId)
-      .then((res) =>
-        setDeployConfigured(isDeployConfigurationSaved(res, deployPlatform))
+    let cancelled = false
+    const statusKey = platformStatusKeyForDeployOption(
+      deployOptionForAuditType(deployPlatform)
+    )
+    Promise.all([
+      getAutotagByProject(effectiveProjectId).catch(() => null),
+      fetchPlatformIntegrationStatus().catch(() => null),
+    ]).then(([res, platformStatus]) => {
+      if (cancelled) return
+      const integrationConnected = Boolean(
+        statusKey && platformStatus?.platforms?.[statusKey]?.connected
       )
-      .catch(() => setDeployConfigured(false))
+      if (integrationConnected) {
+        setDeployConfigured(true)
+        return
+      }
+      setDeployConfigured(
+        res ? isDeployConfigurationSaved(res, deployPlatform, false) : false
+      )
+    })
+    return () => {
+      cancelled = true
+    }
   }, [effectiveProjectId, deployPlatform])
 
   // Restore in-progress Auto Heal onto this page only (no global floating tracker).
@@ -1946,25 +1970,25 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
   const navigate = useNavigate()
   const userRole = getStoredUserRole()
-  const isNonAdminUser = userRole.length > 0 && !isAdminRole(userRole)
   const isAdminUser = isAdminRole(userRole)
   const isViewerUser = isViewerRole(userRole)
-  const isEditorUser = isNonAdminUser && !isViewerUser
+  // Request-queue UX only when APPROVAL_ENABLED and the user is an editor.
+  const isEditorUser = shouldQueueDeployRequests(userRole)
 
   // Deploy-request state for this project (editor chips + viewer visibility).
-  // Admins act directly, so they skip the fetch; editors and viewers refresh
-  // every ~30 s (paused while the tab is hidden).
+  // Admins act directly. When APPROVAL_ENABLED is off, nobody uses the queue.
   const [deployRequests, setDeployRequests] = React.useState<DeployRequest[]>([])
   const [requestNotice, setRequestNotice] = React.useState<"heal" | "rollback" | null>(null)
   const refreshDeployRequests = React.useCallback(async () => {
     const pid = effectiveProjectId ?? projectId
-    if (!pid || isAdminUser) return
+    if (!pid || isAdminUser || !isApprovalEnabled()) return
+    if (!isEditorUser && !isViewerUser) return
     try {
       setDeployRequests(await listDeployRequests({ projectId: pid }))
     } catch {
       // Chips are best-effort; the next tick retries.
     }
-  }, [effectiveProjectId, projectId, isAdminUser])
+  }, [effectiveProjectId, projectId, isAdminUser, isEditorUser, isViewerUser])
   useVisibleInterval(refreshDeployRequests, 30_000)
 
   const requestChipToneClasses: Record<string, string> = {
@@ -2729,16 +2753,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   }, [effectiveProjectId])
 
   const handleConnectDeploy = React.useCallback(() => {
-    gtmResumeOpenedRef.current = false
-    if (deployPlatform === "gtm") {
-      storeGtmOAuthAuditReturnUrl(buildAuditReturnUrl())
-      const hasOAuthResume = Boolean(
-        effectiveProjectId && peekGtmOAuthResumeStep2(effectiveProjectId)
-      )
-      setGtmSetupPhase(hasOAuthResume ? "configuration" : "credentials")
-    }
-    setGtmDialogOpen(true)
-  }, [buildAuditReturnUrl, deployPlatform, effectiveProjectId])
+    // Platform credentials live in Configuration → App Integrations (single source of truth).
+    navigate("/configuration/integrations")
+  }, [navigate])
 
   const openConnectForHeal = React.useCallback(() => {
     if (!effectiveProjectId) {
@@ -2747,14 +2764,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       )
       return
     }
-    // Already connected: reuse the saved Adobe/GTM connection from Configuration.
+    // Already connected via App Integrations — no project-level login needed.
     if (deployConfigured) {
       setHealFlowError(null)
       return
     }
-    setHealFlowError(null)
+    setHealFlowError(
+      `${deployPlatformLabel(deployPlatform)} is not connected. Open Configuration → App Integrations to connect it, then retry Auto Heal.`
+    )
     handleConnectDeploy()
-  }, [deployConfigured, effectiveProjectId, handleConnectDeploy])
+  }, [deployConfigured, deployPlatform, effectiveProjectId, handleConnectDeploy])
 
   const openHealConfirmInternal = React.useCallback(
     (
@@ -3296,35 +3315,54 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         beforeSnapshots: payload.batch.beforeSnapshots || {},
         signal: healVerifySignal,
       })
-        .then((summary) => {
+        .then(async (summary) => {
           if (healVerifySignal.aborted) return
           setHealRecords(readHealRecords(pid))
           const values = Object.values(summary.rowResults)
-          const verified = values.filter((r) => r.verificationStatus === "verified").length
-          const failed = values.filter((r) => r.verificationStatus === "failed").length
-          if (values.length > 0) {
-            if (failed === 0 && verified === values.length) {
-              setHealScoreDeltaBanner(
-                `Verification passed — correct /interact call confirmed for ${verified} interaction${verified === 1 ? "" : "s"}.`
-              )
-            } else {
-              setHealVerifyError(
-                `Verification failed — expected /interact call missing or incorrect for ${failed || values.length - verified} interaction${(failed || values.length - verified) === 1 ? "" : "s"}.`
-              )
+          const localVerified = values.filter((r) => r.verificationStatus === "verified").length
+          const localFailed = values.filter((r) => r.verificationStatus === "failed").length
+
+          const applyBanner = (statuses: Array<string | null | undefined>) => {
+            const banner = buildAepVerificationBanner({
+              verificationStatuses: statuses,
+              fallbackVerified: localVerified,
+              fallbackFailed: localFailed,
+              fallbackError: summary.error,
+            })
+            if (!banner) {
+              if (summary.error) setHealVerifyError(summary.error)
+              return
             }
-          } else if (summary.error) {
-            setHealVerifyError(summary.error)
+            if (banner.kind === "passed") {
+              setHealVerifyError(null)
+              setHealScoreDeltaBanner(banner.message)
+            } else {
+              setHealScoreDeltaBanner(null)
+              setHealVerifyError(banner.message)
+            }
           }
-          // Refresh from backend so completion_details.verification_status stays in sync.
-          void getAutotagByProject(pid)
-            .then((res) => setHealRecords(mergeAepHealRecordsFromBackend(pid, res)))
-            .catch(() => undefined)
+
+          applyBanner(payload.batch.rowKeys.map((key) => readHealRecords(pid)[key]?.verificationStatus))
+
+          // Refresh from backend, then re-align the banner with History-cell statuses.
+          // Without this, merge can promote a row to "Verification passed" while the
+          // top banner still shows the pre-merge local failure count.
+          try {
+            const res = await getAutotagByProject(pid)
+            if (healVerifySignal.aborted) return
+            const merged = mergeAepHealRecordsFromBackend(pid, res)
+            setHealRecords(merged)
+            applyBanner(payload.batch.rowKeys.map((key) => merged[key]?.verificationStatus))
+          } catch {
+            // Local heal records already hold verification; backend sync is best-effort.
+          }
         })
         .catch((err) => {
           if (isHealVerificationAborted(err)) return
           if (err instanceof DOMException && err.name === "AbortError") return
           const message =
             err instanceof Error ? err.message : "AEP post-heal /interact verification failed."
+          setHealScoreDeltaBanner(null)
           setHealVerifyError(message)
           // Don't leave rows stuck on Verifying when the proof call itself failed.
           const failedResults: Record<string, HealVerificationResult> = {}
@@ -5877,6 +5915,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                             </span>
                                           )
                                         }
+                                        const isRowSelected = Boolean(
+                                          selectedIssuesByUrl[ug.url]?.[rowKey]
+                                        )
                                         const showRollback = isHealRecordReadyForRollback(
                                           healRecord,
                                           deployPlatform
@@ -6054,17 +6095,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 size="sm"
                                                 variant="outline"
                                                 className={`h-6 text-[0.6rem] px-2 py-0 leading-none whitespace-nowrap border-amber-200 text-amber-800 hover:bg-amber-50 disabled:opacity-50 ${
-                                                  !deployConfigured
+                                                  !deployConfigured || !isRowSelected
                                                     ? "opacity-50 cursor-not-allowed"
                                                     : ""
                                                 }`}
                                                 disabled={
+                                                  !isRowSelected ||
                                                   rollingBackRowKey === healStorageKey ||
                                                   activeRollbackRowKeys.length > 0 ||
                                                   (deployConfigured && !effectiveProjectId)
                                                 }
                                                 title={
-                                                  isEditorUser
+                                                  !isRowSelected
+                                                    ? "Select this issue first to enable Rollback"
+                                                    : isEditorUser
                                                     ? "Ask an admin to remove the Adobe Launch rules created by Auto Heal for this issue"
                                                     : !deployConfigured
                                                       ? healConnectDisabledTitle
@@ -6073,6 +6117,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                         : "Remove Adobe Launch rules and data elements created by Auto Heal for this issue"
                                                 }
                                                 onClick={() => {
+                                                  if (!isRowSelected) return
                                                   if (
                                                     (!deployConfigured && !isEditorUser) ||
                                                     !effectiveProjectId
@@ -6101,15 +6146,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                               size="sm"
                                               variant="outline"
                                               className={`h-6 text-[0.6rem] px-2 py-0 leading-none whitespace-nowrap border-amber-200 text-amber-800 hover:bg-amber-50 disabled:opacity-50 ${
-                                                !deployConfigured ? "opacity-50 cursor-not-allowed" : ""
+                                                !deployConfigured || !isRowSelected
+                                                  ? "opacity-50 cursor-not-allowed"
+                                                  : ""
                                               }`}
                                               disabled={
+                                                !isRowSelected ||
                                                 rollingBackRowKey === healStorageKey ||
                                                 activeRollbackRowKeys.length > 0 ||
                                                 (deployConfigured && !effectiveProjectId)
                                               }
                                               title={
-                                                isEditorUser
+                                                !isRowSelected
+                                                  ? "Select this issue first to enable Rollback"
+                                                  : isEditorUser
                                                   ? "Ask an admin to remove what Auto Heal created for this issue"
                                                   : !deployConfigured
                                                     ? healConnectDisabledTitle
@@ -6120,6 +6170,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                         : "Remove GTM tags, triggers, and variables created by Auto Heal for this issue"
                                               }
                                               onClick={() => {
+                                                if (!isRowSelected) return
                                                 if (
                                                   (!deployConfigured && !isEditorUser) ||
                                                   !effectiveProjectId
@@ -6146,13 +6197,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                             size="sm"
                                             variant="outline"
                                             className={`${AUTO_HEAL_BUTTON_CLASS} whitespace-nowrap ${
-                                              !deployConfigured && !isEditorUser ? "cursor-not-allowed" : ""
+                                              (!deployConfigured && !isEditorUser) || !isRowSelected
+                                                ? "cursor-not-allowed opacity-50"
+                                                : ""
                                             }`}
                                             disabled={
-                                              deployConfigured && !effectiveProjectId
+                                              !isRowSelected ||
+                                              (deployConfigured && !effectiveProjectId)
                                             }
                                             title={
-                                              isEditorUser
+                                              !isRowSelected
+                                                ? "Select this issue first to enable Auto Heal"
+                                                : isEditorUser
                                                 ? "File an Auto Heal request — an admin reviews, approves and runs it"
                                                 : !deployConfigured
                                                   ? healConnectDisabledTitle
@@ -6161,6 +6217,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                     : `Open goals for this issue category: ${row.category || "—"}`
                                             }
                                             onClick={() => {
+                                              if (!isRowSelected) return
                                               if (!deployConfigured && !isEditorUser) {
                                                 // P2/P3: editors never see connect UI — their
                                                 // request files even on an unconnected project.

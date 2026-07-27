@@ -4979,19 +4979,22 @@ class AutotagService:
         resource_id: str,
         attributes: Dict[str, Any],
         resource_name: str,
+        *,
+        force_enabled: bool = True,
     ) -> str:
         """Create a new Launch revision snapshot from the working copy."""
         revise_attributes = revision_attributes_for_launch_resource(resource_type, attributes)
         if resource_type == "rules":
             if "name" not in revise_attributes and resource_name:
                 revise_attributes["name"] = resource_name
-            # Always publish rules enabled — dirty-toggle / Adobe defaults must not
-            # bake enabled=False into the library revision.
-            revise_attributes["enabled"] = True
+            # Heal publish always forces enabled=True so dirty-toggle / Adobe defaults
+            # cannot bake a disabled rule into the library. Rollback co-publish passes
+            # force_enabled=False so the disabled revision is preserved.
+            revise_attributes["enabled"] = bool(force_enabled)
         elif resource_type == "data_elements":
             if "name" not in revise_attributes and resource_name:
                 revise_attributes["name"] = resource_name
-            revise_attributes["enabled"] = True
+            revise_attributes["enabled"] = bool(force_enabled)
 
         if not revise_attributes:
             raise HTTPException(
@@ -5119,6 +5122,7 @@ class AutotagService:
         head_attrs: Dict[str, Any],
         *,
         resource_name: str = "",
+        force_enabled: bool = True,
     ) -> None:
         """
         Mark a clean rule or data element working copy dirty so Reactor allocates a fresh
@@ -5131,15 +5135,16 @@ class AutotagService:
             return
         if head_attrs.get("dirty") is True:
             return
-        # Always flip disabled→enabled (or enabled→disabled→enabled) so the
-        # working copy is dirty AND ends enabled. Restoring a prior disabled
-        # state was publishing disabled rule revisions to the heal library.
+        # Flip enabled so the working copy is dirty, then land on the desired
+        # enabled state. Heal defaults to enabled=True; rollback co-publish uses
+        # force_enabled=False so disable-and-publish stays disabled.
+        desired_enabled = bool(force_enabled)
         await self._patch_launch_resource_attributes(
             access_token,
             credentials,
             resource_type,
             head_id,
-            {"enabled": False},
+            {"enabled": not desired_enabled},
             resource_name=resource_name,
         )
         await self._patch_launch_resource_attributes(
@@ -5147,7 +5152,7 @@ class AutotagService:
             credentials,
             resource_type,
             head_id,
-            {"enabled": True},
+            {"enabled": desired_enabled},
             resource_name=resource_name,
         )
 
@@ -5246,6 +5251,8 @@ class AutotagService:
         credentials: AdobeCredentials,
         resource_type: str,
         resource_id: str,
+        *,
+        force_enabled: bool = True,
     ) -> str:
         """
         Always allocate a fresh library-ready revision for co-publish.
@@ -5253,6 +5260,9 @@ class AutotagService:
         Unlike revise_launch_resource(), never reuses an existing revision snapshot on a
         clean working copy — required so data elements bind to the extension revision
         scheduled in the same library build.
+
+        ``force_enabled=False`` is for rollback: keep the disabled revision after
+        extension co-publish reconcile instead of re-enabling heal rules.
         """
         resource_type = str(resource_type or "").strip()
         resource_id = str(resource_id or "").strip()
@@ -5292,6 +5302,7 @@ class AutotagService:
                 head_id,
                 head_attrs,
                 resource_name=resource_name,
+                force_enabled=force_enabled,
             )
             head_payload = await self.get_launch_resource(
                 access_token, credentials, resource_type, head_id
@@ -5306,6 +5317,7 @@ class AutotagService:
             head_id,
             head_attrs,
             resource_name,
+            force_enabled=force_enabled,
         )
         library_revision_id = await self._wait_for_library_ready_revision_id(
             access_token,
@@ -5387,6 +5399,7 @@ class AutotagService:
         *,
         bumped_extension_heads: AbstractSet[str],
         copublish_session: Optional[LaunchCoPublishSession] = None,
+        force_enabled: bool = True,
     ) -> Dict[str, List[str]]:
         """Re-revise rules and data elements after extension bumps so dependencies align."""
         if not bumped_extension_heads:
@@ -5424,6 +5437,7 @@ class AutotagService:
                 credentials,
                 resource_type,
                 resource_id,
+                force_enabled=force_enabled,
             )
             if copublish_session is not None:
                 head_payload = await self.get_launch_resource(
@@ -6566,8 +6580,13 @@ class AutotagService:
         resources_already_revised: bool = False,
         target_build_environment_id: str = "",
         environment_upstream_extension_revision_ids: Optional[AbstractSet[str]] = None,
+        force_enabled: bool = True,
     ) -> Dict[str, List[str]]:
-        """Revise deploy-scoped Launch resources and include required extension revisions."""
+        """Revise deploy-scoped Launch resources and include required extension revisions.
+
+        ``force_enabled=False`` preserves disabled rule/data-element revisions during
+        rollback co-publish reconcile (heal publish keeps the default True).
+        """
         prepared: Dict[str, List[str]] = {key: [] for key in LAUNCH_LIBRARY_RESOURCE_TYPES}
         copublish_session = LaunchCoPublishSession()
         logger.info(
@@ -6686,6 +6705,7 @@ class AutotagService:
                         credentials,
                         resource_type,
                         resource_id,
+                        force_enabled=force_enabled,
                     )
                     copublish_session.record_resource_revision(
                         resource_type,
@@ -6787,6 +6807,7 @@ class AutotagService:
                 prepared,
                 bumped_extension_heads=copublish_session.bumped_extension_heads,
                 copublish_session=copublish_session,
+                force_enabled=force_enabled,
             )
         elif extension_first_copublish and copublish_session.bumped_extension_heads:
             logger.info(
@@ -9192,33 +9213,20 @@ async def execute_implementation(
                 sandbox_name = str(heal_context.get("aep_sandbox_name") or "").strip()
                 datastream_id = str(heal_context.get("datastream_id") or "").strip()
                 dataset_id = str(heal_context.get("aep_dataset_id") or "").strip()
-                if not schema_id:
-                    binding = await autotag_service.find_xdm_schema_binding_on_property(
-                        access_token,
-                        request.credentials,
-                        str(request.existing_property_id or "").strip(),
-                    )
-                    schema_id = str(binding.get("id") or "").strip()
-                    if binding.get("version"):
-                        schema_version = str(binding.get("version") or schema_version).strip() or schema_version
-                if not schema_id:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=(
-                            "XDM schema is required for AEP Auto Heal. Save configuration first "
-                            "(creates datatypes, field group, schema, and dataset), then retry."
-                        ),
-                    )
 
                 from core.platform.aep_websdk.aep_client import resolve_aep_client
 
-                if not dataset_id:
+                # App Integrations ensure may seed IMS/Launch credentials without an XDM
+                # schema/dataset. Provision the same Web Events stack Configure creates
+                # (datatypes → field group → schema → dataset) when either id is missing.
+                if not schema_id or not dataset_id:
                     if not sandbox_name:
                         raise HTTPException(
                             status_code=400,
                             detail=(
-                                "AEP sandbox name is required to resolve the Web Event dataset "
-                                "during auto-heal. Save configuration with sandbox selected, then retry."
+                                "AEP sandbox name is required to provision the Web Event "
+                                "schema/dataset during auto-heal. Connect AEP under "
+                                "Configuration → App Integrations with a sandbox, then retry."
                             ),
                         )
                     from core.deploy.orchestrator import _detect_aep_modules_from_goals
@@ -9237,35 +9245,70 @@ async def execute_implementation(
                         or (heal_config_data or {}).get("project_name")
                         or "Project"
                     ).strip()
-                    stack_result = await ensure_aep_web_event_schema_for_connect(
-                        aep_client=heal_aep_client_for_stack,
-                        autotag_service=autotag_service,
-                        access_token=access_token,
-                        launch_credentials=request.credentials,
-                        property_id=str(request.existing_property_id or "").strip(),
-                        project_title=project_title,
-                        selected_modules=_detect_aep_modules_from_goals(heal_config_data or {}),
-                        existing_binding={
-                            **resolve_aep_cloud_binding(
+                    logger.info(
+                        "AEP heal: provisioning Web Event schema/dataset "
+                        "(schema_id=%s dataset_id=%s config_id=%s)",
+                        schema_id or "(missing)",
+                        dataset_id or "(missing)",
+                        config_id,
+                    )
+                    try:
+                        stack_result = await ensure_aep_web_event_schema_for_connect(
+                            aep_client=heal_aep_client_for_stack,
+                            autotag_service=autotag_service,
+                            access_token=access_token,
+                            launch_credentials=request.credentials,
+                            property_id=str(request.existing_property_id or "").strip(),
+                            project_title=project_title,
+                            selected_modules=_detect_aep_modules_from_goals(heal_config_data or {}),
+                            existing_binding=resolve_aep_cloud_binding(
                                 {
                                     "aep_schema_id": schema_id,
                                     "aep_schema_version": schema_version,
-                                    "aep_dataset_id": "",
+                                    "aep_dataset_id": dataset_id,
                                     "aep_tenant": str(heal_context.get("aep_tenant") or "").strip(),
                                 }
                             ),
-                            "dataset_id": "",
-                        },
-                    )
-                    dataset_id = str(stack_result.get("dataset_id") or "").strip()
+                        )
+                    except HTTPException:
+                        raise
+                    except Exception as exc:
+                        logger.error(
+                            "AEP heal schema/dataset provisioning failed: %s",
+                            exc,
+                            exc_info=True,
+                        )
+                        raise HTTPException(
+                            status_code=502,
+                            detail=(
+                                "Could not create or reuse the Web Events XDM schema/dataset "
+                                f"during Auto Heal. {exc}"
+                            ),
+                        ) from exc
+                    schema_id = str(stack_result.get("schema_id") or schema_id).strip()
+                    dataset_id = str(stack_result.get("dataset_id") or dataset_id).strip()
                     if stack_result.get("schema_version"):
-                        schema_version = str(stack_result.get("schema_version") or schema_version).strip() or schema_version
+                        schema_version = (
+                            str(stack_result.get("schema_version") or schema_version).strip()
+                            or schema_version
+                        )
+                    tenant_id = str(stack_result.get("tenant_id") or "").strip()
+                    if tenant_id:
+                        heal_context["aep_tenant"] = tenant_id
+                    if not schema_id:
+                        raise HTTPException(
+                            status_code=502,
+                            detail=(
+                                "AEP Auto Heal could not resolve an XDM schema id after "
+                                "provisioning. Check App Integrations credentials and sandbox, then retry."
+                            ),
+                        )
                     if not dataset_id:
                         raise HTTPException(
-                            status_code=400,
+                            status_code=502,
                             detail=(
-                                "AEP dataset id is required to bind the property datastream during auto-heal. "
-                                "Save configuration first (creates schema + dataset), then retry."
+                                "AEP Auto Heal could not resolve a Web Event dataset id after "
+                                "provisioning. Check App Integrations credentials and sandbox, then retry."
                             ),
                         )
                     heal_context["aep_dataset_id"] = dataset_id
@@ -9283,10 +9326,20 @@ async def execute_implementation(
                             stored_schema["aep_dataset_id"] = dataset_id
                             if stack_result.get("dataset_name"):
                                 stored_schema["aep_dataset_name"] = stack_result["dataset_name"]
+                            if stack_result.get("schema_title"):
+                                stored_schema["aep_schema_title"] = stack_result["schema_title"]
+                            if tenant_id:
+                                stored_schema["aep_tenant"] = tenant_id
                             cfg.auto_tag_schema_details = json.dumps(stored_schema)
                             cfg.updated_at = datetime.now(timezone.utc)
                             db.add(cfg)
                             db.commit()
+                    logger.info(
+                        "AEP heal: schema/dataset ready schema_id=%s… dataset_id=%s… source=%s",
+                        schema_id[:24] if len(schema_id) > 24 else schema_id,
+                        dataset_id[:12] if len(dataset_id) > 12 else dataset_id,
+                        stack_result.get("source"),
+                    )
 
                 heal_aep_client = await resolve_aep_client(
                     request.credentials,

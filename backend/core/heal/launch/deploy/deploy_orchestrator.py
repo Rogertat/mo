@@ -116,8 +116,37 @@ def prepare_heal_deploy_context(
             },
         )
     trigger_mode_validation = heal_plan.get("trigger_mode_validation") or {}
-    if not trigger_mode_validation.get("publish_authorized", True):
-        blockers = trigger_mode_validation.get("blockers") or []
+    # Fail closed: interaction heals must present an explicit publish_authorized
+    # True. A missing/empty validation must not default-allow (Subscribe-style
+    # blocked inject previously published Click rules without push code).
+    from core.heal.launch.core.scenario_registry import heal_rows_from_context
+    from core.heal.launch.core.duplicate_preflight import trigger_mode_blocker_message
+
+    heal_rows_for_gate = heal_rows_from_context(heal_context)
+    if heal_rows_for_gate:
+        # Interaction heals: require an explicit True. Missing validation must not
+        # default-allow (blocked inject previously published Click rules without push).
+        if "publish_authorized" not in trigger_mode_validation:
+            trigger_publish_ok = False
+        else:
+            trigger_publish_ok = trigger_mode_validation.get("publish_authorized") is True
+    else:
+        trigger_publish_ok = bool(
+            trigger_mode_validation.get("not_applicable")
+            or trigger_mode_validation.get("publish_authorized", True)
+        )
+    if not trigger_publish_ok:
+        blockers = list(trigger_mode_validation.get("blockers") or [])
+        if not blockers and heal_rows_for_gate:
+            blockers = [
+                {
+                    "trigger_mode": "blocked",
+                    "trigger_mode_reason": "trigger_mode_decision_missing",
+                    "message": trigger_mode_blocker_message(
+                        "trigger_mode_decision_missing"
+                    ),
+                }
+            ]
         duplicate_blockers = [
             blocker
             for blocker in blockers
@@ -129,11 +158,17 @@ def prepare_heal_deploy_context(
             if duplicate_blockers and len(duplicate_blockers) == len(blockers)
             else "trigger_mode_blocked"
         )
+        primary_reason = str(
+            (blockers[0] or {}).get("trigger_mode_reason") or ""
+        ).strip() if blockers else ""
+        primary_message = str((blockers[0] or {}).get("message") or "").strip() if blockers else ""
         raise HTTPException(
             status_code=409,
             detail={
                 "code": code,
-                "message": (
+                "message": primary_message
+                or trigger_mode_blocker_message(primary_reason)
+                or (
                     "Auto Heal blocked one or more interactions: trigger mode "
                     "requirements are not met (duplicate risk, missing approval, "
                     "or contradictory evidence)."

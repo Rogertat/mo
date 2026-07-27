@@ -119,30 +119,58 @@ def _looks_like_css_selector(value: str) -> bool:
     )
 
 
-def _expected_category_literal(contract: TrackingContract) -> str:
-    """Resolve the subtype/category literal used for Launch listen/inject scope.
+def _site_category_fields_from_expected(
+    contract: TrackingContract,
+) -> tuple[str, str]:
+    """Return ``(category, subtype)`` from the crawled expected push, if any."""
+    root = str(contract.datalayer_root or "").strip()
+    expected = contract.expected_datalayer_push or {}
+    if not isinstance(expected, dict):
+        return "", ""
+    payload: Any = None
+    if root:
+        nested = expected.get(root)
+        if isinstance(nested, dict):
+            payload = nested
+    if not isinstance(payload, dict):
+        payload = expected
+    category = str(payload.get("category") or "").strip()
+    subtype = str(payload.get("subtype") or "").strip()
+    return category, subtype
 
-    Prefer the filter-key → site category map so a card_click row cannot inherit
-    a mismatched Button click / Close profile payload from a later modal push.
+
+def _expected_category_literals(contract: TrackingContract) -> List[str]:
+    """Literals used to gate listen-mode rules (site first, map as fallback).
+
+    Prefer the website's crawled ``category`` / ``subtype`` so Launch conditions
+    match live pushes (e.g. ``Dropdown`` / ``Dropdown menus``). Fall back to
+    ``SITE_CLICK_CATEGORY_BY_FILTER_KEY`` only when the expected push has neither.
     """
+    category, subtype = _site_category_fields_from_expected(contract)
+    literals: List[str] = []
+    seen: set[str] = set()
+    for value in (category, subtype):
+        key = value.lower()
+        if value and key not in seen:
+            literals.append(value)
+            seen.add(key)
+    if literals:
+        return literals
+
     filter_key = str(contract.interaction_filter_key or "").strip().lower()
     if filter_key:
         from core.contract.blueprint.defaults import site_click_category_literal
 
         mapped = site_click_category_literal(filter_key)
         if mapped:
-            return mapped
+            return [mapped]
+    return []
 
-    root = str(contract.datalayer_root or "").strip()
-    expected = contract.expected_datalayer_push or {}
-    if not isinstance(expected, dict):
-        return ""
-    if root:
-        payload = expected.get(root)
-        if isinstance(payload, dict):
-            return str(payload.get("category") or payload.get("subtype") or "").strip()
-    # Flat / clickInteraction event payloads.
-    return str(expected.get("category") or expected.get("subtype") or "").strip()
+
+def _expected_category_literal(contract: TrackingContract) -> str:
+    """Primary subtype/category literal for listen scope and inject push payloads."""
+    literals = _expected_category_literals(contract)
+    return literals[0] if literals else ""
 
 
 def _nested_root_js_expr(datalayer_root: str = "") -> str:
@@ -159,18 +187,28 @@ def _nested_root_js_expr(datalayer_root: str = "") -> str:
     )
 
 
-def _subtype_from_event_js(category_json: str, datalayer_root: str = "") -> str:
-    """JS that resolves subtype/category from nested or flat dataLayer pushes."""
+def _subtype_from_event_js(
+    allowed_literals: List[str],
+    datalayer_root: str = "",
+) -> str:
+    """JS that matches when live category or subtype equals any site/map literal."""
     root_expr = _nested_root_js_expr(datalayer_root)
+    allowed = [str(v).strip().lower() for v in allowed_literals if str(v).strip()]
+    if not allowed:
+        return "return false;"
+    allowed_json = json.dumps(allowed)
     return (
         "var data = event && (event.detail || event);\n"
         "if (!data) return false;\n"
         f"var root = {root_expr};\n"
-        "var subtype = String(\n"
-        "  (root && (root.category || root.subtype)) ||\n"
-        "  data.category || data.subtype || ''\n"
+        "var category = String(\n"
+        "  (root && root.category) || data.category || ''\n"
         ").toLowerCase();\n"
-        f"return subtype === {json.dumps(category_json.lower())};"
+        "var subtype = String(\n"
+        "  (root && root.subtype) || data.subtype || ''\n"
+        ").toLowerCase();\n"
+        f"var allowed = {allowed_json};\n"
+        "return allowed.indexOf(category) >= 0 || allowed.indexOf(subtype) >= 0;"
     )
 
 
@@ -185,13 +223,13 @@ def build_datalayer_push_condition_source(
     so only the heal row's subtype/category passes — prevents every rule sharing
     the same eventKey from firing together.
     """
-    category = _expected_category_literal(contract)
+    allowed = _expected_category_literals(contract)
     filter_key = str(contract.interaction_filter_key or "").strip().lower()
     datalayer_root = str(contract.datalayer_root or "").strip()
     element = element or {}
 
-    if category:
-        return _subtype_from_event_js(category, datalayer_root)
+    if allowed:
+        return _subtype_from_event_js(allowed, datalayer_root)
 
     href = str(element.get("href") or "").strip().lower()
     root_expr = _nested_root_js_expr(datalayer_root or "clickInteraction")
@@ -255,8 +293,8 @@ def build_heal_click_push_source(
     JavaScript for a Core Custom Code action that pushes the site-aligned
     data-layer clickInteraction payload when the audited element is clicked.
 
-    label is resolved from the clicked element at runtime; category uses the
-    blueprint literal so phone / WhatsApp / back-to-top rules stay distinct.
+    label is resolved from the clicked element at runtime; category/subtype
+    prefer the crawled site push, then the filter-key map as fallback.
     """
     raw_event = str(contract.datalayer_event_name or "").strip()
     root = str(contract.datalayer_root or "").strip() or "clickInteraction"

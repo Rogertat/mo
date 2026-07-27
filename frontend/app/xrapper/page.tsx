@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { CheckCircle, XCircle, Clock, Play, AlertTriangle, Search, Filter, ArrowDownWideNarrow, RotateCcw, Download, Eye } from "lucide-react"
 import { useEffect, useState, useMemo, useCallback } from "react"
-import { getProjects, type Project, type ProjectStage, type ProjectStatus, getXrapperValidatedProjectsCount } from "@/app/actions"
+import { getProjectsPage, type Project, type ProjectStage, getXrapperValidatedProjectsCount } from "@/app/actions"
 import { Input } from "@/components/ui/input" // Added Input import
 import { useNavigate } from "react-router-dom"
 import {
@@ -110,26 +110,17 @@ const displayAnalyticsToolLabel = (toolRaw: unknown): string => {
   return tool
 }
 
-const analyticsToolSearchText = (toolRaw: unknown): string => {
-  const tool = String(toolRaw ?? "").trim()
-  const lower = tool.toLowerCase()
-  if (
-    lower === "adobe experience platform web sdk" ||
-    lower.includes("experience platform web sdk") ||
-    lower.includes("aep web sdk") ||
-    lower === "adobe web sdk"
-  ) {
-    return `${lower} aep`
-  }
-  return lower
-}
+const PROJECT_STAGES: ProjectStage[] = ["Validate", "Complete"]
+const VALIDATE_STATUSES = ["Validated", "In Progress"] as const
 
 export default function XrapperPage() {
   const [projects, setProjects] = useState<Project[]>([])
+  const [statsProjects, setStatsProjects] = useState<Project[]>([])
   const [isProjectsLoading, setIsProjectsLoading] = useState(true)
   const navigate = useNavigate()
 
   const [searchTerm, setSearchTerm] = useState("")
+  const [debouncedSearch, setDebouncedSearch] = useState("")
   const [filterIndustry, setFilterIndustry] = useState("")
   const [filterPlatform, setFilterPlatform] = useState("")
   const [filterTool, setFilterTool] = useState("")
@@ -141,12 +132,77 @@ export default function XrapperPage() {
   const [validatedProjectsCount, setValidatedProjectsCount] = useState<number>(0)
   const [validationInitiatedCount, setValidationInitiatedCount] = useState<number>(0)
   const [isCountsLoading, setIsCountsLoading] = useState(true)
+  const [isStatsLoading, setIsStatsLoading] = useState(true)
 
   const { setCurrentMainStep, setCurrentSubStep } = useProgress()
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(5);
+  const [pageSize, setPageSize] = useState(10);
+  const [totalCount, setTotalCount] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(searchTerm), 300)
+    return () => clearTimeout(timer)
+  }, [searchTerm])
+
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [debouncedSearch, filterIndustry, filterPlatform, filterTool, filterStage, filterStatus, sortOrder])
+
+  const fetchProjectsPage = useCallback(async () => {
+    setIsProjectsLoading(true)
+    try {
+      const result = await getProjectsPage({
+        q: debouncedSearch || undefined,
+        industry: filterIndustry || undefined,
+        platform: filterPlatform || undefined,
+        analyticsTool: filterTool || undefined,
+        stage: filterStage || undefined,
+        includeStages: "Validate,Complete",
+        sort: sortOrder || "newest",
+        page: currentPage,
+        pageSize,
+      })
+      let pageProjects = result.projects
+      if (filterStatus) {
+        pageProjects = pageProjects.filter(
+          (project) => getValidateStatus(project.validateStatus) === filterStatus
+        )
+      }
+      setProjects(pageProjects)
+      setTotalCount(result.count)
+      setTotalPages(result.totalPages)
+    } finally {
+      setIsProjectsLoading(false)
+    }
+  }, [
+    debouncedSearch,
+    filterIndustry,
+    filterPlatform,
+    filterTool,
+    filterStage,
+    filterStatus,
+    sortOrder,
+    currentPage,
+    pageSize,
+  ])
+
+  const fetchStatsProjects = useCallback(async () => {
+    try {
+      const result = await getProjectsPage({
+        includeStages: "Validate,Complete",
+        pageSize: 500,
+        page: 1,
+      })
+      setStatsProjects(result.projects)
+    } catch {
+      setStatsProjects([])
+    } finally {
+      setIsStatsLoading(false)
+    }
+  }, [])
 
   // Validation API state
   const [validationResponse, setValidationResponse] = useState<ValidationResponse | null>(null)
@@ -231,50 +287,6 @@ export default function XrapperPage() {
     }
   }
 
-  // Helper function to filter eligible projects for Xrapper
-  const filterEligibleProjects = (fetchedProjects: Project[]) => {
-    return fetchedProjects.filter(project => {
-      const isEligible = project.stage === "Validate" || project.stage === "Complete";
-      console.log(`Project ${project.id} (${project.name}): stage=${project.stage}, eligible=${isEligible}`);
-      return isEligible;
-    });
-  };
-
-  // Helper function to log projects data
-  const logProjectsData = (projects: Project[], label: string) => {
-    console.log(label, projects.map(p => ({ id: p.id, name: p.name, stage: p.stage, status: p.status })));
-  };
-
-  // Helper function to log eligible projects
-  const logEligibleProjects = (projects: Project[]) => {
-    console.log(' Xrapper eligible projects (same as Auto-Tag):', projects.map(p => ({ id: p.id, name: p.name, stage: p.stage })));
-  };
-
-  // Helper function to fetch and process projects
-  const fetchAndProcessProjects = async () => {
-    console.log('🔄 Fetching projects for Xrapper dashboard...');
-    try {
-      const fetchedProjects = await getProjects();
-      logProjectsData(fetchedProjects, '📋 All fetched projects:');
-      
-      const xrapperEligibleProjects = filterEligibleProjects(fetchedProjects);
-      logEligibleProjects(xrapperEligibleProjects);
-      setProjects(xrapperEligibleProjects);
-    } finally {
-      setIsProjectsLoading(false)
-    }
-  };
-
-  // Helper function to refresh projects (used in broadcast listener)
-  const refreshProjectsData = async () => {
-    const fetchedProjects = await getProjects();
-    logProjectsData(fetchedProjects, '📋 Refreshed projects:');
-    
-    const xrapperEligibleProjects = filterEligibleProjects(fetchedProjects);
-    console.log(' Updated Xrapper eligible projects (same as Auto-Tag):', xrapperEligibleProjects.map(p => ({ id: p.id, name: p.name, stage: p.stage })));
-    setProjects(xrapperEligibleProjects);
-  };
-
   const fetchValidationCounts = useCallback(async () => {
     try {
       const counts = await getXrapperValidatedProjectsCount();
@@ -285,23 +297,26 @@ export default function XrapperPage() {
     }
   }, []);
 
-  // Helper function to handle broadcast messages
+  const refreshProjectsData = useCallback(async () => {
+    await Promise.all([fetchProjectsPage(), fetchStatsProjects(), fetchValidationCounts()])
+  }, [fetchProjectsPage, fetchStatsProjects, fetchValidationCounts])
+
   const handleBroadcastMessage = useCallback((event: MessageEvent) => {
-    console.log('📡 Xrapper dashboard received broadcast:', event.data);
     if (event.data.type === 'PROJECT_STATUS_UPDATED') {
-      console.log('🔄 Refreshing Xrapper dashboard due to status update...');
-      refreshProjectsData();
-      // Also refresh validation metrics
-      fetchValidationCounts();
+      void refreshProjectsData()
     }
-  }, [fetchValidationCounts]);
+  }, [refreshProjectsData]);
 
   useEffect(() => {
-    fetchAndProcessProjects();
+    void fetchProjectsPage()
+  }, [fetchProjectsPage])
+
+  useEffect(() => {
+    void fetchStatsProjects()
     setCurrentMainStep("xrapper");
     setCurrentSubStep("run-xrapper");
-    fetchValidationCounts();
-  }, [fetchValidationCounts, setCurrentMainStep, setCurrentSubStep]);
+    void fetchValidationCounts();
+  }, [fetchStatsProjects, fetchValidationCounts, setCurrentMainStep, setCurrentSubStep]);
 
   // Separate effect for testing Python connection when validationApi is ready
   useEffect(() => {
@@ -344,65 +359,31 @@ export default function XrapperPage() {
     };
   }, [refreshInterval]);
 
-  const filteredAndSortedProjects = useMemo(() => {
-    let currentProjects = [...projects]
-
-    // Apply search term
-    if (searchTerm) {
-      currentProjects = currentProjects.filter(
-        (project) =>
-          project.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          project.domain.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          analyticsToolSearchText(project.analyticsTool).includes(searchTerm.toLowerCase()),
-      )
-    }
-
-    // Apply filters
-    if (filterIndustry) {
-      currentProjects = currentProjects.filter((project) => project.industry === filterIndustry)
-    }
-    if (filterPlatform) {
-      currentProjects = currentProjects.filter((project) => project.platform === filterPlatform)
-    }
-    if (filterTool) {
-      currentProjects = currentProjects.filter((project) => project.analyticsTool === filterTool)
-    }
-    if (filterStage) {
-      currentProjects = currentProjects.filter((project) => project.stage === filterStage)
-    }
-    if (filterStatus) {
-      currentProjects = currentProjects.filter(
-        (project) => getValidateStatus(project.validateStatus) === filterStatus
-      )
-    }
-
-    // Apply sort
-    if (sortOrder === "newest") {
-      currentProjects.sort((a, b) => new Date(b.createdDate).getTime() - new Date(a.createdDate).getTime())
-    } else if (sortOrder === "oldest") {
-      currentProjects.sort((a, b) => new Date(a.createdDate).getTime() - new Date(b.createdDate).getTime())
-    }
-
-    return currentProjects
-  }, [projects, searchTerm, filterIndustry, filterPlatform, filterTool, filterStage, filterStatus, sortOrder])
-
-  // Extract unique values for filter options
-  const uniqueIndustries = useMemo(() => [...new Set(projects.map((p) => p.industry).filter((industry): industry is string => Boolean(industry)))], [projects])
-  const uniquePlatforms = useMemo(() => [...new Set(projects.map((p) => p.platform))], [projects])
-  const uniqueTools = useMemo(() => [...new Set(projects.map((p) => p.analyticsTool))], [projects])
-  const uniqueStages = useMemo(() => [...new Set(projects.map((p) => p.stage))], [projects])
-  const uniqueStatuses = useMemo(
-    () => [...new Set(projects.map((p) => getValidateStatus(p.validateStatus)))],
-    [projects]
-  )
+  const uniqueIndustries = useMemo(() => {
+    const values = projects.map((p) => p.industry).filter((industry): industry is string => Boolean(industry))
+    if (filterIndustry) values.push(filterIndustry)
+    return [...new Set(values)]
+  }, [projects, filterIndustry])
+  const uniquePlatforms = useMemo(() => {
+    const values = projects.map((p) => p.platform).filter(Boolean)
+    if (filterPlatform) values.push(filterPlatform)
+    return [...new Set(values)]
+  }, [projects, filterPlatform])
+  const uniqueTools = useMemo(() => {
+    const values = projects.map((p) => p.analyticsTool).filter(Boolean)
+    if (filterTool) values.push(filterTool)
+    return [...new Set(values)]
+  }, [projects, filterTool])
+  const uniqueStages = PROJECT_STAGES
+  const uniqueStatuses = VALIDATE_STATUSES
 
   const dashboardStats = useMemo(() => {
     const now = new Date()
     const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
 
-    const validated = projects.filter((p) => getValidateStatus(p.validateStatus) === "Validated")
-    const inProgress = projects.filter((p) => getValidateStatus(p.validateStatus) === "In Progress")
-    const actionNeeded = projects.filter(
+    const validated = statsProjects.filter((p) => getValidateStatus(p.validateStatus) === "Validated")
+    const inProgress = statsProjects.filter((p) => getValidateStatus(p.validateStatus) === "In Progress")
+    const actionNeeded = statsProjects.filter(
       (p) => p.stage === "Validate" && getValidateStatus(p.validateStatus) === "In Progress"
     )
 
@@ -417,7 +398,7 @@ export default function XrapperPage() {
       inProgress: inProgress.length,
       actionNeeded: actionNeeded.length,
     }
-  }, [projects])
+  }, [statsProjects])
 
   const validateActionButtonClass =
     "border-primary/30 text-primary hover:bg-primary/5 hover:text-primary disabled:opacity-50"
@@ -426,22 +407,6 @@ export default function XrapperPage() {
     setFilterStatus((prev) => (prev === status ? "" : status))
     setCurrentPage(1)
   }
-
-  // Calculate paginated projects
-  const paginatedProjects = useMemo(() => {
-    const startIdx = (currentPage - 1) * pageSize;
-    return filteredAndSortedProjects.slice(startIdx, startIdx + pageSize);
-  }, [filteredAndSortedProjects, currentPage, pageSize]);
-
-  // Calculate total pages
-  const totalPages = Math.ceil(filteredAndSortedProjects.length / pageSize) || 1;
-
-  // Reset to first page if filters/search change and current page is out of range
-  useEffect(() => {
-    if (currentPage > totalPages) {
-      setCurrentPage(1);
-    }
-  }, [filteredAndSortedProjects, totalPages]);
 
   return (
     <div className="flex-1 space-y-6 overflow-x-hidden p-4 pt-6 md:p-8 max-w-full">
@@ -508,7 +473,7 @@ export default function XrapperPage() {
             <Clock className="h-6 w-6 text-[#6B7280]" strokeWidth={1.5} />
           </div>
           <StatCardValue
-            isLoading={isProjectsLoading}
+            isLoading={isStatsLoading}
             value={dashboardStats.inProgress}
             className="mt-3 text-3xl font-extrabold leading-tight text-[#202124]"
           />
@@ -538,7 +503,7 @@ export default function XrapperPage() {
             <AlertTriangle className="h-6 w-6 text-[#F59E0B]" strokeWidth={1.5} />
           </div>
           <StatCardValue
-            isLoading={isProjectsLoading}
+            isLoading={isStatsLoading}
             value={dashboardStats.actionNeeded}
             className="mt-3 text-3xl font-extrabold leading-tight text-[#202124]"
           />
@@ -983,14 +948,14 @@ export default function XrapperPage() {
                     Loading projects...
                   </TableCell>
                 </TableRow>
-              ) : paginatedProjects.length === 0 ? (
+              ) : projects.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
                     No projects found
                   </TableCell>
                 </TableRow>
               ) : (
-                paginatedProjects.map((project) => (
+                projects.map((project) => (
                   <TableRow key={project.id} className="border-b border-[#E8ECEF] hover:bg-[#F8F9FA]">
                     <TableCell className="px-5 py-3.5 font-medium text-[#202124]">{project.name}</TableCell>
                     <TableCell className="px-5 py-3.5 text-left text-[13px] text-[#5F6368]">
@@ -1077,11 +1042,11 @@ export default function XrapperPage() {
           </Table>
         </div>
         {/* Pagination Controls */}
-        {!isProjectsLoading && filteredAndSortedProjects.length > 0 && (
+        {!isProjectsLoading && totalCount > 0 && (
           <ProjectPagination
             currentPage={currentPage}
             totalPages={totalPages}
-            totalCount={filteredAndSortedProjects.length}
+            totalCount={totalCount}
             pageSize={pageSize}
             onPageChange={setCurrentPage}
             onPageSizeChange={(size) => {

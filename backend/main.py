@@ -135,6 +135,8 @@ def _import_controller(module_name: str):
 
 
 adobe_aep_routes = _import_controller("adobe_aep_controller")
+app_integration_routes = _import_controller("app_integration_controller")
+white_label_routes = _import_controller("white_label_controller")
 audit_interaction_filter_routes = _import_controller("audit_interaction_filter_controller")
 autotag_routes = _import_controller("autotag_controller")
 base_routes = _import_controller("base_controller")
@@ -948,9 +950,14 @@ if routers_available:
         diagnosis_routes,
         deploy_credentials_routes,
         deploy_request_routes,
+        app_integration_routes,
+        white_label_routes,
     ):
         if _routes is not None:
             app.include_router(_routes.router)
+            public_router = getattr(_routes, "public_router", None)
+            if public_router is not None:
+                app.include_router(public_router)
     logger.info(" Base routers included successfully")
     _agent_dbg(
         "H3",

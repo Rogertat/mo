@@ -34,11 +34,13 @@ logger = logging.getLogger(__name__)
 SESSION_CREDENTIALS_TTL = timedelta(hours=24)
 
 CREDENTIALS_REQUIRED_DETAIL = (
-    "Adobe credentials required — enter them for this session to run heals or rollbacks"
+    "Platform integration is not connected. Open Configuration → App Integrations "
+    "to connect Adobe Launch or Adobe Experience Platform, then retry."
 )
 
 CREDENTIALS_INVALID_DETAIL = (
-    "Adobe credentials are invalid — re-enter Client ID and Client Secret for this session"
+    "Adobe credentials in App Integrations are invalid — update Client ID and "
+    "Client Secret under Configuration → App Integrations."
 )
 
 # Fields that must be non-empty for a session entry to be storable.
@@ -143,25 +145,19 @@ def reject_invalid_session_credentials(user_id: Optional[int]) -> None:
 
 
 def resolve_deploy_credentials(
-    user: Any, schema_details: Optional[Dict[str, Any]] = None
+    user: Any,
+    schema_details: Optional[Dict[str, Any]] = None,
+    *,
+    db: Any = None,
+    platform: str = "adobe_launch",
 ) -> AdobeCredentials:
-    """Credential resolution for heal/rollback runs — session store first, saved connection second.
+    """Credential resolution for heal/rollback — App Integrations first.
 
-    The session store stays the RUNTIME source (secrets live in process memory, never written to
-    the DB by the heal flow, cleared on logout). But when it is empty and the admin has already
-    connected this platform, the target config's saved connection hydrates it silently instead of
-    re-prompting: the backend's memory is wiped by every restart, and re-typing credentials that
-    the connect form already stored is friction with no security gain — every caller here is
-    admin-only, and that admin can read the same connection anyway (product owner's call,
-    2026-07-14, after the dialog reappeared on each restart).
-
-    The 428 + credentials dialog remain the fallback for a config whose saved connection carries
-    no usable secret material. ``company_id`` is still backfilled from the schema when the session
-    entry lacks it (deployment context, not a secret).
-
-    Prefer a plain ``int`` user id from the caller — after ``db.commit()`` / ``close_read_session``
-    the ORM ``UserDB`` may be expired or detached and ``getattr(user, "id")`` raises
-    DetachedInstanceError.
+    Order:
+      1. Configuration → App Integrations (single source of truth)
+      2. Per-login session store (legacy / in-process cache)
+      3. Hydrate from project schema (backward-compat during migration)
+      4. HTTP 428 pointing at App Integrations
     """
     if isinstance(user, int):
         user_id = user
@@ -169,6 +165,61 @@ def resolve_deploy_credentials(
         user_id = None
     else:
         user_id = getattr(user, "id", None)
+
+    # 1) App Integrations (authoritative)
+    if db is not None:
+        try:
+            from core.configuration.platform_credentials import (
+                get_connected_credentials,
+                merge_schema_with_integration,
+            )
+
+            integration_creds = get_connected_credentials(db, platform)
+            if integration_creds:
+                merged = merge_schema_with_integration(schema_details, integration_creds)
+                if user_id is not None:
+                    try:
+                        store_deploy_credentials(int(user_id), merged)
+                    except HTTPException:
+                        # Incomplete integration payload — fall through
+                        pass
+                    else:
+                        logger.info(
+                            "Hydrated deploy-credentials session for user %s from App Integrations (%s)",
+                            user_id,
+                            platform,
+                        )
+                        try:
+                            from core.configuration.platform_credentials import (
+                                log_heal_connection,
+                            )
+
+                            log_heal_connection(
+                                platform,
+                                integration_creds,
+                                phase="resolve_deploy_credentials",
+                                extra={"user_id": user_id, "source": "app_integrations"},
+                            )
+                        except Exception:  # noqa: BLE001
+                            pass
+                        with _guard:
+                            entry = _store.get(int(user_id))
+                        if entry:
+                            credentials: AdobeCredentials = entry["credentials"]
+                            if not credentials.company_id:
+                                schema_company = str(merged.get("company_id") or "").strip()
+                                if schema_company:
+                                    credentials = credentials.model_copy(
+                                        update={"company_id": schema_company}
+                                    )
+                            return credentials
+                # No user session — return credentials directly from integration
+                return parse_deploy_credentials(merged)
+        except HTTPException:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("App Integrations credential lookup failed: %s", exc)
+
     entry = None
     if user_id is not None:
         with _guard:
@@ -180,7 +231,7 @@ def resolve_deploy_credentials(
         try:
             store_deploy_credentials(int(user_id), schema_details)
         except HTTPException:
-            pass  # saved connection has no usable secret material -> fall through to the dialog
+            pass  # saved connection has no usable secret material -> fall through
         else:
             logger.info(
                 "Hydrated deploy-credentials session for user %s from the saved connection",
@@ -191,7 +242,7 @@ def resolve_deploy_credentials(
     if not entry:
         raise HTTPException(status_code=428, detail=CREDENTIALS_REQUIRED_DETAIL)
 
-    credentials: AdobeCredentials = entry["credentials"]
+    credentials = entry["credentials"]
     if not credentials.company_id and isinstance(schema_details, dict):
         schema_company = str(schema_details.get("company_id") or "").strip()
         if schema_company:

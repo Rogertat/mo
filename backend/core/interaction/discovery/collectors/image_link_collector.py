@@ -17,6 +17,34 @@ IMAGE_LINK_SELECTOR = (
     '[role="button"]:has(img[src]), [role="link"]:has(img[src])'
 )
 
+# Sites like xerabankaep use .animate-on-scroll { opacity: 0 } until IntersectionObserver
+# adds .visible. Playwright then treats lower-row cards as not visible, so only the first
+# leadership row (e.g. Arun/Priya) enters inventory while Rajiv/Sunita are skipped.
+_REVEAL_SCROLL_ANIMATED_TARGETS_JS = """
+() => {
+  document.querySelectorAll('.animate-on-scroll:not(.visible)').forEach((el) => {
+    el.classList.add('visible');
+  });
+  document.querySelectorAll('[data-filter-group]').forEach((group) => {
+    const targetSelector = group.getAttribute('data-filter-target');
+    if (!targetSelector) return;
+    document.querySelectorAll(targetSelector).forEach((item) => {
+      item.style.display = '';
+    });
+  });
+}
+"""
+
+
+async def prepare_page_for_image_discovery(page) -> None:
+    """Reveal scroll-animated / filter-hidden image controls before discovery or probe."""
+    if page is None:
+        return
+    try:
+        await page.evaluate(_REVEAL_SCROLL_ANIMATED_TARGETS_JS)
+    except Exception as exc:
+        logger.debug("image discovery page prep failed: %s", exc)
+
 
 async def _visible_items(locator, limit: int) -> List[Any]:
     count = await locator.count()
@@ -85,6 +113,7 @@ async def collect_image_link_candidates(
         return []
 
     _ = page_url
+    await prepare_page_for_image_discovery(page)
     candidates: List[RawInteractionCandidate] = []
     locator = page.locator(IMAGE_LINK_SELECTOR)
     items = await _visible_items(locator, MAX_IMAGE_CLICKS)

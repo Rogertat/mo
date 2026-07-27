@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useMemo } from "react"
+import { useState, useEffect, useMemo, useCallback, useRef } from "react"
 import { useNavigate } from "react-router-dom"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -60,6 +60,7 @@ import {
 } from "@/lib/audit-reaudit-dialog-types"
 import { buildAuditResultsPageUrl } from "@/lib/audit-multi-platform"
 import type { AuditType } from "@/lib/audit-api"
+import { buildAuditDashboardRows } from "@/lib/audit-dashboard-rows"
 import { isRunningDbStatus } from "@/lib/audit-project-status"
 import {
   anySourceIndicatesAepWebSdk,
@@ -100,9 +101,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const { toast } = useToast()
   // Approval gate: viewers observe everything read-only — no run/schedule/cancel.
   const isViewerUser = isViewerRole(getStoredUserRole())
-  // Commented out - summary feature not currently used (referenced in commented-out UI sections)
-  // const [summary, setSummary] = useState<AnalyticsPresenceAuditSummary | null>(null)
-  // const [loadingSummary, setLoadingSummary] = useState(true)
   const [platformFilter, setPlatformFilter] = useState<string>("all")
   const [analyticsToolFilter, setAnalyticsToolFilter] = useState<string>("")
   const [statusFilter, setStatusFilter] = useState<string>("all-status")
@@ -110,6 +108,25 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const [healthSort, setHealthSort] = useState<"none" | "asc" | "desc">("none")
   const [sortOrder, setSortOrder] = useState<"newest" | "oldest" | "">("")
   const [searchTerm, setSearchTerm] = useState<string>("")
+  const [debouncedSearch, setDebouncedSearch] = useState<string>("")
+  const [tableRows, setTableRows] = useState<AuditProjectItem[]>([])
+  const [totalCount, setTotalCount] = useState(0)
+  const [isTableLoading, setIsTableLoading] = useState(true)
+  const [serverSummary, setServerSummary] = useState<{
+    completed: number
+    completedThisMonth: number
+    yetToStart: number
+    cancelled: number
+    cancelledThisQuarter: number
+    actionNeeded: number
+  }>({
+    completed: 0,
+    completedThisMonth: 0,
+    yetToStart: 0,
+    cancelled: 0,
+    cancelledThisQuarter: 0,
+    actionNeeded: 0,
+  })
   const [cancellingAudit, setCancellingAudit] = useState<string | null>(null)
   const [showCancelDialog, setShowCancelDialog] = useState<boolean>(false)
   const [projectToCancel, setProjectToCancel] = useState<AuditProjectItem | null>(null)
@@ -118,6 +135,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const [expandedProjects, setExpandedProjects] = useState<Set<number>>(new Set())
   const [currentPage, setCurrentPage] = useState<number>(1)
   const [pageSize, setPageSize] = useState<number>(10)
+  const refreshTokenRef = useRef(0)
   const [showControllerDialog, setShowControllerDialog] = useState<boolean>(false)
   const [showSchedulerLockedDialog, setShowSchedulerLockedDialog] = useState<boolean>(false)
   const [isSchedulerLockedForUser, setIsSchedulerLockedForUser] = useState<boolean>(false)
@@ -135,7 +153,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const [controllerRunAtError, setControllerRunAtError] = useState<string>("")
   const [controllerScheduleFilter, setControllerScheduleFilter] = useState<"all" | "active" | "inactive">("all")
   const [controllerSchedulesPage, setControllerSchedulesPage] = useState<number>(1)
-  const [controllerSchedulesPageSize] = useState<number>(5)
+  const [controllerSchedulesPageSize] = useState<number>(10)
   const [controllerSchedulesTotalPages, setControllerSchedulesTotalPages] = useState<number>(1)
   const [controllerSchedulesTotalCount, setControllerSchedulesTotalCount] = useState<number>(0)
   const [detectedAuditTypesByProject, setDetectedAuditTypesByProject] = useState<Record<string, string[]>>({})
@@ -274,121 +292,108 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     }
   }, [])
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(searchTerm.trim()), 300)
+    return () => window.clearTimeout(timer)
+  }, [searchTerm])
+
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [debouncedSearch, platformFilter, analyticsToolFilter, statusFilter, actionNeededFilter, healthSort, sortOrder, pageSize])
+
+  const normalizeAuditType = useCallback((value: unknown): AuditType | "" => {
+    return normalizeAuditTypeValue(value) as AuditType | ""
+  }, [])
+
+  const loadDashboardPage = useCallback(async () => {
+    const token = ++refreshTokenRef.current
+    setIsTableLoading(true)
+    try {
+      let persistedAuditTypeBySession: Record<string, string> = {}
+      try {
+        const raw = localStorage.getItem("audit_type_by_session_id")
+        const parsed = raw ? JSON.parse(raw) : {}
+        persistedAuditTypeBySession = parsed && typeof parsed === "object" ? parsed : {}
+      } catch {
+        persistedAuditTypeBySession = {}
+      }
+
+      let sort = "newest"
+      if (healthSort === "asc") sort = "health_asc"
+      else if (healthSort === "desc") sort = "health_desc"
+      else if (sortOrder === "oldest") sort = "oldest"
+      else if (sortOrder === "newest") sort = "newest"
+
+      const dashboard = await AuditApiService.getAuditDashboard({
+        // Backend expands projects into audit-run rows, then applies page/page_size
+        // on those rows (so Show: 10 means 10 table rows, not 10 projects).
+        per_project_limit: 30,
+        page: currentPage,
+        page_size: pageSize,
+        q: debouncedSearch || undefined,
+        platform: platformFilter !== "all" ? platformFilter : undefined,
+        analytics_tool: analyticsToolFilter || undefined,
+        status: actionNeededFilter ? undefined : statusFilter,
+        action_needed: actionNeededFilter || undefined,
+        sort,
+      })
+      if (token !== refreshTokenRef.current) return
+
+      const list = Array.isArray(dashboard?.projects) ? dashboard.projects : []
+      // The backend already expanded projects into one-item-per-audit-run rows
+      // (via _expand_dashboard_audit_runs). Use latestOnly:true so buildAuditDashboardRows
+      // picks exactly the single audit attached to each item — no further multiplication.
+      const rows = buildAuditDashboardRows(list, normalizeAuditType, persistedAuditTypeBySession, {
+        latestOnly: true,
+      })
+      setTableRows(rows as AuditProjectItem[])
+      setTotalCount(Number(dashboard?.count ?? rows.length) || 0)
+      const summary = dashboard?.summary || {}
+      setServerSummary({
+        completed: Number(summary.completed ?? 0),
+        completedThisMonth: Number(summary.completed_this_month ?? 0),
+        yetToStart: Number(summary.yet_to_start ?? 0),
+        cancelled: Number(summary.cancelled ?? 0),
+        cancelledThisQuarter: Number(summary.cancelled_this_quarter ?? 0),
+        actionNeeded: Number(summary.action_needed ?? 0),
+      })
+    } catch (err) {
+      if (token !== refreshTokenRef.current) return
+      console.error("Error loading audit dashboard page:", err)
+      setTableRows([])
+      setTotalCount(0)
+    } finally {
+      if (token === refreshTokenRef.current) {
+        setIsTableLoading(false)
+      }
+    }
+  }, [
+    currentPage,
+    pageSize,
+    debouncedSearch,
+    platformFilter,
+    analyticsToolFilter,
+    statusFilter,
+    actionNeededFilter,
+    healthSort,
+    sortOrder,
+    normalizeAuditType,
+  ])
+
+  useEffect(() => {
+    void loadDashboardPage()
+  }, [loadDashboardPage])
+
+  const refreshDashboard = useCallback(() => {
+    void loadDashboardPage()
+    if (onProjectRefresh) onProjectRefresh()
+  }, [loadDashboardPage, onProjectRefresh])
+
   // Filter projects based on selected filters
-  const getFilteredProjects = () => {
-    const filtered = projects.filter((project: any) => {
-      // Only show projects with production URLs
-      if (!project.project_domain_url) {
-        return false
-      }
+  const getFilteredProjects = () => tableRows
 
-      // Only show projects once an analytics tool has been detected/selected.
-      // This prevents "Adobe Analytics" (or any default) from showing while detection is in progress.
-      if (!project.project_analytics_tool) {
-        return false
-      }
-      
-      // Search filter
-      if (searchTerm) {
-        const searchLower = searchTerm.toLowerCase()
-        const projectName = (project.title || project.project_name || '').toLowerCase()
-        const analyticsTool = (project.project_analytics_tool || '').toLowerCase()
-        const platform = (project.project_platform || '').toLowerCase()
-        if (!projectName.includes(searchLower) && 
-            !analyticsTool.includes(searchLower) && 
-            !platform.includes(searchLower)) {
-          return false
-        }
-      }
-      
-      // Platform filter
-      const platformMatch = platformFilter === "all" || 
-        (platformFilter === "web" && (project.project_platform === "Web" || !project.project_platform)) ||
-        (platformFilter === "mobile" && project.project_platform === "Mobile")
-      
-      // Analytics Tool filter
-      const matchesAnalyticsToolFilter = (projectToolRaw: unknown, filter: string): boolean => {
-        if (!filter) return true
-        const projectTool = String(projectToolRaw || "").trim().toLowerCase()
-        const f = String(filter || "").trim().toLowerCase()
-
-        if (f === "google tag manager") return projectTool.includes("google tag manager") || projectTool === "gtm"
-        if (f === "adobe experience platform web sdk") return projectTool.includes("web sdk") || projectTool.includes("aep")
-        if (f === "adobe analytics") return projectTool.includes("adobe analytics")
-        if (f === "no analytics") return projectTool.includes("no analytics")
-
-        // Fallback: exact match on raw value
-        return String(projectToolRaw || "") === filter
-      }
-
-      const analyticsToolMatch = matchesAnalyticsToolFilter(
-        project.project_analytics_tool,
-        analyticsToolFilter
-      )
-      
-      // Status filter
-      const projectStatus = getResolvedProjectStatus(project)
-      
-      // Handle "Action needed" filter (Completed projects with health_score < 60)
-      if (actionNeededFilter) {
-        const actionNeededMatch = projectStatus === 'Completed' && 
-          project.latest_health_score !== undefined && 
-          project.latest_health_score !== null && 
-          project.latest_health_score < 60
-        return platformMatch && analyticsToolMatch && actionNeededMatch
-      }
-      
-      const statusMatch = statusFilter === "all-status" ||
-        (statusFilter === "completed" && projectStatus === "Completed") ||
-        (statusFilter === "yet-to-start" && projectStatus === "Yet to start") ||
-        (statusFilter === "in-progress" && projectStatus === "In Progress") ||
-        (statusFilter === "cancelled" && projectStatus === "Cancelled") ||
-        (statusFilter === "failed" && projectStatus === "Failed")
-      
-      return platformMatch && analyticsToolMatch && statusMatch
-    })
-
-    // Apply general sort order (by created date) if health sort is not active
-    if (healthSort === "none" && sortOrder) {
-      const sorted = [...filtered].sort((a, b) => {
-        const dateA = (a as any).created_date ? new Date((a as any).created_date).getTime() : 0
-        const dateB = (b as any).created_date ? new Date((b as any).created_date).getTime() : 0
-        return sortOrder === "newest" ? dateB - dateA : dateA - dateB
-      })
-      return sorted
-    }
-
-    // Apply health score sorting
-    if (healthSort !== "none") {
-      const getHealthScore = (p: any) => {
-        const hasAuditData = p.latest_status && p.latest_status !== 'Yet to start'
-        if (!hasAuditData) return -1 // ensure non-audited sink to bottom
-        const score = Number(p.latest_health_score ?? p.xdr_status ?? -1)
-        return Number.isFinite(score) ? score : -1
-      }
-
-      const sorted = [...filtered].sort((a, b) => {
-        const sa = getHealthScore(a)
-        const sb = getHealthScore(b)
-        if (sa === -1 && sb === -1) return 0
-        if (sa === -1) return 1 // a to bottom
-        if (sb === -1) return -1 // b to bottom
-        return healthSort === 'asc' ? sa - sb : sb - sa
-      })
-
-      return sorted
-    }
-
-    return filtered
-  }
-
-  // Get paginated projects
-  const getPaginatedProjects = () => {
-    const filtered = getFilteredProjects()
-    const startIndex = (currentPage - 1) * pageSize
-    const endIndex = startIndex + pageSize
-    return filtered.slice(startIndex, endIndex)
-  }
+  // Get paginated projects (already server-paged)
+  const getPaginatedProjects = () => tableRows
 
   // Extract unique analytics tools for filter
   const FIXED_ANALYTICS_TOOL_FILTERS = [
@@ -400,7 +405,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
   const uniqueAnalyticsTools = Array.from(
     new Set(
-      projects
+      [...tableRows, ...projects]
         .map((p: any) => p.project_analytics_tool)
         .filter((tool): tool is string => Boolean(tool))
     )
@@ -410,39 +415,10 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     new Set<string>([...FIXED_ANALYTICS_TOOL_FILTERS, ...uniqueAnalyticsTools])
   )
 
-  const dashboardStats = useMemo(() => {
-    const now = new Date()
-    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
-    const quarterStart = new Date(now.getFullYear(), Math.floor(now.getMonth() / 3) * 3, 1)
+  const dashboardStats = useMemo(() => serverSummary, [serverSummary])
 
-    const completed = projects.filter((p) => getResolvedProjectStatus(p) === "Completed")
-    const yetToStart = projects.filter((p) => getResolvedProjectStatus(p) === "Yet to start")
-    const cancelled = projects.filter((p) => getResolvedProjectStatus(p) === "Cancelled")
-    const actionNeeded = projects.filter(
-      (p) =>
-        getResolvedProjectStatus(p) === "Completed" &&
-        Number(p.latest_health_score ?? 100) < 60
-    )
-
-    const completedThisMonth = completed.filter((p) => {
-      if (!p.created_date) return false
-      return new Date(String(p.created_date)) >= monthStart
-    }).length
-
-    const cancelledThisQuarter = cancelled.filter((p) => {
-      if (!p.created_date) return false
-      return new Date(String(p.created_date)) >= quarterStart
-    }).length
-
-    return {
-      completed: completed.length,
-      completedThisMonth,
-      yetToStart: yetToStart.length,
-      cancelled: cancelled.length,
-      cancelledThisQuarter,
-      actionNeeded: actionNeeded.length,
-    }
-  }, [projects])
+  const tableLoading = isLoading || isTableLoading
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize) || 1)
 
   const auditActionButtonClass =
     "border-primary/30 text-primary hover:bg-primary/5 hover:text-primary disabled:opacity-50"
@@ -631,9 +607,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
   // Handle dev/test URLs dialog success
   const handleDevTestUrlsSuccess = () => {
-    if (onProjectRefresh) {
-      onProjectRefresh()
-    }
+    refreshDashboard()
   }
 
   // Toggle project expansion
@@ -733,6 +707,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       if (onProjectRefresh) {
         onProjectRefresh()
       }
+      void loadDashboardPage()
     } catch (error: unknown) {
       const errorMessage =
         error instanceof Error ? error.message : "Failed to cancel diagnosis"
@@ -969,7 +944,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     try {
       await AuditApiService.runAuditScheduleNow(schedule.id)
       await loadProjectSchedules(schedule.project_id, controllerSchedulesPage, controllerScheduleFilter)
-      if (onProjectRefresh) onProjectRefresh()
+      refreshDashboard()
       toast({
         title: "Audit started",
         description: "Scheduled audit triggered successfully.",
@@ -1804,7 +1779,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               {(() => {
                 const filteredProjects = getFilteredProjects()
                 const paginatedProjects = getPaginatedProjects()
-                if (isLoading) {
+                if (tableLoading) {
                   return (
                     <TableRow>
                       <TableCell colSpan={9} className="text-center py-8 text-muted-foreground">
@@ -1844,16 +1819,13 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         </div>
         {/* Pagination Controls */}
         {(() => {
-          const filteredProjects = getFilteredProjects()
-          const totalPages = Math.ceil(filteredProjects.length / pageSize) || 1
-          
-          if (filteredProjects.length === 0) return null
+          if (totalCount === 0) return null
           
           return (
             <ProjectPagination
               currentPage={currentPage}
               totalPages={totalPages}
-              totalCount={filteredProjects.length}
+              totalCount={totalCount}
               pageSize={pageSize}
               onPageChange={setCurrentPage}
               onPageSizeChange={(newSize) => {
