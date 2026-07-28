@@ -239,6 +239,53 @@ def test_resolve_recipe_exact_alias_keyword_and_none():
     assert resolve_aep_recipe("") is None
 
 
+def test_resolve_cdp_aep_websdk_page_load_scenario():
+    """Nodriver CDP emits ``cdp_aep_websdk_page_load`` — must map to page-view recipe.
+
+    Regression: keyword table only had page_view*, so Auto Heal skipped the row with
+    'missing element context or no matching recipe'.
+    """
+    from core.heal.aep.plan import resolve_aep_recipe, stamp_heal_supported
+
+    assert resolve_aep_recipe("cdp_aep_websdk_page_load") == "aep_page_view"
+    assert resolve_aep_recipe(
+        "cdp_aep_websdk_unknown_signal",
+        interaction_filter_key="page_load",
+    ) == "aep_page_view"
+    assert resolve_aep_recipe("cdp_aep_websdk_button_click_2") == "aep_button_click_tracking"
+    assert resolve_aep_recipe("cdp_aep_websdk_scroll") == "aep_scroll_depth"
+
+    plan = build_aep_heal_plan(
+        {},
+        {
+            "scenario_ids": ["cdp_aep_websdk_page_load"],
+            "heal_rows": [
+                {
+                    "scenario_id": "cdp_aep_websdk_page_load",
+                    "interaction_filter_key": "page_load",
+                    "scenario_title": "AEP Web SDK Page Load",
+                }
+            ],
+        },
+    )
+    assert plan["skipped_scenarios"] == []
+    assert len(plan["fixes"]) == 1
+    assert plan["fixes"][0]["scenario_id"] == "cdp_aep_websdk_page_load"
+    assert plan["fixes"][0]["recipe_id"] == "aep_page_view"
+    assert plan["fixes"][0]["trigger"] == "pageload"
+
+    stamped = stamp_heal_supported(
+        [
+            {
+                "scenario_id": "cdp_aep_websdk_page_load",
+                "interaction_filter_key": "page_load",
+                "status": "FAIL",
+            }
+        ]
+    )
+    assert stamped[0]["heal_supported"] is True
+
+
 def test_build_plan_heals_variant_label():
     plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_click_tracking_classified"]})
     assert len(plan["fixes"]) == 1

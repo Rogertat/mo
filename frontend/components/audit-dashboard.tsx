@@ -559,7 +559,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         const latestAudit = audits[0];
         const auditGroupId = String(latestAudit.audit_group_id || latestAudit.technical_details?.audit_group_id || "").trim() || undefined
 
-        const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL"];
+        const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "UNKNOWN"];
         const isCompleted = latestAudit.overall_status && completedStatuses.includes(latestAudit.overall_status.toUpperCase());
 
         navigate(

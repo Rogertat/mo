@@ -590,7 +590,14 @@ function usesScopedInteractionMetadata(auditType: string): boolean {
   const normalized = String(auditType || "")
     .trim()
     .toLowerCase()
-  return normalized === "aep_websdk" || normalized === "aep" || normalized === "gtm"
+  return (
+    normalized === "aep_websdk" ||
+    normalized === "aep" ||
+    normalized === "gtm" ||
+    normalized === "launch" ||
+    normalized === "adobe_launch" ||
+    normalized === "adobe"
+  )
 }
 
 const AEP_CLICK_FILTER_KEYS = new Set([
@@ -668,6 +675,20 @@ function resolveAepEventFromFilterKey(
   return null
 }
 
+function resolveAdobeLaunchEventLabel(filterKey: string): string | null {
+  const key = String(filterKey || "").trim().toLowerCase()
+  if (!key) return null
+  const rawLabel = getFilterKeyLabelSync(key)
+  const label =
+    !rawLabel || rawLabel === "Unclassified"
+      ? ""
+      : rawLabel === key || rawLabel.includes("_")
+        ? key.replace(/_/g, " ").replace(/\b\w/g, (m) => m.toUpperCase())
+        : rawLabel
+  if (!label || label === "Unclassified") return null
+  return `Adobe Analytics ${label}`
+}
+
 function looksLikeAepXdmEventName(name: string): boolean {
   const n = String(name || "").trim().toLowerCase()
   if (!n) return false
@@ -687,6 +708,10 @@ export function resolveExpectedEventNameForRow(
   const normalizedType = String(auditType || "").trim().toLowerCase()
   const isGtm = normalizedType === "gtm"
   const isAep = normalizedType === "aep_websdk" || normalizedType === "aep"
+  const isAdobe =
+    normalizedType === "launch" ||
+    normalizedType === "adobe_launch" ||
+    normalizedType === "adobe"
 
   const filterKey =
     String(row.interaction_filter_key || "").trim().toLowerCase() ||
@@ -722,6 +747,11 @@ export function resolveExpectedEventNameForRow(
       }
       return aepEvent
     }
+  }
+
+  if (isAdobe && filterKey) {
+    const adobeLabel = resolveAdobeLaunchEventLabel(filterKey)
+    if (adobeLabel) return adobeLabel
   }
 
   if (contractName) return contractName
@@ -766,12 +796,15 @@ export function resolveExpectedEventNameForRow(
 
   const scenarioId = String(row.scenario_id || "").toLowerCase()
   if (scenarioId.includes("scroll")) {
-    return isAep ? "web.webinteraction.scroll" : "scroll"
+    if (isAep) return "web.webinteraction.scroll"
+    if (isAdobe) return "Adobe Analytics Scroll"
+    return "scroll"
   }
   if (scenarioId.includes("form")) {
     if (isAep) {
       return resolveAepFormEventFromScenarioId(scenarioId)
     }
+    if (isAdobe) return "Adobe Analytics Form"
     if (scenarioId.includes("load")) return "formLoad"
     if (scenarioId.includes("validation")) return "formValidationError"
     if (scenarioId.includes("complete")) return "formComplete"
@@ -779,6 +812,7 @@ export function resolveExpectedEventNameForRow(
   }
   if (/(cta|button_click|click_to_phone|click_to_whatsapp|dropdown)/.test(scenarioId)) {
     if (isAep) return "web.webinteraction.linkClicks"
+    if (isAdobe) return "Adobe Analytics Button click"
     return "cta_click"
   }
 

@@ -362,18 +362,19 @@ def compile_results(
             len(state.websdk_edge_requests),
         )
     else:
-        detected = [
-            name
-            for name, flag in (
-                ("adobe_launch", launch_detected),
-                ("aep_websdk", websdk_detected),
-                ("tealium", tealium_detected),
-                ("gtm", gtm_detected),
-                ("ga", ga_detected),
-                ("adobe_beacon", len(state.beacon_urls) > 0),
-            )
-            if flag
-        ]
+        detected = []
+        if websdk_detected:
+            detected.append("aep")
+        elif launch_detected:
+            detected.append("launch")
+        if tealium_detected:
+            detected.append("tealium")
+        if gtm_detected:
+            detected.append("gtm")
+        if ga_detected:
+            detected.append("ga")
+        if len(state.beacon_urls) > 0:
+            detected.append("adobe_beacon")
         logger.info("QUICK_SCAN_PRESENCE_DETECTED url=%s tools=%s", url, ",".join(detected))
 
     return {

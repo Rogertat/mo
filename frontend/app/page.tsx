@@ -916,7 +916,8 @@ export default function Dashboard() {
       interactionScope?: string[],
       showInfrastructureIssues = false,
       urls?: string[],
-      discoveryMode = resolveDiscoveryModeForApi()
+      discoveryMode = resolveDiscoveryModeForApi(),
+      scanType?: string
     ): Promise<boolean> => {
       if (!createdProject) {
         toast({
@@ -941,7 +942,7 @@ export default function Dashboard() {
       if (!cleanDepth) {
         toast({
           title: "Error",
-          description: "Please select an audit depth.",
+          description: "Please select a scan type.",
           variant: "destructive",
         });
         return false;
@@ -959,6 +960,7 @@ export default function Dashboard() {
           interactionScope,
           showInfrastructureIssues,
           discoveryMode: resolveDiscoveryModeForApi(discoveryMode),
+          scanType,
         });
 
         toast({
@@ -1134,7 +1136,8 @@ export default function Dashboard() {
       payload.interactionScope,
       payload.showInfrastructureIssues,
       payload.urls,
-      resolveDiscoveryModeForApi(payload.discoveryMode)
+      resolveDiscoveryModeForApi(payload.discoveryMode),
+      payload.scanType
     );
     if (ok) {
       setShowAuditDepthDialog(false);

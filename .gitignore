@@ -67,7 +67,12 @@ frontend/dist/*
 backend/venv1/*
 .kilo/*
 
-docs/tracking-discovery/datalayer/*
+docs/tracking-discovery/datalayer/
+
+# CDP / nodriver POC artifacts
+poc/out/
+poc/.venv/
+poc/**/__pycache__/*
 
 
 backend/venv1/*
@@ -81,3 +86,11 @@ run-backend.bat
 
 # White-label uploaded assets (runtime)
 backend/data/white_label/
+
+backend/poc/out/
+backend/experiments/cdp-arch/scan_report.json
+backend/experiments/cdp-arch/cdp_report.json
+launch_tag_scan_poc/*
+tag_scan_poc/*
+gtm_tag_scan_poc/*
+

@@ -1658,7 +1658,7 @@ def _downgrade_aep_cta_without_link_click_evidence(
     section: str = "",
     aep_hits: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """Never leave a CTA row as PASS/WARN when no link-click XDM was captured."""
+    """CTA without link-click XDM is Dark Data — destination page-view/scroll is not mistracked."""
     scenario["status"] = "FAIL"
     scenario["gap_code"] = GAP_MISSING_TRACKING
     scenario["details"] = (

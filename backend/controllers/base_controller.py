@@ -4158,8 +4158,19 @@ async def run_analytics_presence_audit(
         raise HTTPException(status_code=404, detail=f"Project with ID {request.project_id} not found")
 
     from core.audit.issue_counting import normalize_audit_url
+    from core.audit.scan_types import (
+        resolve_effective_audit_depth,
+        resolve_scan_type,
+        resolve_target_url,
+    )
 
-    normalized_url = normalize_audit_url(request.url)
+    if resolve_scan_type(request) is not None:
+        try:
+            normalized_url = resolve_target_url(request)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    else:
+        normalized_url = normalize_audit_url(request.url)
 
     from core.audit.diagnosis_capabilities import (
         normalize_capabilities_audit_type,
@@ -4266,7 +4277,11 @@ async def run_analytics_presence_audit(
         from models import AnalyticsPresenceAuditDB
         from core.audit.diagnosis_capabilities import get_diagnosis_capabilities
 
-        audit_depth_value = getattr(request, "audit_depth", "single") or "single"
+        audit_depth_value = (
+            resolve_effective_audit_depth(request)
+            if resolve_scan_type(request) is not None
+            else (getattr(request, "audit_depth", "single") or "single")
+        )
         loop = asyncio.get_event_loop()
         actor_user_id = getattr(current_user, "id", None)
         actor_email = getattr(current_user, "email", None)
@@ -4286,6 +4301,9 @@ async def run_analytics_presence_audit(
                 "show_infrastructure_issues": show_infrastructure_issues,
                 "discovery_mode": discovery_mode,
             }
+            scan_type_value = resolve_scan_type(request)
+            if scan_type_value:
+                details["scan_type"] = scan_type_value
             if audit_group_id:
                 details["audit_group_id"] = audit_group_id
             if audit_types_requested:
@@ -4297,9 +4315,24 @@ async def run_analytics_presence_audit(
             audit_session_id: str,
             audit_record_id: int,
         ) -> None:
+            from core.audit.scan_router import ScanRouter
+
             req_with_normalized = request.model_copy(
                 update={"url": normalized_url, "audit_type": platform}
             )
+            if ScanRouter.should_route(req_with_normalized):
+                ScanRouter.schedule_in_executor(
+                    loop,
+                    req_with_normalized,
+                    audit_session_id,
+                    audit_record_id,
+                    actor_user_id=actor_user_id,
+                    actor_email=actor_email,
+                    interaction_scope=interaction_scope,
+                    show_infrastructure_issues=show_infrastructure_issues,
+                )
+                return
+
             loop.run_in_executor(
                 None,
                 _run_audit_in_thread,
@@ -5694,7 +5727,20 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonl
                 
                 # Check for completion - if audit has any business result, it's completed
                 # Business results (PASS, WARN, FAIL, etc.) indicate the audit is finished
-                if audit.overall_status in ["PASS", "WARN", "FAIL", "FAILED", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "COMPLETED"]:
+                # UNKNOWN is terminal for legacy / earlier tag-scan complete rows.
+                if audit.overall_status in [
+                    "PASS",
+                    "WARN",
+                    "FAIL",
+                    "FAILED",
+                    "POOR",
+                    "EXCELLENT",
+                    "GOOD",
+                    "FAIR",
+                    "CRITICAL",
+                    "COMPLETED",
+                    "UNKNOWN",
+                ]:
                     # Audit is completed - set status to COMPLETED regardless of business result
                     real_time_status["status"] = "COMPLETED"
                     real_time_status["progress_percentage"] = 100

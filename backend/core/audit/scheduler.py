@@ -58,7 +58,17 @@ def _start_scheduled_audit(session: Session, schedule: AuditScheduleDB) -> str:
         audit_type=schedule.audit_type or "launch",
     )
     loop = asyncio.get_running_loop()
-    loop.run_in_executor(None, _run_audit_in_thread, req, audit_session_id, audit_record.id)
+    from core.audit.scan_router import ScanRouter
+
+    if ScanRouter.should_route(req):
+        ScanRouter.schedule_in_executor(
+            loop,
+            req,
+            audit_session_id,
+            audit_record.id,
+        )
+    else:
+        loop.run_in_executor(None, _run_audit_in_thread, req, audit_session_id, audit_record.id)
     return audit_session_id
 
 

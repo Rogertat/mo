@@ -37,10 +37,12 @@ export function AepIntegrationConnectDialog({
         <div className="p-5">
           <div className="mb-4 text-xs leading-relaxed text-muted-foreground">
             Connect AEP / Web SDK once. Uses IMS credentials plus sandbox and datastream for all
-            projects.
+            projects. Connect &amp; Save also provisions the Web Events schema, dataset, and
+            datastream binding.
           </div>
           <div className="mb-5 text-xs text-muted-foreground">
-            <b>Flow:</b> Connect credentials → Configure Launch &amp; AEP settings → Save
+            <b>Flow:</b> Connect credentials → Configure Launch &amp; AEP settings → Cloud setup &amp;
+            Save
           </div>
 
           <AepConfigureWizard

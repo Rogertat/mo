@@ -58,6 +58,15 @@ import { API_CONFIG, ApiError } from "@/lib/api-config"
 import { ProjectsApi } from "@/lib/api/projects-api"
 import { scenarioStatusDisplayLabel } from "@/lib/scenario-status-display"
 import {
+  buildTagScanTableRows,
+  buildTagScanUrlGroups,
+  isTagScanAuditData,
+  readTagScanCoverageSummary,
+  readTagScanDisclaimer,
+  TAG_SCAN_NOT_IN_SCOPE_LABEL,
+  TAG_SCAN_TECHNICAL_FIX_LABEL,
+} from "@/lib/tag-scan-results"
+import {
   enrichAuditRow,
   getMistrackedDetailDisplay,
   readGapDetails,
@@ -114,7 +123,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { AutoTagConfigureForm } from "@/components/auto-tag-configure-form"
-import { disconnectGtmByProject, getAutotagByProject } from "@/lib/api/autotag-api"
+import { getAutotagByProject } from "@/lib/api/autotag-api"
 import {
   isDirectDeployAllowed,
   shouldQueueDeployRequests,
@@ -214,7 +223,6 @@ import { describeDeployRequest, isTerminalRunState } from "@/lib/approvals-statu
 import { isApprovalEnabled } from "@/lib/approval-mode"
 import { useVisibleInterval } from "@/hooks/use-visible-interval"
 import {
-  clearGtmSessionData,
   GTM_CONNECT_RESUME_PARAM,
   hasGtmOAuthPendingForProject,
   peekGtmOAuthResumeProjectId,
@@ -716,8 +724,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     if (!pid || typeof window === "undefined") return false
     return shouldResumeGtmConnectDialog(pid)
   })
-  const [gtmDisconnectOpen, setGtmDisconnectOpen] = useState(false)
-  const [gtmDisconnecting, setGtmDisconnecting] = useState(false)
   const [gtmSetupPhase, setGtmSetupPhase] = useState<"credentials" | "configuration" | "saved">(() => {
     const pid = resolveEffectiveProjectId(projectId)
     if (!pid || typeof window === "undefined") return "credentials"
@@ -1584,7 +1590,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     // Check if audit is already completed - if so, don't connect WebSocket
     const isAuditCompleted = (status: string | null | undefined): boolean => {
       if (!status) return false
-      const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "ORPHAN", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "CANCELLED"]
+      const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "ORPHAN", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "CANCELLED", "UNKNOWN"]
       return completedStatuses.includes(status.toUpperCase())
     }
 
@@ -1768,7 +1774,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     // Check if audit is already completed - if so, don't retry
     const isAuditCompleted = (status: string | null | undefined): boolean => {
       if (!status) return false
-      const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "ORPHAN", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "CANCELLED"]
+      const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "ORPHAN", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "CANCELLED", "UNKNOWN"]
       return completedStatuses.includes(status.toUpperCase())
     }
     
@@ -2178,7 +2184,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   }, [categoryGroups]);
 
   // Group by URL first, then category
+  const isTagScanAudit = React.useMemo(
+    () => isTagScanAuditData(auditData),
+    [auditData]
+  )
+
   const urlGroups = React.useMemo(() => {
+    if (isTagScanAudit && auditData) {
+      return buildTagScanUrlGroups(auditData)
+    }
+
     const byUrl: Record<string, AnalyticsPresenceScenario[]> = {};
     const technicalDetails = (auditData as any)?.technical_details || {};
     const requestedUrls = Array.isArray(technicalDetails.requested_urls)
@@ -2416,7 +2431,35 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       );
       return iterationCount > 0;
     });
-  }, [scenariosForDisplay, auditData, mapScenarioToCategory]);
+  }, [scenariosForDisplay, auditData, mapScenarioToCategory, isTagScanAudit]);
+
+  const buildRowsForUrlGroup = React.useCallback(
+    (ug: { url?: string; allCategories?: unknown[] }, filter: JohariFilter) => {
+      if (isTagScanAudit) {
+        return buildTagScanTableRows(ug, filter)
+      }
+      return buildUrlGroupTableRows(ug, filter, goalMetrics, resolvedAuditType)
+    },
+    [isTagScanAudit, goalMetrics, resolvedAuditType]
+  )
+
+  const applyRowsForAudit = React.useCallback(
+    (rows: ReturnType<typeof buildUrlGroupTableRows>) => {
+      if (isTagScanAudit) {
+        return rows
+      }
+      return applyAuditRowVisibility(rows, {
+        showInfrastructureIssues,
+        interactionScope: activeInteractionScope,
+      })
+    },
+    [isTagScanAudit, showInfrastructureIssues, activeInteractionScope]
+  )
+
+  const tagScanCoverageSummary = React.useMemo(
+    () => (isTagScanAudit ? readTagScanCoverageSummary(auditData) : null),
+    [auditData, isTagScanAudit]
+  )
 
   /** Stable fingerprint so we expand all rows when audit/issue URLs change, not on unrelated re-renders */
   const urlGroupsExpandKey = React.useMemo(
@@ -2561,7 +2604,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
   const healableIssueEntries = React.useMemo(
     () =>
-      collectHealableIssueEntries(
+      isTagScanAudit
+        ? []
+        : collectHealableIssueEntries(
         urlGroups,
         johariFilter,
         rowFilters,
@@ -2571,7 +2616,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         showInfrastructureIssues,
         activeInteractionScope
       ),
-    [urlGroups, johariFilter, rowFilters, healRecords, goalMetrics, resolvedAuditType, showInfrastructureIssues, activeInteractionScope]
+    [urlGroups, johariFilter, rowFilters, healRecords, goalMetrics, resolvedAuditType, showInfrastructureIssues, activeInteractionScope, isTagScanAudit]
   )
 
   const selectableForAutoHealEntries = React.useMemo(
@@ -2603,7 +2648,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
   const allHealableIssueEntries = React.useMemo(
     () =>
-      collectHealableIssueEntries(
+      isTagScanAudit
+        ? []
+        : collectHealableIssueEntries(
         urlGroups,
         "all",
         defaultAuditResultsRowFilters(),
@@ -2613,7 +2660,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         showInfrastructureIssues,
         activeInteractionScope
       ),
-    [urlGroups, healRecords, goalMetrics, resolvedAuditType, showInfrastructureIssues, activeInteractionScope]
+    [urlGroups, healRecords, goalMetrics, resolvedAuditType, showInfrastructureIssues, activeInteractionScope, isTagScanAudit]
   )
 
   const allHealableRowsSelected = React.useMemo(() => {
@@ -3997,22 +4044,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     rollingBackRowKey,
   ])
 
-  const handleDisconnectGtm = React.useCallback(async () => {
-    if (!projectId || gtmDisconnecting) return
-    setGtmDisconnecting(true)
-    try {
-      await disconnectGtmByProject(projectId)
-      clearGtmSessionData()
-      setDeployConfigured(false)
-      setSelectedIssuesByUrl({})
-      setGtmDisconnectOpen(false)
-    } catch (err) {
-      console.error("Failed to disconnect GTM:", err)
-    } finally {
-      setGtmDisconnecting(false)
-    }
-  }, [projectId, gtmDisconnecting])
-
   const rowFilterMeta = React.useMemo(() => {
     const issueTypes = new Set<string>()
     const healChannelTypes = new Set<string>()
@@ -4025,14 +4056,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
     urlGroups.forEach((ug) => {
       const url = String(ug.url || "")
-      const allRows = applyAuditRowVisibility(
-        buildUrlGroupTableRows(
-          ug,
-          johariFilter,
-          goalMetrics,
-          resolvedAuditType
-        ),
-        { showInfrastructureIssues, interactionScope: activeInteractionScope }
+      const allRows = applyRowsForAudit(
+        buildRowsForUrlGroup(ug, johariFilter)
       )
       allRows.forEach((row) => {
         issueTypes.add(row.issueTypeLabel)
@@ -4055,7 +4080,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       healUsers: collectHealUsers(healRecords),
       summary: { total, showing, active, rolledBack, healed },
     }
-  }, [urlGroups, johariFilter, goalMetrics, resolvedAuditType, rowFilters, healRecords, showInfrastructureIssues, activeInteractionScope])
+  }, [urlGroups, johariFilter, rowFilters, healRecords, buildRowsForUrlGroup, applyRowsForAudit])
 
   const diagnosisScopeBanner = React.useMemo(() => {
     const keys = activeInteractionScope || []
@@ -4364,6 +4389,36 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         </div>
       )}
 
+      {isTagScanAudit && (
+        <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          <p className="font-semibold">Tag Scan — configuration assessment</p>
+          <p className="mt-1">{readTagScanDisclaimer(auditData)}</p>
+          {tagScanCoverageSummary ? (
+            <p className="mt-2 text-xs text-amber-900/90">
+              {[
+                Array.isArray(tagScanCoverageSummary.platforms_detected)
+                  ? `Platforms: ${(tagScanCoverageSummary.platforms_detected as string[]).join(", ")}`
+                  : null,
+                tagScanCoverageSummary.launch_rules_found != null
+                  ? `Launch rules found: ${String(tagScanCoverageSummary.launch_rules_found)}`
+                  : null,
+                tagScanCoverageSummary.xdr_items_mapped != null
+                  ? `Mapped: ${String(tagScanCoverageSummary.xdr_items_mapped)}`
+                  : null,
+                tagScanCoverageSummary.xdr_items_missing != null
+                  ? `Missing: ${String(tagScanCoverageSummary.xdr_items_missing)}`
+                  : null,
+                tagScanCoverageSummary.xdr_items_ambiguous != null
+                  ? `Ambiguous: ${String(tagScanCoverageSummary.xdr_items_ambiguous)}`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          ) : null}
+        </div>
+      )}
+
       {/* CMS connect dialog — replaced by GTM deploy configuration */}
       {/* <AuditCmsConnectDialog ... /> */}
 
@@ -4413,30 +4468,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           )}
         </DialogContent>
       </Dialog>
-
-      <AlertDialog open={gtmDisconnectOpen} onOpenChange={setGtmDisconnectOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Disconnect GTM?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This removes the saved GTM connection for this project. Auto Heal will be disabled until you connect GTM again.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={gtmDisconnecting}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-red-600 hover:bg-red-700"
-              disabled={gtmDisconnecting}
-              onClick={(e) => {
-                e.preventDefault()
-                void handleDisconnectGtm()
-              }}
-            >
-              {gtmDisconnecting ? "Disconnecting…" : "Disconnect GTM"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
 
       <AlertDialog
         open={rollbackConfirmOpen}
@@ -5191,34 +5222,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               size="sm"
               variant="outline"
               className={
-                deployConfigured && deployPlatform === "gtm"
-                  ? "shrink-0 gap-1.5 border-red-200 text-red-700 hover:bg-red-50"
-                  : deployConfigured
-                    ? "shrink-0 gap-1.5 border-gray-200 text-gray-700 hover:bg-gray-50"
-                    : "shrink-0 gap-1.5 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+                deployConfigured
+                  ? "shrink-0 gap-1.5 border-gray-200 text-gray-700 hover:bg-gray-50"
+                  : "shrink-0 gap-1.5 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
               }
-              disabled={gtmDisconnecting}
               title={
                 deployConfigured
-                  ? deployPlatform === "gtm"
-                    ? "Remove saved GTM connection for this project"
-                    : `Update ${deployPlatformLabel(deployPlatform)} connection`
+                  ? `Update ${deployPlatformLabel(deployPlatform)} connection`
                   : healConnectDisabledTitle
               }
               onClick={() => {
-                if (deployConfigured && deployPlatform === "gtm") {
-                  setGtmDisconnectOpen(true)
-                  return
-                }
                 handleConnectDeploy()
               }}
             >
               <Sparkles className="h-3.5 w-3.5" aria-hidden />
-              {deployConnectButtonLabel(
-                deployConfigured,
-                deployPlatform,
-                gtmDisconnecting
-              )}
+              {deployConnectButtonLabel(deployConfigured, deployPlatform)}
             </Button>
           </div>
         ) : null}
@@ -5524,15 +5542,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 {(() => {
                   const url = String(ug.url || "")
                   const allRows = filterAuditTableRows(
-                    applyAuditRowVisibility(
-                      buildUrlGroupTableRows(
-                        ug,
-                        johariFilter,
-                        goalMetrics,
-                        resolvedAuditType
-                      ),
-                      { showInfrastructureIssues, interactionScope: activeInteractionScope }
-                    ),
+                    applyRowsForAudit(buildRowsForUrlGroup(ug, johariFilter)),
                     rowFilters,
                     healRecords,
                     url
@@ -5602,14 +5612,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                         <tbody>
                           {(() => {
                             const url = String(ug.url || "")
-                            const allRowsUnfiltered = applyAuditRowVisibility(
-                              buildUrlGroupTableRows(
-                                ug,
-                                johariFilter,
-                                goalMetrics,
-                                resolvedAuditType
-                              ),
-                              { showInfrastructureIssues, interactionScope: activeInteractionScope }
+                            const allRowsUnfiltered = applyRowsForAudit(
+                              buildRowsForUrlGroup(ug, johariFilter)
                             )
                             const allRows = filterAuditTableRows(
                               allRowsUnfiltered,
@@ -5667,34 +5671,47 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                               // rows with no fix recipe (infrastructure findings like 404 page
                               // tagging) — offering the button there only produced an error.
                               const showHealNow =
+                                !isTagScanAudit &&
                                 (status === "FAIL" || status === "WARN") &&
                                 row.heal_supported !== false
                               const showSelectCheckbox = showHealNow && !isViewerUser
-                              const issueTypeLabel = scenarioStatusDisplayLabel(row.status)
-                              const enriched = enrichAuditRow(
-                                {
-                                  scenario_id: row.scenario_id,
-                                  scenario_title: row.scenario_title,
-                                  category: row.category,
-                                  status: row.status,
-                                  details: row.raw_details || row.details,
-                                  ui_details: row.details,
-                                  evidence: row.evidence,
-                                  recommendation: row.recommendation,
-                                  source_url: ug.url,
-                                  interaction_filter_key: row.interactionFilterKey ?? undefined,
-                                  expected_contract: row.expected_contract ?? undefined,
-                                  observed_contract: row.observed_contract ?? undefined,
-                                  prescriptive_mode: row.prescriptive_mode,
-                                  element_metadata: row.element_metadata ?? undefined,
-                                  gap_details: row.gap_details,
-                                  gap_code: row.gap_code,
-                                },
-                                ug.url,
-                                goalMetrics,
-                                resolvedAuditType,
-                                issueTypeLabel
-                              )
+                              const issueTypeLabel = isTagScanAudit
+                                ? row.issueTypeLabel
+                                : scenarioStatusDisplayLabel(row.status)
+                              const enriched = isTagScanAudit
+                                ? {
+                                    interactionType: row.interactionType,
+                                    interaction: row.interaction,
+                                    metadata: row.metadata,
+                                    issueType: row.issueTypeLabel,
+                                    technicalFix: TAG_SCAN_TECHNICAL_FIX_LABEL,
+                                    technicalFixAvailable: false,
+                                  }
+                                : enrichAuditRow(
+                                    {
+                                      scenario_id: row.scenario_id,
+                                      scenario_title: row.scenario_title,
+                                      category: row.category,
+                                      status: row.status,
+                                      details: row.raw_details || row.details,
+                                      ui_details: row.details,
+                                      evidence: row.evidence,
+                                      recommendation: row.recommendation,
+                                      source_url: ug.url,
+                                      interaction_filter_key:
+                                        row.interactionFilterKey ?? undefined,
+                                      expected_contract: row.expected_contract ?? undefined,
+                                      observed_contract: row.observed_contract ?? undefined,
+                                      prescriptive_mode: row.prescriptive_mode,
+                                      element_metadata: row.element_metadata ?? undefined,
+                                      gap_details: row.gap_details,
+                                      gap_code: row.gap_code,
+                                    },
+                                    ug.url,
+                                    goalMetrics,
+                                    resolvedAuditType,
+                                    issueTypeLabel
+                                  )
                               return (
                                 <tr
                                   key={`${row.category}-${row.scenario_id || rIdx}-${rIdx}`}
@@ -5815,6 +5832,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                     </TooltipProvider>
                                   </td> */}
                                   <td className={AUDIT_TABLE_CELL_CLASS}>
+                                    {isTagScanAudit ? (
+                                      <span className="block text-center text-gray-400">
+                                        {TAG_SCAN_TECHNICAL_FIX_LABEL}
+                                      </span>
+                                    ) : (
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
@@ -5838,6 +5860,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                         </TooltipContent>
                                       </Tooltip>
                                     </TooltipProvider>
+                                    )}
                                   </td>
                                   <td className={AUDIT_TABLE_CELL_CLASS}>
                                     {showSelectCheckbox ? (
@@ -5885,7 +5908,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                         }}
                                       />
                                     ) : (
-                                      <span className="block text-center text-gray-400">—</span>
+                                      <span className="block text-center text-gray-400">
+                                        {isTagScanAudit ? TAG_SCAN_NOT_IN_SCOPE_LABEL : "—"}
+                                      </span>
                                     )}
                                   </td>
                                   <td className={AUDIT_TABLE_CELL_CLASS}>
@@ -6260,13 +6285,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                         )
                                       })()
                                     ) : (
-                                      <span className="block text-center text-gray-400">—</span>
+                                      <span className="block text-center text-gray-400">
+                                        {isTagScanAudit ? TAG_SCAN_NOT_IN_SCOPE_LABEL : "—"}
+                                      </span>
                                     )}
                                   </td>
                                   <td className={AUDIT_TABLE_CELL_CLASS}>
+                                    {isTagScanAudit ? (
+                                      <span className="block text-center text-gray-400">
+                                        {TAG_SCAN_NOT_IN_SCOPE_LABEL}
+                                      </span>
+                                    ) : (
                                     <AuditHealStatusCell
                                       events={healRecords[healRecordStorageKey(ug.url, rowKey)]?.history || []}
                                     />
+                                    )}
                                   </td>
                                 </tr>
                               )

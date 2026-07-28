@@ -199,15 +199,10 @@ export function deployConnectBannerText(
 
 export function deployConnectButtonLabel(
   configured: boolean,
-  auditType?: string | null,
-  disconnecting?: boolean
+  auditType?: string | null
 ): string {
   const label = deployPlatformLabel(auditType)
-  const platform = normalizeDeployAuditType(auditType)
   if (configured) {
-    if (platform === "gtm") {
-      return disconnecting ? "Disconnecting…" : "Manage in App Integrations"
-    }
     return `Manage ${label} in App Integrations`
   }
   return `Connect ${label} in App Integrations`

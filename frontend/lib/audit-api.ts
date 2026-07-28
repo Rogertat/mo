@@ -29,6 +29,9 @@ export interface AuditRequest {
   interaction_scope?: string[]
   show_infrastructure_issues?: boolean
   discovery_mode?: DiscoveryMode
+  /** Explicit scan type: page_scan | tag_scan | deep_scan */
+  scan_type?: string
+  entry_url?: string
 }
 
 export interface AuditResponse {

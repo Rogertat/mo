@@ -6,9 +6,11 @@ import { AuditConfigWizardHeader } from "@/components/ui/audit-config-wizard-hea
 import { AuditConfigWizardFooter } from "@/components/ui/audit-config-wizard-footer"
 import type { AuditConfigWizardPhase } from "@/components/ui/audit-config-wizard-stepper"
 import { AuditWizardToolPicker } from "@/components/ui/audit-wizard-tool-picker"
-import { AuditWizardDepthPicker } from "@/components/ui/audit-wizard-depth-picker"
-import { canAuditAnySite, getStoredUserRole } from "@/lib/user-roles"
+import { ScanTypePicker } from "@/components/ui/scan-type-picker"
 import { AuditWizardInteractionPicker } from "@/components/ui/audit-wizard-interaction-picker"
+import {
+  ensureAuditInteractionFiltersLoaded,
+} from "@/lib/audit-interaction-filter-config"
 import { getActiveFilterKeysSync } from "@/lib/audit-interaction-filter-taxonomy"
 import {
   estimateAuditChecks,
@@ -22,7 +24,6 @@ import {
 import { ManualUrlEntryPanel, normalizeManualUrlList } from "@/components/manual-url-entry-panel"
 import {
   formatDiagnosingDomain,
-  mapWizardToolSelectionToAuditType,
   mapWizardToolSelectionToAuditTypes,
   defaultToolSelectionFromDetected,
   normalizeWizardToolIds,
@@ -38,11 +39,23 @@ import {
 import { persistProjectSelectedToolsFromWizardIds } from "@/lib/project-analytics-tool"
 import { useDuplicateProjectToolDialog } from "@/hooks/use-duplicate-project-tool-dialog"
 import { cn } from "@/lib/utils"
+import {
+  SCAN_TYPE_DEEP,
+  SCAN_TYPE_PAGE,
+  SCAN_TYPE_TAG,
+  auditDepthForScanType,
+  scanTypeAutoSelectsInteractions,
+  scanTypeLabel,
+  scanTypeRequiresInteractionStep,
+  type ScanType,
+} from "@/lib/scan-types"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 
 export type { DiscoveryMode }
 
 export type AuditDepthConfirmPayload = {
   depth: string
+  scanType: ScanType
   auditType: string
   auditTypes?: AuditType[]
   interactionScope: string[]
@@ -72,7 +85,9 @@ interface AuditDepthDialogProps {
   readonly maxManualUrls?: number
   /** Pre-seed manual URL entry (e.g. re-audit from a prior URL list). */
   readonly initialManualUrls?: string[]
-  /** Pre-select depth on open (e.g. `manual_entry` for URL-list re-audits). */
+  /** Pre-select scan type on open. */
+  readonly initialScanType?: ScanType
+  /** Pre-select depth on open (legacy; prefer initialScanType). */
   readonly initialDepth?: string
   /** Fired when saving tools fails due to an existing domain+tool project. */
   readonly onDuplicateToolConflict?: () => void
@@ -81,20 +96,18 @@ interface AuditDepthDialogProps {
 }
 
 type AuditWizardStep = 1 | 2 | 3 | 4 | 5
+type PageScanMode = "single" | "manual_entry"
 
-const DEPTH_LABELS: Record<string, string> = {
-  single: "Single page",
-  "10": "Quick (10 pages)",
-  "25": "Focused (25 pages)",
-  "50": "Standard (50 pages)",
-  "100": "Deep (100 pages)",
-  all: "Full site",
-  manual_entry: "Manual URL entry",
-}
+const PAGE_SCAN_MAX_URLS = 5
 
-function getStepperPhase(step: AuditWizardStep): AuditConfigWizardPhase {
+function getStepperPhase(
+  step: AuditWizardStep,
+  scanType: ScanType
+): AuditConfigWizardPhase {
   if (step === 1) return 1
   if (step === 2) return 2
+  if (scanTypeRequiresInteractionStep(scanType) && step === 3) return 3
+  // Review or confirm after skipping interactions — mark Interactions complete.
   return 3
 }
 
@@ -111,6 +124,10 @@ function defaultToolSelectionForAuditType(
     (id) => id === GTM_GA4_WIZARD_TOOL_ID || id === "adobe_analytics"
   )
   return first ? [first] : []
+}
+
+function resolveAllInteractionKeys(): string[] {
+  return getActiveFilterKeysSync().map((item) => item.key)
 }
 
 export function AuditDepthDialog({
@@ -131,16 +148,19 @@ export function AuditDepthDialog({
   allowAnyDomain = false,
   maxManualUrls = 100,
   initialManualUrls,
+  initialScanType,
   initialDepth,
   onDuplicateToolConflict,
   onToolPersistSuccess,
 }: AuditDepthDialogProps) {
   const [step, setStep] = useState<AuditWizardStep>(startStep)
-  const [selectedDepth, setSelectedDepth] = useState("single")
+  const [selectedScanType, setSelectedScanType] = useState<ScanType>(
+    initialScanType || SCAN_TYPE_PAGE
+  )
+  const [pageScanMode, setPageScanMode] = useState<PageScanMode>("single")
   const [selectedToolIds, setSelectedToolIds] = useState<AuditWizardToolId[]>([])
   const [interactionScope, setInteractionScope] = useState<string[]>([])
   const [showInfrastructureIssues, setShowInfrastructureIssues] = useState(false)
-  const [canChooseExtendedDepth, setCanChooseExtendedDepth] = useState<boolean>(false)
   const [manualUrls, setManualUrls] = useState<string[]>([""])
   const [manualUrlError, setManualUrlError] = useState("")
   const manualEntryUploadRef = useRef<HTMLDivElement>(null)
@@ -180,15 +200,32 @@ export function AuditDepthDialog({
 
   const auditType = auditTypes[0] ?? "adobe_launch"
 
-  const isManualEntry = selectedDepth === "manual_entry"
-  const fullStepCount = 4
-  const totalSteps = skipReviewStep ? fullStepCount - 1 : fullStepCount
-  const isReviewStep = !skipReviewStep && step === 4
-  const isInteractionStep = step === 3
+  const needsInteractionStep = scanTypeRequiresInteractionStep(selectedScanType)
+  const isPageManualEntry =
+    selectedScanType === SCAN_TYPE_PAGE && pageScanMode === "manual_entry"
+  const pageUrlLimit = Math.min(maxManualUrls, PAGE_SCAN_MAX_URLS)
+
+  // Dynamic step count: Tool → Scan → [Interactions?] → [Review?]
+  const interactionStepNumber = needsInteractionStep ? 3 : null
+  const reviewStepNumber = skipReviewStep
+    ? null
+    : needsInteractionStep
+      ? 4
+      : 3
+  const totalSteps = skipReviewStep
+    ? needsInteractionStep
+      ? 3
+      : 2
+    : needsInteractionStep
+      ? 4
+      : 3
+
+  const isReviewStep = reviewStepNumber !== null && step === reviewStepNumber
+  const isInteractionStep =
+    interactionStepNumber !== null && step === interactionStepNumber
   const isInteractionLastStep = isInteractionStep && step >= totalSteps
-  const stepperPhase = getStepperPhase(step)
+  const stepperPhase = getStepperPhase(step, selectedScanType)
   const diagnosingDomain = formatDiagnosingDomain(baseUrl, projectName)
-  // Only seed wizard state when the dialog opens.
   const wasOpenRef = useRef(false)
 
   useEffect(() => {
@@ -205,13 +242,27 @@ export function AuditDepthDialog({
     const seededUrls = (initialManualUrls ?? [])
       .map((u) => String(u || "").trim())
       .filter(Boolean)
-      .slice(0, maxManualUrls)
+      .slice(0, pageUrlLimit)
     setManualUrls(seededUrls.length > 0 ? seededUrls : [""])
-    setSelectedDepth(
-      initialDepth ||
-        (seededUrls.length > 0 ? "manual_entry" : "single")
+
+    let scanType: ScanType = initialScanType || SCAN_TYPE_PAGE
+    if (!initialScanType && initialDepth === "manual_entry") {
+      scanType = SCAN_TYPE_PAGE
+    } else if (!initialScanType && (initialDepth === "all" || initialDepth === "100")) {
+      scanType = SCAN_TYPE_DEEP
+    }
+    setSelectedScanType(scanType)
+    setPageScanMode(
+      seededUrls.length > 0 || initialDepth === "manual_entry" ? "manual_entry" : "single"
     )
     setManualUrlError("")
+
+    void ensureAuditInteractionFiltersLoaded().then(() => {
+      if (scanTypeAutoSelectsInteractions(scanType)) {
+        setInteractionScope(resolveAllInteractionKeys())
+      }
+    })
+
     if (!preselectDetectedTools) {
       setSelectedToolIds([])
       return
@@ -240,7 +291,8 @@ export function AuditDepthDialog({
     initialInteractionScope,
     initialManualUrls,
     initialDepth,
-    maxManualUrls,
+    initialScanType,
+    pageUrlLimit,
     preselectDetectedTools,
     defaultAuditType,
     resolvedAllowedAuditTypes,
@@ -249,43 +301,51 @@ export function AuditDepthDialog({
   ])
 
   useEffect(() => {
-    try {
-      const role = getStoredUserRole()
-      setCanChooseExtendedDepth(canAuditAnySite(role))
-    } catch {
-      setCanChooseExtendedDepth(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    if (canChooseExtendedDepth) return
-    if (["50", "100", "all"].includes(selectedDepth)) {
-      setSelectedDepth("25")
-    }
     if (step > totalSteps) {
       setStep(totalSteps as AuditWizardStep)
     }
-  }, [canChooseExtendedDepth, selectedDepth, step, totalSteps])
+  }, [step, totalSteps])
 
   useEffect(() => {
-    if (!open || step !== 2 || selectedDepth !== "manual_entry") return
+    if (!open || step !== 2 || !isPageManualEntry) return
     const timer = window.setTimeout(() => {
       manualEntryUploadRef.current?.scrollIntoView({ behavior: "smooth", block: "end" })
     }, 150)
     return () => window.clearTimeout(timer)
-  }, [open, step, selectedDepth])
+  }, [open, step, isPageManualEntry])
+
+  const applyScanTypeChange = (scanType: ScanType) => {
+    setSelectedScanType(scanType)
+    setManualUrlError("")
+    if (scanType === SCAN_TYPE_TAG) {
+      setInteractionScope([])
+      setPageScanMode("single")
+      return
+    }
+    if (scanTypeAutoSelectsInteractions(scanType)) {
+      void ensureAuditInteractionFiltersLoaded().then(() => {
+        setInteractionScope(resolveAllInteractionKeys())
+      })
+      setPageScanMode("single")
+      return
+    }
+    // Page Scan — keep existing scope or leave empty for user selection
+    if (!initialInteractionScope?.length) {
+      setInteractionScope([])
+    }
+  }
 
   const canAdvanceFromStep = (currentStep: number): boolean => {
     if (currentStep === 1) return selectedToolIds.length > 0
-    if (currentStep === 2 && isManualEntry) {
+    if (currentStep === 2 && isPageManualEntry) {
       const result = normalizeManualUrlList(manualUrls, {
-        maxUrls: maxManualUrls,
+        maxUrls: pageUrlLimit,
         baseUrl,
         allowAnyDomain,
       })
       return "urls" in result
     }
-    if (currentStep === 3) return interactionScope.length > 0
+    if (isInteractionStep) return interactionScope.length > 0
     return true
   }
 
@@ -306,9 +366,9 @@ export function AuditDepthDialog({
   }
 
   const handleNext = async () => {
-    if (step === 2 && isManualEntry) {
+    if (step === 2 && isPageManualEntry) {
       const result = normalizeManualUrlList(manualUrls, {
-        maxUrls: maxManualUrls,
+        maxUrls: pageUrlLimit,
         baseUrl,
         allowAnyDomain,
       })
@@ -323,14 +383,29 @@ export function AuditDepthDialog({
       const saved = await persistWizardToolSelection()
       if (!saved) return
     }
+    // Ensure Deep Scan has all interactions before leaving scan step
+    if (step === 2 && scanTypeAutoSelectsInteractions(selectedScanType)) {
+      await ensureAuditInteractionFiltersLoaded()
+      setInteractionScope(resolveAllInteractionKeys())
+    }
     setStep((s) => Math.min(s + 1, totalSteps) as AuditWizardStep)
+  }
+
+  const resolveConfirmInteractionScope = async (): Promise<string[]> => {
+    if (selectedScanType === SCAN_TYPE_TAG) return []
+    if (scanTypeAutoSelectsInteractions(selectedScanType)) {
+      await ensureAuditInteractionFiltersLoaded()
+      const keys = resolveAllInteractionKeys()
+      return keys.length > 0 ? keys : interactionScope
+    }
+    return interactionScope
   }
 
   const handleConfirm = async () => {
     let urls: string[] | undefined
-    if (isManualEntry) {
+    if (isPageManualEntry) {
       const result = normalizeManualUrlList(manualUrls, {
-        maxUrls: maxManualUrls,
+        maxUrls: pageUrlLimit,
         baseUrl,
         allowAnyDomain,
       })
@@ -345,13 +420,20 @@ export function AuditDepthDialog({
     const saved = await persistWizardToolSelection()
     if (!saved) return
 
+    const resolvedScope = await resolveConfirmInteractionScope()
+    const depth = auditDepthForScanType(
+      selectedScanType,
+      isPageManualEntry ? "manual_entry" : "single"
+    )
+
     onConfirm({
-      depth: selectedDepth,
+      depth,
+      scanType: selectedScanType,
       auditType,
       auditTypes,
-      interactionScope,
+      interactionScope: resolvedScope,
       showInfrastructureIssues: resolveShowInfrastructureIssues(
-        interactionScope,
+        resolvedScope,
         showInfrastructureIssues,
         getActiveFilterKeysSync()
       ),
@@ -362,8 +444,14 @@ export function AuditDepthDialog({
     onClose()
   }
 
-  const estimatedChecks = estimateAuditChecks(interactionScope, selectedDepth)
-  const estimatedDuration = estimateAuditDuration(interactionScope, selectedDepth)
+  const estimatedChecks = estimateAuditChecks(
+    interactionScope,
+    selectedScanType === SCAN_TYPE_DEEP ? "all" : "single"
+  )
+  const estimatedDuration = estimateAuditDuration(
+    interactionScope,
+    selectedScanType === SCAN_TYPE_DEEP ? "all" : "single"
+  )
   const scopeSummary = useMemo(
     () => summarizeInteractionScopeLabels(interactionScope, getActiveFilterKeysSync()),
     [interactionScope]
@@ -373,12 +461,19 @@ export function AuditDepthDialog({
       buildAuditValidationSummary(
         auditType,
         interactionScope,
-        DEPTH_LABELS[selectedDepth] ?? selectedDepth,
+        scanTypeLabel(selectedScanType),
         getActiveFilterKeysSync(),
         showInfrastructureIssues
       ),
-    [auditType, interactionScope, selectedDepth, showInfrastructureIssues]
+    [auditType, interactionScope, selectedScanType, showInfrastructureIssues]
   )
+
+  const confirmDisabled =
+    selectedScanType === SCAN_TYPE_TAG
+      ? false
+      : selectedScanType === SCAN_TYPE_DEEP
+        ? false
+        : interactionScope.length === 0
 
   return (
     <>
@@ -411,29 +506,90 @@ export function AuditDepthDialog({
             ) : null}
 
             {step === 2 ? (
-              <div className="space-y-3">
-                <AuditWizardDepthPicker
-                  value={selectedDepth}
-                  onChange={(depth) => {
-                    setSelectedDepth(depth)
-                    if (depth !== "manual_entry") {
-                      setManualUrlError("")
-                    }
-                  }}
-                  canChooseExtendedDepth={canChooseExtendedDepth}
-                />
-                {isManualEntry ? (
-                  <ManualUrlEntryPanel
-                    baseUrl={baseUrl}
-                    maxUrls={maxManualUrls}
-                    allowAnyDomain={allowAnyDomain}
-                    urls={manualUrls}
-                    onUrlsChange={setManualUrls}
-                    errorMessage={manualUrlError}
-                    onErrorMessageChange={setManualUrlError}
-                    uploadInputId="configure-audit-url-upload"
-                    uploadSectionRef={manualEntryUploadRef}
-                  />
+              <div className="space-y-4">
+                <ScanTypePicker value={selectedScanType} onChange={applyScanTypeChange} />
+
+                {selectedScanType === SCAN_TYPE_PAGE ? (
+                  <div className="space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-3">
+                    <p className="text-xs font-semibold text-gray-900">Pages to include</p>
+                    <RadioGroup
+                      value={pageScanMode}
+                      onValueChange={(v) => setPageScanMode(v as PageScanMode)}
+                      className="space-y-1.5"
+                    >
+                      <label
+                        htmlFor="page-scan-single"
+                        className={cn(
+                          "flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2",
+                          pageScanMode === "single"
+                            ? "border-[#249E5E] bg-white"
+                            : "border-transparent bg-white/60 hover:border-gray-200"
+                        )}
+                      >
+                        <RadioGroupItem
+                          value="single"
+                          id="page-scan-single"
+                          className="mt-0.5 h-3.5 w-3.5 border-gray-300 text-[#249E5E]"
+                        />
+                        <div>
+                          <div className="text-xs font-medium text-gray-900">Current page</div>
+                          <p className="text-[11px] text-gray-500">
+                            Audit only the project entry URL
+                          </p>
+                        </div>
+                      </label>
+                      <label
+                        htmlFor="page-scan-manual"
+                        className={cn(
+                          "flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2",
+                          pageScanMode === "manual_entry"
+                            ? "border-[#249E5E] bg-white"
+                            : "border-transparent bg-white/60 hover:border-gray-200"
+                        )}
+                      >
+                        <RadioGroupItem
+                          value="manual_entry"
+                          id="page-scan-manual"
+                          className="mt-0.5 h-3.5 w-3.5 border-gray-300 text-[#249E5E]"
+                        />
+                        <div>
+                          <div className="text-xs font-medium text-gray-900">
+                            Select pages (up to {pageUrlLimit})
+                          </div>
+                          <p className="text-[11px] text-gray-500">
+                            Upload or paste specific URLs for this Page Scan
+                          </p>
+                        </div>
+                      </label>
+                    </RadioGroup>
+                    {isPageManualEntry ? (
+                      <ManualUrlEntryPanel
+                        baseUrl={baseUrl}
+                        maxUrls={pageUrlLimit}
+                        allowAnyDomain={allowAnyDomain}
+                        urls={manualUrls}
+                        onUrlsChange={setManualUrls}
+                        errorMessage={manualUrlError}
+                        onErrorMessageChange={setManualUrlError}
+                        uploadInputId="configure-audit-url-upload"
+                        uploadSectionRef={manualEntryUploadRef}
+                      />
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {selectedScanType === SCAN_TYPE_TAG ? (
+                  <div className="rounded-md border border-blue-200 bg-blue-50 p-2.5 text-xs text-blue-900">
+                    Tag Scan inspects deployed tag containers automatically. You will not be asked
+                    to select interactions.
+                  </div>
+                ) : null}
+
+                {selectedScanType === SCAN_TYPE_DEEP ? (
+                  <div className="rounded-md border border-blue-200 bg-blue-50 p-2.5 text-xs text-blue-900">
+                    Deep Scan includes every supported interaction by default. No manual interaction
+                    selection is required.
+                  </div>
                 ) : null}
               </div>
             ) : null}
@@ -458,7 +614,7 @@ export function AuditDepthDialog({
                     <span className="font-medium text-gray-900">Platform:</span>{" "}
                     {validationSummary.platformLabel}
                     <p className="mt-0.5 text-xs text-gray-600">
-                      Validates tracking for the selected platform on every page.
+                      Validates tracking for the selected platform.
                     </p>
                   </div>
                   <button
@@ -471,10 +627,14 @@ export function AuditDepthDialog({
                 </div>
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <span className="font-medium text-gray-900">Depth:</span>{" "}
-                    {validationSummary.depthLabel}
+                    <span className="font-medium text-gray-900">Scan type:</span>{" "}
+                    {scanTypeLabel(selectedScanType)}
                     <p className="mt-0.5 text-xs text-gray-600">
-                      The same platform and interaction validations repeat for each crawled URL.
+                      {selectedScanType === SCAN_TYPE_TAG
+                        ? "Configuration assessment of deployed tag artifacts."
+                        : selectedScanType === SCAN_TYPE_DEEP
+                          ? "Site-wide runtime audit with all interactions."
+                          : "Runtime audit of selected page(s) with chosen interactions."}
                     </p>
                   </div>
                   <button
@@ -485,40 +645,51 @@ export function AuditDepthDialog({
                     Edit
                   </button>
                 </div>
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex-1">
-                    <span className="font-medium text-gray-900">Interactions:</span> {scopeSummary}
-                    <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-gray-600">
-                      {validationSummary.interactionLabels.map((label) => (
-                        <li key={label}>
-                          <span className="font-medium text-gray-800">{label}</span> — interaction
-                          checks on each page at the selected depth
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setStep(3)}
-                    className="shrink-0 text-xs font-medium text-[#249E5E] hover:underline"
-                  >
-                    Edit
-                  </button>
-                </div>
-                {validationSummary.includesPageLoad ? (
-                  <div className="rounded-md border border-blue-200 bg-blue-50 p-2 text-xs text-blue-900">
-                    <span className="font-medium">Page Load / infrastructure:</span>{" "}
-                    {validationSummary.showPageLoadInfrastructure
-                      ? "Platform infrastructure checks will run and appear in results."
-                      : "Page Load checks will run but infrastructure rows will be hidden in results."}
+                {selectedScanType !== SCAN_TYPE_TAG ? (
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex-1">
+                      <span className="font-medium text-gray-900">Interactions:</span>{" "}
+                      {selectedScanType === SCAN_TYPE_DEEP
+                        ? `All supported (${interactionScope.length})`
+                        : scopeSummary}
+                      {selectedScanType === SCAN_TYPE_PAGE ? (
+                        <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-gray-600">
+                          {validationSummary.interactionLabels.map((label) => (
+                            <li key={label}>
+                              <span className="font-medium text-gray-800">{label}</span> — interaction
+                              checks on each selected page
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="mt-1 text-xs text-gray-600">
+                          Every supported interaction is included automatically.
+                        </p>
+                      )}
+                    </div>
+                    {needsInteractionStep ? (
+                      <button
+                        type="button"
+                        onClick={() => setStep(3)}
+                        className="shrink-0 text-xs font-medium text-[#249E5E] hover:underline"
+                      >
+                        Edit
+                      </button>
+                    ) : null}
                   </div>
                 ) : (
                   <div className="rounded-md border border-gray-200 bg-white p-2 text-xs text-gray-600">
-                    Page Load / infrastructure checks are <strong>not</strong> included. Select{" "}
-                    <strong>Page Load</strong> on the Interactions step to add them.
+                    Interaction selection is not used for Tag Scan.
                   </div>
                 )}
-                {selectedDepth !== "manual_entry" ? (
+                {selectedScanType === SCAN_TYPE_PAGE && isPageManualEntry ? (
+                  <div>
+                    <span className="font-medium text-gray-900">URLs:</span>{" "}
+                    {manualUrls.filter((u) => u.trim()).length} page
+                    {manualUrls.filter((u) => u.trim()).length !== 1 ? "s" : ""} selected
+                  </div>
+                ) : null}
+                {selectedScanType !== SCAN_TYPE_PAGE || !isPageManualEntry ? (
                   <>
                     <div>
                       <span className="font-medium text-gray-900">Estimated checks:</span> ~
@@ -529,13 +700,7 @@ export function AuditDepthDialog({
                       {estimatedDuration}
                     </div>
                   </>
-                ) : (
-                  <div>
-                    <span className="font-medium text-gray-900">URLs:</span>{" "}
-                    {manualUrls.filter((u) => u.trim()).length} page
-                    {manualUrls.filter((u) => u.trim()).length !== 1 ? "s" : ""} selected
-                  </div>
-                )}
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -546,7 +711,7 @@ export function AuditDepthDialog({
             showBack={step > 1 && !isInteractionLastStep}
             isLastStep={step >= totalSteps && !isInteractionLastStep}
             continueDisabled={!canAdvanceFromStep(step)}
-            confirmDisabled={interactionScope.length === 0}
+            confirmDisabled={confirmDisabled}
             onSkip={onClose}
             onBack={() => setStep((s) => (s - 1) as AuditWizardStep)}
             onContinue={handleNext}
