@@ -64,6 +64,23 @@ DISCOVER_GENERIC_JS = r"""
     el.classList.add('visible');
   });
   const clean = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+  const classBlob = (el) => clean((typeof el.className === 'string' ? el.className : (el.getAttribute('class') || '')) || '').slice(0, 240);
+  const placementIdFor = (el) => {
+    if (el.closest('.hero, [class*="hero"], [class*="banner"], .hero-cta, .banner-cta')) return 'hero_banner';
+    if (el.closest('.team-card, .card, a.card, [class*="card"], [data-leader-id]')) return 'card_listing';
+    if (el.closest('footer, .footer, [class*="footer"]')) return 'footer';
+    if (el.closest('header, nav, [role="navigation"]')) return 'header_nav';
+    if (el.closest('aside, .sidebar, [class*="sidebar"]')) return 'sidebar';
+    if (el.closest('.swiper, .slick-slider, [class*="carousel"], [class*="slider"]')) return 'carousel';
+    if (el.closest('[role="dialog"], [aria-modal="true"], .modal, .drawer, .offcanvas, .overlay')) return 'popup_overlay';
+    return '';
+  };
+  const navRoleFor = (el) => {
+    if (el.closest('a.logo, .logo a, .logo, .navbar-brand, [class*="logo"], [aria-label*="home" i], [aria-label*="logo" i]')) {
+      return 'logo_home';
+    }
+    return '';
+  };
   let nodes = [];
   try {
     nodes = Array.from(document.querySelectorAll(SEL));
@@ -79,7 +96,7 @@ DISCOVER_GENERIC_JS = r"""
     return r.width > 1 && r.height > 1;
   };
   for (const el of nodes) {
-    if (out.length >= MAX) break;
+    if (MAX > 0 && out.length >= MAX) break;
     if (!isVisible(el)) continue;
     if (seen.has(el)) continue;
     seen.add(el);
@@ -110,6 +127,18 @@ DISCOVER_GENERIC_JS = r"""
       text: text || (PREFIX + '-' + idx),
       heading: heading,
       href: clean(el.getAttribute('href') || el.href || ''),
+      class_name: classBlob(el),
+      role: clean(el.getAttribute('role') || '').toLowerCase(),
+      aria_label: clean(el.getAttribute('aria-label') || ''),
+      aria_haspopup: clean(el.getAttribute('aria-haspopup') || '').toLowerCase(),
+      input_type: clean(el.getAttribute('type') || '').toLowerCase(),
+      parent_container: (() => {
+        const parent = el.closest('header, footer, nav, aside, section, article, form, .card, .team-card, .hero, .banner, [role="dialog"]');
+        return parent ? (parent.tagName || '').toLowerCase() : '';
+      })(),
+      placement_id: placementIdFor(el),
+      nav_role: navRoleFor(el),
+      has_image: !!(el.querySelector && el.querySelector('img')),
       selector: '[' + ATTR + '="' + stamp + '"]',
     });
   }
@@ -471,13 +500,14 @@ async def discover_by_selector(
     *,
     css_selector: str,
     prefix: str,
-    max_items: int = 3,
+    max_items: int = 0,
 ) -> List[Dict[str, Any]]:
+    """Discover matching controls. ``max_items <= 0`` means no cap (return all)."""
     script = (
         DISCOVER_GENERIC_JS.replace("%ATTR%", json.dumps(STAMP_ATTR))
         .replace("%SEL%", json.dumps(css_selector))
         .replace("%PREFIX%", json.dumps(prefix))
-        .replace("%MAX%", str(max(1, max_items)))
+        .replace("%MAX%", str(max(0, int(max_items))))
     )
     raw = await tab.evaluate(script)
     if isinstance(raw, str):
@@ -497,7 +527,7 @@ async def discover_buttons(tab: Any) -> List[Dict[str, Any]]:
             ".team-card, [data-leader-id]"
         ),
         prefix="btn",
-        max_items=30,
+        max_items=0,
     )
 
 

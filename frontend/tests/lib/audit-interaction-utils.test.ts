@@ -818,6 +818,30 @@ describe("audit-interaction-utils", () => {
     ).toBe("scroll")
   })
 
+  it("resolveExpectedEventNameForRow uses standardized Adobe labels instead of control text", () => {
+    expect(
+      resolveExpectedEventNameForRow(
+        {
+          scenario_id: "cdp_launch_horizontal_scroll",
+          scenario_title: "Horizontal scroll - Featured offers",
+          interaction_filter_key: "horizontal_scroll",
+        },
+        "launch"
+      )
+    ).toBe("Adobe Analytics Horizontal Scroll")
+
+    expect(
+      resolveExpectedEventNameForRow(
+        {
+          scenario_id: "cdp_launch_button_click_1",
+          scenario_title: "Button Click - Premium Savings",
+          interaction_filter_key: "button_click",
+        },
+        "launch"
+      )
+    ).toBe("Adobe Analytics Button Click")
+  })
+
   it("AEP Tracking Event ignores GA4-style internalcampaignClick contracts", () => {
     for (const key of ["click_to_top", "click_phone", "click_whatsapp", "text_link"]) {
       expect(
@@ -988,9 +1012,9 @@ describe("audit-interaction-utils", () => {
       "adobe_launch",
       "Dark Data"
     )
-    expect(enriched.metadata).toContain('CTA: "Subscribe"')
-    expect(enriched.metadata).toContain('Section: "Newsletter"')
-    expect(enriched.metadata).not.toContain("Page:")
+    expect(enriched.metadata).toContain("cta is Subscribe")
+    expect(enriched.metadata).toContain("section is Newsletter")
+    expect(enriched.metadata).not.toContain("page is")
   })
 
   it("Adobe Launch metadata includes form tag context", () => {

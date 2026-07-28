@@ -45,12 +45,12 @@ def test_compare_no_tracking_fails_missing_tracking():
     assert result.matched is False
 
 
-def test_compare_page_beacon_fails_wrong_beacon_type():
+def test_compare_page_beacon_warns_wrong_beacon_type():
     contract = _phone_contract()
     page_url = "https://metrics.example.com/b/ss/rsid/1?pageName=Home&events=event1"
     observed = build_observed_tracking(beacons=[page_url])
     result = compare(contract, observed)
-    assert result.status == "FAIL"
+    assert result.status == "WARN"
     assert result.gap_code == GAP_WRONG_BEACON_TYPE
 
 

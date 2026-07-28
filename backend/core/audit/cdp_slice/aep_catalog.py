@@ -1,4 +1,4 @@
-"""AEP CDP interaction catalog — all audit interaction_filter_keys.
+"""AEP CDP interaction catalog.
 
 Selectors are Chromium-safe (no Playwright :has-text). Actions drive nodriver CDP.
 """
@@ -533,8 +533,23 @@ AEP_INTERACTION_SPECS: List[AepInteractionSpec] = [
 ]
 
 
+ACTIVE_SLICE_EXCLUDED_KEYS = frozenset({"pinch_zoom", "pull_to_refresh", "long_press"})
+
+
+def active_slice_keys() -> List[str]:
+    return [spec.key for spec in AEP_INTERACTION_SPECS if spec.key not in ACTIVE_SLICE_EXCLUDED_KEYS]
+
+
+def active_specs_for_keys(keys: List[str] | None) -> List[AepInteractionSpec]:
+    specs = [spec for spec in AEP_INTERACTION_SPECS if spec.key not in ACTIVE_SLICE_EXCLUDED_KEYS]
+    if not keys:
+        return specs
+    wanted = {str(k).strip().lower() for k in keys if str(k).strip()}
+    return [spec for spec in specs if spec.key in wanted]
+
+
 def aep_slice_keys() -> List[str]:
-    return [spec.key for spec in AEP_INTERACTION_SPECS]
+    return active_slice_keys()
 
 
 def aep_specs_by_key() -> Dict[str, AepInteractionSpec]:
@@ -542,7 +557,15 @@ def aep_specs_by_key() -> Dict[str, AepInteractionSpec]:
 
 
 def aep_specs_for_keys(keys: List[str] | None) -> List[AepInteractionSpec]:
-    if not keys:
-        return list(AEP_INTERACTION_SPECS)
-    wanted = {str(k).strip().lower() for k in keys if str(k).strip()}
-    return [spec for spec in AEP_INTERACTION_SPECS if spec.key in wanted]
+    return active_specs_for_keys(keys)
+
+
+LAUNCH_EXCLUDED_KEYS = ACTIVE_SLICE_EXCLUDED_KEYS
+
+
+def launch_slice_keys() -> List[str]:
+    return active_slice_keys()
+
+
+def launch_specs_for_keys(keys: List[str] | None) -> List[AepInteractionSpec]:
+    return active_specs_for_keys(keys)

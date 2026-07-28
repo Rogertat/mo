@@ -8,9 +8,9 @@ Playwright scenario rows (same UI schema).
 
 | Platform | CDP keys |
 |----------|----------|
-| **AEP** (`aep_websdk`) | **All 70** `interaction_filter_keys` (catalog in `aep_catalog.py`) |
-| Adobe Launch | `page_load`, `button_click`, `scroll` |
-| GTM | `page_load`, `button_click`, `scroll` |
+| **AEP** (`aep_websdk`) | **67** active nodriver interaction keys (same subset as Launch; excludes `pinch_zoom`, `pull_to_refresh`, `long_press`) |
+| Adobe Launch | **67** catalog-driven interaction keys (same taxonomy as AEP, excluding `pinch_zoom`, `pull_to_refresh`, `long_press`) |
+| GTM | **67** catalog-driven interaction keys (same active subset as AEP/Launch) |
 
 ## Enable
 
@@ -21,8 +21,9 @@ AUDIT_BROWSER_ENGINE=nodriver
 Optional:
 
 ```env
-AUDIT_CDP_MAX_BUTTONS=25
-AUDIT_CDP_MAX_PER_KEY=3
+# Leave unset (default) to report every matching control per interaction.
+# Set only when intentionally capping discovery for debugging.
+# AUDIT_CDP_MAX_PER_KEY=0
 AUDIT_CDP_BEACON_WAIT_SECONDS=4
 AUDIT_NODRIVER_HEADLESS=true
 ```
@@ -34,7 +35,7 @@ Restart the API after changing `.env`.
 | Path | Role |
 |------|------|
 | `core/browser/nodriver_pool.py` | Per-loop nodriver Chromium pool |
-| `core/audit/cdp_slice/aep_catalog.py` | AEP selectors + actions for all 70 keys |
+| `core/audit/cdp_slice/aep_catalog.py` | Full catalog definitions, with AEP/Launch/GTM all using the 67-key active nodriver subset |
 | `core/audit/cdp_slice/runtime.py` | click/hover/fill/scroll/gesture/network |
 | `core/audit/cdp_slice/beacon.py` | Platform classify + AEP verdict |
 | `core/audit/cdp_slice/runner.py` | Slice orchestration + merge |

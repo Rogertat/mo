@@ -23,8 +23,8 @@ The expected signal per key comes from the Phase-2 ground-truth call log
 
 Verdict policy for a constrained key: PASS when the expected signal is present; WARN (never a
 silent PASS) when some other interaction XDM fired — the interaction IS tracked, just not in the
-expected shape, and that distinction is exactly what an audit should surface; FAIL when nothing
-interaction-shaped fired at all.
+expected shape — or when only page-view / non-interaction Edge traffic arrived (Mistracked:
+data came, wrongly); FAIL when nothing fired at all (Dark Data).
 """
 
 from __future__ import annotations
@@ -208,6 +208,23 @@ def aep_signal_verdict(
                 "FAIL",
                 "No AEP interaction tracking captured after search — "
                 "cannot mark Accurate",
+            )
+        # Readable non-interaction XDM (e.g. pageView only) → Mistracked.
+        # Unreadable / empty bodies stay None so callers keep the legacy path.
+        pushes = _pushes(capture)
+        observed_types = sorted(
+            {
+                str(push.get("event") or "").strip()
+                for push in pushes
+                if str(push.get("event") or "").strip()
+            }
+        )
+        if observed_types:
+            return (
+                "WARN",
+                "AEP Edge traffic observed but not interaction-shaped for this control"
+                f" (observed eventType(s): {', '.join(observed_types[:5])})"
+                f"; expected {signal}",
             )
         return None  # nothing tracked at all — legacy FAIL already says exactly that
 

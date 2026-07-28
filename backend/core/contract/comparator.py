@@ -83,9 +83,16 @@ def _cta_tracking_nouns(platform: Optional[str]) -> Dict[str, str]:
 
 
 def _gtm_should_flag_duplicate_tracking(expected: TrackingContract) -> bool:
-    """Duplicate GA4 hits are flagged for page views only, not form or other interactions."""
+    """Duplicate GA4 hits → Mistracked for page views and click interactions.
+
+    Form phases can legitimately fire once per form on the page, so they stay Accurate.
+    """
     filter_key = str(expected.interaction_filter_key or "").strip().lower()
+    if filter_key == "form":
+        return False
     if filter_key == "page_load":
+        return True
+    if is_gtm_click_interaction_filter_key(filter_key):
         return True
     event_norm = normalize_ga4_event_name(str(expected.datalayer_event_name or ""))
     return event_norm in {"page_view", "pageview"}
@@ -596,9 +603,16 @@ def _prescriptive_recommendation(
             )
         if gap_code == GAP_WRONG_EVENT:
             return f"AEP eventType must be '{event_name}' per tracking blueprint"
+        if gap_code == GAP_WRONG_BEACON_TYPE:
+            return (
+                "Interaction must send the expected AEP interaction XDM "
+                "(e.g. linkClicks), not only a page view"
+            )
         if gap_code == GAP_MISSING_FIELD:
             paths = ", ".join(contract.required_field_paths or [])
             return f"Expected XDM fields missing: {paths}"
+        if gap_code == GAP_DUPLICATE_TRACKING:
+            return "Multiple AEP XDM hits fired for one interaction; dedupe rules or double-firing handler"
     if gap_code == GAP_MISSING_TRACKING:
         return (
             f"Add adobeDataLayer.push on interaction per expected contract "
@@ -750,7 +764,7 @@ def _compare_adobe_launch(
             if page_beacons:
                 gap_details.append("Only page view beacon(s) observed; expected link tracking (s.tl)")
                 return ComparisonResult(
-                    status="FAIL",
+                    status="WARN",
                     gap_code=GAP_WRONG_BEACON_TYPE,
                     gap_details=gap_details,
                     observed_contract=observed_contract,
@@ -797,7 +811,7 @@ def _compare_adobe_launch(
                     + (f"; observed: {', '.join(observed_events[:5])}" if observed_events else "")
                 )
                 return ComparisonResult(
-                    status="FAIL",
+                    status="WARN",
                     gap_code=GAP_WRONG_EVENT,
                     gap_details=gap_details,
                     observed_contract=observed_contract,
@@ -834,8 +848,9 @@ def _compare_adobe_launch(
         ]
         if not interaction_beacons:
             gap_details.append("Expected Adobe link tracking beacon (s.tl) was not captured")
+            # Analytics traffic present but wrong shape → Mistracked; silence → Dark Data.
             return ComparisonResult(
-                status="FAIL",
+                status="WARN" if beacons else "FAIL",
                 gap_code=GAP_WRONG_BEACON_TYPE if beacons else GAP_MISSING_TRACKING,
                 gap_details=gap_details,
                 observed_contract=observed_contract,
@@ -958,7 +973,7 @@ def _compare_gtm(
             + (f"; observed: {', '.join(observed_events[:5])}" if observed_events else "")
         )
         return ComparisonResult(
-            status="FAIL",
+            status="WARN" if has_any_activity else "FAIL",
             gap_code=GAP_WRONG_EVENT if has_any_activity else GAP_MISSING_TRACKING,
             gap_details=gap_details,
             observed_contract=observed_contract,
@@ -979,6 +994,26 @@ def _compare_gtm(
                 gap_details=gap_details,
                 observed_contract=observed_contract,
                 matched=False,
+            )
+        if (
+            (len(matching_pushes) > 1 or len(click_proofs) > 1)
+            and _gtm_should_flag_duplicate_tracking(expected)
+        ):
+            if len(click_proofs) > 1:
+                gap_details.append(
+                    "Multiple GA4 click events observed for single interaction: "
+                    + ", ".join(click_proofs[:5])
+                )
+            else:
+                gap_details.append(
+                    "Multiple matching GA4/data layer hits observed for single interaction"
+                )
+            return ComparisonResult(
+                status="WARN",
+                gap_code=GAP_DUPLICATE_TRACKING,
+                gap_details=gap_details,
+                observed_contract=observed_contract,
+                matched=True,
             )
         if len(matching_pushes) > 1 or len(click_proofs) > 1:
             if len(click_proofs) > 1:
@@ -1065,6 +1100,27 @@ def _compare_aep(
         observed_contract["xdm_events"] = synthetic
 
     if not has_xdm_activity:
+        # Edge / synthetic traffic present but not interaction-shaped (e.g. pageView only)
+        # is Mistracked: data came, just the wrong tracking for this interaction.
+        if beacons or synthetic or pushes:
+            observed_events = _observed_event_names(merged_pushes or synthetic)
+            gap_details.append(
+                "Only non-interaction AEP traffic observed after interaction"
+                + (
+                    f" (observed: {', '.join(observed_events[:5])})"
+                    if observed_events
+                    else " (e.g. page view)"
+                )
+                + "; expected interaction XDM"
+                + (f" eventType '{event_name}'" if event_name else "")
+            )
+            return ComparisonResult(
+                status="WARN",
+                gap_code=GAP_WRONG_BEACON_TYPE,
+                gap_details=gap_details,
+                observed_contract=observed_contract,
+                matched=False,
+            )
         return ComparisonResult(
             status="FAIL",
             gap_code=GAP_MISSING_TRACKING,
@@ -1086,7 +1142,7 @@ def _compare_aep(
                 + (f"; observed: {', '.join(observed_events[:5])}" if observed_events else "")
             )
             return ComparisonResult(
-                status="FAIL",
+                status="WARN",
                 gap_code=GAP_WRONG_EVENT,
                 gap_details=gap_details,
                 observed_contract=observed_contract,
@@ -1121,6 +1177,18 @@ def _compare_aep(
             gap_details=gap_details,
             observed_contract=observed_contract,
             matched=False,
+        )
+
+    # Duplicate matching interaction hits for one action → Mistracked.
+    hits_for_dup = matching_pushes if matching_pushes else link_click_pushes
+    if len(hits_for_dup) > 1:
+        gap_details.append("Multiple matching AEP XDM hits observed for single interaction")
+        return ComparisonResult(
+            status="WARN",
+            gap_code=GAP_DUPLICATE_TRACKING,
+            gap_details=gap_details,
+            observed_contract=observed_contract,
+            matched=True,
         )
 
     return ComparisonResult(
