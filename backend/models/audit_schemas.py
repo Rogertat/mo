@@ -38,6 +38,15 @@ class AuditScheduleBase(BaseModel):
     target_urls: Optional[List[str]] = Field(None, description="Optional explicit URL list for scheduled re-audit")
     audit_type: str = Field("launch", max_length=50, description="Audit type: launch | aep_websdk | gtm")
     audit_depth: str = Field("single", max_length=50, description="Audit depth: single, 10, 25, 50, 100, all")
+    scan_type: Optional[str] = Field(
+        None,
+        max_length=50,
+        description="Explicit scan type: page_scan | tag_scan | deep_scan",
+    )
+    interaction_scope: Optional[List[str]] = Field(
+        None,
+        description="Interaction filter keys selected for page/deep scheduled audits",
+    )
     schedule_type: str = Field(..., max_length=20, description="Schedule type: once | interval_days")
     run_at: Optional[datetime] = Field(None, description="UTC date-time for one-time schedule")
     interval_days: Optional[int] = Field(None, ge=1, description="Interval in days for recurring schedule")
@@ -50,6 +59,8 @@ class AuditScheduleUpdate(BaseModel):
     target_urls: Optional[List[str]] = Field(None, description="Optional explicit URL list for scheduled re-audit")
     audit_type: Optional[str] = Field(None, max_length=50)
     audit_depth: Optional[str] = Field(None, max_length=50)
+    scan_type: Optional[str] = Field(None, max_length=50)
+    interaction_scope: Optional[List[str]] = Field(None)
     schedule_type: Optional[str] = Field(None, max_length=20)
     run_at: Optional[datetime] = None
     interval_days: Optional[int] = Field(None, ge=1)
@@ -60,6 +71,7 @@ class AuditSchedule(AuditScheduleBase):
     next_run_at: Optional[datetime] = None
     last_run_at: Optional[datetime] = None
     last_status: Optional[str] = None
+    last_audit_session_id: Optional[str] = None
     is_active: bool = True
     created_date: datetime
     updated_date: Optional[datetime] = None

@@ -43,6 +43,10 @@ class AuditScheduleDB(SQLModel, table=True):
     target_urls_json: Optional[List[str]] = Field(default=None, sa_column=Column(JSON))
     audit_type: str = Field(default="launch", max_length=50)
     audit_depth: str = Field(default="single", max_length=50)
+    # Explicit scan type: page_scan | tag_scan | deep_scan (optional for legacy rows).
+    scan_type: Optional[str] = Field(default=None, max_length=50)
+    # Last audit session triggered by this schedule (for result deep-links).
+    last_audit_session_id: Optional[str] = Field(default=None, max_length=100)
 
     # once | interval_days
     schedule_type: str = Field(default="once", max_length=20)

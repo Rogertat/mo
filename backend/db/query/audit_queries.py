@@ -68,6 +68,26 @@ def list_audit_schedules_for_project(
     return list(db.exec(statement).all())
 
 
+def list_audit_schedules(
+    db: Session,
+    *,
+    project_ids: Optional[List[int]] = None,
+    is_active: Optional[bool] = None,
+    limit: int = 200,
+) -> List[AuditScheduleDB]:
+    statement = select(AuditScheduleDB)
+    if project_ids is not None:
+        if not project_ids:
+            return []
+        statement = statement.where(AuditScheduleDB.project_id.in_(project_ids))
+    if is_active is True:
+        statement = statement.where(AuditScheduleDB.is_active == True)  # noqa: E712
+    elif is_active is False:
+        statement = statement.where(AuditScheduleDB.is_active == False)  # noqa: E712
+    statement = statement.order_by(desc(AuditScheduleDB.created_date)).limit(max(1, min(int(limit or 200), 500)))
+    return list(db.exec(statement).all())
+
+
 def list_schedules_for_project_delete(db: Session, project_id: int) -> List[AuditScheduleDB]:
     statement = select(AuditScheduleDB).where(AuditScheduleDB.project_id == project_id)
     return list(db.exec(statement).all())
