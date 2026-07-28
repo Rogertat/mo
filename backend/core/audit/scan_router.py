@@ -92,25 +92,46 @@ class ScanRouter:
         show_infrastructure_issues: bool = False,
     ) -> None:
         scan_type = resolve_scan_type(request)
-        if scan_type != "tag_scan":
-            raise ValueError(
-                f"ScanRouter does not handle scan_type '{scan_type}' yet; use the legacy audit path."
+        if scan_type == "tag_scan":
+            from core.audit.tag_scan.service import TagScanService
+
+            logger.info(
+                "ScanRouter routing tag_scan for audit_session_id=%s audit_id=%s",
+                audit_session_id,
+                audit_id,
             )
+            service = TagScanService()
+            await service.run_tag_scan(
+                request,
+                audit_session_id,
+                audit_id,
+                actor_user_id=actor_user_id,
+                actor_email=actor_email,
+                interaction_scope=interaction_scope,
+                show_infrastructure_issues=show_infrastructure_issues,
+            )
+            return
 
-        from core.audit.tag_scan.service import TagScanService
+        if scan_type == "deep_scan":
+            from core.audit.deep_scan.service import DeepScanService
 
-        logger.info(
-            "ScanRouter routing tag_scan for audit_session_id=%s audit_id=%s",
-            audit_session_id,
-            audit_id,
-        )
-        service = TagScanService()
-        await service.run_tag_scan(
-            request,
-            audit_session_id,
-            audit_id,
-            actor_user_id=actor_user_id,
-            actor_email=actor_email,
-            interaction_scope=interaction_scope,
-            show_infrastructure_issues=show_infrastructure_issues,
+            logger.info(
+                "ScanRouter routing deep_scan for audit_session_id=%s audit_id=%s",
+                audit_session_id,
+                audit_id,
+            )
+            service = DeepScanService()
+            await service.run_deep_scan(
+                request,
+                audit_session_id,
+                audit_id,
+                actor_user_id=actor_user_id,
+                actor_email=actor_email,
+                interaction_scope=interaction_scope,
+                show_infrastructure_issues=show_infrastructure_issues,
+            )
+            return
+
+        raise ValueError(
+            f"ScanRouter does not handle scan_type '{scan_type}' yet; use the legacy audit path."
         )

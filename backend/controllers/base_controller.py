@@ -4158,7 +4158,11 @@ async def run_analytics_presence_audit(
         raise HTTPException(status_code=404, detail=f"Project with ID {request.project_id} not found")
 
     from core.audit.issue_counting import normalize_audit_url
-    from core.audit.scan_types import resolve_scan_type, resolve_target_url
+    from core.audit.scan_types import (
+        resolve_effective_audit_depth,
+        resolve_scan_type,
+        resolve_target_url,
+    )
 
     if resolve_scan_type(request) is not None:
         try:
@@ -4273,7 +4277,11 @@ async def run_analytics_presence_audit(
         from models import AnalyticsPresenceAuditDB
         from core.audit.diagnosis_capabilities import get_diagnosis_capabilities
 
-        audit_depth_value = getattr(request, "audit_depth", "single") or "single"
+        audit_depth_value = (
+            resolve_effective_audit_depth(request)
+            if resolve_scan_type(request) is not None
+            else (getattr(request, "audit_depth", "single") or "single")
+        )
         loop = asyncio.get_event_loop()
         actor_user_id = getattr(current_user, "id", None)
         actor_email = getattr(current_user, "email", None)

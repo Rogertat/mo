@@ -97,6 +97,21 @@ def validate_scan_request(request: "AnalyticsPresenceAuditRequest | object") -> 
             raise ValueError("page_scan supports at most 5 URLs")
 
 
+def resolve_effective_audit_depth(request: "AnalyticsPresenceAuditRequest | object") -> str:
+    """Return the audit depth implied by an explicit scan_type request."""
+    scan_type = resolve_scan_type(request)
+    if scan_type == SCAN_TYPE_TAG:
+        return "single"
+    if scan_type == SCAN_TYPE_DEEP:
+        return "all"
+    if scan_type == SCAN_TYPE_PAGE:
+        raw_depth = getattr(request, "audit_depth", None)
+        normalized = str(raw_depth or "single").strip().lower()
+        return normalized or "single"
+    raw_depth = getattr(request, "audit_depth", None)
+    return str(raw_depth or "single").strip().lower() or "single"
+
+
 def uses_scan_router(scan_type: Optional[str]) -> bool:
     """Return True when the request should route through ScanRouter."""
-    return scan_type == SCAN_TYPE_TAG
+    return scan_type in {SCAN_TYPE_TAG, SCAN_TYPE_DEEP}

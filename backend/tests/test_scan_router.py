@@ -28,6 +28,10 @@ class TestScanRouter:
         request = _request(scan_type="tag_scan")
         assert ScanRouter.should_route(request) is True
 
+    def test_explicit_deep_scan_routes(self):
+        request = _request(scan_type="deep_scan")
+        assert ScanRouter.should_route(request) is True
+
     def test_page_scan_does_not_route_yet(self):
         request = _request(
             scan_type="page_scan",
@@ -54,10 +58,28 @@ class TestScanRouter:
             )
 
     @pytest.mark.asyncio
+    async def test_start_scan_dispatches_deep_scan_service(self):
+        request = _request(scan_type="deep_scan", audit_type="launch")
+        with patch(
+            "core.audit.deep_scan.service.DeepScanService.run_deep_scan",
+            new_callable=AsyncMock,
+        ) as mock_run:
+            await ScanRouter.start_scan(request, "audit_test", 42)
+            mock_run.assert_awaited_once_with(
+                request,
+                "audit_test",
+                42,
+                actor_user_id=None,
+                actor_email=None,
+                interaction_scope=None,
+                show_infrastructure_issues=False,
+            )
+
+    @pytest.mark.asyncio
     async def test_start_scan_rejects_unhandled_scan_type(self):
         request = _request(
-            scan_type="deep_scan",
-            entry_url="https://example.com",
+            scan_type="page_scan",
+            urls=["https://example.com"],
         )
         with pytest.raises(ValueError, match="does not handle scan_type"):
             await ScanRouter.start_scan(request, "audit_test", 7)
