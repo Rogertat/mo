@@ -57,6 +57,7 @@ DISCOVER_GENERIC_JS = r"""
   const SEL = %SEL%;
   const PREFIX = %PREFIX%;
   const MAX = %MAX%;
+  const VISIBLE_ONLY = %VISIBLE_ONLY%;
   document.querySelectorAll('[' + ATTR + ']').forEach((el) => {
     if (String(el.getAttribute(ATTR) || '').startsWith(PREFIX + ':')) el.removeAttribute(ATTR);
   });
@@ -87,7 +88,6 @@ DISCOVER_GENERIC_JS = r"""
   } catch (e) {
     return JSON.stringify([]);
   }
-  const requireVisible = %REQUIRE_VISIBLE%;
   const seen = new Set();
   const out = [];
   const isVisible = (el) => {
@@ -96,34 +96,9 @@ DISCOVER_GENERIC_JS = r"""
     const r = el.getBoundingClientRect();
     return r.width > 1 && r.height > 1;
   };
-  const isPresent = (el) => {
-    if (!(el instanceof Element)) return false;
-    // Keep fixed/sticky back-to-top style controls even when opacity/visibility
-    // hide them until the user scrolls.
-    const st = window.getComputedStyle(el);
-    if (!st || st.display === 'none') return false;
-    const r = el.getBoundingClientRect();
-    return (r.width > 0 && r.height > 0) || st.position === 'fixed' || st.position === 'sticky';
-  };
-  const interactionKindFor = (el) => {
-    const blob = (
-      classBlob(el) + ' ' +
-      clean(el.getAttribute('aria-label') || '') + ' ' +
-      clean(el.getAttribute('title') || '') + ' ' +
-      clean(el.getAttribute('href') || el.href || '')
-    ).toLowerCase();
-    if (
-      blob.includes('back-to-top') || blob.includes('backtotop') ||
-      blob.includes('scroll-top') || blob.includes('scrolltop') ||
-      blob.includes('to-top') || blob.includes('totop') || blob.includes('go-top') ||
-      blob.includes('back to top') || blob.includes('scroll to top') ||
-      ['#top', '#page-top', '#scroll-top', '#back-to-top'].includes(clean(el.getAttribute('href') || '').toLowerCase())
-    ) return 'click_to_top';
-    return '';
-  };
   for (const el of nodes) {
     if (MAX > 0 && out.length >= MAX) break;
-    if (requireVisible ? !isVisible(el) : !isPresent(el)) continue;
+    if (VISIBLE_ONLY && !isVisible(el)) continue;
     if (seen.has(el)) continue;
     seen.add(el);
     const idx = out.length + 1;
@@ -147,7 +122,6 @@ DISCOVER_GENERIC_JS = r"""
       || el.getAttribute('title')
       || ''
     ).slice(0, 120);
-    const kind = interactionKindFor(el);
     out.push({
       index: idx,
       tag: (el.tagName || '').toLowerCase(),
@@ -159,7 +133,6 @@ DISCOVER_GENERIC_JS = r"""
       aria_label: clean(el.getAttribute('aria-label') || ''),
       aria_haspopup: clean(el.getAttribute('aria-haspopup') || '').toLowerCase(),
       input_type: clean(el.getAttribute('type') || '').toLowerCase(),
-      interaction_kind: kind,
       parent_container: (() => {
         const parent = el.closest('header, footer, nav, aside, section, article, form, .card, .team-card, .hero, .banner, [role="dialog"]');
         return parent ? (parent.tagName || '').toLowerCase() : '';
@@ -533,15 +506,15 @@ async def discover_by_selector(
 ) -> List[Dict[str, Any]]:
     """Discover matching controls. ``max_items <= 0`` means no cap (return all).
 
-    ``require_visible=False`` keeps fixed/sticky controls that stay in the DOM while
-    opacity/visibility hide them until scroll (e.g. back-to-top).
+    Set ``require_visible=False`` for controls that stay in the DOM while hidden
+    until scroll (e.g. ``.back-to-top``).
     """
     script = (
         DISCOVER_GENERIC_JS.replace("%ATTR%", json.dumps(STAMP_ATTR))
         .replace("%SEL%", json.dumps(css_selector))
         .replace("%PREFIX%", json.dumps(prefix))
         .replace("%MAX%", str(max(0, int(max_items))))
-        .replace("%REQUIRE_VISIBLE%", "true" if require_visible else "false")
+        .replace("%VISIBLE_ONLY%", "true" if require_visible else "false")
     )
     raw = await tab.evaluate(script)
     if isinstance(raw, str):
@@ -551,46 +524,37 @@ async def discover_by_selector(
     return []
 
 
-async def prepare_page_for_discovery(tab: Any, filter_key: str) -> None:
-    """Scroll / reveal page state so nodriver can find controls that load or unhide late."""
-    key = str(filter_key or "").strip().lower()
-    if key in {
-        "click_to_top",
-        "sticky_scroll",
-        "scroll_reveal_animation",
-        "infinite_scroll",
-        "parallax_scroll",
-        "horizontal_scroll",
-    }:
-        await bounded_scroll(tab, steps=6)
-        await asyncio.sleep(0.35)
-    if key == "click_to_top":
-        # Force-reveal common back-to-top patterns that stay opacity:0 until scrolled.
+async def prepare_discovery_for_key(tab: Any, key: str) -> None:
+    """Scroll / settle the page so scroll-revealed controls become discoverable."""
+    key_norm = str(key or "").strip().lower()
+    if key_norm != "click_to_top":
+        return
+    try:
         await tab.evaluate(
-            r"""
-(() => {
-  const sel = [
-    '.back-to-top', '.backToTop', '#back-to-top', '#backToTop',
-    '[class*="back-to-top" i]', '[class*="scroll-to-top" i]', '[class*="scroll-top" i]',
-    '[aria-label*="back to top" i]', '[aria-label*="scroll to top" i]',
-    '[title*="back to top" i]', 'a[href="#top"]', 'a[href="#page-top"]'
-  ].join(',');
-  document.querySelectorAll(sel).forEach((el) => {
-    try {
-      el.classList.add('visible', 'show', 'is-visible', 'active');
-      el.style.setProperty('opacity', '1', 'important');
-      el.style.setProperty('visibility', 'visible', 'important');
-      el.style.setProperty('pointer-events', 'auto', 'important');
-      if (window.getComputedStyle(el).display === 'none') {
-        el.style.setProperty('display', 'block', 'important');
-      }
-    } catch (e) {}
-  });
-  return true;
-})()
-"""
+            """(() => {
+              const h = Math.max(
+                (document.body && document.body.scrollHeight) || 0,
+                (document.documentElement && document.documentElement.scrollHeight) || 0
+              );
+              const target = Math.max(480, Math.floor(h * 0.6));
+              window.scrollTo(0, target);
+              // Many sites toggle .show / .visible / .is-active on scroll.
+              document.querySelectorAll(
+                ".back-to-top, .backToTop, .scroll-to-top, .scroll-top, [class*='back-to-top'], [class*='scroll-top']"
+              ).forEach((el) => {
+                el.classList.add("show", "visible", "is-active", "active");
+                try {
+                  el.style.opacity = "1";
+                  el.style.visibility = "visible";
+                  el.style.pointerEvents = "auto";
+                  if (el.style.display === "none") el.style.display = "flex";
+                } catch (e) {}
+              });
+            })()"""
         )
-        await asyncio.sleep(0.2)
+    except Exception:
+        pass
+    await asyncio.sleep(0.45)
 
 
 async def discover_buttons(tab: Any) -> List[Dict[str, Any]]:
