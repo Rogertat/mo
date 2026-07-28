@@ -90,3 +90,5 @@ backend/data/white_label/
 backend/poc/out/
 backend/experiments/cdp-arch/scan_report.json
 backend/experiments/cdp-arch/cdp_report.json
+launch_tag_scan_poc/*
+tag_scan_poc/*
