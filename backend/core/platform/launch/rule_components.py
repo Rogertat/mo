@@ -235,6 +235,9 @@ __all__ = [
     "CORE_PAGE_INFO_DELEGATE",
     "build_global_page_send_beacon_settings",
     "build_global_page_set_variables_settings",
+    "merge_pageload_metrics_into_global_tracker",
+    "collect_pageload_rules",
+    "global_page_tracker_covers_desired",
     "classify_rule_components_trigger_mode",
     "build_rule_component_payloads",
     "resolve_global_page_event_name",
@@ -242,6 +245,7 @@ __all__ = [
     "build_send_beacon_settings",
     "normalize_launch_send_beacon_link_type",
     "build_set_variables_tracker_properties",
+    "tracker_properties_have_analytics_content",
     "components_for_deploy_manifest",
     "components_from_rule_payloads",
     "components_include_page_name_set_variables",
@@ -408,30 +412,131 @@ def resolve_global_page_name_token(
     return f"%{GLOBAL_PAGE_INFO_TITLE_DE_NAME}%"
 
 
-def build_global_page_set_variables_settings(
+def collect_pageload_rules(rules: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """Return rule intents whose trigger is pageload (candidate for global beacon merge)."""
+    out: List[Dict[str, Any]] = []
+    for rule in rules or []:
+        if isinstance(rule, dict) and is_pageload_trigger(rule.get("trigger_type")):
+            out.append(rule)
+    return out
+
+
+def _merge_tracker_variable_lists(
+    target: Dict[str, Dict[str, Any]],
+    entries: Any,
+) -> None:
+    if not isinstance(entries, list):
+        return
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        if not name:
+            continue
+        target[name] = item
+
+
+def merge_pageload_metrics_into_global_tracker(
+    rules: Optional[List[Dict[str, Any]]],
     data_elements_map: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
-    """Set Variables settings for the global page-view rule (pageName required for proof)."""
+    """
+    Phase 3 — union pageload metric Set Variables onto the global page tracker.
+
+    Pageload metric rules only append-to-list when a global page Send Beacon exists.
+    Their eVars/props/events must ride the global page hit or they never appear on
+    ``/b/ss/``. Global pageName always stays Core Page Info - Title.
+    """
+    de_map = data_elements_map if isinstance(data_elements_map, dict) else {}
+    merged: Dict[str, Any] = {
+        "pageName": resolve_global_page_name_token(de_map),
+    }
+    evars_by_name: Dict[str, Dict[str, Any]] = {}
+    props_by_name: Dict[str, Dict[str, Any]] = {}
+    events_by_name: Dict[str, Dict[str, Any]] = {}
+
+    for rule in collect_pageload_rules(rules):
+        tracker = build_set_variables_tracker_properties(rule, de_map)
+        _merge_tracker_variable_lists(evars_by_name, tracker.get("eVars"))
+        _merge_tracker_variable_lists(props_by_name, tracker.get("props"))
+        _merge_tracker_variable_lists(events_by_name, tracker.get("events"))
+
+    if evars_by_name:
+        merged["eVars"] = list(evars_by_name.values())
+    if props_by_name:
+        merged["props"] = list(props_by_name.values())
+    if events_by_name:
+        merged["events"] = list(events_by_name.values())
+    return merged
+
+
+def build_global_page_set_variables_settings(
+    data_elements_map: Optional[Dict[str, str]] = None,
+    *,
+    pageload_rules: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Set Variables settings for the global page-view rule (pageName + merged metrics)."""
     return {
-        "trackerProperties": {
-            "pageName": resolve_global_page_name_token(data_elements_map),
-        }
+        "trackerProperties": merge_pageload_metrics_into_global_tracker(
+            pageload_rules,
+            data_elements_map,
+        )
     }
 
 
-def set_variables_settings_have_page_name(settings: Any) -> bool:
-    """True when Set Variables settings already carry a non-empty pageName."""
+def _parse_set_variables_tracker(settings: Any) -> Dict[str, Any]:
     parsed = settings
     if isinstance(settings, str):
         try:
             parsed = json.loads(settings)
         except Exception:
-            return False
+            return {}
     if not isinstance(parsed, dict):
-        return False
+        return {}
     tracker = parsed.get("trackerProperties")
-    if not isinstance(tracker, dict):
+    return tracker if isinstance(tracker, dict) else {}
+
+
+def _tracker_entry_names(entries: Any) -> Set[str]:
+    names: Set[str] = set()
+    if not isinstance(entries, list):
+        return names
+    for item in entries:
+        if isinstance(item, dict):
+            name = str(item.get("name") or "").strip()
+            if name:
+                names.add(name)
+    return names
+
+
+def global_page_tracker_covers_desired(
+    existing_settings: Any,
+    desired_settings: Dict[str, Any],
+) -> bool:
+    """True when existing global Set Variables already carries desired pageName + metrics."""
+    existing = _parse_set_variables_tracker(existing_settings)
+    desired_tracker = (
+        desired_settings.get("trackerProperties")
+        if isinstance(desired_settings, dict)
+        else {}
+    )
+    if not isinstance(desired_tracker, dict):
+        desired_tracker = {}
+    if not str(existing.get("pageName") or "").strip():
         return False
+    for key in ("eVars", "props", "events"):
+        desired_names = _tracker_entry_names(desired_tracker.get(key))
+        if not desired_names:
+            continue
+        existing_names = _tracker_entry_names(existing.get(key))
+        if not desired_names.issubset(existing_names):
+            return False
+    return True
+
+
+def set_variables_settings_have_page_name(settings: Any) -> bool:
+    """True when Set Variables settings already carry a non-empty pageName."""
+    tracker = _parse_set_variables_tracker(settings)
     return bool(str(tracker.get("pageName") or "").strip())
 
 
@@ -462,6 +567,38 @@ def build_event_display_name(rule: Dict[str, Any]) -> Optional[str]:
     return str(metric_name)
 
 
+def _tracker_variable_entries(
+    associated: Any,
+    rule: Dict[str, Any],
+    data_elements_map: Dict[str, str],
+) -> List[Dict[str, str]]:
+    """Map associated eVar/prop intents to Set Variables name/value entries."""
+    entries: List[Dict[str, str]] = []
+    if not isinstance(associated, list):
+        return entries
+    for var_info in associated:
+        if not isinstance(var_info, dict):
+            continue
+        var_name_key = str(var_info.get("name") or "").strip()
+        if not var_name_key:
+            continue
+        data_element_full_name = lookup_data_element_name(
+            var_info,
+            rule,
+            data_elements_map,
+        )
+        if not data_element_full_name:
+            continue
+        entries.append(
+            {
+                "name": var_name_key,
+                "type": "value",
+                "value": f"%{data_element_full_name}%",
+            }
+        )
+    return entries
+
+
 def build_set_variables_tracker_properties(
     rule: Dict[str, Any],
     data_elements_map: Dict[str, str],
@@ -469,36 +606,27 @@ def build_set_variables_tracker_properties(
     """
     Build trackerProperties for the Set Variables action.
 
-    eVars are included only when a matching data element exists in data_elements_map.
-    No substitute tokens are invented for missing data elements.
+    eVars/props are included only when a matching data element exists in
+    data_elements_map. No substitute tokens are invented for missing data elements.
+    Pageload page beacons always receive pageName (Name DE or Page Info - Title).
     """
     tracker_properties: Dict[str, Any] = {}
 
-    associated_evars = rule.get("associated_evars") or []
-    if associated_evars:
-        evars_list: List[Dict[str, str]] = []
-        for evar_info in associated_evars:
-            if not isinstance(evar_info, dict):
-                continue
-            evar_name_key = str(evar_info.get("name") or "").strip()
-            if not evar_name_key:
-                continue
-            data_element_full_name = lookup_data_element_name(
-                evar_info,
-                rule,
-                data_elements_map,
-            )
-            if not data_element_full_name:
-                continue
-            evars_list.append(
-                {
-                    "name": evar_name_key,
-                    "type": "value",
-                    "value": f"%{data_element_full_name}%",
-                }
-            )
-        if evars_list:
-            tracker_properties["eVars"] = evars_list
+    evars_list = _tracker_variable_entries(
+        rule.get("associated_evars"),
+        rule,
+        data_elements_map,
+    )
+    if evars_list:
+        tracker_properties["eVars"] = evars_list
+
+    props_list = _tracker_variable_entries(
+        rule.get("associated_props"),
+        rule,
+        data_elements_map,
+    )
+    if props_list:
+        tracker_properties["props"] = props_list
 
     event_display_name = build_event_display_name(rule)
     if event_display_name:
@@ -506,10 +634,27 @@ def build_set_variables_tracker_properties(
 
     if is_pageload_trigger(rule.get("trigger_type")):
         page_name_token = _pageload_page_name_data_element_token(rule, data_elements_map)
-        if page_name_token:
-            tracker_properties["pageName"] = page_name_token
+        if not page_name_token:
+            # Page Send Beacon must carry pageName; Core Page Info - Title always resolves.
+            page_name_token = f"%{GLOBAL_PAGE_INFO_TITLE_DE_NAME}%"
+        tracker_properties["pageName"] = page_name_token
 
     return tracker_properties
+
+
+def tracker_properties_have_analytics_content(tracker: Dict[str, Any]) -> bool:
+    """True when Set Variables would serialize at least one AA query parameter."""
+    if not isinstance(tracker, dict):
+        return False
+    if tracker.get("pageName"):
+        return True
+    if tracker.get("events"):
+        return True
+    if tracker.get("eVars"):
+        return True
+    if tracker.get("props"):
+        return True
+    return False
 
 
 def normalize_launch_send_beacon_link_type(link_type: Any) -> str:
@@ -760,11 +905,65 @@ def build_rule_component_payloads(
     return reactor_payloads
 
 
-def _evar_has_data_layer_path(evar_info: Dict[str, Any]) -> bool:
-    path = evar_info.get("data_layer_path") or evar_info.get("datalayer_path")
+def _variable_has_data_layer_path(var_info: Dict[str, Any]) -> bool:
+    path = (
+        var_info.get("data_layer_path")
+        or var_info.get("datalayer_path")
+        or var_info.get("path")
+        or var_info.get("Path")
+    )
     if isinstance(path, list):
         return any(str(segment or "").strip() for segment in path)
     return bool(str(path or "").strip())
+
+
+# Backward-compatible alias used by older call sites / tests.
+_evar_has_data_layer_path = _variable_has_data_layer_path
+
+
+def _validate_associated_variable_mappings(
+    *,
+    rule_name: str,
+    associated: Any,
+    mapped_names: Set[str],
+    tracker_entries: Any,
+    label: str,
+) -> Optional[str]:
+    """Fail when listed eVars/props lack paths or are missing from Set Variables."""
+    if not isinstance(associated, list):
+        return None
+    for var_info in associated:
+        if not isinstance(var_info, dict):
+            continue
+        var_name_key = str(var_info.get("name") or "").strip()
+        if not var_name_key:
+            continue
+        if not _variable_has_data_layer_path(var_info):
+            return (
+                f"Rule '{rule_name}' {label} {var_name_key} is missing data_layer_path. "
+                "Define Goals must include a non-empty data_layer_path before Auto Heal."
+            )
+        if var_name_key not in mapped_names:
+            return (
+                f"Rule '{rule_name}' is missing Set Variables mapping for {var_name_key}. "
+                "Ensure data_layer_path and data element creation are configured."
+            )
+        var_entry = next(
+            (
+                item
+                for item in (tracker_entries or [])
+                if isinstance(item, dict)
+                and str(item.get("name") or "").strip() == var_name_key
+            ),
+            None,
+        )
+        token_value = str((var_entry or {}).get("value") or "").strip()
+        if not token_value or not DATA_ELEMENT_TOKEN_RE.fullmatch(token_value):
+            return (
+                f"Rule '{rule_name}' Set Variables {label} {var_name_key} "
+                "must reference a data element token (%DE%)."
+            )
+    return None
 
 
 def collect_data_element_tokens(value: Any) -> Set[str]:
@@ -790,9 +989,11 @@ def validate_data_element_dependencies(
     """
     Module 6 — fail when Set Variables references unresolved data element tokens.
 
-    No silent eVar omission: every associated eVar with a data_layer_path must map to a DE.
+    No silent eVar/prop omission: every associated variable with a data_layer_path
+    must map to a DE. Core Page Info - Title is always treated as resolved.
     """
     resolved_names: Set[str] = set(known_data_element_names or set())
+    resolved_names.add(GLOBAL_PAGE_INFO_TITLE_DE_NAME)
     resolved_names.update(
         str(name).strip() for name in data_elements_map.values() if str(name).strip()
     )
@@ -802,17 +1003,21 @@ def validate_data_element_dependencies(
             continue
         rule_name = str(rule.get("name") or "unnamed rule")
 
-        for evar_info in rule.get("associated_evars") or []:
-            if not isinstance(evar_info, dict):
-                continue
-            evar_name_key = str(evar_info.get("name") or "").strip()
-            if not evar_name_key or not _evar_has_data_layer_path(evar_info):
-                continue
-            if not lookup_data_element_name(evar_info, rule, data_elements_map):
-                return (
-                    f"Rule '{rule_name}' requires data element for {evar_name_key}. "
-                    "Create the data element or fix data_layer_path in Define Goals."
-                )
+        for associated, label in (
+            (rule.get("associated_evars") or [], "eVar"),
+            (rule.get("associated_props") or [], "prop"),
+        ):
+            for var_info in associated:
+                if not isinstance(var_info, dict):
+                    continue
+                var_name_key = str(var_info.get("name") or "").strip()
+                if not var_name_key or not _variable_has_data_layer_path(var_info):
+                    continue
+                if not lookup_data_element_name(var_info, rule, data_elements_map):
+                    return (
+                        f"Rule '{rule_name}' requires data element for {var_name_key}. "
+                        "Create the data element or fix data_layer_path in Define Goals."
+                    )
 
         tracker = build_set_variables_tracker_properties(rule, data_elements_map)
         for token in collect_data_element_tokens(tracker):
@@ -832,20 +1037,42 @@ def validate_analytics_mapping_completeness(
     global_page_beacon_exists: bool = True,
 ) -> Optional[str]:
     """
-    Module 8 — validate eVars and events appear in Set Variables before publish.
+    Module 8 — validate eVars, props, events, and pageName appear in Set Variables.
+
+    Phase 3: pageload metric rules that only append-to-list still must resolve onto
+    the global page Set Variables merge (they ride the shared page Send Beacon).
     """
     for rule in rules:
         if not isinstance(rule, dict):
             continue
         rule_name = str(rule.get("name") or "unnamed rule")
-        if not rule_requires_send_beacon(
+        requires_own_beacon = rule_requires_send_beacon(
             rule,
             global_page_beacon_exists=global_page_beacon_exists,
-        ):
+        )
+        is_pageload_append_only = (
+            is_pageload_trigger(rule.get("trigger_type"))
+            and global_page_beacon_exists
+            and not requires_own_beacon
+        )
+        if not requires_own_beacon and not is_pageload_append_only:
             continue
 
         tracker = build_set_variables_tracker_properties(rule, data_elements_map)
+        if requires_own_beacon and not tracker_properties_have_analytics_content(tracker):
+            return (
+                f"Rule '{rule_name}' Set Variables would publish empty trackerProperties. "
+                "Define Goals must include event_name and/or dimension eVars/props with "
+                "data_layer_path so Adobe Analytics query parameters appear on the beacon."
+            )
+
         events = tracker.get("events") or []
+        if not is_pageload_trigger(rule.get("trigger_type")) and not rule.get("event_name"):
+            return (
+                f"Rule '{rule_name}' is missing event_name. "
+                "Interaction Send Beacon rules require Define Goals event_name so "
+                "events= appears on the Adobe Analytics request."
+            )
         if rule.get("event_name"):
             if not events:
                 return (
@@ -864,36 +1091,88 @@ def validate_analytics_mapping_completeness(
                     f"Define Goals event_id/event_name (expected '{expected_event}')."
                 )
 
+        if requires_own_beacon and is_pageload_trigger(rule.get("trigger_type")) and not str(
+            tracker.get("pageName") or ""
+        ).strip():
+            return (
+                f"Rule '{rule_name}' page Send Beacon is missing pageName in Set Variables. "
+                "Configure a Page Name data element or ensure Core Page Info - Title exists."
+            )
+
         mapped_evars = {
             str(item.get("name") or "").strip()
             for item in (tracker.get("eVars") or [])
             if isinstance(item, dict)
         }
-        for evar_info in rule.get("associated_evars") or []:
-            if not isinstance(evar_info, dict):
-                continue
-            evar_name_key = str(evar_info.get("name") or "").strip()
-            if not evar_name_key or not _evar_has_data_layer_path(evar_info):
-                continue
-            if evar_name_key not in mapped_evars:
-                return (
-                    f"Rule '{rule_name}' is missing Set Variables mapping for {evar_name_key}. "
-                    "Ensure data_layer_path and data element creation are configured."
-                )
-            evar_entry = next(
-                (
-                    item
-                    for item in (tracker.get("eVars") or [])
-                    if isinstance(item, dict) and str(item.get("name") or "").strip() == evar_name_key
-                ),
-                None,
+        evar_error = _validate_associated_variable_mappings(
+            rule_name=rule_name,
+            associated=rule.get("associated_evars"),
+            mapped_names=mapped_evars,
+            tracker_entries=tracker.get("eVars"),
+            label="eVar",
+        )
+        if evar_error:
+            return evar_error
+
+        mapped_props = {
+            str(item.get("name") or "").strip()
+            for item in (tracker.get("props") or [])
+            if isinstance(item, dict)
+        }
+        prop_error = _validate_associated_variable_mappings(
+            rule_name=rule_name,
+            associated=rule.get("associated_props"),
+            mapped_names=mapped_props,
+            tracker_entries=tracker.get("props"),
+            label="prop",
+        )
+        if prop_error:
+            return prop_error
+
+    # Phase 3 — confirm pageload metric mappings appear on the merged global tracker.
+    if global_page_beacon_exists:
+        pageload_rules = collect_pageload_rules(rules)
+        if pageload_rules:
+            merged = merge_pageload_metrics_into_global_tracker(
+                pageload_rules,
+                data_elements_map,
             )
-            token_value = str((evar_entry or {}).get("value") or "").strip()
-            if not token_value or not DATA_ELEMENT_TOKEN_RE.fullmatch(token_value):
-                return (
-                    f"Rule '{rule_name}' Set Variables eVar {evar_name_key} "
-                    "must reference a data element token (%DE%)."
+            for rule in pageload_rules:
+                rule_name = str(rule.get("name") or "unnamed rule")
+                if rule_requires_send_beacon(
+                    rule,
+                    global_page_beacon_exists=global_page_beacon_exists,
+                ):
+                    continue
+                mapped_evars = _tracker_entry_names(merged.get("eVars"))
+                evar_error = _validate_associated_variable_mappings(
+                    rule_name=f"{rule_name} (global page merge)",
+                    associated=rule.get("associated_evars"),
+                    mapped_names=mapped_evars,
+                    tracker_entries=merged.get("eVars"),
+                    label="eVar",
                 )
+                if evar_error:
+                    return evar_error
+                mapped_props = _tracker_entry_names(merged.get("props"))
+                prop_error = _validate_associated_variable_mappings(
+                    rule_name=f"{rule_name} (global page merge)",
+                    associated=rule.get("associated_props"),
+                    mapped_names=mapped_props,
+                    tracker_entries=merged.get("props"),
+                    label="prop",
+                )
+                if prop_error:
+                    return prop_error
+                if rule.get("event_name"):
+                    expected_event = build_event_display_name(rule)
+                    event_names = _tracker_entry_names(merged.get("events"))
+                    if expected_event and expected_event not in event_names:
+                        return (
+                            f"Rule '{rule_name}' event '{expected_event}' is missing from the "
+                            "global page Set Variables merge. Pageload metrics ride the shared "
+                            "page Send Beacon and must contribute events there."
+                        )
 
     return None
 
@@ -924,11 +1203,30 @@ def validate_rules_send_beacon_readiness(
                 f"Rule '{rule_name}' is missing datalayer_event_name. "
                 "Define Goals events must include datalayer_event_name before Auto Heal."
             )
+        if not is_pageload_trigger(rule.get("trigger_type")) and not rule.get("event_name"):
+            return (
+                f"Rule '{rule_name}' is missing event_name. "
+                "Interaction rules require Define Goals event_name so events= is set on the beacon."
+            )
         if rule.get("event_name") and not rule.get("event_id"):
             return (
                 f"Rule '{rule_name}' is missing event_id. "
                 "Set Variables requires event_id on Define Goals events for interaction tracking."
             )
+        beacon_type = str(rule.get("beacon_type") or "").strip().lower()
+        if beacon_type == LINK_BEACON_TYPE or (
+            beacon_type not in {PAGE_BEACON_TYPE, LINK_BEACON_TYPE}
+            and not is_pageload_trigger(rule.get("trigger_type"))
+        ):
+            link_settings = rule.get("link_settings") if isinstance(rule.get("link_settings"), dict) else {}
+            link_name = str(
+                link_settings.get("linkName") or rule.get("metric_name") or ""
+            ).strip()
+            if not link_name:
+                return (
+                    f"Rule '{rule_name}' link Send Beacon is missing linkName. "
+                    "Set metric_name or link_settings.linkName so pe/pev2 appear on the beacon."
+                )
     return None
 
 

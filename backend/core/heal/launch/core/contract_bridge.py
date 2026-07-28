@@ -173,6 +173,206 @@ def element_context_from_heal_row(row: Dict[str, Any]) -> Dict[str, Any]:
     return context
 
 
+def _resolve_interaction_filter_key_for_row(row: Dict[str, Any]) -> str:
+    """Resolve filter key for contract stamping (incl. CDP page_load suffixes)."""
+    from core.heal.launch.core.scenario_registry import (
+        derive_interaction_type,
+        interaction_filter_key_for_scenario,
+    )
+
+    key = str(row.get("interaction_filter_key") or "").strip()
+    if key:
+        return key
+    scenario_id = str(row.get("scenario_id") or "").strip()
+    key = interaction_filter_key_for_scenario(scenario_id)
+    if key:
+        return key
+    sid = scenario_id.lower()
+    for prefix in ("cdp_launch_", "cdp_aep_websdk_", "cdp_gtm_"):
+        if sid.startswith(prefix):
+            suffix = sid[len(prefix) :]
+            if suffix in {"page_load", "page_view", "pageload", "pageview"}:
+                return "page_load"
+            break
+    if derive_interaction_type(row) == "Page Load":
+        return "page_load"
+    return ""
+
+
+def _expected_push_from_event_and_paths(
+    event_name: str,
+    paths: List[str],
+) -> Dict[str, Any]:
+    """Build a skeletal expected push so Launch mapping has event + path shape."""
+    push: Dict[str, Any] = {"event": event_name}
+    for path in paths:
+        parts = [part for part in str(path or "").split(".") if part.strip()]
+        if not parts:
+            continue
+        cursor: Dict[str, Any] = push
+        for part in parts[:-1]:
+            nested = cursor.get(part)
+            if not isinstance(nested, dict):
+                nested = {}
+                cursor[part] = nested
+            cursor = nested
+        leaf = parts[-1]
+        if leaf not in cursor:
+            cursor[leaf] = ""
+    return push
+
+
+def _trigger_and_beacon_for_spec(
+    spec: Dict[str, Any],
+    filter_key: str,
+) -> Tuple[str, str]:
+    from core.heal.launch.core.scenario_registry import derive_metric_interaction_type
+    from core.platform.launch.trigger_types import PAGELOAD_CANONICAL
+
+    trigger_types = spec.get("trigger_types") or set()
+    metric_interaction = derive_metric_interaction_type(spec)
+    if (
+        PAGELOAD_CANONICAL in trigger_types
+        or bool(spec.get("has_pageload_trigger"))
+        or filter_key == "page_load"
+        or metric_interaction == "Page Load"
+    ):
+        return "Page Load", "page"
+    if metric_interaction == "Form":
+        return "Focus", "link"
+    if metric_interaction == "Scroll":
+        return "Scroll", "link"
+    return "Click", "link"
+
+
+def _dimension_mappings_from_metric_spec(spec: Dict[str, Any]) -> List[Dict[str, Any]]:
+    from core.contract.payload_path_resolver import paths_to_dimension_mappings
+
+    paths = [str(p).strip() for p in (spec.get("event_paths") or []) if str(p).strip()]
+    mappings = paths_to_dimension_mappings(paths)
+
+    # Prefer explicit eVar names from the metric when present.
+    metric = spec.get("metric") if isinstance(spec.get("metric"), dict) else {}
+    evar_by_path: Dict[str, str] = {}
+    for event in metric.get("events") or []:
+        if not isinstance(event, dict):
+            continue
+        for evar in event.get("evars") or []:
+            if not isinstance(evar, dict):
+                continue
+            name = str(evar.get("evar_name") or evar.get("name") or "").strip()
+            raw_paths = evar.get("data_layer_path") or evar.get("datalayer_path") or []
+            if isinstance(raw_paths, str):
+                raw_paths = [raw_paths]
+            for path in raw_paths:
+                text = str(path or "").strip()
+                if text and name:
+                    evar_by_path[text] = name
+    if evar_by_path:
+        for mapping in mappings:
+            path = str(mapping.get("data_layer_path") or "").strip()
+            if path in evar_by_path:
+                mapping["name"] = evar_by_path[path]
+    return mappings
+
+
+def contract_dict_from_metric_spec(
+    spec: Dict[str, Any],
+    row: Dict[str, Any],
+    *,
+    audit_id: Any = None,
+    audit_session_id: str = "",
+) -> Optional[Dict[str, Any]]:
+    """Build a define_goals expected_contract dict from a matched metric spec."""
+    if not isinstance(spec, dict) or not isinstance(row, dict):
+        return None
+    event_name = str(spec.get("event_name") or "").strip()
+    if not event_name:
+        return None
+
+    from core.contract.payload_path_resolver import infer_datalayer_root
+    from core.contract.provenance import build_define_goals_provenance
+
+    filter_key = _resolve_interaction_filter_key_for_row(row)
+    if not filter_key:
+        return None
+
+    paths = [str(p).strip() for p in (spec.get("event_paths") or []) if str(p).strip()]
+    expected_push = _expected_push_from_event_and_paths(event_name, paths)
+    root = infer_datalayer_root(paths, expected_push)
+    trigger_label, beacon_type = _trigger_and_beacon_for_spec(spec, filter_key)
+    platform = str(row.get("platform") or "adobe_launch").strip() or "adobe_launch"
+    scenario_id = str(row.get("scenario_id") or "").strip()
+    provenance = build_define_goals_provenance(
+        audit_id=audit_id if audit_id is not None else row.get("audit_id"),
+        audit_session_id=audit_session_id
+        or str(row.get("audit_session_id") or ""),
+        scenario_id=scenario_id,
+        row_key=str(row.get("row_key") or row.get("storage_key") or ""),
+        source_url=str(row.get("source_url") or ""),
+        interaction_filter_key=filter_key,
+        metric_name=str(spec.get("metric_name") or ""),
+        metric_selection_key=str(spec.get("selection_key") or ""),
+    )
+    return {
+        "interaction_filter_key": filter_key,
+        "platform": platform,
+        "expected_datalayer_push": expected_push,
+        "datalayer_event_name": event_name,
+        "datalayer_root": root,
+        "event_trigger_type": trigger_label,
+        "beacon_type": beacon_type,
+        "dimension_mappings": _dimension_mappings_from_metric_spec(spec),
+        "required_field_paths": list(paths),
+        "scenario_id": scenario_id or None,
+        "coarse_interaction": str(row.get("category") or "").strip() or None,
+        "issue_types": (
+            [str(row.get("category"))]
+            if str(row.get("category") or "").strip()
+            else []
+        ),
+        "provenance": provenance,
+    }
+
+
+def stamp_define_goals_contract_on_heal_row(
+    row: Dict[str, Any],
+    define_goal_specs: List[Dict[str, Any]],
+    *,
+    audit_id: Any = None,
+    audit_session_id: str = "",
+) -> Dict[str, Any]:
+    """Attach expected_contract from a matched Define Goals metric when missing."""
+    if not isinstance(row, dict):
+        return row
+    if read_expected_contract(row) is not None:
+        return row
+    if not define_goal_specs:
+        return row
+
+    from core.heal.launch.core.metrics_matcher import find_matching_metric_for_row
+
+    matched = find_matching_metric_for_row(define_goal_specs, row)
+    if not matched:
+        return row
+    contract = contract_dict_from_metric_spec(
+        matched,
+        row,
+        audit_id=audit_id,
+        audit_session_id=audit_session_id,
+    )
+    if not contract:
+        return row
+
+    enriched = dict(row)
+    enriched["interaction_filter_key"] = contract["interaction_filter_key"]
+    enriched["expected_contract"] = contract
+    enriched["contract_provenance"] = dict(contract.get("provenance") or {})
+    if not str(enriched.get("gap_code") or "").strip():
+        enriched["gap_code"] = "missing_tracking"
+    return enriched
+
+
 def ensure_expected_contract_on_heal_row(row: Dict[str, Any]) -> Dict[str, Any]:
     """Attach expected_contract from observed site pushes only (no blueprint fallback)."""
     if not isinstance(row, dict):
@@ -190,29 +390,8 @@ def ensure_expected_contract_on_heal_row(row: Dict[str, Any]) -> Dict[str, Any]:
     if read_expected_contract(row) is not None:
         return row
 
-    # Blueprint fallback disabled — do not invent expected_contract from hardcoded
-    # tracking blueprint (clickInteraction / label / category) when the site
-    # never pushed an interaction event.
-    # from core.contract.generator import generate_contract
-    # from core.heal.launch.core.scenario_registry import interaction_filter_key_for_scenario
-    #
-    # filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
-    # if not filter_key:
-    #     filter_key = interaction_filter_key_for_scenario(str(row.get("scenario_id") or ""))
-    # if not filter_key:
-    #     return row
-    #
-    # element = element_context_from_heal_row(row)
-    # contract = generate_contract(filter_key, "adobe_launch", element)
-    # if contract is None:
-    #     return row
-    #
-    # enriched = dict(row)
-    # enriched["interaction_filter_key"] = filter_key
-    # enriched["expected_contract"] = contract.to_api_dict()
-    # if not str(row.get("gap_code") or "").strip():
-    #     enriched["gap_code"] = "missing_tracking"
-    # return enriched
+    # Blueprint invent path remains disabled. Define Goals stamping happens in
+    # validate_heal_rows_for_publish when metric specs are available.
     return row
 
 
@@ -839,6 +1018,16 @@ def contract_runtime_proof_row(
         "launch_link_type": intent.get("link_type"),
         "required_field_paths": list(contract.required_field_paths or []),
         "associated_evars": associated_evars,
+        "associated_props": [
+            {
+                "name": str(mapping.get("name") or "").strip(),
+                "data_layer_path": [str(mapping.get("data_layer_path") or "").strip()],
+            }
+            for mapping in (contract.dimension_mappings or [])
+            if isinstance(mapping, dict)
+            and str(mapping.get("name") or "").strip().lower().startswith("prop")
+            and str(mapping.get("data_layer_path") or "").strip()
+        ],
         "element_context": element,
         "interaction_type": contract.coarse_interaction or "",
         "proof_driver_key": proof_driver_key,
@@ -865,9 +1054,11 @@ def contract_runtime_proof_row(
 __all__ = [
     "HEAL_ROW_CONTRACT_FIELDS",
     "apply_launch_beacon_intent_to_metric",
+    "contract_dict_from_metric_spec",
     "contract_runtime_proof_row",
     "element_context_from_heal_row",
     "enrich_scoped_project_data_with_contracts",
+    "ensure_expected_contract_on_heal_row",
     "merge_observed_goals_into_scoped_data",
     "extract_contracts_from_heal_rows",
     "merge_contract_goals_into_scoped_data",
@@ -875,4 +1066,5 @@ __all__ = [
     "read_expected_contract",
     "resolve_contract_heal_actions",
     "resolve_launch_beacon_intent",
+    "stamp_define_goals_contract_on_heal_row",
 ]

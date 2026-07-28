@@ -483,3 +483,138 @@ async def test_run_heal_library_publish_includes_reused_data_elements():
         "DE_REUSED_1",
         "DE_REUSED_2",
     ]
+
+
+def _page_load_goal_specs():
+    from core.heal.launch.core.metrics_matcher import list_metric_specs_from_goals
+
+    goals = [
+        {
+            "goal_name": "Engagement",
+            "kpi_categories": [
+                {
+                    "kpi_category_name": "Page Load",
+                    "kpis": [
+                        {
+                            "kpi_name": "Page Views",
+                            "dimensions": [
+                                {
+                                    "dimension_name": "Page Name",
+                                    "evars": [
+                                        {
+                                            "evar_name": "eVar1",
+                                            "data_layer_path": ["pageInfo.name"],
+                                        }
+                                    ],
+                                }
+                            ],
+                            "metrics": [
+                                {
+                                    "metric_id": 42,
+                                    "metric_name": "Page View",
+                                    "events": [
+                                        {
+                                            "datalayer_event_name": "pageLoad",
+                                            "datalayer_path": ["pageInfo.name"],
+                                            "event_trigger_type": "Pageload",
+                                        }
+                                    ],
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+    ]
+    return list_metric_specs_from_goals(goals), goals
+
+
+def test_missing_contract_stamped_from_define_goals_when_confirmed():
+    specs, _goals = _page_load_goal_specs()
+    row = {
+        "scenario_id": "cdp_launch_page_load",
+        "source_url": "https://xerabank.xerago.com/blog.html",
+        "interaction_filter_key": "page_load",
+    }
+    rows, validation = validate_heal_rows_for_publish(
+        [row],
+        audit_id=727,
+        audit_session_id="audit_session_page_load",
+        define_goals_confirmed=True,
+        define_goal_specs=specs,
+    )
+    assert validation["publish_authorized"] is True
+    contract = rows[0]["expected_contract"]
+    assert contract["datalayer_event_name"] == "pageLoad"
+    assert contract["beacon_type"] == "page"
+    assert contract["provenance"]["contract_source"] == "define_goals"
+    assert validation["decisions"][0]["authorization_basis"] == "define_goals_confirmed"
+    assert any(
+        m.get("data_layer_path") == "pageInfo.name"
+        for m in contract.get("dimension_mappings") or []
+    )
+
+
+def test_define_goals_stamp_requires_confirmation():
+    specs, _goals = _page_load_goal_specs()
+    row = {"scenario_id": "cdp_launch_page_load", "interaction_filter_key": "page_load"}
+    _rows, validation = validate_heal_rows_for_publish(
+        [row],
+        define_goals_confirmed=False,
+        define_goal_specs=specs,
+    )
+    assert validation["publish_authorized"] is False
+    assert "define_goals_confirmation_required" in validation["blockers"][0]["reasons"]
+
+
+def test_site_observed_still_wins_over_define_goals_stamp():
+    specs, _goals = _page_load_goal_specs()
+    payload = {
+        "event": "pageView",
+        "pageInfo": {"name": "About Us", "path": "/about.html"},
+    }
+    row = {
+        "scenario_id": "cdp_launch_page_load",
+        "source_url": "https://xerabank.xerago.com/about.html",
+        "interaction_filter_key": "page_load",
+        "observed_contract": {"datalayer_pushes": [payload]},
+    }
+    rows, validation = validate_heal_rows_for_publish(
+        [row],
+        audit_id=728,
+        audit_session_id="audit_session_observed",
+        define_goals_confirmed=True,
+        define_goal_specs=specs,
+    )
+    assert validation["publish_authorized"] is True
+    assert rows[0]["expected_contract"]["provenance"]["contract_source"] == "site_observed"
+
+
+def test_build_adobe_deploy_plan_authorizes_cdp_page_load_from_goals():
+    from core.heal.launch.core.deploy_plan import build_adobe_deploy_plan
+
+    _specs, goals = _page_load_goal_specs()
+    plan = build_adobe_deploy_plan(
+        {"goals": goals},
+        {
+            "scenario_ids": ["cdp_launch_page_load"],
+            "heal_rows": [
+                {
+                    "scenario_id": "cdp_launch_page_load",
+                    "source_url": "https://xerabank.xerago.com/blog.html",
+                    "interaction_filter_key": "page_load",
+                }
+            ],
+            "define_goals_contract_confirmed": True,
+            "original_audit_id": 727,
+            "audit_session_id": "audit_session_plan",
+        },
+    )
+    provenance = plan.get("provenance_validation") or {}
+    assert provenance.get("publish_authorized") is True
+    decisions = provenance.get("decisions") or []
+    assert decisions
+    assert decisions[0].get("publish_authorized") is True
+    assert decisions[0].get("contract_source") == "define_goals"
+    assert decisions[0].get("authorization_basis") == "define_goals_confirmed"

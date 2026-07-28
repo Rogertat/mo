@@ -610,6 +610,7 @@ def build_adobe_deploy_plan(
             audit_session_id=str(heal_context.get("audit_session_id") or ""),
             allow_legacy_exception=legacy_exception_enabled,
             define_goals_confirmed=define_goals_confirmed,
+            define_goal_specs=define_goal_specs,
         )
         # Bridge Define Goals confirmation into trigger-mode inject inputs.
         # Without this, legacy prescription rows stay ``event_name_not_approved``

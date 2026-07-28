@@ -252,6 +252,7 @@ class PropertyDetailsCreate(BaseModel):
     property_id: int
     property_name: str
     property_details: Optional[Dict[str, Any]] = None
+    data_layer_path: Optional[List[str]] = None
 
 class EvarDetailsCreate(BaseModel):
     evar_id: int
