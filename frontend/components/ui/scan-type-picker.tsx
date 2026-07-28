@@ -11,13 +11,17 @@ import {
 type ScanTypePickerProps = {
   readonly value: ScanType
   readonly onChange: (value: ScanType) => void
+  readonly required?: boolean
 }
 
-export function ScanTypePicker({ value, onChange }: ScanTypePickerProps) {
+export function ScanTypePicker({ value, onChange, required = false }: ScanTypePickerProps) {
   return (
     <div className="space-y-3">
       <div>
-        <h3 className="text-sm font-semibold text-gray-900">Which scan do you need?</h3>
+        <h3 className="text-sm font-semibold text-gray-900">
+          Which scan do you need?
+          {required ? <span className="text-red-500"> *</span> : null}
+        </h3>
         <p className="mt-0.5 text-xs text-gray-500">
           Choose by evidence depth — Tag Scan is fastest; Deep Scan is most complete.
         </p>

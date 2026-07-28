@@ -386,7 +386,9 @@ export default function SchedulePage() {
           </CardHeader>
           <CardContent className="space-y-5">
             <div className="space-y-1">
-              <label className="text-sm font-medium">Website URL</label>
+              <label className="text-sm font-medium">
+                Website URL <span className="text-red-500">*</span>
+              </label>
               <Input
                 value={targetUrl}
                 onChange={(e) => setTargetUrl(e.target.value)}
@@ -401,12 +403,14 @@ export default function SchedulePage() {
               </p>
             </div>
 
-            <ScanTypePicker value={scanType} onChange={applyScanTypeChange} />
+            <ScanTypePicker value={scanType} onChange={applyScanTypeChange} required />
 
             {showsInteractionPicker(scanType) && (
               <div className="space-y-2">
                 <div>
-                  <label className="text-sm font-medium">Interactions</label>
+                  <label className="text-sm font-medium">
+                    Interactions <span className="text-red-500">*</span>
+                  </label>
                   <p className="text-xs text-muted-foreground">
                     {scanType === SCAN_TYPE_DEEP
                       ? "All interactions are selected by default. You can deselect any you don’t need."
@@ -423,7 +427,9 @@ export default function SchedulePage() {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label className="text-sm font-medium">Selected tool</label>
+                <label className="text-sm font-medium">
+                  Selected tool <span className="text-red-500">*</span>
+                </label>
                 <select
                   className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
                   value={auditType}
@@ -437,7 +443,9 @@ export default function SchedulePage() {
                 </select>
               </div>
               <div className="space-y-1">
-                <label className="text-sm font-medium">Schedule type</label>
+                <label className="text-sm font-medium">
+                  Schedule type <span className="text-red-500">*</span>
+                </label>
                 <select
                   className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
                   value={scheduleType}
@@ -449,7 +457,13 @@ export default function SchedulePage() {
               </div>
               <div className="space-y-1">
                 <label className="text-sm font-medium">
-                  {scheduleType === "once" ? "Date & time" : "First run (optional)"}
+                  {scheduleType === "once" ? (
+                    <>
+                      Date & time <span className="text-red-500">*</span>
+                    </>
+                  ) : (
+                    "First run (optional)"
+                  )}
                 </label>
                 <Input
                   type="datetime-local"
@@ -459,7 +473,12 @@ export default function SchedulePage() {
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-sm font-medium">Interval (days)</label>
+                <label className="text-sm font-medium">
+                  Interval (days)
+                  {scheduleType === "interval_days" ? (
+                    <span className="text-red-500"> *</span>
+                  ) : null}
+                </label>
                 <Input
                   type="number"
                   min={1}
