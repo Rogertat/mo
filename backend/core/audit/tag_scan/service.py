@@ -26,6 +26,11 @@ from core.audit.tag_scan.xdr_mapper import (
     map_gtm_parse_to_xdr,
     map_launch_parse_to_xdr,
 )
+from core.platform.display_labels import (
+    format_platforms_for_log,
+    parser_platform_label,
+    platforms_for_user_display,
+)
 from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
 
 logger = logging.getLogger(__name__)
@@ -84,11 +89,23 @@ class TagScanService:
             discovery,
             preferred=preferred_platform,
         )
+        display_context = preferred_platform or parser_platform
+        discovery = discovery.model_copy(
+            update={
+                "platforms_detected_display": platforms_for_user_display(
+                    discovery.platforms_detected,
+                    audit_context=display_context,
+                ),
+            }
+        )
         logger.info(
             "Tag Scan platform selected=%s preferred=%s discovered=%s",
-            parser_platform,
-            preferred_platform,
-            discovery.platforms_detected,
+            parser_platform_label(parser_platform),
+            parser_platform_label(preferred_platform) if preferred_platform else preferred_platform,
+            format_platforms_for_log(
+                discovery.platforms_detected,
+                audit_context=display_context,
+            ),
         )
         launch_parse, gtm_parse, aep_parse = self._parse_platform_artifacts(
             discovery,
@@ -119,6 +136,7 @@ class TagScanService:
             launch_parse=launch_parse,
             gtm_parse=gtm_parse,
             aep_parse=aep_parse,
+            audit_context=display_context,
         )
         completeness_status = determine_tag_scan_completeness_status(
             discovery,
@@ -331,7 +349,7 @@ class TagScanService:
             mapped = mapping.counts.get("mapped", 0)
             missing = mapping.counts.get("missing", 0)
             unsupported = mapping.counts.get("unsupported", 0)
-            platform_label = (parser_platform or "launch").replace("_", " ").title()
+            platform_label = parser_platform_label(parser_platform)
             no_xdr = any(
                 item.reason_code == "no_xdr_expectations" for item in mapping.items
             )

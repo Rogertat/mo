@@ -64,6 +64,7 @@ import {
   readTagScanCoverageSummary,
   readTagScanDisclaimer,
   TAG_SCAN_NOT_IN_SCOPE_LABEL,
+  TAG_SCAN_TECHNICAL_FIX_LABEL,
 } from "@/lib/tag-scan-results"
 import {
   enrichAuditRow,
@@ -5683,10 +5684,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                     interaction: row.interaction,
                                     metadata: row.metadata,
                                     issueType: row.issueTypeLabel,
-                                    technicalFix: row.recommendation || "",
-                                    technicalFixAvailable: Boolean(
-                                      String(row.recommendation || "").trim()
-                                    ),
+                                    technicalFix: TAG_SCAN_TECHNICAL_FIX_LABEL,
+                                    technicalFixAvailable: false,
                                   }
                                 : enrichAuditRow(
                                     {
@@ -5833,6 +5832,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                     </TooltipProvider>
                                   </td> */}
                                   <td className={AUDIT_TABLE_CELL_CLASS}>
+                                    {isTagScanAudit ? (
+                                      <span className="block text-center text-gray-400">
+                                        {TAG_SCAN_TECHNICAL_FIX_LABEL}
+                                      </span>
+                                    ) : (
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
@@ -5856,6 +5860,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                         </TooltipContent>
                                       </Tooltip>
                                     </TooltipProvider>
+                                    )}
                                   </td>
                                   <td className={AUDIT_TABLE_CELL_CLASS}>
                                     {showSelectCheckbox ? (

@@ -3,6 +3,7 @@ import {
   type AuditTableRow,
   type JohariFilter,
 } from "@/lib/audit-results-filters"
+import { parserPlatformLabel, readTagScanPlatform } from "@/lib/platform-display"
 import { scenarioStatusDisplayLabel } from "@/lib/scenario-status-display"
 
 export type TagScanClassification =
@@ -39,13 +40,18 @@ const TAG_SCAN_CATEGORY = "Tag Scan Configuration"
 const INTERACTION_TYPE_LABELS: Record<string, string> = {
   pageload: "Page Load",
   page_load: "Page Load",
+  libraryloaded: "Page Load",
+  library_loaded: "Page Load",
+  domready: "Page Load",
   click: "Click",
   scroll: "Scroll",
   form: "Form",
   form_submit: "Form Submit",
+  submit: "Form Submit",
   search: "Search",
   video: "Video",
   custom: "Custom",
+  unknown: "Unclassified",
 }
 
 export function isTagScanAuditData(audit: TagScanAuditLike | null | undefined): boolean {
@@ -92,30 +98,21 @@ export function formatTagScanInteractionType(raw: string | undefined | null): st
   return INTERACTION_TYPE_LABELS[normalized] || value
 }
 
-export function formatTagScanMetadata(item: TagScanMappingItem): string {
-  const ruleName = item.matched_rule_name || readObservedRuleName(item)
-  const reason = String(item.reason_code || "").trim()
+/** Metadata column for Tag Scan — interaction-specific context is not applicable. */
+export const TAG_SCAN_METADATA_LABEL = "Not Applicable"
 
-  if (reason === "no_xdr_expectations") {
-    return ruleName
-      ? `${ruleName} · observed only (no XDR blueprint)`
-      : "observed only (no XDR blueprint)"
-  }
+/** Technical Fix column — Tag Scan does not generate remediation steps. */
+export const TAG_SCAN_TECHNICAL_FIX_LABEL = "Not Applicable"
 
-  switch (String(item.classification || "").toLowerCase()) {
-    case "mapped":
-      return ruleName ? `${ruleName} · rule/action chain recovered` : "rule/action chain recovered"
-    case "missing":
-      return "no matching rule in deployed artifact"
-    case "ambiguous":
-      return reason ? reason.replace(/_/g, " ") : "partial or opaque configuration match"
-    case "unsupported":
-      return reason ? reason.replace(/_/g, " ") : "custom code or opaque action payload"
-    case "not_applicable":
-      return "interaction not exposed in deployed artifact"
-    default:
-      return reason ? reason.replace(/_/g, " ") : "configuration assessment"
-  }
+export function formatTagScanMetadata(_item?: TagScanMappingItem): string {
+  return TAG_SCAN_METADATA_LABEL
+}
+
+export function formatTagScanTechnicalFix(
+  _item?: TagScanMappingItem,
+  _platform?: string | null,
+): string {
+  return TAG_SCAN_TECHNICAL_FIX_LABEL
 }
 
 export function formatTagScanDetail(item: TagScanMappingItem): string {
@@ -171,40 +168,6 @@ export function formatTagScanDetail(item: TagScanMappingItem): string {
   }
 
   return "—"
-}
-
-export function formatTagScanTechnicalFix(item: TagScanMappingItem): string {
-  const classification = String(item.classification || "").toLowerCase()
-  const trackingEvent =
-    String(item.tracking_event || item.xdr_item || item.item_id || "").trim() || "this interaction"
-  const reason = String(item.reason_code || "").trim()
-
-  if (reason === "no_xdr_expectations") {
-    return (
-      "Configure this project's XDR blueprint (goals, KPIs, metrics, and events), then re-run " +
-      "Tag Scan to classify observed container rules against expected tracking."
-    )
-  }
-
-  if (classification === "mapped" || classification === "not_applicable") {
-    return ""
-  }
-
-  if (classification === "missing") {
-    return (
-      `Add or restore a Launch rule for ${trackingEvent} and publish the library so it appears ` +
-      "in the deployed configuration."
-    )
-  }
-
-  if (classification === "ambiguous" || classification === "unsupported") {
-    return (
-      `Review the Launch rule and data element references for ${trackingEvent}. If configuration ` +
-      "remains opaque, validate the interaction through Deep Scan or Page Scan runtime proof."
-    )
-  }
-
-  return ""
 }
 
 function readObservedRuleName(item: TagScanMappingItem): string {
@@ -273,6 +236,7 @@ export function buildTagScanUrlGroups(audit: TagScanAuditLike): Array<{
 }> {
   const url = String(audit.url || "").trim() || "Tag Scan entry URL"
   const items = readTagScanMappingItems(audit)
+  const tagScanPlatform = readTagScanPlatform(audit)
 
   const iterations = items.map((item, index) => {
     const status = tagScanClassificationToScenarioStatus(item.classification)
@@ -287,12 +251,12 @@ export function buildTagScanUrlGroups(audit: TagScanAuditLike): Array<{
       source_url: url,
       details: formatTagScanDetail(item),
       ui_details: formatTagScanDetail(item),
-      recommendation: formatTagScanTechnicalFix(item),
+      recommendation: formatTagScanTechnicalFix(),
       interaction_filter_key: null,
       element_metadata: {
         tag_scan: true,
-        tag_scan_classification: item.classification,
-        tag_scan_reason_code: item.reason_code || null,
+        tag_scan_metadata_not_applicable: true,
+        tag_scan_technical_fix_not_applicable: true,
       },
       heal_supported: false,
       tag_scan_item: item,
@@ -323,7 +287,7 @@ export function buildTagScanUrlGroups(audit: TagScanAuditLike): Array<{
 
   const categoryBlock = {
     category: TAG_SCAN_CATEGORY,
-    displayTitle: "Tag Scan configuration assessment",
+    displayTitle: `${parserPlatformLabel(tagScanPlatform)} Tag Scan configuration assessment`,
     groupStatus: worst,
     iterations,
   }
@@ -374,7 +338,7 @@ export function buildTagScanTableRows(
           "—"
         const metadata = formatTagScanMetadata(item)
         const details = String(it.details || formatTagScanDetail(item))
-        const technicalFix = String(it.recommendation || formatTagScanTechnicalFix(item))
+        const technicalFix = formatTagScanTechnicalFix()
 
         rows.push({
           key: buildIssueRowKey(catName, scenarioId, scenarioTitle, idx),
@@ -395,10 +359,11 @@ export function buildTagScanTableRows(
           healConfidence: "partial",
           interaction: trackingEvent,
           metadata,
-          element_metadata:
-            it.element_metadata && typeof it.element_metadata === "object"
-              ? (it.element_metadata as Record<string, unknown>)
-              : { tag_scan: true },
+          element_metadata: {
+            tag_scan: true,
+            tag_scan_metadata_not_applicable: true,
+            tag_scan_technical_fix_not_applicable: true,
+          },
           heal_supported: false,
         })
       })

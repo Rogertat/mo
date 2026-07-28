@@ -365,6 +365,19 @@ def _extract_from_alloy_script(
     return config_signals, event_markers, warnings
 
 
+def _launch_rule_event_trigger(rule: LaunchRuleDetail) -> str:
+    """Infer Launch rule trigger from event settings or component leaf."""
+    if not rule.events:
+        return ""
+    event = rule.events[0]
+    settings = event.settings_summary if isinstance(event.settings_summary, dict) else {}
+    for key in ("eventKey", "method", "type"):
+        value = settings.get(key)
+        if value:
+            return str(value).strip()
+    return str(event.leaf or "").strip()
+
+
 def _marker_from_launch_rule(
     rule: LaunchRuleDetail,
     artifact_url: str,
@@ -372,6 +385,7 @@ def _marker_from_launch_rule(
     warnings: List[str] = []
     xdm_event_type = ""
     datalayer_event_name = ""
+    event_type = ""
     has_custom_code = rule.has_custom_code
     disposition = "discovered"
 
@@ -387,6 +401,8 @@ def _marker_from_launch_rule(
         if event_key:
             datalayer_event_name = event_key
 
+    event_type = _launch_rule_event_trigger(rule)
+
     if has_custom_code and not xdm_event_type:
         disposition = "ambiguous"
         warnings.append(f"launch_alloy_custom_code:{rule.rule_id}")
@@ -395,6 +411,7 @@ def _marker_from_launch_rule(
         AepEventMarker(
             marker_id=rule.rule_id,
             name=rule.name,
+            event_type=event_type,
             xdm_event_type=xdm_event_type,
             datalayer_event_name=datalayer_event_name,
             source="launch_rule",

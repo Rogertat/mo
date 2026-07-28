@@ -212,7 +212,7 @@ async def quick_analytics_scan(
                     logger.debug("Quick scan completion activity log skipped: %s", log_exc)
                 logger.info(
                     "QUICK_SCAN_COMPLETE project_id=%s url=%s session=%s "
-                    "gtm=%s ga=%s launch=%s websdk=%s tealium=%s beacons=%s duration_s=%s",
+                    "gtm=%s ga=%s launch=%s websdk=%s aep=%s tealium=%s beacons=%s duration_s=%s",
                     request.project_id,
                     scan_url,
                     scan_session_id,
@@ -220,6 +220,10 @@ async def quick_analytics_scan(
                     results.get("ga_detected"),
                     results.get("launch_container_detected"),
                     results.get("websdk_detected"),
+                    bool(
+                        results.get("websdk_detected")
+                        and results.get("launch_container_detected")
+                    ),
                     results.get("tealium_detected"),
                     results.get("beacon_count", 0),
                     results.get("scan_duration_seconds"),

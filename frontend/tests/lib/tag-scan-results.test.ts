@@ -2,12 +2,16 @@ import {
   buildTagScanTableRows,
   buildTagScanUrlGroups,
   formatTagScanDetail,
+  formatTagScanInteractionType,
+  formatTagScanMetadata,
   formatTagScanTechnicalFix,
   isTagScanAuditData,
   readTagScanMappingItems,
   tagScanClassificationToIssueLabel,
   tagScanClassificationToScenarioStatus,
+  TAG_SCAN_METADATA_LABEL,
   TAG_SCAN_NOT_IN_SCOPE_LABEL,
+  TAG_SCAN_TECHNICAL_FIX_LABEL,
 } from "../../lib/tag-scan-results"
 
 const sampleAudit = {
@@ -114,16 +118,16 @@ describe("tag-scan-results", () => {
     )
   })
 
-  it("leaves technical fix blank for accurate and not present rows", () => {
-    expect(formatTagScanTechnicalFix(sampleAudit.technical_details.tag_scan.mapping.items[0])).toBe(
-      ""
-    )
-    expect(formatTagScanTechnicalFix(sampleAudit.technical_details.tag_scan.mapping.items[3])).toBe(
-      ""
-    )
-    expect(formatTagScanTechnicalFix(sampleAudit.technical_details.tag_scan.mapping.items[1])).not.toBe(
-      ""
-    )
+  it("leaves technical fix as Not Applicable for all classifications", () => {
+    expect(
+      formatTagScanTechnicalFix(sampleAudit.technical_details.tag_scan.mapping.items[0])
+    ).toBe(TAG_SCAN_TECHNICAL_FIX_LABEL)
+    expect(
+      formatTagScanTechnicalFix(sampleAudit.technical_details.tag_scan.mapping.items[3])
+    ).toBe(TAG_SCAN_TECHNICAL_FIX_LABEL)
+    expect(
+      formatTagScanTechnicalFix(sampleAudit.technical_details.tag_scan.mapping.items[1])
+    ).toBe(TAG_SCAN_TECHNICAL_FIX_LABEL)
   })
 
   it("builds url groups and table rows from persisted tag scan payload", () => {
@@ -146,12 +150,39 @@ describe("tag-scan-results", () => {
     expect(rows[0].interaction).toBe("event1")
     expect(rows[0].interactionType).toBe("Page Load")
     expect(rows.every((row) => row.heal_supported === false)).toBe(true)
-    expect(rows[0].recommendation).toBe("")
-    expect(rows[1].recommendation).toContain("Launch rule")
+    expect(rows.every((row) => row.metadata === TAG_SCAN_METADATA_LABEL)).toBe(true)
+    expect(rows.every((row) => row.recommendation === TAG_SCAN_TECHNICAL_FIX_LABEL)).toBe(true)
   })
 
-  it("exports a stable not-in-scope label for heal columns", () => {
+  it("exports stable not-in-scope and not-applicable labels", () => {
     expect(TAG_SCAN_NOT_IN_SCOPE_LABEL).toBe("Not in scope")
+    expect(TAG_SCAN_METADATA_LABEL).toBe("Not Applicable")
+    expect(TAG_SCAN_TECHNICAL_FIX_LABEL).toBe("Not Applicable")
+  })
+
+  it("always returns Not Applicable for metadata regardless of platform or classification", () => {
+    expect(formatTagScanMetadata()).toBe("Not Applicable")
+    expect(
+      formatTagScanMetadata({
+        classification: "mapped",
+        matched_rule_name: "All Pages - Page View",
+        tracking_event: "page_view",
+      })
+    ).toBe("Not Applicable")
+    expect(
+      formatTagScanMetadata({
+        classification: "missing",
+        reason_code: "no_xdr_expectations",
+        matched_rule_name: "GTM Tag",
+        platform: "gtm",
+      })
+    ).toBe("Not Applicable")
+  })
+
+  it("formats launch event leaves for observed AEP inventory rows", () => {
+    expect(formatTagScanInteractionType("click")).toBe("Click")
+    expect(formatTagScanInteractionType("libraryLoaded")).toBe("Page Load")
+    expect(formatTagScanInteractionType("unknown")).toBe("Unclassified")
   })
 
   it("explains observed-only rows when no XDR blueprint exists", () => {
@@ -162,7 +193,25 @@ describe("tag-scan-results", () => {
       matched_rule_name: "Page View Rule Using API",
     }
     expect(formatTagScanDetail(item)).toContain("no XDR blueprint")
-    expect(formatTagScanTechnicalFix(item)).toContain("Configure this project's XDR")
+  })
+
+  it("always returns Not Applicable for technical fix regardless of platform", () => {
+    expect(formatTagScanTechnicalFix()).toBe("Not Applicable")
+    expect(
+      formatTagScanTechnicalFix({
+        classification: "missing",
+        tracking_event: "page_view",
+      })
+    ).toBe("Not Applicable")
+    expect(
+      formatTagScanTechnicalFix(
+        {
+          classification: "missing",
+          reason_code: "no_xdr_expectations",
+        },
+        "aep"
+      )
+    ).toBe("Not Applicable")
   })
 })
 

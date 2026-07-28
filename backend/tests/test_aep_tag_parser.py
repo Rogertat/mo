@@ -90,6 +90,15 @@ class TestAepParserLaunchHosted:
         )
         assert page_marker.source == "launch_rule"
         assert page_marker.disposition == "discovered"
+        assert page_marker.datalayer_event_name == "pageLoad"
+
+        click_marker = next(
+            marker
+            for marker in result.event_markers
+            if marker.marker_id == "RL-aep-click"
+        )
+        assert click_marker.event_type == "click"
+        assert click_marker.datalayer_event_name == ""
         assert any(
             signal.signal_type == "alloy_extension_present" for signal in result.config_signals
         )

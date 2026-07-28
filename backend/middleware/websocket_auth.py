@@ -11,7 +11,7 @@ from fastapi import WebSocket, HTTPException
 from sqlmodel import Session, select
 
 from middleware.jwt_auth import resolve_user_from_token
-from models import UserDB, ProjectDB, AuditSessionLogDB
+from models import UserDB, ProjectDB, AnalyticsPresenceAuditDB
 
 logger = logging.getLogger(__name__)
 
@@ -56,9 +56,11 @@ class WebSocketAuthMiddleware:
 
             user = resolve_user_from_token(token, self.db)
 
+            # Look up the real audit row (created when the scan starts), not
+            # audit_session_logs which only appear after progress logs are written.
             audit_session = self.db.exec(
-                select(AuditSessionLogDB).where(
-                    AuditSessionLogDB.audit_session_id == audit_session_id
+                select(AnalyticsPresenceAuditDB).where(
+                    AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
                 )
             ).first()
             if not audit_session:

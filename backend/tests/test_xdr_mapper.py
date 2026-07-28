@@ -184,6 +184,37 @@ class TestObservedInventoryWithoutXdr:
         assert result.items[0].reason_code == "no_xdr_expectations"
         assert result.items[0].classification == "unsupported"
 
+    def test_aep_empty_expectations_emits_interaction_type_from_marker(self):
+        aep_parse = AepParseResult(
+            deployment_pattern="launch_hosted",
+            event_markers=[
+                AepEventMarker(
+                    marker_id="RL-click",
+                    name="AEP.store_View Deals",
+                    event_type="click",
+                    source="launch_rule",
+                ),
+                AepEventMarker(
+                    marker_id="RL-page",
+                    name="AEP Heal - Page View sendEvent",
+                    event_type="libraryLoaded",
+                    source="launch_rule",
+                ),
+                AepEventMarker(
+                    marker_id="RL-dl",
+                    name="AEP Page View",
+                    datalayer_event_name="pageLoad",
+                    source="launch_rule",
+                ),
+            ],
+        )
+        result = map_aep_parse_to_xdr(aep_parse, [])
+        assert len(result.items) == 3
+        assert result.items[0].interaction_type == "click"
+        assert result.items[1].interaction_type == "libraryLoaded"
+        assert result.items[2].interaction_type == "pageLoad"
+        assert all(item.reason_code == "no_xdr_expectations" for item in result.items)
+
     def test_placeholder_when_no_observed_artifacts(self):
         empty = LaunchParseResult(parse_status="complete", rule_details=[])
         result = build_observed_inventory_mapping(platform="launch", launch_parse=empty)

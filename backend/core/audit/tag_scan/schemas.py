@@ -38,6 +38,10 @@ class DiscoveryResult(BaseModel):
         description="static_html | static_html+cdp | cdp | none",
     )
     platforms_detected: List[str] = Field(default_factory=list)
+    platforms_detected_display: List[str] = Field(
+        default_factory=list,
+        description="User-facing platform labels (e.g. AEP instead of adobe_launch when AEP-hosted)",
+    )
     artifacts: List[DiscoveredArtifact] = Field(default_factory=list)
     signals: Dict[str, Any] = Field(default_factory=dict)
     warnings: List[str] = Field(default_factory=list)

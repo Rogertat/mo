@@ -470,8 +470,11 @@ def build_tag_scan_coverage_summary(
     launch_parse: LaunchParseResult | None = None,
     gtm_parse: GtmParseResult | None = None,
     aep_parse: AepParseResult | None = None,
+    audit_context: str | None = None,
 ) -> dict:
     """Build Tag Scan coverage summary for Launch, GTM, and/or AEP parser output."""
+    from core.platform.display_labels import platforms_for_user_display
+
     fetched_or_attempted = [
         artifact
         for artifact in fetch.artifacts
@@ -489,10 +492,18 @@ def build_tag_scan_coverage_summary(
     else:
         launch_rules_found = launch_rules_count
 
+    platforms_display = list(discovery.platforms_detected_display or [])
+    if not platforms_display:
+        platforms_display = platforms_for_user_display(
+            discovery.platforms_detected,
+            audit_context=audit_context,
+        )
+
     return {
         "scan_type": "tag_scan",
         "container_files_checked": len(fetched_or_attempted),
         "platforms_detected": list(discovery.platforms_detected),
+        "platforms_detected_display": platforms_display,
         "launch_rules_found": launch_rules_found,
         "gtm_tags_found": gtm_tags,
         "aep_config_signals_found": aep_signals,
