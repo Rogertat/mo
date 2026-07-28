@@ -1,7 +1,7 @@
 """CDP/nodriver interaction slice.
 
 - Launch: 67 catalog-driven interaction_filter_keys
-- GTM: page_load, button_click, scroll
+- GTM: 67 catalog-driven interaction_filter_keys
 - AEP: 67 catalog-driven interaction_filter_keys
 """
 
@@ -39,6 +39,7 @@ logger = logging.getLogger(__name__)
 BASE_SLICE_KEYS: Set[str] = {"page_load", "button_click", "scroll"}
 AEP_SLICE_KEYS: Set[str] = set(aep_slice_keys())
 LAUNCH_SLICE_KEYS: Set[str] = set(launch_slice_keys())
+GTM_SLICE_KEYS: Set[str] = set(launch_slice_keys())
 CDP_SLICE_KEYS: Set[str] = set(LAUNCH_SLICE_KEYS)
 
 PLATFORM_LABELS = {
@@ -79,6 +80,8 @@ def scoped_cdp_keys(
         universe = AEP_SLICE_KEYS
     elif platform == PLATFORM_LAUNCH:
         universe = LAUNCH_SLICE_KEYS
+    elif platform == PLATFORM_GTM:
+        universe = GTM_SLICE_KEYS
     else:
         universe = BASE_SLICE_KEYS
     if not interaction_scope:
@@ -198,7 +201,7 @@ def _catalog_specs_for_platform(
 ):
     if platform == PLATFORM_AEP_WEBSDK:
         return aep_specs_for_keys(sorted(keys))
-    if platform == PLATFORM_LAUNCH:
+    if platform in {PLATFORM_LAUNCH, PLATFORM_GTM}:
         return launch_specs_for_keys(sorted(keys))
     return []
 
@@ -654,7 +657,7 @@ async def run_cdp_interaction_slice(
         await cdp_runtime.wait_for_platform_beacon(bucket, platform, _beacon_wait_s())
         await cdp_runtime.drain_hooks(tab, bucket)
 
-        if platform in {PLATFORM_AEP_WEBSDK, PLATFORM_LAUNCH}:
+        if platform in {PLATFORM_AEP_WEBSDK, PLATFORM_LAUNCH, PLATFORM_GTM}:
             scenarios = await _run_catalog_slice(
                 tab,
                 bucket,
@@ -706,7 +709,7 @@ def merge_cdp_slice_scenarios(
     *,
     replace_keys: Optional[Set[str]] = None,
 ) -> List[Dict[str, Any]]:
-    keys = replace_keys or set(BASE_SLICE_KEYS)
+    keys = replace_keys or set(CDP_SLICE_KEYS)
     kept = [
         row
         for row in existing

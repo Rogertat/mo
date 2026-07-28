@@ -10,7 +10,7 @@ Playwright scenario rows (same UI schema).
 |----------|----------|
 | **AEP** (`aep_websdk`) | **67** active nodriver interaction keys (same subset as Launch; excludes `pinch_zoom`, `pull_to_refresh`, `long_press`) |
 | Adobe Launch | **67** catalog-driven interaction keys (same taxonomy as AEP, excluding `pinch_zoom`, `pull_to_refresh`, `long_press`) |
-| GTM | `page_load`, `button_click`, `scroll` |
+| GTM | **67** catalog-driven interaction keys (same active subset as AEP/Launch) |
 
 ## Enable
 
@@ -34,7 +34,7 @@ Restart the API after changing `.env`.
 | Path | Role |
 |------|------|
 | `core/browser/nodriver_pool.py` | Per-loop nodriver Chromium pool |
-| `core/audit/cdp_slice/aep_catalog.py` | Full catalog definitions, with AEP/Launch both using the 67-key active nodriver subset |
+| `core/audit/cdp_slice/aep_catalog.py` | Full catalog definitions, with AEP/Launch/GTM all using the 67-key active nodriver subset |
 | `core/audit/cdp_slice/runtime.py` | click/hover/fill/scroll/gesture/network |
 | `core/audit/cdp_slice/beacon.py` | Platform classify + AEP verdict |
 | `core/audit/cdp_slice/runner.py` | Slice orchestration + merge |
