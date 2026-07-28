@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { CalendarDays, Eye, Plus, StopCircle } from "lucide-react"
+import { CalendarDays, Eye, Loader2, Plus, ScanSearch, StopCircle } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -19,11 +19,20 @@ import {
 import { useToast } from "@/components/ui/use-toast"
 import { ScanTypePicker } from "@/components/ui/scan-type-picker"
 import { AuditWizardInteractionPicker } from "@/components/ui/audit-wizard-interaction-picker"
-import { AuditApiService, type AuditSchedule } from "@/lib/audit-api"
+import { SmartScanStep } from "@/components/smart-scan-step"
+import { AuditApiService, type AuditSchedule, type QuickScanResponse } from "@/lib/audit-api"
 import { ProjectsApi, type Project } from "@/lib/api/projects-api"
 import { buildAuditResultsPageUrl } from "@/lib/audit-multi-platform"
 import { ensureAuditInteractionFiltersLoaded } from "@/lib/audit-interaction-filter-config"
 import { getActiveFilterKeysSync } from "@/lib/audit-interaction-filter-taxonomy"
+import { ensureScanUrl } from "@/lib/audit-url-normalize"
+import {
+  createOrReuseScheduleProject,
+  findProjectsForUrl,
+  persistScheduleDiagnoseResults,
+  projectHasKnownTools,
+  resolveScheduleToolOptions,
+} from "@/lib/schedule-diagnose"
 import {
   SCAN_TYPE_DEEP,
   SCAN_TYPE_PAGE,
@@ -34,11 +43,9 @@ import {
   type ScanType,
 } from "@/lib/scan-types"
 import { getStoredUserRole, isViewerRole } from "@/lib/user-roles"
-import {
-  inferAuditTypeFromProjectTool,
-  resolveReAuditDialogTypesFromProject,
-  scheduleAuditTypeSelectOptions,
-} from "@/lib/audit-reaudit-dialog-types"
+import { scheduleAuditTypeSelectOptions } from "@/lib/audit-reaudit-dialog-types"
+
+type DiagnoseStatus = "idle" | "preparing" | "scanning" | "ready" | "failed" | "no_tools"
 
 function withUrlScheme(value: string): string {
   const trimmed = String(value || "").trim()
@@ -46,14 +53,6 @@ function withUrlScheme(value: string): string {
   return trimmed.startsWith("http://") || trimmed.startsWith("https://")
     ? trimmed
     : `https://${trimmed}`
-}
-
-function hostnameOf(url: string): string {
-  try {
-    return new URL(withUrlScheme(url)).hostname.replace(/^www\./i, "").toLowerCase()
-  } catch {
-    return ""
-  }
 }
 
 function parseBackendDateTime(value?: string | null): Date | null {
@@ -107,7 +106,8 @@ function resolveAllInteractionKeys(): string[] {
 }
 
 function showsInteractionPicker(scanType: ScanType): boolean {
-  return scanType === SCAN_TYPE_PAGE || scanType === SCAN_TYPE_DEEP
+  // Deep Scan always includes all interactions — no picker in Schedule.
+  return scanType === SCAN_TYPE_PAGE
 }
 
 export default function SchedulePage() {
@@ -124,47 +124,39 @@ export default function SchedulePage() {
   const [targetUrl, setTargetUrl] = useState("")
   const [scanType, setScanType] = useState<ScanType>(SCAN_TYPE_PAGE)
   const [auditType, setAuditType] = useState("aep_websdk")
+  const [toolOptions, setToolOptions] = useState<{ value: string; label: string }[]>([])
   const [interactionScope, setInteractionScope] = useState<string[]>([])
   const [scheduleType, setScheduleType] = useState<"once" | "interval_days">("once")
   const [runAt, setRunAt] = useState("")
   const [intervalDays, setIntervalDays] = useState(7)
 
-  const matchedProjects = useMemo(() => {
-    const host = hostnameOf(targetUrl)
-    if (!host) return []
-    return projects.filter((p) => hostnameOf(p.project_domain_url || "") === host)
-  }, [projects, targetUrl])
+  const [diagnoseStatus, setDiagnoseStatus] = useState<DiagnoseStatus>("idle")
+  const [diagnosedProject, setDiagnosedProject] = useState<Project | null>(null)
+  const [scanKey, setScanKey] = useState(0)
 
-  const resolvedProject = useMemo(() => {
-    if (matchedProjects.length === 0) return null
-    if (matchedProjects.length === 1) return matchedProjects[0]
-    const byTool = matchedProjects.find((p) => inferAuditTypeFromProjectTool(p) === auditType)
-    return byTool || matchedProjects[0]
-  }, [matchedProjects, auditType])
+  const canConfigureSchedule = diagnoseStatus === "ready" && !!diagnosedProject
 
-  const auditTypeOptions = useMemo(() => {
-    if (matchedProjects.length === 0) {
-      return scheduleAuditTypeSelectOptions(["adobe_launch", "aep_websdk", "gtm"])
+  const applyProjectTools = useCallback((project: Project) => {
+    const resolved = resolveScheduleToolOptions(project)
+    setToolOptions(resolved.options)
+    if (resolved.options.length > 0) {
+      const preferredValue = resolved.alignedType
+        ? scheduleAuditTypeSelectOptions([resolved.alignedType])[0]?.value
+        : undefined
+      const preferred =
+        resolved.options.find((o) => o.value === preferredValue) || resolved.options[0]
+      setAuditType(preferred.value)
+      setDiagnoseStatus("ready")
+    } else {
+      setDiagnoseStatus("no_tools")
     }
-    const allowed = new Set<string>()
-    for (const project of matchedProjects) {
-      const { resolvedAllowedTypes } = resolveReAuditDialogTypesFromProject({
-        id: project.id,
-        project_analytics_tool: project.project_analytics_tool,
-      })
-      resolvedAllowedTypes.forEach((t) => allowed.add(t))
-    }
-    return scheduleAuditTypeSelectOptions(
-      Array.from(allowed) as ("adobe_launch" | "aep_websdk" | "gtm")[]
-    )
-  }, [matchedProjects])
+  }, [])
 
-  useEffect(() => {
-    const allowed = auditTypeOptions.map((o) => o.value)
-    if (allowed.length && !allowed.includes(auditType)) {
-      setAuditType(allowed[0])
-    }
-  }, [auditTypeOptions, auditType])
+  const resetDiagnoseState = useCallback(() => {
+    setDiagnoseStatus("idle")
+    setDiagnosedProject(null)
+    setToolOptions([])
+  }, [])
 
   const handleInteractionScopeChange = useCallback((scope: string[]) => {
     setInteractionScope(scope)
@@ -186,7 +178,7 @@ export default function SchedulePage() {
   }
 
   useEffect(() => {
-    if (!showCreate || !scanTypeAutoSelectsInteractions(scanType)) return
+    if (!showCreate || !scanTypeAutoSelectsInteractions(scanType) || !canConfigureSchedule) return
     let cancelled = false
     void ensureAuditInteractionFiltersLoaded().then(() => {
       if (cancelled) return
@@ -195,7 +187,7 @@ export default function SchedulePage() {
     return () => {
       cancelled = true
     }
-  }, [showCreate, scanType])
+  }, [showCreate, scanType, canConfigureSchedule])
 
   const loadData = async () => {
     setIsLoading(true)
@@ -243,7 +235,130 @@ export default function SchedulePage() {
     setScanType(SCAN_TYPE_PAGE)
     setInteractionScope([])
     setIntervalDays(7)
+    resetDiagnoseState()
   }
+
+  const handleUrlChange = (value: string) => {
+    setTargetUrl(value)
+    if (diagnoseStatus !== "idle") {
+      resetDiagnoseState()
+    }
+  }
+
+  const handleDiagnose = async (forceRescan = false) => {
+    const url = ensureScanUrl(targetUrl)
+    if (!url) {
+      toast({
+        title: "URL required",
+        description: "Enter a website URL to diagnose.",
+        variant: "destructive",
+      })
+      return
+    }
+
+    try {
+      setDiagnoseStatus("preparing")
+      const { project, isNew } = await createOrReuseScheduleProject({
+        url,
+        existingProjects: projects,
+      })
+
+      // Refresh local list so Audit dashboard will see the site.
+      setProjects((prev) => {
+        if (prev.some((p) => Number(p.id) === Number(project.id))) {
+          return prev.map((p) => (Number(p.id) === Number(project.id) ? { ...p, ...project } : p))
+        }
+        return [project, ...prev]
+      })
+      setDiagnosedProject(project)
+
+      // New projects and projects without real platform evidence must run smart scan.
+      // Do not invent "Launch" from an empty analytics tool (that skipped first Diagnose).
+      if (!forceRescan && !isNew && projectHasKnownTools(project)) {
+        applyProjectTools(project)
+        toast({
+          title: "Platforms ready",
+          description: "Using platforms already diagnosed for this site.",
+        })
+        return
+      }
+
+      setDiagnoseStatus("scanning")
+      setScanKey((k) => k + 1)
+    } catch (error: any) {
+      console.error("Schedule diagnose failed:", error)
+      setDiagnoseStatus("failed")
+      toast({
+        title: "Diagnose failed",
+        description: error?.message || "Unable to diagnose this URL. Please try again.",
+        variant: "destructive",
+      })
+    }
+  }
+
+  const handleSmartScanComplete = useCallback(
+    async (results: QuickScanResponse) => {
+      if (!diagnosedProject?.id) {
+        setDiagnoseStatus("failed")
+        return
+      }
+      try {
+        const persisted = await persistScheduleDiagnoseResults(diagnosedProject.id, results)
+        const updatedProject: Project = {
+          ...diagnosedProject,
+          project_detected_tools: persisted.detectedToolsString,
+          project_analytics_tool:
+            persisted.analyticsTool || diagnosedProject.project_analytics_tool || "",
+        }
+        setDiagnosedProject(updatedProject)
+        setProjects((prev) =>
+          prev.map((p) => (Number(p.id) === Number(updatedProject.id) ? { ...p, ...updatedProject } : p))
+        )
+
+        if (persisted.detectedKeys.length === 0) {
+          setToolOptions([])
+          setDiagnoseStatus("no_tools")
+          toast({
+            title: "No analytics detected",
+            description:
+              "This site has no supported analytics platform. Implement analytics first, then diagnose again.",
+          })
+          return
+        }
+
+        applyProjectTools(updatedProject)
+        toast({
+          title: "Diagnose complete",
+          description: "Select a platform and finish scheduling. Results will appear on Audit after the run.",
+        })
+      } catch (error: any) {
+        console.error("Failed to persist schedule diagnose results:", error)
+        setDiagnoseStatus("failed")
+        toast({
+          title: "Diagnose failed",
+          description: error?.message || "Could not save detected platforms.",
+          variant: "destructive",
+        })
+      }
+    },
+    [applyProjectTools, diagnosedProject, toast]
+  )
+
+  const handleSmartScanCancelled = useCallback(() => {
+    setDiagnoseStatus("idle")
+  }, [])
+
+  const matchedHint = useMemo(() => {
+    if (!targetUrl.trim()) return "Enter a URL, then Diagnose to detect platforms."
+    const matched = findProjectsForUrl(projects, targetUrl)
+    if (matched.length > 0 && projectHasKnownTools(matched[0])) {
+      return "This site is already on Audit — Diagnose will reuse its platforms (or re-scan if you choose)."
+    }
+    if (matched.length > 0) {
+      return "Site exists on Audit but platforms are unknown — Diagnose will scan them."
+    }
+    return "New site — Diagnose will create it on Audit and detect platforms."
+  }, [projects, targetUrl])
 
   const handleCreate = async () => {
     const url = withUrlScheme(targetUrl)
@@ -251,10 +366,18 @@ export default function SchedulePage() {
       toast({ title: "URL required", description: "Enter the site URL to schedule.", variant: "destructive" })
       return
     }
-    if (!resolvedProject) {
+    if (!diagnosedProject || diagnoseStatus !== "ready") {
       toast({
-        title: "No matching project",
-        description: "This URL must belong to an existing Audit project. Add the site under Audit first.",
+        title: "Diagnose required",
+        description: "Diagnose the URL and select a platform before creating the schedule.",
+        variant: "destructive",
+      })
+      return
+    }
+    if (!auditType) {
+      toast({
+        title: "Tool required",
+        description: "Select a platform for the scheduled audit.",
         variant: "destructive",
       })
       return
@@ -262,10 +385,7 @@ export default function SchedulePage() {
     if (showsInteractionPicker(scanType) && interactionScope.length === 0) {
       toast({
         title: "Interactions required",
-        description:
-          scanType === SCAN_TYPE_DEEP
-            ? "Deep Scan needs at least one interaction. Keep all selected or choose a subset."
-            : "Select at least one interaction for Page Scan.",
+        description: "Select at least one interaction for Page Scan.",
         variant: "destructive",
       })
       return
@@ -292,7 +412,7 @@ export default function SchedulePage() {
       let scopeToSend: string[] | undefined
       if (scanType === SCAN_TYPE_TAG) {
         scopeToSend = undefined
-      } else if (scanTypeAutoSelectsInteractions(scanType) && interactionScope.length === 0) {
+      } else if (scanTypeAutoSelectsInteractions(scanType) || scanType === SCAN_TYPE_DEEP) {
         await ensureAuditInteractionFiltersLoaded()
         scopeToSend = resolveAllInteractionKeys()
       } else {
@@ -300,7 +420,7 @@ export default function SchedulePage() {
       }
 
       await AuditApiService.createAuditSchedule({
-        project_id: Number(resolvedProject.id),
+        project_id: Number(diagnosedProject.id),
         target_url: url,
         target_urls: [url],
         audit_type: auditType,
@@ -316,7 +436,10 @@ export default function SchedulePage() {
               : undefined,
         interval_days: scheduleType === "interval_days" ? intervalDays : undefined,
       })
-      toast({ title: "Schedule created", description: "The audit will run at the scheduled time." })
+      toast({
+        title: "Schedule created",
+        description: "When it runs, the audit result will also appear on the Audit dashboard.",
+      })
       setShowCreate(false)
       resetCreateForm()
       await loadData()
@@ -368,14 +491,27 @@ export default function SchedulePage() {
         <div>
           <h2 className="text-xl md:text-2xl font-bold tracking-tight">Schedule</h2>
           <p className="text-sm text-muted-foreground">
-            View scheduled audits and create one-time or recurring runs.
+            Diagnose a site, pick a platform, then create one-time or recurring audits. Completed runs
+            appear on Audit.
           </p>
         </div>
         {!isViewerUser && (
-          <Button onClick={() => setShowCreate((v) => !v)}>
-            <Plus className="mr-2 h-4 w-4" />
-            {showCreate ? "Hide Create" : "Create Schedule"}
-          </Button>
+          showCreate ? (
+            <Button
+              variant="outline"
+              onClick={() => {
+                setShowCreate(false)
+                resetCreateForm()
+              }}
+            >
+              Cancel
+            </Button>
+          ) : (
+            <Button onClick={() => setShowCreate(true)}>
+              <Plus className="mr-2 h-4 w-4" />
+              Create Schedule
+            </Button>
+          )
         )}
       </div>
 
@@ -385,121 +521,167 @@ export default function SchedulePage() {
             <CardTitle className="text-base">Create Schedule</CardTitle>
           </CardHeader>
           <CardContent className="space-y-5">
-            <div className="space-y-1">
+            <div className="space-y-2">
               <label className="text-sm font-medium">
                 Website URL <span className="text-red-500">*</span>
               </label>
-              <Input
-                value={targetUrl}
-                onChange={(e) => setTargetUrl(e.target.value)}
-                placeholder="https://example.com"
-              />
-              <p className="text-xs text-muted-foreground">
-                {resolvedProject
-                  ? `Matched project: ${resolvedProject.title || resolvedProject.project_name}`
-                  : targetUrl.trim()
-                    ? "No Audit project found for this URL. Add the site under Audit first."
-                    : "The URL must belong to an existing Audit project."}
-              </p>
-            </div>
-
-            <ScanTypePicker value={scanType} onChange={applyScanTypeChange} required />
-
-            {showsInteractionPicker(scanType) && (
-              <div className="space-y-2">
-                <div>
-                  <label className="text-sm font-medium">
-                    Interactions <span className="text-red-500">*</span>
-                  </label>
-                  <p className="text-xs text-muted-foreground">
-                    {scanType === SCAN_TYPE_DEEP
-                      ? "All interactions are selected by default. You can deselect any you don’t need."
-                      : "Choose which interactions to validate on the scheduled run."}
-                  </p>
-                </div>
-                <AuditWizardInteractionPicker
-                  value={interactionScope}
-                  onChange={handleInteractionScopeChange}
-                  auditType={auditType}
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Input
+                  value={targetUrl}
+                  onChange={(e) => handleUrlChange(e.target.value)}
+                  placeholder="https://example.com"
+                  disabled={diagnoseStatus === "preparing" || diagnoseStatus === "scanning"}
+                  className="flex-1"
                 />
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-sm font-medium">
-                  Selected tool <span className="text-red-500">*</span>
-                </label>
-                <select
-                  className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
-                  value={auditType}
-                  onChange={(e) => setAuditType(e.target.value)}
-                >
-                  {auditTypeOptions.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="space-y-1">
-                <label className="text-sm font-medium">
-                  Schedule type <span className="text-red-500">*</span>
-                </label>
-                <select
-                  className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
-                  value={scheduleType}
-                  onChange={(e) => setScheduleType(e.target.value as "once" | "interval_days")}
-                >
-                  <option value="once">One-time schedule</option>
-                  <option value="interval_days">Recurring schedule</option>
-                </select>
-              </div>
-              <div className="space-y-1">
-                <label className="text-sm font-medium">
-                  {scheduleType === "once" ? (
-                    <>
-                      Date & time <span className="text-red-500">*</span>
-                    </>
+                <div className="flex gap-2">
+                  {diagnoseStatus === "ready" || diagnoseStatus === "no_tools" ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => void handleDiagnose(true)}
+                      disabled={diagnoseStatus === "preparing" || diagnoseStatus === "scanning"}
+                    >
+                      <ScanSearch className="mr-2 h-4 w-4" />
+                      Re-scan
+                    </Button>
                   ) : (
-                    "First run (optional)"
+                    <Button
+                      type="button"
+                      onClick={() => void handleDiagnose(false)}
+                      disabled={
+                        !targetUrl.trim() ||
+                        diagnoseStatus === "preparing" ||
+                        diagnoseStatus === "scanning"
+                      }
+                    >
+                      {diagnoseStatus === "preparing" ? (
+                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      ) : (
+                        <ScanSearch className="mr-2 h-4 w-4" />
+                      )}
+                      Diagnose
+                    </Button>
                   )}
-                </label>
-                <Input
-                  type="datetime-local"
-                  value={runAt}
-                  min={nowLocalDateTimeInput()}
-                  onChange={(e) => setRunAt(e.target.value)}
-                />
+                </div>
               </div>
-              <div className="space-y-1">
-                <label className="text-sm font-medium">
-                  Interval (days)
-                  {scheduleType === "interval_days" ? (
-                    <span className="text-red-500"> *</span>
-                  ) : null}
-                </label>
-                <Input
-                  type="number"
-                  min={1}
-                  value={intervalDays}
-                  disabled={scheduleType !== "interval_days"}
-                  onChange={(e) => setIntervalDays(Number(e.target.value))}
-                />
-              </div>
+              <p className="text-xs text-muted-foreground">{matchedHint}</p>
+              {diagnoseStatus === "ready" && toolOptions.length > 0 ? (
+                <p className="text-xs text-emerald-700">
+                  Platforms ready: {toolOptions.map((o) => o.label).join(", ")}
+                </p>
+              ) : null}
+              {diagnoseStatus === "no_tools" ? (
+                <p className="text-xs text-amber-700">
+                  No supported analytics platforms detected. Re-scan after implementing analytics.
+                </p>
+              ) : null}
+              {diagnoseStatus === "failed" ? (
+                <p className="text-xs text-red-600">Diagnose failed. Check the URL and try again.</p>
+              ) : null}
             </div>
+
+            {diagnoseStatus === "scanning" && diagnosedProject ? (
+              <div className="rounded-lg border bg-muted/30 p-3">
+                <SmartScanStep
+                  key={scanKey}
+                  projectId={Number(diagnosedProject.id)}
+                  url={ensureScanUrl(targetUrl) || diagnosedProject.project_domain_url}
+                  onComplete={handleSmartScanComplete}
+                  onCancelled={handleSmartScanCancelled}
+                />
+              </div>
+            ) : null}
+
+            {canConfigureSchedule ? (
+              <>
+                <ScanTypePicker value={scanType} onChange={applyScanTypeChange} required />
+
+                {showsInteractionPicker(scanType) && (
+                  <div className="space-y-2">
+                    <div>
+                      <label className="text-sm font-medium">
+                        Interactions <span className="text-red-500">*</span>
+                      </label>
+                      <p className="text-xs text-muted-foreground">
+                        Choose which interactions to validate on the scheduled run.
+                      </p>
+                    </div>
+                    <AuditWizardInteractionPicker
+                      value={interactionScope}
+                      onChange={handleInteractionScopeChange}
+                      auditType={auditType}
+                    />
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-sm font-medium">
+                      Selected tool <span className="text-red-500">*</span>
+                    </label>
+                    <select
+                      className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
+                      value={auditType}
+                      onChange={(e) => setAuditType(e.target.value)}
+                    >
+                      {toolOptions.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-sm font-medium">
+                      Schedule type <span className="text-red-500">*</span>
+                    </label>
+                    <select
+                      className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
+                      value={scheduleType}
+                      onChange={(e) => setScheduleType(e.target.value as "once" | "interval_days")}
+                    >
+                      <option value="once">One-time schedule</option>
+                      <option value="interval_days">Recurring schedule</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-sm font-medium">
+                      {scheduleType === "once" ? (
+                        <>
+                          Date & time <span className="text-red-500">*</span>
+                        </>
+                      ) : (
+                        "First run (optional)"
+                      )}
+                    </label>
+                    <Input
+                      type="datetime-local"
+                      value={runAt}
+                      min={nowLocalDateTimeInput()}
+                      onChange={(e) => setRunAt(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-sm font-medium">
+                      Interval (days)
+                      {scheduleType === "interval_days" ? (
+                        <span className="text-red-500"> *</span>
+                      ) : null}
+                    </label>
+                    <Input
+                      type="number"
+                      min={1}
+                      value={intervalDays}
+                      disabled={scheduleType !== "interval_days"}
+                      onChange={(e) => setIntervalDays(Number(e.target.value))}
+                    />
+                  </div>
+                </div>
+              </>
+            ) : null}
 
             <div className="flex justify-end gap-2">
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setShowCreate(false)
-                  resetCreateForm()
-                }}
-              >
-                Cancel
-              </Button>
-              <Button onClick={handleCreate} disabled={isSaving}>
+              <Button onClick={handleCreate} disabled={isSaving || !canConfigureSchedule}>
                 {isSaving ? "Saving..." : "Create Schedule"}
               </Button>
             </div>
