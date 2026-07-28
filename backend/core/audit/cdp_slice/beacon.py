@@ -230,20 +230,26 @@ def aep_verdict_for_window(
 
     verdict = aep_signal_verdict(filter_key, capture, control_label=control_label)
     if verdict is None:
+        from core.interaction.probes.expected_signals import expected_signal_for
+
+        # Real interaction XDM present (unconstrained keys, or unreadable constrained path).
         if capture.interaction_count > 0 or has_interaction:
             return (
                 "PASS",
                 "AEP interaction beacon observed.",
                 best,
             )
-        # Constrained keys with readable page-view-only traffic are WARN from aep_signal_verdict.
-        # Unreadable / unconstrained Edge calls keep the legacy PASS when any beacon exists.
-        if aep_beacons:
+        expected = expected_signal_for(filter_key)
+        if expected:
+            # Constrained key (e.g. logo_home): destination page-view after redirect is Dark Data,
+            # not Accurate — the control itself was not tracked with the expected signal.
             return (
-                "PASS",
-                "AEP interaction beacon observed.",
+                "FAIL",
+                "No expected AEP interaction signal after action "
+                f"(expected {expected}; destination page view alone is not proof).",
                 best,
             )
+        # Unconstrained key with only page-view / empty Edge traffic → Dark Data.
         return ("FAIL", "No AEP interaction XDM observed after action.", best)
     status, detail = verdict
     return (str(status), str(detail), best)

@@ -202,13 +202,27 @@ def _is_home_href(href: str) -> bool:
         return False
 
 
-def _is_scroll_to_top(href: str, class_blob: str, parent: str) -> bool:
+def _is_scroll_to_top(
+    href: str,
+    class_blob: str,
+    parent: str,
+    *,
+    aria_label: str = "",
+    text: str = "",
+    title: str = "",
+) -> bool:
     low_href = href.lower()
-    if low_href in {"#top", "#", "#scroll-top", "#back-to-top"}:
+    if low_href in {"#top", "#", "#scroll-top", "#back-to-top", "#page-top"}:
         return True
     if low_href.endswith("#top") or low_href.endswith("#scroll-top"):
         return True
     if _matches(SCROLL_TOP_CLASS_TOKENS, class_blob):
+        return True
+    label_blob = f"{aria_label} {text} {title}".lower()
+    if any(
+        token in label_blob
+        for token in ("back to top", "scroll to top", "to top of page", "return to top")
+    ):
         return True
     return parent == "floating_widget" and _matches(SCROLL_TOP_CLASS_TOKENS, class_blob)
 
@@ -329,7 +343,12 @@ def classify_gtm_click_interaction(
         return "click_whatsapp", 0.98, signals
 
     if interaction_kind == "click_to_top" or link_kind == "click_to_top" or _is_scroll_to_top(
-        href_low, class_blob, parent
+        href_low,
+        class_blob,
+        parent,
+        aria_label=_field(meta, "aria_label") or _field(meta, "aria-label"),
+        text=_field(meta, "text") or _field(meta, "control_label"),
+        title=_field(meta, "title"),
     ):
         signals["rule"] = "click_to_top"
         return "click_to_top", 0.96, signals

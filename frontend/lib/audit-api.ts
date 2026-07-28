@@ -245,16 +245,20 @@ export interface AuditSummary {
 export interface AuditSchedule {
   id: number
   project_id: number
+  project_name?: string
   target_url: string
   target_urls?: string[]
   audit_type: string
   audit_depth: string
+  scan_type?: string | null
+  interaction_scope?: string[] | null
   schedule_type: 'once' | 'interval_days'
   run_at?: string | null
   interval_days?: number | null
   next_run_at?: string | null
   last_run_at?: string | null
   last_status?: string | null
+  last_audit_session_id?: string | null
   is_active: boolean
   created_date: string
   updated_date?: string | null
@@ -266,6 +270,8 @@ export interface CreateAuditScheduleRequest {
   target_urls?: string[]
   audit_type?: string
   audit_depth?: string
+  scan_type?: string
+  interaction_scope?: string[]
   schedule_type: 'once' | 'interval_days'
   run_at?: string
   interval_days?: number
@@ -276,6 +282,8 @@ export interface UpdateAuditScheduleRequest {
   target_urls?: string[]
   audit_type?: string
   audit_depth?: string
+  scan_type?: string
+  interaction_scope?: string[]
   schedule_type?: 'once' | 'interval_days'
   run_at?: string
   interval_days?: number
@@ -623,6 +631,26 @@ export class AuditApiService {
     schedules: AuditSchedule[]
   }> {
     return ApiClient.get(`/projects/${projectId}/audit-schedules`, {
+      include_inactive: includeInactive,
+      page,
+      page_size: pageSize,
+      status,
+    })
+  }
+
+  static async getAllAuditSchedules(
+    includeInactive: boolean = true,
+    page: number = 1,
+    pageSize: number = 50,
+    status: "all" | "active" | "inactive" = "all"
+  ): Promise<{
+    count: number
+    page: number
+    page_size: number
+    total_pages: number
+    schedules: AuditSchedule[]
+  }> {
+    return ApiClient.get(`/audit-schedules`, {
       include_inactive: includeInactive,
       page,
       page_size: pageSize,

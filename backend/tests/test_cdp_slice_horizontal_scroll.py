@@ -101,6 +101,8 @@ async def test_catalog_slice_dedupes_same_control_to_canonical_key(monkeypatch):
         return None
 
     monkeypatch.setattr(runner, "_catalog_specs_for_platform", lambda *_args, **_kwargs: [_CardSpec(), _ButtonSpec()])
+    monkeypatch.setattr(runner.cdp_runtime, "warm_page_for_catalog", fake_drain_hooks)
+    monkeypatch.setattr(runner.cdp_runtime, "prepare_discovery_for_key", fake_drain_hooks)
     monkeypatch.setattr(runner.cdp_runtime, "discover_by_selector", fake_discover_by_selector)
     monkeypatch.setattr(runner, "_perform_action", fake_perform_action)
     monkeypatch.setattr(runner.cdp_runtime, "wait_for_platform_beacon", fake_wait_for_platform_beacon)
@@ -160,6 +162,8 @@ async def test_catalog_slice_emits_all_matching_controls_without_cap(monkeypatch
     monkeypatch.delenv("AUDIT_CDP_MAX_PER_KEY", raising=False)
     monkeypatch.delenv("AUDIT_CDP_MAX_BUTTONS", raising=False)
     monkeypatch.setattr(runner, "_catalog_specs_for_platform", lambda *_a, **_k: [_CardSpec()])
+    monkeypatch.setattr(runner.cdp_runtime, "warm_page_for_catalog", fake_drain_hooks)
+    monkeypatch.setattr(runner.cdp_runtime, "prepare_discovery_for_key", fake_drain_hooks)
     monkeypatch.setattr(runner.cdp_runtime, "discover_by_selector", fake_discover_by_selector)
     monkeypatch.setattr(runner, "_perform_action", fake_perform_action)
     monkeypatch.setattr(runner.cdp_runtime, "wait_for_platform_beacon", fake_wait_for_platform_beacon)
