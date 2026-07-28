@@ -118,3 +118,63 @@ async def test_catalog_slice_dedupes_same_control_to_canonical_key(monkeypatch):
     )
 
     assert [row["interaction_filter_key"] for row in rows] == ["card_click"]
+
+
+def test_discover_cap_defaults_to_unlimited(monkeypatch):
+    from core.audit.cdp_slice.runner import _discover_cap
+
+    monkeypatch.delenv("AUDIT_CDP_MAX_PER_KEY", raising=False)
+    monkeypatch.delenv("AUDIT_CDP_MAX_BUTTONS", raising=False)
+    assert _discover_cap() == 0
+
+
+@pytest.mark.asyncio
+async def test_catalog_slice_emits_all_matching_controls_without_cap(monkeypatch):
+    from core.audit.cdp_slice import runner
+
+    cards = [
+        {
+            "selector": f".card-{i}",
+            "text": f"Card {i}",
+            "heading": f"Card {i}",
+            "tag": "a",
+            "href": f"/card-{i}",
+            "class_name": "card",
+            "placement_id": "card_listing",
+        }
+        for i in range(1, 5)
+    ]
+
+    async def fake_discover_by_selector(*_args, **_kwargs):
+        return [dict(c) for c in cards]
+
+    async def fake_perform_action(*_args, **_kwargs):
+        return True
+
+    async def fake_wait_for_platform_beacon(*_args, **_kwargs):
+        return None
+
+    async def fake_drain_hooks(*_args, **_kwargs):
+        return None
+
+    monkeypatch.delenv("AUDIT_CDP_MAX_PER_KEY", raising=False)
+    monkeypatch.delenv("AUDIT_CDP_MAX_BUTTONS", raising=False)
+    monkeypatch.setattr(runner, "_catalog_specs_for_platform", lambda *_a, **_k: [_CardSpec()])
+    monkeypatch.setattr(runner.cdp_runtime, "discover_by_selector", fake_discover_by_selector)
+    monkeypatch.setattr(runner, "_perform_action", fake_perform_action)
+    monkeypatch.setattr(runner.cdp_runtime, "wait_for_platform_beacon", fake_wait_for_platform_beacon)
+    monkeypatch.setattr(runner.cdp_runtime, "drain_hooks", fake_drain_hooks)
+    monkeypatch.setattr(runner.cdp_runtime, "restore_url_if_needed", fake_drain_hooks)
+    monkeypatch.setattr(runner, "_canonical_filter_key_for_control", lambda key, _c: key)
+
+    bucket = [{"platform": "launch", "url": "after", "body": "pe=lnk_o"}]
+    rows = await _run_catalog_slice(
+        object(),
+        bucket,
+        "https://example.com",
+        {"card_click"},
+        platform=PLATFORM_LAUNCH,
+    )
+
+    assert len(rows) == 4
+    assert [row["interaction_filter_key"] for row in rows] == ["card_click"] * 4

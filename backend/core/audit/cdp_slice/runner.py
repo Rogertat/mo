@@ -63,18 +63,21 @@ PLATFORM_LABELS = {
 }
 
 
-def _max_buttons() -> int:
-    try:
-        return max(1, int(os.getenv("AUDIT_CDP_MAX_BUTTONS", "25")))
-    except ValueError:
-        return 25
+def _discover_cap() -> int:
+    """Optional discover cap. Default 0 = unlimited (return every matching control).
 
-
-def _max_per_key() -> int:
+    Set ``AUDIT_CDP_MAX_PER_KEY`` only when intentionally capping for debugging.
+    ``AUDIT_CDP_MAX_BUTTONS`` is accepted as a legacy alias for the same cap.
+    """
+    raw = os.getenv("AUDIT_CDP_MAX_PER_KEY")
+    if raw is None or not str(raw).strip():
+        raw = os.getenv("AUDIT_CDP_MAX_BUTTONS")
+    if raw is None or not str(raw).strip():
+        return 0
     try:
-        return max(1, int(os.getenv("AUDIT_CDP_MAX_PER_KEY", "3")))
+        return max(0, int(raw))
     except ValueError:
-        return 3
+        return 0
 
 
 def _beacon_wait_s() -> float:
@@ -448,7 +451,7 @@ async def _run_catalog_slice(
             tab,
             css_selector=spec.selector,
             prefix=spec.key,
-            max_items=_max_per_key() if spec.key != "button_click" else _max_buttons(),
+            max_items=_discover_cap(),
         )
         if not controls:
             scenarios.append(
@@ -607,7 +610,10 @@ async def _run_base_slice(
 
     if "button_click" in keys:
         buttons = await cdp_runtime.discover_buttons(tab)
-        for button in buttons[: _max_buttons()]:
+        cap = _discover_cap()
+        if cap > 0:
+            buttons = buttons[:cap]
+        for button in buttons:
             before = len(bucket)
             selector = str(button.get("selector") or "")
             clicked = await cdp_runtime.click_selector(tab, selector)

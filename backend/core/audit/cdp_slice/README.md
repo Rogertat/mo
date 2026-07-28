@@ -21,8 +21,9 @@ AUDIT_BROWSER_ENGINE=nodriver
 Optional:
 
 ```env
-AUDIT_CDP_MAX_BUTTONS=25
-AUDIT_CDP_MAX_PER_KEY=3
+# Leave unset (default) to report every matching control per interaction.
+# Set only when intentionally capping discovery for debugging.
+# AUDIT_CDP_MAX_PER_KEY=0
 AUDIT_CDP_BEACON_WAIT_SECONDS=4
 AUDIT_NODRIVER_HEADLESS=true
 ```

@@ -96,7 +96,7 @@ DISCOVER_GENERIC_JS = r"""
     return r.width > 1 && r.height > 1;
   };
   for (const el of nodes) {
-    if (out.length >= MAX) break;
+    if (MAX > 0 && out.length >= MAX) break;
     if (!isVisible(el)) continue;
     if (seen.has(el)) continue;
     seen.add(el);
@@ -500,13 +500,14 @@ async def discover_by_selector(
     *,
     css_selector: str,
     prefix: str,
-    max_items: int = 3,
+    max_items: int = 0,
 ) -> List[Dict[str, Any]]:
+    """Discover matching controls. ``max_items <= 0`` means no cap (return all)."""
     script = (
         DISCOVER_GENERIC_JS.replace("%ATTR%", json.dumps(STAMP_ATTR))
         .replace("%SEL%", json.dumps(css_selector))
         .replace("%PREFIX%", json.dumps(prefix))
-        .replace("%MAX%", str(max(1, max_items)))
+        .replace("%MAX%", str(max(0, int(max_items))))
     )
     raw = await tab.evaluate(script)
     if isinstance(raw, str):
@@ -526,7 +527,7 @@ async def discover_buttons(tab: Any) -> List[Dict[str, Any]]:
             ".team-card, [data-leader-id]"
         ),
         prefix="btn",
-        max_items=30,
+        max_items=0,
     )
 
 
