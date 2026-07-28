@@ -1,7 +1,8 @@
 """CDP/nodriver interaction slice.
 
-- Launch / GTM: page_load, button_click, scroll
-- AEP: all 70 interaction_filter_keys (catalog-driven)
+- Launch: 67 catalog-driven interaction_filter_keys
+- GTM: page_load, button_click, scroll
+- AEP: 67 catalog-driven interaction_filter_keys
 """
 
 from __future__ import annotations
@@ -17,6 +18,8 @@ from core.audit.cdp_slice import runtime as cdp_runtime
 from core.audit.cdp_slice.aep_catalog import (
     aep_slice_keys,
     aep_specs_for_keys,
+    launch_slice_keys,
+    launch_specs_for_keys,
 )
 from core.audit.cdp_slice.beacon import (
     aep_verdict_for_window,
@@ -35,7 +38,8 @@ logger = logging.getLogger(__name__)
 
 BASE_SLICE_KEYS: Set[str] = {"page_load", "button_click", "scroll"}
 AEP_SLICE_KEYS: Set[str] = set(aep_slice_keys())
-CDP_SLICE_KEYS: Set[str] = set(BASE_SLICE_KEYS)  # default export for Launch/GTM merge
+LAUNCH_SLICE_KEYS: Set[str] = set(launch_slice_keys())
+CDP_SLICE_KEYS: Set[str] = set(LAUNCH_SLICE_KEYS)
 
 PLATFORM_LABELS = {
     PLATFORM_LAUNCH: "Adobe Analytics",
@@ -71,7 +75,12 @@ def scoped_cdp_keys(
     platform_id: str = PLATFORM_LAUNCH,
 ) -> Set[str]:
     platform = normalize_platform_id(platform_id)
-    universe = AEP_SLICE_KEYS if platform == PLATFORM_AEP_WEBSDK else BASE_SLICE_KEYS
+    if platform == PLATFORM_AEP_WEBSDK:
+        universe = AEP_SLICE_KEYS
+    elif platform == PLATFORM_LAUNCH:
+        universe = LAUNCH_SLICE_KEYS
+    else:
+        universe = BASE_SLICE_KEYS
     if not interaction_scope:
         return set(universe)
     wanted = {str(k).strip().lower() for k in interaction_scope if str(k).strip()}
@@ -183,15 +192,128 @@ async def _perform_action(
     return False
 
 
-async def _run_aep_full_slice(
+def _catalog_specs_for_platform(
+    platform: str,
+    keys: Set[str],
+):
+    if platform == PLATFORM_AEP_WEBSDK:
+        return aep_specs_for_keys(sorted(keys))
+    if platform == PLATFORM_LAUNCH:
+        return launch_specs_for_keys(sorted(keys))
+    return []
+
+
+def _generic_platform_verdict(
+    platform: str,
+    window: List[Dict[str, Any]],
+    *,
+    prefer: str = "any",
+    control_label: str = "",
+) -> tuple[str, str, Optional[Dict[str, Any]]]:
+    beacon = pick_evidence_beacon(window, platform, prefer=prefer)
+    label = PLATFORM_LABELS.get(platform, platform)
+    target = f" '{control_label}'" if control_label else ""
+    if beacon:
+        return ("PASS", f"{label} beacon observed after{target or ' interaction'}.", beacon)
+    return ("FAIL", f"No {label} beacon observed after{target or ' interaction'}.", None)
+
+
+async def _run_single_horizontal_scroll_scenario(
+    tab: Any,
+    bucket: List[Dict[str, Any]],
+    url: str,
+    *,
+    platform: str,
+    spec: Any,
+) -> Dict[str, Any]:
+    controls = await cdp_runtime.discover_by_selector(
+        tab,
+        css_selector=spec.selector,
+        prefix=spec.key,
+        max_items=1,
+    )
+    if not controls:
+        return _build_scenario(
+            platform_id=platform,
+            page_url=url,
+            filter_key=spec.key,
+            title=f"{spec.label} Tracking",
+            category=spec.category,
+            status="INFO",
+            details=f"No {spec.label.lower()} control found on this page.",
+            evidence=[],
+        )
+
+    control = controls[0]
+    before = len(bucket)
+    selector = str(control.get("selector") or "")
+    name = str(control.get("text") or spec.label)
+    heading = str(control.get("heading") or "")
+    ok = await _perform_action(tab, spec.action, selector, url)
+    if ok:
+        await cdp_runtime.wait_for_platform_beacon(
+            bucket, platform, _beacon_wait_s(), since=before
+        )
+        await cdp_runtime.drain_hooks(tab, bucket)
+    if not ok:
+        return _build_scenario(
+            platform_id=platform,
+            page_url=url,
+            filter_key=spec.key,
+            title=spec.label,
+            category=spec.category,
+            status="FAIL",
+            details=f"Could not exercise control '{name}'.",
+            evidence=[],
+            metadata={
+                "control_label": name,
+                "text": name,
+                "section_heading": heading,
+                "tag": str(control.get("tag") or ""),
+                "href": str(control.get("href") or ""),
+            },
+        )
+    if platform == PLATFORM_AEP_WEBSDK:
+        status, detail, best = aep_verdict_for_window(
+            spec.key, bucket[before:], control_label=name
+        )
+    else:
+        status, detail, best = _generic_platform_verdict(
+            platform,
+            bucket[before:],
+            prefer="scroll",
+            control_label=name,
+        )
+    return _build_scenario(
+        platform_id=platform,
+        page_url=url,
+        filter_key=spec.key,
+        title=spec.label,
+        category=spec.category,
+        status=status,
+        details=detail,
+        evidence=_payload_evidence(best),
+        metadata={
+            "control_label": name,
+            "text": name,
+            "section_heading": heading,
+            "tag": str(control.get("tag") or ""),
+            "href": str(control.get("href") or ""),
+        },
+    )
+
+
+async def _run_catalog_slice(
     tab: Any,
     bucket: List[Dict[str, Any]],
     url: str,
     keys: Set[str],
+    *,
+    platform: str,
 ) -> List[Dict[str, Any]]:
     scenarios: List[Dict[str, Any]] = []
-    platform = PLATFORM_AEP_WEBSDK
-    specs = aep_specs_for_keys(sorted(keys))
+    specs = _catalog_specs_for_platform(platform, keys)
+    label = PLATFORM_LABELS.get(platform, platform)
 
     # page_load first from current bucket
     if "page_load" in keys:
@@ -207,7 +329,7 @@ async def _run_aep_full_slice(
                     title="Page View",
                     category="Page Lifecycle",
                     status="PASS",
-                    details="AEP page view beacon observed.",
+                    details=f"{label} page view beacon observed.",
                     evidence=_payload_evidence(page_beacon),
                 )
             )
@@ -220,7 +342,7 @@ async def _run_aep_full_slice(
                     title="Page View",
                     category="Page Lifecycle",
                     status="FAIL",
-                    details="No AEP page view beacon observed after load.",
+                    details=f"No {label} page view beacon observed after load.",
                     evidence=[],
                 )
             )
@@ -243,9 +365,14 @@ async def _run_aep_full_slice(
                 bucket, platform, _beacon_wait_s(), since=before
             )
             await cdp_runtime.drain_hooks(tab, bucket)
-            status, detail, best = aep_verdict_for_window(
-                spec.key, bucket[before:], control_label=""
-            )
+            if platform == PLATFORM_AEP_WEBSDK:
+                status, detail, best = aep_verdict_for_window(
+                    spec.key, bucket[before:], control_label=""
+                )
+            else:
+                status, detail, best = _generic_platform_verdict(
+                    platform, bucket[before:], prefer="scroll"
+                )
             scenarios.append(
                 _build_scenario(
                     platform_id=platform,
@@ -258,6 +385,19 @@ async def _run_aep_full_slice(
                     evidence=_payload_evidence(best),
                 )
             )
+            continue
+
+        if spec.key == "horizontal_scroll":
+            scenarios.append(
+                await _run_single_horizontal_scroll_scenario(
+                    tab,
+                    bucket,
+                    url,
+                    platform=platform,
+                    spec=spec,
+                )
+            )
+            await cdp_runtime.restore_url_if_needed(tab, url)
             continue
 
         controls = await cdp_runtime.discover_by_selector(
@@ -317,6 +457,7 @@ async def _run_aep_full_slice(
 
             # Observe-only feedback: presence is enough for INFO/PASS soft
             if spec.action == "observe":
+                best = pick_evidence_beacon(bucket[before:], platform)
                 scenarios.append(
                     _build_scenario(
                         platform_id=platform,
@@ -324,13 +465,13 @@ async def _run_aep_full_slice(
                         filter_key=spec.key,
                         title=f"{spec.label} - {name}",
                         category=spec.category,
-                        status="PASS" if pick_evidence_beacon(bucket[before:], platform) else "INFO",
+                        status="PASS" if best else "INFO",
                         details=(
-                            "Control present; AEP beacon observed."
-                            if pick_evidence_beacon(bucket[before:], platform)
-                            else "Control present on page (observe-only); no AEP beacon required in window."
+                            f"Control present; {label} beacon observed."
+                            if best
+                            else f"Control present on page (observe-only); no {label} beacon required in window."
                         ),
-                        evidence=_payload_evidence(pick_evidence_beacon(bucket[before:], platform)),
+                        evidence=_payload_evidence(best),
                         metadata={
                             "control_label": name,
                             "text": name,
@@ -340,9 +481,22 @@ async def _run_aep_full_slice(
                     )
                 )
             else:
-                status, detail, best = aep_verdict_for_window(
-                    spec.key, bucket[before:], control_label=name
-                )
+                if platform == PLATFORM_AEP_WEBSDK:
+                    status, detail, best = aep_verdict_for_window(
+                        spec.key, bucket[before:], control_label=name
+                    )
+                else:
+                    prefer = "any"
+                    if spec.action in ("click", "click_nav", "click_to_top"):
+                        prefer = "click"
+                    elif spec.action in ("scroll", "scroll_h"):
+                        prefer = "scroll"
+                    status, detail, best = _generic_platform_verdict(
+                        platform,
+                        bucket[before:],
+                        prefer=prefer,
+                        control_label=name,
+                    )
                 scenarios.append(
                     _build_scenario(
                         platform_id=platform,
@@ -500,8 +654,14 @@ async def run_cdp_interaction_slice(
         await cdp_runtime.wait_for_platform_beacon(bucket, platform, _beacon_wait_s())
         await cdp_runtime.drain_hooks(tab, bucket)
 
-        if platform == PLATFORM_AEP_WEBSDK:
-            scenarios = await _run_aep_full_slice(tab, bucket, url, keys)
+        if platform in {PLATFORM_AEP_WEBSDK, PLATFORM_LAUNCH}:
+            scenarios = await _run_catalog_slice(
+                tab,
+                bucket,
+                url,
+                keys,
+                platform=platform,
+            )
         else:
             scenarios = await _run_base_slice(tab, bucket, url, platform, keys)
 
