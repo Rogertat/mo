@@ -42,6 +42,20 @@ LAUNCH_SLICE_KEYS: Set[str] = set(launch_slice_keys())
 GTM_SLICE_KEYS: Set[str] = set(launch_slice_keys())
 CDP_SLICE_KEYS: Set[str] = set(LAUNCH_SLICE_KEYS)
 
+CANONICAL_CONTROL_KEYS: Set[str] = {
+    "button_click",
+    "text_link",
+    "logo_home",
+    "click_phone",
+    "click_whatsapp",
+    "click_to_top",
+    "card_click",
+    "image_click",
+    "hero_banner",
+    "dropdown",
+    "hover_dropdown",
+}
+
 PLATFORM_LABELS = {
     PLATFORM_LAUNCH: "Adobe Analytics",
     PLATFORM_GTM: "GTM/GA4",
@@ -103,6 +117,32 @@ def _payload_evidence(beacon: Optional[Dict[str, Any]]) -> List[str]:
     if url:
         lines.insert(0, f"url={url[:240]}")
     return lines[:8]
+
+
+def _control_fingerprint(control: Dict[str, Any]) -> str:
+    parts = [
+        str(control.get("tag") or "").strip().lower(),
+        str(control.get("text") or "").strip().lower(),
+        str(control.get("heading") or "").strip().lower(),
+        str(control.get("href") or "").strip().lower(),
+        str(control.get("class_name") or "").strip().lower(),
+        str(control.get("placement_id") or "").strip().lower(),
+    ]
+    return "|".join(parts)
+
+
+def _canonical_filter_key_for_control(spec_key: str, control: Dict[str, Any]) -> str:
+    key = str(spec_key or "").strip().lower()
+    if key not in CANONICAL_CONTROL_KEYS:
+        return key
+    try:
+        from core.interaction.discovery.classifier import classify_interaction
+
+        classified, _confidence, _signals = classify_interaction(control)
+    except Exception:
+        classified = None
+    resolved = str(classified or "").strip().lower()
+    return resolved or key
 
 
 def _tmp_upload_file() -> str:
@@ -317,6 +357,7 @@ async def _run_catalog_slice(
     scenarios: List[Dict[str, Any]] = []
     specs = _catalog_specs_for_platform(platform, keys)
     label = PLATFORM_LABELS.get(platform, platform)
+    claimed_controls: Dict[str, str] = {}
 
     # page_load first from current bucket
     if "page_load" in keys:
@@ -425,6 +466,14 @@ async def _run_catalog_slice(
             continue
 
         for control in controls:
+            fingerprint = _control_fingerprint(control)
+            canonical_key = _canonical_filter_key_for_control(spec.key, control)
+            if canonical_key != spec.key:
+                continue
+            if fingerprint and claimed_controls.get(fingerprint):
+                continue
+            if fingerprint:
+                claimed_controls[fingerprint] = spec.key
             before = len(bucket)
             selector = str(control.get("selector") or "")
             name = str(control.get("text") or spec.label)
