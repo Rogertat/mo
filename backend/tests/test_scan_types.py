@@ -9,6 +9,7 @@ from core.audit.scan_types import (
     SCAN_TYPE_DEEP,
     SCAN_TYPE_PAGE,
     SCAN_TYPE_TAG,
+    resolve_effective_audit_depth,
     resolve_scan_type,
     resolve_target_url,
     uses_scan_router,
@@ -35,6 +36,11 @@ class TestResolveScanType:
     def test_explicit_tag_scan_is_normalized(self):
         request = AnalyticsPresenceAuditRequest(**_base_payload(scan_type="TAG_SCAN"))
         assert resolve_scan_type(request) == SCAN_TYPE_TAG
+        assert uses_scan_router(resolve_scan_type(request)) is True
+
+    def test_explicit_deep_scan_routes(self):
+        request = AnalyticsPresenceAuditRequest(**_base_payload(scan_type=SCAN_TYPE_DEEP))
+        assert resolve_scan_type(request) == SCAN_TYPE_DEEP
         assert uses_scan_router(resolve_scan_type(request)) is True
 
 
@@ -102,6 +108,19 @@ class TestScanRequestValidation:
                 url="",
                 scan_type=SCAN_TYPE_DEEP,
             )
+
+    def test_resolve_effective_audit_depth_for_scan_types(self):
+        tag_request = AnalyticsPresenceAuditRequest(**_base_payload(scan_type=SCAN_TYPE_TAG))
+        deep_request = AnalyticsPresenceAuditRequest(
+            **_base_payload(scan_type=SCAN_TYPE_DEEP, audit_depth="single")
+        )
+        page_request = AnalyticsPresenceAuditRequest(
+            **_base_payload(scan_type=SCAN_TYPE_PAGE, audit_depth="single")
+        )
+
+        assert resolve_effective_audit_depth(tag_request) == "single"
+        assert resolve_effective_audit_depth(deep_request) == "all"
+        assert resolve_effective_audit_depth(page_request) == "single"
 
     def test_unknown_scan_type_rejected(self):
         with pytest.raises(ValidationError, match="Unsupported scan_type"):

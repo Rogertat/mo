@@ -7,6 +7,7 @@ import {
   isMultiPlatformAuditResponse,
   resolveDiscoveryModeForApi,
 } from "@/lib/audit-api"
+import { SCAN_TYPE_DEEP, SCAN_TYPE_TAG } from "@/lib/scan-types"
 
 export type PlatformAuditSession = {
   sessionId: string
@@ -127,9 +128,12 @@ export async function startAnalyticsPresenceAudit(input: {
   }
 
   const backendTypes = frontendTypesToBackend(auditTypes)
+  const usesEntryUrl =
+    input.scanType === SCAN_TYPE_TAG || input.scanType === SCAN_TYPE_DEEP
   const basePayload = {
     project_id: input.projectId,
     url: input.url,
+    ...(usesEntryUrl ? { entry_url: input.url } : {}),
     ...(input.urls && input.urls.length > 0 ? { urls: input.urls } : {}),
     enable_proxy_rotation: true,
     max_concurrent: 3,
