@@ -31,12 +31,11 @@ def _capture(*event_types, web_interaction=None):
     return CaptureResult(beacons=beacons)
 
 
-def test_carousel_click_with_scroll_beacon_only_warns_not_passes():
-    """Media Interactions → Carousel/slider: a scroll beacon landing in the click window is
-    real tracking but the WRONG shape — WARN, never a silent PASS."""
+def test_carousel_click_with_scroll_beacon_only_is_dark_not_accurate():
+    """Carousel click window with only scroll XDM (e.g. after redirect auto-scroll) is Dark Data."""
     capture = _capture("web.webinteraction.scroll", web_interaction={"name": "Scroll 50"})
     status, detail = aep_signal_verdict("carousel_slider", capture)
-    assert status == "WARN"
+    assert status == "FAIL"
     assert "expected link_click" in detail
 
 
@@ -52,7 +51,7 @@ def test_vertical_scroll_expects_scroll_event():
     assert aep_signal_verdict("scroll", capture)[0] == "PASS"
     click = _capture("web.webinteraction.linkClicks",
                      web_interaction={"name": "CTA", "linkClicks": {"value": 1}})
-    assert aep_signal_verdict("scroll", click)[0] == "WARN"
+    assert aep_signal_verdict("scroll", click)[0] == "FAIL"
 
 
 def test_unconstrained_keys_keep_legacy_verdict():

@@ -21,10 +21,10 @@ The expected signal per key comes from the Phase-2 ground-truth call log
   playback, feedback observation) stay unconstrained: any interaction XDM counts, exactly as
   before. Guessing a shape for them would trade a false-PASS for a false-FAIL.
 
-Verdict policy for a constrained key: PASS when the expected signal is present; WARN (never a
-silent PASS) when some other interaction XDM fired — the interaction IS tracked, just not in the
-expected shape — or when only page-view / non-interaction Edge traffic arrived (Mistracked:
-data came, wrongly); FAIL when nothing fired at all (Dark Data).
+Verdict policy for a constrained key: PASS when the expected signal is present; WARN only for
+mis-tagged variants of that same interaction (e.g. exit-only linkClicks) or duplicate expected
+hits; FAIL (Dark Data) when the expected interaction signal is missing — including when only
+destination page-view or auto-scroll XDM arrives after a navigating click.
 """
 
 from __future__ import annotations
@@ -209,24 +209,7 @@ def aep_signal_verdict(
                 "No AEP interaction tracking captured after search — "
                 "cannot mark Accurate",
             )
-        # Readable non-interaction XDM (e.g. pageView only) → Mistracked.
-        # Unreadable / empty bodies stay None so callers keep the legacy path.
-        pushes = _pushes(capture)
-        observed_types = sorted(
-            {
-                str(push.get("event") or "").strip()
-                for push in pushes
-                if str(push.get("event") or "").strip()
-            }
-        )
-        if observed_types:
-            return (
-                "WARN",
-                "AEP Edge traffic observed but not interaction-shaped for this control"
-                f" (observed eventType(s): {', '.join(observed_types[:5])})"
-                f"; expected {signal}",
-            )
-        return None  # nothing tracked at all — legacy FAIL already says exactly that
+        return None  # nothing interaction-shaped — legacy FAIL (Dark Data)
 
     pushes = _pushes(capture)
     if _matches(signal, pushes):
@@ -279,9 +262,10 @@ def aep_signal_verdict(
         # Interaction beacons were seen but no body was readable (fire-and-forget without a
         # recoverable payload): can't disprove the expected shape — keep the legacy PASS.
         return None
+    # Other interaction XDM (e.g. scroll after redirect) without the expected signal → Dark Data.
     return (
-        "WARN",
-        "AEP interaction tracking fired but not in the expected shape for this interaction "
+        "FAIL",
+        "No expected AEP signal for this interaction "
         f"(expected {signal}"
         + (f"; observed eventType(s): {', '.join(observed[:5])}" if observed else "")
         + ")",

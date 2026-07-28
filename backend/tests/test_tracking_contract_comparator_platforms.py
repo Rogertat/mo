@@ -8,7 +8,6 @@ from core.contract.comparator import (
     GAP_DUPLICATE_TRACKING,
     GAP_MISSING_FIELD,
     GAP_MISSING_TRACKING,
-    GAP_WRONG_BEACON_TYPE,
     GAP_WRONG_EVENT,
     build_observed_tracking,
     compare,
@@ -71,7 +70,7 @@ def test_compare_gtm_wrong_event():
         datalayer_pushes=[{"event": "page_view", "page_location": "https://example.com"}],
     )
     result = compare(contract, observed)
-    assert result.status == "WARN"
+    assert result.status == "FAIL"
     assert result.gap_code == GAP_WRONG_EVENT
 
 
@@ -87,7 +86,8 @@ def test_compare_gtm_pass_with_internalcampaignclick_collect():
     assert result.gap_code is None
 
 
-def test_compare_gtm_multiple_click_events_are_mistracked_duplicate():
+def test_compare_gtm_multiple_distinct_click_events_still_pass():
+    """Different click proof names in one window are not same-event duplicates."""
     contract = _blueprint_contract(PLATFORM_GTM, "card_click")
     observed = build_observed_tracking(
         beacons=[
@@ -102,16 +102,16 @@ def test_compare_gtm_multiple_click_events_are_mistracked_duplicate():
         ],
     )
     result = compare(contract, observed)
-    assert result.status == "WARN"
-    assert result.gap_code == GAP_DUPLICATE_TRACKING
+    assert result.status == "PASS"
+    assert result.gap_code is None
 
 
 def test_compare_gtm_duplicate_exact_click_events_are_mistracked():
     contract = _blueprint_contract(PLATFORM_GTM, "button_click")
     observed = build_observed_tracking(
         datalayer_pushes=[
-            {"event": "cta_click", "link_url": "https://example.com/a"},
-            {"event": "cta_click", "link_url": "https://example.com/b"},
+            {"event": "cta_click", "link_text": "A", "link_url": "https://example.com/a"},
+            {"event": "cta_click", "link_text": "B", "link_url": "https://example.com/b"},
         ],
     )
     result = compare(contract, observed)
@@ -197,7 +197,7 @@ def test_compare_aep_missing_tracking():
 
 
 def test_compare_aep_pageview_only_not_pass():
-    """Luma-style: click navigates and only web.webPageDetails.pageView fires — Mistracked, not Accurate."""
+    """Luma-style: click navigates and only web.webPageDetails.pageView fires — Dark Data."""
     contract = _blueprint_contract(PLATFORM_AEP_WEBSDK, "cta")
     pageview_body = (
         '{"events":[{"xdm":{"eventType":"web.webPageDetails.pageView",'
@@ -207,8 +207,8 @@ def test_compare_aep_pageview_only_not_pass():
         beacons=[{"url": "https://edge.adobedc.net/ee/va6/v1/interact", "post_data": pageview_body}],
     )
     result = compare(contract, observed)
-    assert result.status == "WARN"
-    assert result.gap_code in (GAP_WRONG_BEACON_TYPE, GAP_WRONG_EVENT)
+    assert result.status == "FAIL"
+    assert result.gap_code in (GAP_MISSING_TRACKING, GAP_WRONG_EVENT)
 
 
 def test_compare_aep_pageview_with_empty_webinteraction_not_pass():
@@ -223,7 +223,7 @@ def test_compare_aep_pageview_with_empty_webinteraction_not_pass():
         beacons=[{"url": "https://edge.adobedc.net/ee/va6/v1/interact", "post_data": body}],
     )
     result = compare(contract, observed)
-    assert result.status == "WARN"
+    assert result.status == "FAIL"
 
 
 def test_compare_aep_batched_pageview_linkclick_passes_not_duplicate():

@@ -258,9 +258,10 @@ def _generic_platform_verdict(
 ) -> tuple[str, str, Optional[Dict[str, Any]]]:
     """Presence-based verdict for Launch/GTM CDP rows.
 
-    Mistracked (WARN) when analytics traffic arrived but is the wrong shape for the
-    interaction (e.g. page view on a click) or when duplicate preferred hits fire.
-    Dark Data (FAIL) only when nothing for the platform was observed.
+    Accurate when the preferred interaction beacon is present.
+    Mistracked only when the *same* preferred interaction beacon duplicates.
+    Dark Data when the preferred interaction is missing — destination page-view /
+    auto-scroll side effects after redirect do not count as mistracked tagging.
     """
     from core.audit.cdp_slice.beacon import (
         filter_platform_beacons,
@@ -302,7 +303,7 @@ def _generic_platform_verdict(
 
     if preferred:
         best = preferred[0]
-        if prefer in {"click", "scroll"} and len(preferred) > 1:
+        if prefer in {"click", "scroll", "page_view"} and len(preferred) > 1:
             return (
                 "WARN",
                 f"Multiple {label} {prefer.replace('_', ' ')} beacons observed after"
@@ -315,24 +316,12 @@ def _generic_platform_verdict(
             best,
         )
 
-    # Wrong shape: traffic present but not the preferred interaction type.
-    page_hits = [
-        item
-        for item in candidates
-        if is_page_view_beacon(platform, *_url_body(item))
-    ]
-    if prefer in {"click", "scroll"} and page_hits:
-        return (
-            "WARN",
-            f"Only {label} page view beacon(s) observed after{target or ' interaction'}; "
-            f"expected {prefer.replace('_', ' ')} tracking.",
-            page_hits[0],
-        )
+    # Preferred interaction missing. Side-effect traffic (page view / other) → Dark Data.
     return (
-        "WARN",
-        f"{label} beacon(s) observed after{target or ' interaction'} but not the expected "
-        f"{prefer.replace('_', ' ') if prefer != 'any' else 'interaction'} shape.",
-        candidates[0],
+        "FAIL",
+        f"No {label} {prefer.replace('_', ' ') if prefer != 'any' else 'interaction'} "
+        f"beacon observed after{target or ' interaction'}.",
+        candidates[0] if candidates else None,
     )
 
 

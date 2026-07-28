@@ -17,7 +17,6 @@ from core.contract.blueprint.defaults import (
 from core.contract.blueprint.models import TrackingBlueprint
 from core.contract.comparator import (
     GAP_MISSING_TRACKING,
-    GAP_WRONG_BEACON_TYPE,
     GAP_WRONG_EVENT,
     build_observed_tracking,
     compare,
@@ -78,26 +77,26 @@ def test_scroll_contract_still_fails_with_no_tracking():
     assert result.gap_code == GAP_MISSING_TRACKING
 
 
-def test_scroll_contract_page_view_only_is_mistracked():
-    """Page-view XDM is traffic-but-wrong for an interaction contract → Mistracked."""
+def test_scroll_contract_page_view_only_is_dark():
+    """Page-view XDM after navigation is Dark Data for an interaction contract."""
     contract = _scroll_contract()
     observed = build_observed_tracking(
         beacons=[_edge_beacon("web.webPageDetails.pageViews", {})]
     )
     result = compare(contract, observed)
-    assert result.status == "WARN"
-    assert result.gap_code == GAP_WRONG_BEACON_TYPE
+    assert result.status == "FAIL"
+    assert result.gap_code == GAP_MISSING_TRACKING
 
 
 def test_scroll_contract_wrong_event_reports_wrong_event_not_missing():
-    """A tracked-but-wrong eventType surfaces GAP_WRONG_EVENT as Mistracked."""
+    """Unrelated interaction XDM (e.g. linkClicks in a scroll window) is Dark Data."""
     contract = _scroll_contract()
     observed = build_observed_tracking(
         beacons=[_edge_beacon("web.webinteraction.linkClicks",
                               {"name": "Open an Account", "linkClicks": {"value": 1}})]
     )
     result = compare(contract, observed)
-    assert result.status == "WARN"
+    assert result.status == "FAIL"
     assert result.gap_code == GAP_WRONG_EVENT
     assert any("web.webinteraction" in detail for detail in result.gap_details)
 
