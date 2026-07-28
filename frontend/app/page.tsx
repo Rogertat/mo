@@ -33,7 +33,6 @@ import {
 } from "@/app/actions";
 import { ProjectsApi } from "@/lib/api/projects-api";
 import { useToast } from "@/components/ui/use-toast";
-import { DashboardSectionDivider } from "@/components/dashboard-section-divider";
 import { getStoredUserFirstName } from "@/lib/dashboard-ui";
 import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog";
 import { UrlListAuditDialog } from "@/components/url-list-audit-dialog";
@@ -60,7 +59,6 @@ import { ApiError } from "@/lib/api-config";
 import {
   canAuditAnySite,
   getStoredUserRole,
-  isAdminRole,
   isViewerRole,
 } from "@/lib/user-roles";
 import { useNavigate } from "react-router-dom";
@@ -69,13 +67,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
 
 const CreateProjectForm = React.lazy(() => import("@/components/create-project-form").then((mod) => ({ default: mod.CreateProjectForm })));
-const WelcomeCard = React.lazy(() => import("@/components/welcome-card").then((mod) => ({ default: mod.WelcomeCard })));
-const RecentProjectsSummary = React.lazy(() =>
-  import("@/components/recent-projects-summary").then((mod) => ({
-    default: mod?.RecentProjectsSummary || mod?.default || (() => <div className="p-4 text-center text-muted-foreground">Failed to load.</div>),
-  }))
-);
-const TipCard = React.lazy(() => import("@/components/ui/tip-card").then((mod) => ({ default: mod.TipCard })));
 
 const LoadingFallback = () => <div className="p-4 text-center text-muted-foreground"><div className="animate-pulse space-y-4"><div className="h-4 bg-gray-200 rounded w-32 mx-auto" /><div className="h-32 bg-gray-200 rounded" /></div></div>;
 
@@ -207,7 +198,6 @@ export default function Dashboard() {
   const [urlListFromWizard, setUrlListFromWizard] = useState(false);
   const [pendingWizardInfra, setPendingWizardInfra] = useState(false);
   const [diagnosisInteractionScope, setDiagnosisInteractionScope] = useState<string[]>([]);
-  const [isAdminUser, setIsAdminUser] = useState(false);
   const [userRole, setUserRole] = useState("");
   const canAuditAnySiteUser = canAuditAnySite(userRole);
 
@@ -269,7 +259,7 @@ export default function Dashboard() {
     },
   });
 
-  // Resolve role only — project table is owned by RecentProjectsSummary (paginated).
+  // Resolve role for diagnose permissions (website list lives on Audit dashboard).
   useEffect(() => {
     const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user");
     if (!rawUser) {
@@ -280,7 +270,6 @@ export default function Dashboard() {
       const parsed = JSON.parse(rawUser) as { role?: string };
       const role = getStoredUserRole() || String(parsed?.role || "").toLowerCase();
       setUserRole(role);
-      setIsAdminUser(isAdminRole(role));
     } catch {
       // Ignore invalid storage payload.
     } finally {
@@ -916,7 +905,8 @@ export default function Dashboard() {
       interactionScope?: string[],
       showInfrastructureIssues = false,
       urls?: string[],
-      discoveryMode = resolveDiscoveryModeForApi()
+      discoveryMode = resolveDiscoveryModeForApi(),
+      scanType?: string
     ): Promise<boolean> => {
       if (!createdProject) {
         toast({
@@ -941,7 +931,7 @@ export default function Dashboard() {
       if (!cleanDepth) {
         toast({
           title: "Error",
-          description: "Please select an audit depth.",
+          description: "Please select a scan type.",
           variant: "destructive",
         });
         return false;
@@ -959,6 +949,7 @@ export default function Dashboard() {
           interactionScope,
           showInfrastructureIssues,
           discoveryMode: resolveDiscoveryModeForApi(discoveryMode),
+          scanType,
         });
 
         toast({
@@ -1134,7 +1125,8 @@ export default function Dashboard() {
       payload.interactionScope,
       payload.showInfrastructureIssues,
       payload.urls,
-      resolveDiscoveryModeForApi(payload.discoveryMode)
+      resolveDiscoveryModeForApi(payload.discoveryMode),
+      payload.scanType
     );
     if (ok) {
       setShowAuditDepthDialog(false);
@@ -1474,17 +1466,6 @@ export default function Dashboard() {
           </div>
           ) : null}
         </header>
-
-        {/* Website list — paginated table owns its own fetch */}
-        <section className="space-y-6">
-          <DashboardSectionDivider title="YOUR WEBSITES" />
-          <Suspense fallback={<LoadingFallback />}>
-            <RecentProjectsSummary
-              onViewProject={handleViewProject}
-              isAdminUser={isAdminUser}
-            />
-          </Suspense>
-        </section>
       </div>
 
       {/* Hidden Create Project Modal */}
@@ -1506,28 +1487,6 @@ export default function Dashboard() {
               </Suspense>
             </DialogContent>
           </Dialog>
-
-      {/* Tip Card for Dashboard */}
-          <Suspense fallback={null}>
-          <TipCard
-            id="dashboard-create-project"
-            title="Create your first or next project with ease"
-            position="top-right"
-            showDontShowAgain={true}
-          >
-            <ul className="space-y-2">
-              <li>
-                Whether this is your first time or you're setting up a new site,
-                begin by entering a project name, selecting the platform you
-                use, and connecting your domain.
-              </li>
-              <li>
-                Once saved, your project will appear at the top of the list
-                below, ready for integration, tracking, and validation.
-              </li>
-            </ul>
-          </TipCard>
-          </Suspense>
 
       {/* Project Details Modal */}
       <Dialog open={isDetailsModalOpen} onOpenChange={setIsDetailsModalOpen}>

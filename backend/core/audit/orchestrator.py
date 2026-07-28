@@ -856,36 +856,48 @@ class ComprehensiveAuditService:
                 all_discovered_interactions: List[Dict[str, Any]] = []
                 failed_urls = []
                 
-                # OPTIMIZATION: Acquire ONE shared browser from pool for all URLs
-                audit_logger.info("Acquiring shared audit browser from pool...")
+                from core.browser.nodriver_pool import nodriver_enabled
 
-                try:
-                    from core.browser.pool import audit_browser_pool
-
-                    browser_lease = await audit_browser_pool.checkout()
-                    shared_browser = browser_lease.browser
-                    shared_playwright = browser_lease.playwright
-                    shared_context = None
+                if nodriver_enabled():
                     audit_logger.info(
-                        "Shared browser acquired from pool (stealth applied per URL context)"
+                        "AUDIT_BROWSER_ENGINE=nodriver -> skipping Playwright browser pool entirely"
                     )
-
-                    # Create semaphore to limit concurrent pages (3-5 max)
-                    semaphore = asyncio.Semaphore(self.MAX_CONCURRENT_PAGES)
-                    audit_logger.info(
-                        f"Using semaphore limit of {self.MAX_CONCURRENT_PAGES} concurrent pages"
-                    )
-
-                except Exception as browser_error:
-                    audit_logger.error(
-                        f"Failed to acquire shared browser from pool: {browser_error}"
-                    )
-                    # Fallback to old behavior (individual browsers)
                     shared_browser = None
                     shared_context = None
                     shared_playwright = None
                     browser_lease = None
                     semaphore = None
+                else:
+                    # OPTIMIZATION: Acquire ONE shared browser from pool for all URLs
+                    audit_logger.info("Acquiring shared audit browser from pool...")
+
+                    try:
+                        from core.browser.pool import audit_browser_pool
+
+                        browser_lease = await audit_browser_pool.checkout()
+                        shared_browser = browser_lease.browser
+                        shared_playwright = browser_lease.playwright
+                        shared_context = None
+                        audit_logger.info(
+                            "Shared browser acquired from pool (stealth applied per URL context)"
+                        )
+
+                        # Create semaphore to limit concurrent pages (3-5 max)
+                        semaphore = asyncio.Semaphore(self.MAX_CONCURRENT_PAGES)
+                        audit_logger.info(
+                            f"Using semaphore limit of {self.MAX_CONCURRENT_PAGES} concurrent pages"
+                        )
+
+                    except Exception as browser_error:
+                        audit_logger.error(
+                            f"Failed to acquire shared browser from pool: {browser_error}"
+                        )
+                        # Fallback to old behavior (individual browsers)
+                        shared_browser = None
+                        shared_context = None
+                        shared_playwright = None
+                        browser_lease = None
+                        semaphore = None
                 
                 # Process URLs in parallel batches
                 total_urls = len(urls_to_process)
@@ -1960,8 +1972,50 @@ class ComprehensiveAuditService:
                 return self._create_cancelled_result(url)
             
             normalized_base_url = self._normalize_url(url) if hasattr(self, '_normalize_url') else url
-            audit_data = await engine.run_comprehensive_audit(url, audit_logger, audit_session_id=audit_session_id, base_url=normalized_base_url)
-            
+            from core.browser.nodriver_pool import nodriver_enabled
+
+            if nodriver_enabled():
+                from core.audit.cdp_slice import run_cdp_interaction_slice
+                from core.audit.scoring import (
+                    calculate_weighted_health_score,
+                    overall_status_from_weighted_score,
+                )
+
+                audit_logger.info(
+                    f"AUDIT_BROWSER_ENGINE=nodriver -> running nodriver-only audit for single URL {url}"
+                )
+                cdp_scenarios = await run_cdp_interaction_slice(
+                    normalized_base_url,
+                    "launch",
+                    audit_logger=audit_logger,
+                )
+                weighted_score_result = calculate_weighted_health_score(cdp_scenarios)
+                health_score = int(weighted_score_result.get("health_score", 0))
+                audit_data = {
+                    "audit_session_id": audit_session_id,
+                    "overall_status": overall_status_from_weighted_score(health_score),
+                    "health_score": health_score,
+                    "scenario_results": cdp_scenarios,
+                    "technical_details": {
+                        "audit_type": "launch",
+                        "browser_engine": "nodriver",
+                        "cdp_nodriver_slice": {
+                            "enabled": True,
+                            "platform": "launch",
+                            "keys": sorted(
+                                {str(s.get("interaction_filter_key") or "").strip().lower() for s in cdp_scenarios}
+                            ),
+                            "scenario_count": len(cdp_scenarios),
+                            "mode": "nodriver_only",
+                        },
+                    },
+                    "discovered_interactions": [],
+                }
+            else:
+                audit_data = await engine.run_comprehensive_audit(
+                    url, audit_logger, audit_session_id=audit_session_id, base_url=normalized_base_url
+                )
+
             audit_logger.info(f"Audit engine completed for URL {url_index}/{total_urls}")
             audit_logger.info(f"Results for URL {url_index}/{total_urls}:")
             audit_logger.info(f"   Audit data session ID: {audit_data.get('audit_session_id', 'N/A')}")
@@ -2067,18 +2121,40 @@ class ComprehensiveAuditService:
                 
                 audit_logger.info(f"Processing URL {url_index}/{total_urls}: {normalized_url} (audit_type={audit_type})")
 
-                # Playwright runs for minutes — do not checkout a DB connection for that duration.
-                # Step 2.8 — prefer registry audit adapter (create_engine); no if/else fallback.
                 audit_type_val = normalize_platform_id(audit_type)
-                platform_plugin = PlatformRegistry.get(audit_type_val)
-                adapter = platform_plugin.audit
-                engine = adapter.create_engine(None, shared_browser, shared_context)
-                engine.interaction_scope_runner = interaction_scope_runner
-                engine.discovery_mode = discovery_mode
-                engine_label = getattr(
-                    adapter, "engine_label", adapter.__class__.__name__
-                )
-                audit_logger.info(f"Using {engine_label}")
+                from core.browser.nodriver_pool import nodriver_enabled
+
+                if nodriver_enabled():
+                    from core.audit.cdp_slice import run_cdp_interaction_slice, scoped_cdp_keys
+                    from core.audit.scoring import (
+                        calculate_weighted_health_score,
+                        overall_status_from_weighted_score,
+                    )
+
+                    scope_list = None
+                    if interaction_scope_runner is not None and getattr(
+                        interaction_scope_runner, "is_scoped", False
+                    ):
+                        scope_list = list(
+                            getattr(interaction_scope_runner, "interaction_scope", None) or []
+                        )
+                    cdp_keys = scoped_cdp_keys(scope_list, platform_id=audit_type_val)
+                    engine_label = f"nodriver-cdp:{audit_type_val}"
+                    audit_logger.info(
+                        f"Using {engine_label} (Playwright skipped entirely)"
+                    )
+                else:
+                    # Playwright runs for minutes — do not checkout a DB connection for that duration.
+                    # Step 2.8 — prefer registry audit adapter (create_engine); no if/else fallback.
+                    platform_plugin = PlatformRegistry.get(audit_type_val)
+                    adapter = platform_plugin.audit
+                    engine = adapter.create_engine(None, shared_browser, shared_context)
+                    engine.interaction_scope_runner = interaction_scope_runner
+                    engine.discovery_mode = discovery_mode
+                    engine_label = getattr(
+                        adapter, "engine_label", adapter.__class__.__name__
+                    )
+                    audit_logger.info(f"Using {engine_label}")
 
                 detection_run = get_interaction_detection_run(audit_session_id)
                 if detection_run is not None:
@@ -2089,9 +2165,44 @@ class ComprehensiveAuditService:
                         engine_label=engine_label,
                     )
 
-                audit_data = await engine.run_comprehensive_audit(
-                    normalized_url, audit_logger, audit_session_id=audit_session_id, base_url=base_url
-                )
+                if nodriver_enabled():
+                    if cdp_keys:
+                        audit_logger.info(
+                            f"Running nodriver-only CDP audit for {normalized_url} "
+                            f"(platform={audit_type_val}, keys={len(cdp_keys)})"
+                        )
+                        cdp_scenarios = await run_cdp_interaction_slice(
+                            normalized_url,
+                            audit_type_val,
+                            interaction_scope=scope_list,
+                            audit_logger=audit_logger,
+                        )
+                    else:
+                        cdp_scenarios = []
+                    weighted_score_result = calculate_weighted_health_score(cdp_scenarios)
+                    health_score = int(weighted_score_result.get("health_score", 0))
+                    audit_data = {
+                        "audit_session_id": audit_session_id,
+                        "overall_status": overall_status_from_weighted_score(health_score),
+                        "health_score": health_score,
+                        "scenario_results": cdp_scenarios,
+                        "technical_details": {
+                            "audit_type": audit_type_val,
+                            "browser_engine": "nodriver",
+                            "cdp_nodriver_slice": {
+                                "enabled": True,
+                                "platform": audit_type_val,
+                                "keys": sorted(cdp_keys),
+                                "scenario_count": len(cdp_scenarios),
+                                "mode": "nodriver_only",
+                            },
+                        },
+                        "discovered_interactions": [],
+                    }
+                else:
+                    audit_data = await engine.run_comprehensive_audit(
+                        normalized_url, audit_logger, audit_session_id=audit_session_id, base_url=base_url
+                    )
 
                 audit_logger.info(f"Successfully completed URL {url_index}/{total_urls}")
 

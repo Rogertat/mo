@@ -261,6 +261,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
     if (!isAdminUser) {
       void handleAuditDepthConfirm({
         depth: "25",
+        scanType: "page_scan",
         auditType: "adobe_launch",
         interactionScope: [],
         showInfrastructureIssues: false,
@@ -289,7 +290,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
     if (!cleanDepth) {
       toast({
         title: "Error",
-        description: "Please select an audit depth.",
+        description: "Please select a scan type.",
         variant: "destructive",
       })
       return
@@ -346,6 +347,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
             }
           : {}),
         discovery_mode: discoveryMode,
+        scan_type: payload.scanType,
       })
       const primary = primaryAuditRunSlot(result)
 

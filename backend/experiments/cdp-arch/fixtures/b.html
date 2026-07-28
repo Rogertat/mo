@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Page B</title>
+  <script>
+    window.digitalData = { page: { pageInfo: { pageName: "fixture-b" } } };
+  </script>
+</head>
+<body>
+  <h1>Page B</h1>
+  <button id="cta-b" data-track-cta="products">Products CTA</button>
+  <a id="popup-link" href="/popup.html" target="_blank">Open Popup</a>
+  <a href="/">Home</a>
+  <script>
+    fetch("/b/ss/fixture/1/SS?pageName=fixture-b");
+    fetch("/g/collect?v=2&tid=G-FIXTURE&en=page_view");
+    document.getElementById("cta-b").addEventListener("click", function () {
+      fetch("/b/ss/fixture/1/SS?pageName=fixture-b&pev2=cta_click&events=event2");
+      fetch("/g/collect?v=2&tid=G-FIXTURE&en=cta_click");
+    });
+  </script>
+</body>
+</html>

@@ -315,6 +315,17 @@ def _ensure_audit_schedule_schema(db: Session, *, force: bool = False) -> None:
             if "target_urls_json" not in cols:
                 db.exec(text("ALTER TABLE audit_schedules ADD COLUMN target_urls_json JSON NULL"))
                 db.commit()
+            if "scan_type" not in cols:
+                db.exec(text("ALTER TABLE audit_schedules ADD COLUMN scan_type VARCHAR(50) NULL"))
+                db.commit()
+            if "last_audit_session_id" not in cols:
+                db.exec(
+                    text("ALTER TABLE audit_schedules ADD COLUMN last_audit_session_id VARCHAR(100) NULL")
+                )
+                db.commit()
+            if "interaction_scope" not in cols:
+                db.exec(text("ALTER TABLE audit_schedules ADD COLUMN interaction_scope JSON NULL"))
+                db.commit()
     except Exception as e:
         logger.warning(f"[audit-schedules] schema check failed: {e}")
         try:
@@ -323,6 +334,98 @@ def _ensure_audit_schedule_schema(db: Session, *, force: bool = False) -> None:
             pass
     finally:
         _audit_schedule_schema_checked = True
+
+
+def _normalize_schedule_audit_status(overall_status: Optional[str]) -> Optional[str]:
+    status_value = str(overall_status or "").strip().upper()
+    if not status_value:
+        return None
+    if status_value in {"RUNNING", "IN_PROGRESS", "IN PROGRESS", "QUEUED", "STARTED", "PENDING"}:
+        return "running"
+    if status_value in {"FAILED", "FAIL", "ERROR"}:
+        return "failed"
+    if status_value in {"CANCELLED", "CANCELED"}:
+        return "cancelled"
+    if status_value in {
+        "COMPLETED",
+        "PASS",
+        "WARN",
+        "GOOD",
+        "POOR",
+        "EXCELLENT",
+        "FAIR",
+        "CRITICAL",
+        "SUCCESS",
+    }:
+        return "completed"
+    return None
+
+
+def _reconcile_schedule_statuses(
+    db: Session,
+    schedules: List[Any],
+) -> Dict[int, str]:
+    """Resolve Running/triggered schedules against the latest audit outcome and persist."""
+    running_like = {"triggered", "manual_triggered", "running"}
+    resolved: Dict[int, str] = {}
+    schedules_updated = False
+
+    for schedule in schedules:
+        current_status = str(getattr(schedule, "last_status", None) or "scheduled").strip().lower()
+        resolved_status = current_status or "scheduled"
+        session_id = str(getattr(schedule, "last_audit_session_id", None) or "").strip()
+
+        should_check = current_status in running_like or bool(session_id)
+        if should_check:
+            latest_audit = None
+            if session_id:
+                latest_audit = db.exec(
+                    select(AnalyticsPresenceAuditDB)
+                    .where(AnalyticsPresenceAuditDB.audit_session_id == session_id)
+                    .limit(1)
+                ).first()
+
+            if latest_audit is None:
+                latest_audit = db.exec(
+                    select(AnalyticsPresenceAuditDB)
+                    .where(
+                        AnalyticsPresenceAuditDB.project_id == schedule.project_id,
+                        AnalyticsPresenceAuditDB.url == schedule.target_url,
+                    )
+                    .order_by(desc(AnalyticsPresenceAuditDB.created_date))
+                    .limit(1)
+                ).first()
+
+            if latest_audit is None and schedule.last_run_at is not None:
+                near_run_start = schedule.last_run_at - timedelta(minutes=15)
+                latest_audit = db.exec(
+                    select(AnalyticsPresenceAuditDB)
+                    .where(
+                        AnalyticsPresenceAuditDB.project_id == schedule.project_id,
+                        AnalyticsPresenceAuditDB.created_date >= near_run_start,
+                    )
+                    .order_by(desc(AnalyticsPresenceAuditDB.created_date))
+                    .limit(1)
+                ).first()
+
+            if latest_audit is not None:
+                if not session_id and getattr(latest_audit, "audit_session_id", None):
+                    schedule.last_audit_session_id = latest_audit.audit_session_id
+                    schedules_updated = True
+                normalized = _normalize_schedule_audit_status(latest_audit.overall_status)
+                if normalized:
+                    resolved_status = normalized
+                    if current_status != normalized:
+                        schedule.last_status = normalized
+                        schedule.updated_date = utc_now()
+                        db.add(schedule)
+                        schedules_updated = True
+
+        resolved[int(schedule.id)] = resolved_status
+
+    if schedules_updated:
+        db.commit()
+    return resolved
 
 
 def _ensure_signup_request_schema(db: Session, *, force: bool = False) -> None:
@@ -3531,6 +3634,11 @@ def create_audit_schedule(
         target_urls_json=normalized_target_urls,
         audit_type=payload.audit_type or "launch",
         audit_depth=payload.audit_depth or "single",
+        scan_type=(str(payload.scan_type).strip().lower() if payload.scan_type else None),
+        interaction_scope=(
+            [str(k).strip() for k in (payload.interaction_scope or []) if str(k).strip()]
+            or None
+        ),
         schedule_type=payload.schedule_type,
         run_at=payload.run_at,
         interval_days=payload.interval_days,
@@ -3558,14 +3666,107 @@ def create_audit_schedule(
         "target_urls": schedule.target_urls_json or [],
         "audit_type": schedule.audit_type,
         "audit_depth": schedule.audit_depth,
+        "scan_type": schedule.scan_type,
+        "interaction_scope": schedule.interaction_scope or [],
         "schedule_type": schedule.schedule_type,
         "run_at": schedule.run_at.isoformat() if schedule.run_at else None,
         "interval_days": schedule.interval_days,
         "next_run_at": schedule.next_run_at.isoformat() if schedule.next_run_at else None,
         "last_run_at": schedule.last_run_at.isoformat() if schedule.last_run_at else None,
         "last_status": schedule.last_status,
+        "last_audit_session_id": schedule.last_audit_session_id,
         "is_active": schedule.is_active,
         "created_date": schedule.created_date.isoformat(),
+    }
+
+
+@router.get("/api/audit-schedules", response_model=Dict, tags=["AuditSchedules"])
+def list_all_audit_schedules(
+    include_inactive: bool = True,
+    status: str = "all",
+    page: int = 1,
+    page_size: int = 50,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """List schedules across projects the current user can access."""
+    _ensure_audit_schedule_schema(db)
+
+    if page < 1:
+        page = 1
+    if page_size < 1:
+        page_size = 50
+    if page_size > 200:
+        page_size = 200
+
+    projects = db.exec(select(ProjectDB).where(ProjectDB.is_active == True)).all()  # noqa: E712
+    accessible_ids: List[int] = []
+    project_name_by_id: Dict[int, str] = {}
+    for project in projects:
+        try:
+            assert_project_read_access(project, current_user)
+        except Exception:
+            continue
+        accessible_ids.append(int(project.id))
+        project_name_by_id[int(project.id)] = str(
+            getattr(project, "title", None)
+            or getattr(project, "project_name", None)
+            or f"Project {project.id}"
+        )
+
+    status_filter = (status or "all").lower()
+    if status_filter == "active":
+        active_flag: Optional[bool] = True
+    elif status_filter == "inactive":
+        active_flag = False
+    elif not include_inactive:
+        active_flag = True
+    else:
+        active_flag = None
+
+    from db.query.audit_queries import list_audit_schedules
+
+    all_schedules = list_audit_schedules(
+        db,
+        project_ids=accessible_ids,
+        is_active=active_flag,
+        limit=500,
+    )
+    total_count = len(all_schedules)
+    total_pages = max(1, (total_count + page_size - 1) // page_size)
+    offset = (page - 1) * page_size
+    schedules = all_schedules[offset: offset + page_size]
+    resolved_schedule_status = _reconcile_schedule_statuses(db, schedules)
+
+    return {
+        "count": total_count,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": total_pages,
+        "schedules": [
+            {
+                "id": s.id,
+                "project_id": s.project_id,
+                "project_name": project_name_by_id.get(int(s.project_id), f"Project {s.project_id}"),
+                "target_url": s.target_url,
+                "target_urls": s.target_urls_json or [],
+                "audit_type": s.audit_type,
+                "audit_depth": s.audit_depth,
+                "scan_type": getattr(s, "scan_type", None),
+                "interaction_scope": getattr(s, "interaction_scope", None) or [],
+                "schedule_type": s.schedule_type,
+                "run_at": s.run_at.isoformat() if s.run_at else None,
+                "interval_days": s.interval_days,
+                "next_run_at": s.next_run_at.isoformat() if s.next_run_at else None,
+                "last_run_at": s.last_run_at.isoformat() if s.last_run_at else None,
+                "last_status": resolved_schedule_status.get(s.id, s.last_status),
+                "last_audit_session_id": getattr(s, "last_audit_session_id", None),
+                "is_active": s.is_active,
+                "created_date": s.created_date.isoformat(),
+                "updated_date": s.updated_date.isoformat() if s.updated_date else None,
+            }
+            for s in schedules
+        ],
     }
 
 
@@ -3612,71 +3813,7 @@ def list_project_audit_schedules(
     total_pages = max(1, (total_count + page_size - 1) // page_size)
     offset = (page - 1) * page_size
     schedules = all_schedules[offset: offset + page_size]
-
-    running_like_schedule_states = {"triggered", "manual_triggered", "running"}
-    audit_running_states = {"RUNNING", "IN_PROGRESS", "IN PROGRESS", "QUEUED", "STARTED", "PENDING"}
-    audit_failed_states = {"FAILED", "FAIL", "ERROR"}
-    audit_cancelled_states = {"CANCELLED", "CANCELED"}
-    audit_completed_states = {"COMPLETED", "PASS", "WARN", "GOOD", "POOR", "EXCELLENT", "FAIR", "CRITICAL", "SUCCESS"}
-
-    def _normalize_audit_status(overall_status: Optional[str]) -> Optional[str]:
-        status_value = str(overall_status or "").strip().upper()
-        if not status_value:
-            return None
-        if status_value in audit_running_states:
-            return "running"
-        if status_value in audit_failed_states:
-            return "failed"
-        if status_value in audit_cancelled_states:
-            return "cancelled"
-        if status_value in audit_completed_states:
-            return "completed"
-        return None
-
-    schedules_updated = False
-    resolved_schedule_status: Dict[int, str] = {}
-    for schedule in schedules:
-        current_status = str(schedule.last_status or "scheduled").strip().lower()
-        resolved_status = current_status or "scheduled"
-        if current_status in running_like_schedule_states:
-            latest_audit = db.exec(
-                select(AnalyticsPresenceAuditDB)
-                .where(
-                    AnalyticsPresenceAuditDB.project_id == schedule.project_id,
-                    AnalyticsPresenceAuditDB.url == schedule.target_url,
-                )
-                .order_by(desc(AnalyticsPresenceAuditDB.created_date))
-                .limit(1)
-            ).first()
-
-            # Fallback: if URL-normalization differs, use most recent audit near last_run_at.
-            if latest_audit is None and schedule.last_run_at is not None:
-                near_run_start = schedule.last_run_at - timedelta(minutes=15)
-                latest_audit = db.exec(
-                    select(AnalyticsPresenceAuditDB)
-                    .where(
-                        AnalyticsPresenceAuditDB.project_id == schedule.project_id,
-                        AnalyticsPresenceAuditDB.created_date >= near_run_start,
-                    )
-                    .order_by(desc(AnalyticsPresenceAuditDB.created_date))
-                    .limit(1)
-                ).first()
-
-            normalized_audit_status = _normalize_audit_status(
-                latest_audit.overall_status if latest_audit else None
-            )
-            if normalized_audit_status:
-                resolved_status = normalized_audit_status
-                if current_status != normalized_audit_status:
-                    schedule.last_status = normalized_audit_status
-                    schedule.updated_date = utc_now()
-                    db.add(schedule)
-                    schedules_updated = True
-
-        resolved_schedule_status[schedule.id] = resolved_status
-
-    if schedules_updated:
-        db.commit()
+    resolved_schedule_status = _reconcile_schedule_statuses(db, schedules)
 
     return {
         "project_id": project_id,
@@ -3692,12 +3829,15 @@ def list_project_audit_schedules(
                 "target_urls": s.target_urls_json or [],
                 "audit_type": s.audit_type,
                 "audit_depth": s.audit_depth,
+                "scan_type": getattr(s, "scan_type", None),
+                "interaction_scope": getattr(s, "interaction_scope", None) or [],
                 "schedule_type": s.schedule_type,
                 "run_at": s.run_at.isoformat() if s.run_at else None,
                 "interval_days": s.interval_days,
                 "next_run_at": s.next_run_at.isoformat() if s.next_run_at else None,
                 "last_run_at": s.last_run_at.isoformat() if s.last_run_at else None,
                 "last_status": resolved_schedule_status.get(s.id, s.last_status),
+                "last_audit_session_id": getattr(s, "last_audit_session_id", None),
                 "is_active": s.is_active,
                 "created_date": s.created_date.isoformat(),
                 "updated_date": s.updated_date.isoformat() if s.updated_date else None,
@@ -3736,6 +3876,11 @@ def update_audit_schedule(
         schedule.audit_type = payload.audit_type
     if payload.audit_depth is not None:
         schedule.audit_depth = payload.audit_depth
+    if payload.scan_type is not None:
+        schedule.scan_type = str(payload.scan_type).strip().lower() or None
+    if payload.interaction_scope is not None:
+        cleaned_scope = [str(k).strip() for k in payload.interaction_scope if str(k).strip()]
+        schedule.interaction_scope = cleaned_scope or None
     if payload.schedule_type is not None:
         if payload.schedule_type not in {"once", "interval_days"}:
             raise HTTPException(status_code=400, detail="schedule_type must be one of: once, interval_days")
@@ -3826,12 +3971,15 @@ def update_audit_schedule(
         "target_urls": schedule.target_urls_json or [],
         "audit_type": schedule.audit_type,
         "audit_depth": schedule.audit_depth,
+        "scan_type": getattr(schedule, "scan_type", None),
+        "interaction_scope": getattr(schedule, "interaction_scope", None) or [],
         "schedule_type": schedule.schedule_type,
         "run_at": schedule.run_at.isoformat() if schedule.run_at else None,
         "interval_days": schedule.interval_days,
         "next_run_at": schedule.next_run_at.isoformat() if schedule.next_run_at else None,
         "last_run_at": schedule.last_run_at.isoformat() if schedule.last_run_at else None,
         "last_status": schedule.last_status,
+        "last_audit_session_id": getattr(schedule, "last_audit_session_id", None),
         "is_active": schedule.is_active,
         "updated_date": schedule.updated_date.isoformat() if schedule.updated_date else None,
     }
@@ -3858,12 +4006,15 @@ async def run_audit_schedule_now(
         urls=(schedule.target_urls_json or None),
         audit_depth=schedule.audit_depth or "single",
         audit_type=schedule.audit_type or "launch",
+        scan_type=getattr(schedule, "scan_type", None) or None,
+        interaction_scope=(getattr(schedule, "interaction_scope", None) or None),
     )
     response = await run_analytics_presence_audit(request, db, current_user)
     schedule.last_status = "manual_triggered"
     # Mark run start time so schedule status reconciliation can reliably
     # match this trigger to the resulting audit record.
     schedule.last_run_at = utc_now()
+    schedule.last_audit_session_id = getattr(response, "audit_session_id", None) or schedule.last_audit_session_id
     schedule.updated_date = utc_now()
     db.add(schedule)
     db.commit()
@@ -4158,8 +4309,19 @@ async def run_analytics_presence_audit(
         raise HTTPException(status_code=404, detail=f"Project with ID {request.project_id} not found")
 
     from core.audit.issue_counting import normalize_audit_url
+    from core.audit.scan_types import (
+        resolve_effective_audit_depth,
+        resolve_scan_type,
+        resolve_target_url,
+    )
 
-    normalized_url = normalize_audit_url(request.url)
+    if resolve_scan_type(request) is not None:
+        try:
+            normalized_url = resolve_target_url(request)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    else:
+        normalized_url = normalize_audit_url(request.url)
 
     from core.audit.diagnosis_capabilities import (
         normalize_capabilities_audit_type,
@@ -4266,7 +4428,11 @@ async def run_analytics_presence_audit(
         from models import AnalyticsPresenceAuditDB
         from core.audit.diagnosis_capabilities import get_diagnosis_capabilities
 
-        audit_depth_value = getattr(request, "audit_depth", "single") or "single"
+        audit_depth_value = (
+            resolve_effective_audit_depth(request)
+            if resolve_scan_type(request) is not None
+            else (getattr(request, "audit_depth", "single") or "single")
+        )
         loop = asyncio.get_event_loop()
         actor_user_id = getattr(current_user, "id", None)
         actor_email = getattr(current_user, "email", None)
@@ -4286,6 +4452,9 @@ async def run_analytics_presence_audit(
                 "show_infrastructure_issues": show_infrastructure_issues,
                 "discovery_mode": discovery_mode,
             }
+            scan_type_value = resolve_scan_type(request)
+            if scan_type_value:
+                details["scan_type"] = scan_type_value
             if audit_group_id:
                 details["audit_group_id"] = audit_group_id
             if audit_types_requested:
@@ -4297,9 +4466,24 @@ async def run_analytics_presence_audit(
             audit_session_id: str,
             audit_record_id: int,
         ) -> None:
+            from core.audit.scan_router import ScanRouter
+
             req_with_normalized = request.model_copy(
                 update={"url": normalized_url, "audit_type": platform}
             )
+            if ScanRouter.should_route(req_with_normalized):
+                ScanRouter.schedule_in_executor(
+                    loop,
+                    req_with_normalized,
+                    audit_session_id,
+                    audit_record_id,
+                    actor_user_id=actor_user_id,
+                    actor_email=actor_email,
+                    interaction_scope=interaction_scope,
+                    show_infrastructure_issues=show_infrastructure_issues,
+                )
+                return
+
             loop.run_in_executor(
                 None,
                 _run_audit_in_thread,
@@ -5694,7 +5878,20 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonl
                 
                 # Check for completion - if audit has any business result, it's completed
                 # Business results (PASS, WARN, FAIL, etc.) indicate the audit is finished
-                if audit.overall_status in ["PASS", "WARN", "FAIL", "FAILED", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "COMPLETED"]:
+                # UNKNOWN is terminal for legacy / earlier tag-scan complete rows.
+                if audit.overall_status in [
+                    "PASS",
+                    "WARN",
+                    "FAIL",
+                    "FAILED",
+                    "POOR",
+                    "EXCELLENT",
+                    "GOOD",
+                    "FAIR",
+                    "CRITICAL",
+                    "COMPLETED",
+                    "UNKNOWN",
+                ]:
                     # Audit is completed - set status to COMPLETED regardless of business result
                     real_time_status["status"] = "COMPLETED"
                     real_time_status["progress_percentage"] = 100

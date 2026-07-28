@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Page A</title>
+  <script>
+    window.digitalData = { page: { pageInfo: { pageName: "fixture-a" } } };
+  </script>
+</head>
+<body>
+  <h1>Page A</h1>
+  <a href="/c.html">Page C</a>
+  <a href="/">Home</a>
+  <div id="js-links"></div>
+  <script>
+    fetch("/b/ss/fixture/1/SS?pageName=fixture-a");
+    fetch("/g/collect?v=2&tid=G-FIXTURE&en=page_view");
+    var a = document.createElement("a");
+    a.href = "/js-link.html";
+    a.textContent = "JS Created Link";
+    document.getElementById("js-links").appendChild(a);
+  </script>
+</body>
+</html>

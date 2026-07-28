@@ -271,7 +271,7 @@ export class AuditWebSocketService {
         this.listeners.onStatusUpdate?.(status);
         
         // Check for all completed statuses, not just 'COMPLETED'
-        const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "CANCELLED"]
+        const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "CANCELLED", "UNKNOWN"]
         const isCompleted = status?.status && completedStatuses.includes(status.status.toUpperCase())
         const isProgressComplete = status?.progress_percentage === 100 && status?.status !== 'RUNNING'
         

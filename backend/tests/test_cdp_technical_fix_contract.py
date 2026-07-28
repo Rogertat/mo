@@ -1,0 +1,98 @@
+"""CDP Dark Data / Mistracked rows must carry expected_contract for Technical Fix."""
+
+from core.audit.cdp_slice.runner import _build_scenario
+from core.platform.ids import PLATFORM_AEP_WEBSDK, PLATFORM_LAUNCH
+
+
+def test_dark_data_click_to_top_gets_expected_contract():
+    row = _build_scenario(
+        platform_id=PLATFORM_AEP_WEBSDK,
+        page_url="https://example.com",
+        filter_key="click_to_top",
+        title="Click to top - Back to top",
+        category="Click Interactions",
+        status="FAIL",
+        details="No AEP Edge beacon observed after interaction.",
+        evidence=[],
+        metadata={
+            "control_label": "Back to top",
+            "text": "Back to top",
+            "section_heading": "Back to top",
+            "tag": "button",
+        },
+    )
+    contract = row.get("expected_contract") or {}
+    assert isinstance(contract, dict)
+    assert contract.get("interaction_filter_key") == "click_to_top"
+    assert "linkClicks" in str(contract.get("datalayer_event_name") or "")
+    assert "Back to top" in str(contract.get("expected_datalayer_push") or {})
+    assert row.get("prescriptive_mode") is True
+
+
+def test_mistracked_button_click_gets_expected_contract_for_launch():
+    row = _build_scenario(
+        platform_id=PLATFORM_LAUNCH,
+        page_url="https://example.com",
+        filter_key="button_click",
+        title="Button click - Subscribe",
+        category="Click Interactions",
+        status="WARN",
+        details="Duplicate click beacons observed.",
+        evidence=[],
+        metadata={"control_label": "Subscribe", "text": "Subscribe", "href": "/subscribe"},
+    )
+    contract = row.get("expected_contract") or {}
+    assert contract.get("platform") == "adobe_launch"
+    assert contract.get("interaction_filter_key") == "button_click"
+    assert str(contract.get("datalayer_event_name") or "")
+
+
+def test_page_load_and_scroll_skip_technical_fix_contract():
+    page = _build_scenario(
+        platform_id=PLATFORM_AEP_WEBSDK,
+        page_url="https://example.com",
+        filter_key="page_load",
+        title="Page View",
+        category="Page Lifecycle",
+        status="FAIL",
+        details="No AEP page view beacon observed after load.",
+        evidence=[],
+    )
+    scroll = _build_scenario(
+        platform_id=PLATFORM_AEP_WEBSDK,
+        page_url="https://example.com",
+        filter_key="scroll",
+        title="Scroll",
+        category="Scroll Interactions",
+        status="FAIL",
+        details="No AEP Edge beacon observed after interaction.",
+        evidence=[],
+    )
+    assert "expected_contract" not in page
+    assert "expected_contract" not in scroll
+
+
+def test_accurate_and_not_present_skip_technical_fix_contract():
+    accurate = _build_scenario(
+        platform_id=PLATFORM_AEP_WEBSDK,
+        page_url="https://example.com",
+        filter_key="click_to_top",
+        title="Click to top - Back to top",
+        category="Click Interactions",
+        status="PASS",
+        details="AEP interaction beacon observed.",
+        evidence=[],
+        metadata={"control_label": "Back to top"},
+    )
+    missing = _build_scenario(
+        platform_id=PLATFORM_AEP_WEBSDK,
+        page_url="https://example.com",
+        filter_key="popup",
+        title="Popup Tracking",
+        category="Click Interactions",
+        status="INFO",
+        details="No popup control found on this page.",
+        evidence=[],
+    )
+    assert "expected_contract" not in accurate
+    assert "expected_contract" not in missing

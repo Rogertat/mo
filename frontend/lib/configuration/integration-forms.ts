@@ -122,7 +122,7 @@ export const INTEGRATION_FORMS: Record<string, IntegrationFormConfig> = {
     title: "Adobe Experience Platform Configuration",
     description:
       "Connect AEP / Web SDK once. Uses IMS credentials plus sandbox and datastream for all projects.",
-    flow: "Enter IMS credentials + AEP settings → Connect & Save",
+    flow: "Connect credentials → Configure Launch & AEP settings → Save",
     submitLabel: "Connect & Save",
     fields: [
       {

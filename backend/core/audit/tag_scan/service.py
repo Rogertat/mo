@@ -1,0 +1,396 @@
+"""Tag Scan orchestration service."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any, Dict, List, Optional, Tuple
+
+from core.audit.scan_types import resolve_target_url
+from core.audit.tag_scan.adobe_parser import parse_launch_build
+from core.audit.tag_scan.aep_parser import parse_aep_deployment
+from core.audit.tag_scan.artifact_fetcher import fetch_discovered_artifacts
+from core.audit.tag_scan.container_discovery import discover_deployments
+from core.audit.tag_scan.gtm_parser import parse_gtm_container
+from core.audit.tag_scan.schemas import (
+    AepParseResult,
+    GtmParseResult,
+    LaunchParseResult,
+    TagScanResultPayload,
+    XdrMappingResult,
+)
+from core.audit.tag_scan.xdr_mapper import (
+    build_tag_scan_coverage_summary,
+    determine_tag_scan_completeness_status,
+    load_project_xdr_expectations,
+    map_aep_parse_to_xdr,
+    map_gtm_parse_to_xdr,
+    map_launch_parse_to_xdr,
+)
+from core.platform.display_labels import (
+    format_platforms_for_log,
+    parser_platform_label,
+    platforms_for_user_display,
+)
+from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
+
+logger = logging.getLogger(__name__)
+
+_LAUNCH_PLATFORMS = frozenset({"adobe_launch", "adobe_dtm"})
+_GTM_PLATFORMS = frozenset({"gtm"})
+_AEP_PLATFORMS = frozenset({"aep_launch_hosted", "aep_standalone"})
+_EMPTY_COUNTS = {
+    "mapped": 0,
+    "missing": 0,
+    "ambiguous": 0,
+    "unsupported": 0,
+    "not_applicable": 0,
+}
+
+
+class TagScanService:
+    """Tag Scan execution path (Launch, GTM, and AEP Web SDK platform slices)."""
+
+    async def run_tag_scan(
+        self,
+        request: AnalyticsPresenceAuditRequest,
+        audit_session_id: str,
+        audit_id: int,
+        *,
+        actor_user_id: Optional[int] = None,
+        actor_email: Optional[str] = None,
+        interaction_scope: Optional[List[str]] = None,
+        show_infrastructure_issues: bool = False,
+        enable_cdp_fallback: bool = True,
+    ) -> TagScanResultPayload:
+        _ = (
+            actor_user_id,
+            actor_email,
+            interaction_scope,
+            show_infrastructure_issues,
+        )
+        target_url = resolve_target_url(request)
+        logger.info(
+            "Tag Scan starting for audit_session_id=%s url=%s",
+            audit_session_id,
+            target_url,
+        )
+
+        preferred_platform = self._normalize_requested_platform(
+            getattr(request, "audit_type", None)
+        )
+        required_platforms = self._required_discovery_platforms(preferred_platform)
+        discovery = await discover_deployments(
+            target_url,
+            enable_cdp_fallback=enable_cdp_fallback,
+            required_platforms=required_platforms,
+        )
+        fetch_result = await fetch_discovered_artifacts(discovery)
+        parser_platform = self._select_parser_platform(
+            discovery,
+            preferred=preferred_platform,
+        )
+        display_context = preferred_platform or parser_platform
+        discovery = discovery.model_copy(
+            update={
+                "platforms_detected_display": platforms_for_user_display(
+                    discovery.platforms_detected,
+                    audit_context=display_context,
+                ),
+            }
+        )
+        logger.info(
+            "Tag Scan platform selected=%s preferred=%s discovered=%s",
+            parser_platform_label(parser_platform),
+            parser_platform_label(preferred_platform) if preferred_platform else preferred_platform,
+            format_platforms_for_log(
+                discovery.platforms_detected,
+                audit_context=display_context,
+            ),
+        )
+        launch_parse, gtm_parse, aep_parse = self._parse_platform_artifacts(
+            discovery,
+            fetch_result,
+            parser_platform,
+        )
+
+        from database import get_db_session
+
+        with get_db_session() as session:
+            expectations = load_project_xdr_expectations(
+                session,
+                request.project_id,
+                platform=parser_platform or "launch",
+            )
+
+        mapping, tag_scan_status = self._build_mapping(
+            parser_platform,
+            launch_parse,
+            gtm_parse,
+            aep_parse,
+            expectations,
+        )
+        coverage_summary = build_tag_scan_coverage_summary(
+            discovery,
+            fetch_result,
+            mapping,
+            launch_parse=launch_parse,
+            gtm_parse=gtm_parse,
+            aep_parse=aep_parse,
+            audit_context=display_context,
+        )
+        completeness_status = determine_tag_scan_completeness_status(
+            discovery,
+            fetch_result,
+            mapping,
+            platform=parser_platform or "launch",
+            launch_parse=launch_parse,
+            gtm_parse=gtm_parse,
+            aep_parse=aep_parse,
+        )
+        validation_status = "pending"
+
+        payload = TagScanResultPayload(
+            discovery=discovery,
+            fetch=self._strip_fetch_bodies(fetch_result),
+            tag_scan_status=tag_scan_status,
+            parse={
+                "adobe_launch": (
+                    launch_parse.model_dump() if launch_parse is not None else None
+                ),
+                "gtm": gtm_parse.model_dump() if gtm_parse is not None else None,
+                "aep_websdk": aep_parse.model_dump() if aep_parse is not None else None,
+            },
+            mapping=mapping,
+            coverage_summary=coverage_summary,
+            completeness_status=completeness_status,
+            validation_status=validation_status,
+        )
+
+        self._persist_result(
+            audit_id,
+            payload,
+            mapping=mapping,
+            coverage_summary=coverage_summary,
+            completeness_status=completeness_status,
+            validation_status=validation_status,
+            parser_platform=parser_platform,
+        )
+        return payload
+
+    def _normalize_requested_platform(self, audit_type: Optional[str]) -> Optional[str]:
+        value = str(audit_type or "").strip().lower().replace("-", "_").replace(" ", "_")
+        if not value:
+            return None
+        if value in {"gtm", "google_tag_manager"}:
+            return "gtm"
+        if value in {
+            "aep",
+            "aep_websdk",
+            "adobe_aep",
+            "adobe_experience_platform",
+            "experience_platform",
+        }:
+            return "aep"
+        if value in {
+            "launch",
+            "adobe_launch",
+            "adobe_dtm",
+            "adobe_analytics",
+            "aa",
+        }:
+            return "launch"
+        return None
+
+    def _required_discovery_platforms(
+        self, preferred: Optional[str]
+    ) -> Optional[set[str]]:
+        if preferred == "gtm":
+            return {"gtm"}
+        if preferred == "aep":
+            return {"aep_launch_hosted", "aep_standalone"}
+        return None
+
+    def _select_parser_platform(
+        self,
+        discovery,
+        *,
+        preferred: Optional[str] = None,
+    ) -> Optional[str]:
+        platforms = set(discovery.platforms_detected or [])
+        artifact_platforms = {artifact.platform for artifact in discovery.artifacts}
+        platforms.update(artifact_platforms)
+
+        # Explicit GTM / AEP selections win when discovery can support them.
+        if preferred == "gtm" and (platforms & _GTM_PLATFORMS):
+            return "gtm"
+        if preferred == "aep":
+            if platforms & _AEP_PLATFORMS or platforms & _LAUNCH_PLATFORMS:
+                return "aep"
+
+        # AEP discovery signals beat the schema default audit_type="launch".
+        if platforms & _AEP_PLATFORMS:
+            return "aep"
+
+        if preferred == "launch" and (platforms & _LAUNCH_PLATFORMS):
+            return "launch"
+        if platforms & _LAUNCH_PLATFORMS:
+            return "launch"
+        if platforms & _GTM_PLATFORMS:
+            return "gtm"
+        return preferred
+
+    def _parse_platform_artifacts(
+        self,
+        discovery,
+        fetch_result,
+        parser_platform: Optional[str],
+    ) -> Tuple[Optional[LaunchParseResult], Optional[GtmParseResult], Optional[AepParseResult]]:
+        launch_parse: Optional[LaunchParseResult] = None
+        gtm_parse: Optional[GtmParseResult] = None
+        aep_parse: Optional[AepParseResult] = None
+
+        if parser_platform == "aep":
+            launch_parse = self._parse_launch_artifacts(fetch_result)
+            aep_parse = parse_aep_deployment(
+                discovery=discovery,
+                fetch_result=fetch_result,
+                launch_parse=launch_parse,
+            )
+        elif parser_platform == "launch":
+            launch_parse = self._parse_launch_artifacts(fetch_result)
+        elif parser_platform == "gtm":
+            gtm_parse = self._parse_gtm_artifacts(fetch_result)
+        return launch_parse, gtm_parse, aep_parse
+
+    def _build_mapping(
+        self,
+        parser_platform: Optional[str],
+        launch_parse: Optional[LaunchParseResult],
+        gtm_parse: Optional[GtmParseResult],
+        aep_parse: Optional[AepParseResult],
+        expectations: list[dict],
+    ) -> Tuple[XdrMappingResult, str]:
+        if parser_platform == "aep" and aep_parse is not None:
+            mapping = map_aep_parse_to_xdr(aep_parse, expectations, platform="aep")
+            return mapping, "aep_assessment_complete"
+        if parser_platform == "gtm" and gtm_parse is not None:
+            mapping = map_gtm_parse_to_xdr(gtm_parse, expectations, platform="gtm")
+            return mapping, "gtm_assessment_complete"
+        if parser_platform == "launch" and launch_parse is not None:
+            mapping = map_launch_parse_to_xdr(launch_parse, expectations, platform="launch")
+            return mapping, "launch_assessment_complete"
+
+        empty_platform = parser_platform or "launch"
+        return (
+            XdrMappingResult(platform=empty_platform, items=[], counts=dict(_EMPTY_COUNTS)),
+            f"{empty_platform}_assessment_failed",
+        )
+
+    def _parse_launch_artifacts(self, fetch_result) -> Optional[LaunchParseResult]:
+        for artifact in fetch_result.artifacts:
+            if artifact.platform not in _LAUNCH_PLATFORMS:
+                continue
+            if artifact.status != "fetched" or not artifact.body:
+                continue
+            return parse_launch_build(artifact.body, artifact_url=artifact.url)
+        return None
+
+    def _parse_gtm_artifacts(self, fetch_result) -> Optional[GtmParseResult]:
+        for artifact in fetch_result.artifacts:
+            if artifact.platform not in _GTM_PLATFORMS:
+                continue
+            if artifact.status != "fetched" or not artifact.body:
+                continue
+            return parse_gtm_container(artifact.body, artifact_url=artifact.url)
+        return None
+
+    def _strip_fetch_bodies(self, fetch_result):
+        sanitized = fetch_result.model_copy(deep=True)
+        for artifact in sanitized.artifacts:
+            artifact.body = None
+        return sanitized
+
+    def _payload_for_persistence(self, payload: TagScanResultPayload) -> Dict[str, Any]:
+        data = payload.model_dump()
+        for artifact in data.get("fetch", {}).get("artifacts", []):
+            artifact.pop("body", None)
+        return data
+
+    def _persist_result(
+        self,
+        audit_id: int,
+        payload: TagScanResultPayload,
+        *,
+        mapping: XdrMappingResult,
+        coverage_summary: Dict[str, Any],
+        completeness_status: str,
+        validation_status: str,
+        parser_platform: Optional[str],
+    ) -> None:
+        from database import get_db_session
+        from models import AnalyticsPresenceAuditDB
+
+        with get_db_session() as session:
+            audit = session.get(AnalyticsPresenceAuditDB, audit_id)
+            if audit is None:
+                return
+
+            technical_details = dict(audit.technical_details or {})
+            technical_details["scan_type"] = "tag_scan"
+            technical_details["tag_scan"] = self._payload_for_persistence(payload)
+            technical_details["tag_scan_status"] = payload.tag_scan_status
+
+            evidence_summary = dict(audit.evidence_summary or {})
+            evidence_summary["scan_type"] = "tag_scan"
+            evidence_summary["completeness_status"] = completeness_status
+            evidence_summary["validation_status"] = validation_status
+            evidence_summary["coverage_summary"] = coverage_summary
+
+            mapped = mapping.counts.get("mapped", 0)
+            missing = mapping.counts.get("missing", 0)
+            unsupported = mapping.counts.get("unsupported", 0)
+            platform_label = parser_platform_label(parser_platform)
+            no_xdr = any(
+                item.reason_code == "no_xdr_expectations" for item in mapping.items
+            )
+            if no_xdr:
+                evidence_summary["tag_scan_disclaimer"] = (
+                    "No XDR blueprint is configured for this project. "
+                    "Showing recovered container inventory only — map these "
+                    "observed rules/tags after goals and events are defined."
+                )
+                audit.recommendations = [
+                    (
+                        f"Tag Scan {platform_label} recovered "
+                        f"{unsupported} observed configuration item(s), but this "
+                        "project has no XDR expectations. Configure project "
+                        "complete details (goals/KPIs/events), then re-run Tag Scan "
+                        "to classify mapped vs missing items."
+                    )
+                ]
+            else:
+                evidence_summary["tag_scan_disclaimer"] = (
+                    "Configuration assessment only — does not prove tags fired on live pages."
+                )
+                audit.recommendations = [
+                    (
+                        f"Tag Scan {platform_label} assessment complete: "
+                        f"{mapped} XDR item(s) mapped, {missing} missing. "
+                        "This is a deployed-container configuration assessment, "
+                        "not runtime firing proof."
+                    )
+                ]
+
+            audit.evidence_summary = evidence_summary
+            audit.technical_details = technical_details
+            # Lifecycle terminal statuses (not health scores). Assessment nuance
+            # lives in evidence_summary.completeness_status / mapping counts.
+            if completeness_status == "complete":
+                audit.overall_status = "COMPLETED"
+            elif completeness_status == "partial":
+                audit.overall_status = "WARN"
+            else:
+                audit.overall_status = "FAIL"
+
+            session.add(audit)
+            session.commit()

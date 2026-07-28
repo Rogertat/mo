@@ -1763,16 +1763,26 @@ Tests:
 
 ### Epic E9 — Deliver fast deployed-container assessment
 
-The product label remains **Tag Scan**. Internally and in explanatory UI, define it as a deployed-container artifact assessment. Public Adobe/GTM artifacts are sufficient for the approved initial scope, provided ambiguous and unsupported constructs are visible and never silently treated as matching configuration.
+The product label remains **Tag Scan**. Internally and in explanatory UI, define it as a deployed-container artifact assessment. Public Adobe Launch, GTM, and recoverable AEP Web SDK deployment artifacts are sufficient for the approved initial scope, provided ambiguous and unsupported constructs are visible and never silently treated as matching configuration.
+
+### Tag Scan explanation
+
+Tag Scan is the fastest of the three scan types because it does not try to browse the whole site and prove runtime behaviour page by page. Instead, it inspects the public tag-container artifacts that a live site exposes, such as Adobe Launch libraries, GTM container files, or recoverable AEP Web SDK deployment artifacts, and compares the recoverable configuration against the customer XDR.
+
+This scan is designed for questions like: "Is the expected container deployed?", "Which rules, tags, variables, and data elements are present?", and "Which XDR items appear to be mapped, missing, ambiguous, or unsupported in the deployed configuration?" It is a configuration assessment, not a runtime proof engine.
+
+That distinction matters. Tag Scan can confirm that a rule or tag appears in the deployed container, but it cannot guarantee that the rule actually fired on every live page, under every consent state, route, interaction, or journey. Runtime proof remains the responsibility of Deep Scan and Page Scan, which execute browser interactions and validate observed evidence.
+
+For the initial implementation, Tag Scan should favor speed, transparency, and explicit limitations. It should fetch the primary public container or recoverable deployment artifact, follow only the referenced files needed to interpret it, parse what is recoverable with confidence metadata, and clearly surface anything missing, unreadable, unsupported, or ambiguous. The result should help users quickly understand deployed tagging configuration without overstating certainty.
 
 #### Story E9-S1 — Container discovery
 
-**As a user, I want TrueMeasure to locate the deployed Adobe/GTM container so that it can assess configuration quickly.**
+**As a user, I want TrueMeasure to locate the deployed Adobe/GTM container or AEP Web SDK deployment signals so that it can assess configuration quickly.**
 
 Tasks:
 
 1. Perform minimal CDP page load where static HTML is insufficient.
-2. Detect Adobe Launch, GTM, and related container URLs/IDs.
+2. Detect Adobe Launch, GTM, standalone Alloy, and related deployment URLs/IDs.
 3. Record source page, environment hints, URL, fetch time, and checksum.
 4. Follow referenced public chunks within strict limits.
 
@@ -1826,7 +1836,41 @@ Files:
 - New `backend/core/audit/tag_scan/gtm_parser.py`
 - Tests `backend/tests/test_gtm_tag_parser.py`
 
-#### Story E9-S4 — Container-to-XDR mapper
+#### Story E9-S4 — AEP Web SDK deployment parser
+
+**As a tagging specialist, I want recoverable AEP Web SDK configuration assessed from deployed artifacts so that Web SDK mappings can be checked without claiming runtime proof.**
+
+Supported deployment patterns:
+
+- AEP Web SDK delivered through Adobe Launch / Tags
+- standalone Alloy script deployments
+- hybrid deployments where recoverable configuration is split across public artifacts
+
+Extract where recoverable:
+
+- Alloy presence and version hints
+- datastream ID
+- org ID
+- edge domain / configuration hints
+- Launch-hosted Web SDK extension configuration
+- recoverable `sendEvent`, consent, and identity-related configuration markers
+- recoverable XDM/event-type literals
+- referenced chunks or module relationships needed to explain confidence
+
+Rules:
+
+- Do not claim that a recoverable artifact proves an Edge request fired on a live page.
+- Treat runtime-only configuration, custom code, and opaque minified constructs as ambiguous or unsupported.
+- Reuse Adobe Launch parser output when Web SDK is delivered through Launch rather than duplicating parsing responsibility.
+- Version the parser and record confidence and source location for every mapped item.
+
+Files:
+
+- New `backend/core/audit/tag_scan/aep_parser.py`
+- Update `backend/core/audit/tag_scan/service.py`
+- Tests `backend/tests/test_aep_tag_parser.py`
+
+#### Story E9-S5 — Container-to-XDR mapper
 
 **As a tagging specialist, I want every XDR item classified against the deployed container so that missing configuration is obvious.**
 
@@ -1844,7 +1888,7 @@ Files:
 - New `backend/core/audit/tag_scan/service.py`
 - Tests `backend/tests/test_tag_scan_xdr_mapper.py`
 
-#### Story E9-S5 — Tag Scan verification and UI
+#### Story E9-S6 — Tag Scan verification and UI
 
 Completeness requires:
 
@@ -1862,6 +1906,7 @@ Show:
 
 - container files checked
 - rules/tags found
+- AEP Web SDK configuration signals found
 - XDR items matched
 - missing items
 - items needing manual review
@@ -1874,7 +1919,7 @@ Files:
 
 Tests:
 
-- Golden Adobe and GTM fixtures.
+- Golden Adobe, GTM, and AEP Web SDK fixtures.
 - Corrupt/changed format.
 - Missing referenced chunk.
 - XDR mapped/missing/ambiguous.

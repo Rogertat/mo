@@ -1,0 +1,117 @@
+"""Shared scan-type contract helpers for additive CDP scan routing."""
+
+from __future__ import annotations
+
+from typing import Literal, Optional, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
+
+SCAN_TYPE_PAGE = "page_scan"
+SCAN_TYPE_TAG = "tag_scan"
+SCAN_TYPE_DEEP = "deep_scan"
+
+VALID_SCAN_TYPES = frozenset({SCAN_TYPE_PAGE, SCAN_TYPE_TAG, SCAN_TYPE_DEEP})
+ScanTypeLiteral = Literal["page_scan", "tag_scan", "deep_scan"]
+
+
+def resolve_scan_type(request: "AnalyticsPresenceAuditRequest | object") -> Optional[str]:
+    """Return an explicit scan_type or None for legacy requests."""
+    raw = getattr(request, "scan_type", None)
+    if raw is None:
+        return None
+    normalized = str(raw).strip().lower()
+    return normalized or None
+
+
+def _non_blank(value: Optional[str]) -> bool:
+    return bool(value is not None and str(value).strip())
+
+
+def resolve_target_url(request: "AnalyticsPresenceAuditRequest | object") -> str:
+    """Resolve the canonical target URL from ``url`` and optional ``entry_url``."""
+    from core.audit.issue_counting import normalize_audit_url
+
+    raw_url = getattr(request, "url", None)
+    raw_entry_url = getattr(request, "entry_url", None)
+
+    url_norm = normalize_audit_url(raw_url) if _non_blank(raw_url) else ""
+    entry_norm = normalize_audit_url(raw_entry_url) if _non_blank(raw_entry_url) else ""
+
+    if url_norm and entry_norm and url_norm != entry_norm:
+        raise ValueError("url and entry_url must resolve to the same value after normalization")
+
+    resolved = entry_norm or url_norm
+    if not resolved:
+        raise ValueError("url or entry_url is required")
+    return resolved
+
+
+def _effective_page_urls(request: "AnalyticsPresenceAuditRequest | object") -> list[str]:
+    from core.audit.issue_counting import normalize_audit_url
+
+    urls = getattr(request, "urls", None) or []
+    effective: list[str] = []
+    seen: set[str] = set()
+    for raw in urls:
+        if not _non_blank(raw):
+            continue
+        normalized = normalize_audit_url(str(raw))
+        if normalized not in seen:
+            seen.add(normalized)
+            effective.append(normalized)
+
+    if effective:
+        return effective
+
+    try:
+        return [resolve_target_url(request)]
+    except ValueError:
+        return []
+
+
+def validate_scan_request(request: "AnalyticsPresenceAuditRequest | object") -> None:
+    """Validate scan-type-specific request combinations."""
+    scan_type = resolve_scan_type(request)
+    if scan_type is None:
+        return
+
+    if scan_type not in VALID_SCAN_TYPES:
+        raise ValueError(
+            f"Unsupported scan_type '{scan_type}'. "
+            f"Expected one of: {', '.join(sorted(VALID_SCAN_TYPES))}"
+        )
+
+    if scan_type in {SCAN_TYPE_TAG, SCAN_TYPE_DEEP}:
+        raw_url = getattr(request, "url", None)
+        raw_entry_url = getattr(request, "entry_url", None)
+        if not _non_blank(raw_url) and not _non_blank(raw_entry_url):
+            raise ValueError(f"{scan_type} requires url or entry_url")
+        resolve_target_url(request)
+
+    if scan_type == SCAN_TYPE_PAGE:
+        effective_urls = _effective_page_urls(request)
+        if not effective_urls:
+            raise ValueError("page_scan requires 1 to 5 URLs")
+        if len(effective_urls) > 5:
+            raise ValueError("page_scan supports at most 5 URLs")
+
+
+def resolve_effective_audit_depth(request: "AnalyticsPresenceAuditRequest | object") -> str:
+    """Return the audit depth implied by an explicit scan_type request."""
+    scan_type = resolve_scan_type(request)
+    if scan_type == SCAN_TYPE_TAG:
+        return "single"
+    if scan_type == SCAN_TYPE_DEEP:
+        return "all"
+    if scan_type == SCAN_TYPE_PAGE:
+        raw_depth = getattr(request, "audit_depth", None)
+        normalized = str(raw_depth or "single").strip().lower()
+        return normalized or "single"
+    raw_depth = getattr(request, "audit_depth", None)
+    return str(raw_depth or "single").strip().lower() or "single"
+
+
+def uses_scan_router(scan_type: Optional[str]) -> bool:
+    """Return True when the request should route through ScanRouter."""
+    return scan_type in {SCAN_TYPE_TAG, SCAN_TYPE_DEEP}

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Input } from "@/components/ui/input"
-import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, X, Eye, Filter, ArrowDownWideNarrow, CalendarDays, FileSearch } from "lucide-react"
+import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, X, Eye, Filter, ArrowDownWideNarrow, FileSearch } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -31,16 +31,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import { AddDevTestUrlsDialog } from "./add-dev-test-urls-dialog"
-import { AuditApiService, AnalyticsPresenceScenario, AnalyticsPresenceAuditSummary, AuditSchedule } from "@/lib/audit-api"
+import { AuditApiService } from "@/lib/audit-api"
 import {
   transformAuditData,
   generateCSVReport,
@@ -53,11 +45,7 @@ import { ProjectPagination } from "@/components/project-pagination"
 import { StatCardValue } from "@/components/stat-card-value"
 import { useToast } from "@/components/ui/use-toast"
 import { cn } from "@/lib/utils"
-import {
-  normalizeAuditTypeValue,
-  resolveReAuditDialogTypesFromProject,
-  scheduleAuditTypeSelectOptions,
-} from "@/lib/audit-reaudit-dialog-types"
+import { normalizeAuditTypeValue } from "@/lib/audit-reaudit-dialog-types"
 import { buildAuditResultsPageUrl } from "@/lib/audit-multi-platform"
 import type { AuditType } from "@/lib/audit-api"
 import { buildAuditDashboardRows } from "@/lib/audit-dashboard-rows"
@@ -136,26 +124,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const [currentPage, setCurrentPage] = useState<number>(1)
   const [pageSize, setPageSize] = useState<number>(10)
   const refreshTokenRef = useRef(0)
-  const [showControllerDialog, setShowControllerDialog] = useState<boolean>(false)
-  const [showSchedulerLockedDialog, setShowSchedulerLockedDialog] = useState<boolean>(false)
-  const [isSchedulerLockedForUser, setIsSchedulerLockedForUser] = useState<boolean>(false)
-  const [controllerProject, setControllerProject] = useState<AuditProjectItem | null>(null)
-  const [controllerSchedules, setControllerSchedules] = useState<Record<number, AuditSchedule[]>>({})
-  const [isControllerLoading, setIsControllerLoading] = useState<boolean>(false)
-  const [isControllerSaving, setIsControllerSaving] = useState<boolean>(false)
-  const [controllerTargetUrl, setControllerTargetUrl] = useState<string>("")
-  const [controllerScheduleType, setControllerScheduleType] = useState<"once" | "interval_days">("once")
-  const [controllerRunAt, setControllerRunAt] = useState<string>("")
-  const [controllerIntervalDays, setControllerIntervalDays] = useState<number>(7)
-  const [controllerAuditType, setControllerAuditType] = useState<string>("launch")
-  const [controllerDetectedTypesRev, setControllerDetectedTypesRev] = useState(0)
-  const [controllerTargetUrlsText, setControllerTargetUrlsText] = useState<string>("")
-  const [controllerRunAtError, setControllerRunAtError] = useState<string>("")
-  const [controllerScheduleFilter, setControllerScheduleFilter] = useState<"all" | "active" | "inactive">("all")
-  const [controllerSchedulesPage, setControllerSchedulesPage] = useState<number>(1)
-  const [controllerSchedulesPageSize] = useState<number>(10)
-  const [controllerSchedulesTotalPages, setControllerSchedulesTotalPages] = useState<number>(1)
-  const [controllerSchedulesTotalCount, setControllerSchedulesTotalCount] = useState<number>(0)
   const [detectedAuditTypesByProject, setDetectedAuditTypesByProject] = useState<Record<string, string[]>>({})
 
   // Commented out - summary feature not currently used (referenced in commented-out UI sections)
@@ -276,21 +244,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     window.addEventListener("detected_audit_types_updated", loadFromStorage)
     return () => window.removeEventListener("detected_audit_types_updated", loadFromStorage)
   }, [projects])
-
-  useEffect(() => {
-    const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user")
-    if (!rawUser) {
-      setIsSchedulerLockedForUser(false)
-      return
-    }
-    try {
-      const parsed = JSON.parse(rawUser)
-      const role = String(parsed?.role || "").toLowerCase()
-      setIsSchedulerLockedForUser(role.length > 0 && role !== "admin")
-    } catch {
-      setIsSchedulerLockedForUser(false)
-    }
-  }, [])
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedSearch(searchTerm.trim()), 300)
@@ -460,34 +413,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     return "adobe_launch"
   }
 
-  const controllerScheduleAuditTypeOptions = useMemo(() => {
-    if (!controllerProject?.id) {
-      return scheduleAuditTypeSelectOptions(["adobe_launch", "aep_websdk", "gtm"])
-    }
-    const tool = String((controllerProject as AuditProjectItem & { project_analytics_tool?: string }).project_analytics_tool ?? "").trim()
-    const { resolvedAllowedTypes } = resolveReAuditDialogTypesFromProject({
-      id: controllerProject.id,
-      project_analytics_tool: tool,
-      project_detected_tools: (controllerProject as AuditProjectItem & { project_detected_tools?: string })
-        .project_detected_tools,
-    })
-    return scheduleAuditTypeSelectOptions(resolvedAllowedTypes)
-  }, [controllerProject, controllerDetectedTypesRev])
-
-  useEffect(() => {
-    const onDetectedUpdate = () => setControllerDetectedTypesRev((n) => n + 1)
-    window.addEventListener("detected_audit_types_updated", onDetectedUpdate)
-    return () => window.removeEventListener("detected_audit_types_updated", onDetectedUpdate)
-  }, [])
-
-  useEffect(() => {
-    const allowed = controllerScheduleAuditTypeOptions.map((o) => o.value)
-    if (allowed.length === 0) return
-    if (!allowed.includes(controllerAuditType)) {
-      setControllerAuditType(allowed[0])
-    }
-  }, [controllerScheduleAuditTypeOptions, controllerAuditType])
-
   const handleOpenTrends = (project: any) => (e: React.MouseEvent) => {
     e.stopPropagation()
     if (!project?.id) return
@@ -559,7 +484,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         const latestAudit = audits[0];
         const auditGroupId = String(latestAudit.audit_group_id || latestAudit.technical_details?.audit_group_id || "").trim() || undefined
 
-        const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL"];
+        const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "UNKNOWN"];
         const isCompleted = latestAudit.overall_status && completedStatuses.includes(latestAudit.overall_status.toUpperCase());
 
         navigate(
@@ -719,279 +644,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     } finally {
       setCancellingAudit(null)
       setProjectToCancel(null)
-    }
-  }
-
-  const parseBackendDateTime = (value?: string | null): Date | null => {
-    if (!value) return null
-    // Backend sometimes returns timezone-naive ISO strings.
-    // Treat those values as UTC to keep schedule display aligned with selected dashboard time.
-    const hasTimezone = /(?:Z|[+-]\d{2}:\d{2})$/.test(value)
-    const normalized = hasTimezone ? value : `${value}Z`
-    const date = new Date(normalized)
-    if (Number.isNaN(date.getTime())) return null
-    return date
-  }
-
-  const toLocalDateTimeInput = (isoString?: string | null): string => {
-    if (!isoString) return ""
-    const date = parseBackendDateTime(isoString)
-    if (!date) return ""
-    const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
-    return local.toISOString().slice(0, 16)
-  }
-
-  const formatControllerDateTime = (value?: string | null): string => {
-    if (!value) return "--"
-    const date = parseBackendDateTime(value)
-    if (!date) return "--"
-    return date.toLocaleString(undefined, {
-      year: "numeric",
-      month: "short",
-      day: "2-digit",
-      hour: "numeric",
-      minute: "2-digit",
-      hour12: true,
-    })
-  }
-
-  const getScheduleTimingLabel = (schedule: AuditSchedule): string => {
-    if (schedule.schedule_type === "interval_days") {
-      return `Next run: ${formatControllerDateTime(schedule.next_run_at || schedule.run_at)}`
-    }
-    if (schedule.last_run_at) {
-      return `Ran at: ${formatControllerDateTime(schedule.last_run_at)}`
-    }
-    return `Scheduled at: ${formatControllerDateTime(schedule.run_at || schedule.next_run_at)}`
-  }
-
-  const nowLocalDateTimeInput = (): string => {
-    const now = new Date()
-    const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000)
-    return local.toISOString().slice(0, 16)
-  }
-
-  const isPastDateTimeInput = (value: string): boolean => {
-    if (!value) return false
-    return new Date(value).getTime() < Date.now()
-  }
-
-  const activeSchedulesForProject = (projectId: number): AuditSchedule[] =>
-    (controllerSchedules[projectId] || []).filter((schedule) => schedule.is_active)
-
-  const loadProjectSchedules = async (
-    projectId: number,
-    page: number = controllerSchedulesPage,
-    status: "all" | "active" | "inactive" = controllerScheduleFilter
-  ) => {
-    const response = await AuditApiService.getProjectAuditSchedules(
-      projectId,
-      true,
-      page,
-      controllerSchedulesPageSize,
-      status
-    )
-    setControllerSchedules((prev) => ({
-      ...prev,
-      [projectId]: response.schedules || [],
-    }))
-    setControllerSchedulesPage(response.page || page)
-    setControllerSchedulesTotalPages(response.total_pages || 1)
-    setControllerSchedulesTotalCount(response.count || 0)
-  }
-
-  const handleOpenControllerDialog = async (project: AuditProjectItem, e: React.MouseEvent) => {
-    e.stopPropagation()
-    if (isNoAnalyticsProject(project)) {
-      toast({
-        title: "Controller unavailable",
-        description: "No analytics implementation detected for this site.",
-        variant: "destructive",
-      })
-      return
-    }
-    const params = new URLSearchParams({
-      projectId: String(project.id),
-      projectName: String(project.title || project.project_name || "Project"),
-      targetUrl: String(project.project_domain_url || ""),
-      analyticsTool: String(project.project_analytics_tool || ""),
-    })
-    navigate(`/audit/controller?${params.toString()}`)
-  }
-
-  const handleCreateSchedule = async () => {
-    if (!controllerProject) return
-    if (!controllerTargetUrl.trim()) {
-      toast({
-        title: "Target URL required",
-        description: "Please provide a target URL.",
-        variant: "destructive",
-      })
-      return
-    }
-    const parsedTargetUrls = Array.from(
-      new Set(
-        controllerTargetUrlsText
-          .split(/[\n,]/)
-          .map((u) => u.trim())
-          .filter(Boolean)
-          .map((u) => (u.startsWith("http://") || u.startsWith("https://") ? u : `https://${u}`))
-      )
-    ).slice(0, 25)
-    if (parsedTargetUrls.length === 0) {
-      toast({
-        title: "URL list required",
-        description: "Please provide at least one URL to audit.",
-        variant: "destructive",
-      })
-      return
-    }
-    const normalizedProjectUrl = controllerTargetUrl.startsWith("http://") || controllerTargetUrl.startsWith("https://")
-      ? controllerTargetUrl
-      : `https://${controllerTargetUrl}`
-    const invalidDomainUrl = parsedTargetUrls.find((value) => {
-      try {
-        const projectHost = new URL(normalizedProjectUrl).hostname.replace(/^www\./i, "")
-        const candidateHost = new URL(value).hostname.replace(/^www\./i, "")
-        return projectHost !== candidateHost
-      } catch {
-        return true
-      }
-    })
-    if (invalidDomainUrl) {
-      toast({
-        title: "Invalid URL domain",
-        description: "All URLs must belong to the same project domain.",
-        variant: "destructive",
-      })
-      return
-    }
-    if (controllerScheduleType === "once" && !controllerRunAt) {
-      toast({
-        title: "Date and time required",
-        description: "Please choose date and time for a one-time schedule.",
-        variant: "destructive",
-      })
-      return
-    }
-    if (controllerRunAt && isPastDateTimeInput(controllerRunAt)) {
-      toast({
-        title: "Invalid date/time",
-        description: "Schedule time cannot be in the past.",
-        variant: "destructive",
-      })
-      setControllerRunAtError("Past time is not allowed.")
-      return
-    }
-    setControllerRunAtError("")
-    if (controllerScheduleType === "interval_days" && (!controllerIntervalDays || controllerIntervalDays < 1)) {
-      toast({
-        title: "Invalid interval",
-        description: "Interval days must be at least 1.",
-        variant: "destructive",
-      })
-      return
-    }
-
-    try {
-      setIsControllerSaving(true)
-      await AuditApiService.createAuditSchedule({
-        project_id: controllerProject.id,
-        target_url: controllerTargetUrl.trim(),
-        target_urls: parsedTargetUrls,
-        audit_type: controllerAuditType,
-        audit_depth: "single",
-        schedule_type: controllerScheduleType,
-        run_at: controllerRunAt ? new Date(controllerRunAt).toISOString() : undefined,
-        interval_days: controllerScheduleType === "interval_days" ? controllerIntervalDays : undefined,
-      })
-      await loadProjectSchedules(controllerProject.id, 1, controllerScheduleFilter)
-      toast({
-        title: "Schedule created",
-        description: "Audit controller schedule created successfully.",
-      })
-    } catch (error) {
-      console.error("Error creating audit schedule:", error)
-      toast({
-        title: "Failed to create schedule",
-        description: "Please check the form and try again.",
-        variant: "destructive",
-      })
-    } finally {
-      setIsControllerSaving(false)
-    }
-  }
-
-  const handleStopSchedule = async (schedule: AuditSchedule) => {
-    try {
-      await AuditApiService.updateAuditSchedule(schedule.id, { is_active: false })
-      await loadProjectSchedules(schedule.project_id, controllerSchedulesPage, controllerScheduleFilter)
-      toast({
-        title: "Schedule stopped",
-        description: "Audit controller schedule has been stopped.",
-      })
-    } catch (error) {
-      console.error("Error stopping schedule:", error)
-      toast({
-        title: "Failed to stop schedule",
-        description: "Please try again.",
-        variant: "destructive",
-      })
-    }
-  }
-
-  const handleRunScheduleNow = async (schedule: AuditSchedule) => {
-    try {
-      await AuditApiService.runAuditScheduleNow(schedule.id)
-      await loadProjectSchedules(schedule.project_id, controllerSchedulesPage, controllerScheduleFilter)
-      refreshDashboard()
-      toast({
-        title: "Audit started",
-        description: "Scheduled audit triggered successfully.",
-      })
-    } catch (error) {
-      console.error("Error triggering scheduled audit:", error)
-      toast({
-        title: "Failed to trigger scheduled audit",
-        description: "Please try again.",
-        variant: "destructive",
-      })
-    }
-  }
-
-  const handleControllerFilterChange = async (value: "all" | "active" | "inactive") => {
-    if (!controllerProject) return
-    setControllerScheduleFilter(value)
-    setControllerSchedulesPage(1)
-    setIsControllerLoading(true)
-    try {
-      await loadProjectSchedules(controllerProject.id, 1, value)
-    } catch (error) {
-      console.error("Error applying schedule filter:", error)
-      toast({
-        title: "Failed to filter schedules",
-        description: "Please try again.",
-        variant: "destructive",
-      })
-    } finally {
-      setIsControllerLoading(false)
-    }
-  }
-
-  const handleControllerPageChange = async (page: number) => {
-    if (!controllerProject) return
-    setIsControllerLoading(true)
-    try {
-      await loadProjectSchedules(controllerProject.id, page, controllerScheduleFilter)
-    } catch (error) {
-      console.error("Error loading schedule page:", error)
-      toast({
-        title: "Failed to load schedules",
-        description: "Please try again.",
-        variant: "destructive",
-      })
-    } finally {
-      setIsControllerLoading(false)
     }
   }
 
@@ -1256,13 +908,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const renderProjectRow = (project: any): React.ReactElement => {
     const noAnalytics = isNoAnalyticsProject(project)
     const auditDisabled = isProjectInProgress(project) || noAnalytics
-    const activeSchedules = activeSchedulesForProject(project.id)
-    const hasActiveSchedule = activeSchedules.length > 0
-    const scheduleSummary = hasActiveSchedule
-      ? activeSchedules[0].schedule_type === "interval_days"
-        ? `Every ${activeSchedules[0].interval_days} day(s)`
-        : `At ${formatControllerDateTime(activeSchedules[0].next_run_at || activeSchedules[0].run_at)}`
-      : null
     const projectStatus = getResolvedProjectStatus(project)
     const showCancel =
       projectStatus === "In Progress" || isRunningDbStatus(project.latest_status)
@@ -1291,13 +936,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           <Badge className={`${getStatusColor(projectStatus)} whitespace-nowrap`} variant="secondary">
             {projectStatus}
           </Badge>
-          {hasActiveSchedule && (
-            <div className="mt-1">
-              <Badge variant="outline" className="text-[10px]">
-                {scheduleSummary}
-              </Badge>
-            </div>
-          )}
         </TableCell>
         <TableCell className="px-5 py-3.5 text-center">
           {renderAuditResultButton(project)}
@@ -1338,38 +976,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             >
               <FileSearch className={cn("h-4 w-4", !showCancel && "mr-1")} aria-hidden />
               {!showCancel ? "Audit" : <span className="sr-only">Audit</span>}
-            </Button>
-            <Button
-              size={showCancel ? "icon-sm" : "xsmall"}
-              variant="outline"
-              className={cn(
-                auditActionButtonClass,
-                !showCancel && "shrink-0 justify-center gap-1 px-2.5 whitespace-nowrap",
-                showCancel && "shrink-0 gap-0"
-              )}
-              onClick={(e) => {
-                if (isSchedulerLockedForUser) {
-                  e.stopPropagation()
-                  setShowSchedulerLockedDialog(true)
-                  return
-                }
-                handleOpenControllerDialog(project, e)
-              }}
-              disabled={noAnalytics}
-              title={
-                noAnalytics
-                  ? "No analytics implementation detected for this site"
-                  : isSchedulerLockedForUser
-                    ? "Available under licensed plans"
-                    : "Schedule"
-              }
-              aria-disabled={noAnalytics}
-            >
-              <CalendarDays
-                className={cn("shrink-0", showCancel ? "h-4 w-4" : "h-3.5 w-3.5")}
-                aria-hidden
-              />
-              {!showCancel ? "Schedule" : <span className="sr-only">Schedule</span>}
             </Button>
             {showCancel && (
               <Button
@@ -1864,29 +1470,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         </AlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog open={showSchedulerLockedDialog} onOpenChange={setShowSchedulerLockedDialog}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Licensed Feature</AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div className="space-y-1 text-sm text-muted-foreground">
-                <p className="m-0">
-                  Scheduler is available only for product pack.
-                </p>
-                <p className="m-0">
-                  Please contact truemeasure.support@xerago.com to activate.
-                </p>
-              </div>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogAction onClick={() => setShowSchedulerLockedDialog(false)}>
-              OK
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
       {/* Add/Edit Dev & Test URLs Dialog */}
       {projectForUrls && (
         <AddDevTestUrlsDialog
@@ -1902,199 +1485,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           currentTestUrl={projectForUrls.project_qa_url}
         />
       )}
-
-      {/* Audit Controller Dialog */}
-      <Dialog open={showControllerDialog} onOpenChange={setShowControllerDialog}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>Audit Controller</DialogTitle>
-            <DialogDescription>
-              Schedule one-time or recurring audits for {controllerProject?.title || controllerProject?.project_name || "project"}.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <label className="text-sm font-medium">Target URL</label>
-              <Input
-                value={controllerTargetUrl}
-                onChange={(e) => setControllerTargetUrl(e.target.value)}
-                placeholder="https://example.com"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-sm font-medium">Schedule Type</label>
-              <select
-                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
-                value={controllerScheduleType}
-                onChange={(e) => setControllerScheduleType(e.target.value as "once" | "interval_days")}
-              >
-                <option value="once">One-time</option>
-                <option value="interval_days">Recurring (days)</option>
-              </select>
-            </div>
-            <div className="space-y-1">
-              <label className="text-sm font-medium">Date & Time</label>
-              <Input
-                type="datetime-local"
-                value={controllerRunAt}
-                onChange={(e) => {
-                  const next = e.target.value
-                  if (next && isPastDateTimeInput(next)) {
-                    setControllerRunAtError("Past time is not allowed.")
-                    return
-                  }
-                  setControllerRunAtError("")
-                  setControllerRunAt(next)
-                }}
-                min={nowLocalDateTimeInput()}
-                className={controllerRunAtError ? "border-red-500 focus-visible:ring-red-500" : ""}
-              />
-              {controllerRunAtError ? (
-                <p className="text-xs text-red-600">{controllerRunAtError}</p>
-              ) : (
-                <p className="text-xs text-muted-foreground">Only current/future date-time can be selected.</p>
-              )}
-            </div>
-            <div className="space-y-1">
-              <label className="text-sm font-medium">Interval (days)</label>
-              <Input
-                type="number"
-                min={1}
-                value={controllerIntervalDays}
-                onChange={(e) => setControllerIntervalDays(Number(e.target.value))}
-                disabled={controllerScheduleType !== "interval_days"}
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-sm font-medium">Audit Type</label>
-              <select
-                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
-                value={controllerAuditType}
-                onChange={(e) => setControllerAuditType(e.target.value)}
-              >
-                {controllerScheduleAuditTypeOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="space-y-1 md:col-span-2">
-              <label className="text-sm font-medium">URL Audit List (max 25)</label>
-              <textarea
-                className="w-full min-h-[90px] rounded-md border border-input bg-muted px-3 py-2 text-sm text-muted-foreground cursor-not-allowed"
-                value={controllerTargetUrlsText}
-                readOnly
-                placeholder={`https://example.com/page-1\nhttps://example.com/page-2`}
-              />
-              <p className="text-xs text-muted-foreground">
-                Auto-filled from latest audited/scheduled URLs.
-              </p>
-            </div>
-          </div>
-
-          <div className="space-y-2 border rounded-md p-3">
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-medium">Existing Schedules</p>
-              <div className="flex items-center gap-2">
-                <select
-                  className="h-8 rounded-md border border-input bg-background px-2 text-xs"
-                  value={controllerScheduleFilter}
-                  onChange={(e) => handleControllerFilterChange(e.target.value as "all" | "active" | "inactive")}
-                >
-                  <option value="all">All</option>
-                  <option value="active">Active</option>
-                  <option value="inactive">Inactive</option>
-                </select>
-                <p className="text-xs text-muted-foreground">
-                  {controllerSchedulesTotalCount} total
-                </p>
-              </div>
-            </div>
-            {isControllerLoading ? (
-              <p className="text-sm text-muted-foreground">Loading schedules...</p>
-            ) : (controllerProject && (controllerSchedules[controllerProject.id] || []).length > 0) ? (
-              <div className="space-y-2 max-h-44 overflow-auto">
-                {(controllerSchedules[controllerProject.id] || []).map((schedule) => (
-                  <div key={schedule.id} className="border rounded-md p-2 flex items-center justify-between gap-2">
-                    <div className="text-xs">
-                      <p className="font-medium">
-                        {schedule.schedule_type === "interval_days"
-                          ? `Every ${schedule.interval_days} day(s)`
-                          : "One-time schedule"}
-                      </p>
-                      <p className="text-muted-foreground">
-                        {getScheduleTimingLabel(schedule)} | Status: {schedule.last_status || "scheduled"}
-                      </p>
-                      {Array.isArray(schedule.target_urls) && schedule.target_urls.length > 0 && (
-                        <div className="mt-1 space-y-0.5 text-muted-foreground">
-                          {schedule.target_urls.slice(0, 3).map((url, index) => (
-                            <p key={`${schedule.id}-${index}`} className="truncate max-w-[460px]" title={url}>
-                              - {url}
-                            </p>
-                          ))}
-                          {schedule.target_urls.length > 3 && (
-                            <p className="text-[11px]">+{schedule.target_urls.length - 3} more URL(s)</p>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                    <div className="flex gap-1">
-                      {schedule.is_active ? (
-                        <>
-                          <Button size="sm" variant="outline" onClick={() => handleRunScheduleNow(schedule)}>
-                            Run now
-                          </Button>
-                          <Button size="sm" variant="destructive" onClick={() => handleStopSchedule(schedule)}>
-                            Stop
-                          </Button>
-                        </>
-                      ) : (
-                        <Badge variant="secondary">Inactive</Badge>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-sm text-muted-foreground">No schedules configured.</p>
-            )}
-            <div className="flex items-center justify-between pt-1">
-              <p className="text-xs text-muted-foreground">
-                Page {controllerSchedulesPage} of {controllerSchedulesTotalPages}
-              </p>
-              <div className="flex gap-1">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => handleControllerPageChange(controllerSchedulesPage - 1)}
-                  disabled={isControllerLoading || controllerSchedulesPage <= 1}
-                >
-                  Previous
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => handleControllerPageChange(controllerSchedulesPage + 1)}
-                  disabled={isControllerLoading || controllerSchedulesPage >= controllerSchedulesTotalPages}
-                >
-                  Next
-                </Button>
-              </div>
-            </div>
-          </div>
-
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setShowControllerDialog(false)}>
-              Close
-            </Button>
-            <Button onClick={handleCreateSchedule} disabled={isControllerSaving}>
-              {isControllerSaving ? "Saving..." : "Create Schedule"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   )
 }

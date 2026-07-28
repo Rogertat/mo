@@ -37,6 +37,18 @@ export type IntegrationActionResult = {
   ok: boolean
   message: string
   status?: string | null
+  aep_provisioning?: {
+    schema_id?: string
+    schema_version?: string
+    dataset_id?: string
+    dataset_name?: string
+    datastream_id?: string
+    created?: boolean
+    source?: string
+    sandbox_name?: string
+    property_id?: string
+    datastream_binding?: Record<string, unknown>
+  }
 }
 
 const BASE = '/configuration/integrations'

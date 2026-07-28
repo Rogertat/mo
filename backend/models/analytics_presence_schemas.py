@@ -1,5 +1,5 @@
 from typing import List, Optional, Dict, Any, Union
-from pydantic import BaseModel, Field, ValidationError, EmailStr, field_validator
+from pydantic import BaseModel, Field, ValidationError, EmailStr, field_validator, model_validator
 from datetime import datetime
 
 from core.constants.discovery import DEFAULT_DISCOVERY_MODE
@@ -138,6 +138,23 @@ class AnalyticsPresenceAuditRequest(BaseModel):
         DEFAULT_DISCOVERY_MODE,
         description="Interaction discovery mode: off | inventory_only | prescriptive",
     )
+    scan_type: Optional[str] = Field(
+        None,
+        description="Explicit scan type: page_scan | tag_scan | deep_scan",
+    )
+    entry_url: Optional[str] = Field(
+        None,
+        max_length=500,
+        description="Optional alias for url (brief compatibility)",
+    )
+    journeys: Optional[List[Dict[str, Any]]] = Field(
+        None,
+        description="Optional journey definitions for deep scan",
+    )
+    inventory_seeds: Optional[List[str]] = Field(
+        None,
+        description="Optional inventory seed URLs for deep scan discovery",
+    )
 
     @field_validator("audit_types")
     @classmethod
@@ -147,6 +164,21 @@ class AnalyticsPresenceAuditRequest(BaseModel):
         from core.audit.diagnosis_capabilities import normalize_audit_types
 
         return normalize_audit_types(value)
+
+    @field_validator("scan_type")
+    @classmethod
+    def _normalize_scan_type(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return value
+        normalized = str(value).strip().lower()
+        return normalized or None
+
+    @model_validator(mode="after")
+    def _validate_scan_contract(self) -> "AnalyticsPresenceAuditRequest":
+        from core.audit.scan_types import validate_scan_request
+
+        validate_scan_request(self)
+        return self
 
 class PlatformAuditSlot(BaseModel):
     audit_type: str = Field(..., description="Normalized platform: launch | gtm | aep_websdk")

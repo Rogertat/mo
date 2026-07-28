@@ -18,6 +18,9 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useToast } from "@/components/ui/use-toast"
 import { IntegrationConnectDialog } from "@/components/configuration/integration-connect-dialog"
+import { AepIntegrationConnectDialog } from "@/components/configuration/aep-integration-connect-dialog"
+import { GtmIntegrationConnectDialog } from "@/components/configuration/gtm-integration-connect-dialog"
+import { LaunchIntegrationConnectDialog } from "@/components/configuration/launch-integration-connect-dialog"
 import {
   INTEGRATION_FORMS,
   INTEGRATION_NAME_TO_ID,
@@ -103,7 +106,7 @@ export function Integrations({
     integrationId: "",
     name: "",
   })
-  const [marketingValues, setMarketingValues] = useState<Record<string, unknown>>({})
+  const [marketingValues, setMarketingValues] = useState<Record<string, string | boolean>>({})
   const [marketingIsSubmitting, setMarketingIsSubmitting] = useState(false)
 
   const allCards: CardItem[] = useMemo(() => {
@@ -215,6 +218,21 @@ export function Integrations({
     }
   }, [view, refreshConnectionState])
 
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    try {
+      const params = new URLSearchParams(window.location.search)
+      if (params.get("openGtmConnect") !== "1") return
+      params.delete("openGtmConnect")
+      const nextSearch = params.toString()
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`
+      window.history.replaceState({}, document.title, nextUrl)
+      void openMarketingDialog("Google Tag Manager")
+    } catch {
+      // ignore URL parse errors
+    }
+  }, [])
+
   async function onDisconnect(integration: string) {
     try {
       setMarketingIsSubmitting(true)
@@ -238,7 +256,9 @@ export function Integrations({
     setMarketingDialog({ open: true, integrationId, name })
     await refreshConnectionState()
     try {
-      setMarketingValues(await fetchIntegrationCredentials(integrationId))
+      setMarketingValues(
+        (await fetchIntegrationCredentials(integrationId)) as Record<string, string | boolean>,
+      )
     } catch {
       setMarketingValues({})
     }
@@ -251,10 +271,19 @@ export function Integrations({
       setMarketingIsSubmitting(true)
       toast({ title: `Connecting ${name}…` })
       const out = await connectIntegration(integrationId, credentials)
-      if (out?.ok) toast({ title: out?.message || `${name} connected` })
-      else toast({ title: out?.message || "Connection failed", variant: "destructive" })
+      if (out?.ok) {
+        const provisioned = Boolean(out?.aep_provisioning?.schema_id)
+        toast({
+          title: out?.message || `${name} connected`,
+          description: provisioned
+            ? "Web Events schema, dataset, and datastream binding completed."
+            : undefined,
+        })
+      } else toast({ title: out?.message || "Connection failed", variant: "destructive" })
       await refreshConnectionState()
-      setMarketingValues(await fetchIntegrationCredentials(integrationId))
+      setMarketingValues(
+        (await fetchIntegrationCredentials(integrationId)) as Record<string, string | boolean>,
+      )
     } catch (e) {
       toast({ title: errMessage(e, "Connection failed"), variant: "destructive" })
     } finally {
@@ -516,19 +545,57 @@ export function Integrations({
         </>
       )}
 
-      <IntegrationConnectDialog
-        open={marketingDialog.open}
-        onOpenChange={(open) => setMarketingDialog((prev) => ({ ...prev, open }))}
-        formConfig={INTEGRATION_FORMS[marketingDialog.integrationId]}
-        isConnected={
-          connectedByIntegration.get(marketingDialog.integrationId) === "connected"
-        }
-        isSubmitting={marketingIsSubmitting}
-        initialValues={marketingValues}
-        onConnect={onConnectMarketing}
-        onDisconnect={onDisconnectMarketing}
-        onValidationError={(msg) => toast({ title: msg, variant: "destructive" })}
-      />
+      {marketingDialog.integrationId === "adobe_experience_platform" ? (
+        <AepIntegrationConnectDialog
+          open={marketingDialog.open}
+          onOpenChange={(open) => setMarketingDialog((prev) => ({ ...prev, open }))}
+          isConnected={
+            connectedByIntegration.get(marketingDialog.integrationId) === "connected"
+          }
+          isSubmitting={marketingIsSubmitting}
+          initialValues={marketingValues}
+          onConnect={onConnectMarketing}
+          onDisconnect={onDisconnectMarketing}
+        />
+      ) : marketingDialog.integrationId === "gtm" ? (
+        <GtmIntegrationConnectDialog
+          open={marketingDialog.open}
+          onOpenChange={(open) => setMarketingDialog((prev) => ({ ...prev, open }))}
+          isConnected={
+            connectedByIntegration.get(marketingDialog.integrationId) === "connected"
+          }
+          isSubmitting={marketingIsSubmitting}
+          initialValues={marketingValues}
+          onConnect={onConnectMarketing}
+          onDisconnect={onDisconnectMarketing}
+        />
+      ) : marketingDialog.integrationId === "adobe_launch" ? (
+        <LaunchIntegrationConnectDialog
+          open={marketingDialog.open}
+          onOpenChange={(open) => setMarketingDialog((prev) => ({ ...prev, open }))}
+          isConnected={
+            connectedByIntegration.get(marketingDialog.integrationId) === "connected"
+          }
+          isSubmitting={marketingIsSubmitting}
+          initialValues={marketingValues}
+          onConnect={onConnectMarketing}
+          onDisconnect={onDisconnectMarketing}
+        />
+      ) : (
+        <IntegrationConnectDialog
+          open={marketingDialog.open}
+          onOpenChange={(open) => setMarketingDialog((prev) => ({ ...prev, open }))}
+          formConfig={INTEGRATION_FORMS[marketingDialog.integrationId]}
+          isConnected={
+            connectedByIntegration.get(marketingDialog.integrationId) === "connected"
+          }
+          isSubmitting={marketingIsSubmitting}
+          initialValues={marketingValues}
+          onConnect={onConnectMarketing}
+          onDisconnect={onDisconnectMarketing}
+          onValidationError={(msg) => toast({ title: msg, variant: "destructive" })}
+        />
+      )}
     </div>
   )
 }

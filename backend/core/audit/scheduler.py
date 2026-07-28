@@ -51,14 +51,44 @@ def _start_scheduled_audit(session: Session, schedule: AuditScheduleDB) -> str:
     session.commit()
     session.refresh(audit_record)
 
-    req = AnalyticsPresenceAuditRequest(
-        project_id=schedule.project_id,
-        url=schedule.target_url,
-        audit_depth=schedule.audit_depth or "single",
-        audit_type=schedule.audit_type or "launch",
-    )
+    req_kwargs = {
+        "project_id": schedule.project_id,
+        "url": schedule.target_url,
+        "audit_depth": schedule.audit_depth or "single",
+        "audit_type": schedule.audit_type or "launch",
+    }
+    scan_type = str(getattr(schedule, "scan_type", None) or "").strip().lower()
+    if scan_type:
+        req_kwargs["scan_type"] = scan_type
+    urls = getattr(schedule, "target_urls_json", None) or None
+    if urls:
+        req_kwargs["urls"] = urls
+    scope = getattr(schedule, "interaction_scope", None) or None
+    if scope:
+        req_kwargs["interaction_scope"] = list(scope)
+    req = AnalyticsPresenceAuditRequest(**req_kwargs)
     loop = asyncio.get_running_loop()
-    loop.run_in_executor(None, _run_audit_in_thread, req, audit_session_id, audit_record.id)
+    from core.audit.scan_router import ScanRouter
+
+    if ScanRouter.should_route(req):
+        ScanRouter.schedule_in_executor(
+            loop,
+            req,
+            audit_session_id,
+            audit_record.id,
+            interaction_scope=list(scope) if scope else None,
+        )
+    else:
+        loop.run_in_executor(
+            None,
+            _run_audit_in_thread,
+            req,
+            audit_session_id,
+            audit_record.id,
+            None,
+            None,
+            list(scope) if scope else None,
+        )
     return audit_session_id
 
 
@@ -81,9 +111,10 @@ async def process_due_schedules_once() -> None:
                 continue
 
             try:
-                _start_scheduled_audit(session, schedule)
+                session_id = _start_scheduled_audit(session, schedule)
                 schedule.last_run_at = utc_now()
                 schedule.last_status = "triggered"
+                schedule.last_audit_session_id = session_id
                 schedule.next_run_at = _compute_next_run_at(schedule)
                 if schedule.schedule_type == "once":
                     schedule.is_active = False

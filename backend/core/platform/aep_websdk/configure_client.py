@@ -62,6 +62,91 @@ def aep_upstream_error(prefix: str, resp: httpx.Response) -> str:
     return f"{prefix}: HTTP {resp.status_code}" + (f" — {snippet}" if snippet else "")
 
 
+def parse_sandbox_list(page_body: Any) -> List[Dict[str, str]]:
+    """Normalize Platform sandbox-management rows for the connect-form."""
+    items: List[Any] = []
+    if isinstance(page_body, dict):
+        raw = page_body.get("sandboxes")
+        if isinstance(raw, list):
+            items = raw
+    rows: List[Dict[str, str]] = []
+    for raw in items:
+        if not isinstance(raw, dict):
+            continue
+        name = str(raw.get("name") or "").strip()
+        if not name:
+            continue
+        rows.append(
+            {
+                "name": name,
+                "title": str(raw.get("title") or name).strip(),
+                "state": str(raw.get("state") or "").strip(),
+                "type": str(raw.get("type") or raw.get("sandboxType") or "").strip(),
+            }
+        )
+    rows.sort(key=lambda row: row.get("title", row.get("name", "")).lower())
+    return rows
+
+
+async def list_sandboxes(
+    access_token: str,
+    api_key: str,
+    ims_org: str,
+) -> Dict[str, Any]:
+    """List AEP sandboxes visible to the org (sandbox-management API)."""
+    token_val = bearer_value(access_token)
+    api_key = (api_key or "").strip()
+    ims_org = (ims_org or "").strip()
+    if not api_key or not ims_org:
+        raise HTTPException(status_code=400, detail="api_key and ims_org are required")
+
+    headers = {
+        "Authorization": f"Bearer {token_val}",
+        "x-api-key": api_key,
+        "x-gw-ims-org-id": ims_org,
+        "Accept": "application/json",
+    }
+    sandboxes: List[Dict[str, str]] = []
+    prefix = "Failed to list AEP sandboxes"
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            offset = 0
+            for _ in range(10):
+                resp = await client.get(
+                    "https://platform.adobe.io/data/foundation/sandbox-management/sandboxes",
+                    headers=headers,
+                    params={"limit": 100, "offset": offset},
+                )
+                if resp.status_code != 200:
+                    status = 502 if resp.status_code >= 500 else resp.status_code
+                    raise HTTPException(
+                        status_code=status,
+                        detail=aep_upstream_error(prefix, resp),
+                    )
+                page_body = resp.json() if resp.text else {}
+                page_rows = parse_sandbox_list(page_body)
+                sandboxes.extend(page_rows)
+                if len(page_rows) < 100:
+                    break
+                offset += 100
+    except HTTPException:
+        raise
+    except httpx.RequestError as exc:
+        logger.error("AEP sandbox list connection error: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+
+    # De-dupe by sandbox name across pages.
+    seen: set[str] = set()
+    unique: List[Dict[str, str]] = []
+    for row in sandboxes:
+        key = row.get("name") or ""
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        unique.append(row)
+    return {"sandboxes": unique}
+
+
 async def list_tenant_schemas(
     access_token: str,
     api_key: str,

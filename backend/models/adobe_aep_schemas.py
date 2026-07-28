@@ -243,10 +243,23 @@ class TokenRequestParams(BaseModel):
             raise ValueError('Scopes cannot be empty')
         return v.strip()
 
+class ReactorAuthBody(BaseModel):
+    access_token: str = Field(..., description=BEARER_TOKEN_DESC)
+    api_key: str = Field(..., description=API_KEY_DESC)
+    ims_org: str = Field("", description=f"{IMS_ORG_DESC} (optional for company discovery)")
+
+
 class ReactorListPropertiesBody(BaseModel):
     access_token: str = Field(..., description=BEARER_TOKEN_DESC)
     api_key: str = Field(..., description=API_KEY_DESC)
     ims_org: str = Field(..., description=IMS_ORG_DESC)
+
+
+class ReactorCreatePropertyBody(ReactorListPropertiesBody):
+    name: str = Field(..., description="Launch property name")
+    domains: List[str] = Field(default_factory=list, description="Property domains")
+    platform: str = Field(default="web", description="Property platform (web)")
+
 
 class AepListSchemasBody(BaseModel):
     access_token: str = Field(..., description=BEARER_TOKEN_DESC)

@@ -35,10 +35,10 @@ def test_search_verdict_fails_when_no_interaction_beacons():
     assert "cannot mark Accurate" in detail
 
 
-def test_search_verdict_warns_on_wrong_event_shape():
+def test_search_verdict_fails_on_wrong_event_shape():
     capture = _capture("web.webinteraction.linkClicks", name="Subscribe")
     status, detail = aep_signal_verdict("search", capture, control_label="Site search")
-    assert status == "WARN"
+    assert status == "FAIL"
     assert "expected search" in detail.lower()
 
 

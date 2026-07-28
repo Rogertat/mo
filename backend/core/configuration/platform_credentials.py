@@ -8,7 +8,7 @@ store. App Integrations is the single source of truth after the migration.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from fastapi import HTTPException
 from sqlmodel import Session
@@ -48,6 +48,7 @@ _ADOBE_KEY_MAP = {
     "scopes": "scope",
     "propertyId": "property_id",
     "propertyName": "property_name",
+    "propertyMode": "property_mode",
     "extensionId": "extension_id",
     "reportSuiteDev": "report_suite_dev",
     "reportSuiteStaging": "report_suite_staging",
@@ -60,6 +61,13 @@ _ADOBE_KEY_MAP = {
     "publishEnvironmentId": "publish_environment_id",
     "imsOrg": "organization_id",
     "apiKey": "client_id",
+    # AEP cloud stack (provisioned on App Integrations Connect & Save)
+    "aepSchemaId": "aep_schema_id",
+    "aepSchemaVersion": "aep_schema_version",
+    "aepSchemaTitle": "aep_schema_title",
+    "aepDatasetId": "aep_dataset_id",
+    "aepDatasetName": "aep_dataset_name",
+    "aepTenant": "aep_tenant",
 }
 
 _GTM_KEY_MAP = {
@@ -113,6 +121,84 @@ def normalize_gtm_credentials(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     return _normalize_keys(dict(raw or {}), _GTM_KEY_MAP)
 
 
+async def enrich_gtm_credentials_with_resources(
+    credentials: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Resolve/create GTM container + workspace IDs when only names are provided."""
+    creds = normalize_gtm_credentials(credentials)
+    client_id = str(creds.get("gtm_client_id") or "").strip()
+    client_secret = str(creds.get("gtm_client_secret") or "").strip()
+    refresh_token = str(creds.get("gtm_refresh_token") or "").strip()
+    account_id = str(creds.get("gtm_account_id") or "").strip()
+    container_id = str(creds.get("gtm_container_id") or "").strip()
+    container_name = str(creds.get("gtm_container_name") or "").strip()
+    workspace_id = str(creds.get("gtm_workspace_id") or "").strip()
+    workspace_name = str(creds.get("gtm_workspace_name") or "").strip()
+    deploy_type = str(creds.get("gtm_deploy_type") or "client").strip() or "client"
+    tagging_url = str(creds.get("gtm_server_tagging_url") or "").strip()
+
+    if not account_id:
+        raise ValueError("GTM account ID is required")
+    if not container_id and not container_name:
+        raise ValueError("Either GTM container ID or container name is required")
+    if not workspace_id and not workspace_name:
+        raise ValueError("Either GTM workspace ID or workspace name is required")
+
+    # Token helper lives on the autotag controller; keep a local exchange here to avoid cycles.
+    import httpx
+
+    from core.platform.gtm.resource_resolve import (
+        resolve_or_create_container,
+        resolve_or_create_workspace,
+    )
+
+    token_url = "https://oauth2.googleapis.com/token"
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        token_resp = await client.post(
+            token_url,
+            data={
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "refresh_token": refresh_token,
+                "grant_type": "refresh_token",
+            },
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        token_data = (
+            token_resp.json()
+            if token_resp.headers.get("content-type", "").startswith("application/json")
+            else {}
+        )
+    if token_resp.status_code != 200 or not token_data.get("access_token"):
+        err = token_data.get("error_description") or token_data.get("error") or token_resp.text
+        raise ValueError(f"Failed to obtain GTM access token: {err}")
+    access_token = str(token_data["access_token"])
+
+    container = await resolve_or_create_container(
+        access_token=access_token,
+        account_id=account_id,
+        container_id=container_id or None,
+        container_name=container_name or None,
+        deploy_type=deploy_type,
+        tagging_server_url=tagging_url or None,
+    )
+    creds["gtm_container_id"] = container["container_id"]
+    if container.get("name"):
+        creds["gtm_container_name"] = container["name"]
+
+    workspace = await resolve_or_create_workspace(
+        access_token=access_token,
+        account_id=account_id,
+        container_id=str(container["container_id"]),
+        workspace_id=workspace_id or None,
+        workspace_name=workspace_name or None,
+    )
+    creds["gtm_workspace_id"] = workspace["workspace_id"]
+    if workspace.get("name"):
+        creds["gtm_workspace_name"] = workspace["name"]
+    return creds
+
+
 def _mask_id(value: Any, *, keep: int = 8) -> str:
     text = str(value or "").strip()
     if not text:
@@ -163,6 +249,8 @@ def summarize_connection_for_log(
             creds.get("x_sandbox_name") or creds.get("sandbox_name") or ""
         ).strip() or None
         summary["datastream_id"] = _mask_id(creds.get("datastream_id"))
+        summary["aep_schema_id"] = _mask_id(creds.get("aep_schema_id"))
+        summary["aep_dataset_id"] = _mask_id(creds.get("aep_dataset_id"))
     return summary
 
 
@@ -462,6 +550,170 @@ def enrich_adobe_launch_credentials_with_property_id(
         return out
 
     raise ValueError("Property Name is required for Adobe Launch.")
+
+
+async def enrich_adobe_aep_credentials_with_cloud_setup(
+    credentials: Dict[str, Any],
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Provision AEP Web Events schema/dataset and bind datastream on Connect & Save.
+
+    Mirrors project ``POST /configure`` AEP provisioning so App Integrations stores a
+    complete cloud stack (not credentials alone). Returns ``(stored_credentials, provisioning)``.
+    """
+    from core.deploy.orchestrator import (
+        AutotagService,
+        _detect_aep_modules_from_goals,
+        is_usable_launch_property_id,
+        resolve_adobe_credentials_from_storage,
+        resolve_configured_launch_property_id,
+    )
+    from core.platform.aep_websdk.aep_client import resolve_aep_client
+    from core.platform.aep_websdk.cloud_setup import (
+        ensure_aep_web_event_schema_for_connect,
+        ensure_property_datastream_aep_binding,
+    )
+    from core.platform.aep_websdk.config import (
+        resolve_aep_cloud_binding,
+        resolve_sandbox_name,
+    )
+
+    stored = dict(credentials or {})
+    normalized = normalize_adobe_credentials(stored)
+
+    property_id = resolve_configured_launch_property_id(normalized)
+    if not is_usable_launch_property_id(property_id):
+        property_name = str(
+            normalized.get("property_name") or stored.get("propertyName") or ""
+        ).strip()
+        if property_name:
+            try:
+                enriched = enrich_adobe_launch_credentials_with_property_id(
+                    {**stored, **normalized}
+                )
+                stored.update(enriched)
+                normalized = normalize_adobe_credentials(stored)
+                property_id = resolve_configured_launch_property_id(normalized)
+            except ValueError as exc:
+                raise ValueError(str(exc)) from exc
+    if not is_usable_launch_property_id(property_id):
+        raise ValueError(
+            "Select an existing Adobe Launch property before connecting AEP. "
+            "Auto Heal deploys to a connected Reactor property id (PR…)."
+        )
+
+    sandbox_explicit = str(
+        normalized.get("x_sandbox_name")
+        or stored.get("xSandboxName")
+        or stored.get("sandboxName")
+        or ""
+    ).strip()
+    if not sandbox_explicit:
+        raise ValueError("AEP Sandbox Name is required for cloud setup.")
+
+    datastream_id = str(
+        normalized.get("datastream_id") or stored.get("datastreamId") or ""
+    ).strip()
+    if not datastream_id:
+        raise ValueError("Datastream is required for AEP cloud setup.")
+
+    publish_environment_id = str(
+        normalized.get("publish_environment_id")
+        or stored.get("publishEnvironmentId")
+        or ""
+    ).strip()
+
+    launch_credentials = resolve_adobe_credentials_from_storage(normalized)
+    autotag_service = AutotagService()
+    access_token = await autotag_service.authenticate(launch_credentials)
+    await autotag_service.verify_launch_deploy_access(
+        launch_credentials,
+        property_id=property_id,
+    )
+
+    sandbox_name = resolve_sandbox_name(normalized)
+    project_title = (
+        str(normalized.get("property_name") or stored.get("propertyName") or "").strip()
+        or "AEP Web SDK"
+    )
+    selected_modules = _detect_aep_modules_from_goals({})
+    aep_client = await resolve_aep_client(
+        launch_credentials,
+        sandbox_name,
+        service=autotag_service,
+        access_token=access_token,
+    )
+    schema_result = await ensure_aep_web_event_schema_for_connect(
+        aep_client=aep_client,
+        autotag_service=autotag_service,
+        access_token=access_token,
+        launch_credentials=launch_credentials,
+        property_id=property_id,
+        project_title=project_title,
+        selected_modules=selected_modules,
+        existing_binding=resolve_aep_cloud_binding(normalized),
+    )
+    if not schema_result.get("dataset_id"):
+        raise ValueError(
+            "Cloud setup created or reused the schema but could not resolve the "
+            "Web Event dataset id. Check AEP Catalog access and retry Connect & Save."
+        )
+
+    bind_result = await ensure_property_datastream_aep_binding(
+        aep_client=aep_client,
+        datastream_id=datastream_id,
+        dataset_id=str(schema_result["dataset_id"]),
+        schema_id=str(schema_result["schema_id"]),
+        strict_live=True,
+    )
+
+    # Persist snake_case (heal/config SoT) + camelCase mirrors for wizard re-hydrate.
+    stored["propertyId"] = property_id
+    stored["property_id"] = property_id
+    stored["propertyMode"] = "existing"
+    stored["property_mode"] = "existing"
+    stored["xSandboxName"] = sandbox_name
+    stored["x_sandbox_name"] = sandbox_name
+    stored["datastreamId"] = datastream_id
+    stored["datastream_id"] = datastream_id
+    if publish_environment_id:
+        stored["publishEnvironmentId"] = publish_environment_id
+        stored["publish_environment_id"] = publish_environment_id
+
+    stored["aep_schema_id"] = schema_result["schema_id"]
+    stored["aepSchemaId"] = schema_result["schema_id"]
+    stored["aep_schema_version"] = schema_result.get("schema_version") or "1.0"
+    stored["aepSchemaVersion"] = stored["aep_schema_version"]
+    stored["aep_schema_title"] = schema_result.get("schema_title") or ""
+    stored["aepSchemaTitle"] = stored["aep_schema_title"]
+    stored["aep_dataset_id"] = schema_result["dataset_id"]
+    stored["aepDatasetId"] = schema_result["dataset_id"]
+    if schema_result.get("dataset_name"):
+        stored["aep_dataset_name"] = schema_result["dataset_name"]
+        stored["aepDatasetName"] = schema_result["dataset_name"]
+    if schema_result.get("tenant_id"):
+        stored["aep_tenant"] = schema_result["tenant_id"]
+        stored["aepTenant"] = schema_result["tenant_id"]
+
+    provisioning = {
+        "schema_id": schema_result.get("schema_id"),
+        "schema_version": schema_result.get("schema_version"),
+        "dataset_id": schema_result.get("dataset_id"),
+        "dataset_name": schema_result.get("dataset_name"),
+        "datastream_id": datastream_id,
+        "datastream_binding": bind_result,
+        "created": bool(schema_result.get("created")),
+        "source": schema_result.get("source"),
+        "sandbox_name": sandbox_name,
+        "property_id": property_id,
+    }
+    logger.info(
+        "AEP App Integrations cloud setup complete: schema=%s dataset=%s datastream=%s created=%s",
+        provisioning.get("schema_id"),
+        provisioning.get("dataset_id"),
+        datastream_id,
+        provisioning.get("created"),
+    )
+    return stored, provisioning
 
 
 def platform_connection_status(db: Session) -> Dict[str, Any]:

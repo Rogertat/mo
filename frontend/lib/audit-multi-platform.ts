@@ -7,6 +7,7 @@ import {
   isMultiPlatformAuditResponse,
   resolveDiscoveryModeForApi,
 } from "@/lib/audit-api"
+import { SCAN_TYPE_DEEP, SCAN_TYPE_TAG } from "@/lib/scan-types"
 
 export type PlatformAuditSession = {
   sessionId: string
@@ -119,6 +120,7 @@ export async function startAnalyticsPresenceAudit(input: {
   interactionScope?: string[]
   showInfrastructureIssues?: boolean
   discoveryMode?: DiscoveryMode
+  scanType?: string
 }): Promise<AuditRunStartResult> {
   const auditTypes = dedupeAuditTypes(input.auditTypes)
   if (auditTypes.length === 0) {
@@ -126,9 +128,12 @@ export async function startAnalyticsPresenceAudit(input: {
   }
 
   const backendTypes = frontendTypesToBackend(auditTypes)
+  const usesEntryUrl =
+    input.scanType === SCAN_TYPE_TAG || input.scanType === SCAN_TYPE_DEEP
   const basePayload = {
     project_id: input.projectId,
     url: input.url,
+    ...(usesEntryUrl ? { entry_url: input.url } : {}),
     ...(input.urls && input.urls.length > 0 ? { urls: input.urls } : {}),
     enable_proxy_rotation: true,
     max_concurrent: 3,
@@ -139,6 +144,7 @@ export async function startAnalyticsPresenceAudit(input: {
         : undefined,
     show_infrastructure_issues: input.showInfrastructureIssues ?? false,
     discovery_mode: resolveDiscoveryModeForApi(input.discoveryMode),
+    ...(input.scanType ? { scan_type: input.scanType } : {}),
   }
 
   const response = await AuditApiService.runAnalyticsPresenceAudit(

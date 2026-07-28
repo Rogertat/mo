@@ -77,8 +77,8 @@ def test_scroll_contract_still_fails_with_no_tracking():
     assert result.gap_code == GAP_MISSING_TRACKING
 
 
-def test_scroll_contract_page_view_only_is_not_activity():
-    """Page-view XDM never counts as interaction activity (spelling variants included)."""
+def test_scroll_contract_page_view_only_is_dark():
+    """Page-view XDM after navigation is Dark Data for an interaction contract."""
     contract = _scroll_contract()
     observed = build_observed_tracking(
         beacons=[_edge_beacon("web.webPageDetails.pageViews", {})]
@@ -89,8 +89,7 @@ def test_scroll_contract_page_view_only_is_not_activity():
 
 
 def test_scroll_contract_wrong_event_reports_wrong_event_not_missing():
-    """A tracked-but-wrong eventType now surfaces GAP_WRONG_EVENT with the observed list,
-    instead of the misleading 'No AEP /interact or /ee XDM payloads captured'."""
+    """Unrelated interaction XDM (e.g. linkClicks in a scroll window) is Dark Data."""
     contract = _scroll_contract()
     observed = build_observed_tracking(
         beacons=[_edge_beacon("web.webinteraction.linkClicks",

@@ -1,0 +1,657 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tag Scan Single Platform Result Wireframe</title>
+    <style>
+      :root {
+        --bg: #f7f8fc;
+        --panel: #ffffff;
+        --panel-soft: #f8fafc;
+        --border: #e5e7eb;
+        --text: #111827;
+        --muted: #6b7280;
+        --good: #047857;
+        --warn: #b45309;
+        --bad: #b91c1c;
+        --blue: #1d4ed8;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: Arial, Helvetica, sans-serif;
+      }
+
+      .page {
+        max-width: 1500px;
+        margin: 0 auto;
+        padding: 24px;
+      }
+
+      .header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 16px;
+        margin-bottom: 20px;
+      }
+
+      .header h1 {
+        margin: 0;
+        font-size: 28px;
+      }
+
+      .header p {
+        margin: 8px 0 0;
+        color: var(--muted);
+      }
+
+      .actions {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+
+      .btn {
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--panel);
+        padding: 10px 14px;
+        font-size: 14px;
+        color: var(--text);
+      }
+
+      .banner {
+        border: 1px solid #fed7aa;
+        background: #fff7ed;
+        color: #9a3412;
+        border-radius: 14px;
+        padding: 16px 18px;
+        margin-bottom: 18px;
+      }
+
+      .banner strong {
+        display: block;
+        font-size: 18px;
+        margin-bottom: 6px;
+      }
+
+      .summary-grid {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 14px;
+        margin-bottom: 20px;
+      }
+
+      .card {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 18px;
+      }
+
+      .metric-label {
+        font-size: 12px;
+        color: var(--muted);
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+      }
+
+      .metric-value {
+        margin-top: 8px;
+        font-size: 34px;
+        font-weight: bold;
+      }
+
+      .section {
+        margin-bottom: 20px;
+      }
+
+      .section h2 {
+        margin: 0 0 6px;
+        font-size: 24px;
+      }
+
+      .section p {
+        margin: 0;
+        color: var(--muted);
+      }
+
+      .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 14px;
+      }
+
+      .chip {
+        border: 1px solid var(--border);
+        background: var(--panel-soft);
+        border-radius: 999px;
+        padding: 7px 10px;
+        font-size: 13px;
+      }
+
+      .layout {
+        display: grid;
+        grid-template-columns: 1.9fr 1fr;
+        gap: 20px;
+      }
+
+      .panel-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+      }
+
+      .mini-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 12px;
+        margin-top: 14px;
+      }
+
+      .mini {
+        border: 1px solid var(--border);
+        background: var(--panel-soft);
+        border-radius: 12px;
+        padding: 14px;
+      }
+
+      .mini .k {
+        color: var(--muted);
+        font-size: 12px;
+      }
+
+      .mini .v {
+        margin-top: 6px;
+        font-size: 20px;
+        font-weight: bold;
+      }
+
+      .url-box {
+        overflow: hidden;
+        border-radius: 16px;
+        border: 1px solid var(--border);
+        background: var(--panel);
+      }
+
+      .url-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 16px;
+        padding: 16px 18px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .url-title {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .url-title a {
+        color: #047857;
+        text-decoration: none;
+        font-weight: bold;
+      }
+
+      .url-meta {
+        color: var(--muted);
+        font-size: 14px;
+      }
+
+      .table-wrap {
+        overflow-x: auto;
+      }
+
+      table {
+        width: 100%;
+        min-width: 1280px;
+        border-collapse: collapse;
+        background: var(--panel);
+      }
+
+      thead th {
+        text-align: left;
+        padding: 14px 12px;
+        border-bottom: 1px solid var(--border);
+        color: var(--muted);
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        font-weight: bold;
+      }
+
+      tbody td {
+        padding: 14px 12px;
+        border-bottom: 1px solid #f0f2f7;
+        vertical-align: top;
+        font-size: 14px;
+      }
+
+      .status {
+        display: inline-block;
+        border-radius: 999px;
+        padding: 5px 10px;
+        font-size: 12px;
+        font-weight: bold;
+      }
+
+      .status.good {
+        background: #d1fae5;
+        color: var(--good);
+      }
+
+      .status.warn {
+        background: #fef3c7;
+        color: var(--warn);
+      }
+
+      .status.bad {
+        background: #fee2e2;
+        color: var(--bad);
+      }
+
+      .status.info {
+        background: #dbeafe;
+        color: var(--blue);
+      }
+
+      .muted {
+        color: var(--muted);
+      }
+
+      .note {
+        border: 1px solid #bfdbfe;
+        background: #eff6ff;
+        color: #1e3a8a;
+        border-radius: 12px;
+        padding: 14px;
+        margin-top: 14px;
+        font-size: 14px;
+      }
+
+      .side-list {
+        display: grid;
+        gap: 12px;
+      }
+
+      .side-item {
+        border: 1px solid var(--border);
+        background: var(--panel-soft);
+        border-radius: 12px;
+        padding: 12px;
+      }
+
+      .side-item strong {
+        display: block;
+        margin-bottom: 6px;
+      }
+
+      .legend {
+        display: grid;
+        gap: 10px;
+      }
+
+      .legend-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 12px;
+        border: 1px solid var(--border);
+        background: var(--panel-soft);
+        border-radius: 12px;
+      }
+
+      .footer {
+        margin-top: 20px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      @media (max-width: 1200px) {
+        .layout {
+          grid-template-columns: 1fr;
+        }
+
+        .summary-grid {
+          grid-template-columns: repeat(2, 1fr);
+        }
+
+        .mini-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      @media (max-width: 700px) {
+        .header {
+          flex-direction: column;
+        }
+
+        .summary-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <div class="header">
+        <div>
+          <h1>Tag Scan Result</h1>
+          <p>Single-platform wireframe based on the existing audit result table layout</p>
+        </div>
+        <div class="actions">
+          <div class="btn">Export Report</div>
+          <div class="btn">Download JSON</div>
+          <div class="btn">Back to Audit</div>
+        </div>
+      </div>
+
+      <div class="banner">
+        <strong>Tag Scan completed with gaps</strong>
+        The platform artifact was detected and parsed, but some interaction mappings
+        remain ambiguous and one expected item is missing from the recoverable configuration.
+      </div>
+
+      <div class="summary-grid">
+        <div class="card">
+          <div class="metric-label">Platform</div>
+          <div class="metric-value">Adobe Launch</div>
+        </div>
+        <div class="card">
+          <div class="metric-label">Total Interaction Results</div>
+          <div class="metric-value">12</div>
+        </div>
+        <div class="card">
+          <div class="metric-label">Mapped / Good</div>
+          <div class="metric-value">7</div>
+        </div>
+        <div class="card">
+          <div class="metric-label">Review / Missing</div>
+          <div class="metric-value">5</div>
+        </div>
+      </div>
+
+      <div class="layout">
+        <div class="panel-stack">
+          <div class="card section">
+            <h2>Configuration Assessment</h2>
+            <p>
+              This version reuses the current audit results table idea. The difference is that
+              Tag Scan is showing recoverable interaction configuration results for one selected
+              platform only, not runtime page execution.
+            </p>
+
+            <div class="chips">
+              <span class="chip">scan_type: tag_scan</span>
+              <span class="chip">platform: launch</span>
+              <span class="chip">completeness_status: partial</span>
+              <span class="chip">validation_status: issues_found</span>
+            </div>
+
+            <div class="mini-grid">
+              <div class="mini">
+                <div class="k">Artifact Files Checked</div>
+                <div class="v">3</div>
+              </div>
+              <div class="mini">
+                <div class="k">Rules / Interactions Found</div>
+                <div class="v">12</div>
+              </div>
+              <div class="mini">
+                <div class="k">Confidence Issues</div>
+                <div class="v">4</div>
+              </div>
+            </div>
+
+            <div class="note">
+              <strong>Display rule for Tag Scan:</strong> keep the existing result-table pattern,
+              and also keep the existing Johari-style `Issue Type` flow. That means Tag Scan rows
+              should still read as `Accurate`, `Mistracked`, `Dark Data`, `Unutilized`, or
+              `Not Present`, while the row detail explains the configuration assessment context.
+            </div>
+          </div>
+
+          <div class="section">
+            <h2>Issue List</h2>
+            <p>
+              Based on the current `audit-results-real.tsx` table structure: grouped by one URL,
+              then rendered in a table with the same main columns.
+            </p>
+          </div>
+
+          <div class="url-box">
+            <div class="url-header">
+              <div class="url-title">
+                <a href="#">https://example.com</a>
+                <div class="url-meta">
+                  12 interaction result(s) • 7 accurate • 3 mistracked • 1 dark data • 1 not present
+                </div>
+              </div>
+              <div class="url-meta">Single-platform result view</div>
+            </div>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Interaction Type</th>
+                    <th>Tracking Event</th>
+                    <th>Metadata</th>
+                    <th>Issue Type</th>
+                    <th>Detail</th>
+                    <th>Technical Fix</th>
+                    <th>Select</th>
+                    <th>Auto Heal</th>
+                    <th>Heal Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Page Load Rule</strong></td>
+                    <td>page_view_event</td>
+                    <td class="muted">rule: global page load</td>
+                    <td><span class="status good">Accurate</span></td>
+                    <td>
+                      Current: the deployed Launch rule and action chain were recoverable and
+                      aligned with the expected page view configuration.
+                    </td>
+                    <td>—</td>
+                    <td class="muted">-</td>
+                    <td class="muted">Not in scope</td>
+                    <td class="muted">-</td>
+                  </tr>
+                  <tr>
+                    <td><strong>CTA Rule</strong></td>
+                    <td>signup_click</td>
+                    <td class="muted">selector literal + event delegate</td>
+                    <td><span class="status warn">Mistracked</span></td>
+                    <td>
+                      Current: the signup click rule is recoverable, but the action payload is too
+                      opaque to confirm the expected tracking mapping with confidence.
+                      Expected: a recoverable event/action mapping for `signup_click`.
+                    </td>
+                    <td>
+                      Review the Launch rule action and data element references so the deployed
+                      library exposes a clear mapping for `signup_click`. If configuration remains
+                      opaque, validate the interaction through Deep Scan runtime proof.
+                    </td>
+                    <td class="muted">-</td>
+                    <td class="muted">Not in scope</td>
+                    <td class="muted">-</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Form Submit Rule</strong></td>
+                    <td>lead_submit</td>
+                    <td class="muted">data element reference missing</td>
+                    <td><span class="status bad">Dark Data</span></td>
+                    <td>
+                      Current: no recoverable rule/action combination was found for `lead_submit`.
+                      Expected: a deployed Launch rule that maps the form submission interaction to
+                      the configured tracking event.
+                    </td>
+                    <td>
+                      Add or restore a Launch rule for the form submission event and publish the
+                      library so `lead_submit` is present in the deployed configuration.
+                    </td>
+                    <td class="muted">-</td>
+                    <td class="muted">Not in scope</td>
+                    <td class="muted">-</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Consent Update</strong></td>
+                    <td>consent_preferences</td>
+                    <td class="muted">custom code action</td>
+                    <td><span class="status warn">Mistracked</span></td>
+                    <td>
+                      Current: a custom code action was detected for the consent update flow, but
+                      the deployed artifact does not expose enough structure to verify the expected
+                      mapping confidently. Expected: a recoverable consent event mapping or a
+                      runtime validation path.
+                    </td>
+                    <td>
+                      Move the critical consent tracking into a recoverable configuration pattern,
+                      or validate it using Deep Scan / Page Scan runtime evidence if custom code is
+                      required.
+                    </td>
+                    <td class="muted">-</td>
+                    <td class="muted">Not in scope</td>
+                    <td class="muted">-</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Product View</strong></td>
+                    <td>product_view</td>
+                    <td class="muted">rule + DE chain recovered</td>
+                    <td><span class="status good">Accurate</span></td>
+                    <td>
+                      Current: the product view interaction is recoverable through the deployed
+                      rule and data element chain and aligns with the expected configuration.
+                    </td>
+                    <td>—</td>
+                    <td class="muted">-</td>
+                    <td class="muted">Not in scope</td>
+                    <td class="muted">-</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Footer CTA</strong></td>
+                    <td>newsletter_signup</td>
+                    <td class="muted">interaction not exposed in deployed artifact</td>
+                    <td><span class="status info">Not Present</span></td>
+                    <td>
+                      Current: no matching configured interaction was exposed in the deployed
+                      artifact for this page context. Expected: none if this interaction is not
+                      intentionally part of the selected platform scope on this page.
+                    </td>
+                    <td>—</td>
+                    <td class="muted">-</td>
+                    <td class="muted">Not in scope</td>
+                    <td class="muted">-</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-stack">
+          <div class="card">
+            <h2 style="font-size: 20px; margin-top: 0">Audit Snapshot</h2>
+            <div class="side-list">
+              <div class="side-item">
+                <strong>Selected Platform</strong>
+                Adobe Launch
+              </div>
+              <div class="side-item">
+                <strong>URL</strong>
+                https://example.com
+              </div>
+              <div class="side-item">
+                <strong>Detected Artifact</strong>
+                launch-abc.min.js
+              </div>
+              <div class="side-item">
+                <strong>Mode</strong>
+                Configuration interaction results only
+              </div>
+              <div class="side-item">
+                <strong>Runtime Proof</strong>
+                Not included in Tag Scan
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 style="font-size: 20px; margin-top: 0">How to Read This Table</h2>
+            <div class="side-list">
+              <div class="side-item">
+                <strong>Interaction Type</strong>
+                The recoverable configured interaction class from the deployed artifact.
+              </div>
+              <div class="side-item">
+                <strong>Tracking Event</strong>
+                The expected event or XDR mapping target.
+              </div>
+              <div class="side-item">
+                <strong>Issue Type</strong>
+                Use the existing flow labels: `Accurate`, `Mistracked`, `Dark Data`, `Unutilized`,
+                and `Not Present`.
+              </div>
+              <div class="side-item">
+                <strong>Technical Fix</strong>
+                Keep this column because it already exists in the product. For Tag Scan, it should
+                stay blank for `Accurate` and `Not Present`, and provide action-oriented guidance
+                for `Mistracked`, `Dark Data`, or `Unutilized`.
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 style="font-size: 20px; margin-top: 0">Legend</h2>
+            <div class="legend">
+              <div class="legend-row">
+                <span>Accurate</span>
+                <span class="status good">Good</span>
+              </div>
+              <div class="legend-row">
+                <span>Mistracked</span>
+                <span class="status warn">Review</span>
+              </div>
+              <div class="legend-row">
+                <span>Dark Data</span>
+                <span class="status bad">Issue</span>
+              </div>
+              <div class="legend-row">
+                <span>Not Present</span>
+                <span class="status info">Neutral</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 style="font-size: 20px; margin-top: 0">Recommendation</h2>
+            <p class="muted" style="margin: 0">
+              For the first Tag Scan UI, reuse the existing URL-group table and keep the same
+              columns. Only change the row semantics and labels so the table represents
+              configuration interaction results for one platform instead of runtime scenario rows.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div class="footer">
+        Based on the current result table structure in `frontend/components/audit-results-real.tsx`,
+        especially the URL-group + issue-list table columns.
+      </div>
+    </div>
+  </body>
+</html>

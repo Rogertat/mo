@@ -4,11 +4,29 @@ import {
   autoSelectEnvironmentId,
   datastreamOptionLabel,
   environmentOptionLabel,
+  extractPropertyNameTokens,
+  matchDatastreamForPropertyName,
   parseAepDatastreamsResponse,
+  parseAepSandboxesResponse,
   parseAepSchemasResponse,
   parseAepSetupResponse,
+  resolveDatastreamForProperty,
   resolvePropertyDatastreamForEnvironment,
 } from "@/lib/aep-connect-options"
+
+describe("parseAepSandboxesResponse", () => {
+  it("parses sandbox rows and defaults missing titles", () => {
+    const parsed = parseAepSandboxesResponse({
+      sandboxes: [
+        { name: "prod", title: "Production", state: "active", type: "production" },
+        { name: "xerago3", title: "" },
+      ],
+    })
+    expect(parsed.sandboxes).toHaveLength(2)
+    expect(parsed.sandboxes[0].name).toBe("prod")
+    expect(parsed.sandboxes[1].title).toBe("xerago3")
+  })
+})
 
 describe("parseAepSchemasResponse", () => {
   it("parses tenant + schema rows and defaults missing fields", () => {
@@ -156,5 +174,72 @@ describe("auto-select", () => {
     ).toBe("ds-prod")
     expect(resolvePropertyDatastreamForEnvironment(undefined, streams)).toBe("ds-prod")
     expect(resolvePropertyDatastreamForEnvironment(dev, [])).toBe("")
+  })
+})
+
+describe("matchDatastreamForPropertyName", () => {
+  const streams = [
+    { id: "ds-1", name: "Xerago - Web Property 4" },
+    { id: "ds-2", name: "Telecom - Datastream" },
+    { id: "ds-3", name: "example.com - Datastream" },
+  ]
+
+  it("matches an exact property name", () => {
+    expect(matchDatastreamForPropertyName("Xerago - Web Property 4", streams)).toBe("ds-1")
+  })
+
+  it("matches using generated property tokens", () => {
+    expect(matchDatastreamForPropertyName("01|example.com|web", streams)).toBe("ds-3")
+  })
+
+  it("returns empty when multiple streams match ambiguously", () => {
+    expect(
+      matchDatastreamForPropertyName("Property", [
+        { id: "ds-a", name: "Property A" },
+        { id: "ds-b", name: "Property B" },
+      ])
+    ).toBe("")
+  })
+
+  it("extracts property tokens from pipe-delimited names", () => {
+    expect(extractPropertyNameTokens("01|example.com|web")).toEqual(
+      expect.arrayContaining(["example.com", "web"])
+    )
+  })
+})
+
+describe("resolveDatastreamForProperty", () => {
+  const streams = [
+    { id: "ds-1", name: "Xerago - Web Property 4" },
+    { id: "ds-2", name: "Other stream" },
+  ]
+
+  it("prefers the property-bound datastream when present in the sandbox list", () => {
+    expect(
+      resolveDatastreamForProperty({
+        propertyName: "Unrelated",
+        datastreams: streams,
+        propertyBoundId: "ds-2",
+      })
+    ).toBe("ds-2")
+  })
+
+  it("falls back to property-name matching", () => {
+    expect(
+      resolveDatastreamForProperty({
+        propertyName: "Xerago - Web Property 4",
+        datastreams: streams,
+      })
+    ).toBe("ds-1")
+  })
+
+  it("keeps a valid current selection", () => {
+    expect(
+      resolveDatastreamForProperty({
+        propertyName: "Xerago - Web Property 4",
+        datastreams: streams,
+        currentSelection: "ds-2",
+      })
+    ).toBe("ds-2")
   })
 })

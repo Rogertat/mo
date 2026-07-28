@@ -264,6 +264,7 @@ export default function AuditPage() {
       "GOOD",
       "FAIR",
       "CRITICAL",
+      "UNKNOWN",
     ]
 
     hasCheckedInitialAuditStatusRef.current = true
@@ -396,7 +397,7 @@ export default function AuditPage() {
       const checkAuditStatus = async () => {
         try {
           // Define completed statuses
-          const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL"]
+          const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "UNKNOWN"]
           
           let audit: any = null
           let isCompleted = false
@@ -736,7 +737,8 @@ export default function AuditPage() {
     auditTypes: AuditType[],
     interactionScope?: string[],
     showInfrastructureIssues = false,
-    discoveryMode = resolveDiscoveryModeForApi()
+    discoveryMode = resolveDiscoveryModeForApi(),
+    scanType?: string
   ) => {
     if (!selectedProject || auditTypes.length === 0) return
 
@@ -748,16 +750,17 @@ export default function AuditPage() {
       const start = await startAnalyticsPresenceAudit({
         projectId: selectedProject.id,
         url: auditUrl,
-        auditDepth: cleanDepth,
+        auditDepth: cleanDepth === "manual_entry" ? "single" : cleanDepth,
         auditTypes,
         interactionScope,
         showInfrastructureIssues,
         discoveryMode: resolveDiscoveryModeForApi(discoveryMode),
+        scanType,
       })
 
       applyAuditRunStart(start, {
         projectId: selectedProject.id,
-        auditDepth: cleanDepth,
+        auditDepth: cleanDepth === "manual_entry" ? "single" : cleanDepth,
         auditTypes,
         interactionScope,
         showInfrastructureIssues,
@@ -774,7 +777,8 @@ export default function AuditPage() {
     auditDepth: "single" | "10" | "25" | "50" | "100" | "all" | "entire" = "single",
     interactionScope?: string[],
     showInfrastructureIssues = false,
-    discoveryMode = resolveDiscoveryModeForApi()
+    discoveryMode = resolveDiscoveryModeForApi(),
+    scanType?: string
   ) => {
     if (!selectedProject || urls.length === 0 || auditTypes.length === 0) return
     try {
@@ -790,6 +794,7 @@ export default function AuditPage() {
         interactionScope,
         showInfrastructureIssues,
         discoveryMode: resolveDiscoveryModeForApi(discoveryMode),
+        scanType,
       })
 
       applyAuditRunStart(start, {
@@ -846,19 +851,22 @@ export default function AuditPage() {
         "single",
         payload.interactionScope,
         payload.showInfrastructureIssues,
-        resolveDiscoveryModeForApi(payload.discoveryMode)
+        resolveDiscoveryModeForApi(payload.discoveryMode),
+        payload.scanType
       )
       return
     }
 
-    const cleanDepth = String(payload.depth).trim()
+    const cleanDepth =
+      payload.depth === "manual_entry" ? "single" : String(payload.depth).trim()
 
     await doRunAudit(
       cleanDepth,
       auditTypes,
       payload.interactionScope,
       payload.showInfrastructureIssues,
-      resolveDiscoveryModeForApi(payload.discoveryMode)
+      resolveDiscoveryModeForApi(payload.discoveryMode),
+      payload.scanType
     )
   }
 
@@ -1207,7 +1215,7 @@ function useAuditStatusPolling(
     let disableStatusEndpoint = false
 
     // Define completed statuses that indicate audit is finished
-    const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL"]
+    const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "UNKNOWN"]
     
     const poll = async () => {
       try {
@@ -1288,6 +1296,7 @@ function useAuditGroupStatusPolling(
       "GOOD",
       "FAIR",
       "CRITICAL",
+      "UNKNOWN",
     ]
 
     const poll = async () => {

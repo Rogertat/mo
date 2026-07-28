@@ -160,6 +160,12 @@ def connect_integration(
     credentials: Dict[str, Any],
     user: Optional[UserDB] = None,
 ) -> Dict[str, Any]:
+    """Persist integration credentials (sync path — no live Adobe/AEP cloud calls).
+
+    For Adobe Experience Platform, prefer :func:`connect_integration_async` so Connect & Save
+    also provisions schema/dataset/datastream. This sync entry stays for non-AEP platforms and
+    unit tests.
+    """
     key = _require_connectable(integration_key)
     user_id, email = _actor(user)
     existing = q.get_connection(session, key)
@@ -208,6 +214,154 @@ def connect_integration(
         user_id=user_id,
     )
     return {"ok": True, "message": f"{key} connected", "status": STATUS_CONNECTED}
+
+
+async def connect_integration_async(
+    session: Session,
+    *,
+    integration_key: str,
+    credentials: Dict[str, Any],
+    user: Optional[UserDB] = None,
+) -> Dict[str, Any]:
+    """Connect an integration; AEP/GTM may provision cloud resources before saving."""
+    key = _require_connectable(integration_key)
+    if key == "adobe_experience_platform":
+        user_id, email = _actor(user)
+        existing = q.get_connection(session, key)
+        existing_creds = existing.credentials_json if existing else None
+        merged = _merge_credentials(credentials or {}, existing_creds)
+
+        q.add_log(
+            session,
+            integration_key=key,
+            level="info",
+            message="Running AEP cloud setup (schema, dataset, datastream bind)…",
+            user_id=user_id,
+        )
+        try:
+            from core.configuration.platform_credentials import (
+                enrich_adobe_aep_credentials_with_cloud_setup,
+            )
+
+            merged, aep_provisioning = await enrich_adobe_aep_credentials_with_cloud_setup(merged)
+        except ValueError as exc:
+            q.add_log(
+                session,
+                integration_key=key,
+                level="error",
+                message=str(exc),
+                user_id=user_id,
+            )
+            raise AppIntegrationError(str(exc)) from exc
+        except Exception as exc:
+            q.add_log(
+                session,
+                integration_key=key,
+                level="error",
+                message=f"AEP cloud setup failed: {exc}",
+                user_id=user_id,
+            )
+            raise AppIntegrationError(f"AEP cloud setup failed: {exc}") from exc
+
+        q.upsert_connection(
+            session,
+            integration_key=key,
+            status=STATUS_CONNECTED,
+            credentials=merged,
+            meta={
+                "display": catalog_item_by_id(key),
+                "aep_provisioning": {
+                    "schema_id": aep_provisioning.get("schema_id"),
+                    "dataset_id": aep_provisioning.get("dataset_id"),
+                    "datastream_id": aep_provisioning.get("datastream_id"),
+                    "created": aep_provisioning.get("created"),
+                    "source": aep_provisioning.get("source"),
+                },
+            },
+            user_id=user_id,
+            user_email=email,
+        )
+        q.add_log(
+            session,
+            integration_key=key,
+            level="success",
+            message=(
+                "AEP connected with cloud setup "
+                f"({'created' if aep_provisioning.get('created') else 'reused'} schema/dataset)."
+            ),
+            user_id=user_id,
+        )
+        return {
+            "ok": True,
+            "message": (
+                "AEP connected — Web Events schema, dataset, and datastream binding are ready."
+            ),
+            "status": STATUS_CONNECTED,
+            "aep_provisioning": aep_provisioning,
+        }
+
+    if key == "gtm":
+        user_id, email = _actor(user)
+        existing = q.get_connection(session, key)
+        existing_creds = existing.credentials_json if existing else None
+        merged = _merge_credentials(credentials or {}, existing_creds)
+
+        q.add_log(
+            session,
+            integration_key=key,
+            level="info",
+            message="Resolving GTM container/workspace (create by name when needed)…",
+            user_id=user_id,
+        )
+        try:
+            from core.configuration.platform_credentials import (
+                enrich_gtm_credentials_with_resources,
+            )
+
+            merged = await enrich_gtm_credentials_with_resources(merged)
+        except ValueError as exc:
+            q.add_log(
+                session,
+                integration_key=key,
+                level="error",
+                message=str(exc),
+                user_id=user_id,
+            )
+            raise AppIntegrationError(str(exc)) from exc
+        except Exception as exc:
+            q.add_log(
+                session,
+                integration_key=key,
+                level="error",
+                message=f"GTM resource resolve failed: {exc}",
+                user_id=user_id,
+            )
+            raise AppIntegrationError(f"GTM resource resolve failed: {exc}") from exc
+
+        q.upsert_connection(
+            session,
+            integration_key=key,
+            status=STATUS_CONNECTED,
+            credentials=merged,
+            meta={"display": catalog_item_by_id(key)},
+            user_id=user_id,
+            user_email=email,
+        )
+        q.add_log(
+            session,
+            integration_key=key,
+            level="success",
+            message=f"{key} connected successfully.",
+            user_id=user_id,
+        )
+        return {"ok": True, "message": f"{key} connected", "status": STATUS_CONNECTED}
+
+    return connect_integration(
+        session,
+        integration_key=key,
+        credentials=credentials,
+        user=user,
+    )
 
 
 def connect_postgres(
