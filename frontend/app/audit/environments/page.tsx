@@ -397,9 +397,11 @@ export default function EnvironmentDetailsPage() {
         max_concurrent: 3,
         audit_depth: cleanDepth,
         audit_type: cleanAuditType,
-        interaction_scope: payload.interactionScope,
+        interaction_scope:
+          payload.interactionScope.length > 0 ? payload.interactionScope : undefined,
         show_infrastructure_issues: payload.showInfrastructureIssues,
         discovery_mode: resolveDiscoveryModeForApi(payload.discoveryMode),
+        scan_type: payload.scanType,
       })
       const primary = primaryAuditRunSlot(result)
 

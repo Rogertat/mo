@@ -3,7 +3,7 @@
 import { Check } from "lucide-react"
 import { cn } from "@/lib/utils"
 
-const STEPS = ["Tool", "Depth", "Interaction"] as const
+const STEPS = ["Tool", "Scan", "Interactions"] as const
 
 export type AuditConfigWizardPhase = 1 | 2 | 3
 

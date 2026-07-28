@@ -119,6 +119,7 @@ export async function startAnalyticsPresenceAudit(input: {
   interactionScope?: string[]
   showInfrastructureIssues?: boolean
   discoveryMode?: DiscoveryMode
+  scanType?: string
 }): Promise<AuditRunStartResult> {
   const auditTypes = dedupeAuditTypes(input.auditTypes)
   if (auditTypes.length === 0) {
@@ -139,6 +140,7 @@ export async function startAnalyticsPresenceAudit(input: {
         : undefined,
     show_infrastructure_issues: input.showInfrastructureIssues ?? false,
     discovery_mode: resolveDiscoveryModeForApi(input.discoveryMode),
+    ...(input.scanType ? { scan_type: input.scanType } : {}),
   }
 
   const response = await AuditApiService.runAnalyticsPresenceAudit(
