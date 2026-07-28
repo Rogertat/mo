@@ -510,7 +510,7 @@ export function GtmConfigureWizard({
     };
   }, [step, deployType, accountId, loadContainers]);
 
-  const handleNext = () => {
+  const handleNext = async () => {
     if (step === 2) {
       if (!accountId.trim()) {
         toast({
@@ -534,7 +534,10 @@ export function GtmConfigureWizard({
           });
           return;
         }
-      } else if (!containerName.trim()) {
+        setStep(4);
+        return;
+      }
+      if (!containerName.trim()) {
         toast({
           title: "Container name required",
           description: "Enter a container name to create or reuse.",
@@ -542,7 +545,48 @@ export function GtmConfigureWizard({
         });
         return;
       }
-      setStep(4);
+      setIsBusy(true);
+      try {
+        const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/resolve-container`, {
+          method: "POST",
+          headers: getAuthRequestHeaders(),
+          body: JSON.stringify({
+            ...credsBody,
+            account_id: accountId.trim(),
+            container_name: containerName.trim(),
+            deploy_type: deployType,
+            tagging_server_url: deployType === "server" ? serverTaggingUrl.trim() : "",
+          }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(
+            typeof data.detail === "string" ? data.detail : "Failed to create or reuse container"
+          );
+        }
+        const resolvedId = String(data.container_id || "").trim();
+        if (!resolvedId) {
+          throw new Error("Container resolved but container_id is missing");
+        }
+        setContainerId(resolvedId);
+        if (data.name) setContainerName(String(data.name));
+        setContainerMode("existing");
+        toast({
+          title: data.created ? "Container created" : "Container ready",
+          description: data.created
+            ? `Created container "${data.name || containerName}" (${resolvedId}).`
+            : `Using existing container "${data.name || containerName}" (${resolvedId}).`,
+        });
+        setStep(4);
+      } catch (error) {
+        toast({
+          title: "Container setup failed",
+          description: error instanceof Error ? error.message : "Could not create container",
+          variant: "destructive",
+        });
+      } finally {
+        setIsBusy(false);
+      }
       return;
     }
 
@@ -556,7 +600,10 @@ export function GtmConfigureWizard({
           });
           return;
         }
-      } else if (!workspaceName.trim()) {
+        setStep(5);
+        return;
+      }
+      if (!workspaceName.trim()) {
         toast({
           title: "Workspace name required",
           description: "Enter a workspace name to create or reuse.",
@@ -564,7 +611,55 @@ export function GtmConfigureWizard({
         });
         return;
       }
-      setStep(5);
+      if (!containerId.trim()) {
+        toast({
+          title: "Container required",
+          description: "Select or create a GTM container before creating a workspace.",
+          variant: "destructive",
+        });
+        return;
+      }
+      setIsBusy(true);
+      try {
+        const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/resolve-workspace`, {
+          method: "POST",
+          headers: getAuthRequestHeaders(),
+          body: JSON.stringify({
+            ...credsBody,
+            account_id: accountId.trim(),
+            container_id: containerId.trim(),
+            workspace_name: workspaceName.trim(),
+          }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(
+            typeof data.detail === "string" ? data.detail : "Failed to create or reuse workspace"
+          );
+        }
+        const resolvedId = String(data.workspace_id || "").trim();
+        if (!resolvedId) {
+          throw new Error("Workspace resolved but workspace_id is missing");
+        }
+        setWorkspaceId(resolvedId);
+        if (data.name) setWorkspaceName(String(data.name));
+        setWorkspaceMode("existing");
+        toast({
+          title: data.created ? "Workspace created" : "Workspace ready",
+          description: data.created
+            ? `Created workspace "${data.name || workspaceName}" (${resolvedId}).`
+            : `Using existing workspace "${data.name || workspaceName}" (${resolvedId}).`,
+        });
+        setStep(5);
+      } catch (error) {
+        toast({
+          title: "Workspace setup failed",
+          description: error instanceof Error ? error.message : "Could not create workspace",
+          variant: "destructive",
+        });
+      } finally {
+        setIsBusy(false);
+      }
       return;
     }
 
@@ -599,10 +694,10 @@ export function GtmConfigureWizard({
     created_at: new Date().toISOString(),
     gtm_deploy_type: deployType,
     gtm_account_id: accountId.trim(),
-    gtm_container_id: containerMode === "existing" ? containerId.trim() : "",
-    gtm_container_name: containerMode === "new" ? containerName.trim() : "",
-    gtm_workspace_id: workspaceMode === "existing" ? workspaceId.trim() : "",
-    gtm_workspace_name: workspaceMode === "new" ? workspaceName.trim() : "",
+    gtm_container_id: containerId.trim(),
+    gtm_container_name: containerName.trim(),
+    gtm_workspace_id: workspaceId.trim(),
+    gtm_workspace_name: workspaceName.trim(),
     gtm_client_id: clientId.trim(),
     gtm_client_secret: clientSecret.trim(),
     gtm_refresh_token: refreshToken.trim(),
@@ -623,10 +718,10 @@ export function GtmConfigureWizard({
           clientSecret: clientSecret.trim(),
           refreshToken: refreshToken.trim(),
           accountId: accountId.trim(),
-          containerId: containerMode === "existing" ? containerId.trim() : "",
-          containerName: containerMode === "new" ? containerName.trim() : "",
-          workspaceId: workspaceMode === "existing" ? workspaceId.trim() : "",
-          workspaceName: workspaceMode === "new" ? workspaceName.trim() : "",
+          containerId: containerId.trim(),
+          containerName: containerName.trim(),
+          workspaceId: workspaceId.trim(),
+          workspaceName: workspaceName.trim(),
           measurementId: measurementId.trim(),
           deployType,
           webContainerPublicId: deployType === "server" ? webContainerPublicId.trim() : "",
@@ -719,9 +814,9 @@ export function GtmConfigureWizard({
             {step === 2 &&
               "Select the Tag Manager account that owns your containers. Loaded automatically after OAuth."}
             {step === 3 &&
-              "Choose an existing container or provide a name to create or reuse one at save time."}
+              "Choose an existing container or provide a name to create or reuse one when you click Next."}
             {step === 4 &&
-              "Choose an existing workspace or provide a name to create or reuse one at save time."}
+              "Choose an existing workspace or provide a name to create or reuse one when you click Next."}
             {step === 5 &&
               (deployType === "server"
                 ? "Server-side GTM needs a GA4 measurement ID, an allowed web container, and optionally a tagging server URL."
@@ -909,9 +1004,8 @@ export function GtmConfigureWizard({
               </RadioGroup>
               {containerMode === "new" ? (
                 <p className="text-xs text-muted-foreground">
-                  Workspace listing is available after an existing container is selected. When
-                  creating a container by name, provide a workspace name to create or reuse at save
-                  time.
+                  After the container is created on the previous step, enter a workspace name here
+                  and click Next to create or reuse it in GTM.
                 </p>
               ) : null}
               {workspaceMode === "existing" ? (
@@ -1131,8 +1225,8 @@ export function GtmConfigureWizard({
               </Button>
             )
           ) : step < 6 ? (
-            <Button type="button" onClick={handleNext} disabled={isBusy}>
-              Next
+            <Button type="button" onClick={() => void handleNext()} disabled={isBusy}>
+              {isBusy && (step === 3 || step === 4) ? "Working…" : "Next"}
               <ArrowRight className="w-4 h-4 ml-2" />
             </Button>
           ) : (

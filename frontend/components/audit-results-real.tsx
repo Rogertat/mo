@@ -114,7 +114,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { AutoTagConfigureForm } from "@/components/auto-tag-configure-form"
-import { disconnectGtmByProject, getAutotagByProject } from "@/lib/api/autotag-api"
+import { getAutotagByProject } from "@/lib/api/autotag-api"
 import {
   isDirectDeployAllowed,
   shouldQueueDeployRequests,
@@ -214,7 +214,6 @@ import { describeDeployRequest, isTerminalRunState } from "@/lib/approvals-statu
 import { isApprovalEnabled } from "@/lib/approval-mode"
 import { useVisibleInterval } from "@/hooks/use-visible-interval"
 import {
-  clearGtmSessionData,
   GTM_CONNECT_RESUME_PARAM,
   hasGtmOAuthPendingForProject,
   peekGtmOAuthResumeProjectId,
@@ -716,8 +715,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     if (!pid || typeof window === "undefined") return false
     return shouldResumeGtmConnectDialog(pid)
   })
-  const [gtmDisconnectOpen, setGtmDisconnectOpen] = useState(false)
-  const [gtmDisconnecting, setGtmDisconnecting] = useState(false)
   const [gtmSetupPhase, setGtmSetupPhase] = useState<"credentials" | "configuration" | "saved">(() => {
     const pid = resolveEffectiveProjectId(projectId)
     if (!pid || typeof window === "undefined") return "credentials"
@@ -3997,22 +3994,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     rollingBackRowKey,
   ])
 
-  const handleDisconnectGtm = React.useCallback(async () => {
-    if (!projectId || gtmDisconnecting) return
-    setGtmDisconnecting(true)
-    try {
-      await disconnectGtmByProject(projectId)
-      clearGtmSessionData()
-      setDeployConfigured(false)
-      setSelectedIssuesByUrl({})
-      setGtmDisconnectOpen(false)
-    } catch (err) {
-      console.error("Failed to disconnect GTM:", err)
-    } finally {
-      setGtmDisconnecting(false)
-    }
-  }, [projectId, gtmDisconnecting])
-
   const rowFilterMeta = React.useMemo(() => {
     const issueTypes = new Set<string>()
     const healChannelTypes = new Set<string>()
@@ -4413,30 +4394,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           )}
         </DialogContent>
       </Dialog>
-
-      <AlertDialog open={gtmDisconnectOpen} onOpenChange={setGtmDisconnectOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Disconnect GTM?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This removes the saved GTM connection for this project. Auto Heal will be disabled until you connect GTM again.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={gtmDisconnecting}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-red-600 hover:bg-red-700"
-              disabled={gtmDisconnecting}
-              onClick={(e) => {
-                e.preventDefault()
-                void handleDisconnectGtm()
-              }}
-            >
-              {gtmDisconnecting ? "Disconnecting…" : "Disconnect GTM"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
 
       <AlertDialog
         open={rollbackConfirmOpen}
@@ -5191,34 +5148,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               size="sm"
               variant="outline"
               className={
-                deployConfigured && deployPlatform === "gtm"
-                  ? "shrink-0 gap-1.5 border-red-200 text-red-700 hover:bg-red-50"
-                  : deployConfigured
-                    ? "shrink-0 gap-1.5 border-gray-200 text-gray-700 hover:bg-gray-50"
-                    : "shrink-0 gap-1.5 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+                deployConfigured
+                  ? "shrink-0 gap-1.5 border-gray-200 text-gray-700 hover:bg-gray-50"
+                  : "shrink-0 gap-1.5 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
               }
-              disabled={gtmDisconnecting}
               title={
                 deployConfigured
-                  ? deployPlatform === "gtm"
-                    ? "Remove saved GTM connection for this project"
-                    : `Update ${deployPlatformLabel(deployPlatform)} connection`
+                  ? `Update ${deployPlatformLabel(deployPlatform)} connection`
                   : healConnectDisabledTitle
               }
               onClick={() => {
-                if (deployConfigured && deployPlatform === "gtm") {
-                  setGtmDisconnectOpen(true)
-                  return
-                }
                 handleConnectDeploy()
               }}
             >
               <Sparkles className="h-3.5 w-3.5" aria-hidden />
-              {deployConnectButtonLabel(
-                deployConfigured,
-                deployPlatform,
-                gtmDisconnecting
-              )}
+              {deployConnectButtonLabel(deployConfigured, deployPlatform)}
             </Button>
           </div>
         ) : null}
