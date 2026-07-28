@@ -190,6 +190,32 @@ def test_validate_configured_report_suites_on_launch_property_passes_when_aligne
             "staging-rsid",
             "prod-rsid",
             accounts,
+            analytics_extension_present=True,
+        )
+        is None
+    )
+
+
+def test_validate_configured_report_suites_blocks_empty_accounts_when_extension_present():
+    message = validate_configured_report_suites_on_launch_property(
+        "dev-rsid",
+        "staging-rsid",
+        "prod-rsid",
+        {"development": set(), "staging": set(), "production": set()},
+        analytics_extension_present=True,
+    )
+    assert message is not None
+    assert "no report suite" in message.lower()
+
+
+def test_validate_configured_report_suites_allows_empty_accounts_before_extension_install():
+    assert (
+        validate_configured_report_suites_on_launch_property(
+            "dev-rsid",
+            "staging-rsid",
+            "prod-rsid",
+            {},
+            analytics_extension_present=False,
         )
         is None
     )

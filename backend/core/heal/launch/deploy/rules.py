@@ -473,11 +473,10 @@ async def create_rules(
                 )
 
         global_event_name = resolve_global_page_event_name(rules)
-        from core.platform.launch.rule_components import is_pageload_trigger
+        from core.platform.launch.rule_components import collect_pageload_rules
 
-        batch_has_pageload = any(
-            is_pageload_trigger((rule or {}).get("trigger_type")) for rule in (rules or [])
-        )
+        pageload_rules = collect_pageload_rules(rules)
+        batch_has_pageload = bool(pageload_rules)
 
         async def _publish_existing_page_beacon_rule() -> Optional[Dict[str, Any]]:
             """
@@ -490,8 +489,8 @@ async def create_rules(
             Always force-enable the rule before publish — a disabled page beacon
             in the library leaves Omnibug empty even when Send Beacon components exist.
 
-            Also ensures Set Variables pageName (adobe_page_view proof) via the
-            ensure_global_page_view_send_beacon repair path.
+            Also ensures Set Variables pageName + merged pageload eVars/events/props
+            (adobe_page_view proof + Phase 3 carriage) via ensure_global_page_view_send_beacon.
             """
             page_rule = await service.ensure_global_page_view_send_beacon(
                 client,
@@ -505,6 +504,7 @@ async def create_rules(
                 credentials=credentials,
                 data_elements_map=data_elements_map,
                 deploy_manifest=deploy_manifest,
+                pageload_rules=pageload_rules,
             )
             if page_rule is None:
                 page_rule = await service.find_page_send_beacon_rule(
@@ -621,6 +621,7 @@ async def create_rules(
                     global_event_name,
                     data_elements_map=data_elements_map,
                     deploy_manifest=deploy_manifest,
+                    pageload_rules=pageload_rules,
                 )
                 if not global_rule:
                     global_rule = await service.ensure_global_page_view_send_beacon(
@@ -635,6 +636,7 @@ async def create_rules(
                         credentials=credentials,
                         data_elements_map=data_elements_map,
                         deploy_manifest=deploy_manifest,
+                        pageload_rules=pageload_rules,
                     )
                     if global_rule:
                         logger.info(

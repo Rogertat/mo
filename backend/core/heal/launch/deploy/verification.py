@@ -110,12 +110,15 @@ async def verify_analytics_report_suites_for_heal(
         credentials,
         prop_id,
     )
-    property_rsids = extract_launch_analytics_report_suite_accounts(extension_rows)
+    from core.platform.launch.integrity import analytics_extension_present_in_rows
+
+    property_accounts = extract_launch_analytics_report_suite_accounts(extension_rows)
     mismatch_error = validate_configured_report_suites_on_launch_property(
-        property_rsids,
-        report_suite_dev=report_suite_dev,
-        report_suite_staging=report_suite_staging,
-        report_suite_prod=report_suite_prod,
+        report_suite_dev,
+        report_suite_staging,
+        report_suite_prod,
+        property_accounts,
+        analytics_extension_present=analytics_extension_present_in_rows(extension_rows),
     )
     if mismatch_error:
         raise HTTPException(status_code=400, detail=mismatch_error)

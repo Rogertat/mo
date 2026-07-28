@@ -493,3 +493,141 @@ def test_site_push_plus_requested_injection_is_blocked():
     )
     assert decision["trigger_mode"] == "blocked"
     assert decision["trigger_mode_reason"] == "site_observed_injection_conflict"
+
+
+def test_cdp_page_load_define_goals_uses_listen_without_css_selector():
+    """Reproduce production blocker: page_load + define_goals must not require Click CSS."""
+    contract = contract_from_dict(
+        {
+            "interaction_filter_key": "page_load",
+            "platform": "adobe_launch",
+            "datalayer_event_name": "pageLoad",
+            "datalayer_root": "page",
+            "event_trigger_type": "Page Load",
+            "beacon_type": "page",
+            "required_field_paths": ["page.pageName"],
+            "expected_datalayer_push": {"event": "pageLoad", "page": {"pageName": ""}},
+            "provenance": {
+                "contract_source": "define_goals",
+                "publish_authorized": False,
+            },
+        }
+    )
+    assert contract is not None
+    row = {
+        "scenario_id": "cdp_launch_page_load",
+        "gap_code": "missing_tracking",
+        "interaction_filter_key": "page_load",
+        "event_name_approved": True,
+        "data_layer_namespace": "adobeDataLayer",
+        "duplicate_risk_preflight": {"passed": True},
+        "element_metadata": {"engine": "nodriver_cdp"},
+        "contract_provenance": {
+            "contract_source": "define_goals",
+            "publish_authorized": False,
+        },
+    }
+    decision = decide_trigger_mode(row, contract, {"engine": "nodriver_cdp"})
+    assert decision["trigger_mode"] == "listen"
+    assert decision["trigger_mode_reason"] == "approved_page_load_listen"
+    assert decision["trigger_mode_inputs"]["selector_approved"] is False
+
+
+def test_page_load_define_goals_still_requires_event_approval():
+    contract = contract_from_dict(
+        {
+            "interaction_filter_key": "page_load",
+            "platform": "adobe_launch",
+            "datalayer_event_name": "",
+            "datalayer_root": "page",
+            "event_trigger_type": "Page Load",
+            "beacon_type": "page",
+            "required_field_paths": ["page.pageName"],
+            "expected_datalayer_push": {"event": "pageLoad"},
+            "provenance": {"contract_source": "define_goals"},
+        }
+    )
+    assert contract is not None
+    decision = decide_trigger_mode(
+        {
+            "gap_code": "missing_tracking",
+            "interaction_filter_key": "page_load",
+            "data_layer_namespace": "adobeDataLayer",
+        },
+        contract,
+        {},
+    )
+    assert decision["trigger_mode"] == "blocked"
+    assert decision["trigger_mode_reason"] == "event_name_not_approved"
+
+
+def test_build_plan_authorizes_cdp_page_load_trigger_mode():
+    from core.heal.launch.core.deploy_plan import build_adobe_deploy_plan
+
+    goals = [
+        {
+            "goal_name": "Engagement",
+            "kpi_categories": [
+                {
+                    "kpi_category_name": "Page Load",
+                    "kpis": [
+                        {
+                            "kpi_name": "Page Load",
+                            "dimensions": [
+                                {
+                                    "dimension_name": "Page Name",
+                                    "evars": [
+                                        {
+                                            "evar_name": "eVar1",
+                                            "data_layer_path": ["page.pageName"],
+                                        }
+                                    ],
+                                }
+                            ],
+                            "metrics": [
+                                {
+                                    "metric_name": "Page Load",
+                                    "events": [
+                                        {
+                                            "datalayer_event_name": "pageLoad",
+                                            "datalayer_path": ["page.pageName"],
+                                            "event_trigger_type": "Pageload",
+                                        }
+                                    ],
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+    ]
+    plan = build_adobe_deploy_plan(
+        {"goals": goals},
+        {
+            "scenario_ids": ["cdp_launch_page_load"],
+            "heal_rows": [
+                {
+                    "scenario_id": "cdp_launch_page_load",
+                    "category": "Tag Presence Audit",
+                    "source_url": "https://xerabank.xerago.com/about.html",
+                    "interaction_filter_key": "page_load",
+                    "gap_code": "missing_tracking",
+                    "element_metadata": {"engine": "nodriver_cdp"},
+                    "status": "FAIL",
+                }
+            ],
+            "define_goals_contract_confirmed": True,
+            "original_audit_id": 728,
+            "audit_session_id": "audit_session_page_load",
+        },
+    )
+    assert plan["provenance_validation"]["publish_authorized"] is True
+    trigger = plan["trigger_mode_validation"]
+    assert trigger["publish_authorized"] is True
+    assert not trigger.get("blockers")
+    assert any(
+        d.get("trigger_mode") == "listen"
+        and d.get("trigger_mode_reason") == "approved_page_load_listen"
+        for d in trigger.get("decisions") or []
+    )

@@ -36,11 +36,11 @@ from core.platform.launch.rule_components import (
     build_global_page_set_variables_settings,
     build_rule_component_payloads,
     components_for_deploy_manifest,
-    components_include_page_name_set_variables,
     DELEGATE_DATALAYER_PUSH,
     DELEGATE_SET_VARIABLES,
     GLOBAL_PAGE_INFO_TITLE_DE_NAME,
     CORE_PAGE_INFO_DELEGATE,
+    global_page_tracker_covers_desired,
     inspect_rule_send_beacon_structure,
     interaction_rule_requires_send_beacon,
     is_pageload_trigger as _is_pageload_trigger,
@@ -1169,6 +1169,112 @@ class AutotagService:
                                 elements.append(element_payload)
                                 counter += 1
                                 logger.info(f"        Created data element: {element_name} with path: {path}")
+
+                        # Phase 2 — props (cN): create DEs + map like eVars.
+                        properties = (
+                            dimension.get("properties")
+                            or dimension.get("props")
+                            or []
+                        )
+                        logger.info(
+                            "        Found %s properties in dimension %s",
+                            len(properties) if isinstance(properties, list) else 0,
+                            dimension_idx + 1,
+                        )
+                        # Prefer first eVar path on the same dimension when prop path is absent.
+                        sibling_evar_path = ""
+                        for evar in evars if isinstance(evars, list) else []:
+                            if not isinstance(evar, dict):
+                                continue
+                            sibling_raw = coerce_first_path(
+                                evar.get("data_layer_path") or evar.get("datalayer_path")
+                            )
+                            sibling_evar_path = _normalize_datalayer_path(
+                                sibling_raw,
+                                dimension_name=dimension_name or "",
+                            )
+                            if sibling_evar_path:
+                                break
+
+                        for prop_idx, prop in enumerate(properties if isinstance(properties, list) else []):
+                            if not isinstance(prop, dict):
+                                continue
+                            prop_name = str(
+                                prop.get("property_name")
+                                or prop.get("prop_name")
+                                or prop.get("name")
+                                or prop.get("adobe_analytics_name")
+                                or ""
+                            ).strip()
+                            logger.info(
+                                "        Processing prop %s: %s",
+                                prop_idx + 1,
+                                prop_name or "Unnamed",
+                            )
+                            if not prop_name:
+                                continue
+
+                            prop_scope = "Global"
+                            metrics = kpi.get("metrics", [])
+                            for metric in metrics if isinstance(metrics, list) else []:
+                                for event in (metric.get("events") or []) if isinstance(metric, dict) else []:
+                                    if isinstance(event, dict) and event.get("event_scope"):
+                                        prop_scope = event.get("event_scope")
+                                        break
+                                if prop_scope != "Global":
+                                    break
+
+                            metric_scenario_ids = {
+                                str((metric.get("metadata") or {}).get("scenario_id") or "").strip()
+                                for metric in (metrics if isinstance(metrics, list) else [])
+                                if isinstance(metric, dict)
+                                and isinstance(metric.get("metadata"), dict)
+                                and str((metric.get("metadata") or {}).get("scenario_id") or "").strip()
+                            }
+
+                            raw_path = coerce_first_path(
+                                prop.get("data_layer_path")
+                                or prop.get("datalayer_path")
+                                or prop.get("path")
+                                or prop.get("Path")
+                            )
+                            resolved_path = _normalize_datalayer_path(
+                                raw_path,
+                                dimension_name=dimension_name or "",
+                            )
+                            if not resolved_path and sibling_evar_path:
+                                resolved_path = sibling_evar_path
+                            if not resolved_path:
+                                logger.warning(
+                                    "        Skipping prop %s on dimension %s: missing data_layer_path",
+                                    prop_name,
+                                    dimension_name,
+                                )
+                                continue
+
+                            element_name = self.generate_data_element_name(
+                                dimension_name, prop_scope, counter
+                            )
+                            simple_name = (dimension_name or "").replace(" ", "")
+                            element_payload = {
+                                "name": element_name,
+                                "simple_name": simple_name,
+                                "original_dimension_name": dimension_name,
+                                "path": resolved_path,
+                                "prop_name": prop_name,
+                                "kpi_name": kpi_name,
+                                "evar_scope": prop_scope,
+                                "settings": json.dumps({"path": resolved_path}),
+                            }
+                            if len(metric_scenario_ids) == 1:
+                                element_payload["scenario_id"] = next(iter(metric_scenario_ids))
+                            elements.append(element_payload)
+                            counter += 1
+                            logger.info(
+                                "        Created prop data element: %s with path: %s",
+                                element_name,
+                                resolved_path,
+                            )
         
         logger.info(f"Extracted {len(elements)} data elements from XDR config")
         return elements
@@ -1279,8 +1385,9 @@ class AutotagService:
                                     ),
                                 }
 
-                            # Get associated dimensions and eVars for this metric/event
+                            # Get associated dimensions and eVars/props for this metric/event
                             associated_evars = []
+                            associated_props = []
                             dimensions = kpi.get('dimensions', [])
                             logger.info(f"          Found {len(dimensions)} dimensions for associated eVars")
 
@@ -1294,6 +1401,48 @@ class AutotagService:
                                         "kpi_name": kpi_name,
                                         "dimension_name": dimension.get('dimension_name', ''),
                                         "data_layer_path": evar.get('data_layer_path', [])
+                                    })
+
+                                properties = (
+                                    dimension.get("properties")
+                                    or dimension.get("props")
+                                    or []
+                                )
+                                sibling_evar_path = None
+                                for evar in evars if isinstance(evars, list) else []:
+                                    if isinstance(evar, dict) and (
+                                        evar.get("data_layer_path") or evar.get("datalayer_path")
+                                    ):
+                                        sibling_evar_path = (
+                                            evar.get("data_layer_path")
+                                            or evar.get("datalayer_path")
+                                        )
+                                        break
+                                for prop in properties if isinstance(properties, list) else []:
+                                    if not isinstance(prop, dict):
+                                        continue
+                                    prop_name = str(
+                                        prop.get("property_name")
+                                        or prop.get("prop_name")
+                                        or prop.get("name")
+                                        or prop.get("adobe_analytics_name")
+                                        or ""
+                                    ).strip()
+                                    if not prop_name:
+                                        continue
+                                    prop_path = (
+                                        prop.get("data_layer_path")
+                                        or prop.get("datalayer_path")
+                                        or prop.get("path")
+                                        or prop.get("Path")
+                                        or sibling_evar_path
+                                        or []
+                                    )
+                                    associated_props.append({
+                                        "name": prop_name,
+                                        "kpi_name": kpi_name,
+                                        "dimension_name": dimension.get("dimension_name", ""),
+                                        "data_layer_path": prop_path,
                                     })
 
                             metric_meta = metric.get('metadata') if isinstance(metric.get('metadata'), dict) else {}
@@ -1310,6 +1459,7 @@ class AutotagService:
                                 "beacon_type": beacon_type,
                                 "link_settings": link_settings,
                                 "associated_evars": associated_evars,
+                                "associated_props": associated_props,
                                 "event_details": event.get('event_details'),
                                 "metric_id": metric.get('metric_id'),
                                 "event_id": event.get('event_id'),
@@ -4142,6 +4292,7 @@ class AutotagService:
     ) -> None:
         """Verify configured RSIDs against the connected Launch property before Analytics heal deploy."""
         from core.platform.launch.integrity import (
+            analytics_extension_present_in_rows,
             extract_launch_analytics_report_suite_accounts,
             validate_configured_report_suites_on_launch_property,
         )
@@ -4175,6 +4326,7 @@ class AutotagService:
             report_suite_staging,
             report_suite_prod,
             property_accounts,
+            analytics_extension_present=analytics_extension_present_in_rows(extension_rows),
         )
         if alignment_error:
             raise HTTPException(status_code=400, detail=alignment_error)
@@ -7988,9 +8140,71 @@ class AutotagService:
         analytics_id: str,
         components: List[Dict[str, Any]],
         data_elements_map: Optional[Dict[str, str]] = None,
+        pageload_rules: Optional[List[Dict[str, Any]]] = None,
     ) -> bool:
-        """Add Set Variables with pageName when the global page-view rule is missing it."""
-        if components_include_page_name_set_variables(components):
+        """Ensure global page Set Variables has pageName + merged pageload eVars/events/props."""
+        desired_settings = build_global_page_set_variables_settings(
+            data_elements_map,
+            pageload_rules=pageload_rules,
+        )
+
+        existing_set_vars: Optional[Dict[str, Any]] = None
+        for component in components or []:
+            if not isinstance(component, dict):
+                continue
+            attrs = (
+                component.get("attributes")
+                if isinstance(component.get("attributes"), dict)
+                else {}
+            )
+            if attrs.get("delegate_descriptor_id") != DELEGATE_SET_VARIABLES:
+                continue
+            existing_set_vars = component
+            break
+
+        if existing_set_vars is not None:
+            attrs = (
+                existing_set_vars.get("attributes")
+                if isinstance(existing_set_vars.get("attributes"), dict)
+                else {}
+            )
+            if global_page_tracker_covers_desired(attrs.get("settings"), desired_settings):
+                return True
+            component_id = str(existing_set_vars.get("id") or "").strip()
+            if not component_id:
+                logger.error(
+                    "Global page Set Variables component missing id on rule %s",
+                    rule_id,
+                )
+                return False
+            patch_payload = {
+                "data": {
+                    "id": component_id,
+                    "type": "rule_components",
+                    "attributes": {
+                        "settings": json.dumps(desired_settings),
+                        "order": 0,
+                    },
+                }
+            }
+            patch_response = await self._reactor_request(
+                client,
+                "PATCH",
+                f"{self.base_url}/rule_components/{component_id}",
+                json=patch_payload,
+                headers=headers,
+            )
+            if patch_response.status_code not in (200, 201):
+                logger.error(
+                    "Failed to merge pageload metrics into global page Set Variables %s: %s",
+                    component_id,
+                    patch_response.text,
+                )
+                return False
+            logger.info(
+                "Merged pageload eVars/events/props into global page Set Variables on rule %s",
+                rule_id,
+            )
             return True
 
         set_vars_payload = {
@@ -7999,9 +8213,7 @@ class AutotagService:
                     "delegate_descriptor_id": DELEGATE_SET_VARIABLES,
                     "name": "set-variables",
                     "order": 0,
-                    "settings": json.dumps(
-                        build_global_page_set_variables_settings(data_elements_map)
-                    ),
+                    "settings": json.dumps(desired_settings),
                 },
                 "relationships": {
                     "extension": {
@@ -8017,7 +8229,7 @@ class AutotagService:
         )
         if set_response.status_code not in (200, 201):
             logger.error(
-                "Failed to add Set Variables (pageName) on global page-view rule %s: %s",
+                "Failed to add Set Variables (pageName + metrics) on global page-view rule %s: %s",
                 rule_id,
                 set_response.text,
             )
@@ -8061,7 +8273,7 @@ class AutotagService:
                 )
 
         logger.info(
-            "Added Set Variables with pageName on global page-view rule %s",
+            "Added Set Variables with pageName + merged pageload metrics on global page-view rule %s",
             rule_id,
         )
         return True
@@ -8080,10 +8292,11 @@ class AutotagService:
         credentials: Optional[AdobeCredentials] = None,
         data_elements_map: Optional[Dict[str, str]] = None,
         deploy_manifest: Optional[Dict[str, Any]] = None,
+        pageload_rules: Optional[List[Dict[str, Any]]] = None,
     ) -> Optional[Dict[str, Any]]:
         """
         Repair an existing named global page-view rule that is missing Send Beacon
-        and/or Set Variables pageName.
+        and/or Set Variables pageName (+ merged pageload eVars/events/props).
 
         Used when create_global_page_view_rule fails because the rule name already
         exists, but the rule has no type=page Send Beacon (append-only / empty).
@@ -8169,9 +8382,10 @@ class AutotagService:
                 analytics_id=str(analytics_id),
                 components=components,
                 data_elements_map=data_elements_map,
+                pageload_rules=pageload_rules,
             )
             logger.info(
-                "Global page-view rule %s already has page Send Beacon — ensured pageName.",
+                "Global page-view rule %s already has page Send Beacon — ensured pageName + metrics.",
                 rule_id,
             )
             enabled_rule, _ = await ensure_launch_resource_enabled_for_heal(
@@ -8232,7 +8446,10 @@ class AutotagService:
                     "name": "set-variables",
                     "order": 0,
                     "settings": json.dumps(
-                        build_global_page_set_variables_settings(data_elements_map)
+                        build_global_page_set_variables_settings(
+                            data_elements_map,
+                            pageload_rules=pageload_rules,
+                        )
                     ),
                 },
                 "relationships": {
@@ -8329,7 +8546,8 @@ class AutotagService:
                                          global_page_event_name: str = "pageLoad",
                                          *,
                                          data_elements_map: Optional[Dict[str, str]] = None,
-                                         deploy_manifest: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                                         deploy_manifest: Optional[Dict[str, Any]] = None,
+                                         pageload_rules: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
         """Create global Page View Rule Using API based on Postman collection"""
         logger.info("Creating global Page View Rule Using API")
 
@@ -8413,7 +8631,7 @@ class AutotagService:
         else:
             logger.info("Global rule event component created successfully")
 
-        # 2. Set Variables — pageName (required for adobe_page_view proof)
+        # 2. Set Variables — pageName + merged pageload eVars/events/props
         set_vars_payload = {
             "data": {
                 "attributes": {
@@ -8421,7 +8639,10 @@ class AutotagService:
                     "name": "set-variables",
                     "order": 0,
                     "settings": json.dumps(
-                        build_global_page_set_variables_settings(data_elements_map)
+                        build_global_page_set_variables_settings(
+                            data_elements_map,
+                            pageload_rules=pageload_rules,
+                        )
                     ),
                 },
                 "relationships": {
@@ -8451,7 +8672,9 @@ class AutotagService:
                 set_response.text,
             )
             return None
-        logger.info("Global rule Set Variables (pageName) component created successfully")
+        logger.info(
+            "Global rule Set Variables (pageName + merged pageload metrics) component created successfully"
+        )
         
         # 3. Create Send Beacon Action
         send_beacon_payload = {
@@ -9694,22 +9917,25 @@ async def execute_implementation(
         data_elements_to_create = autotag_service.extract_data_elements(deploy_xdr_config)
         logger.info(f"Extracted {len(data_elements_to_create)} data elements for implementation {implementation_id}")
 
-        # Create a map for quick lookup: evar_name -> full_data_element_name
+        # Create a map for quick lookup: eVar/prop name -> full_data_element_name
         # The 'name' field in data_elements_to_create contains the full name like "01|Global|FormName"
-        # The 'evar_name' is the friendly name like "eVar41"
+        # The 'evar_name' / 'prop_name' is the friendly name like "eVar41" / "prop1"
         from core.platform.launch.rule_components import data_element_map_key
 
         data_elements_map: Dict[str, str] = {}
         for de in data_elements_to_create:
-            evar_name = de.get("evar_name")
             de_name = de.get("name")
-            if not evar_name or not de_name:
+            if not de_name:
                 continue
             kpi_name = str(de.get("kpi_name") or "").strip()
-            composite_key = data_element_map_key(kpi_name, str(evar_name))
-            data_elements_map[composite_key] = de_name
-            if composite_key != str(evar_name):
-                data_elements_map.setdefault(str(evar_name), de_name)
+            for key_field in ("evar_name", "prop_name"):
+                var_name = de.get(key_field)
+                if not var_name:
+                    continue
+                composite_key = data_element_map_key(kpi_name, str(var_name))
+                data_elements_map[composite_key] = de_name
+                if composite_key != str(var_name):
+                    data_elements_map.setdefault(str(var_name), de_name)
         logger.info(f"Generated data elements map: {data_elements_map}")
 
         if not data_elements_to_create:
