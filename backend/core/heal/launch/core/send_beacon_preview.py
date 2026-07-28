@@ -17,6 +17,7 @@ from core.heal.launch.core.launch_rule_scope import rule_deploy_action_summary
 from core.platform.launch.rule_components import (
     build_rule_component_payloads,
     build_send_beacon_settings,
+    data_element_map_key,
     rule_requires_send_beacon,
     summarize_heal_send_beacon_plan,
     validate_analytics_mapping_completeness,
@@ -58,11 +59,20 @@ def preview_adobe_send_beacon_heal(
     deploy_xdr_config = {**scoped}
     rules = extract_rules(deploy_xdr_config)
     data_elements = extract_data_elements(deploy_xdr_config)
-    data_elements_map = {
-        str(item.get("evar_name") or "").strip(): str(item.get("name") or "").strip()
-        for item in data_elements
-        if str(item.get("evar_name") or "").strip() and str(item.get("name") or "").strip()
-    }
+    data_elements_map: Dict[str, str] = {}
+    for item in data_elements:
+        de_name = str(item.get("name") or "").strip()
+        if not de_name:
+            continue
+        kpi_name = str(item.get("kpi_name") or "").strip()
+        for key_field in ("evar_name", "prop_name"):
+            var_name = str(item.get(key_field) or "").strip()
+            if not var_name:
+                continue
+            composite_key = data_element_map_key(kpi_name, var_name)
+            data_elements_map[composite_key] = de_name
+            if composite_key != var_name:
+                data_elements_map.setdefault(var_name, de_name)
     send_beacon_readiness_error = validate_rules_send_beacon_readiness(
         rules,
         global_page_beacon_exists=True,

@@ -152,6 +152,24 @@ def _site_push_matches_contract_event(
     return False
 
 
+def _is_page_load_interaction(
+    filter_key: str,
+    contract: TrackingContract,
+) -> bool:
+    """True for page-load / infrastructure heals (no Core Click selector)."""
+    key = str(filter_key or "").strip().lower()
+    if key in {"page_load", "pageload", "page_view", "pageview"}:
+        return True
+    if str(contract.beacon_type or "").strip().lower() == "page":
+        return True
+    from core.platform.launch.trigger_types import (
+        PAGELOAD_CANONICAL,
+        canonicalize_trigger_type,
+    )
+
+    return canonicalize_trigger_type(contract.event_trigger_type) == PAGELOAD_CANONICAL
+
+
 def decide_trigger_mode(
     row: Dict[str, Any],
     contract: TrackingContract,
@@ -227,6 +245,34 @@ def decide_trigger_mode(
             "trigger_mode": TRIGGER_MODE_LISTEN,
             "trigger_mode_reason": "site_observed_push",
             "contract_source": source,
+            "trigger_mode_inputs": inputs,
+        }
+
+    # Page-load / infrastructure heals deploy Library Loaded / data-layer listen
+    # rules. They never use Core Click inject, so CSS selector approval does not
+    # apply (CDP page-load rows often have only ``{engine: nodriver_cdp}``).
+    if _is_page_load_interaction(filter_key, contract):
+        if row.get("observed_pushes_ambiguous") is True:
+            reason = "ambiguous_observed_pushes"
+        elif not approved_event:
+            reason = "event_name_not_approved"
+        elif not namespace:
+            reason = "data_layer_namespace_unknown"
+        elif not contract.datalayer_event_name:
+            reason = "payload_contract_incomplete"
+        elif requested_mode == TRIGGER_MODE_INJECT:
+            reason = "site_observed_injection_conflict"
+        else:
+            return {
+                "trigger_mode": TRIGGER_MODE_LISTEN,
+                "trigger_mode_reason": "approved_page_load_listen",
+                "contract_source": source,
+                "trigger_mode_inputs": inputs,
+            }
+        return {
+            "trigger_mode": TRIGGER_MODE_BLOCKED,
+            "trigger_mode_reason": reason,
+            "contract_source": source or "legacy_unverified",
             "trigger_mode_inputs": inputs,
         }
 

@@ -152,12 +152,25 @@ def validate_configured_report_suites_on_launch_property(
     report_suite_staging: Optional[str],
     report_suite_prod: Optional[str],
     property_accounts: Dict[str, Set[str]],
+    *,
+    analytics_extension_present: bool = False,
 ) -> Optional[str]:
     """
   Compare Auto-Tag RSIDs with the connected Launch property's Analytics extension.
 
   When no Analytics extension is installed yet, only the required-field check applies.
+  When the extension is installed but has empty accounts, fail closed so beacons are
+  not published against an unconfigured AppMeasurement tracker.
   """
+    if analytics_extension_present and (
+        not property_accounts or not any(property_accounts.values())
+    ):
+        return (
+            "Adobe Analytics extension is installed but has no report suite IDs configured "
+            "for development/staging/production. Set RSIDs on the Analytics extension "
+            "(or in Auto-Tag configuration and re-sync) before Auto Heal."
+        )
+
     if not property_accounts or not any(property_accounts.values()):
         return None
 
@@ -182,6 +195,11 @@ def validate_configured_report_suites_on_launch_property(
         f"{', '.join(mismatches)}. "
         "Update report suite IDs in Auto-Tag configuration or align the Launch extension accounts."
     )
+
+
+def analytics_extension_present_in_rows(extension_rows: List[Dict[str, Any]]) -> bool:
+    """True when the property inventory includes an Adobe Analytics extension."""
+    return any(_is_adobe_analytics_extension_row(row) for row in (extension_rows or []))
 
 
 def format_analytics_discovery_error(response_status: int, response_text: str) -> str:
