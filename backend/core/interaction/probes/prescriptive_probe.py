@@ -12,8 +12,6 @@ from core.contract.comparator import (
     GAP_MISSING_DATALAYER,
     GAP_MISSING_TRACKING,
     GAP_NO_BLUEPRINT,
-    GAP_WRONG_BEACON_TYPE,
-    GAP_WRONG_EVENT,
     apply_comparison_to_scenario,
     build_cta_prescriptive_ui_details,
     build_scoped_prescriptive_ui_details,
@@ -1660,44 +1658,21 @@ def _downgrade_aep_cta_without_link_click_evidence(
     section: str = "",
     aep_hits: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """CTA without link-click XDM: Mistracked when Edge traffic arrived, else Dark Data."""
-    from util.aep_xdm_utils import aep_hits_have_page_view_evidence
-
-    hits = list(aep_hits or [])
-    has_edge_traffic = bool(hits)
-    # Wrong tracking present (page view / other Edge) → Mistracked; silence → Dark Data.
-    if has_edge_traffic:
-        scenario["status"] = "WARN"
-        scenario["gap_code"] = (
-            GAP_WRONG_BEACON_TYPE
-            if aep_hits_have_page_view_evidence(hits)
-            else GAP_WRONG_EVENT
-        )
-        scenario["details"] = describe_aep_cta_miss_reason(
-            [
-                {"url": str(h.get("url") or ""), "post_data": str(h.get("post_data") or "")}
-                for h in hits
-            ]
-        )
-        scenario["recommendation"] = (
-            "Replace page-view-only / wrong Edge tracking with AEP sendEvent "
-            "eventType=web.webinteraction.linkClicks and web.webInteraction.linkClicks.value=1 "
-            "on CTA clicks."
-        )
-        scenario["ui_details"] = build_cta_prescriptive_ui_details(
-            status="WARN",
-            gap_code=str(scenario["gap_code"]),
-            label=label,
-            section=section,
-            platform="aep_websdk",
-        )
-        return scenario
-
+    """CTA without link-click XDM is Dark Data — destination page-view/scroll is not mistracked."""
     scenario["status"] = "FAIL"
     scenario["gap_code"] = GAP_MISSING_TRACKING
     scenario["details"] = (
-        "No link-click XDM observed (web.webinteraction.linkClicks with linkClicks.value). "
-        "A destination page-view /ee call alone does not prove CTA click tracking."
+        describe_aep_cta_miss_reason(
+            [
+                {"url": str(h.get("url") or ""), "post_data": str(h.get("post_data") or "")}
+                for h in (aep_hits or [])
+            ]
+        )
+        if aep_hits
+        else (
+            "No link-click XDM observed (web.webinteraction.linkClicks with linkClicks.value). "
+            "A destination page-view /ee call alone does not prove CTA click tracking."
+        )
     )
     scenario["recommendation"] = (
         "Implement AEP sendEvent with eventType=web.webinteraction.linkClicks "
