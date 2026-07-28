@@ -259,6 +259,101 @@ def _tmp_upload_file() -> str:
     return str(path)
 
 
+# Technical Fix is not required for page view / generic scroll (product exception).
+_NO_TECHNICAL_FIX_KEYS: Set[str] = {"page_load", "scroll"}
+
+
+def _blueprint_platform_id(platform_id: str) -> str:
+    """Map canonical audit platform ids to tracking-blueprint platform keys."""
+    pid = normalize_platform_id(platform_id, default="")
+    if pid == PLATFORM_LAUNCH:
+        return "adobe_launch"
+    if pid == PLATFORM_GTM:
+        return "gtm"
+    if pid == PLATFORM_AEP_WEBSDK:
+        return "aep_websdk"
+    raw = str(platform_id or "").strip().lower()
+    if raw in {"adobe_launch", "gtm", "aep_websdk"}:
+        return raw
+    return "adobe_launch"
+
+
+def _element_context_for_contract(metadata: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    meta = metadata or {}
+    label = str(
+        meta.get("control_label")
+        or meta.get("text")
+        or meta.get("aria_label")
+        or ""
+    ).strip()
+    heading = str(
+        meta.get("section_heading")
+        or meta.get("nearest_heading")
+        or meta.get("heading")
+        or ""
+    ).strip()
+    return {
+        "text": label,
+        "control_label": label,
+        "aria_label": str(meta.get("aria_label") or label).strip(),
+        "href": str(meta.get("href") or "").strip(),
+        "nearest_heading": heading,
+        "placement_id": str(meta.get("placement_id") or "").strip(),
+        "tag": str(meta.get("tag") or "").strip(),
+        "class_name": str(meta.get("class_name") or "").strip(),
+    }
+
+
+def _attach_expected_contract(
+    row: Dict[str, Any],
+    *,
+    platform_id: str,
+    filter_key: str,
+    status: str,
+    metadata: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Attach blueprint expected_contract for Dark Data / Mistracked Technical Fix."""
+    status_u = str(status or "").strip().upper()
+    if status_u not in {"FAIL", "WARN"}:
+        return
+    key = str(filter_key or "").strip().lower()
+    if not key or key in _NO_TECHNICAL_FIX_KEYS:
+        return
+    if isinstance(row.get("expected_contract"), dict):
+        return
+    try:
+        from core.contract.generator import generate_contract
+
+        contract = generate_contract(
+            key,
+            _blueprint_platform_id(platform_id),
+            _element_context_for_contract(metadata),
+        )
+    except Exception:
+        logger.debug(
+            "CDP expected_contract lookup failed for %s/%s",
+            platform_id,
+            key,
+            exc_info=True,
+        )
+        return
+    if contract is None:
+        return
+    try:
+        payload = contract.to_api_dict()
+    except Exception:
+        return
+    scenario_id = str(row.get("scenario_id") or "").strip()
+    if scenario_id:
+        payload["scenario_id"] = scenario_id
+    row["expected_contract"] = payload
+    row["prescriptive_mode"] = True
+    if not str(row.get("expected_event_name") or "").strip():
+        event_name = str(payload.get("datalayer_event_name") or "").strip()
+        if event_name:
+            row["expected_event_name"] = event_name
+
+
 def _build_scenario(
     *,
     platform_id: str,
@@ -299,6 +394,13 @@ def _build_scenario(
     }
     if status == "INFO":
         row["gap_code"] = "interaction_not_on_page"
+    _attach_expected_contract(
+        row,
+        platform_id=platform_id,
+        filter_key=filter_key,
+        status=status,
+        metadata=metadata,
+    )
     return row
 
 
