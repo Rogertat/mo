@@ -54,6 +54,31 @@ CANONICAL_CONTROL_KEYS: Set[str] = {
     "hero_banner",
     "dropdown",
     "hover_dropdown",
+    "tabs",
+    "filters",
+    "popup",
+    "modal_interaction",
+    "side_drawer",
+    "category_selection",
+    "search",
+}
+
+# Discrete on-page controls (not page-level body scroll / page_load).
+_DISCRETE_CONTROL_ACTIONS: Set[str] = {
+    "click",
+    "click_nav",
+    "click_to_top",
+    "hover",
+    "fill",
+    "fill_submit",
+    "form",
+    "file",
+    "observe",
+    "video",
+    "gesture_swipe",
+    "gesture_pinch",
+    "gesture_pull",
+    "gesture_longpress",
 }
 
 PLATFORM_LABELS = {
@@ -122,16 +147,95 @@ def _payload_evidence(beacon: Optional[Dict[str, Any]]) -> List[str]:
     return lines[:8]
 
 
+def _norm_text(value: Any) -> str:
+    return " ".join(str(value or "").strip().lower().split())
+
+
+_STATE_CLASS_TOKENS = {
+    "visible",
+    "active",
+    "show",
+    "shown",
+    "hide",
+    "hidden",
+    "open",
+    "opened",
+    "closed",
+    "is-visible",
+    "is-active",
+    "is-open",
+    "is-hidden",
+}
+
+
+def _stable_class_tokens(control: Dict[str, Any]) -> str:
+    classes = _norm_text(control.get("class_name"))
+    tokens = {
+        tok
+        for tok in classes.replace(",", " ").split()
+        if tok and tok not in _STATE_CLASS_TOKENS
+    }
+    return " ".join(sorted(tokens))
+
+
 def _control_fingerprint(control: Dict[str, Any]) -> str:
+    """Stable identity for a DOM control across rediscovers / restamps."""
+    uid = _norm_text(control.get("audit_uid"))
+    if uid:
+        return f"uid:{uid}"
+    text = _norm_text(control.get("text") or control.get("aria_label"))
     parts = [
-        str(control.get("tag") or "").strip().lower(),
-        str(control.get("text") or "").strip().lower(),
-        str(control.get("heading") or "").strip().lower(),
-        str(control.get("href") or "").strip().lower(),
-        str(control.get("class_name") or "").strip().lower(),
-        str(control.get("placement_id") or "").strip().lower(),
+        _norm_text(control.get("tag")),
+        text,
+        _norm_text(control.get("href")),
+        _stable_class_tokens(control),
+        _norm_text(control.get("aria_label")),
     ]
     return "|".join(parts)
+
+
+def _control_claim_key(filter_key: str, control: Dict[str, Any]) -> str:
+    """Per-interaction soft identity used when audit_uid is unavailable (unit tests)."""
+    uid = _norm_text(control.get("audit_uid"))
+    if uid:
+        return f"{_norm_text(filter_key)}|uid:{uid}"
+    text = _norm_text(control.get("text") or control.get("aria_label"))
+    return "|".join(
+        [
+            _norm_text(filter_key),
+            _norm_text(control.get("tag")),
+            text,
+            _norm_text(control.get("href")),
+            _stable_class_tokens(control),
+        ]
+    )
+
+
+def _already_claimed(claimed: Dict[str, str], *keys: str) -> bool:
+    return any(bool(key) and key in claimed for key in keys)
+
+
+def _mark_claimed(claimed: Dict[str, str], owner_key: str, *keys: str) -> None:
+    for key in keys:
+        if key:
+            claimed[key] = owner_key
+
+
+def _dedupe_controls(controls: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    seen: Set[str] = set()
+    out: List[Dict[str, Any]] = []
+    for control in controls:
+        fingerprint = _control_fingerprint(control)
+        soft = _control_claim_key("", control)
+        token = fingerprint or soft
+        if token and token in seen:
+            continue
+        if token:
+            seen.add(token)
+            if soft and soft != token:
+                seen.add(soft)
+        out.append(control)
+    return out
 
 
 def _canonical_filter_key_for_control(spec_key: str, control: Dict[str, Any]) -> str:
@@ -422,6 +526,12 @@ async def _run_catalog_slice(
     specs = _catalog_specs_for_platform(platform, keys)
     label = PLATFORM_LABELS.get(platform, platform)
     claimed_controls: Dict[str, str] = {}
+    # Controls found under a broad selector but classified as a different key
+    # (e.g. button.back-to-top under button_click → click_to_top).
+    deferred_controls: Dict[str, List[Dict[str, Any]]] = {}
+
+    # Reveal lazy / sticky / floating widgets once so later discovers don't miss them.
+    await cdp_runtime.warm_page_for_catalog(tab)
 
     # page_load first from current bucket
     if "page_load" in keys:
@@ -516,10 +626,15 @@ async def _run_catalog_slice(
             max_items=_discover_cap(),
             require_visible=True,
         )
-        # Back-to-top often stays display:none / visibility:hidden until scroll JS runs;
-        # after prepare_discovery, still allow a hidden-DOM fallback so we don't mark
-        # a real control as Not Present across Adobe / GTM / AEP.
-        if not controls and spec.key == "click_to_top":
+        # Include controls previously found under another selector but classified as this key.
+        if deferred_controls.get(spec.key):
+            controls = list(controls) + list(deferred_controls.pop(spec.key) or [])
+        # Hidden-in-DOM fallback for discrete controls (sticky CTAs, drawers, tabs, etc.).
+        if (
+            not controls
+            and spec.action in _DISCRETE_CONTROL_ACTIONS
+            and str(spec.selector or "").strip().lower() not in {"body", "html"}
+        ):
             controls = await cdp_runtime.discover_by_selector(
                 tab,
                 css_selector=spec.selector,
@@ -527,6 +642,7 @@ async def _run_catalog_slice(
                 max_items=_discover_cap(),
                 require_visible=False,
             )
+        controls = _dedupe_controls(controls)
         if not controls:
             scenarios.append(
                 _build_scenario(
@@ -542,15 +658,24 @@ async def _run_catalog_slice(
             )
             continue
 
+        exercised = 0
         for control in controls:
             fingerprint = _control_fingerprint(control)
+            claim_key = _control_claim_key(spec.key, control)
             canonical_key = _canonical_filter_key_for_control(spec.key, control)
             if canonical_key != spec.key:
+                # Don't drop — hand off to the owning interaction key.
+                if canonical_key in CANONICAL_CONTROL_KEYS and canonical_key in keys:
+                    owner_claim = _control_claim_key(canonical_key, control)
+                    if not _already_claimed(
+                        claimed_controls, fingerprint, claim_key, owner_claim
+                    ):
+                        deferred_controls.setdefault(canonical_key, []).append(control)
                 continue
-            if fingerprint and claimed_controls.get(fingerprint):
+            if _already_claimed(claimed_controls, fingerprint, claim_key):
                 continue
-            if fingerprint:
-                claimed_controls[fingerprint] = spec.key
+            _mark_claimed(claimed_controls, spec.key, fingerprint, claim_key)
+            exercised += 1
             before = len(bucket)
             selector = str(control.get("selector") or "")
             name = str(control.get("text") or spec.label)
@@ -647,6 +772,101 @@ async def _run_catalog_slice(
                     )
                 )
             await cdp_runtime.restore_url_if_needed(tab, url)
+
+    # Second pass: exercise controls found under a broad selector but owned by another key
+    # whose own discover pass already finished (or missed them).
+    if deferred_controls:
+        specs_by_key = {s.key: s for s in specs}
+        for filter_key, pending in list(deferred_controls.items()):
+            spec = specs_by_key.get(filter_key)
+            if not spec or not pending:
+                continue
+            # Drop false "Not Present" row if we now have a real control for this key.
+            scenarios = [
+                row
+                for row in scenarios
+                if not (
+                    str(row.get("interaction_filter_key") or "") == filter_key
+                    and str(row.get("status") or "").upper() == "INFO"
+                    and str(row.get("gap_code") or "") == "interaction_not_on_page"
+                )
+            ]
+            for control in _dedupe_controls(pending):
+                fingerprint = _control_fingerprint(control)
+                claim_key = _control_claim_key(filter_key, control)
+                if _already_claimed(claimed_controls, fingerprint, claim_key):
+                    continue
+                _mark_claimed(claimed_controls, filter_key, fingerprint, claim_key)
+                before = len(bucket)
+                selector = str(control.get("selector") or "")
+                name = str(control.get("text") or spec.label)
+                heading = str(control.get("heading") or "")
+                ok = await _perform_action(tab, spec.action, selector, url)
+                if ok:
+                    await cdp_runtime.wait_for_platform_beacon(
+                        bucket, platform, _beacon_wait_s(), since=before
+                    )
+                    await cdp_runtime.drain_hooks(tab, bucket)
+                if not ok:
+                    scenarios.append(
+                        _build_scenario(
+                            platform_id=platform,
+                            page_url=url,
+                            filter_key=filter_key,
+                            title=f"{spec.label} - {name}",
+                            category=spec.category,
+                            status="FAIL",
+                            details=f"Could not exercise control '{name}'.",
+                            evidence=[],
+                            metadata={
+                                "control_label": name,
+                                "text": name,
+                                "section_heading": heading,
+                                "tag": str(control.get("tag") or ""),
+                                "href": str(control.get("href") or ""),
+                            },
+                            index=int(control.get("index") or 0),
+                        )
+                    )
+                    continue
+                if platform == PLATFORM_AEP_WEBSDK:
+                    status, detail, best = aep_verdict_for_window(
+                        filter_key, bucket[before:], control_label=name
+                    )
+                else:
+                    prefer = "any"
+                    if spec.action in ("click", "click_nav", "click_to_top"):
+                        prefer = "click"
+                    elif spec.action in ("scroll", "scroll_h"):
+                        prefer = "scroll"
+                    status, detail, best = _generic_platform_verdict(
+                        platform,
+                        bucket[before:],
+                        prefer=prefer,
+                        control_label=name,
+                    )
+                scenarios.append(
+                    _build_scenario(
+                        platform_id=platform,
+                        page_url=url,
+                        filter_key=filter_key,
+                        title=f"{spec.label} - {name}",
+                        category=spec.category,
+                        status=status,
+                        details=detail,
+                        evidence=_payload_evidence(best),
+                        metadata={
+                            "control_label": name,
+                            "text": name,
+                            "section_heading": heading,
+                            "tag": str(control.get("tag") or ""),
+                            "href": str(control.get("href") or ""),
+                        },
+                        index=int(control.get("index") or 0),
+                    )
+                )
+                await cdp_runtime.restore_url_if_needed(tab, url)
+        deferred_controls.clear()
 
     return scenarios
 

@@ -50,7 +50,9 @@ AEP_INTERACTION_SPECS: List[AepInteractionSpec] = [
         "Click Interactions",
         "click",
         "main a[href]:not([href^='tel:']):not([href*='wa.me']):not([href^='javascript:']), "
-        "article a[href]:not([href^='tel:']):not([href*='wa.me'])",
+        "article a[href]:not([href^='tel:']):not([href*='wa.me']), "
+        "section a[href]:not([href^='tel:']):not([href*='wa.me']):not([href^='#']), "
+        "footer a[href]:not([href^='tel:']):not([href*='wa.me']):not([href^='javascript:'])",
     ),
     AepInteractionSpec(
         "logo_home",
@@ -58,8 +60,9 @@ AEP_INTERACTION_SPECS: List[AepInteractionSpec] = [
         "Click Interactions",
         "click",
         "a.logo, .logo a, .navbar-brand, header a.navbar-brand, header a[href='/'], "
-        "header a[href$='index.html'], header a[href$='/home'], "
-        "a[aria-label*='home' i], a[aria-label*='logo' i], a[title*='home' i]",
+        "header a[href$='index.html'], header a[href$='/home'], header a[href='./'], "
+        "a[aria-label*='home' i], a[aria-label*='logo' i], a[title*='home' i], "
+        "header a:has(img[alt*='logo' i]), .navbar-brand:has(img)",
     ),
     AepInteractionSpec(
         "click_phone",
@@ -96,14 +99,16 @@ AEP_INTERACTION_SPECS: List[AepInteractionSpec] = [
         "Popup & Overlay Interactions",
         "click",
         "[data-modal], [data-popup], [data-bs-toggle='modal'], [data-toggle='modal'], "
-        "button[aria-haspopup='dialog']",
+        "button[aria-haspopup='dialog'], [data-target*='modal' i], [href*='#modal' i], "
+        "button[class*='modal' i], a[class*='popup' i]",
     ),
     AepInteractionSpec(
         "hero_banner",
         "Hero banner",
         "Media Interactions",
         "click",
-        ".hero a, .hero button, [class*='hero'] a, [class*='banner'] a, .hero-cta, .banner-cta",
+        ".hero a, .hero button, [class*='hero'] a, [class*='banner'] a, .hero-cta, .banner-cta, "
+        "[class*='hero'] [role='button'], section.hero a, .jumbotron a",
     ),
     # --- hover ---
     AepInteractionSpec(
@@ -259,7 +264,8 @@ AEP_INTERACTION_SPECS: List[AepInteractionSpec] = [
         "Tabs",
         "Selection Interactions",
         "click",
-        "[role='tab'], .tab, [class*='tab-item'], [data-tab]",
+        "[role='tab'], .tab, .nav-tabs a, .nav-tabs button, [class*='tab-item'], "
+        "[class*='tab-link'], [data-tab], [data-bs-toggle='tab'], [data-toggle='tab']",
     ),
     AepInteractionSpec(
         "filters",
@@ -267,7 +273,8 @@ AEP_INTERACTION_SPECS: List[AepInteractionSpec] = [
         "Selection Interactions",
         "click",
         "[data-filter], button[aria-label*='filter' i], .filter, [class*='facet' i], "
-        "button[class*='filter' i], [aria-pressed]",
+        "button[class*='filter' i], a[class*='filter' i], [aria-pressed], "
+        "[class*='filter-chip'], [class*='filter-pill']",
     ),
     AepInteractionSpec(
         "sort_selection",
