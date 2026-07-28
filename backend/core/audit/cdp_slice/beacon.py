@@ -230,7 +230,15 @@ def aep_verdict_for_window(
 
     verdict = aep_signal_verdict(filter_key, capture, control_label=control_label)
     if verdict is None:
-        if capture.interaction_count > 0 or has_interaction or aep_beacons:
+        if capture.interaction_count > 0 or has_interaction:
+            return (
+                "PASS",
+                "AEP interaction beacon observed.",
+                best,
+            )
+        # Constrained keys with readable page-view-only traffic are WARN from aep_signal_verdict.
+        # Unreadable / unconstrained Edge calls keep the legacy PASS when any beacon exists.
+        if aep_beacons:
             return (
                 "PASS",
                 "AEP interaction beacon observed.",

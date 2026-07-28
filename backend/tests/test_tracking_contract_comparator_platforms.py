@@ -8,6 +8,7 @@ from core.contract.comparator import (
     GAP_DUPLICATE_TRACKING,
     GAP_MISSING_FIELD,
     GAP_MISSING_TRACKING,
+    GAP_WRONG_BEACON_TYPE,
     GAP_WRONG_EVENT,
     build_observed_tracking,
     compare,
@@ -70,7 +71,7 @@ def test_compare_gtm_wrong_event():
         datalayer_pushes=[{"event": "page_view", "page_location": "https://example.com"}],
     )
     result = compare(contract, observed)
-    assert result.status == "FAIL"
+    assert result.status == "WARN"
     assert result.gap_code == GAP_WRONG_EVENT
 
 
@@ -86,7 +87,7 @@ def test_compare_gtm_pass_with_internalcampaignclick_collect():
     assert result.gap_code is None
 
 
-def test_compare_gtm_multiple_click_events_still_pass():
+def test_compare_gtm_multiple_click_events_are_mistracked_duplicate():
     contract = _blueprint_contract(PLATFORM_GTM, "card_click")
     observed = build_observed_tracking(
         beacons=[
@@ -101,11 +102,11 @@ def test_compare_gtm_multiple_click_events_still_pass():
         ],
     )
     result = compare(contract, observed)
-    assert result.status == "PASS"
-    assert result.gap_code is None
+    assert result.status == "WARN"
+    assert result.gap_code == GAP_DUPLICATE_TRACKING
 
 
-def test_compare_gtm_duplicate_exact_click_events_pass_even_with_missing_fields():
+def test_compare_gtm_duplicate_exact_click_events_are_mistracked():
     contract = _blueprint_contract(PLATFORM_GTM, "button_click")
     observed = build_observed_tracking(
         datalayer_pushes=[
@@ -114,8 +115,8 @@ def test_compare_gtm_duplicate_exact_click_events_pass_even_with_missing_fields(
         ],
     )
     result = compare(contract, observed)
-    assert result.status == "PASS"
-    assert result.gap_code is None
+    assert result.status == "WARN"
+    assert result.gap_code == GAP_DUPLICATE_TRACKING
 
 
 def test_compare_gtm_missing_field():
@@ -196,7 +197,7 @@ def test_compare_aep_missing_tracking():
 
 
 def test_compare_aep_pageview_only_not_pass():
-    """Luma-style: click navigates and only web.webPageDetails.pageView fires — must FAIL, not Accurate."""
+    """Luma-style: click navigates and only web.webPageDetails.pageView fires — Mistracked, not Accurate."""
     contract = _blueprint_contract(PLATFORM_AEP_WEBSDK, "cta")
     pageview_body = (
         '{"events":[{"xdm":{"eventType":"web.webPageDetails.pageView",'
@@ -206,8 +207,8 @@ def test_compare_aep_pageview_only_not_pass():
         beacons=[{"url": "https://edge.adobedc.net/ee/va6/v1/interact", "post_data": pageview_body}],
     )
     result = compare(contract, observed)
-    assert result.status == "FAIL"
-    assert result.gap_code in (GAP_MISSING_TRACKING, GAP_WRONG_EVENT)
+    assert result.status == "WARN"
+    assert result.gap_code in (GAP_WRONG_BEACON_TYPE, GAP_WRONG_EVENT)
 
 
 def test_compare_aep_pageview_with_empty_webinteraction_not_pass():
@@ -222,7 +223,7 @@ def test_compare_aep_pageview_with_empty_webinteraction_not_pass():
         beacons=[{"url": "https://edge.adobedc.net/ee/va6/v1/interact", "post_data": body}],
     )
     result = compare(contract, observed)
-    assert result.status == "FAIL"
+    assert result.status == "WARN"
 
 
 def test_compare_aep_batched_pageview_linkclick_passes_not_duplicate():
@@ -258,8 +259,8 @@ def test_compare_aep_batched_pageview_linkclick_passes_not_duplicate():
     assert result.gap_code is None
 
 
-def test_compare_aep_two_distinct_linkclick_bodies_still_pass():
-    """Two /ee bodies for one click are not treated as CTA mistracked."""
+def test_compare_aep_two_distinct_linkclick_bodies_are_mistracked_duplicate():
+    """Two /ee bodies for one click are Mistracked (duplicate tracking)."""
     contract = _blueprint_contract(PLATFORM_AEP_WEBSDK, "cta")
     single = json.dumps({
         "events": [{
@@ -282,5 +283,5 @@ def test_compare_aep_two_distinct_linkclick_bodies_still_pass():
         ],
     )
     result = compare(contract, observed)
-    assert result.status == "PASS"
-    assert result.gap_code is None
+    assert result.status == "WARN"
+    assert result.gap_code == GAP_DUPLICATE_TRACKING

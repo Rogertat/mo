@@ -153,7 +153,7 @@ def test_enrich_gtm_cta_scenario_missing_tracking():
 
 def test_enrich_aep_cta_pageview_only_legacy_pass_downgrades():
     from core.interaction.probes.prescriptive_probe import enrich_aep_cta_scenario_prescriptive
-    from core.contract.comparator import GAP_MISSING_TRACKING
+    from core.contract.comparator import GAP_WRONG_BEACON_TYPE, GAP_WRONG_EVENT
 
     pageview_body = (
         '{"events":[{"xdm":{"eventType":"web.webPageDetails.pageView",'
@@ -177,8 +177,8 @@ def test_enrich_aep_cta_pageview_only_legacy_pass_downgrades():
         ],
         platform="aep_websdk",
     )
-    assert enriched["status"] == "FAIL"
-    assert enriched["gap_code"] == GAP_MISSING_TRACKING
+    assert enriched["status"] == "WARN"
+    assert enriched["gap_code"] in (GAP_WRONG_BEACON_TYPE, GAP_WRONG_EVENT)
 
 
 def test_enrich_aep_cta_scenario_pass():

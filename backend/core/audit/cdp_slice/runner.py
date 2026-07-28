@@ -256,12 +256,84 @@ def _generic_platform_verdict(
     prefer: str = "any",
     control_label: str = "",
 ) -> tuple[str, str, Optional[Dict[str, Any]]]:
-    beacon = pick_evidence_beacon(window, platform, prefer=prefer)
+    """Presence-based verdict for Launch/GTM CDP rows.
+
+    Mistracked (WARN) when analytics traffic arrived but is the wrong shape for the
+    interaction (e.g. page view on a click) or when duplicate preferred hits fire.
+    Dark Data (FAIL) only when nothing for the platform was observed.
+    """
+    from core.audit.cdp_slice.beacon import (
+        filter_platform_beacons,
+        is_click_beacon,
+        is_page_view_beacon,
+        is_scroll_beacon,
+    )
+
     label = PLATFORM_LABELS.get(platform, platform)
     target = f" '{control_label}'" if control_label else ""
-    if beacon:
-        return ("PASS", f"{label} beacon observed after{target or ' interaction'}.", beacon)
-    return ("FAIL", f"No {label} beacon observed after{target or ' interaction'}.", None)
+    candidates = filter_platform_beacons(window, platform)
+    if not candidates:
+        return ("FAIL", f"No {label} beacon observed after{target or ' interaction'}.", None)
+
+    def _url_body(item: Dict[str, Any]) -> tuple[str, str]:
+        return str(item.get("url") or ""), str(item.get("body") or "")
+
+    preferred: List[Dict[str, Any]] = []
+    if prefer == "click":
+        preferred = [
+            item
+            for item in candidates
+            if is_click_beacon(platform, *_url_body(item))
+        ]
+    elif prefer == "scroll":
+        preferred = [
+            item
+            for item in candidates
+            if is_scroll_beacon(platform, *_url_body(item))
+        ]
+    elif prefer == "page_view":
+        preferred = [
+            item
+            for item in candidates
+            if is_page_view_beacon(platform, *_url_body(item))
+        ]
+    else:
+        preferred = list(candidates)
+
+    if preferred:
+        best = preferred[0]
+        if prefer in {"click", "scroll"} and len(preferred) > 1:
+            return (
+                "WARN",
+                f"Multiple {label} {prefer.replace('_', ' ')} beacons observed after"
+                f"{target or ' interaction'} (duplicate tracking).",
+                best,
+            )
+        return (
+            "PASS",
+            f"{label} beacon observed after{target or ' interaction'}.",
+            best,
+        )
+
+    # Wrong shape: traffic present but not the preferred interaction type.
+    page_hits = [
+        item
+        for item in candidates
+        if is_page_view_beacon(platform, *_url_body(item))
+    ]
+    if prefer in {"click", "scroll"} and page_hits:
+        return (
+            "WARN",
+            f"Only {label} page view beacon(s) observed after{target or ' interaction'}; "
+            f"expected {prefer.replace('_', ' ')} tracking.",
+            page_hits[0],
+        )
+    return (
+        "WARN",
+        f"{label} beacon(s) observed after{target or ' interaction'} but not the expected "
+        f"{prefer.replace('_', ' ') if prefer != 'any' else 'interaction'} shape.",
+        candidates[0],
+    )
 
 
 async def _run_single_horizontal_scroll_scenario(
