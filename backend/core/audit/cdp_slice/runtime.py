@@ -57,6 +57,7 @@ DISCOVER_GENERIC_JS = r"""
   const SEL = %SEL%;
   const PREFIX = %PREFIX%;
   const MAX = %MAX%;
+  const VISIBLE_ONLY = %VISIBLE_ONLY%;
   document.querySelectorAll('[' + ATTR + ']').forEach((el) => {
     if (String(el.getAttribute(ATTR) || '').startsWith(PREFIX + ':')) el.removeAttribute(ATTR);
   });
@@ -65,6 +66,15 @@ DISCOVER_GENERIC_JS = r"""
   });
   const clean = (t) => String(t || '').replace(/\s+/g, ' ').trim();
   const classBlob = (el) => clean((typeof el.className === 'string' ? el.className : (el.getAttribute('class') || '')) || '').slice(0, 240);
+  const stableUid = (el) => {
+    const ATTR_UID = 'data-cdp-audit-uid';
+    let uid = clean(el.getAttribute(ATTR_UID) || '');
+    if (uid) return uid;
+    window.__cdpAuditUidSeq = (window.__cdpAuditUidSeq || 0) + 1;
+    uid = 'u' + String(window.__cdpAuditUidSeq);
+    el.setAttribute(ATTR_UID, uid);
+    return uid;
+  };
   const placementIdFor = (el) => {
     if (el.closest('.hero, [class*="hero"], [class*="banner"], .hero-cta, .banner-cta')) return 'hero_banner';
     if (el.closest('.team-card, .card, a.card, [class*="card"], [data-leader-id]')) return 'card_listing';
@@ -87,6 +97,17 @@ DISCOVER_GENERIC_JS = r"""
   } catch (e) {
     return JSON.stringify([]);
   }
+  const isInteractive = (el) => {
+    const t = (el.tagName || '').toLowerCase();
+    if (t === 'a' || t === 'button' || t === 'input' || t === 'summary' || t === 'select' || t === 'textarea') return true;
+    const role = String(el.getAttribute('role') || '').toLowerCase();
+    return role === 'button' || role === 'link' || role === 'tab' || role === 'menuitem';
+  };
+  // Prefer real controls over wrapper ancestors matched by broad aria/class selectors.
+  if (nodes.some(isInteractive)) {
+    nodes = nodes.filter(isInteractive);
+  }
+  nodes = nodes.filter((el) => !nodes.some((other) => other !== el && el.contains(other)));
   const seen = new Set();
   const out = [];
   const isVisible = (el) => {
@@ -97,7 +118,7 @@ DISCOVER_GENERIC_JS = r"""
   };
   for (const el of nodes) {
     if (MAX > 0 && out.length >= MAX) break;
-    if (!isVisible(el)) continue;
+    if (VISIBLE_ONLY && !isVisible(el)) continue;
     if (seen.has(el)) continue;
     seen.add(el);
     const idx = out.length + 1;
@@ -137,6 +158,7 @@ DISCOVER_GENERIC_JS = r"""
         return parent ? (parent.tagName || '').toLowerCase() : '';
       })(),
       placement_id: placementIdFor(el),
+      audit_uid: stableUid(el),
       nav_role: navRoleFor(el),
       has_image: !!(el.querySelector && el.querySelector('img')),
       selector: '[' + ATTR + '="' + stamp + '"]',
@@ -501,13 +523,19 @@ async def discover_by_selector(
     css_selector: str,
     prefix: str,
     max_items: int = 0,
+    require_visible: bool = True,
 ) -> List[Dict[str, Any]]:
-    """Discover matching controls. ``max_items <= 0`` means no cap (return all)."""
+    """Discover matching controls. ``max_items <= 0`` means no cap (return all).
+
+    Set ``require_visible=False`` for controls that stay in the DOM while hidden
+    until scroll (e.g. ``.back-to-top``).
+    """
     script = (
         DISCOVER_GENERIC_JS.replace("%ATTR%", json.dumps(STAMP_ATTR))
         .replace("%SEL%", json.dumps(css_selector))
         .replace("%PREFIX%", json.dumps(prefix))
         .replace("%MAX%", str(max(0, int(max_items))))
+        .replace("%VISIBLE_ONLY%", "true" if require_visible else "false")
     )
     raw = await tab.evaluate(script)
     if isinstance(raw, str):
@@ -515,6 +543,65 @@ async def discover_by_selector(
         if isinstance(data, list):
             return [x for x in data if isinstance(x, dict)]
     return []
+
+
+async def prepare_discovery_for_key(tab: Any, key: str) -> None:
+    """Scroll / settle the page so scroll-revealed controls become discoverable."""
+    key_norm = str(key or "").strip().lower()
+    if key_norm not in {
+        "click_to_top",
+        "sticky_scroll",
+        "side_drawer",
+        "popup",
+        "modal_interaction",
+        "hero_banner",
+        "click_whatsapp",
+        "click_phone",
+    }:
+        return
+    try:
+        await tab.evaluate(
+            """(() => {
+              const h = Math.max(
+                (document.body && document.body.scrollHeight) || 0,
+                (document.documentElement && document.documentElement.scrollHeight) || 0
+              );
+              const target = Math.max(480, Math.floor(h * 0.55));
+              window.scrollTo(0, target);
+              // Reveal common floating / sticky widgets that sites keep hidden at top.
+              document.querySelectorAll(
+                ".back-to-top, .backToTop, .scroll-to-top, .scroll-top, [class*='back-to-top'], " +
+                "[class*='scroll-top'], [class*='whatsapp'], [class*='floating'], " +
+                "[class*='sticky'], [class*='fab'], [class*='chat-widget']"
+              ).forEach((el) => {
+                el.classList.add("show", "visible", "is-active", "active", "open");
+                try {
+                  el.style.opacity = "1";
+                  el.style.visibility = "visible";
+                  el.style.pointerEvents = "auto";
+                  if (el.style.display === "none") el.style.display = "flex";
+                } catch (e) {}
+              });
+            })()"""
+        )
+    except Exception:
+        pass
+    await asyncio.sleep(0.45)
+
+
+async def warm_page_for_catalog(tab: Any) -> None:
+    """One pass to load lazy sections / sticky bars before catalog discovery."""
+    try:
+        await bounded_scroll(tab, steps=5)
+    except Exception:
+        pass
+    try:
+        await tab.evaluate(
+            "window.scrollTo(0, Math.min(600, Math.floor(((document.body&&document.body.scrollHeight)||600) * 0.35)))"
+        )
+    except Exception:
+        pass
+    await asyncio.sleep(0.35)
 
 
 async def discover_buttons(tab: Any) -> List[Dict[str, Any]]:

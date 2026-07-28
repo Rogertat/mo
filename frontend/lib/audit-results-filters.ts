@@ -161,10 +161,10 @@ export function applyHealDateRangeChange(
 
 function iterationMatchesJohariFilter(rawStatus: string, johariFilter: JohariFilter): boolean {
   const status = String(rawStatus || "").toUpperCase()
-  // "all" includes INFO rows: a scoped audit emits an INFO row per selected interaction that had
-  // no matching control on the page ("checked - nothing to test"). Hiding them made a scoped
-  // audit look like the selection was silently ignored. INFO stays out of the four Johari
-  // quadrant views and their counts (it is neither an issue nor a pass).
+  // Not Present (INFO): selected interaction was checked but no control exists on this page.
+  // Keep those out of the audit results table entirely — Overview and Johari quadrants only
+  // list interactions that were present (Accurate / Mistracked / Dark Data / Unutilized).
+  if (status === "INFO") return false
   if (johariFilter === "all") return true
   if (johariFilter === "open") return status === "PASS"
   if (johariFilter === "blind") return status === "WARN"

@@ -1,6 +1,6 @@
 "use client"
 
-import { Settings, Home, Menu, FileSearch, ClipboardCheck, Blocks } from "lucide-react"
+import { Settings, Home, Menu, FileSearch, ClipboardCheck, Blocks, CalendarDays } from "lucide-react"
 import { Link, useLocation } from "react-router-dom"
 import { useState, useEffect, useCallback } from "react"
 
@@ -118,6 +118,12 @@ export function AppSidebar() {
       icon: FileSearch,
       matchPaths: ["/audit"],
     },
+    {
+      title: "Schedule",
+      url: "/schedule",
+      icon: CalendarDays,
+      matchPaths: ["/schedule"],
+    },
     ...(approvalsNav
       ? [
           {
@@ -146,6 +152,10 @@ export function AppSidebar() {
   const isMenuItemActive = (item: SidebarNavItem) => {
     if (item.url === "/" && pathname === "/") {
       return true
+    }
+    // Keep Audit inactive on Schedule (and other sibling routes).
+    if (item.url === "/audit" && pathname.startsWith("/schedule")) {
+      return false
     }
     return item.matchPaths.some((matchPath) => {
       if (matchPath === "/") {

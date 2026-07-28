@@ -21,6 +21,21 @@ class AepInteractionSpec:
 # action kinds handled by the AEP CDP runner
 AEP_INTERACTION_SPECS: List[AepInteractionSpec] = [
     # --- click / CTA ---
+    # click_to_top before button_click so back-to-top is claimed as its own interaction.
+    AepInteractionSpec(
+        "click_to_top",
+        "Click to top",
+        "Click Interactions",
+        "click_to_top",
+        "a[href='#top'], a[href='#page-top'], a[href='#scroll-top'], a[href='#back-to-top'], "
+        "a[href='#scrolltop'], .back-to-top, button.back-to-top, .backToTop, .scroll-to-top, "
+        ".scroll-top, .scrollTop, .go-top, .gototop, [class*='back-to-top' i], "
+        "[class*='backtotop' i], [class*='scroll-to-top' i], [class*='scroll-top' i], "
+        "[class*='scrolltop' i], [id*='back-to-top' i], [id*='backToTop' i], "
+        "[id*='scroll-top' i], [id*='scrollTop' i], "
+        "[aria-label*='Back to top' i], [aria-label*='Scroll to top' i], "
+        "[aria-label*='to top' i], [title*='Back to top' i], [title*='Scroll to top' i]",
+    ),
     AepInteractionSpec(
         "button_click",
         "Button click",
@@ -35,37 +50,34 @@ AEP_INTERACTION_SPECS: List[AepInteractionSpec] = [
         "Click Interactions",
         "click",
         "main a[href]:not([href^='tel:']):not([href*='wa.me']):not([href^='javascript:']), "
-        "article a[href]:not([href^='tel:']):not([href*='wa.me'])",
+        "article a[href]:not([href^='tel:']):not([href*='wa.me']), "
+        "section a[href]:not([href^='tel:']):not([href*='wa.me']):not([href^='#']), "
+        "footer a[href]:not([href^='tel:']):not([href*='wa.me']):not([href^='javascript:'])",
     ),
     AepInteractionSpec(
         "logo_home",
         "Logo/Home click",
         "Click Interactions",
         "click",
-        "a.logo, .logo a, header a[href='/'], header a[href$='index.html'], "
-        "a[aria-label*='home' i], a[aria-label*='logo' i]",
+        "a.logo, .logo a, .navbar-brand, header a.navbar-brand, header a[href='/'], "
+        "header a[href$='index.html'], header a[href$='/home'], header a[href='./'], "
+        "a[aria-label*='home' i], a[aria-label*='logo' i], a[title*='home' i], "
+        "header a:has(img[alt*='logo' i]), .navbar-brand:has(img)",
     ),
     AepInteractionSpec(
         "click_phone",
         "Click to phone",
         "Click Interactions",
         "click",
-        "a[href^='tel:']",
+        "a[href^='tel:'], a[href^='Tel:'], button[onclick*='tel:' i]",
     ),
     AepInteractionSpec(
         "click_whatsapp",
         "Click to WhatsApp",
         "Click Interactions",
         "click",
-        "a[href*='wa.me'], a[href*='whatsapp'], a[aria-label*='whatsapp' i]",
-    ),
-    AepInteractionSpec(
-        "click_to_top",
-        "Click to top",
-        "Click Interactions",
-        "click_to_top",
-        "a[href='#top'], a[href='#page-top'], .back-to-top, button.back-to-top, "
-        "[aria-label*='Back to top' i], [aria-label*='Scroll to top' i]",
+        "a[href*='wa.me'], a[href*='whatsapp'], a[aria-label*='whatsapp' i], "
+        "[class*='whatsapp' i] a, [class*='whatsapp' i] button",
     ),
     AepInteractionSpec(
         "card_click",
@@ -87,14 +99,16 @@ AEP_INTERACTION_SPECS: List[AepInteractionSpec] = [
         "Popup & Overlay Interactions",
         "click",
         "[data-modal], [data-popup], [data-bs-toggle='modal'], [data-toggle='modal'], "
-        "button[aria-haspopup='dialog']",
+        "button[aria-haspopup='dialog'], [data-target*='modal' i], [href*='#modal' i], "
+        "button[class*='modal' i], a[class*='popup' i]",
     ),
     AepInteractionSpec(
         "hero_banner",
         "Hero banner",
         "Media Interactions",
         "click",
-        ".hero a, .hero button, [class*='hero'] a, [class*='banner'] a, .hero-cta, .banner-cta",
+        ".hero a, .hero button, [class*='hero'] a, [class*='banner'] a, .hero-cta, .banner-cta, "
+        "[class*='hero'] [role='button'], section.hero a, .jumbotron a",
     ),
     # --- hover ---
     AepInteractionSpec(
@@ -250,7 +264,8 @@ AEP_INTERACTION_SPECS: List[AepInteractionSpec] = [
         "Tabs",
         "Selection Interactions",
         "click",
-        "[role='tab'], .tab, [class*='tab-item'], [data-tab]",
+        "[role='tab'], .tab, .nav-tabs a, .nav-tabs button, [class*='tab-item'], "
+        "[class*='tab-link'], [data-tab], [data-bs-toggle='tab'], [data-toggle='tab']",
     ),
     AepInteractionSpec(
         "filters",
@@ -258,7 +273,8 @@ AEP_INTERACTION_SPECS: List[AepInteractionSpec] = [
         "Selection Interactions",
         "click",
         "[data-filter], button[aria-label*='filter' i], .filter, [class*='facet' i], "
-        "button[class*='filter' i], [aria-pressed]",
+        "button[class*='filter' i], a[class*='filter' i], [aria-pressed], "
+        "[class*='filter-chip'], [class*='filter-pill']",
     ),
     AepInteractionSpec(
         "sort_selection",

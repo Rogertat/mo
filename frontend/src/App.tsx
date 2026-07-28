@@ -59,7 +59,8 @@ const router = createBrowserRouter([
       { path: "signup", lazy: lazyPage(() => import("@/app/signup/page")) },
       { path: "audit", lazy: lazyPage(() => import("@/app/audit/page")) },
       { path: "audit/environments", lazy: lazyPage(() => import("@/app/audit/environments/page")) },
-      { path: "audit/controller", lazy: lazyPage(() => import("@/app/audit/controller/page")) },
+      { path: "audit/controller", element: <Navigate to="/schedule" replace /> },
+      { path: "schedule", lazy: lazyPage(() => import("@/app/schedule/page")) },
       {
         path: "audit-trends",
         lazy: lazyPage(() => import("@/app/audit-trends/page")),
