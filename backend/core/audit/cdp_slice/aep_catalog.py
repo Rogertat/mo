@@ -26,16 +26,19 @@ AEP_INTERACTION_SPECS: List[AepInteractionSpec] = [
         "Button click",
         "Click Interactions",
         "click",
-        "button:not([disabled]), input[type='button']:not([disabled]), input[type='submit']:not([disabled]), "
-        "a[role='button'], [role='button'], a.btn, a.button, a.btn-primary, .btn:not(div):not(section)",
+        "button:not([disabled]):not(.back-to-top):not(.backToTop):not([class*='back-to-top' i]):not([class*='scroll-top' i]):not([aria-label*='back to top' i]):not([aria-label*='scroll to top' i]), "
+        "input[type='button']:not([disabled]), input[type='submit']:not([disabled]), "
+        "a[role='button']:not(.back-to-top):not([class*='back-to-top' i]), "
+        "[role='button']:not(.back-to-top):not([class*='back-to-top' i]), "
+        "a.btn, a.button, a.btn-primary, .btn:not(div):not(section):not(.back-to-top)",
     ),
     AepInteractionSpec(
         "text_link",
         "Text link click",
         "Click Interactions",
         "click",
-        "main a[href]:not([href^='tel:']):not([href*='wa.me']):not([href^='javascript:']), "
-        "article a[href]:not([href^='tel:']):not([href*='wa.me'])",
+        "main a[href]:not([href^='tel:']):not([href*='wa.me']):not([href^='javascript:']):not([href='#top']):not([href='#page-top']):not(.back-to-top), "
+        "article a[href]:not([href^='tel:']):not([href*='wa.me']):not([href='#top'])",
     ),
     AepInteractionSpec(
         "logo_home",
@@ -64,8 +67,12 @@ AEP_INTERACTION_SPECS: List[AepInteractionSpec] = [
         "Click to top",
         "Click Interactions",
         "click_to_top",
-        "a[href='#top'], a[href='#page-top'], .back-to-top, button.back-to-top, "
-        "[aria-label*='Back to top' i], [aria-label*='Scroll to top' i]",
+        # Align with Playwright probe_config DEFAULT_BACK_TO_TOP_CONTROLS + common variants.
+        "a[href='#top'], a[href='#Top'], a[href='#page-top'], a[href='#scroll-top'], a[href='#back-to-top'], "
+        ".back-to-top, .backToTop, button.back-to-top, #back-to-top, #backToTop, "
+        "[class*='back-to-top' i], [class*='backtotop' i], [class*='scroll-to-top' i], [class*='scroll-top' i], "
+        "[aria-label*='back to top' i], [aria-label*='scroll to top' i], [aria-label*='to top' i], "
+        "[title*='back to top' i], [title*='scroll to top' i]",
     ),
     AepInteractionSpec(
         "card_click",

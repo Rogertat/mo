@@ -134,8 +134,32 @@ def _control_fingerprint(control: Dict[str, Any]) -> str:
     return "|".join(parts)
 
 
+# Catalog keys with dedicated selectors — keep the catalog key once discovered under it
+# so button_click / text_link cannot steal specialized controls after reclassification.
+_SPECIALIZED_CATALOG_KEYS = frozenset(
+    {
+        "click_to_top",
+        "click_phone",
+        "click_whatsapp",
+        "logo_home",
+        "card_click",
+        "image_click",
+        "hero_banner",
+        "search",
+        "form",
+        "tabs",
+        "dropdown",
+        "filters",
+        "file_upload",
+        "horizontal_scroll",
+    }
+)
+
+
 def _canonical_filter_key_for_control(spec_key: str, control: Dict[str, Any]) -> str:
     key = str(spec_key or "").strip().lower()
+    if key in _SPECIALIZED_CATALOG_KEYS:
+        return key
     if key not in CANONICAL_CONTROL_KEYS:
         return key
     try:
@@ -333,6 +357,7 @@ async def _run_single_horizontal_scroll_scenario(
     platform: str,
     spec: Any,
 ) -> Dict[str, Any]:
+    await cdp_runtime.prepare_page_for_discovery(tab, spec.key)
     controls = await cdp_runtime.discover_by_selector(
         tab,
         css_selector=spec.selector,
@@ -508,11 +533,13 @@ async def _run_catalog_slice(
             await cdp_runtime.restore_url_if_needed(tab, url)
             continue
 
+        await cdp_runtime.prepare_page_for_discovery(tab, spec.key)
         controls = await cdp_runtime.discover_by_selector(
             tab,
             css_selector=spec.selector,
             prefix=spec.key,
             max_items=_discover_cap(),
+            require_visible=spec.key not in {"click_to_top"},
         )
         if not controls:
             scenarios.append(
