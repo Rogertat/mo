@@ -2082,6 +2082,127 @@ def create_or_update_project_complete_details(
         db.rollback()
         raise HTTPException(status_code=500, detail=str(e))
 
+
+@router.post("/projects/{project_id}/complete-details/from-tag-scan-draft")
+def apply_tag_scan_draft_blueprint(
+    project_id: int,
+    body: Dict[str, Any] = Body(
+        default_factory=dict,
+        example={
+            "audit_id": 730,
+            "draft_blueprint": None,
+            "replace_existing": True,
+        },
+    ),
+    db: Session = Depends(get_db),
+):
+    """Save a Tag Scan draft blueprint (from observed container inventory) as Define Goals.
+
+    Provide either ``draft_blueprint`` directly, or ``audit_id`` to load
+    ``technical_details.tag_scan.draft_blueprint`` from that Tag Scan audit.
+    """
+    project = db.get(ProjectDB, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    payload = body if isinstance(body, dict) else {}
+    draft = payload.get("draft_blueprint")
+    audit_id = payload.get("audit_id")
+    replace_existing = payload.get("replace_existing", True) is not False
+
+    if not isinstance(draft, dict) or not draft.get("goals"):
+        if audit_id is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Provide draft_blueprint or audit_id with a Tag Scan draft",
+            )
+        from models import AnalyticsPresenceAuditDB
+
+        audit = db.get(AnalyticsPresenceAuditDB, int(audit_id))
+        if audit is None or audit.project_id != project_id:
+            raise HTTPException(status_code=404, detail="Tag Scan audit not found for project")
+        technical = audit.technical_details if isinstance(audit.technical_details, dict) else {}
+        tag_scan = technical.get("tag_scan") if isinstance(technical.get("tag_scan"), dict) else {}
+        draft = tag_scan.get("draft_blueprint")
+        if not isinstance(draft, dict) or not draft.get("goals"):
+            raise HTTPException(
+                status_code=400,
+                detail="No draft_blueprint found on the Tag Scan audit",
+            )
+
+    goals = draft.get("goals")
+    if not isinstance(goals, list) or not goals:
+        raise HTTPException(status_code=400, detail="draft_blueprint.goals must be a non-empty list")
+
+    try:
+        from core.platform.launch.trigger_types import normalize_goals_missing_event_trigger_types
+        from datetime import datetime, timezone
+
+        project_data = {
+            "project_title": draft.get("project_title")
+            or project.title
+            or project.project_name
+            or f"Project {project_id}",
+            "project_platform": draft.get("project_platform") or project.project_platform or "web",
+            "project_domain": draft.get("project_domain") or project.project_domain_url or "",
+            "goals": goals,
+        }
+        if isinstance(draft.get("draft_meta"), dict):
+            project_data["draft_meta"] = draft.get("draft_meta")
+        normalize_goals_missing_event_trigger_types(goals)
+
+        xdr = get_xdr_manager()
+        existing_details = xdr.get_complete_details(db, project_id)
+        if existing_details and not replace_existing:
+            raise HTTPException(
+                status_code=409,
+                detail="Project already has complete details; pass replace_existing=true to overwrite",
+            )
+
+        if existing_details:
+            existing_details.project_title = project_data["project_title"]
+            existing_details.project_data = project_data
+            from sqlalchemy.orm.attributes import flag_modified
+
+            flag_modified(existing_details, "project_data")
+            existing_details.updated_date = datetime.now(timezone.utc)
+            xdr.save_complete_details(db, existing_details, commit=False)
+        else:
+            new_details = ProjectCompleteDetailsDB(
+                project_id=project_id,
+                project_title=project_data["project_title"],
+                project_data=project_data,
+                project_details=None,
+                is_active=True,
+            )
+            xdr.save_complete_details(db, new_details, commit=False)
+
+        project.xdr_status = 100
+        db.add(project)
+        db.commit()
+        db.refresh(project)
+
+        metric_count = 0
+        for goal in goals:
+            for category in (goal.get("kpi_categories") or []):
+                for kpi in (category.get("kpis") or []):
+                    metric_count += len(kpi.get("metrics") or [])
+
+        return {
+            "message": "Tag Scan draft blueprint saved as project complete details",
+            "project_id": project_id,
+            "goals_count": len(goals),
+            "metrics_count": metric_count,
+            "xdr_status_updated": True,
+            "source": "tag_scan_draft",
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.get("/projects/{project_id}/complete-details", 
             response_model=ProjectCompleteDetailsGetResponse, 
             responses={

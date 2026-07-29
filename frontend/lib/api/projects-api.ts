@@ -273,6 +273,26 @@ export class ProjectsApi {
     return response;
   }
 
+  /** Save Tag Scan draft blueprint (observed container inventory) as Define Goals. */
+  static async saveTagScanDraftBlueprint(
+    projectId: number,
+    options: {
+      auditId?: number | null
+      draftBlueprint?: Record<string, unknown> | null
+      replaceExisting?: boolean
+    } = {}
+  ): Promise<any> {
+    const response = await ApiClient.post(
+      `/projects/${projectId}/complete-details/from-tag-scan-draft`,
+      {
+        audit_id: options.auditId ?? undefined,
+        draft_blueprint: options.draftBlueprint ?? undefined,
+        replace_existing: options.replaceExisting !== false,
+      }
+    )
+    return response
+  }
+
   // Save data to config file
   static async saveToConfigFile(projectDetails: any, autotagForm: any): Promise<any> {
     try {
