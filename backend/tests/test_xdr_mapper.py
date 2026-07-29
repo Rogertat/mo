@@ -174,15 +174,15 @@ class TestObservedInventoryWithoutXdr:
         result = map_launch_parse_to_xdr(SAMPLE_PARSE, [])
         assert len(result.items) == len(SAMPLE_PARSE.rule_details)
         assert all(item.reason_code == "no_xdr_expectations" for item in result.items)
-        assert all(item.classification == "unsupported" for item in result.items)
-        assert result.counts["unsupported"] == len(SAMPLE_PARSE.rule_details)
+        assert all(item.classification == "observed" for item in result.items)
+        assert result.counts["observed"] == len(SAMPLE_PARSE.rule_details)
         assert result.items[0].matched_rule_id == SAMPLE_PARSE.rule_details[0].rule_id
 
     def test_gtm_empty_expectations_emits_observed_tags(self):
         result = map_gtm_parse_to_xdr(SAMPLE_GTM_PARSE, [])
         assert len(result.items) == len(SAMPLE_GTM_PARSE.tag_details)
         assert result.items[0].reason_code == "no_xdr_expectations"
-        assert result.items[0].classification == "unsupported"
+        assert result.items[0].classification == "observed"
 
     def test_aep_empty_expectations_emits_interaction_type_from_marker(self):
         aep_parse = AepParseResult(
@@ -214,6 +214,7 @@ class TestObservedInventoryWithoutXdr:
         assert result.items[1].interaction_type == "libraryLoaded"
         assert result.items[2].interaction_type == "pageLoad"
         assert all(item.reason_code == "no_xdr_expectations" for item in result.items)
+        assert all(item.classification == "observed" for item in result.items)
 
     def test_placeholder_when_no_observed_artifacts(self):
         empty = LaunchParseResult(parse_status="complete", rule_details=[])
@@ -221,6 +222,55 @@ class TestObservedInventoryWithoutXdr:
         assert len(result.items) == 1
         assert result.items[0].item_id == "xdr_blueprint_missing"
         assert result.items[0].reason_code == "no_xdr_expectations"
+        assert result.items[0].classification == "observed"
+
+    def test_draft_blueprint_from_launch_inventory(self):
+        from core.audit.tag_scan.xdr_mapper import build_draft_blueprint_from_parse
+
+        draft = build_draft_blueprint_from_parse(
+            platform="launch",
+            launch_parse=SAMPLE_PARSE,
+            project_title="Demo",
+            project_domain="https://example.com",
+        )
+        assert draft is not None
+        assert draft["draft_meta"]["metric_count"] == 3
+        metrics = draft["goals"][0]["kpi_categories"][0]["kpis"][0]["metrics"]
+        assert metrics[0]["events"][0]["datalayer_event_name"] == "pageLoad"
+        assert metrics[0]["events"][0]["event_trigger_type"] == "Pageload"
+
+    def test_inventory_only_completeness_is_awaiting_blueprint(self):
+        mapping = map_launch_parse_to_xdr(SAMPLE_PARSE, [])
+        discovery = DiscoveryResult(
+            source_page_url="https://example.com",
+            discovery_method="static_html",
+            platforms_detected=["adobe_launch"],
+            artifacts=[
+                DiscoveredArtifact(
+                    platform="adobe_launch",
+                    deployment_pattern="launch_hosted",
+                    artifact_url="https://assets.adobedtm.com/launch-ENDEMO123456-development.min.js",
+                    source_page_url="https://example.com",
+                    discovery_method="static_html",
+                )
+            ],
+        )
+        fetch = FetchResult(
+            artifacts=[
+                FetchedArtifact(
+                    url="https://assets.adobedtm.com/launch-ENDEMO123456-development.min.js",
+                    status="fetched",
+                    platform="adobe_launch",
+                )
+            ]
+        )
+        status = determine_completeness_status(
+            discovery,
+            fetch,
+            SAMPLE_PARSE,
+            mapping,
+        )
+        assert status == "awaiting_blueprint"
 
 
 class TestMapLaunchParseToXdr:

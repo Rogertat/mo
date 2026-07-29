@@ -27,6 +27,8 @@ CLASSIFICATION_MISSING = "missing"
 CLASSIFICATION_AMBIGUOUS = "ambiguous"
 CLASSIFICATION_UNSUPPORTED = "unsupported"
 CLASSIFICATION_NOT_APPLICABLE = "not_applicable"
+# Inventory-only rows when no XDR blueprint exists (not a mapping failure).
+CLASSIFICATION_OBSERVED = "observed"
 
 _CLASSIFICATION_KEYS = (
     CLASSIFICATION_MAPPED,
@@ -34,7 +36,10 @@ _CLASSIFICATION_KEYS = (
     CLASSIFICATION_AMBIGUOUS,
     CLASSIFICATION_UNSUPPORTED,
     CLASSIFICATION_NOT_APPLICABLE,
+    CLASSIFICATION_OBSERVED,
 )
+
+COMPLETENESS_AWAITING_BLUEPRINT = "awaiting_blueprint"
 
 _LAUNCH_PLATFORMS = frozenset({"adobe_launch", "adobe_dtm", "launch"})
 _GTM_PLATFORMS = frozenset({"gtm"})
@@ -178,6 +183,7 @@ def load_project_xdr_expectations(
 
 
 REASON_NO_XDR_EXPECTATIONS = "no_xdr_expectations"
+REASON_DRAFT_FROM_CONTAINER = "draft_from_container"
 
 
 def map_launch_parse_to_xdr(
@@ -311,6 +317,8 @@ def build_observed_inventory_mapping(
 
     Without a blueprint there is nothing to classify as mapped/missing, but Tag Scan
     should still surface recovered rules/tags so the UI is not empty.
+
+    Inventory rows use classification ``observed`` (not unsupported/Mistracked).
     """
     normalized_platform = _normalize_platform(platform)
     items: list[XdrMappingItem] = []
@@ -326,7 +334,7 @@ def build_observed_inventory_mapping(
                     tracking_event=label,
                     platform=normalized_platform,
                     xdr_item=label,
-                    classification=CLASSIFICATION_UNSUPPORTED,
+                    classification=CLASSIFICATION_OBSERVED,
                     confidence="medium",
                     reason_code=REASON_NO_XDR_EXPECTATIONS,
                     source_refs=[{"artifact_url": launch_parse.artifact_url}],
@@ -337,6 +345,7 @@ def build_observed_inventory_mapping(
                         "event_count": len(rule.events),
                         "action_count": len(rule.actions),
                         "inventory_only": True,
+                        "draft_candidate": True,
                     },
                     matched_rule_id=rule.rule_id or None,
                     matched_rule_name=rule.name or None,
@@ -356,7 +365,7 @@ def build_observed_inventory_mapping(
                     tracking_event=label,
                     platform=normalized_platform,
                     xdr_item=label,
-                    classification=CLASSIFICATION_UNSUPPORTED,
+                    classification=CLASSIFICATION_OBSERVED,
                     confidence="medium",
                     reason_code=REASON_NO_XDR_EXPECTATIONS,
                     source_refs=[{"artifact_url": gtm_parse.artifact_url}],
@@ -367,6 +376,7 @@ def build_observed_inventory_mapping(
                         "matched_tag_id": tag.tag_id,
                         "matched_tag_name": tag.name or tag.event_name or tag.tag_id,
                         "inventory_only": True,
+                        "draft_candidate": True,
                     },
                     matched_rule_id=tag.tag_id or None,
                     matched_rule_name=tag.name or tag.event_name or tag.tag_id or None,
@@ -392,7 +402,7 @@ def build_observed_inventory_mapping(
                     tracking_event=label,
                     platform=normalized_platform,
                     xdr_item=label,
-                    classification=CLASSIFICATION_UNSUPPORTED,
+                    classification=CLASSIFICATION_OBSERVED,
                     confidence="medium",
                     reason_code=REASON_NO_XDR_EXPECTATIONS,
                     source_refs=[{"artifact_url": marker.artifact_url or ""}],
@@ -402,6 +412,7 @@ def build_observed_inventory_mapping(
                         "matched_rule_name": label,
                         "xdm_event_type": marker.xdm_event_type,
                         "inventory_only": True,
+                        "draft_candidate": True,
                     },
                     matched_rule_id=marker.marker_id or None,
                     matched_rule_name=label,
@@ -413,15 +424,15 @@ def build_observed_inventory_mapping(
             XdrMappingItem(
                 item_id="xdr_blueprint_missing",
                 interaction_type="",
-                tracking_event="XDR blueprint not configured",
+                tracking_event="No XDR blueprint — no container rules recovered",
                 platform=normalized_platform,
-                xdr_item="XDR blueprint not configured",
-                classification=CLASSIFICATION_UNSUPPORTED,
+                xdr_item="No XDR blueprint — no container rules recovered",
+                classification=CLASSIFICATION_OBSERVED,
                 confidence="high",
                 reason_code=REASON_NO_XDR_EXPECTATIONS,
                 source_refs=[],
                 expected={},
-                observed={"inventory_only": True},
+                observed={"inventory_only": True, "draft_candidate": False},
             )
         )
 
@@ -430,6 +441,201 @@ def build_observed_inventory_mapping(
         items=items,
         counts=_count_classifications(items),
     )
+
+
+def build_draft_blueprint_from_parse(
+    *,
+    platform: str,
+    launch_parse: LaunchParseResult | None = None,
+    gtm_parse: GtmParseResult | None = None,
+    aep_parse: AepParseResult | None = None,
+    project_title: str = "",
+    project_domain: str = "",
+) -> dict | None:
+    """Draft a Define Goals tree from recovered container inventory (Option C).
+
+    Returns None when there are no draftable rules/tags/markers. The draft is
+    reviewable — saving it is a separate explicit step.
+    """
+    normalized_platform = _normalize_platform(platform)
+    metrics: list[dict] = []
+
+    if launch_parse is not None and normalized_platform in _LAUNCH_PLATFORMS:
+        for index, rule in enumerate(launch_parse.rule_details, start=1):
+            draft = _draft_metric_from_launch_rule(rule, index=index)
+            if draft:
+                metrics.append(draft)
+
+    if gtm_parse is not None and normalized_platform in _GTM_PLATFORMS:
+        for index, tag in enumerate(gtm_parse.tag_details, start=1):
+            draft = _draft_metric_from_gtm_tag(tag, index=index)
+            if draft:
+                metrics.append(draft)
+
+    if aep_parse is not None and normalized_platform in _AEP_PLATFORMS:
+        for index, marker in enumerate(aep_parse.event_markers, start=1):
+            draft = _draft_metric_from_aep_marker(marker, index=index)
+            if draft:
+                metrics.append(draft)
+
+    if not metrics:
+        return None
+
+    return {
+        "project_title": project_title or "Draft from Tag Scan",
+        "project_platform": "web",
+        "project_domain": project_domain or "",
+        "goals": [
+            {
+                "goal_id": -1,
+                "goal_name": "Draft from Tag Scan",
+                "kpi_categories": [
+                    {
+                        "kpi_category_id": -1,
+                        "kpi_category_name": "Observed container inventory",
+                        "kpis": [
+                            {
+                                "kpi_id": -1,
+                                "kpi_name": "Deployed rules and tags",
+                                "metrics": metrics,
+                            }
+                        ],
+                    }
+                ],
+            }
+        ],
+        "draft_meta": {
+            "source": "tag_scan",
+            "platform": normalized_platform,
+            "generated_from": "observed_inventory",
+            "metric_count": len(metrics),
+            "reason_code": REASON_DRAFT_FROM_CONTAINER,
+        },
+    }
+
+
+def _draft_trigger_label(raw: str) -> str:
+    canonical = canonicalize_trigger_type(raw)
+    if canonical == "pageload":
+        return "Pageload"
+    if canonical == "click":
+        return "Click"
+    if canonical == "scroll":
+        return "Scroll"
+    if canonical == "submit":
+        return "Submit"
+    if canonical == "focus":
+        return "Focus"
+    if canonical == "change":
+        return "Change"
+    if canonical == "blur":
+        return "Blur"
+    if canonical == "mouseover":
+        return "Mouseover"
+    if canonical == "interaction":
+        return "Click"
+    lowered = str(raw or "").strip().lower()
+    if lowered in {"pageload", "page_load", "pageview", "libraryloaded", "domready"}:
+        return "Pageload"
+    if lowered in {"page_view", "pageview"}:
+        return "Pageload"
+    if lowered:
+        return str(raw).strip()[:64] or "Click"
+    return "Click"
+
+
+def _draft_metric_from_launch_rule(rule: LaunchRuleDetail, *, index: int) -> dict | None:
+    label = str(rule.name or rule.rule_id or "").strip()
+    if not label:
+        return None
+    trigger_raw = _observed_launch_trigger(rule)
+    datalayer = ""
+    if rule.events:
+        settings = (
+            rule.events[0].settings_summary
+            if isinstance(rule.events[0].settings_summary, dict)
+            else {}
+        )
+        datalayer = str(settings.get("eventKey") or settings.get("type") or "").strip()
+    if not datalayer and trigger_raw not in {"unknown", ""}:
+        datalayer = trigger_raw
+    trigger_label = _draft_trigger_label(trigger_raw or datalayer)
+    return {
+        "metric_id": -index,
+        "metric_name": label,
+        "events": [
+            {
+                "event_id": -index,
+                "event_name": label,
+                "datalayer_event_name": datalayer or label,
+                "event_trigger_type": trigger_label,
+                "event_scope": "Global",
+                "event_details": (
+                    f"Drafted from Tag Scan Launch rule "
+                    f"{rule.rule_id or label}"
+                ),
+            }
+        ],
+        "dimensions": [],
+    }
+
+
+def _draft_metric_from_gtm_tag(tag: GtmTagDetail, *, index: int) -> dict | None:
+    label = str(tag.name or tag.event_name or tag.tag_id or "").strip()
+    if not label:
+        return None
+    datalayer = str(tag.event_name or ("page_view" if tag.is_page_view else "")).strip()
+    trigger_label = _draft_trigger_label(
+        "pageload" if tag.is_page_view else (datalayer or "click")
+    )
+    return {
+        "metric_id": -index,
+        "metric_name": label,
+        "events": [
+            {
+                "event_id": -index,
+                "event_name": label,
+                "datalayer_event_name": datalayer or label,
+                "event_trigger_type": trigger_label,
+                "event_scope": "Global",
+                "event_details": f"Drafted from Tag Scan GTM tag {tag.tag_id or label}",
+            }
+        ],
+        "dimensions": [],
+    }
+
+
+def _draft_metric_from_aep_marker(marker: AepEventMarker, *, index: int) -> dict | None:
+    label = str(
+        marker.name
+        or marker.xdm_event_type
+        or marker.datalayer_event_name
+        or marker.marker_id
+        or ""
+    ).strip()
+    if not label:
+        return None
+    datalayer = str(
+        marker.datalayer_event_name or marker.event_type or marker.xdm_event_type or ""
+    ).strip()
+    trigger_label = _draft_trigger_label(datalayer or marker.event_type or "click")
+    return {
+        "metric_id": -index,
+        "metric_name": label,
+        "events": [
+            {
+                "event_id": -index,
+                "event_name": label,
+                "datalayer_event_name": datalayer or label,
+                "event_trigger_type": trigger_label,
+                "event_scope": "Global",
+                "event_details": (
+                    f"Drafted from Tag Scan AEP marker {marker.marker_id or label}"
+                ),
+            }
+        ],
+        "dimensions": [],
+    }
 
 
 def _observed_launch_trigger(rule: LaunchRuleDetail) -> str:
@@ -511,6 +717,7 @@ def build_tag_scan_coverage_summary(
         "xdr_items_missing": counts.get(CLASSIFICATION_MISSING, 0),
         "xdr_items_ambiguous": counts.get(CLASSIFICATION_AMBIGUOUS, 0),
         "xdr_items_unsupported": counts.get(CLASSIFICATION_UNSUPPORTED, 0),
+        "xdr_items_observed": counts.get(CLASSIFICATION_OBSERVED, 0),
         "exact_validation_run": False,
     }
 
@@ -553,6 +760,30 @@ def determine_tag_scan_completeness_status(
     return _determine_launch_completeness(discovery, fetch, mapping, launch_parse)
 
 
+def _is_inventory_only_mapping(mapping: XdrMappingResult) -> bool:
+    """True when every item is no-XDR inventory (observed), not a mapping failure."""
+    items = list(mapping.items or [])
+    if not items:
+        return False
+    return all(
+        item.classification == CLASSIFICATION_OBSERVED
+        or item.reason_code == REASON_NO_XDR_EXPECTATIONS
+        for item in items
+    )
+
+
+def _true_unresolved_count(mapping: XdrMappingResult) -> int:
+    """Ambiguous/unsupported that are real mapping issues (excludes inventory-only)."""
+    count = int(mapping.counts.get(CLASSIFICATION_AMBIGUOUS, 0) or 0)
+    for item in mapping.items or []:
+        if item.classification != CLASSIFICATION_UNSUPPORTED:
+            continue
+        if item.reason_code == REASON_NO_XDR_EXPECTATIONS:
+            continue
+        count += 1
+    return count
+
+
 def _determine_launch_completeness(
     discovery: DiscoveryResult,
     fetch: FetchResult,
@@ -590,9 +821,8 @@ def _determine_launch_completeness(
         for artifact in fetch.artifacts
         if artifact.platform in {"adobe_launch", "adobe_dtm"}
     )
-    unresolved = mapping.counts.get(CLASSIFICATION_AMBIGUOUS, 0) + mapping.counts.get(
-        CLASSIFICATION_UNSUPPORTED, 0
-    )
+    unresolved = _true_unresolved_count(mapping)
+    inventory_only = _is_inventory_only_mapping(mapping)
 
     if (
         launch_parse.parse_status == "partial"
@@ -602,6 +832,9 @@ def _determine_launch_completeness(
         or unresolved > 0
     ):
         return "partial"
+
+    if inventory_only:
+        return COMPLETENESS_AWAITING_BLUEPRINT
 
     return "complete"
 
@@ -635,9 +868,8 @@ def _determine_gtm_completeness(
         for artifact in fetch.artifacts
         if artifact.platform == "gtm"
     )
-    unresolved = mapping.counts.get(CLASSIFICATION_AMBIGUOUS, 0) + mapping.counts.get(
-        CLASSIFICATION_UNSUPPORTED, 0
-    )
+    unresolved = _true_unresolved_count(mapping)
+    inventory_only = _is_inventory_only_mapping(mapping)
 
     if (
         gtm_parse.parse_status == "partial"
@@ -647,6 +879,9 @@ def _determine_gtm_completeness(
         or unresolved > 0
     ):
         return "partial"
+
+    if inventory_only:
+        return COMPLETENESS_AWAITING_BLUEPRINT
 
     return "complete"
 
@@ -694,9 +929,8 @@ def _determine_aep_completeness(
         for artifact in fetch.artifacts
         if artifact.platform in {"adobe_launch", "adobe_dtm", "aep_standalone"}
     )
-    unresolved = mapping.counts.get(CLASSIFICATION_AMBIGUOUS, 0) + mapping.counts.get(
-        CLASSIFICATION_UNSUPPORTED, 0
-    )
+    unresolved = _true_unresolved_count(mapping)
+    inventory_only = _is_inventory_only_mapping(mapping)
 
     if (
         aep_parse.parse_status == "partial"
@@ -706,6 +940,9 @@ def _determine_aep_completeness(
         or unresolved > 0
     ):
         return "partial"
+
+    if inventory_only:
+        return COMPLETENESS_AWAITING_BLUEPRINT
 
     return "complete"
 

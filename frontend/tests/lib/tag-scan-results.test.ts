@@ -6,6 +6,8 @@ import {
   formatTagScanMetadata,
   formatTagScanTechnicalFix,
   isTagScanAuditData,
+  readTagScanDraftBlueprint,
+  readTagScanDraftMetricCount,
   readTagScanMappingItems,
   tagScanClassificationToIssueLabel,
   tagScanClassificationToScenarioStatus,
@@ -97,12 +99,14 @@ describe("tag-scan-results", () => {
     expect(tagScanClassificationToScenarioStatus("missing")).toBe("FAIL")
     expect(tagScanClassificationToScenarioStatus("ambiguous")).toBe("WARN")
     expect(tagScanClassificationToScenarioStatus("unsupported")).toBe("WARN")
+    expect(tagScanClassificationToScenarioStatus("observed")).toBe("PASS")
     expect(tagScanClassificationToScenarioStatus("not_applicable")).toBe("INFO")
 
     expect(tagScanClassificationToIssueLabel("mapped")).toBe("Accurate")
     expect(tagScanClassificationToIssueLabel("missing")).toBe("Dark Data")
     expect(tagScanClassificationToIssueLabel("ambiguous")).toBe("Mistracked")
     expect(tagScanClassificationToIssueLabel("unsupported")).toBe("Mistracked")
+    expect(tagScanClassificationToIssueLabel("observed")).toBe("Accurate")
     expect(tagScanClassificationToIssueLabel("not_applicable")).toBe("Not Present")
   })
 
@@ -187,12 +191,39 @@ describe("tag-scan-results", () => {
 
   it("explains observed-only rows when no XDR blueprint exists", () => {
     const item = {
-      classification: "unsupported",
+      classification: "observed",
       reason_code: "no_xdr_expectations",
       tracking_event: "Page View Rule Using API",
       matched_rule_name: "Page View Rule Using API",
     }
-    expect(formatTagScanDetail(item)).toContain("no XDR blueprint")
+    expect(formatTagScanDetail(item)).toContain("observed inventory only")
+    expect(formatTagScanDetail(item)).toContain("not a mapping error")
+  })
+
+  it("reads draft blueprint helpers from tag scan payload", () => {
+    const audit = {
+      ...sampleAudit,
+      technical_details: {
+        ...sampleAudit.technical_details,
+        tag_scan: {
+          ...sampleAudit.technical_details.tag_scan,
+          draft_blueprint: {
+            project_title: "Demo",
+            goals: [{ goal_id: -1, goal_name: "Draft from Tag Scan" }],
+            draft_meta: { metric_count: 2 },
+          },
+        },
+      },
+      evidence_summary: {
+        ...sampleAudit.evidence_summary,
+        coverage_summary: {
+          ...sampleAudit.evidence_summary.coverage_summary,
+          draft_metric_count: 2,
+        },
+      },
+    }
+    expect(readTagScanDraftBlueprint(audit)?.draft_meta?.metric_count).toBe(2)
+    expect(readTagScanDraftMetricCount(audit)).toBe(2)
   })
 
   it("always returns Not Applicable for technical fix regardless of platform", () => {
