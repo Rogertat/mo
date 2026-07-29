@@ -26,6 +26,21 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def format_duration_compact(seconds: float) -> str:
+    """Compact duration for evidence_summary.scanning_time (e.g. 45s, 2m 20s, 1h 5m 3s)."""
+    total = max(0, int(round(float(seconds) or 0.0)))
+    hours, rem = divmod(total, 3600)
+    minutes, secs = divmod(rem, 60)
+    parts: list[str] = []
+    if hours:
+        parts.append(f"{hours}h")
+    if minutes:
+        parts.append(f"{minutes}m")
+    if secs or not parts:
+        parts.append(f"{secs}s")
+    return " ".join(parts)
+
+
 def _duration_from_monotonic(start: float, end: float) -> Dict[str, float]:
     duration_ms = max(0.0, (end - start) * 1000.0)
     return {
@@ -261,6 +276,17 @@ def persist_performance_metrics(
             audit.performance_metrics = merged
         else:
             audit.performance_metrics = metrics
+
+        # Keep evidence_summary.scanning_time aligned with real wall-clock total.
+        total = (audit.performance_metrics or {}).get("total") or {}
+        total_seconds = total.get("duration_seconds")
+        if total_seconds is None and total.get("duration_ms") is not None:
+            total_seconds = float(total["duration_ms"]) / 1000.0
+        if total_seconds is not None:
+            evidence = dict(audit.evidence_summary or {})
+            evidence["scanning_time"] = format_duration_compact(float(total_seconds))
+            evidence["duration_seconds"] = round(float(total_seconds), 3)
+            audit.evidence_summary = evidence
 
         db.add(audit)
         db.commit()
