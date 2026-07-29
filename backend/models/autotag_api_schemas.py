@@ -192,6 +192,10 @@ class AepHealRuntimeProofRequest(BaseModel):
     config_id: int
     project_id: int
 
+class GtmHealRuntimeProofRequest(BaseModel):
+    config_id: int
+    project_id: int
+
 class AepRollbackRequest(BaseModel):
     implementation_id: str
     config_id: int

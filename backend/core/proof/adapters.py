@@ -460,6 +460,13 @@ def maybe_schedule_deferred_aep_proof(
 
 
 def _gtm_expected_events(heal_context: Dict[str, Any], completion: Dict[str, Any]) -> List[str]:
+    """Events the post-heal proof should require.
+
+    Prefer heal-row contracts only. The deploy manifest's ``event_names`` lists the
+    *entire* Define Goals catalog (including clicks/forms). A passive page collect
+    cannot fire those, so treating the full catalog as expected always fails
+    verification after a successful Auto Heal.
+    """
     names: List[str] = []
     seen: set = set()
 
@@ -473,11 +480,6 @@ def _gtm_expected_events(heal_context: Dict[str, Any], completion: Dict[str, Any
         seen.add(key)
         names.append(text)
 
-    manifest = completion.get("deploy_manifest") or completion.get("manifest") or {}
-    if isinstance(manifest, dict):
-        for item in manifest.get("event_names") or []:
-            add(item)
-
     for row in heal_context.get("heal_rows") or []:
         if not isinstance(row, dict):
             continue
@@ -486,6 +488,11 @@ def _gtm_expected_events(heal_context: Dict[str, Any], completion: Dict[str, Any
             add(contract.get("datalayer_event_name") or contract.get("event_name"))
         add(row.get("datalayer_event_name") or row.get("event_name"))
 
+    if names:
+        return names
+
+    # No row-level event names — keep proof presence-based (GTM loaded).
+    # Do not fall back to the full manifest catalog.
     return names
 
 
@@ -637,6 +644,72 @@ async def run_aep_runtime_proof_via_canonical(
     payload = dict(result.driver_result)
     payload["verification_status"] = result.verification_status
     payload["idempotent_replay"] = result.idempotent_replay
+    return payload
+
+
+def _gtm_implementation_id(
+    completion: Dict[str, Any],
+    heal_context: Dict[str, Any],
+    config_id: int,
+) -> str:
+    for source in (completion, heal_context):
+        value = str(source.get("implementation_id") or "").strip()
+        if value:
+            return value
+    return f"gtm_proof_config_{config_id}"
+
+
+async def run_gtm_runtime_proof_via_canonical(
+    *,
+    config_id: int,
+    project_id: int,
+    heal_context: Dict[str, Any],
+    completion: Dict[str, Any],
+    persist: bool = True,
+    store: Optional[ProofStore] = None,
+) -> Dict[str, Any]:
+    """Route ``/gtm/heal-runtime-proof`` through the canonical orchestrator.
+
+    Mirrors ``run_aep_runtime_proof_via_canonical``: interactive post-heal verify
+    (single attempt, no auto-rollback). Returns the GTM driver payload plus
+    ``verification_status``.
+    """
+    impl_id = _gtm_implementation_id(completion, heal_context, config_id)
+    request = build_gtm_proof_request(
+        implementation_id=impl_id,
+        config_id=config_id,
+        project_id=project_id,
+        heal_context=heal_context,
+        completion=completion,
+        scoped_project_data=(
+            heal_context.get("scoped_project_data")
+            if isinstance(heal_context.get("scoped_project_data"), dict)
+            else None
+        ),
+        rollback_on_fail=False,
+    )
+    request.persist = persist
+    # Interactive UI verify — one attempt (deferred job keeps its own retry policy).
+    request.attempt_policy = AttemptPolicy(max_attempts=1, retry_delay_s=0.0)
+    if not request.heal_url or request.heal_url == "about:blank":
+        request.heal_url = "about:blank"
+    result = await run_proof(request, store=store)
+    payload = dict(result.driver_result) if isinstance(result.driver_result, dict) else {}
+    payload["verification_status"] = result.verification_status
+    payload["idempotent_replay"] = result.idempotent_replay
+    evidence = payload.get("evidence") if isinstance(payload.get("evidence"), dict) else {}
+    # Shape a nested ``proof`` block so the UI can mirror the AEP mapper.
+    payload.setdefault(
+        "proof",
+        {
+            "all_pass": str(payload.get("status") or "").lower() in {"passed", "pass"},
+            "url": payload.get("url") or request.heal_url,
+            "evidence": evidence,
+            "expected_events": list(evidence.get("expected_events") or []),
+            "missing_expected_events": list(evidence.get("missing_expected_events") or []),
+            "observed_events": list(evidence.get("observed_events") or []),
+        },
+    )
     return payload
 
 
