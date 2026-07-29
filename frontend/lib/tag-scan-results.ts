@@ -12,6 +12,7 @@ export type TagScanClassification =
   | "ambiguous"
   | "unsupported"
   | "not_applicable"
+  | "observed"
 
 export type TagScanMappingItem = {
   item_id?: string
@@ -29,8 +30,17 @@ export type TagScanMappingItem = {
   matched_rule_name?: string | null
 }
 
+export type TagScanDraftBlueprint = {
+  project_title?: string
+  project_platform?: string
+  project_domain?: string
+  goals?: Array<Record<string, unknown>>
+  draft_meta?: Record<string, unknown>
+}
+
 export type TagScanAuditLike = {
   url?: string | null
+  id?: number | null
   evidence_summary?: Record<string, unknown> | null
   technical_details?: Record<string, unknown> | null
 }
@@ -70,6 +80,7 @@ export function tagScanClassificationToScenarioStatus(
 ): string {
   switch (String(classification || "").trim().toLowerCase()) {
     case "mapped":
+    case "observed":
       return "PASS"
     case "missing":
       return "FAIL"
@@ -122,18 +133,20 @@ export function formatTagScanDetail(item: TagScanMappingItem): string {
   const classification = String(item.classification || "").toLowerCase()
   const reason = String(item.reason_code || "").trim()
 
-  if (reason === "no_xdr_expectations") {
-    if (ruleName || (trackingEvent && trackingEvent !== "XDR blueprint not configured")) {
+  if (reason === "no_xdr_expectations" || classification === "observed") {
+    if (ruleName || (trackingEvent && !/blueprint not configured|no container rules/i.test(trackingEvent))) {
       const label = ruleName || trackingEvent
       return (
-        `Current: recovered deployed configuration for \`${label}\`, but this project has no ` +
-        "XDR blueprint to compare against. Expected: project goals/KPIs/events so Tag Scan " +
-        "can classify mapped vs missing items."
+        `Current: recovered deployed configuration for \`${label}\`. ` +
+        "No XDR blueprint was configured, so this is observed inventory only " +
+        "(not a mapping error). Expected: save the Tag Scan draft blueprint or " +
+        "Define Goals, then re-run Tag Scan to classify mapped vs missing."
       )
     }
     return (
       "Current: Tag Scan completed container discovery/parse, but this project has no XDR " +
-      "blueprint configured. Expected: project complete details with goals and events."
+      "blueprint configured. Showing inventory only — not mapping errors. " +
+      "Expected: save a draft blueprint from Tag Scan or Define Goals, then re-run."
     )
   }
 
@@ -217,6 +230,32 @@ export function readTagScanDisclaimer(
     return fromEvidence.trim()
   }
   return "Configuration assessment only — does not prove tags fired on live pages."
+}
+
+export function readTagScanDraftBlueprint(
+  audit: TagScanAuditLike | null | undefined
+): TagScanDraftBlueprint | null {
+  const technical = audit?.technical_details
+  if (!technical || typeof technical !== "object") return null
+  const tagScan = (technical as Record<string, unknown>).tag_scan
+  if (!tagScan || typeof tagScan !== "object") return null
+  const draft = (tagScan as Record<string, unknown>).draft_blueprint
+  if (!draft || typeof draft !== "object") return null
+  const goals = (draft as TagScanDraftBlueprint).goals
+  if (!Array.isArray(goals) || goals.length === 0) return null
+  return draft as TagScanDraftBlueprint
+}
+
+export function readTagScanDraftMetricCount(
+  audit: TagScanAuditLike | null | undefined
+): number {
+  const draft = readTagScanDraftBlueprint(audit)
+  const metaCount = Number(draft?.draft_meta?.metric_count)
+  if (Number.isFinite(metaCount) && metaCount > 0) return metaCount
+  const coverage = readTagScanCoverageSummary(audit)
+  const fromCoverage = Number(coverage?.draft_metric_count)
+  if (Number.isFinite(fromCoverage) && fromCoverage > 0) return fromCoverage
+  return 0
 }
 
 export function buildTagScanUrlGroups(audit: TagScanAuditLike): Array<{

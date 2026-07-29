@@ -61,6 +61,8 @@ import {
   isTagScanAuditData,
   readTagScanCoverageSummary,
   readTagScanDisclaimer,
+  readTagScanDraftBlueprint,
+  readTagScanDraftMetricCount,
   TAG_SCAN_NOT_IN_SCOPE_LABEL,
   TAG_SCAN_TECHNICAL_FIX_LABEL,
 } from "@/lib/tag-scan-results"
@@ -762,6 +764,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const ISSUE_LIST_SCENARIO_PAGE_SIZE = 10
   const [scenarioPageByUrl, setScenarioPageByUrl] = useState<Record<string, number>>({})
   const [interactionFiltersReady, setInteractionFiltersReady] = useState(false)
+  const [savingTagScanDraft, setSavingTagScanDraft] = useState(false)
+  const [tagScanDraftMessage, setTagScanDraftMessage] = useState<string | null>(null)
 
   useEffect(() => {
     void ensureAuditInteractionFiltersLoaded()
@@ -2417,6 +2421,45 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     () => (isTagScanAudit ? readTagScanCoverageSummary(auditData) : null),
     [auditData, isTagScanAudit]
   )
+
+  const tagScanDraftBlueprint = React.useMemo(
+    () => (isTagScanAudit ? readTagScanDraftBlueprint(auditData) : null),
+    [auditData, isTagScanAudit]
+  )
+
+  const tagScanDraftMetricCount = React.useMemo(
+    () => (isTagScanAudit ? readTagScanDraftMetricCount(auditData) : 0),
+    [auditData, isTagScanAudit]
+  )
+
+  const handleSaveTagScanDraftBlueprint = React.useCallback(async () => {
+    if (!effectiveProjectId || !tagScanDraftBlueprint) return
+    setSavingTagScanDraft(true)
+    setTagScanDraftMessage(null)
+    try {
+      const result = await ProjectsApi.saveTagScanDraftBlueprint(effectiveProjectId, {
+        auditId: auditData?.id ?? auditId ?? null,
+        draftBlueprint: tagScanDraftBlueprint as Record<string, unknown>,
+        replaceExisting: true,
+      })
+      const metrics = Number(result?.metrics_count || tagScanDraftMetricCount || 0)
+      setTagScanDraftMessage(
+        `Draft blueprint saved (${metrics} metric${metrics === 1 ? "" : "s"}). Re-run Tag Scan to classify mapped vs missing.`
+      )
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : "Failed to save Tag Scan draft blueprint"
+      setTagScanDraftMessage(message)
+    } finally {
+      setSavingTagScanDraft(false)
+    }
+  }, [
+    effectiveProjectId,
+    tagScanDraftBlueprint,
+    auditData?.id,
+    auditId,
+    tagScanDraftMetricCount,
+  ])
 
   /** Stable fingerprint so we expand all rows when audit/issue URLs change, not on unrelated re-renders */
   const urlGroupsExpandKey = React.useMemo(
@@ -4302,6 +4345,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 tagScanCoverageSummary.launch_rules_found != null
                   ? `Launch rules found: ${String(tagScanCoverageSummary.launch_rules_found)}`
                   : null,
+                tagScanCoverageSummary.xdr_items_observed != null
+                  ? `Observed: ${String(tagScanCoverageSummary.xdr_items_observed)}`
+                  : null,
                 tagScanCoverageSummary.xdr_items_mapped != null
                   ? `Mapped: ${String(tagScanCoverageSummary.xdr_items_mapped)}`
                   : null,
@@ -4315,6 +4361,32 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 .filter(Boolean)
                 .join(" · ")}
             </p>
+          ) : null}
+          {tagScanDraftBlueprint && effectiveProjectId ? (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="border-amber-300 bg-white text-amber-950 hover:bg-amber-100"
+                disabled={savingTagScanDraft}
+                onClick={() => void handleSaveTagScanDraftBlueprint()}
+              >
+                {savingTagScanDraft
+                  ? "Saving draft…"
+                  : `Save draft blueprint${
+                      tagScanDraftMetricCount > 0
+                        ? ` (${tagScanDraftMetricCount})`
+                        : ""
+                    }`}
+              </Button>
+              <span className="text-xs text-amber-900/80">
+                Imports observed container rules into Define Goals for this project.
+              </span>
+            </div>
+          ) : null}
+          {tagScanDraftMessage ? (
+            <p className="mt-2 text-xs text-amber-900">{tagScanDraftMessage}</p>
           ) : null}
         </div>
       )}
