@@ -19,6 +19,7 @@ from core.audit.tag_scan.schemas import (
     XdrMappingResult,
 )
 from core.audit.tag_scan.xdr_mapper import (
+    build_draft_blueprint_from_parse,
     build_tag_scan_coverage_summary,
     determine_tag_scan_completeness_status,
     load_project_xdr_expectations,
@@ -44,6 +45,7 @@ _EMPTY_COUNTS = {
     "ambiguous": 0,
     "unsupported": 0,
     "not_applicable": 0,
+    "observed": 0,
 }
 
 
@@ -111,7 +113,9 @@ class TagScanService:
             logger.info(
                 "Tag Scan platform selected=%s preferred=%s discovered=%s",
                 parser_platform_label(parser_platform),
-                parser_platform_label(preferred_platform) if preferred_platform else preferred_platform,
+                parser_platform_label(preferred_platform)
+                if preferred_platform
+                else preferred_platform,
                 format_platforms_for_log(
                     discovery.platforms_detected,
                     audit_context=display_context,
@@ -159,6 +163,27 @@ class TagScanService:
             )
             validation_status = "pending"
 
+            draft_blueprint = None
+            no_xdr = any(
+                item.reason_code == "no_xdr_expectations" for item in mapping.items
+            )
+            if no_xdr:
+                draft_blueprint = build_draft_blueprint_from_parse(
+                    platform=parser_platform or "launch",
+                    launch_parse=launch_parse,
+                    gtm_parse=gtm_parse,
+                    aep_parse=aep_parse,
+                    project_title=str(getattr(request, "project_name", "") or ""),
+                    project_domain=str(target_url or ""),
+                )
+                if draft_blueprint is not None:
+                    coverage_summary = dict(coverage_summary)
+                    coverage_summary["draft_blueprint_available"] = True
+                    coverage_summary["draft_metric_count"] = int(
+                        (draft_blueprint.get("draft_meta") or {}).get("metric_count")
+                        or 0
+                    )
+
             payload = TagScanResultPayload(
                 discovery=discovery,
                 fetch=self._strip_fetch_bodies(fetch_result),
@@ -174,6 +199,7 @@ class TagScanService:
                 coverage_summary=coverage_summary,
                 completeness_status=completeness_status,
                 validation_status=validation_status,
+                draft_blueprint=draft_blueprint,
             )
 
             self._persist_result(
@@ -371,23 +397,36 @@ class TagScanService:
             mapped = mapping.counts.get("mapped", 0)
             missing = mapping.counts.get("missing", 0)
             unsupported = mapping.counts.get("unsupported", 0)
+            observed = mapping.counts.get("observed", 0)
             platform_label = parser_platform_label(parser_platform)
             no_xdr = any(
                 item.reason_code == "no_xdr_expectations" for item in mapping.items
             )
+            draft_available = bool(
+                isinstance(payload.draft_blueprint, dict)
+                and payload.draft_blueprint.get("goals")
+            )
             if no_xdr:
                 evidence_summary["tag_scan_disclaimer"] = (
                     "No XDR blueprint is configured for this project. "
-                    "Showing recovered container inventory only — map these "
-                    "observed rules/tags after goals and events are defined."
+                    "Showing deployed container inventory only — not mapping errors. "
+                    "Save the draft blueprint from Tag Scan (or Define Goals), then "
+                    "re-run Tag Scan to classify mapped vs missing items."
+                )
+                observed_count = observed or unsupported
+                draft_hint = (
+                    f" A draft blueprint with "
+                    f"{int((payload.draft_blueprint or {}).get('draft_meta', {}).get('metric_count') or observed_count)} "
+                    "metric(s) is available to review and save."
+                    if draft_available
+                    else ""
                 )
                 audit.recommendations = [
                     (
                         f"Tag Scan {platform_label} recovered "
-                        f"{unsupported} observed configuration item(s), but this "
-                        "project has no XDR expectations. Configure project "
-                        "complete details (goals/KPIs/events), then re-run Tag Scan "
-                        "to classify mapped vs missing items."
+                        f"{observed_count} observed configuration item(s) without XDR "
+                        f"expectations.{draft_hint} Configure or save project complete "
+                        "details, then re-run Tag Scan for mapped vs missing classification."
                     )
                 ]
             else:
@@ -407,7 +446,7 @@ class TagScanService:
             audit.technical_details = technical_details
             # Lifecycle terminal statuses (not health scores). Assessment nuance
             # lives in evidence_summary.completeness_status / mapping counts.
-            if completeness_status == "complete":
+            if completeness_status in {"complete", "awaiting_blueprint"}:
                 audit.overall_status = "COMPLETED"
             elif completeness_status == "partial":
                 audit.overall_status = "WARN"

@@ -141,6 +141,35 @@ def legacy_provenance() -> Dict[str, Any]:
     }
 
 
+def build_define_goals_provenance(
+    *,
+    audit_id: Any = None,
+    audit_session_id: str = "",
+    scenario_id: str = "",
+    row_key: str = "",
+    source_url: str = "",
+    interaction_filter_key: str = "",
+    metric_name: str = "",
+    metric_selection_key: str = "",
+) -> Dict[str, Any]:
+    """Provenance for contracts derived from saved / auto-selected Define Goals metrics."""
+    return {
+        "schema_version": CONTRACT_SCHEMA_VERSION,
+        "contract_source": "define_goals",
+        "derivation_policy_version": DERIVATION_POLICY_VERSION,
+        "publish_authorized": False,
+        "audit_id": audit_id,
+        "audit_session_id": str(audit_session_id or "").strip() or None,
+        "scenario_id": str(scenario_id or "").strip() or None,
+        "row_key": str(row_key or "").strip() or None,
+        "source_url": str(source_url or "").strip() or None,
+        "interaction_filter_key": str(interaction_filter_key or "").strip() or None,
+        "metric_name": str(metric_name or "").strip() or None,
+        "metric_selection_key": str(metric_selection_key or "").strip() or None,
+        "captured_at": utc_now_iso(),
+    }
+
+
 def normalize_provenance(value: Any) -> Dict[str, Any]:
     """Read provenance without upgrading unverifiable legacy data."""
     if not isinstance(value, dict):
@@ -362,9 +391,20 @@ def validate_heal_rows_for_publish(
     audit_session_id: str = "",
     allow_legacy_exception: bool = False,
     define_goals_confirmed: bool = False,
+    define_goal_specs: Optional[List[Dict[str, Any]]] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    """Enrich legacy audit rows from retained evidence, then validate every contract."""
+    """Enrich legacy audit rows from retained evidence, then validate every contract.
+
+    Order of contract resolution per row:
+    1. Prefer ``site_observed`` enrichment from retained audit pushes.
+    2. If still missing, stamp a ``define_goals`` contract from matched metric specs
+       (auto-selected or saved Define Goals). Authorization still requires
+       ``define_goals_confirmed`` (or legacy exception for legacy sources).
+    """
     from core.contract.goal_generator_from_observed import apply_site_observed_to_heal_row
+    from core.heal.launch.core.contract_bridge import (
+        stamp_define_goals_contract_on_heal_row,
+    )
 
     enriched_rows: List[Dict[str, Any]] = []
     decisions: List[Dict[str, Any]] = []
@@ -384,6 +424,15 @@ def validate_heal_rows_for_publish(
         )
         if existing_provenance.get("contract_source") != "site_observed":
             row = apply_site_observed_to_heal_row(row)
+            contract = row.get("expected_contract")
+
+        if not isinstance(contract, dict) and define_goal_specs:
+            row = stamp_define_goals_contract_on_heal_row(
+                row,
+                define_goal_specs,
+                audit_id=audit_id,
+                audit_session_id=audit_session_id,
+            )
             contract = row.get("expected_contract")
 
         element = row.get("element_metadata")
@@ -435,6 +484,7 @@ __all__ = [
     "CONTRACT_SCHEMA_VERSION",
     "CONTRACT_SOURCES",
     "DERIVATION_POLICY_VERSION",
+    "build_define_goals_provenance",
     "build_site_observed_provenance",
     "canonical_payload_json",
     "evaluate_staleness",

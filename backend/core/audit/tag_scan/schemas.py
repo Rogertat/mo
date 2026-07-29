@@ -348,9 +348,16 @@ class TagScanResultPayload(TagScanDiscoveryPayload):
     coverage_summary: Dict[str, Any] = Field(default_factory=dict)
     completeness_status: str = Field(
         default="pending",
-        description="complete | partial | failed | pending",
+        description="complete | partial | failed | pending | awaiting_blueprint",
     )
     validation_status: str = Field(
         default="pending",
         description="valid | invalid | pending",
+    )
+    draft_blueprint: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description=(
+            "Optional Define Goals draft generated from observed container inventory "
+            "when no XDR blueprint exists. Review before saving."
+        ),
     )

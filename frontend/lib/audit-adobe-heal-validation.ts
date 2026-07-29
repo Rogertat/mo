@@ -460,7 +460,7 @@ function checkDataLayerValuesDefined(
       label: "Required data layer values (Define Goals)",
       passed: true,
       message:
-        "Define Goals are not saved yet. Auto Heal will auto-select pageload KPI metrics for the selected audit scenarios when you proceed.",
+        "Define Goals are not saved yet. Auto Heal will auto-select pageload KPI metrics and authorize page-load contracts from those goals when you proceed.",
     }
   }
 

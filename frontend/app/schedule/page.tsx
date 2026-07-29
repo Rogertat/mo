@@ -539,7 +539,6 @@ export default function SchedulePage() {
                       type="button"
                       variant="outline"
                       onClick={() => void handleDiagnose(true)}
-                      disabled={diagnoseStatus === "preparing" || diagnoseStatus === "scanning"}
                     >
                       <ScanSearch className="mr-2 h-4 w-4" />
                       Re-scan

@@ -64,6 +64,26 @@ def test_build_set_variables_omits_missing_data_elements_without_fallback():
     assert tracker["events"] == [{"name": "event5: CTA Click"}]
 
 
+def test_build_set_variables_maps_props_when_data_element_resolved():
+    rule = {
+        **_interaction_rule(),
+        "associated_props": [
+            {
+                "name": "prop1",
+                "dimension_name": "Button",
+                "data_layer_path": ["cta", "label"],
+            }
+        ],
+    }
+    tracker = build_set_variables_tracker_properties(
+        rule,
+        {"prop1": "04|Global|ButtonLabel"},
+    )
+    assert tracker["props"] == [
+        {"name": "prop1", "type": "value", "value": "%04|Global|ButtonLabel%"}
+    ]
+
+
 def test_build_set_variables_maps_resolved_data_elements():
     rule = _interaction_rule()
     tracker = build_set_variables_tracker_properties(
@@ -133,14 +153,16 @@ def test_build_set_variables_pageload_uses_page_name_data_element():
     assert "Page Load Page" not in str(tracker.get("pageName") or "")
 
 
-def test_build_set_variables_pageload_omits_placeholder_without_data_element():
+def test_build_set_variables_pageload_falls_back_to_page_info_title():
+    from core.platform.launch.rule_components import GLOBAL_PAGE_INFO_TITLE_DE_NAME
+
     rule = {
         "trigger_type": "pageload",
         "metric_name": "Page Load",
         "associated_evars": [],
     }
     tracker = build_set_variables_tracker_properties(rule, {})
-    assert "pageName" not in tracker
+    assert tracker["pageName"] == f"%{GLOBAL_PAGE_INFO_TITLE_DE_NAME}%"
 
 
 def test_build_set_variables_pageload_uses_name_de_from_map_without_evars():
@@ -169,6 +191,129 @@ def test_build_global_page_set_variables_uses_page_info_title():
             "pageName": f"%{GLOBAL_PAGE_INFO_TITLE_DE_NAME}%",
         }
     }
+
+
+def test_merge_pageload_metrics_into_global_tracker_unions_evars_events_props():
+    from core.platform.launch.rule_components import (
+        GLOBAL_PAGE_INFO_TITLE_DE_NAME,
+        build_global_page_set_variables_settings,
+        merge_pageload_metrics_into_global_tracker,
+    )
+
+    rules = [
+        {
+            "name": "pageload form",
+            "trigger_type": "pageload",
+            "metric_name": "Form Load",
+            "event_name": "event40",
+            "event_id": "event40",
+            "associated_evars": [
+                {
+                    "name": "eVar41",
+                    "dimension_name": "Form Name",
+                    "data_layer_path": ["form.name"],
+                }
+            ],
+            "associated_props": [
+                {
+                    "name": "prop1",
+                    "dimension_name": "Form Name",
+                    "data_layer_path": ["form.name"],
+                }
+            ],
+        },
+        {
+            "name": "click rule ignored",
+            "trigger_type": "click",
+            "metric_name": "CTA",
+            "event_name": "event5",
+            "event_id": "event5",
+            "associated_evars": [
+                {
+                    "name": "eVar10",
+                    "data_layer_path": ["cta.label"],
+                }
+            ],
+        },
+    ]
+    de_map = {
+        "eVar41": "01|Global|FormName",
+        "prop1": "02|Global|FormName",
+        "eVar10": "03|Global|ButtonLabel",
+    }
+    tracker = merge_pageload_metrics_into_global_tracker(rules, de_map)
+    assert tracker["pageName"] == f"%{GLOBAL_PAGE_INFO_TITLE_DE_NAME}%"
+    assert tracker["eVars"] == [
+        {"name": "eVar41", "type": "value", "value": "%01|Global|FormName%"}
+    ]
+    assert tracker["props"] == [
+        {"name": "prop1", "type": "value", "value": "%02|Global|FormName%"}
+    ]
+    assert tracker["events"] == [{"name": "event40: Form Load"}]
+    assert "eVar10" not in {item["name"] for item in tracker["eVars"]}
+
+    settings = build_global_page_set_variables_settings(
+        de_map,
+        pageload_rules=rules,
+    )
+    assert settings["trackerProperties"] == tracker
+
+
+def test_global_page_tracker_covers_desired_detects_missing_evar():
+    from core.platform.launch.rule_components import (
+        GLOBAL_PAGE_INFO_TITLE_DE_NAME,
+        global_page_tracker_covers_desired,
+    )
+
+    existing = {
+        "trackerProperties": {
+            "pageName": f"%{GLOBAL_PAGE_INFO_TITLE_DE_NAME}%",
+        }
+    }
+    desired = {
+        "trackerProperties": {
+            "pageName": f"%{GLOBAL_PAGE_INFO_TITLE_DE_NAME}%",
+            "eVars": [{"name": "eVar41", "type": "value", "value": "%01|Global|FormName%"}],
+        }
+    }
+    assert global_page_tracker_covers_desired(existing, desired) is False
+    assert global_page_tracker_covers_desired(desired, desired) is True
+
+
+def test_validate_analytics_mapping_completeness_requires_pageload_merge():
+    pageload_rule = {
+        "name": "01|Global|pageload|Adobe Analytics|Form Load",
+        "trigger_type": "pageload",
+        "metric_name": "Form Load",
+        "event_name": "event40",
+        "event_id": "event40",
+        "event_datalayer_name": "formLoad",
+        "beacon_type": "page",
+        "associated_evars": [
+            {
+                "name": "eVar41",
+                "dimension_name": "Form Name",
+                "data_layer_path": ["form.name"],
+            }
+        ],
+    }
+    # Missing DE map → fail (append-only pageload still validated for global merge)
+    message = validate_analytics_mapping_completeness(
+        [pageload_rule],
+        {},
+        global_page_beacon_exists=True,
+    )
+    assert message is not None
+    assert "eVar41" in message
+
+    assert (
+        validate_analytics_mapping_completeness(
+            [pageload_rule],
+            {"eVar41": "01|Global|FormName"},
+            global_page_beacon_exists=True,
+        )
+        is None
+    )
 
 
 def test_components_include_page_name_set_variables():
@@ -377,15 +522,81 @@ def test_validate_analytics_mapping_completeness_blocks_missing_evar_mapping():
     assert "eVar10" in message
 
 
-def test_validate_analytics_mapping_completeness_passes_with_complete_mapping():
+def test_validate_analytics_mapping_completeness_blocks_empty_tracker():
+    rule = {
+        "name": "empty rule",
+        "trigger_type": "click",
+        "metric_name": "CTA Click",
+        "event_name": "",
+        "event_id": "",
+        "event_datalayer_name": "ctaClick",
+        "beacon_type": "link",
+        "link_settings": {"linkName": "CTA Click", "linkType": "o"},
+        "associated_evars": [],
+        "associated_props": [],
+    }
+    # readiness requires event_name; mapping completeness also rejects empty tracker
+    message = validate_analytics_mapping_completeness([rule], {})
+    assert message is not None
+    assert "empty trackerProperties" in message
+
+
+def test_validate_analytics_mapping_completeness_blocks_evar_without_path():
     rule = _interaction_rule()
+    rule["associated_evars"] = [{"name": "eVar10", "dimension_name": "Button"}]
+    message = validate_analytics_mapping_completeness(
+        [rule],
+        {"eVar10": "03|Global|ButtonLabel"},
+    )
+    assert message is not None
+    assert "data_layer_path" in message
+
+
+def test_validate_analytics_mapping_completeness_blocks_missing_prop_mapping():
+    rule = {
+        **_interaction_rule(),
+        "associated_props": [
+            {
+                "name": "prop1",
+                "dimension_name": "Button",
+                "data_layer_path": ["cta", "label"],
+            }
+        ],
+    }
+    message = validate_analytics_mapping_completeness(
+        [rule],
+        {"eVar10": "03|Global|ButtonLabel"},
+    )
+    assert message is not None
+    assert "prop1" in message
+
+
+def test_validate_analytics_mapping_completeness_passes_with_complete_mapping():
+    rule = {
+        **_interaction_rule(),
+        "associated_props": [
+            {
+                "name": "prop1",
+                "dimension_name": "Button",
+                "data_layer_path": ["cta", "label"],
+            }
+        ],
+    }
     assert (
         validate_analytics_mapping_completeness(
             [rule],
-            {"eVar10": "03|Global|ButtonLabel"},
+            {"eVar10": "03|Global|ButtonLabel", "prop1": "04|Global|ButtonLabel"},
         )
         is None
     )
+
+
+def test_validate_rules_send_beacon_readiness_requires_event_name_for_interactions():
+    rule = _interaction_rule()
+    rule.pop("event_name")
+    message = validate_rules_send_beacon_readiness([rule])
+    assert message is not None
+    assert "event_name" in message
 
 
 def test_validate_rule_components_from_payloads_accepts_interaction_chain():

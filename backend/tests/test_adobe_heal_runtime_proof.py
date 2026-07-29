@@ -18,11 +18,13 @@ from core.heal.launch.core.runtime_proof import (
 def test_parse_ss_beacon_url_extracts_events_and_evars():
     parsed = parse_ss_beacon_url(
         "https://metrics.example.com/b/ss/rsid/?"
-        "events=event5&pe=lnk_o&v10=ProductName"
+        "events=event5&pe=lnk_o&v10=ProductName&c1=Hero&pageName=Home"
     )
     assert parsed["events"] == "event5"
     assert parsed["pe"] == "lnk_o"
     assert parsed["evars"]["v10"] == "ProductName"
+    assert parsed["props"]["c1"] == "Hero"
+    assert parsed["pageName"] == "Home"
 
 
 def test_beacon_has_event_matches_event_id():
@@ -50,15 +52,76 @@ def test_validate_data_layer_runtime_requires_event_key():
 
 
 def test_validate_beacon_payload_mapping_detects_missing_evar():
-    beacon_url = "https://metrics.example.com/b/ss/rsid/?events=event5"
+    beacon_url = "https://metrics.example.com/b/ss/rsid/?events=event5&pe=lnk_o"
     present, complete, errors = validate_beacon_payload_mapping(
         [beacon_url],
         event_id="event5",
         associated_evars=[{"name": "eVar10", "data_layer_path": ["cta", "label"]}],
+        beacon_type="link",
+        launch_link_type="o",
     )
     assert present is True
     assert complete is False
     assert any("eVar10" in error for error in errors)
+
+
+def test_validate_beacon_payload_mapping_detects_missing_prop():
+    beacon_url = (
+        "https://metrics.example.com/b/ss/rsid/?events=event5&pe=lnk_o&v10=CTA"
+    )
+    present, complete, errors = validate_beacon_payload_mapping(
+        [beacon_url],
+        event_id="event5",
+        associated_evars=[{"name": "eVar10", "data_layer_path": ["cta", "label"]}],
+        associated_props=[{"name": "prop1", "data_layer_path": ["cta", "label"]}],
+        beacon_type="link",
+        launch_link_type="o",
+    )
+    assert present is True
+    assert complete is False
+    assert any("prop1" in error for error in errors)
+
+
+def test_validate_beacon_payload_mapping_requires_pagename_on_page_hit():
+    beacon_url = "https://metrics.example.com/b/ss/rsid/?events=event40"
+    present, complete, errors = validate_beacon_payload_mapping(
+        [beacon_url],
+        event_id="event40",
+        associated_evars=[],
+        beacon_type="page",
+    )
+    assert present is True
+    assert complete is False
+    assert any("pageName" in error for error in errors)
+
+    ok_url = "https://metrics.example.com/b/ss/rsid/?events=event40&pageName=Home"
+    present, complete, errors = validate_beacon_payload_mapping(
+        [ok_url],
+        event_id="event40",
+        associated_evars=[],
+        beacon_type="page",
+    )
+    assert present is True
+    assert complete is True
+    assert errors == []
+
+
+def test_validate_beacon_payload_mapping_complete_link_with_evar_and_prop():
+    beacon_url = (
+        "https://metrics.example.com/b/ss/rsid/?"
+        "events=event5&pe=lnk_o&v10=CTA&c1=Hero"
+    )
+    present, complete, errors = validate_beacon_payload_mapping(
+        [beacon_url],
+        event_id="event5",
+        associated_evars=[{"name": "eVar10", "data_layer_path": ["cta", "label"]}],
+        associated_props=[{"name": "prop1", "data_layer_path": ["cta", "placement"]}],
+        beacon_type="link",
+        launch_link_type="o",
+    )
+    assert present is True
+    assert complete is True
+    assert errors == []
 
 
 def test_derive_analytics_proof_status_failed_without_beacon():
@@ -84,6 +147,32 @@ def test_derive_analytics_proof_status_partial_missing_evars():
             library_build_skipped=False,
         )
         == "partial"
+    )
+
+
+def test_derive_analytics_proof_status_strict_payload_fails_incomplete():
+    assert (
+        derive_analytics_proof_status(
+            data_layer_pass=True,
+            beacon_present=True,
+            payload_complete=False,
+            audit_improved=True,
+            library_build_skipped=False,
+            strict_payload=True,
+        )
+        == "failed"
+    )
+    assert (
+        derive_analytics_proof_status(
+            data_layer_pass=False,
+            beacon_present=True,
+            payload_complete=False,
+            audit_improved=True,
+            library_build_skipped=False,
+            requires_data_layer=False,
+            strict_payload=True,
+        )
+        == "failed"
     )
 
 

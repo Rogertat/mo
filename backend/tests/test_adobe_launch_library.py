@@ -2625,3 +2625,30 @@ def test_extract_rules_normalizes_page_load_trigger_type():
     assert rules[0]["rule_type"] == "page_load"
     assert rules[0]["beacon_type"] == "page"
 
+
+def test_extract_rules_and_data_elements_include_props():
+    config = _minimal_form_xdr_config(event_trigger_type="Click")
+    dimension = config["goals"][0]["kpi_categories"][0]["kpis"][0]["dimensions"][0]
+    dimension["evars"] = [
+        {"evar_name": "eVar40", "data_layer_path": ["form.name"]},
+    ]
+    dimension["properties"] = [
+        {"property_name": "prop1", "data_layer_path": ["form.name"]},
+    ]
+    service = AutotagService()
+    elements = service.extract_data_elements(config)
+    prop_elements = [el for el in elements if el.get("prop_name") == "prop1"]
+    assert len(prop_elements) == 1
+    assert prop_elements[0]["path"] == "form.name"
+
+    rules = service.extract_rules(config)
+    assert len(rules) == 1
+    assert rules[0]["associated_props"] == [
+        {
+            "name": "prop1",
+            "kpi_name": "Form KPI",
+            "dimension_name": "Form Name",
+            "data_layer_path": ["form.name"],
+        }
+    ]
+

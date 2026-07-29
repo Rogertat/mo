@@ -28,6 +28,10 @@ INFRASTRUCTURE_SCENARIO_IDS = frozenset(
         "ga4_business_events_presence",
         "ga4_events_without_parameters",
         "ga4_multiple_properties",
+        # CDP wrappers for page-load / infrastructure heals
+        "cdp_launch_page_load",
+        "cdp_aep_websdk_page_load",
+        "cdp_gtm_page_load",
     }
 )
 
