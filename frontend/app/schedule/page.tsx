@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { CalendarDays, Eye, Loader2, Plus, ScanSearch, StopCircle } from "lucide-react"
 
@@ -19,6 +19,8 @@ import {
 import { useToast } from "@/components/ui/use-toast"
 import { ScanTypePicker } from "@/components/ui/scan-type-picker"
 import { AuditWizardInteractionPicker } from "@/components/ui/audit-wizard-interaction-picker"
+import { ManualUrlEntryPanel, normalizeManualUrlList } from "@/components/manual-url-entry-panel"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { SmartScanStep } from "@/components/smart-scan-step"
 import { AuditApiService, type AuditSchedule, type QuickScanResponse } from "@/lib/audit-api"
 import { ProjectsApi, type Project } from "@/lib/api/projects-api"
@@ -40,12 +42,16 @@ import {
   auditDepthForScanType,
   scanTypeAutoSelectsInteractions,
   scanTypeLabel,
+  type PageScanMode,
   type ScanType,
 } from "@/lib/scan-types"
 import { getStoredUserRole, isViewerRole } from "@/lib/user-roles"
 import { scheduleAuditTypeSelectOptions } from "@/lib/audit-reaudit-dialog-types"
+import { cn } from "@/lib/utils"
 
 type DiagnoseStatus = "idle" | "preparing" | "scanning" | "ready" | "failed" | "no_tools"
+
+const PAGE_SCAN_MAX_URLS = 5
 
 function withUrlScheme(value: string): string {
   const trimmed = String(value || "").trim()
@@ -123,6 +129,10 @@ export default function SchedulePage() {
 
   const [targetUrl, setTargetUrl] = useState("")
   const [scanType, setScanType] = useState<ScanType>(SCAN_TYPE_PAGE)
+  const [pageScanMode, setPageScanMode] = useState<PageScanMode>("single")
+  const [manualUrls, setManualUrls] = useState<string[]>([""])
+  const [manualUrlError, setManualUrlError] = useState("")
+  const manualEntryUploadRef = useRef<HTMLDivElement>(null)
   const [auditType, setAuditType] = useState("aep_websdk")
   const [toolOptions, setToolOptions] = useState<{ value: string; label: string }[]>([])
   const [interactionScope, setInteractionScope] = useState<string[]>([])
@@ -164,6 +174,11 @@ export default function SchedulePage() {
 
   const applyScanTypeChange = (next: ScanType) => {
     setScanType(next)
+    if (next !== SCAN_TYPE_PAGE) {
+      setPageScanMode("single")
+      setManualUrls([""])
+      setManualUrlError("")
+    }
     if (next === SCAN_TYPE_TAG) {
       setInteractionScope([])
       return
@@ -233,6 +248,9 @@ export default function SchedulePage() {
     setRunAt("")
     setScheduleType("once")
     setScanType(SCAN_TYPE_PAGE)
+    setPageScanMode("single")
+    setManualUrls([""])
+    setManualUrlError("")
     setInteractionScope([])
     setIntervalDays(7)
     resetDiagnoseState()
@@ -419,12 +437,38 @@ export default function SchedulePage() {
         scopeToSend = interactionScope
       }
 
+      const pageMode: PageScanMode = scanType === SCAN_TYPE_PAGE ? pageScanMode : "single"
+      const rawDepth = auditDepthForScanType(scanType, pageMode)
+      // Backend treats explicit URL lists as depth=single (same as normal audit wizard).
+      const auditDepth = rawDepth === "manual_entry" ? "single" : rawDepth
+
+      let targetUrls: string[] = [url]
+      if (scanType === SCAN_TYPE_PAGE && pageScanMode === "manual_entry") {
+        const result = normalizeManualUrlList(manualUrls, {
+          maxUrls: PAGE_SCAN_MAX_URLS,
+          baseUrl: url,
+          allowAnyDomain: false,
+        })
+        if ("error" in result) {
+          setManualUrlError(result.error)
+          toast({
+            title: "Pages required",
+            description: result.error,
+            variant: "destructive",
+          })
+          setIsSaving(false)
+          return
+        }
+        targetUrls = result.urls
+        setManualUrlError("")
+      }
+
       await AuditApiService.createAuditSchedule({
         project_id: Number(diagnosedProject.id),
-        target_url: url,
-        target_urls: [url],
+        target_url: targetUrls[0] || url,
+        target_urls: targetUrls,
         audit_type: auditType,
-        audit_depth: auditDepthForScanType(scanType, "single"),
+        audit_depth: auditDepth,
         scan_type: scanType,
         interaction_scope: scopeToSend?.length ? scopeToSend : undefined,
         schedule_type: scheduleType,
@@ -594,6 +638,100 @@ export default function SchedulePage() {
             {canConfigureSchedule ? (
               <>
                 <ScanTypePicker value={scanType} onChange={applyScanTypeChange} required />
+
+                {scanType === SCAN_TYPE_PAGE ? (
+                  <div className="space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-3">
+                    <p className="text-xs font-semibold text-gray-900">Pages to include</p>
+                    <RadioGroup
+                      value={pageScanMode}
+                      onValueChange={(v) => {
+                        setPageScanMode(v as PageScanMode)
+                        setManualUrlError("")
+                      }}
+                      className="space-y-1.5"
+                    >
+                      <label
+                        htmlFor="schedule-page-scan-single"
+                        className={cn(
+                          "flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2",
+                          pageScanMode === "single"
+                            ? "border-[#249E5E] bg-white"
+                            : "border-transparent bg-white/60 hover:border-gray-200"
+                        )}
+                      >
+                        <RadioGroupItem
+                          value="single"
+                          id="schedule-page-scan-single"
+                          className="mt-0.5 h-3.5 w-3.5 border-gray-300 text-[#249E5E]"
+                        />
+                        <div>
+                          <div className="text-xs font-medium text-gray-900">Current page</div>
+                          <p className="text-[11px] text-gray-500">
+                            Audit only the diagnosed entry URL
+                          </p>
+                        </div>
+                      </label>
+                      <label
+                        htmlFor="schedule-page-scan-manual"
+                        className={cn(
+                          "flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2",
+                          pageScanMode === "manual_entry"
+                            ? "border-[#249E5E] bg-white"
+                            : "border-transparent bg-white/60 hover:border-gray-200"
+                        )}
+                      >
+                        <RadioGroupItem
+                          value="manual_entry"
+                          id="schedule-page-scan-manual"
+                          className="mt-0.5 h-3.5 w-3.5 border-gray-300 text-[#249E5E]"
+                        />
+                        <div>
+                          <div className="text-xs font-medium text-gray-900">
+                            Select pages (up to {PAGE_SCAN_MAX_URLS})
+                          </div>
+                          <p className="text-[11px] text-gray-500">
+                            Upload or paste specific URLs for this scheduled Page Scan
+                          </p>
+                        </div>
+                      </label>
+                      <label
+                        htmlFor="schedule-page-scan-full"
+                        className={cn(
+                          "flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2",
+                          pageScanMode === "all"
+                            ? "border-[#249E5E] bg-white"
+                            : "border-transparent bg-white/60 hover:border-gray-200"
+                        )}
+                      >
+                        <RadioGroupItem
+                          value="all"
+                          id="schedule-page-scan-full"
+                          className="mt-0.5 h-3.5 w-3.5 border-gray-300 text-[#249E5E]"
+                        />
+                        <div>
+                          <div className="text-xs font-medium text-gray-900">Full site</div>
+                          <p className="text-[11px] text-gray-500">
+                            Crawl and audit discoverable pages site-wide. Interactions stay as you
+                            select below.
+                          </p>
+                        </div>
+                      </label>
+                    </RadioGroup>
+                    {pageScanMode === "manual_entry" ? (
+                      <ManualUrlEntryPanel
+                        baseUrl={withUrlScheme(targetUrl)}
+                        maxUrls={PAGE_SCAN_MAX_URLS}
+                        allowAnyDomain={false}
+                        urls={manualUrls}
+                        onUrlsChange={setManualUrls}
+                        errorMessage={manualUrlError}
+                        onErrorMessageChange={setManualUrlError}
+                        uploadInputId="schedule-page-scan-url-upload"
+                        uploadSectionRef={manualEntryUploadRef}
+                      />
+                    ) : null}
+                  </div>
+                ) : null}
 
                 {showsInteractionPicker(scanType) && (
                   <div className="space-y-2">

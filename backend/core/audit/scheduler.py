@@ -51,10 +51,15 @@ def _start_scheduled_audit(session: Session, schedule: AuditScheduleDB) -> str:
     session.commit()
     session.refresh(audit_record)
 
+    # manual_entry is a UI mode; runtime uses single + explicit target_urls.
+    depth = str(schedule.audit_depth or "single").strip().lower() or "single"
+    if depth == "manual_entry":
+        depth = "single"
+
     req_kwargs = {
         "project_id": schedule.project_id,
         "url": schedule.target_url,
-        "audit_depth": schedule.audit_depth or "single",
+        "audit_depth": depth,
         "audit_type": schedule.audit_type or "launch",
     }
     scan_type = str(getattr(schedule, "scan_type", None) or "").strip().lower()

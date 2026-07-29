@@ -4000,11 +4000,15 @@ async def run_audit_schedule_now(
     if not schedule.is_active:
         raise HTTPException(status_code=400, detail="Audit schedule is inactive")
 
+    depth = str(schedule.audit_depth or "single").strip().lower() or "single"
+    if depth == "manual_entry":
+        depth = "single"
+
     request = AnalyticsPresenceAuditRequest(
         project_id=schedule.project_id,
         url=schedule.target_url,
         urls=(schedule.target_urls_json or None),
-        audit_depth=schedule.audit_depth or "single",
+        audit_depth=depth,
         audit_type=schedule.audit_type or "launch",
         scan_type=getattr(schedule, "scan_type", None) or None,
         interaction_scope=(getattr(schedule, "interaction_scope", None) or None),
