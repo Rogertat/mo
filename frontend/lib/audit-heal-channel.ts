@@ -15,7 +15,7 @@ import {
  * true  → labels visible in audit results UI + filters
  * false → labels hidden
  */
-export const ENV_CLASSIFY_LABEL = true
+export const ENV_CLASSIFY_LABEL = false
 
 export type HealFixChannel = "launch" | "cms" | "embed" | "both"
 
