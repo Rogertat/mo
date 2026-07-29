@@ -56,6 +56,10 @@ import { API_CONFIG, ApiError } from "@/lib/api-config"
 import { ProjectsApi } from "@/lib/api/projects-api"
 import { scenarioStatusDisplayLabel } from "@/lib/scenario-status-display"
 import {
+  formatAuditElapsedLabel,
+  resolveAuditElapsedSeconds,
+} from "@/lib/format-audit-duration"
+import {
   buildTagScanTableRows,
   buildTagScanUrlGroups,
   isTagScanAuditData,
@@ -2022,6 +2026,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     minute: "2-digit",
     hour12: true,
   })
+  const diagnosisDurationLabel = React.useMemo(() => {
+    const seconds = resolveAuditElapsedSeconds(auditData)
+    return seconds == null ? null : formatAuditElapsedLabel(seconds)
+  }, [auditData])
 
   const AEP_UI_EXCLUDED_SCENARIO_IDS = new Set([
     'aep_websdk_ee_detected',
@@ -4995,6 +5003,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                   <div className="min-w-0 space-y-0.5">
                     <p className="text-xl font-bold leading-tight text-gray-900">{diagnosisDateLabel}</p>
                     <p className="text-xl font-bold leading-tight text-gray-900">{diagnosisTimeLabel}</p>
+                    {diagnosisDurationLabel ? (
+                      <p className="text-sm font-medium leading-tight text-slate-600">
+                        Duration: {diagnosisDurationLabel}
+                      </p>
+                    ) : null}
                   </div>
                   <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-green-50">
                     <Calendar className="h-6 w-6 text-primary" aria-hidden />
