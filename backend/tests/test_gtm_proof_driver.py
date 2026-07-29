@@ -48,6 +48,37 @@ async def test_gtm_proof_passes_with_page_view_and_expected_event():
 
 
 @pytest.mark.asyncio
+async def test_gtm_heal_proof_passes_on_presence_when_catalog_events_are_clicks():
+    """Post-heal proof must not require full Define Goals catalog (clicks/forms)."""
+    driver = GtmProofDriver()
+    result = await driver.verify(
+        "https://example.com/home",
+        {
+            "flow": "gtm_heal",
+            "heal_context": {
+                "heal_rows": [
+                    {
+                        "scenario_id": "click.cta",
+                        "expected_contract": {"datalayer_event_name": "cta_click"},
+                    }
+                ]
+            },
+            "deploy_manifest": {"event_names": ["page_view", "cta_click", "form_submit"]},
+            "page_data": {
+                "detected": True,
+                "gtm_container_detected": True,
+                "data_layer": [{"event": "gtm.js"}, {"event": "page_view"}],
+                "ga4_events": [{"event_name": "page_view"}],
+                "formtype": [{"Form": "No"}],
+            },
+        },
+    )
+    assert result["status"] == "passed"
+    assert result["evidence"]["heal_proof"] is True
+    assert "cta_click" in result["evidence"]["skipped_interaction_events"]
+
+
+@pytest.mark.asyncio
 async def test_gtm_proof_fails_when_expected_event_missing():
     driver = GtmProofDriver()
     result = await driver.verify(

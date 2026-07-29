@@ -78,8 +78,10 @@ from core.platform.gtm.heal_executor import (
     _auto_server_gtm_client_name,
     _build_project_key,
     _gtm_log,
+    _load_gtm_proof_context,
     _parse_tagging_server_url_optional,
     _require_gtm_web_public_id,
+    _resolve_gtm_heal_context_from_config,
     _server_gtm_client_parameters,
 )
 from core.heal.orchestrator import HealOrchestrator
@@ -179,7 +181,7 @@ data_processor = SimpleDataProcessor()
 
 logger = logging.getLogger(__name__)
 
-from models.autotag_api_schemas import DynamicImplementationRequest, OAuthRequest, GtmSchemaDetails, GtmConfigureRequest, GtmTriggerImplementationRequest, AdobeTriggerImplementationRequest, AdobeHealImpactRequest, AdobeHealVerificationRequest, AdobeHealValidationLogRequest, AdobeHealRuntimeProofRequest, AdobeSendBeaconPreviewRequest, GtmRollbackRequest, AdobeRollbackRequest, AepTriggerImplementationRequest, AepHealPreviewRequest, AepHealRuntimeProofRequest, AepRollbackRequest, GtmOAuthStartRequest, GtmOAuthExchangeRequest, GtmApiCredentialsBody, GtmListContainersRequest, GtmListWorkspacesRequest, GtmResolveContainerRequest, GtmResolveWorkspaceRequest, GtmListClientsRequest, PropertyCreateRequest, ExtensionCreateRequest, ReportSuites, AutotagProcess, ComprehensiveExtensionRequest, ExtensionResult, ComprehensiveExtensionResponse, BackgroundExtensionRequest, BackgroundExtensionResponse, ExtensionProgressUpdate
+from models.autotag_api_schemas import DynamicImplementationRequest, OAuthRequest, GtmSchemaDetails, GtmConfigureRequest, GtmTriggerImplementationRequest, AdobeTriggerImplementationRequest, AdobeHealImpactRequest, AdobeHealVerificationRequest, AdobeHealValidationLogRequest, AdobeHealRuntimeProofRequest, AdobeSendBeaconPreviewRequest, GtmRollbackRequest, AdobeRollbackRequest, AepTriggerImplementationRequest, AepHealPreviewRequest, AepHealRuntimeProofRequest, GtmHealRuntimeProofRequest, AepRollbackRequest, GtmOAuthStartRequest, GtmOAuthExchangeRequest, GtmApiCredentialsBody, GtmListContainersRequest, GtmListWorkspacesRequest, GtmResolveContainerRequest, GtmResolveWorkspaceRequest, GtmListClientsRequest, PropertyCreateRequest, ExtensionCreateRequest, ReportSuites, AutotagProcess, ComprehensiveExtensionRequest, ExtensionResult, ComprehensiveExtensionResponse, BackgroundExtensionRequest, BackgroundExtensionResponse, ExtensionProgressUpdate
 router = APIRouter(prefix="/api/autotag", tags=["Autotag Configuration"])
 
 from core.constants.autotag import (
@@ -5143,6 +5145,90 @@ async def run_aep_heal_runtime_proof(
         raise HTTPException(status_code=500, detail=f"Error running AEP heal runtime proof: {str(e)}")
 
 
+@router.post("/gtm/heal-runtime-proof", response_model=Dict[str, Any])
+async def run_gtm_heal_runtime_proof(
+    request: GtmHealRuntimeProofRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Read-only proof that an already-deployed GTM heal fires expected events.
+
+    Loads heal context from ``completion_details`` / ``gtm_heal_history`` /
+    ``implementation_results``, drives a headless browser, and checks GTM presence
+    plus expected GA4 / dataLayer events. Never rolls back from this endpoint —
+    mirrors ``/aep/heal-runtime-proof`` for the post-heal UI verify path.
+    """
+    try:
+        config = db.get(AutotagConfigureDB, request.config_id)
+        if not config:
+            raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
+        if config.project_id != request.project_id:
+            raise HTTPException(status_code=400, detail="Config ID and Project ID mismatch")
+
+        heal_context = _resolve_gtm_heal_context_from_config(config)
+        completion = _load_gtm_proof_context(request.config_id, heal_context)
+        flow = str(completion.get("flow") or "").strip().lower()
+        has_heal = bool(
+            heal_context.get("row_keys")
+            or heal_context.get("heal_rows")
+            or completion.get("deploy_manifest")
+            or flow == "gtm_heal"
+        )
+        if not has_heal:
+            raise HTTPException(
+                status_code=400,
+                detail="No GTM heal found for this configuration; nothing to verify.",
+            )
+
+        row_keys = list(heal_context.get("row_keys") or completion.get("row_keys") or [])
+        heal_rows = list(heal_context.get("heal_rows") or [])
+        if not row_keys and not heal_rows:
+            return {
+                "status": "skipped",
+                "reason": (
+                    "No deployable GTM heal rows were stored for this configuration; "
+                    "nothing to verify."
+                ),
+                "verification_status": "UNVERIFIED",
+                "proof": {
+                    "all_pass": False,
+                    "url": completion.get("heal_url"),
+                    "evidence": {},
+                    "expected_events": [],
+                    "missing_expected_events": [],
+                    "observed_events": [],
+                },
+            }
+
+        from core.proof.adapters import run_gtm_runtime_proof_via_canonical
+
+        impl_id = str(
+            getattr(config, "implementation_id", None)
+            or completion.get("implementation_id")
+            or heal_context.get("implementation_id")
+            or ""
+        ).strip()
+        return await run_gtm_runtime_proof_via_canonical(
+            config_id=request.config_id,
+            project_id=request.project_id,
+            heal_context={
+                **dict(heal_context),
+                "implementation_id": impl_id or heal_context.get("implementation_id"),
+            },
+            completion={
+                **dict(completion),
+                "implementation_id": impl_id or completion.get("implementation_id"),
+                "flow": "gtm_heal",
+            },
+            persist=bool(impl_id),
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Error running GTM heal runtime proof: %s", e)
+        raise HTTPException(status_code=500, detail=f"Error running GTM heal runtime proof: {str(e)}")
+
+
 def _rollback_run_id(config_id: int) -> str:
     """Fresh run id for a rollback executed off an approval — never reuse the
     heal's implementation id (a blank/duplicated id would defeat consume-once)."""
@@ -5602,7 +5688,7 @@ async def rollback_gtm_implementation(
                 implementation_id=rollback_run_id,
             )
 
-        result = RollbackOrchestrator().rollback(
+        result = await RollbackOrchestrator().rollback_async(
             platform="gtm",
             manifest={},
             scope={

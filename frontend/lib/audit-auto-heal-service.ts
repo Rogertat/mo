@@ -343,6 +343,77 @@ function buildAepHealRequestBody(
 }
 
 /**
+ * Resolve the GTM configuration id Auto Heal runs against.
+ * Parity with AEP/Launch: if the project has no autotag_configure row yet but
+ * App Integrations GTM is connected, create one from those credentials.
+ */
+async function resolveGtmHealConfigId(projectId: number): Promise<number> {
+  let autotagRes = await getAutotagByProject(projectId)
+  let selected = selectGtmHealAutotagConfiguration(autotagRes?.configurations)
+  if (selected?.id) {
+    return Number(selected.id)
+  }
+
+  const existingId = Number(autotagRes?.configurations?.[0]?.id || 0)
+  const platformStatus = await fetchPlatformIntegrationStatus().catch(() => null)
+  const gtmConnected = platformStatus?.platforms?.gtm?.connected === true
+  logHealConnection("gtm", "heal start — App Integrations status", {
+    projectId,
+    connected: gtmConnected,
+    status: platformStatus?.platforms?.gtm?.status ?? null,
+    existingConfigId: existingId || null,
+  })
+
+  if (!gtmConnected && existingId <= 0) {
+    throw new Error(
+      "GTM configuration not found. Connect GTM under Configuration → App Integrations before Auto Heal."
+    )
+  }
+
+  // Prefer ensuring a project run-config from App Integrations when missing.
+  if (gtmConnected) {
+    logHealConnection("gtm", "no complete project config — ensuring from App Integrations", {
+      projectId,
+    })
+    try {
+      const ensured = await ensureHealAutotagConfig({
+        projectId,
+        platform: "gtm",
+      })
+      autotagRes = await getAutotagByProject(projectId)
+      selected = selectGtmHealAutotagConfiguration(autotagRes?.configurations)
+      const configId = Number(
+        selected?.id || autotagRes?.configurations?.[0]?.id || ensured?.config_id || 0
+      )
+      if (configId > 0) {
+        logHealConnection("gtm", "ensured project heal config", { configId })
+        return configId
+      }
+    } catch (error) {
+      logHealConnection("gtm", "ensure heal config failed", {
+        error: error instanceof Error ? error.message : String(error),
+      })
+      if (error instanceof Error && error.message.trim()) {
+        throw error
+      }
+    }
+  }
+
+  // Incomplete project schema is still usable when App Integrations is connected —
+  // the backend merges GTM credentials from App Integrations at execute time.
+  if (gtmConnected && existingId > 0) {
+    logHealConnection("gtm", "using existing project config with App Integrations credentials", {
+      configId: existingId,
+    })
+    return existingId
+  }
+
+  throw new Error(
+    "GTM configuration not found. Connect GTM under Configuration → App Integrations before Auto Heal."
+  )
+}
+
+/**
  * Resolve the AEP configuration id the heal (and its preview) runs against.
  * Parity with Adobe Launch: if the project has no autotag_configure row yet but
  * App Integrations adobe_experience_platform is connected, create one from those
@@ -784,7 +855,7 @@ export async function runAuditAutoHealDeploy(
       ? autotagRes.configurations.length
       : 0,
   })
-  const gtmConfig =
+  let gtmConfig =
     deployPlatform === "gtm"
       ? selectGtmHealAutotagConfiguration(autotagRes?.configurations)
       : null
@@ -792,9 +863,14 @@ export async function runAuditAutoHealDeploy(
     gtmConfig != null
       ? { id: gtmConfig.id, auto_tag_project_details: undefined }
       : autotagRes?.configurations?.[0]
-  // AEP parity with Adobe Launch: seed a project config from App Integrations when missing.
+  // AEP / GTM parity with Adobe Launch: seed a project config from App Integrations when missing.
   if (deployPlatform === "aep_websdk" && !latestConfig?.id) {
     latestConfig = { id: await resolveAepHealConfigId(projectId) }
+  }
+  if (deployPlatform === "gtm" && !latestConfig?.id) {
+    const gtmConfigId = await resolveGtmHealConfigId(projectId)
+    gtmConfig = { id: gtmConfigId, schema: gtmConfig?.schema || {} }
+    latestConfig = { id: gtmConfigId, auto_tag_project_details: undefined }
   }
   if (!latestConfig?.id) {
     const label =
@@ -810,6 +886,11 @@ export async function runAuditAutoHealDeploy(
   }
 
   if (deployPlatform === "gtm") {
+    // Ensure we always have a resolvable config id even when project schema is incomplete
+    // but App Integrations GTM is connected (UI already treats that as configured).
+    const configId =
+      gtmConfig?.id ??
+      (await resolveGtmHealConfigId(projectId))
     const healRows = enrichHealRowsWithSourceUrls(
       options?.rows || [],
       options?.rowKeys || [],
@@ -826,7 +907,6 @@ export async function runAuditAutoHealDeploy(
       issueTypes,
       options?.scenarioIds || []
     )
-    const configId = gtmConfig?.id ?? Number(latestConfig.id)
     const triggerResp = await fetch(
       `${API_CONFIG.AUTOTAG_API_BASE}/gtm/trigger-implementation`,
       {

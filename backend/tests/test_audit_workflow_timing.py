@@ -5,6 +5,7 @@ from core.audit.workflow_timing import (
     STAGE_DIAGNOSIS,
     AuditWorkflowTiming,
     build_stage_metrics,
+    format_duration_compact,
 )
 
 
@@ -19,6 +20,12 @@ def test_build_stage_metrics_durations():
     assert stage["duration_ms"] == 1500.0
     assert stage["duration_seconds"] == 1.5
     assert stage["label"] == "Audit"
+
+
+def test_format_duration_compact():
+    assert format_duration_compact(30) == "30s"
+    assert format_duration_compact(140) == "2m 20s"
+    assert format_duration_compact(3725) == "1h 2m 5s"
 
 
 def test_audit_workflow_timing_stages_and_total():

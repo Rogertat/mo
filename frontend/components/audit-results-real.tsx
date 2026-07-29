@@ -56,6 +56,10 @@ import { API_CONFIG, ApiError } from "@/lib/api-config"
 import { ProjectsApi } from "@/lib/api/projects-api"
 import { scenarioStatusDisplayLabel } from "@/lib/scenario-status-display"
 import {
+  formatAuditElapsedLabel,
+  resolveAuditElapsedSeconds,
+} from "@/lib/format-audit-duration"
+import {
   buildTagScanTableRows,
   buildTagScanUrlGroups,
   isTagScanAuditData,
@@ -176,6 +180,10 @@ import {
   runAdobePostHealVerification,
 } from "@/lib/audit-adobe-heal-verify"
 import { runAepPostHealVerification, buildAepVerificationBanner } from "@/lib/audit-aep-heal-verify"
+import {
+  runGtmPostHealVerification,
+  buildGtmVerificationBanner,
+} from "@/lib/audit-gtm-heal-verify"
 import { ADOBE_HEAL_ENABLE_POST_DEPLOY_REAUDIT } from "@/lib/audit-adobe-heal-config"
 import {
   clearActiveDeployment,
@@ -947,7 +955,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const hasVerifyingHealRecords = React.useMemo(
     () =>
       Object.values(healRecords).some((record) => {
-        if (deployPlatform === "adobe_launch" || deployPlatform === "aep_websdk") {
+        if (
+          deployPlatform === "adobe_launch" ||
+          deployPlatform === "aep_websdk" ||
+          deployPlatform === "gtm"
+        ) {
           return isHealRecordAwaitingProof(record)
         }
         const status = String(record?.verificationStatus || "").toLowerCase()
@@ -959,7 +971,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   useEffect(() => {
     if (
       !effectiveProjectId ||
-      (deployPlatform !== "adobe_launch" && deployPlatform !== "aep_websdk") ||
+      (deployPlatform !== "adobe_launch" &&
+        deployPlatform !== "aep_websdk" &&
+        deployPlatform !== "gtm") ||
       !hasVerifyingHealRecords
     ) {
       return
@@ -969,6 +983,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         .then((res) => {
           if (deployPlatform === "aep_websdk") {
             setHealRecords(mergeAepHealRecordsFromBackend(effectiveProjectId, res))
+          } else if (deployPlatform === "gtm") {
+            setHealRecords(mergeHealRecordsFromBackend(effectiveProjectId, res))
           } else {
             setHealRecords(mergeAdobeHealRecordsFromBackend(effectiveProjectId, res))
           }
@@ -2026,6 +2042,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     minute: "2-digit",
     hour12: true,
   })
+  const diagnosisDurationLabel = React.useMemo(() => {
+    const seconds = resolveAuditElapsedSeconds(auditData)
+    return seconds == null ? null : formatAuditElapsedLabel(seconds)
+  }, [auditData])
 
   const AEP_UI_EXCLUDED_SCENARIO_IDS = new Set([
     'aep_websdk_ee_detected',
@@ -3320,11 +3340,98 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         configId: payload.result.configId,
         issueTypes: payload.batch.issueTypes,
         categories: payload.batch.categories,
+        scenarioIds: payload.batch.scenarioIds,
         platform: "gtm",
+        beforeSnapshots: payload.batch.beforeSnapshots,
       })
-      setHealRecords(readHealRecords(pid))
+      void getAutotagByProject(pid)
+        .then((res) => setHealRecords(mergeHealRecordsFromBackend(pid, res)))
+        .catch(() => setHealRecords(readHealRecords(pid)))
       setSelectedIssuesByUrl({})
       lastHealDeployRef.current = null
+
+      // Prove healed interactions via GTM / GA4 / dataLayer (mirrors AEP /interact proof).
+      setHealVerifyError(null)
+      setHealScoreDeltaBanner(null)
+      setHealVerifyRunning(true)
+      healVerifyAbortRef.current?.abort()
+      const healVerifyController = new AbortController()
+      healVerifyAbortRef.current = healVerifyController
+      const healVerifySignal = healVerifyController.signal
+
+      void runGtmPostHealVerification({
+        projectId: pid,
+        configId: payload.result.configId,
+        rowKeys: payload.batch.rowKeys,
+        beforeSnapshots: payload.batch.beforeSnapshots || {},
+        signal: healVerifySignal,
+      })
+        .then(async (summary) => {
+          if (healVerifySignal.aborted) return
+          setHealRecords(readHealRecords(pid))
+          const values = Object.values(summary.rowResults)
+          const localVerified = values.filter((r) => r.verificationStatus === "verified").length
+          const localFailed = values.filter((r) => r.verificationStatus === "failed").length
+
+          const applyBanner = (statuses: Array<string | null | undefined>) => {
+            const banner = buildGtmVerificationBanner({
+              verificationStatuses: statuses,
+              fallbackVerified: localVerified,
+              fallbackFailed: localFailed,
+              fallbackError: summary.error,
+            })
+            if (!banner) {
+              if (summary.error) setHealVerifyError(summary.error)
+              return
+            }
+            if (banner.kind === "passed") {
+              setHealVerifyError(null)
+              setHealScoreDeltaBanner(banner.message)
+            } else {
+              setHealScoreDeltaBanner(null)
+              setHealVerifyError(banner.message)
+            }
+          }
+
+          applyBanner(payload.batch.rowKeys.map((key) => readHealRecords(pid)[key]?.verificationStatus))
+
+          try {
+            const res = await getAutotagByProject(pid)
+            if (healVerifySignal.aborted) return
+            const merged = mergeHealRecordsFromBackend(pid, res)
+            setHealRecords(merged)
+            applyBanner(payload.batch.rowKeys.map((key) => merged[key]?.verificationStatus))
+          } catch {
+            // Local heal records already hold verification; backend sync is best-effort.
+          }
+        })
+        .catch((err) => {
+          if (isHealVerificationAborted(err)) return
+          if (err instanceof DOMException && err.name === "AbortError") return
+          const message =
+            err instanceof Error ? err.message : "GTM post-heal verification failed."
+          setHealScoreDeltaBanner(null)
+          setHealVerifyError(message)
+          const failedResults: Record<string, HealVerificationResult> = {}
+          for (const key of payload.batch.rowKeys) {
+            const snap = payload.batch.beforeSnapshots?.[key]
+            failedResults[key] = {
+              scenarioId: String(snap?.scenarioId || ""),
+              url: String(snap?.url || key.split("::")[0] || ""),
+              beforeStatus: String(snap?.status || "FAIL"),
+              afterStatus: "FAIL",
+              verificationStatus: "failed",
+              proofErrors: [message],
+            }
+          }
+          if (Object.keys(failedResults).length) {
+            updateHealRecordVerification(pid, failedResults)
+          }
+          setHealRecords(readHealRecords(pid))
+        })
+        .finally(() => {
+          setHealVerifyRunning(false)
+        })
       return
     }
 
@@ -4934,7 +5041,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         </AlertDialogContent>
       </AlertDialog>
 
-      {((deployPlatform === "adobe_launch" || deployPlatform === "aep_websdk") &&
+      {((deployPlatform === "adobe_launch" ||
+        deployPlatform === "aep_websdk" ||
+        deployPlatform === "gtm") &&
         (healVerifyRunning || healVerifyError || healScoreDeltaBanner)) ? (
         <div
           className={`mb-4 rounded-lg border px-4 py-3 text-sm ${
@@ -4951,13 +5060,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               <span>
                 {deployPlatform === "aep_websdk"
                   ? "Verifying healed interactions — checking Edge /interact beacons…"
-                  : "Re-auditing healed URLs to verify Adobe Launch fixes…"}
+                  : deployPlatform === "gtm"
+                    ? "Verifying healed interactions — checking GTM / GA4 / dataLayer…"
+                    : "Re-auditing healed URLs to verify Adobe Launch fixes…"}
               </span>
             </div>
           ) : null}
           {!healVerifyRunning && healScoreDeltaBanner ? (
             <span>
-              {deployPlatform === "aep_websdk"
+              {deployPlatform === "aep_websdk" || deployPlatform === "gtm"
                 ? healScoreDeltaBanner
                 : `Auto Heal verified. ${healScoreDeltaBanner}`}
             </span>
@@ -5069,6 +5180,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                   <div className="min-w-0 space-y-0.5">
                     <p className="text-xl font-bold leading-tight text-gray-900">{diagnosisDateLabel}</p>
                     <p className="text-xl font-bold leading-tight text-gray-900">{diagnosisTimeLabel}</p>
+                    {diagnosisDurationLabel ? (
+                      <p className="text-sm font-medium leading-tight text-slate-600">
+                        Duration: {diagnosisDurationLabel}
+                      </p>
+                    ) : null}
                   </div>
                   <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-green-50">
                     <Calendar className="h-6 w-6 text-primary" aria-hidden />
