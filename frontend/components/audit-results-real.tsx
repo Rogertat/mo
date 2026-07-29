@@ -1466,7 +1466,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
     const pollAuditId = auditData.id
     let cancelled = false
-    const interval = setInterval(async () => {
+    const pollMs = isLive ? 2000 : 4000
+
+    const runPoll = async () => {
       try {
         let fresh: AnalyticsPresenceAudit | null = null
         if (pollAuditId) {
@@ -1490,13 +1492,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       } catch {
         // Transient error while polling; keep the interval running.
       }
-    }, 4000)
+    }
+
+    // Fetch immediately so Live Results shows any pages already finished without waiting
+    // for the first interval tick.
+    void runPoll()
+    const interval = setInterval(() => {
+      void runPoll()
+    }, pollMs)
 
     return () => {
       cancelled = true
       clearInterval(interval)
     }
-  }, [auditData?.id, auditData?.overall_status, auditSessionId])
+  }, [auditData?.id, auditData?.overall_status, auditSessionId, isLive])
 
   // Live mode: notify the parent exactly once when the running audit transitions to a
   // finished state, so it can clear the active session and treat this as a normal (final)
@@ -2403,7 +2412,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       requestedUrls.map((rawUrl: string) => normalizeUrl(rawUrl)).filter(Boolean)
     );
 
-    return groups.filter((group) => {
+    const scoped = groups.filter((group) => {
       const normalizedGroupUrl = normalizeUrl(group.url);
       if (explicitlyRequested.has(normalizedGroupUrl)) return true;
       const iterationCount = (group.allCategories || []).reduce(
@@ -2412,6 +2421,24 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       );
       return iterationCount > 0;
     });
+
+    // During a live run, surface completed pages first so partial results are obvious.
+    const auditStillRunning = !isAuditRunFinished(auditData?.overall_status, auditData)
+    if (!auditStillRunning) return scoped
+
+    return [...scoped].sort((a, b) => {
+      const aDone = (a.allCategories || []).reduce(
+        (count, cat) => count + (cat.iterations?.length ?? 0),
+        0
+      )
+      const bDone = (b.allCategories || []).reduce(
+        (count, cat) => count + (cat.iterations?.length ?? 0),
+        0
+      )
+      if (aDone > 0 && bDone === 0) return -1
+      if (aDone === 0 && bDone > 0) return 1
+      return 0
+    })
   }, [scenariosForDisplay, auditData, mapScenarioToCategory, isTagScanAudit]);
 
   const buildRowsForUrlGroup = React.useCallback(
@@ -4333,17 +4360,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     const evidenceSummary = (auditData as any)?.evidence_summary || {};
     const technicalDetails = (auditData as any)?.technical_details || {};
     
-    // Keep "Total Issues Found" aligned with visible issue rows:
-    // issue = scenario iteration status FAIL/WARN (PASS/INFO excluded).
+    // Keep "Total Issues Found" aligned with visible issue rows (same scope /
+    // infrastructure filters as the Issue Summary cards and URL tables).
     const totalIssuesCount = urlGroups.reduce((total, urlGroup) => {
-      const issuesInGroup = (urlGroup.allCategories || []).reduce((categoryTotal, category) => {
-        const issueRows = (category.iterations || []).filter((it: any) => {
-          const status = String(it?.status || "").toUpperCase();
-          return status === "FAIL" || status === "WARN" || status === "ORPHAN";
-        }).length;
-        return categoryTotal + issueRows;
-      }, 0);
-      return total + issuesInGroup;
+      const visibleRows = applyRowsForAudit(buildRowsForUrlGroup(urlGroup, "all"))
+      const issuesInGroup = visibleRows.filter((row) => {
+        const status = String(row?.status || "").toUpperCase()
+        return status === "FAIL" || status === "WARN" || status === "ORPHAN"
+      }).length
+      return total + issuesInGroup
     }, 0);
 
     return {
@@ -4359,7 +4384,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       errorRate: evidenceSummary.error_rate || 0,
       trackingIds: trackingIds.length > 0 ? trackingIds.join(', ') : 'N/A'
     };
-  }, [auditData, trackingIds, urlGroups]);
+  }, [auditData, trackingIds, urlGroups, applyRowsForAudit, buildRowsForUrlGroup]);
 
   const johariCounts = React.useMemo(
     () =>
@@ -5531,10 +5556,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           ) : null}
 
           {urlGroups.length === 0 && (
-            <div className="text-sm text-gray-500">No issues found across URLs.</div>
+            <div className="text-sm text-gray-500">
+              {auditRunning
+                ? "Waiting for the first page to finish… results will appear here automatically."
+                : "No issues found across URLs."}
+            </div>
           )}
 
-          {visibleUrlGroups.map((ug, uIdx) => (
+          {visibleUrlGroups.map((ug, uIdx) => {
+              const urlGroupScenarioCount = (ug.allCategories || []).reduce(
+                (count, cat) => count + (cat.iterations?.length ?? 0),
+                0
+              )
+              const urlStillScanning = auditRunning && urlGroupScenarioCount === 0
+              return (
             <div
               key={ug.url + '-' + uIdx}
               className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm"
@@ -5580,7 +5615,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                   </a>
                 </div>
               <div className="text-sm text-gray-500">
-                {(() => {
+                {urlStillScanning
+                  ? "Scanning…"
+                  : (() => {
                   const url = String(ug.url || "")
                   const allRows = filterAuditTableRows(
                     applyRowsForAudit(buildRowsForUrlGroup(ug, johariFilter)),
@@ -5620,7 +5657,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 <div id={`url-box-${uIdx}`} className="overflow-hidden rounded-b-xl border-t border-gray-100">
                   {(!ug.allCategories || ug.allCategories.length === 0) && (
                     <div className="px-4 py-3 text-sm text-gray-500">
-                      No scenario rows found for this URL.
+                      {urlStillScanning
+                        ? "This page is still being audited. Results will appear here when it finishes."
+                        : "No scenario rows found for this URL."}
                     </div>
                   )}
 
@@ -5677,7 +5716,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                   <tr>
                                     <td colSpan={9} className="px-4 py-6 text-center text-sm text-gray-500">
                                       {allRowsUnfiltered.length === 0
-                                        ? "No scenario rows found for this URL."
+                                        ? urlStillScanning
+                                          ? "This page is still being audited. Results will appear here when it finishes."
+                                          : "No scenario rows found for this URL."
                                         : "No rows match the current filters."}
                                     </td>
                                   </tr>
@@ -6397,7 +6438,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 </div>
               )}
             </div>
-          ))}
+              )
+          })}
 
           {/* Pagination */}
           {urlGroups.length > ISSUE_LIST_PAGE_SIZE && (

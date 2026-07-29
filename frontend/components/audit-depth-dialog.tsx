@@ -47,6 +47,7 @@ import {
   scanTypeAutoSelectsInteractions,
   scanTypeLabel,
   scanTypeRequiresInteractionStep,
+  type PageScanMode,
   type ScanType,
 } from "@/lib/scan-types"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
@@ -96,7 +97,6 @@ interface AuditDepthDialogProps {
 }
 
 type AuditWizardStep = 1 | 2 | 3 | 4 | 5
-type PageScanMode = "single" | "manual_entry"
 
 const PAGE_SCAN_MAX_URLS = 5
 
@@ -252,9 +252,13 @@ export function AuditDepthDialog({
       scanType = SCAN_TYPE_DEEP
     }
     setSelectedScanType(scanType)
-    setPageScanMode(
-      seededUrls.length > 0 || initialDepth === "manual_entry" ? "manual_entry" : "single"
-    )
+    if (scanType === SCAN_TYPE_PAGE && initialDepth === "all") {
+      setPageScanMode("all")
+    } else if (seededUrls.length > 0 || initialDepth === "manual_entry") {
+      setPageScanMode("manual_entry")
+    } else {
+      setPageScanMode("single")
+    }
     setManualUrlError("")
 
     void ensureAuditInteractionFiltersLoaded().then(() => {
@@ -423,7 +427,7 @@ export function AuditDepthDialog({
     const resolvedScope = await resolveConfirmInteractionScope()
     const depth = auditDepthForScanType(
       selectedScanType,
-      isPageManualEntry ? "manual_entry" : "single"
+      selectedScanType === SCAN_TYPE_PAGE ? pageScanMode : "single"
     )
 
     onConfirm({
@@ -444,14 +448,10 @@ export function AuditDepthDialog({
     onClose()
   }
 
-  const estimatedChecks = estimateAuditChecks(
-    interactionScope,
-    selectedScanType === SCAN_TYPE_DEEP ? "all" : "single"
-  )
-  const estimatedDuration = estimateAuditDuration(
-    interactionScope,
-    selectedScanType === SCAN_TYPE_DEEP ? "all" : "single"
-  )
+  const estimateDepth =
+    selectedScanType === SCAN_TYPE_DEEP || pageScanMode === "all" ? "all" : "single"
+  const estimatedChecks = estimateAuditChecks(interactionScope, estimateDepth)
+  const estimatedDuration = estimateAuditDuration(interactionScope, estimateDepth)
   const scopeSummary = useMemo(
     () => summarizeInteractionScopeLabels(interactionScope, getActiveFilterKeysSync()),
     [interactionScope]
@@ -561,6 +561,28 @@ export function AuditDepthDialog({
                           </p>
                         </div>
                       </label>
+                      <label
+                        htmlFor="page-scan-full"
+                        className={cn(
+                          "flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2",
+                          pageScanMode === "all"
+                            ? "border-[#249E5E] bg-white"
+                            : "border-transparent bg-white/60 hover:border-gray-200"
+                        )}
+                      >
+                        <RadioGroupItem
+                          value="all"
+                          id="page-scan-full"
+                          className="mt-0.5 h-3.5 w-3.5 border-gray-300 text-[#249E5E]"
+                        />
+                        <div>
+                          <div className="text-xs font-medium text-gray-900">Full site</div>
+                          <p className="text-[11px] text-gray-500">
+                            Crawl and audit discoverable pages site-wide. Interactions stay as you
+                            select on the next step.
+                          </p>
+                        </div>
+                      </label>
                     </RadioGroup>
                     {isPageManualEntry ? (
                       <ManualUrlEntryPanel
@@ -634,7 +656,9 @@ export function AuditDepthDialog({
                         ? "Configuration assessment of deployed tag artifacts."
                         : selectedScanType === SCAN_TYPE_DEEP
                           ? "Site-wide runtime audit with all interactions."
-                          : "Runtime audit of selected page(s) with chosen interactions."}
+                          : pageScanMode === "all"
+                            ? "Full-site runtime audit with your selected interactions."
+                            : "Runtime audit of selected page(s) with chosen interactions."}
                     </p>
                   </div>
                   <button
@@ -687,6 +711,17 @@ export function AuditDepthDialog({
                     <span className="font-medium text-gray-900">URLs:</span>{" "}
                     {manualUrls.filter((u) => u.trim()).length} page
                     {manualUrls.filter((u) => u.trim()).length !== 1 ? "s" : ""} selected
+                  </div>
+                ) : null}
+                {selectedScanType === SCAN_TYPE_PAGE && pageScanMode === "all" ? (
+                  <div>
+                    <span className="font-medium text-gray-900">Pages:</span> Full site crawl from
+                    the project entry URL
+                  </div>
+                ) : null}
+                {selectedScanType === SCAN_TYPE_PAGE && pageScanMode === "single" ? (
+                  <div>
+                    <span className="font-medium text-gray-900">Pages:</span> Current page only
                   </div>
                 ) : null}
                 {selectedScanType !== SCAN_TYPE_PAGE || !isPageManualEntry ? (
