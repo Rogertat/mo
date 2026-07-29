@@ -403,6 +403,7 @@ def validate_heal_rows_for_publish(
     """
     from core.contract.goal_generator_from_observed import apply_site_observed_to_heal_row
     from core.heal.launch.core.contract_bridge import (
+        ensure_heal_row_inject_prerequisites,
         stamp_define_goals_contract_on_heal_row,
     )
 
@@ -434,6 +435,9 @@ def validate_heal_rows_for_publish(
                 audit_session_id=audit_session_id,
             )
             contract = row.get("expected_contract")
+
+        row = ensure_heal_row_inject_prerequisites(row)
+        contract = row.get("expected_contract")
 
         element = row.get("element_metadata")
         element = element if isinstance(element, dict) else {}

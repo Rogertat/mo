@@ -231,7 +231,9 @@ import {
 import { AuditAdobeHealBlockersDialog } from "@/components/audit-adobe-heal-blockers-dialog"
 import {
   validateAdobeHealPrerequisites,
+  resolveAdobeDefineGoalsContractConfirmed,
   type AdobeHealValidationResult,
+  type AdobeHealValidationRow,
 } from "@/lib/audit-adobe-heal-validation"
 
 // Helper to get default base URL dynamically
@@ -608,6 +610,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       { scenarioId: string; status: string; url: string }
     >
     deployAllGoals?: boolean
+    defineGoalsContractConfirmed?: boolean
+    validationInputs?: {
+      goalMetrics: GoalMetricSpec[]
+      goalsLoaded: boolean
+      goalsConfigured: boolean
+      goalsAutoSelectable: boolean
+      healScopeSelectedCount?: number
+      healScopeEligibleTotal?: number
+    }
     rows?: Array<{
       category?: string
       scenario_id?: string
@@ -2843,7 +2854,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         gap_code?: string | null
         source_url?: string
       }>,
-      options?: { deployAllGoals?: boolean; rowKeys?: string[] },
+      options?: {
+        deployAllGoals?: boolean
+        rowKeys?: string[]
+        defineGoalsContractConfirmed?: boolean
+        validationInputs?: {
+          goalMetrics: GoalMetricSpec[]
+          goalsLoaded: boolean
+          goalsConfigured: boolean
+          goalsAutoSelectable: boolean
+          healScopeSelectedCount?: number
+          healScopeEligibleTotal?: number
+        }
+      },
       validation?: AdobeHealValidationResult | null
     ) => {
       const scenarioIds = Array.from(
@@ -2916,6 +2939,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         scenarioIds,
         beforeSnapshots,
         deployAllGoals: options?.deployAllGoals === true,
+        defineGoalsContractConfirmed: options?.defineGoalsContractConfirmed === true,
+        validationInputs: options?.validationInputs,
       })
       setHealConfirmOpen(true)
       setHealFlowError(null)
@@ -3080,6 +3105,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 rows: rowsForTypes,
               }),
               deployAllGoals: options?.deployAllGoals === true,
+              validationInputs: {
+                goalMetrics: validationGoalMetrics,
+                goalsLoaded: definedSignals.loaded,
+                goalsConfigured,
+                goalsAutoSelectable,
+                healScopeSelectedCount: rowsForTypes.length,
+                healScopeEligibleTotal: selectableForAutoHealEntries.length,
+              },
             })
             setAdobeHealBlockersOpen(true)
             return
@@ -3114,22 +3147,48 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     ]
   )
 
-  const handleAdobeHealBlockersProceed = React.useCallback(() => {
-    if (!pendingHeal) return
-    adobeHealBlockersProceedingRef.current = true
-    setAdobeHealBlockersOpen(false)
-    openHealConfirmInternal(
-      pendingHeal.url,
-      pendingHeal.categories,
-      pendingHeal.rows || [],
-      {
-        deployAllGoals: pendingHeal.deployAllGoals,
-        rowKeys: pendingHeal.rowKeys,
-      },
-      adobeHealValidation
-    )
-    adobeHealBlockersProceedingRef.current = false
-  }, [adobeHealValidation, openHealConfirmInternal, pendingHeal])
+  const handleAdobeHealBlockersProceed = React.useCallback(
+    (defineGoalsContractConfirmed: boolean) => {
+      if (!pendingHeal) return
+      adobeHealBlockersProceedingRef.current = true
+      setAdobeHealBlockersOpen(false)
+
+      let validation = adobeHealValidation
+      if (defineGoalsContractConfirmed && pendingHeal.validationInputs) {
+        validation = validateAdobeHealPrerequisites({
+          healUrl: pendingHeal.url,
+          rows: (pendingHeal.rows || []) as AdobeHealValidationRow[],
+          scenarioIds: pendingHeal.scenarioIds,
+          urlGroups,
+          goalMetrics: pendingHeal.validationInputs.goalMetrics,
+          goalsLoaded: pendingHeal.validationInputs.goalsLoaded,
+          goalsConfigured: pendingHeal.validationInputs.goalsConfigured,
+          goalsAutoSelectable: pendingHeal.validationInputs.goalsAutoSelectable,
+          defineGoalsContractConfirmed: true,
+          healScopeSelectedCount:
+            pendingHeal.validationInputs.healScopeSelectedCount,
+          healScopeEligibleTotal:
+            pendingHeal.validationInputs.healScopeEligibleTotal,
+        })
+        setAdobeHealValidation(validation)
+      }
+
+      openHealConfirmInternal(
+        pendingHeal.url,
+        pendingHeal.categories,
+        pendingHeal.rows || [],
+        {
+          deployAllGoals: pendingHeal.deployAllGoals,
+          rowKeys: pendingHeal.rowKeys,
+          defineGoalsContractConfirmed,
+          validationInputs: pendingHeal.validationInputs,
+        },
+        validation
+      )
+      adobeHealBlockersProceedingRef.current = false
+    },
+    [adobeHealValidation, openHealConfirmInternal, pendingHeal, urlGroups]
+  )
 
   const handleToolbarHealNow = React.useCallback(() => {
     const rows = Object.values(selectedIssuesByUrl).flatMap((m) => Object.values(m || {}))
@@ -3212,7 +3271,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             publishEnvironment: healPublishEnvironment,
             originalAuditId: auditData?.id,
             auditSessionId: auditSessionId || auditData?.audit_session_id,
-            defineGoalsContractConfirmed: deployPlatform === "adobe_launch",
+            defineGoalsContractConfirmed: resolveAdobeDefineGoalsContractConfirmed({
+              deployPlatform,
+              goalsConfigured: definedSignals.goalsConfigured,
+              pendingHealConfirmed: pendingHeal.defineGoalsContractConfirmed,
+              validation: adobeHealValidation,
+            }),
           }
         )
         setHealConfirmOpen(false)
@@ -3254,7 +3318,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           publishEnvironment: healPublishEnvironment,
           originalAuditId: auditData?.id,
           auditSessionId: auditSessionId || auditData?.audit_session_id,
-          defineGoalsContractConfirmed: deployPlatform === "adobe_launch",
+          defineGoalsContractConfirmed: resolveAdobeDefineGoalsContractConfirmed({
+            deployPlatform,
+            goalsConfigured: definedSignals.goalsConfigured,
+            pendingHealConfirmed: pendingHeal.defineGoalsContractConfirmed,
+            validation: adobeHealValidation,
+          }),
         }
       )
       lastHealDeployRef.current = { batch: healSnapshot, result }
@@ -3298,6 +3367,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     pendingHeal,
     healDeploying,
     refreshDeployRequests,
+    definedSignals.goalsConfigured,
+    adobeHealValidation,
+    auditData?.id,
+    auditSessionId,
+    healPublishEnvironment,
   ])
 
   const handleDeployConfigurationSaved = React.useCallback(() => {
