@@ -546,7 +546,6 @@ class ComprehensiveAuditService:
 
         from core.audit.workflow_timing import (
             STAGE_AUDIT,
-            STAGE_DIAGNOSIS,
             AuditWorkflowTiming,
         )
 
@@ -837,9 +836,9 @@ class ComprehensiveAuditService:
                 "completed_urls": 0
             })
 
-            timing.end_stage(STAGE_AUDIT)
-            timing.start_stage(STAGE_DIAGNOSIS)
-            audit_logger.info("Audit stage complete; starting diagnosis stage")
+            # Keep STAGE_AUDIT open through browser diagnosis so wall-clock duration
+            # is recorded on the audit stage (not only the short URL-prep phase).
+            audit_logger.info("Starting diagnosis / browser audit stage")
 
             # Initialize before the try/finally so cleanup never hits UnboundLocalError
             # if setup fails before the assignments inside the try body.

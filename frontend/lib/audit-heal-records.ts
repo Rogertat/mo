@@ -609,7 +609,9 @@ export function saveHealRecordsForBatch(
   const healedAt = new Date().toISOString()
   const actorFields = healActorEventFields()
   const initialVerificationStatus: HealVerificationStatus =
-    batch.platform === "adobe_launch" || batch.platform === "aep_websdk"
+    batch.platform === "adobe_launch" ||
+    batch.platform === "aep_websdk" ||
+    batch.platform === "gtm"
       ? "verifying"
       : "published_unverified"
   batch.rowKeys.forEach((key) => {
@@ -1228,11 +1230,17 @@ export function mergeHealRecordsFromBackend(
   })
 
   const pruned = pruneOrphanLocalHealRecords(merged, backendHealImplementationIds)
+  // GTM (and any caller using this path) can pick up completion_details.proof
+  // written by /gtm/heal-runtime-proof or deferred proof jobs.
+  const withProof =
+    platform === "gtm"
+      ? applyCompletionProofToAdobeRecords(pruned, autotagRes)
+      : pruned
 
   if (projectId) {
-    writeHealRecords(projectId, pruned)
+    writeHealRecords(projectId, withProof)
   }
-  return pruned
+  return withProof
 }
 
 export function mergeAdobeHealRecordsFromBackend(
