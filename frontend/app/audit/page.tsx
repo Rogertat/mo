@@ -902,11 +902,20 @@ export default function AuditPage() {
 
   // "Live Result" from the progress page: open the Results page while the audit keeps
   // running. Keep the active session so the user can go back to progress, and don't trip
-  // the one-shot completion guard.
+  // the one-shot completion guard. Resolve audit id when possible so results load by id.
   const handleViewLiveResults = useCallback(() => {
     setIsLiveResults(true)
     setView("results")
-  }, [])
+    if (!currentAuditId && currentAuditSessionId) {
+      void AuditApiService.getAuditBySessionId(currentAuditSessionId)
+        .then((audit) => {
+          if (audit?.id) setCurrentAuditId(audit.id)
+        })
+        .catch(() => {
+          // Session-based fetch in AuditResults still works without an id.
+        })
+    }
+  }, [currentAuditId, currentAuditSessionId])
 
   // Back from a live Results view returns to the progress page (audit still running).
   const handleBackToProgress = useCallback(() => {

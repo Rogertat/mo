@@ -903,6 +903,15 @@ class ComprehensiveAuditService:
                 self._init_url_progress_tracker(audit_session_id, total_urls)
                 completed_count = 0
                 completed_urls = set()  # Track which specific URLs have been completed
+
+                # Seed the full URL list onto the RUNNING audit row so Live Results can
+                # render every page slot immediately (completed pages fill in as they finish).
+                self._seed_urls_for_live_results(
+                    audit_id=audit_id,
+                    audit_session_id=audit_session_id,
+                    urls_to_process=list(urls_to_process),
+                    audit_type=audit_type_normalized,
+                )
                 
                 for batch_start in range(0, total_urls, self.MAX_CONCURRENT_AUDITS):
                     # Check for cancellation before processing each batch
@@ -1740,6 +1749,88 @@ class ComprehensiveAuditService:
                     timing_error,
                 )
 
+    def _seed_urls_for_live_results(
+        self,
+        *,
+        audit_id: Optional[int],
+        audit_session_id: str,
+        urls_to_process: List[str],
+        audit_type: str = "",
+    ) -> None:
+        """Write the full URL list to the RUNNING audit row before page processing starts.
+
+        Live Results seeds URL groups from technical_details.requested_urls. Without this,
+        depth/crawl audits only have the entry URL until each page finishes, so the UI
+        cannot show a clear completed-vs-pending picture mid-run.
+        """
+        if not urls_to_process:
+            return
+        try:
+            from sqlalchemy.orm.attributes import flag_modified
+            from sqlmodel import select
+
+            with get_db_session() as seed_db:
+                audit = None
+                if audit_id:
+                    audit = seed_db.exec(
+                        select(AnalyticsPresenceAuditDB).where(
+                            AnalyticsPresenceAuditDB.id == audit_id
+                        )
+                    ).first()
+                if audit is None and audit_session_id:
+                    audit = seed_db.exec(
+                        select(AnalyticsPresenceAuditDB).where(
+                            AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                        )
+                    ).first()
+                if audit is None or audit.overall_status == "CANCELLED":
+                    return
+
+                seeded = [
+                    self._normalize_url(u)
+                    for u in urls_to_process
+                    if isinstance(u, str) and u.strip()
+                ]
+                # Preserve order, drop duplicates.
+                seen: set[str] = set()
+                ordered: List[str] = []
+                for u in seeded:
+                    if u in seen:
+                        continue
+                    seen.add(u)
+                    ordered.append(u)
+                if not ordered:
+                    return
+
+                live_td = dict(audit.technical_details or {})
+                live_td["requested_urls"] = ordered
+                live_td["multi_url_analysis"] = len(ordered) > 1
+                live_td["live_partial"] = True
+                if audit_type:
+                    live_td["audit_type"] = audit_type
+                audit.technical_details = live_td
+                flag_modified(audit, "technical_details")
+
+                live_es = dict(audit.evidence_summary or {})
+                live_es.update(
+                    {
+                        "total_pages_scanned": len(ordered),
+                        "requested_pages": len(ordered),
+                        "total_urls": len(ordered),
+                        "completed_urls": int(live_es.get("completed_urls") or 0),
+                        "live_partial": True,
+                    }
+                )
+                audit.evidence_summary = live_es
+                flag_modified(audit, "evidence_summary")
+
+                seed_db.add(audit)
+                seed_db.commit()
+        except Exception as seed_error:
+            logger.warning(
+                "Live URL seed for partial results failed (non-fatal): %s", seed_error
+            )
+
     def _persist_completed_url_live(
         self,
         *,
@@ -1767,6 +1858,7 @@ class ComprehensiveAuditService:
         Never raises — live persistence must not break the audit.
         """
         try:
+            from sqlalchemy.orm.attributes import flag_modified
             from sqlmodel import select
             with get_db_session() as live_db:
                 audit = None
@@ -1795,13 +1887,17 @@ class ComprehensiveAuditService:
                     ).delete(synchronize_session=False)
 
                 # Insert just THIS url's scenarios, mirroring the final-save formatting
-                # (source-url metadata marker + field truncation) so the Results page groups
-                # and renders them identically to a completed audit.
+                # (source-url metadata marker + field truncation + interaction_filter_key)
+                # so the Results page groups and renders them identically to a completed audit.
+                # interaction_filter_key is required: Live Results applies diagnosis-scope
+                # filtering and drops every row when the key is missing.
                 for scenario_data in (new_scenarios or []):
                     details = scenario_data.get("details", "") or ""
                     recommendation = scenario_data.get("recommendation", "") or ""
                     evidence = scenario_data.get("evidence", []) or []
                     row_source_url = scenario_data.get("source_url", "") or source_url or ""
+                    if row_source_url:
+                        row_source_url = self._normalize_url(str(row_source_url))
 
                     truncated_evidence = []
                     if row_source_url:
@@ -1818,6 +1914,18 @@ class ComprehensiveAuditService:
                     if len(recommendation) > 1000:
                         recommendation = recommendation[:997] + "..."
 
+                    element_metadata = None
+                    try:
+                        from core.audit.prescriptive_audit_fields import (
+                            merge_prescriptive_element_metadata,
+                        )
+
+                        merged_meta = merge_prescriptive_element_metadata(scenario_data)
+                        element_metadata = merged_meta or None
+                    except Exception:
+                        raw_meta = scenario_data.get("element_metadata")
+                        element_metadata = raw_meta if isinstance(raw_meta, dict) else None
+
                     live_db.add(AnalyticsPresenceScenarioDB(
                         audit_id=audit.id,
                         scenario_id=scenario_data.get("scenario_id", ""),
@@ -1827,6 +1935,10 @@ class ComprehensiveAuditService:
                         details=details,
                         recommendation=recommendation,
                         source_url=row_source_url or None,
+                        interaction_filter_key=scenario_data.get("interaction_filter_key"),
+                        category=scenario_data.get("category"),
+                        ui_details=scenario_data.get("ui_details"),
+                        element_metadata=element_metadata,
                     ))
                 live_db.flush()
 
@@ -1881,6 +1993,7 @@ class ComprehensiveAuditService:
                     "total_urls": total_urls,
                 })
                 audit.evidence_summary = live_es
+                flag_modified(audit, "evidence_summary")
 
                 live_td = dict(audit.technical_details or {})
                 live_td["category_breakdown"] = category_breakdown_live
@@ -1903,6 +2016,7 @@ class ComprehensiveAuditService:
                         existing_requested.append(source_url)
                         live_td["requested_urls"] = existing_requested
                 audit.technical_details = live_td
+                flag_modified(audit, "technical_details")
 
                 live_db.add(audit)
                 live_db.commit()
