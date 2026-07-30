@@ -43,6 +43,13 @@ class TestResolveScanType:
         assert resolve_scan_type(request) == SCAN_TYPE_DEEP
         assert uses_scan_router(resolve_scan_type(request)) is True
 
+    def test_explicit_page_scan_routes(self):
+        request = AnalyticsPresenceAuditRequest(
+            **_base_payload(scan_type=SCAN_TYPE_PAGE, urls=["https://example.com"])
+        )
+        assert resolve_scan_type(request) == SCAN_TYPE_PAGE
+        assert uses_scan_router(resolve_scan_type(request)) is True
+
 
 class TestScanRequestValidation:
     def test_legacy_request_preserves_audit_depth(self):
@@ -133,7 +140,7 @@ class TestScanRequestValidation:
         )
         validate_scan_request(request)
         assert resolve_effective_audit_depth(request) == "all"
-        assert uses_scan_router(resolve_scan_type(request)) is False
+        assert uses_scan_router(resolve_scan_type(request)) is True
 
     def test_unknown_scan_type_rejected(self):
         with pytest.raises(ValidationError, match="Unsupported scan_type"):

@@ -32,12 +32,12 @@ class TestScanRouter:
         request = _request(scan_type="deep_scan")
         assert ScanRouter.should_route(request) is True
 
-    def test_page_scan_does_not_route_yet(self):
+    def test_explicit_page_scan_routes(self):
         request = _request(
             scan_type="page_scan",
             urls=["https://example.com"],
         )
-        assert ScanRouter.should_route(request) is False
+        assert ScanRouter.should_route(request) is True
 
     @pytest.mark.asyncio
     async def test_start_scan_dispatches_tag_scan_service(self):
@@ -76,13 +76,38 @@ class TestScanRouter:
             )
 
     @pytest.mark.asyncio
-    async def test_start_scan_rejects_unhandled_scan_type(self):
+    async def test_start_scan_dispatches_page_scan_service(self):
         request = _request(
             scan_type="page_scan",
             urls=["https://example.com"],
+            audit_type="launch",
         )
-        with pytest.raises(ValueError, match="does not handle scan_type"):
-            await ScanRouter.start_scan(request, "audit_test", 7)
+        with patch(
+            "core.audit.page_scan.service.PageScanService.run_page_scan",
+            new_callable=AsyncMock,
+        ) as mock_run:
+            await ScanRouter.start_scan(request, "audit_test", 42)
+            mock_run.assert_awaited_once_with(
+                request,
+                "audit_test",
+                42,
+                actor_user_id=None,
+                actor_email=None,
+                interaction_scope=None,
+                show_infrastructure_issues=False,
+            )
+
+    @pytest.mark.asyncio
+    async def test_start_scan_rejects_unhandled_scan_type(self):
+        request = MagicMock()
+        request.scan_type = "unknown_scan"
+        # Bypass pydantic; force an unsupported type through resolve_scan_type
+        with patch(
+            "core.audit.scan_router.resolve_scan_type",
+            return_value="unknown_scan",
+        ):
+            with pytest.raises(ValueError, match="does not handle scan_type"):
+                await ScanRouter.start_scan(request, "audit_test", 7)
 
     def test_schedule_in_executor_uses_scan_router_thread(self):
         request = _request(scan_type="tag_scan")

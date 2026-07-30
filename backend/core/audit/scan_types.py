@@ -122,5 +122,10 @@ def resolve_effective_audit_depth(request: "AnalyticsPresenceAuditRequest | obje
 
 
 def uses_scan_router(scan_type: Optional[str]) -> bool:
-    """Return True when the request should route through ScanRouter."""
-    return scan_type in {SCAN_TYPE_TAG, SCAN_TYPE_DEEP}
+    """Return True when the request should route through ScanRouter.
+
+    Legacy requests without ``scan_type`` stay on the existing orchestrator thread
+    path. Explicit Page / Deep / Tag scans use dedicated pipeline services that
+    currently delegate to the same AuditOrchestrator (additive, behavior-preserving).
+    """
+    return scan_type in {SCAN_TYPE_PAGE, SCAN_TYPE_TAG, SCAN_TYPE_DEEP}
