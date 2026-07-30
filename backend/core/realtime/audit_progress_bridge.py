@@ -48,14 +48,47 @@ def publish_progress_event(
 
 def translate_progress_to_ws_message(event: Dict[str, Any]) -> Dict[str, Any]:
     """Map durable progress events onto existing WebSocket message shape."""
+    page_ledger = event.get("page_ledger") or {}
+    payload = event.get("payload") or {}
+    state = str(event.get("state") or "").upper()
+    stage_label = {
+        "CREATED": "Preparing scan",
+        "DISCOVERING": "Discovering pages",
+        "QUEUING_PAGES": "Checking pages",
+        "SCANNING_PAGES": "Checking pages",
+        "AGGREGATING": "Checking important journeys",
+        "VERIFYING": "Verifying results",
+        "COMPLETED": "Preparing report",
+        "FAILED": "Preparing report",
+        "PARTIAL": "Preparing report",
+    }.get(state, "Preparing scan")
+    pages_found = int(page_ledger.get("page_count") or 0)
+    pages_checked = int(page_ledger.get("completed") or 0)
+    pages_needing_retry = int(page_ledger.get("failed") or 0)
+    progress_percentage = payload.get("progress_percentage")
+    if progress_percentage is None and pages_found > 0:
+        progress_percentage = round(
+            ((pages_checked + pages_needing_retry) / max(1, pages_found)) * 100, 1
+        )
     return {
-        "type": "audit_progress",
+        "type": "audit_status_update",
         "audit_session_id": event.get("audit_session_id"),
         "event": event.get("event") or "progress",
         "state": event.get("state"),
+        "stage": state.lower(),
+        "stage_label": stage_label,
+        "current_stage": stage_label,
+        "current_activity": stage_label,
         "fencing_token": event.get("fencing_token"),
-        "page_ledger": event.get("page_ledger") or {},
-        "payload": event.get("payload") or {},
+        "page_ledger": page_ledger,
+        "payload": payload,
+        "progress_percentage": progress_percentage,
+        "urls_discovered": pages_found,
+        "urls_completed": pages_checked,
+        "urls_failed": pages_needing_retry,
+        "pages_found": pages_found,
+        "pages_checked": pages_checked,
+        "pages_needing_retry": pages_needing_retry,
     }
 
 
