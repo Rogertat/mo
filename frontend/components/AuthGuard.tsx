@@ -23,7 +23,7 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
   const [mounted, setMounted] = useState(false);
 
   const isPublicAuthPage = useMemo(
-    () => pathname === '/login' || pathname === '/signup',
+    () => pathname === '/login' || pathname === '/signup' || pathname === '/onboarding',
     [pathname]
   );
 
@@ -66,12 +66,18 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
       }
 
       const token = getAuthToken();
-      if (!token) {
+
+      if (pathname === '/login' || pathname === '/signup') {
+        if (token) {
+          navigate('/', { replace: true });
+          setIsAuthenticated(true);
+          return true;
+        }
         setIsAuthenticated(true);
         return true;
       }
 
-      navigate('/', { replace: true });
+      // Onboarding is public for steps 1–2; steps 3–4 use the session created in step 2.
       setIsAuthenticated(true);
       return true;
     };

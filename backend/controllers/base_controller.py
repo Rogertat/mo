@@ -1966,11 +1966,17 @@ def submit_signup_form(payload: Dict[str, Any] = Body(...), db: Session = Depend
         raise HTTPException(status_code=400, detail="An active account already exists for this email")
 
     _signup_otp_store.pop(email, None)
-    auto_password = _generate_temp_password()
+    password_raw = str(data.get("password") or "").strip()
+    if password_raw:
+        if len(password_raw) < 8:
+            raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+        chosen_password = password_raw
+    else:
+        chosen_password = _generate_temp_password()
     if existing_user:
         existing_user.name = name
         existing_user.allowed_domain = domain_name
-        existing_user.hashed_password = get_password_hash(auto_password)
+        existing_user.hashed_password = get_password_hash(chosen_password)
         existing_user.is_active = True
         if not str(getattr(existing_user, "role", "") or "").strip():
             existing_user.role = "viewer"
@@ -1984,7 +1990,7 @@ def submit_signup_form(payload: Dict[str, Any] = Body(...), db: Session = Depend
             UserCreate(
                 name=name,
                 email=email,
-                password=auto_password,
+                password=chosen_password,
                 role="viewer",
             ),
         )

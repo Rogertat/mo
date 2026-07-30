@@ -133,6 +133,36 @@ def is_audit_run_in_progress(audit: Any) -> bool:
     return False
 
 
+def _tag_scan_score_from_audit(audit: Any) -> Optional[Dict[str, Any]]:
+    """Derive Tag Scan health from persisted mapping when scenario rows are absent."""
+    evidence_summary = getattr(audit, "evidence_summary", None) or {}
+    technical_details = getattr(audit, "technical_details", None) or {}
+    scan_type = ""
+    if isinstance(evidence_summary, dict):
+        scan_type = str(evidence_summary.get("scan_type") or "").strip().lower()
+    if not scan_type and isinstance(technical_details, dict):
+        scan_type = str(technical_details.get("scan_type") or "").strip().lower()
+    if scan_type != "tag_scan" or not isinstance(technical_details, dict):
+        return None
+
+    tag_scan = technical_details.get("tag_scan")
+    if not isinstance(tag_scan, dict):
+        return None
+    mapping_raw = tag_scan.get("mapping")
+    if not isinstance(mapping_raw, dict):
+        return None
+
+    try:
+        from core.audit.tag_scan.schemas import XdrMappingResult
+        from core.audit.tag_scan.xdr_mapper import calculate_tag_scan_health_score
+
+        mapping = XdrMappingResult.model_validate(mapping_raw)
+    except Exception:
+        return None
+
+    return calculate_tag_scan_health_score(mapping)
+
+
 def build_weighted_audit_snapshot(
     audit: Any,
     scenario_rows: List[Any],
@@ -148,6 +178,34 @@ def build_weighted_audit_snapshot(
     overall_status = getattr(audit, "overall_status", "UNKNOWN")
 
     if not scenario_rows:
+        tag_score = _tag_scan_score_from_audit(audit)
+        if tag_score is not None:
+            health_score = int(tag_score.get("health_score", 0) or 0)
+            evidence_summary["coverage_rate"] = health_score
+            evidence_summary["data_quality"] = health_score
+            category_scores = tag_score.get("category_scores") or {}
+            if isinstance(category_scores, dict) and category_scores:
+                evidence_summary["category_scores"] = category_scores
+            else:
+                evidence_summary.setdefault(
+                    "category_scores",
+                    {"Tag Presence Audit": health_score},
+                )
+            category_breakdown = tag_score.get("category_breakdown")
+            if isinstance(category_breakdown, dict) and category_breakdown:
+                technical_details["category_breakdown"] = category_breakdown
+            if str(overall_status).upper() != "CANCELLED":
+                overall_status = overall_status_from_weighted_score(health_score)
+            return {
+                "health_score": health_score,
+                "overall_status": overall_status,
+                "evidence_summary": evidence_summary,
+                "technical_details": technical_details,
+                "total_scenarios": int(tag_score.get("total_scenarios", 0) or 0),
+                "passed_scenarios": int(tag_score.get("passed_scenarios", 0) or 0),
+                "failed_scenarios": int(tag_score.get("failed_scenarios", 0) or 0),
+                "warning_scenarios": int(tag_score.get("warning_scenarios", 0) or 0),
+            }
         return {
             "health_score": int(getattr(audit, "health_score", 0) or 0),
             "overall_status": overall_status,

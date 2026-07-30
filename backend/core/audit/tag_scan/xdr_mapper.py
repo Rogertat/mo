@@ -722,6 +722,133 @@ def build_tag_scan_coverage_summary(
     }
 
 
+def tag_scan_classification_to_status(
+    classification: str | None,
+    *,
+    reason_code: str | None = None,
+) -> str:
+    """Map Tag Scan classifications to Page/Deep scenario statuses.
+
+    ``mapped`` and ``observed`` are PASS (Accurate). Legacy inventory rows stored
+    as unsupported with ``no_xdr_expectations`` also count as PASS.
+    """
+    value = str(classification or "").strip().lower()
+    reason = str(reason_code or "").strip().lower()
+
+    if value in {CLASSIFICATION_MAPPED, CLASSIFICATION_OBSERVED}:
+        return "PASS"
+    if value == CLASSIFICATION_MISSING:
+        return "FAIL"
+    if value == CLASSIFICATION_NOT_APPLICABLE:
+        return "INFO"
+    if value in {CLASSIFICATION_AMBIGUOUS, CLASSIFICATION_UNSUPPORTED}:
+        if reason == REASON_NO_XDR_EXPECTATIONS:
+            return "PASS"
+        return "WARN"
+    return "WARN"
+
+
+def _tag_scan_scenario_id_for_trigger(interaction_type: str | None, index: int) -> str:
+    """Choose scenario_ids that land in the same PRD categories as Page/Deep Scan."""
+    trigger = str(interaction_type or "").strip().lower().replace("-", "_").replace(" ", "_")
+
+    if trigger in {
+        "pageload",
+        "page_load",
+        "pageview",
+        "page_view",
+        "libraryloaded",
+        "library_loaded",
+        "domready",
+        "dom_ready",
+    }:
+        return "adobe_launch"
+    if trigger in {"form", "form_submit", "submit", "formstart", "form_start"}:
+        return f"form_tracking_{index}"
+    if trigger in {"scroll", "scroll_depth"}:
+        return "scroll_depth_tracking"
+    if "404" in trigger or "error" in trigger:
+        return "page404_error_tagging"
+    if trigger in {
+        "click",
+        "button",
+        "button_click",
+        "cta",
+        "custom",
+        "search",
+        "video",
+        "unknown",
+        "",
+    }:
+        return f"cta_interaction_{index}"
+    return f"cta_interaction_{index}"
+
+
+def tag_scan_mapping_to_scenario_results(
+    mapping: XdrMappingResult,
+) -> List[Dict[str, Any]]:
+    """Convert Tag Scan mapping items into Page/Deep-compatible scenario dicts."""
+    scenarios: List[Dict[str, Any]] = []
+    for index, item in enumerate(mapping.items or [], start=1):
+        status = tag_scan_classification_to_status(
+            item.classification,
+            reason_code=item.reason_code,
+        )
+        title = str(
+            item.tracking_event or item.xdr_item or item.item_id or f"item_{index}"
+        ).strip()
+        scenarios.append(
+            {
+                "scenario_id": _tag_scan_scenario_id_for_trigger(
+                    item.interaction_type, index
+                ),
+                "scenario_title": title,
+                "status": status,
+            }
+        )
+    return scenarios
+
+
+def calculate_tag_scan_health_score(mapping: XdrMappingResult) -> Dict[str, Any]:
+    """Score Tag Scan with the same PRD weighted formula as Page/Deep Scan.
+
+    Classifications map to statuses first (``mapped``/``observed`` → PASS), then
+    ``calculate_weighted_health_score`` applies PASS=1.0 / WARN=0.5 / FAIL=0.0
+    with category weights.
+    """
+    from core.audit.scoring import (
+        calculate_weighted_health_score,
+        category_scores_to_percentage_map,
+        count_scenario_statuses,
+    )
+
+    scenarios = tag_scan_mapping_to_scenario_results(mapping)
+    counts = count_scenario_statuses(scenarios)
+    if not scenarios:
+        return {
+            "health_score": 0,
+            "total_scenarios": 0,
+            "passed_scenarios": 0,
+            "failed_scenarios": 0,
+            "warning_scenarios": 0,
+            "category_scores": {},
+            "category_breakdown": {},
+        }
+
+    weighted = calculate_weighted_health_score(scenarios)
+    category_breakdown = weighted.get("category_scores") or {}
+
+    return {
+        "health_score": int(weighted.get("health_score", 0) or 0),
+        "total_scenarios": counts["total"],
+        "passed_scenarios": counts["passed"],
+        "failed_scenarios": counts["failed"],
+        "warning_scenarios": counts["warning"],
+        "category_scores": category_scores_to_percentage_map(category_breakdown),
+        "category_breakdown": category_breakdown,
+    }
+
+
 def determine_completeness_status(
     discovery: DiscoveryResult,
     fetch: FetchResult,

@@ -292,7 +292,8 @@ def _element_context_for_contract(metadata: Optional[Dict[str, Any]]) -> Dict[st
         or meta.get("heading")
         or ""
     ).strip()
-    return {
+    selector = str(meta.get("selector") or "").strip()
+    ctx = {
         "text": label,
         "control_label": label,
         "aria_label": str(meta.get("aria_label") or label).strip(),
@@ -302,6 +303,83 @@ def _element_context_for_contract(metadata: Optional[Dict[str, Any]]) -> Dict[st
         "tag": str(meta.get("tag") or "").strip(),
         "class_name": str(meta.get("class_name") or "").strip(),
     }
+    if selector:
+        ctx["selector"] = selector
+    return ctx
+
+
+_CLICK_LIKE_FILTER_KEYS = frozenset(
+    {
+        "button_click",
+        "card_click",
+        "text_link",
+        "cta",
+        "click_to_top",
+        "click_phone",
+        "click_whatsapp",
+        "logo_home",
+        "image_click",
+    }
+)
+
+
+def _cdp_control_metadata(
+    control: Dict[str, Any],
+    *,
+    name: str = "",
+    heading: str = "",
+) -> Dict[str, Any]:
+    """Build element_metadata for CDP scenarios, including heal-ready CSS selector."""
+    label = name or str(control.get("text") or "").strip()
+    section_heading = heading or str(control.get("heading") or "").strip()
+    selector = str(control.get("selector") or "").strip()
+    meta: Dict[str, Any] = {
+        "control_label": label,
+        "text": label,
+        "section_heading": section_heading,
+        "tag": str(control.get("tag") or ""),
+        "href": str(control.get("href") or ""),
+    }
+    if selector:
+        meta["selector"] = selector
+        meta["selector_unique"] = True
+        meta["selector_source"] = "cdp_stamp"
+    return meta
+
+
+def _finalize_cdp_element_metadata(metadata: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Merge CDP element metadata and stamp heal-ready selector fields."""
+    meta = dict(metadata or {})
+    element = {"engine": "nodriver_cdp", **meta}
+    selector = str(element.get("selector") or "").strip()
+    if selector:
+        if element.get("selector_unique") is None:
+            element["selector_unique"] = True
+        element.setdefault("selector_source", "cdp_stamp")
+    return element
+
+
+def _default_cdp_heal_gap_code(
+    status: str,
+    filter_key: str,
+    row: Dict[str, Any],
+) -> Optional[str]:
+    """Default inject-oriented gap_code for healable CDP FAIL/WARN rows."""
+    status_u = str(status or "").strip().upper()
+    if status_u not in {"FAIL", "WARN"}:
+        return None
+    key = str(filter_key or "").strip().lower()
+    if key == "exit_link":
+        return "exit_link"
+    contract = row.get("expected_contract")
+    contract = contract if isinstance(contract, dict) else {}
+    trigger = str(contract.get("event_trigger_type") or "").strip().lower()
+    has_dl_event = bool(str(contract.get("datalayer_event_name") or "").strip())
+    if has_dl_event and (key in _CLICK_LIKE_FILTER_KEYS or trigger == "click"):
+        return "missing_datalayer"
+    if key in _CLICK_LIKE_FILTER_KEYS or trigger in {"click", "mouseover", "focus"}:
+        return "missing_tracking"
+    return None
 
 
 def _attach_expected_contract(
@@ -390,7 +468,7 @@ def _build_scenario(
                 else f"Ensure {label} fires the expected signal for this interaction."
             )
         ),
-        "element_metadata": {"engine": "nodriver_cdp", **(metadata or {})},
+        "element_metadata": _finalize_cdp_element_metadata(metadata),
     }
     if status == "INFO":
         row["gap_code"] = "interaction_not_on_page"
@@ -401,6 +479,10 @@ def _build_scenario(
         status=status,
         metadata=metadata,
     )
+    if not str(row.get("gap_code") or "").strip():
+        gap_code = _default_cdp_heal_gap_code(status, filter_key, row)
+        if gap_code:
+            row["gap_code"] = gap_code
     return row
 
 
@@ -578,13 +660,7 @@ async def _run_single_horizontal_scroll_scenario(
             status="FAIL",
             details=f"Could not exercise control '{name}'.",
             evidence=[],
-            metadata={
-                "control_label": name,
-                "text": name,
-                "section_heading": heading,
-                "tag": str(control.get("tag") or ""),
-                "href": str(control.get("href") or ""),
-            },
+            metadata=_cdp_control_metadata(control, name=name, heading=heading),
         )
     if platform == PLATFORM_AEP_WEBSDK:
         status, detail, best = aep_verdict_for_window(
@@ -606,13 +682,7 @@ async def _run_single_horizontal_scroll_scenario(
         status=status,
         details=detail,
         evidence=_payload_evidence(best),
-        metadata={
-            "control_label": name,
-            "text": name,
-            "section_heading": heading,
-            "tag": str(control.get("tag") or ""),
-            "href": str(control.get("href") or ""),
-        },
+        metadata=_cdp_control_metadata(control, name=name, heading=heading),
     )
 
 
@@ -799,13 +869,7 @@ async def _run_catalog_slice(
                         status="FAIL",
                         details=f"Could not exercise control '{name}'.",
                         evidence=[],
-                        metadata={
-                            "control_label": name,
-                            "text": name,
-                            "section_heading": heading,
-                            "tag": str(control.get("tag") or ""),
-                            "href": str(control.get("href") or ""),
-                        },
+                        metadata=_cdp_control_metadata(control, name=name, heading=heading),
                         index=int(control.get("index") or 0),
                     )
                 )
@@ -828,11 +892,7 @@ async def _run_catalog_slice(
                             else f"Control present on page (observe-only); no {label} beacon required in window."
                         ),
                         evidence=_payload_evidence(best),
-                        metadata={
-                            "control_label": name,
-                            "text": name,
-                            "section_heading": heading,
-                        },
+                        metadata=_cdp_control_metadata(control, name=name, heading=heading),
                         index=int(control.get("index") or 0),
                     )
                 )
@@ -863,13 +923,7 @@ async def _run_catalog_slice(
                         status=status,
                         details=detail,
                         evidence=_payload_evidence(best),
-                        metadata={
-                            "control_label": name,
-                            "text": name,
-                            "section_heading": heading,
-                            "tag": str(control.get("tag") or ""),
-                            "href": str(control.get("href") or ""),
-                        },
+                        metadata=_cdp_control_metadata(control, name=name, heading=heading),
                         index=int(control.get("index") or 0),
                     )
                 )
@@ -920,13 +974,7 @@ async def _run_catalog_slice(
                             status="FAIL",
                             details=f"Could not exercise control '{name}'.",
                             evidence=[],
-                            metadata={
-                                "control_label": name,
-                                "text": name,
-                                "section_heading": heading,
-                                "tag": str(control.get("tag") or ""),
-                                "href": str(control.get("href") or ""),
-                            },
+                            metadata=_cdp_control_metadata(control, name=name, heading=heading),
                             index=int(control.get("index") or 0),
                         )
                     )
@@ -957,13 +1005,7 @@ async def _run_catalog_slice(
                         status=status,
                         details=detail,
                         evidence=_payload_evidence(best),
-                        metadata={
-                            "control_label": name,
-                            "text": name,
-                            "section_heading": heading,
-                            "tag": str(control.get("tag") or ""),
-                            "href": str(control.get("href") or ""),
-                        },
+                        metadata=_cdp_control_metadata(control, name=name, heading=heading),
                         index=int(control.get("index") or 0),
                     )
                 )
@@ -1044,11 +1086,7 @@ async def _run_base_slice(
                         )
                     ),
                     evidence=_payload_evidence(beacon),
-                    metadata={
-                        "control_label": name,
-                        "text": name,
-                        "section_heading": heading,
-                    },
+                    metadata=_cdp_control_metadata(button, name=name, heading=heading),
                     index=int(button.get("index") or 0),
                 )
             )

@@ -21,6 +21,7 @@ from core.audit.tag_scan.schemas import (
 from core.audit.tag_scan.xdr_mapper import (
     build_draft_blueprint_from_parse,
     build_tag_scan_coverage_summary,
+    calculate_tag_scan_health_score,
     determine_tag_scan_completeness_status,
     load_project_xdr_expectations,
     map_aep_parse_to_xdr,
@@ -268,14 +269,12 @@ class TagScanService:
         artifact_platforms = {artifact.platform for artifact in discovery.artifacts}
         platforms.update(artifact_platforms)
 
-        # Explicit GTM / AEP selections win when discovery can support them.
         if preferred == "gtm" and (platforms & _GTM_PLATFORMS):
             return "gtm"
         if preferred == "aep":
             if platforms & _AEP_PLATFORMS or platforms & _LAUNCH_PLATFORMS:
                 return "aep"
 
-        # AEP discovery signals beat the schema default audit_type="launch".
         if platforms & _AEP_PLATFORMS:
             return "aep"
 
@@ -442,16 +441,38 @@ class TagScanService:
                     )
                 ]
 
+            score_snapshot = calculate_tag_scan_health_score(mapping)
+            health_score = int(score_snapshot.get("health_score", 0) or 0)
+            evidence_summary["coverage_rate"] = health_score
+            evidence_summary["data_quality"] = health_score
+            category_scores = score_snapshot.get("category_scores") or {}
+            if isinstance(category_scores, dict) and category_scores:
+                evidence_summary["category_scores"] = category_scores
+            else:
+                evidence_summary["category_scores"] = {
+                    "Tag Presence Audit": health_score,
+                }
+
             audit.evidence_summary = evidence_summary
             audit.technical_details = technical_details
-            # Lifecycle terminal statuses (not health scores). Assessment nuance
-            # lives in evidence_summary.completeness_status / mapping counts.
-            if completeness_status in {"complete", "awaiting_blueprint"}:
-                audit.overall_status = "COMPLETED"
-            elif completeness_status == "partial":
-                audit.overall_status = "WARN"
-            else:
+            if isinstance(score_snapshot.get("category_breakdown"), dict):
+                technical_details["category_breakdown"] = score_snapshot[
+                    "category_breakdown"
+                ]
+            audit.technical_details = technical_details
+            audit.health_score = health_score
+            audit.total_scenarios = int(score_snapshot.get("total_scenarios", 0) or 0)
+            audit.passed_scenarios = int(score_snapshot.get("passed_scenarios", 0) or 0)
+            audit.failed_scenarios = int(score_snapshot.get("failed_scenarios", 0) or 0)
+            audit.warning_scenarios = int(score_snapshot.get("warning_scenarios", 0) or 0)
+
+            # Pipeline failure stays FAIL; otherwise use Page/Deep score bands.
+            if completeness_status == "failed":
                 audit.overall_status = "FAIL"
+            else:
+                from core.audit.scoring import overall_status_from_weighted_score
+
+                audit.overall_status = overall_status_from_weighted_score(health_score)
 
             session.add(audit)
             session.commit()
