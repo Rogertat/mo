@@ -33,6 +33,96 @@ class ReconciliationResult:
         }
 
 
+async def _discover_sitemap_seed_urls(
+    entry_url: str,
+    *,
+    limit: int,
+    audit_logger=None,
+) -> List[str]:
+    from urllib.parse import urlparse
+
+    from core.audit.crawler import _discover_sitemap_urls
+
+    parsed = urlparse(entry_url)
+    return await _discover_sitemap_urls(
+        entry_url,
+        DEFAULT_URL_POLICY.normalize_host(parsed.hostname or ""),
+        limit,
+        audit_logger=audit_logger,
+    )
+
+
+async def collect_seed_inventory(
+    *,
+    entry_url: str,
+    project_id: Optional[int] = None,
+    inventory_seeds: Optional[Sequence[str]] = None,
+    policy: Optional[UrlPolicy] = None,
+    sitemap_limit: int = 200,
+    audit_logger=None,
+) -> Dict[str, List[str]]:
+    """Collect seed sources for reconciliation/frontier seeding."""
+    url_policy = policy or DEFAULT_URL_POLICY
+    seed = url_policy.normalize(entry_url)
+    if not seed:
+        return {
+            "entry": [],
+            "inventory_seeds": [],
+            "sitemap": [],
+            "historical": [],
+        }
+
+    sitemap_urls: List[str] = []
+    try:
+        sitemap_urls = await _discover_sitemap_seed_urls(
+            seed,
+            limit=sitemap_limit,
+            audit_logger=audit_logger,
+        )
+    except Exception:
+        sitemap_urls = []
+
+    historical_urls: List[str] = []
+    if project_id:
+        try:
+            from sqlmodel import select
+
+            from database import get_db_session
+            from models import AnalyticsPresenceAuditDB
+
+            with get_db_session() as session:
+                rows = session.exec(
+                    select(AnalyticsPresenceAuditDB.url).where(
+                        AnalyticsPresenceAuditDB.project_id == int(project_id)
+                    )
+                ).all()
+                historical_urls = [str(row or "").strip() for row in rows if str(row or "").strip()]
+        except Exception:
+            historical_urls = []
+
+    return {
+        "entry": [seed],
+        "inventory_seeds": _normalize_list(
+            inventory_seeds,
+            entry_url=seed,
+            policy=url_policy,
+            limit=sitemap_limit,
+        ),
+        "sitemap": _normalize_list(
+            sitemap_urls,
+            entry_url=seed,
+            policy=url_policy,
+            limit=sitemap_limit,
+        ),
+        "historical": _normalize_list(
+            historical_urls,
+            entry_url=seed,
+            policy=url_policy,
+            limit=sitemap_limit,
+        ),
+    }
+
+
 def _normalize_list(
     urls: Optional[Iterable[str]],
     *,

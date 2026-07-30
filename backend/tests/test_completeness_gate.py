@@ -1,0 +1,68 @@
+from __future__ import annotations
+
+from core.audit.coverage.completeness_gate import (
+    evaluate_deep_scan_gate,
+    evaluate_page_scan_gate,
+)
+
+
+def test_deep_scan_gate_fails_over_five_percent_boundary():
+    result = evaluate_deep_scan_gate(
+        {
+            "urls_checked": 94,
+            "urls_failed": 6,
+            "interactions_discovered": 10,
+            "interactions_terminal": 10,
+            "validation_status": "passed",
+            "exact_validation_run": True,
+            "mandatory_work_non_terminal": False,
+            "frontier_empty": True,
+        }
+    )
+    assert result["status"] == "failed"
+    assert result["reason_code"] == "page_failure_threshold"
+
+
+def test_deep_scan_gate_partial_when_validation_not_run():
+    result = evaluate_deep_scan_gate(
+        {
+            "urls_checked": 10,
+            "urls_failed": 0,
+            "interactions_discovered": 4,
+            "interactions_terminal": 4,
+            "validation_status": "not_run",
+            "exact_validation_run": False,
+            "mandatory_work_non_terminal": False,
+            "frontier_empty": True,
+        }
+    )
+    assert result["status"] == "partial"
+    assert result["reason_code"] == "validation_not_run"
+
+
+def test_page_scan_gate_complete_when_urls_and_validation_done():
+    result = evaluate_page_scan_gate(
+        {
+            "urls_declared": 2,
+            "urls_failed": 0,
+            "interactions_eligible": 3,
+            "interactions_attempted": 3,
+            "validation_status": "passed",
+            "exact_validation_run": True,
+        }
+    )
+    assert result["status"] == "complete"
+
+
+def test_page_scan_gate_fails_when_more_than_half_urls_fail():
+    result = evaluate_page_scan_gate(
+        {
+            "urls_declared": 4,
+            "urls_failed": 3,
+            "interactions_eligible": 0,
+            "interactions_attempted": 0,
+            "validation_status": "passed",
+            "exact_validation_run": False,
+        }
+    )
+    assert result["status"] == "failed"

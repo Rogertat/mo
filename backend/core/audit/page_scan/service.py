@@ -13,7 +13,7 @@ from typing import List, Optional
 from core.audit.coverage.stamp import stamp_runtime_scan_metadata
 from core.audit.scan_types import (
     SCAN_TYPE_PAGE,
-    resolve_effective_audit_depth,
+    resolve_page_scan_urls,
     resolve_target_url,
 )
 from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 
 class PageScanService:
-    """Page Scan execution path — selected pages (or full-site Page Scan) + user scope."""
+    """Page Scan execution path — up to five selected pages, no BFS discovery."""
 
     async def run_page_scan(
         self,
@@ -40,19 +40,15 @@ class PageScanService:
         from core.interaction.discovery.discovery_engine import DEFAULT_DISCOVERY_MODE
 
         target_url = resolve_target_url(request)
-        # Preserve legacy orchestrator inputs: explicit URL list + caller depth.
-        # (Full-site Page Scan uses depth=all with urls=None/empty and crawls.)
-        urls_val = getattr(request, "urls", None)
-        audit_depth = resolve_effective_audit_depth(request)
-        if audit_depth == "manual_entry":
-            audit_depth = "single"
+        urls_val = resolve_page_scan_urls(request)
+        audit_depth = "single"
 
         logger.info(
             "Page Scan starting for audit_session_id=%s url=%s depth=%s urls=%s",
             audit_session_id,
             target_url,
             audit_depth,
-            len(urls_val) if isinstance(urls_val, list) else 0,
+            len(urls_val),
         )
 
         if AuditOrchestrator.is_audit_cancelled(audit_session_id):

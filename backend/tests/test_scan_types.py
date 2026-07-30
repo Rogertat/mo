@@ -124,23 +124,45 @@ class TestScanRequestValidation:
         page_request = AnalyticsPresenceAuditRequest(
             **_base_payload(scan_type=SCAN_TYPE_PAGE, audit_depth="single")
         )
-        page_full_request = AnalyticsPresenceAuditRequest(
-            **_base_payload(scan_type=SCAN_TYPE_PAGE, audit_depth="all")
-        )
-
         assert resolve_effective_audit_depth(tag_request) == "single"
         assert resolve_effective_audit_depth(deep_request) == "all"
         assert resolve_effective_audit_depth(page_request) == "single"
-        assert resolve_effective_audit_depth(page_full_request) == "all"
+        assert resolve_effective_audit_depth(
+            AnalyticsPresenceAuditRequest(
+                **_base_payload(scan_type=SCAN_TYPE_PAGE, audit_depth="all", urls=["https://example.com"])
+            )
+        ) == "single"
 
-    def test_page_scan_full_site_accepts_entry_url_without_url_list(self):
-        """Page Scan Full uses crawl depth=all with the project entry URL only."""
-        request = AnalyticsPresenceAuditRequest(
-            **_base_payload(scan_type=SCAN_TYPE_PAGE, audit_depth="all")
-        )
-        validate_scan_request(request)
-        assert resolve_effective_audit_depth(request) == "all"
-        assert uses_scan_router(resolve_scan_type(request)) is True
+    def test_page_scan_requires_selected_pages_even_if_all_depth_requested(self):
+        with pytest.raises(ValidationError, match="page_scan requires 1 to 5 URLs"):
+            AnalyticsPresenceAuditRequest(
+                **_base_payload(scan_type=SCAN_TYPE_PAGE, audit_depth="all", url="")
+            )
+
+    def test_page_scan_journey_rules_are_enforced(self):
+        with pytest.raises(ValidationError, match="page_scan supports at most one journey"):
+            AnalyticsPresenceAuditRequest(
+                **_base_payload(
+                    scan_type=SCAN_TYPE_PAGE,
+                    urls=["https://example.com/a"],
+                    journeys=[{"name": "j1"}, {"name": "j2"}],
+                )
+            )
+
+        with pytest.raises(ValidationError, match="test_identity_reference"):
+            AnalyticsPresenceAuditRequest(
+                **_base_payload(
+                    scan_type=SCAN_TYPE_PAGE,
+                    urls=["https://example.com/a"],
+                    journeys=[
+                        {
+                            "name": "checkout",
+                            "version": "1",
+                            "actions": [{"action": "submit", "target": "form.checkout"}],
+                        }
+                    ],
+                )
+            )
 
     def test_unknown_scan_type_rejected(self):
         with pytest.raises(ValidationError, match="Unsupported scan_type"):

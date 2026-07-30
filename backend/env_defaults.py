@@ -277,6 +277,14 @@ def env_audit_deep_durable_orchestration_enabled() -> bool:
     return _env_truthy("AUDIT_DEEP_DURABLE_ORCHESTRATION", "false")
 
 
+def env_cdp_enabled() -> bool:
+    return _env_truthy("CDP_ENABLED", "false")
+
+
+def env_cdp_shadow_mode() -> bool:
+    return _env_truthy("CDP_SHADOW_MODE", "false")
+
+
 def env_smtp_settings() -> dict[str, str | int]:
     host = _first_non_blank(os.getenv("SMTP_HOST"), _DEFAULT_SMTP_HOST)
     port_raw = _first_non_blank(os.getenv("SMTP_PORT"), str(_DEFAULT_SMTP_PORT))

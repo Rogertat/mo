@@ -25,9 +25,15 @@ def _request(**overrides):
 
 class TestPageScanService:
     @pytest.mark.asyncio
-    async def test_run_page_scan_preserves_urls_and_depth(self):
+    async def test_run_page_scan_normalizes_urls_and_forces_selected_pages_depth(self):
         service = PageScanService()
-        request = _request()
+        request = _request(
+            urls=[
+                "https://example.com",
+                "https://example.com/",
+                "https://example.com/about?ref=1",
+            ]
+        )
 
         with patch(
             "core.audit.orchestrator.AuditOrchestrator.is_audit_cancelled",
@@ -50,7 +56,7 @@ class TestPageScanService:
         mock_audit.assert_awaited_once()
         kwargs = mock_audit.await_args.kwargs
         assert kwargs["audit_depth"] == "single"
-        assert kwargs["urls"] == ["https://example.com", "https://example.com/about"]
+        assert kwargs["urls"] == ["https://example.com/", "https://example.com/about"]
         assert kwargs["interaction_scope"] == ["page_load", "button_click"]
         assert kwargs["audit_session_id"] == "audit_page"
         assert kwargs["audit_id"] == 55
@@ -61,24 +67,6 @@ class TestPageScanService:
         )
 
     @pytest.mark.asyncio
-    async def test_run_page_scan_full_site_uses_all_depth(self):
-        service = PageScanService()
-        request = _request(audit_depth="all", urls=None)
-
-        with patch(
-            "core.audit.orchestrator.AuditOrchestrator.is_audit_cancelled",
-            return_value=False,
-        ):
-            with patch(
-                "core.audit.orchestrator.AuditOrchestrator.create_comprehensive_audit",
-                new_callable=AsyncMock,
-            ) as mock_audit:
-                with patch("core.audit.page_scan.service.stamp_runtime_scan_metadata"):
-                    await service.run_page_scan(request, "audit_page_all", 56)
-
-        kwargs = mock_audit.await_args.kwargs
-        assert kwargs["audit_depth"] == "all"
-
     @pytest.mark.asyncio
     async def test_run_page_scan_skips_when_cancelled(self):
         service = PageScanService()

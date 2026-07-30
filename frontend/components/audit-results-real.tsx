@@ -236,6 +236,7 @@ import {
   type RollbackProgressSnapshot,
 } from "@/components/aep-rollback-progress-dialog"
 import { AuditAdobeHealBlockersDialog } from "@/components/audit-adobe-heal-blockers-dialog"
+import { AuditCoverageSummary } from "@/components/audit-coverage-summary"
 import {
   validateAdobeHealPrerequisites,
   resolveAdobeDefineGoalsContractConfirmed,
@@ -5237,6 +5238,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           </div>
         </div>
       </div>
+
+      <AuditCoverageSummary audit={auditData} />
 
       {/* Row 2: Issue Summary */}
       <div className="mb-4 space-y-4">

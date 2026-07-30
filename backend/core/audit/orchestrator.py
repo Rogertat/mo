@@ -20,6 +20,11 @@ import uuid
 import time
 from core.audit.logger import AuditLogger
 from core.realtime.websocket_manager import websocket_manager
+from core.jobs.audit_task_config import (
+    clear_cancel_requested,
+    is_cancel_requested,
+    set_cancel_requested,
+)
 from database import get_db_session, DatabaseSessionManager, engine
 from middleware.decorators import instrument
 # Platform audit engines: LaunchAuditEngine, GtmAuditEngine, AepWebSdkAuditEngine
@@ -273,6 +278,7 @@ class ComprehensiveAuditService:
         """Set cancellation flag for an audit session"""
         cls._cancellation_flags[audit_session_id] = True
         cls._cancellation_db_cache[audit_session_id] = (True, time.monotonic())
+        set_cancel_requested(audit_session_id)
         logger.info(f"Cancellation flag set for audit session: {audit_session_id}")
     
     @classmethod
@@ -280,10 +286,14 @@ class ComprehensiveAuditService:
         """Check if an audit session has been cancelled (in-memory flag, then DB)."""
         if not audit_session_id:
             return False
+        now = time.monotonic()
         if cls._cancellation_flags.get(audit_session_id, False):
             return True
+        if is_cancel_requested(audit_session_id):
+            cls._cancellation_flags[audit_session_id] = True
+            cls._cancellation_db_cache[audit_session_id] = (True, now)
+            return True
 
-        now = time.monotonic()
         cached = cls._cancellation_db_cache.get(audit_session_id)
         if cached is not None:
             cached_value, cached_at = cached
@@ -380,6 +390,7 @@ class ComprehensiveAuditService:
         """Clear cancellation flag for an audit session"""
         cls._cancellation_flags.pop(audit_session_id, None)
         cls._cancellation_db_cache.pop(audit_session_id, None)
+        clear_cancel_requested(audit_session_id)
         logger.info(f"Cancellation flag cleared for audit session: {audit_session_id}")
     
     def _create_cancelled_result(self, url: str) -> Dict[str, Any]:
@@ -2097,10 +2108,12 @@ class ComprehensiveAuditService:
                 audit_logger.info(
                     f"AUDIT_BROWSER_ENGINE=nodriver -> running nodriver-only audit for single URL {url}"
                 )
+                discovered_interactions: List[Dict[str, Any]] = []
                 cdp_scenarios = await run_cdp_interaction_slice(
                     normalized_base_url,
                     "launch",
                     audit_logger=audit_logger,
+                    inventory_sink=discovered_interactions,
                 )
                 weighted_score_result = calculate_weighted_health_score(cdp_scenarios)
                 health_score = int(weighted_score_result.get("health_score", 0))
@@ -2119,11 +2132,23 @@ class ComprehensiveAuditService:
                                 {str(s.get("interaction_filter_key") or "").strip().lower() for s in cdp_scenarios}
                             ),
                             "scenario_count": len(cdp_scenarios),
+                            "inventory_count": len(discovered_interactions),
                             "mode": "nodriver_only",
                         },
+                        "interaction_inventory_count": len(discovered_interactions),
                     },
-                    "discovered_interactions": [],
+                    "discovered_interactions": discovered_interactions,
                 }
+                from core.audit.aggregation.audit_aggregator import (
+                    aggregate_runtime_audit_result,
+                )
+
+                audit_data = aggregate_runtime_audit_result(
+                    audit_data,
+                    scan_type="page_scan",
+                    validation_status="not_run",
+                    exact_validation_run=False,
+                )
             else:
                 audit_data = await engine.run_comprehensive_audit(
                     url, audit_logger, audit_session_id=audit_session_id, base_url=normalized_base_url
@@ -2284,13 +2309,16 @@ class ComprehensiveAuditService:
                             f"Running nodriver-only CDP audit for {normalized_url} "
                             f"(platform={audit_type_val}, keys={len(cdp_keys)})"
                         )
+                        discovered_interactions: List[Dict[str, Any]] = []
                         cdp_scenarios = await run_cdp_interaction_slice(
                             normalized_url,
                             audit_type_val,
                             interaction_scope=scope_list,
                             audit_logger=audit_logger,
+                            inventory_sink=discovered_interactions,
                         )
                     else:
+                        discovered_interactions = []
                         cdp_scenarios = []
                     weighted_score_result = calculate_weighted_health_score(cdp_scenarios)
                     health_score = int(weighted_score_result.get("health_score", 0))
@@ -2307,11 +2335,23 @@ class ComprehensiveAuditService:
                                 "platform": audit_type_val,
                                 "keys": sorted(cdp_keys),
                                 "scenario_count": len(cdp_scenarios),
+                                "inventory_count": len(discovered_interactions),
                                 "mode": "nodriver_only",
                             },
+                            "interaction_inventory_count": len(discovered_interactions),
                         },
-                        "discovered_interactions": [],
+                        "discovered_interactions": discovered_interactions,
                     }
+                    from core.audit.aggregation.audit_aggregator import (
+                        aggregate_runtime_audit_result,
+                    )
+
+                    audit_data = aggregate_runtime_audit_result(
+                        audit_data,
+                        scan_type="deep_scan",
+                        validation_status="not_run",
+                        exact_validation_run=False,
+                    )
                 else:
                     audit_data = await engine.run_comprehensive_audit(
                         normalized_url, audit_logger, audit_session_id=audit_session_id, base_url=base_url

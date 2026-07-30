@@ -155,6 +155,10 @@ class AnalyticsPresenceAuditRequest(BaseModel):
         None,
         description="Optional inventory seed URLs for deep scan discovery",
     )
+    enable_screenshots: Optional[bool] = Field(
+        None,
+        description="Optional runtime screenshot policy override. None uses scan defaults.",
+    )
 
     @field_validator("audit_types")
     @classmethod

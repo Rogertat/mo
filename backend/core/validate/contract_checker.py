@@ -75,12 +75,14 @@ class ExactValidationService:
         *,
         audit_session_id: Optional[str] = None,
         write_output_files: bool = False,
+        output_dir: Optional[str] = None,
     ):
         self.summary = []
         self.negative_log = []
         self.log_capture = log_capture
         self.audit_session_id = str(audit_session_id).strip() if audit_session_id else None
-        self.write_output_files = bool(write_output_files)
+        self.output_dir = str(output_dir).strip() if output_dir else None
+        self.write_output_files = bool(write_output_files or self.output_dir)
         self.last_result: Optional[ExactValidationResult] = None
         # Don't clean up files in constructor - this causes race conditions
         # Files will be cleaned up right before generation instead
@@ -93,6 +95,8 @@ class ExactValidationService:
     def _output_directory(self) -> Optional[Path]:
         if not self.write_output_files:
             return None
+        if self.output_dir:
+            return Path(self.output_dir)
         if self.audit_session_id:
             return Path("output") / self._safe_session_id(self.audit_session_id)
         return Path("output")
@@ -705,10 +709,7 @@ class ExactValidationService:
             self.PASSED_PAGES_KEY: "0",
         }]
         output_paths = None
-        if self.audit_session_id:
-            self._cleanup_previous_results()
-            output_paths = self._write_output_artifacts(grouped, summary_rows)
-        elif self.write_output_files:
+        if self.write_output_files:
             output_paths = self._write_output_artifacts(grouped, summary_rows)
         self.summary = list(summary_rows)
         result = ExactValidationResult(
@@ -737,9 +738,6 @@ class ExactValidationService:
         print(f"🔍 DEBUG [ENV]: negative_log length: {len(self.negative_log)}")
         print(f"🔍 DEBUG [ENV]: negative_log type: {type(self.negative_log)}")
 
-        if self.audit_session_id:
-            self._cleanup_previous_results()
-
         failed_pages = 0
         passed_pages = denom
         grouped_output: Dict[str, Any] = {}
@@ -763,8 +761,6 @@ class ExactValidationService:
             else:
                 failed_pages = len(grouped_output)
                 passed_pages = max(0, denom - failed_pages)
-
-            print("SUCCESS: Grouped validation issues for %s URL(s)" % len(grouped_output))
 
             summary_rows = [{
                 self.TOTAL_PAGES_KEY: str(denom),
@@ -818,8 +814,8 @@ class CustomLogHandler(logging.Handler):
 custom_handler = CustomLogHandler()
 logger.addHandler(custom_handler)
 
-# Ensure output directory exists
-os.makedirs('output', exist_ok=True)
+# Ensure default output directory exists
+os.makedirs("output", exist_ok=True)
 
 # Step 2.8 — architecture §5 / Appendix F.3 preferred name
 ContractChecker = ExactValidationService

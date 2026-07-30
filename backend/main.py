@@ -710,6 +710,8 @@ register_exception_handlers(app)
 @app.on_event("startup")
 async def startup_scheduler_event():
     """Start server-side audit scheduler loop."""
+    from core.jobs.audit_task_config import durable_orchestration_enabled
+    from core.realtime.audit_progress_bridge import AuditProgressBridge
     from core.realtime.websocket_manager import websocket_manager
 
     websocket_manager.register_main_loop(asyncio.get_running_loop())
@@ -757,6 +759,26 @@ async def startup_scheduler_event():
     except Exception as e:
         logger.exception(f"Failed to start audit scheduler: {e}")
 
+    if durable_orchestration_enabled():
+        try:
+            bridge = AuditProgressBridge()
+            if bridge.start():
+                bridge_stop_event = asyncio.Event()
+                app.state.audit_progress_bridge = bridge
+                app.state.audit_progress_bridge_stop_event = bridge_stop_event
+                app.state.audit_progress_bridge_task = asyncio.create_task(
+                    bridge.run_forever(
+                        bridge_stop_event,
+                        on_message_async=lambda msg: websocket_manager.broadcast(
+                            str(msg.get("audit_session_id") or ""),
+                            msg,
+                        ),
+                    )
+                )
+                logger.info("Audit progress bridge started successfully")
+        except Exception as e:
+            logger.warning(f"Audit progress bridge startup warning: {e}")
+
 
 @app.on_event("shutdown")
 async def shutdown_scheduler_event():
@@ -771,6 +793,20 @@ async def shutdown_scheduler_event():
         logger.info("Audit scheduler stopped successfully")
     except Exception as e:
         logger.warning(f"Audit scheduler shutdown warning: {e}")
+
+    try:
+        bridge_stop_event = getattr(app.state, "audit_progress_bridge_stop_event", None)
+        bridge_task = getattr(app.state, "audit_progress_bridge_task", None)
+        bridge = getattr(app.state, "audit_progress_bridge", None)
+        if bridge_stop_event:
+            bridge_stop_event.set()
+        if bridge_task:
+            await bridge_task
+        if bridge:
+            bridge.stop()
+        logger.info("Audit progress bridge stopped successfully")
+    except Exception as e:
+        logger.warning(f"Audit progress bridge shutdown warning: {e}")
 
     try:
         from core.quick_scan.runner import shutdown_quick_scan_worker
