@@ -202,7 +202,23 @@ async def finish_runtime_verification(
         }
         ev_raw: Dict[str, Any] = {}
         has_evidence = bool(data.get("scenario_results") or data.get("discovered_interactions"))
-        if run_ev and has_evidence and int(project_id or 0) > 0:
+
+        # Phase 6: skip ExactValidation while mandatory work is non-terminal.
+        from core.audit.aggregation.audit_aggregator import mandatory_work_is_non_terminal
+
+        skip_ev_non_terminal = mandatory_work_is_non_terminal(
+            discovered_interactions=data.get("discovered_interactions") or (),
+            scenario_results=data.get("scenario_results") or (),
+            journey_results=data.get("journey_results") or (),
+        )
+        if skip_ev_non_terminal:
+            ev_mapped = {
+                "validation_status": "not_run",
+                "exact_validation_run": False,
+                "exact_validation_pass": None,
+                "reason": "mandatory_work_non_terminal",
+            }
+        elif run_ev and has_evidence and int(project_id or 0) > 0:
             try:
                 from core.audit.aggregation.exact_validation_adapter import (
                     run_exact_validation_from_runtime,

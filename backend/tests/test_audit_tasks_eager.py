@@ -128,3 +128,33 @@ def test_scan_page_runs_collection_helper(monkeypatch):
     assert out["ok"] is True
     assert out["status"] == "completed"
     assert out["collection"]["mode"] == "stub_no_browser"
+
+
+def test_scan_page_terminal_failure_records_dlq(monkeypatch):
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    from core.jobs import audit_tasks
+    from core.jobs.audit_dead_letter import clear_dead_letters, list_dead_letters
+    from core.audit.deep_scan.page_ledger import clear_page_ledger, get_page_ledger
+
+    clear_page_ledger("eager-dlq")
+    clear_dead_letters("eager-dlq")
+    ledger = get_page_ledger("eager-dlq")
+    ledger.enqueue_urls(["https://example.com/fail"])
+
+    monkeypatch.setattr(audit_tasks, "durable_orchestration_enabled", lambda: True)
+    monkeypatch.setattr(audit_tasks, "is_cancel_requested", lambda session_id: False)
+    monkeypatch.setattr(audit_tasks, "_is_retryable", lambda exc: False)
+
+    def _boom(url, platforms=None, interaction_scope=None):
+        raise RuntimeError("permanent failure")
+
+    monkeypatch.setattr(audit_tasks, "execute_page_collection", _boom)
+    out = audit_tasks.scan_page_task.apply(
+        args=["eager-dlq", 42, "", "https://example.com/fail"],
+    ).get()
+    assert out["ok"] is False
+    assert out.get("dead_lettered") is True
+    entries = list_dead_letters("eager-dlq")
+    assert any(e.url == "https://example.com/fail" for e in entries)
+    clear_dead_letters("eager-dlq")
+    clear_page_ledger("eager-dlq")

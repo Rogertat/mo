@@ -91,9 +91,47 @@ DISCOVER_GENERIC_JS = r"""
     }
     return '';
   };
+  const shadowPathFor = (el) => {
+    const parts = [];
+    let cur = el;
+    while (cur) {
+      const root = cur.getRootNode && cur.getRootNode();
+      if (root && root !== document && root.host) {
+        const host = root.host;
+        const tag = (host.tagName || 'host').toLowerCase();
+        const id = host.id ? ('#' + host.id) : '';
+        parts.unshift(tag + id);
+        cur = host;
+        continue;
+      }
+      break;
+    }
+    return parts.join('>>');
+  };
+  const queryAllDeep = (root, sel) => {
+    const found = [];
+    const visit = (node) => {
+      if (!node || !node.querySelectorAll) return;
+      try {
+        found.push(...Array.from(node.querySelectorAll(sel)));
+      } catch (e) {}
+      let all = [];
+      try {
+        all = Array.from(node.querySelectorAll('*'));
+      } catch (e) {}
+      for (const el of all) {
+        // Pierce open shadow roots only; closed roots are recorded via frame/CDP limitations.
+        if (el.shadowRoot) {
+          visit(el.shadowRoot);
+        }
+      }
+    };
+    visit(root);
+    return found;
+  };
   let nodes = [];
   try {
-    nodes = Array.from(document.querySelectorAll(SEL));
+    nodes = queryAllDeep(document, SEL);
   } catch (e) {
     return JSON.stringify([]);
   }
@@ -142,6 +180,7 @@ DISCOVER_GENERIC_JS = r"""
       || el.getAttribute('title')
       || ''
     ).slice(0, 120);
+    const shadowPath = shadowPathFor(el);
     out.push({
       index: idx,
       tag: (el.tagName || '').toLowerCase(),
@@ -162,11 +201,52 @@ DISCOVER_GENERIC_JS = r"""
       nav_role: navRoleFor(el),
       has_image: !!(el.querySelector && el.querySelector('img')),
       selector: '[' + ATTR + '="' + stamp + '"]',
+      shadow_path: shadowPath,
+      in_open_shadow: !!shadowPath,
+      closed_shadow_root: false,
     });
   }
   return JSON.stringify(out);
 })()
 """
+
+COLLECT_FRAME_TREE_JS = r"""
+(() => {
+  const frames = [];
+  const list = Array.from(document.querySelectorAll('iframe'));
+  list.forEach((iframe, i) => {
+    const item = {
+      frame_id: 'iframe-' + i,
+      url: String(iframe.src || ''),
+      path: ['iframe', String(i)],
+      accessible: false,
+      reason: '',
+    };
+    try {
+      const doc = iframe.contentDocument;
+      if (doc) {
+        item.accessible = true;
+        try {
+          item.url = String((iframe.contentWindow && iframe.contentWindow.location && iframe.contentWindow.location.href) || item.url);
+        } catch (e) {}
+      } else {
+        item.reason = 'inaccessible_frame';
+      }
+    } catch (e) {
+      item.reason = 'cross_origin';
+    }
+    frames.push(item);
+  });
+  return JSON.stringify(frames);
+})()
+"""
+
+# Last discovery limitations from frame/shadow passes (API-compatible list return).
+_LAST_DISCOVERY_LIMITATIONS: List[Dict[str, Any]] = []
+
+
+def get_last_discovery_limitations() -> List[Dict[str, Any]]:
+    return list(_LAST_DISCOVERY_LIMITATIONS)
 
 SCROLL_JS = r"""
 (() => {
@@ -517,6 +597,102 @@ async def set_file_input(tab: Any, selector: str, file_path: str) -> bool:
         )
 
 
+async def collect_frame_tree(tab: Any) -> List[Dict[str, Any]]:
+    """List iframes and whether their documents are accessible from the main page."""
+    raw = await tab.evaluate(COLLECT_FRAME_TREE_JS)
+    if isinstance(raw, str):
+        data = json.loads(raw)
+        if isinstance(data, list):
+            return [x for x in data if isinstance(x, dict)]
+    return []
+
+
+async def _discover_in_accessible_iframe(
+    tab: Any,
+    *,
+    frame_index: int,
+    css_selector: str,
+    prefix: str,
+    max_items: int,
+    require_visible: bool,
+    frame_meta: Dict[str, Any],
+) -> List[Dict[str, Any]]:
+    """Run the same discovery semantics against one same-origin iframe document."""
+    script = f"""
+    (() => {{
+      const ATTR = {json.dumps(STAMP_ATTR)};
+      const SEL = {json.dumps(css_selector)};
+      const PREFIX = {json.dumps(prefix + '-f' + str(frame_index))};
+      const MAX = {max(0, int(max_items))};
+      const VISIBLE_ONLY = {json.dumps(bool(require_visible))};
+      const FRAME_PATH = {json.dumps(list(frame_meta.get('path') or ['iframe', str(frame_index)]))};
+      const iframes = Array.from(document.querySelectorAll('iframe'));
+      const iframe = iframes[{int(frame_index)}];
+      if (!iframe) return JSON.stringify([]);
+      let doc = null;
+      try {{ doc = iframe.contentDocument; }} catch (e) {{ return JSON.stringify([]); }}
+      if (!doc) return JSON.stringify([]);
+      const clean = (t) => String(t || '').replace(/\\s+/g, ' ').trim();
+      const queryAllDeep = (root, sel) => {{
+        const found = [];
+        const visit = (node) => {{
+          if (!node || !node.querySelectorAll) return;
+          try {{ found.push(...Array.from(node.querySelectorAll(sel))); }} catch (e) {{}}
+          let all = [];
+          try {{ all = Array.from(node.querySelectorAll('*')); }} catch (e) {{}}
+          for (const el of all) {{
+            if (el.shadowRoot) visit(el.shadowRoot);
+          }}
+        }};
+        visit(root);
+        return found;
+      }};
+      let nodes = [];
+      try {{ nodes = queryAllDeep(doc, SEL); }} catch (e) {{ return JSON.stringify([]); }}
+      const isVisible = (el) => {{
+        try {{
+          const st = (doc.defaultView || window).getComputedStyle(el);
+          if (!st || st.display === 'none' || st.visibility === 'hidden') return false;
+          const r = el.getBoundingClientRect();
+          return r.width > 1 && r.height > 1;
+        }} catch (e) {{ return true; }}
+      }};
+      const out = [];
+      const seen = new Set();
+      for (const el of nodes) {{
+        if (MAX > 0 && out.length >= MAX) break;
+        if (VISIBLE_ONLY && !isVisible(el)) continue;
+        if (seen.has(el)) continue;
+        seen.add(el);
+        const idx = out.length + 1;
+        const stamp = PREFIX + ':' + idx;
+        try {{ el.setAttribute(ATTR, stamp); }} catch (e) {{}}
+        out.push({{
+          index: idx,
+          tag: (el.tagName || '').toLowerCase(),
+          text: clean(el.getAttribute('aria-label') || el.innerText || el.textContent || el.tagName).slice(0, 120),
+          href: clean(el.getAttribute('href') || el.href || ''),
+          class_name: clean((typeof el.className === 'string' ? el.className : (el.getAttribute('class') || '')) || '').slice(0, 240),
+          role: clean(el.getAttribute('role') || '').toLowerCase(),
+          aria_label: clean(el.getAttribute('aria-label') || ''),
+          input_type: clean(el.getAttribute('type') || '').toLowerCase(),
+          selector: '[' + ATTR + '="' + stamp + '"]',
+          frame_path: FRAME_PATH,
+          frame_id: {json.dumps(str(frame_meta.get('frame_id') or ''))},
+          inaccessible_frame: false,
+        }});
+      }}
+      return JSON.stringify(out);
+    }})()
+    """
+    raw = await tab.evaluate(script)
+    if isinstance(raw, str):
+        data = json.loads(raw)
+        if isinstance(data, list):
+            return [x for x in data if isinstance(x, dict)]
+    return []
+
+
 async def discover_by_selector(
     tab: Any,
     *,
@@ -524,12 +700,20 @@ async def discover_by_selector(
     prefix: str,
     max_items: int = 0,
     require_visible: bool = True,
+    include_frames: bool = True,
 ) -> List[Dict[str, Any]]:
     """Discover matching controls. ``max_items <= 0`` means no cap (return all).
 
     Set ``require_visible=False`` for controls that stay in the DOM while hidden
     until scroll (e.g. ``.back-to-top``).
+
+    When ``include_frames`` is True, also discovers in accessible same-origin
+    iframes via ``normalize_frame_tree`` and records inaccessible frames as
+    limitations (see ``get_last_discovery_limitations``).
     """
+    global _LAST_DISCOVERY_LIMITATIONS
+    _LAST_DISCOVERY_LIMITATIONS = []
+
     script = (
         DISCOVER_GENERIC_JS.replace("%ATTR%", json.dumps(STAMP_ATTR))
         .replace("%SEL%", json.dumps(css_selector))
@@ -538,11 +722,51 @@ async def discover_by_selector(
         .replace("%VISIBLE_ONLY%", "true" if require_visible else "false")
     )
     raw = await tab.evaluate(script)
+    controls: List[Dict[str, Any]] = []
     if isinstance(raw, str):
         data = json.loads(raw)
         if isinstance(data, list):
-            return [x for x in data if isinstance(x, dict)]
-    return []
+            controls = [x for x in data if isinstance(x, dict)]
+
+    if not include_frames:
+        return controls
+
+    try:
+        from core.interaction.cdp.frame_manager import normalize_frame_tree
+
+        frames = await collect_frame_tree(tab)
+        tree = normalize_frame_tree(frames)
+        _LAST_DISCOVERY_LIMITATIONS = list(tree.get("limitations") or [])
+        remaining = 0
+        if max_items > 0:
+            remaining = max(0, int(max_items) - len(controls))
+            if remaining <= 0:
+                return controls
+        for frame in tree.get("accessible_frames") or []:
+            frame_id = str(frame.get("frame_id") or "")
+            try:
+                idx = int(frame_id.split("-")[-1])
+            except ValueError:
+                continue
+            frame_cap = remaining if max_items > 0 else 0
+            extra = await _discover_in_accessible_iframe(
+                tab,
+                frame_index=idx,
+                css_selector=css_selector,
+                prefix=prefix,
+                max_items=frame_cap,
+                require_visible=require_visible,
+                frame_meta=frame,
+            )
+            controls.extend(extra)
+            if max_items > 0:
+                remaining = max(0, int(max_items) - len(controls))
+                if remaining <= 0:
+                    break
+    except Exception:
+        # Frame discovery is best-effort; main-document controls still count.
+        pass
+    return controls
 
 
 async def prepare_discovery_for_key(tab: Any, key: str) -> None:

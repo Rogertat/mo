@@ -38,6 +38,29 @@ py -m core.jobs.audit_worker_health
 | `audit-page` | `audit.scan_page` |
 | `audit-aggregate` | `audit.aggregate_scan` |
 
+## Dead-letter queue
+
+Terminal page failures (retries exhausted, non-retryable errors, or soft-fail
+collection results) are recorded via ``core.jobs.audit_dead_letter``.
+
+| Item | Value |
+|------|-------|
+| Redis list key | `xdr:audit:dlq:{audit_session_id}` |
+| Operator queue name | `audit-dead-letter` (`AUDIT_DLQ_QUEUE`) |
+| Max entries / session | `AUDIT_DLQ_MAX_ENTRIES` (default 500) |
+
+Helpers:
+
+```python
+from core.jobs.audit_dead_letter import list_dead_letters, record_dead_letter
+
+entries = list_dead_letters(audit_session_id)
+```
+
+`scan_page_task` calls ``record_dead_letter`` when a page fails terminally
+(after retries) or returns a soft-fail collection result. Entries are
+inspectable; requeue is an operator/tooling concern (not automatic).
+
 ## Notes
 
 - Keep API (`run-backend.bat`) and audit workers as separate processes.
