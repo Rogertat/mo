@@ -53,6 +53,7 @@ class CoverageLedger:
         interaction_filter_key: str,
         safety_classification: Optional[str] = None,
         eligible: bool = True,
+        page_url: str = "",
     ) -> None:
         row = self._snapshot.interactions.get(interaction_id)
         if row is None:
@@ -62,8 +63,11 @@ class CoverageLedger:
                 state="discovered",
                 eligible=eligible,
                 safety_classification=safety_classification,
+                page_url=str(page_url or ""),
             )
             self._snapshot.interactions[interaction_id] = row
+        elif page_url and not row.page_url:
+            row.page_url = str(page_url)
 
     def record_interaction_result(
         self,
@@ -73,6 +77,7 @@ class CoverageLedger:
         reason: str = "",
         attempted: bool = False,
         observed: bool = False,
+        correlated_beacon_ids: Optional[list] = None,
     ) -> None:
         if state in {"failed", "policy_excluded", "unsupported", "skipped"} and not reason:
             raise ValueError("terminal interaction failures/exclusions require a reason")
@@ -83,6 +88,8 @@ class CoverageLedger:
         row.reason = reason
         row.attempted = row.attempted or attempted
         row.observed = row.observed or observed
+        if correlated_beacon_ids:
+            row.correlated_beacon_ids = list(correlated_beacon_ids)
 
     def record_journey_result(self, journey_key: str, *, state: str, reason: str = "") -> None:
         if state in {"failed", "skipped"} and not reason:

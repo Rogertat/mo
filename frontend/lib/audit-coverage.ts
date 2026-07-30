@@ -10,12 +10,18 @@ export type CoverageSummary = {
   urls_skipped?: number
   interactions_checked?: number
   interactions_discovered?: number
+  interactions_eligible?: number
+  interactions_attempted?: number
+  interactions_observed?: number
   interactions_terminal?: number
   interactions_skipped?: number
   interaction_failures?: number
   journeys_total?: number
   journeys_terminal?: number
+  journeys_completed?: number
   validation_status?: string
+  exact_validation_run?: boolean
+  exact_validation_pass?: boolean | null
 }
 
 export type CoverageReasonGroup = {
@@ -46,12 +52,18 @@ export function coverageCompletionLabel(status?: string): string {
 }
 
 export function coverageStatusChips(summary: CoverageSummary) {
+  const checkedPages = summary.urls_checked ?? summary.urls_completed ?? 0
+  const declaredPages = summary.urls_declared ?? checkedPages
+  const journeysDone = summary.journeys_completed ?? summary.journeys_terminal ?? 0
   return [
-    { label: "Checked", value: `${summary.urls_completed ?? 0}/${summary.urls_declared ?? 0} pages` },
+    { label: "Checked", value: `${checkedPages}/${declaredPages} pages` },
     { label: "Issue found", value: `${summary.interaction_failures ?? 0} interactions` },
     { label: "Could not check", value: `${summary.urls_failed ?? 0} pages` },
     { label: "Not checked for safety", value: `${summary.interactions_skipped ?? 0} interactions` },
-    { label: "Not applicable", value: `${Math.max(0, (summary.journeys_total ?? 0) - (summary.journeys_terminal ?? 0))} journeys` },
+    {
+      label: "Not applicable",
+      value: `${Math.max(0, (summary.journeys_total ?? 0) - journeysDone)} journeys`,
+    },
   ]
 }
 

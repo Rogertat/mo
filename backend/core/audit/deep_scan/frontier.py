@@ -1,7 +1,9 @@
 """Deep Scan discovery frontier (Phase 3 / E3-S2).
 
-In-memory by default (process-local). Optional Redis backend when REDIS_URL is set
-and ``AUDIT_DEEP_FRONTIER_REDIS=1``. Does not change default Deep Scan behavior.
+In-memory by default (process-local). Redis backend when
+``AUDIT_DEEP_FRONTIER_REDIS=1`` or durable orchestration is enabled and a
+``REDIS_URL`` is available. Frontier state survives process restart for the
+Redis / injectable-client backends.
 """
 
 from __future__ import annotations
@@ -11,7 +13,7 @@ import os
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Protocol, Set
+from typing import Any, Dict, List, Optional, Protocol, Set
 
 logger = logging.getLogger(__name__)
 
@@ -22,13 +24,28 @@ STATE_FAILED = "failed"
 STATE_EXCLUDED = "excluded"
 
 
+def _env_flag(name: str) -> Optional[bool]:
+    raw = os.getenv(name)
+    if raw is None or not str(raw).strip():
+        return None
+    return str(raw).strip().lower() in {"1", "true", "yes", "on"}
+
+
 def frontier_redis_enabled() -> bool:
-    return os.getenv("AUDIT_DEEP_FRONTIER_REDIS", "").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-        "on",
-    )
+    """Redis frontier for discovery state.
+
+    Explicit ``AUDIT_DEEP_FRONTIER_REDIS`` wins. Otherwise auto-enable when
+    durable Deep Scan orchestration is on (Phase 4 path needs restart survival).
+    """
+    try:
+        from env_defaults import env_audit_deep_frontier_redis_enabled
+
+        return bool(env_audit_deep_frontier_redis_enabled())
+    except Exception:
+        explicit = _env_flag("AUDIT_DEEP_FRONTIER_REDIS")
+        if explicit is not None:
+            return explicit
+        return False
 
 
 def _redis_url() -> Optional[str]:
@@ -60,6 +77,22 @@ class FrontierSnapshot:
                 seen.add(url)
                 out.append(url)
         return out
+
+    @property
+    def frontier_empty(self) -> bool:
+        return not self.queued and not self.leased
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {
+            "queued": list(self.queued),
+            "leased": list(self.leased),
+            "visited": list(self.visited),
+            "failed": list(self.failed),
+            "excluded": list(self.excluded),
+            "cancelled": self.cancelled,
+            "frontier_empty": self.frontier_empty,
+            "discovered_count": len(self.discovered),
+        }
 
 
 class DiscoveryFrontier(Protocol):
@@ -179,17 +212,120 @@ def clear_memory_frontier(session_id: str) -> None:
         _MEMORY_FRONTIERS.pop(key, None)
 
 
+class FakeRedisClient:
+    """Minimal Redis stand-in for unit tests (restart-survival without a broker)."""
+
+    def __init__(self) -> None:
+        self._hashes: Dict[str, Dict[str, str]] = {}
+        self._sets: Dict[str, Set[str]] = {}
+        self._lists: Dict[str, List[str]] = {}
+        self._ttls: Dict[str, int] = {}
+
+    def ping(self) -> bool:
+        return True
+
+    def expire(self, key: str, ttl: int) -> bool:
+        self._ttls[key] = int(ttl)
+        return True
+
+    def sadd(self, key: str, *members: str) -> int:
+        bucket = self._sets.setdefault(key, set())
+        added = 0
+        for member in members:
+            if member not in bucket:
+                bucket.add(member)
+                added += 1
+        return added
+
+    def srem(self, key: str, *members: str) -> int:
+        bucket = self._sets.setdefault(key, set())
+        removed = 0
+        for member in members:
+            if member in bucket:
+                bucket.remove(member)
+                removed += 1
+        return removed
+
+    def smembers(self, key: str) -> Set[str]:
+        return set(self._sets.get(key) or set())
+
+    def scard(self, key: str) -> int:
+        return len(self._sets.get(key) or set())
+
+    def rpush(self, key: str, *values: str) -> int:
+        bucket = self._lists.setdefault(key, [])
+        bucket.extend(values)
+        return len(bucket)
+
+    def lpop(self, key: str) -> Optional[str]:
+        bucket = self._lists.get(key) or []
+        if not bucket:
+            return None
+        value = bucket.pop(0)
+        self._lists[key] = bucket
+        return value
+
+    def lrange(self, key: str, start: int, end: int) -> List[str]:
+        bucket = list(self._lists.get(key) or [])
+        if end == -1:
+            return bucket[start:]
+        return bucket[start : end + 1]
+
+    def llen(self, key: str) -> int:
+        return len(self._lists.get(key) or [])
+
+    def hset(self, key: str, field: str = None, value: str = None, mapping: Dict[str, str] = None) -> int:
+        bucket = self._hashes.setdefault(key, {})
+        if mapping:
+            bucket.update({str(k): str(v) for k, v in mapping.items()})
+            return len(mapping)
+        bucket[str(field)] = str(value)
+        return 1
+
+    def hget(self, key: str, field: str) -> Optional[str]:
+        return (self._hashes.get(key) or {}).get(field)
+
+    def hkeys(self, key: str) -> List[str]:
+        return list((self._hashes.get(key) or {}).keys())
+
+    def delete(self, *keys: str) -> int:
+        removed = 0
+        for key in keys:
+            existed = False
+            for store in (self._hashes, self._sets, self._lists, self._ttls):
+                if key in store:
+                    del store[key]
+                    existed = True
+            if existed:
+                removed += 1
+        return removed
+
+
 class RedisDiscoveryFrontier:
-    """Redis-backed frontier (optional). Falls back to memory on connection errors."""
+    """Redis-backed frontier. Accepts an injectable client for tests/restart harnesses."""
 
-    def __init__(self, session_id: str, redis_url: str, *, ttl_seconds: int = 86400) -> None:
-        import redis
-
+    def __init__(
+        self,
+        session_id: str,
+        redis_url: str = "",
+        *,
+        ttl_seconds: int = 86400,
+        client: Any = None,
+    ) -> None:
         self.session_id = session_id
         self.ttl_seconds = ttl_seconds
         self._prefix = f"xdr:deep_frontier:{session_id}"
-        self._client = redis.from_url(redis_url, decode_responses=True, socket_connect_timeout=2)
-        self._client.ping()
+        if client is not None:
+            self._client = client
+        else:
+            import redis
+
+            self._client = redis.from_url(
+                redis_url,
+                decode_responses=True,
+                socket_connect_timeout=2,
+            )
+            self._client.ping()
 
     def _key(self, name: str) -> str:
         return f"{self._prefix}:{name}"
@@ -201,13 +337,20 @@ class RedisDiscoveryFrontier:
             except Exception:
                 pass
 
+    def _terminal(self, url: str) -> bool:
+        failed = set(self._client.hkeys(self._key("failed")) or [])
+        excluded = set(self._client.hkeys(self._key("excluded")) or [])
+        visited = set(self._client.lrange(self._key("visited"), 0, -1) or [])
+        return url in failed or url in excluded or url in visited
+
     def enqueue(self, urls: List[str]) -> int:
+        if self.is_cancelled():
+            return 0
         added = 0
         for raw in urls:
             url = str(raw or "").strip()
             if not url:
                 continue
-            # SADD returns 1 if newly added to the seen set.
             if self._client.sadd(self._key("seen"), url) == 1:
                 self._client.rpush(self._key("queue"), url)
                 added += 1
@@ -218,16 +361,21 @@ class RedisDiscoveryFrontier:
     def lease_next(self) -> Optional[str]:
         if self.is_cancelled():
             return None
-        url = self._client.lpop(self._key("queue"))
-        if not url:
-            return None
-        self._client.sadd(self._key("leased"), url)
-        self._touch()
-        return url
+        while True:
+            url = self._client.lpop(self._key("queue"))
+            if not url:
+                return None
+            if self._terminal(url):
+                continue
+            self._client.sadd(self._key("leased"), url)
+            self._touch()
+            return url
 
     def mark_visited(self, url: str) -> None:
         self._client.srem(self._key("leased"), url)
-        self._client.rpush(self._key("visited"), url)
+        visited = set(self._client.lrange(self._key("visited"), 0, -1) or [])
+        if url not in visited:
+            self._client.rpush(self._key("visited"), url)
         self._touch()
 
     def mark_failed(self, url: str, reason: str = "") -> None:
@@ -267,10 +415,21 @@ class RedisDiscoveryFrontier:
         )
 
 
-def create_frontier(session_id: str) -> DiscoveryFrontier:
-    """Create the best available frontier for a discovery session."""
+def create_frontier(
+    session_id: str,
+    *,
+    client: Any = None,
+    redis_url: Optional[str] = None,
+) -> DiscoveryFrontier:
+    """Create the best available frontier for a discovery session.
+
+    Prefer Redis (or an injectable client) when frontier Redis is enabled so
+    discovery state survives API/worker restarts. Fall back to process memory.
+    """
+    if client is not None:
+        return RedisDiscoveryFrontier(session_id, client=client)
     if frontier_redis_enabled():
-        url = _redis_url()
+        url = redis_url or _redis_url()
         if url:
             try:
                 return RedisDiscoveryFrontier(session_id, url)

@@ -1,11 +1,11 @@
 # CDP Scan Contract
 
-> **Status:** TS-0 contract freeze (Tag Scan verification slice)  
+> **Status:** Phase 0 contract freeze (Tag Scan TS-0 + Deep/Page runtime fields)  
 > **Audience:** Backend, frontend, product, reporting  
 > **Sources:** [`CDP_SCAN_IMPLEMENTATION_PLAN.md`](./CDP_SCAN_IMPLEMENTATION_PLAN.md) §6–§9, [`CDP_ARCHITECTURE_BEFORE_AFTER_AND_IMPLEMENTATION_STATUS.md`](./CDP_ARCHITECTURE_BEFORE_AFTER_AND_IMPLEMENTATION_STATUS.md)  
-> **Code types:** `backend/core/audit/tag_scan/verification_contract.py`
+> **Code types:** `backend/core/audit/tag_scan/verification_contract.py`, `backend/core/audit/coverage/completeness_gate.py`, `backend/core/audit/scan_types.py`
 
-This document freezes terminology and JSON shapes for CDP scan products. **Tag Scan verification** is fully specified here. Deep Scan and Page Scan sections are reserved for later phases and must not contradict the shared status model below.
+This document freezes terminology and JSON shapes for CDP scan products. **Tag Scan verification** is fully specified in §3–§11. **Deep Scan and Page Scan** runtime fields are specified in §12–§16 and must not contradict the shared status model in §2–§4.
 
 ---
 
@@ -296,6 +296,155 @@ The following belong to Deep/Page Scan phases and are **not** required on Tag Sc
 - Celery task IDs, worker leases, page interaction ledger DB tables
 
 Use `null` or omit these keys on Tag Scan responses.
+
+---
+
+## 12. Legacy `audit_depth` compatibility (Phase 0 freeze)
+
+Legacy requests without `scan_type` retain existing behaviour. The table below documents **intent only** — no silent conversion to `scan_type` occurs.
+
+| `audit_depth` | Implied product | Maps to `scan_type` (documentation) |
+|---------------|-----------------|-------------------------------------|
+| `single` | One or few explicit URLs | `page_scan` |
+| `10`, `25`, `50`, `100`, `all`, `entire` | Full-site presence audit | `deep_scan` |
+
+Tag Scan is never inferred from `audit_depth`. Code helper: `map_audit_depth_to_scan_type()` in `scan_types.py`.
+
+### URL normalization (all runtime scans)
+
+Canonical URL identity uses `UrlPolicy` (`backend/core/audit/deep_scan/url_policy.py`):
+
+- same-domain filter for Deep Scan discovery
+- strip tracking params (`utm_*`, `gclid`, `fbclid`, …)
+- remove fragments
+- normalize `www.` host prefix
+- trailing-slash policy on paths
+- configurable query allowlist
+
+Page Scan selected URLs are normalized via `normalize_audit_url()` before validation.
+
+---
+
+## 13. Deep Scan `coverage_summary` (runtime)
+
+Additive fields inside `evidence_summary.coverage_summary` for `scan_type: deep_scan`.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `scan_type` | `"deep_scan"` | Constant |
+| `urls_declared` | int | Final declared inventory size |
+| `urls_checked` | int | Pages reaching terminal success |
+| `urls_failed` | int | Pages with terminal failure |
+| `urls_skipped` | int | Pages skipped with reason |
+| `interactions_discovered` | int | Interaction ledger denominator |
+| `interactions_terminal` | int | Interactions with terminal disposition |
+| `interactions_eligible` | int | Safe/eligible interactions |
+| `interactions_attempted` | int | Executed interactions |
+| `journeys_completed` | int | Approved journeys reaching terminal state |
+| `frontier_empty` | bool | BFS frontier drained (queued + leased = 0) |
+| `bfs_frontier_empty` | bool | Alias for frontier exhaustion flag |
+| `exact_validation_run` | bool | Runtime EV executed |
+| `exact_validation_pass` | bool \| null | `null` when EV not run |
+| `mandatory_work_non_terminal` | bool | True when ledger has non-terminal mandatory rows |
+| `skipped_items` | array | Expandable skip/fail reasons |
+
+### Deep Scan completeness gate rules
+
+Implemented in `evaluate_deep_scan_gate()`:
+
+| Result | Condition |
+|--------|-----------|
+| `failed` | Frontier not empty, mandatory work non-terminal, >5% page failures, or global validation failure |
+| `partial` | Interaction terminal gap, some page failures within threshold, or EV not run |
+| `complete` | All gate checks pass and EV ran |
+
+User-facing labels (§2) apply to `completeness_status` on the audit row.
+
+---
+
+## 14. Page Scan `coverage_summary` (runtime)
+
+Additive fields for `scan_type: page_scan`.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `scan_type` | `"page_scan"` | Constant |
+| `urls_declared` | int | Requested URLs (1–5) |
+| `urls_checked` | int | Terminal success count |
+| `urls_failed` | int | Terminal failure count |
+| `urls_skipped` | int | Skipped with reason |
+| `interactions_eligible` | int | Eligible interactions across declared URLs |
+| `interactions_attempted` | int | Executed interactions |
+| `journeys_completed` | int | 0 or 1 for optional bounded journey |
+| `exact_validation_run` | bool | Runtime EV executed |
+| `exact_validation_pass` | bool \| null | `null` when EV not run |
+| `skipped_items` | array | Per-URL or per-interaction skip reasons |
+
+### Page Scan completeness gate rules
+
+Implemented in `evaluate_page_scan_gate()`:
+
+| Result | Condition |
+|--------|-----------|
+| `failed` | >50% declared URLs failed |
+| `partial` | Some URL or interaction gaps, or EV not run |
+| `complete` | All declared URLs terminal, interactions accounted for, EV ran |
+
+Page Scan does **not** crawl beyond the declared 1–5 URLs. UI must show scope disclaimer.
+
+---
+
+## 15. Runtime verification pipeline (Deep / Page — target)
+
+```text
+discovery / page tasks
+  → coverage ledger (DB + in-memory)
+  → audit_aggregator
+  → run_exact_validation_from_runtime (if XDR exists)
+  → evaluate_deep_scan_gate / evaluate_page_scan_gate
+  → persist evidence_summary + technical_details
+  → WebSocket completion (once, after gate)
+```
+
+Until Phases 4–6 are wired, Deep/Page may stamp URL-count-derived `coverage_summary` via `stamp_runtime_scan_metadata()` — this is **not** the final contract path.
+
+---
+
+## 16. Benchmark workloads (Phase 0 freeze)
+
+| Workload | Shape | Purpose |
+|----------|-------|---------|
+| `page-like-1` | 1 URL | Page Scan baseline |
+| `page-like-5` | 5 URLs | Page Scan baseline |
+| `presence-10-pages` | 10 pages | Deep Scan small baseline |
+| `presence-50-pages` | 50 pages | Deep Scan medium baseline |
+| `tag-scan-parser-throughput` | fixture | Parser throughput target only |
+
+Stored in `docs/benchmarks/playwright-baseline.json`. Capture via `backend/scripts/capture_playwright_baseline.py`.
+
+### User-facing outcome labels (all scan types)
+
+| Concept | Label |
+|---------|-------|
+| Full scope accounted for | Scan complete |
+| Scope gaps remain | Scan completed with gaps |
+| Collection failed | Scan could not be completed |
+| XDR issues in checked scope | Issues found |
+| No XDR issues in checked scope | No issues found in checked scope |
+
+---
+
+## 17. Phase 0 exit checklist (platform contract)
+
+- [x] `scan_type` values approved (`page_scan`, `tag_scan`, `deep_scan`)
+- [x] `audit_depth` compatibility mapping documented
+- [x] URL normalization policy referenced
+- [x] Safety policy documented (`cdp-safety-policy.md`)
+- [x] Benchmark workloads defined
+- [x] User-facing labels defined
+- [x] Deep/Page `coverage_summary` field shapes defined
+- [x] Deep/Page gate rules documented
+- [ ] Measured baselines captured (E0-S1 — operator action)
 
 ---
 

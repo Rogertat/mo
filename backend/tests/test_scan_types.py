@@ -9,10 +9,13 @@ from core.audit.scan_types import (
     SCAN_TYPE_DEEP,
     SCAN_TYPE_PAGE,
     SCAN_TYPE_TAG,
+    assert_scan_type_routing_allowed,
+    map_audit_depth_to_scan_type,
     resolve_effective_audit_depth,
     resolve_scan_type,
     resolve_target_url,
     uses_scan_router,
+    validate_journey_safety_contract,
     validate_scan_request,
 )
 from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
@@ -158,6 +161,7 @@ class TestScanRequestValidation:
                         {
                             "name": "checkout",
                             "version": "1",
+                            "allowed_domains": ["example.com"],
                             "actions": [{"action": "submit", "target": "form.checkout"}],
                         }
                     ],
@@ -176,3 +180,24 @@ class TestScanRequestValidation:
             )
         )
         assert request.audit_types == ["launch", "gtm"]
+
+
+def test_map_audit_depth_to_scan_type_documents_legacy_mapping():
+    assert map_audit_depth_to_scan_type("single") == SCAN_TYPE_PAGE
+    assert map_audit_depth_to_scan_type("all") == SCAN_TYPE_DEEP
+    assert map_audit_depth_to_scan_type("entire") == SCAN_TYPE_DEEP
+    assert map_audit_depth_to_scan_type(None) is None
+
+
+def test_validate_journey_safety_contract_requires_domains_for_actions():
+    with pytest.raises(ValueError, match="allowed_domains"):
+        validate_journey_safety_contract(
+            {"actions": [{"action": "click", "target": "button.cta"}]}
+        )
+
+
+def test_assert_scan_type_routing_allowed_blocks_page_scan_when_flag_off(monkeypatch):
+    monkeypatch.setattr("env_defaults.env_cdp_scan_types_enabled", lambda: False)
+    with pytest.raises(ValueError, match="CDP_SCAN_TYPES_ENABLED"):
+        assert_scan_type_routing_allowed(SCAN_TYPE_PAGE)
+    assert_scan_type_routing_allowed(SCAN_TYPE_TAG)

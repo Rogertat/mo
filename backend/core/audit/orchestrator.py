@@ -279,6 +279,12 @@ class ComprehensiveAuditService:
         cls._cancellation_flags[audit_session_id] = True
         cls._cancellation_db_cache[audit_session_id] = (True, time.monotonic())
         set_cancel_requested(audit_session_id)
+        try:
+            from core.audit.deep_scan.orchestrator import cancel_durable_scan
+
+            cancel_durable_scan(audit_session_id, reason="api_cancel")
+        except Exception:
+            pass
         logger.info(f"Cancellation flag set for audit session: {audit_session_id}")
     
     @classmethod
@@ -2153,6 +2159,23 @@ class ComprehensiveAuditService:
                 audit_data = await engine.run_comprehensive_audit(
                     url, audit_logger, audit_session_id=audit_session_id, base_url=normalized_base_url
                 )
+                # Phase 2 shadow mode: compare CDP evidence without mutating user-visible results.
+                try:
+                    from core.browser.cdp_shadow_compare import shadow_mode_enabled
+                    from core.browser.cdp_shadow_runtime import (
+                        annotate_audit_with_shadow,
+                        collect_cdp_shadow_evidence,
+                    )
+
+                    if shadow_mode_enabled():
+                        cdp_evidence = await collect_cdp_shadow_evidence(normalized_base_url)
+                        audit_data = annotate_audit_with_shadow(
+                            audit_data,
+                            cdp_evidence=cdp_evidence,
+                            url=normalized_base_url,
+                        )
+                except Exception as shadow_exc:
+                    audit_logger.warning(f"CDP shadow compare skipped: {shadow_exc}")
 
             audit_logger.info(f"Audit engine completed for URL {url_index}/{total_urls}")
             audit_logger.info(f"Results for URL {url_index}/{total_urls}:")

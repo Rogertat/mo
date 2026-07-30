@@ -136,6 +136,18 @@ def mark_durable_scan_finished(
     return snap.as_dict()
 
 
+def cancel_durable_scan(audit_session_id: str, *, reason: str = "cancelled") -> Dict[str, Any]:
+    """Cancel across Redis + state machine so workers stop leasing new pages."""
+    from core.audit.deep_scan.state_machine import get_state_machine, persist_snapshot_to_redis
+    from core.jobs.audit_task_config import set_cancel_requested
+
+    set_cancel_requested(audit_session_id)
+    machine = get_state_machine(audit_session_id)
+    snap = machine.cancel(reason=reason)
+    persist_snapshot_to_redis(snap)
+    return snap.as_dict()
+
+
 def durable_progress_event(
     audit_session_id: str,
     *,

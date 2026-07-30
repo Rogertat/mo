@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from unittest.mock import MagicMock
+
+import pytest
+
 from core.interaction.cdp.action_engine import (
     build_action_plan,
     evaluate_actionability,
@@ -24,6 +28,48 @@ def test_build_action_plan_fills_synthetic_email():
     assert plan["value"] == "test@example.com"
     assert plan["actionability"]["allowed"] is True
     assert synthesize_form_value({"input_type": "search"}) == "analytics test"
+
+
+@pytest.mark.asyncio
+async def test_execute_cdp_action_uses_runtime_click():
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from core.interaction.cdp.action_engine import execute_cdp_action
+
+    tab = MagicMock()
+    plan = {
+        "action": "click",
+        "target_selector": "button.cta",
+        "timeout_seconds": 5,
+        "actionability": {"allowed": True, "reason": ""},
+    }
+    with patch(
+        "core.audit.cdp_slice.runtime.click_selector",
+        new_callable=AsyncMock,
+        return_value=True,
+    ) as mock_click:
+        result = await execute_cdp_action(tab, plan, page_url="https://example.com", skip_actionability_probe=True)
+    assert result["ok"] is True
+    assert result["attempted"] is True
+    mock_click.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_execute_cdp_action_respects_static_actionability_block():
+    from core.interaction.cdp.action_engine import execute_cdp_action
+
+    result = await execute_cdp_action(
+        MagicMock(),
+        {
+            "action": "click",
+            "target_selector": "button.x",
+            "actionability": {"allowed": False, "reason": "overlay_intercept"},
+        },
+        skip_actionability_probe=True,
+    )
+    assert result["ok"] is False
+    assert result["reason"] == "overlay_intercept"
+    assert result["attempted"] is False
 
 
 def test_target_and_frame_helpers_capture_deltas_and_limitations():

@@ -38,6 +38,7 @@ def test_build_evidence_window_tracks_indices_and_best_match():
     assert window["action_id"] == "cta-1"
     assert window["frame_id"] == "main"
     assert window["observed_reason"] == "matched_platform_beacon"
+    assert window["correlated_beacon_ids"]
 
 
 def test_build_evidence_window_handles_empty_match():

@@ -5,7 +5,10 @@
 > **Repository root:** `e:\TrueMeasure\Acclerator-XDR-Web-App`  
 > **Source brief:** `e:\TrueMeasure\PLAYWRIGHT_PERFORMANCE_ENGINEERING_BRIEF.md` v1.8  
 > **Status:** Implementation grounding document — execute one phase at a time  
-> **Delivery order:** Deep Scan first, then Page Scan, then Tag Scan  
+> **As-built truth (code-verified):** [`CDP_ARCHITECTURE_BEFORE_AFTER_AND_IMPLEMENTATION_STATUS.md`](./CDP_ARCHITECTURE_BEFORE_AFTER_AND_IMPLEMENTATION_STATUS.md)  
+> **Gap register & step-by-step order:** [`CDP_GAP_REGISTER_AND_STEP_BY_STEP.md`](./CDP_GAP_REGISTER_AND_STEP_BY_STEP.md)  
+> **Pending backlog:** [`CDP_PENDING_IMPLEMENTATION_PLAN.md`](./CDP_PENDING_IMPLEMENTATION_PLAN.md)  
+> **Delivery order:** Deep Scan first, then Page Scan, then Tag Scan *(Tag Scan shipped early in code)*  
 > **Production browser target:** CDP through `nodriver`; no Playwright in backend production paths after final sign-off  
 > **Testing:** Backend pytest; frontend Jest; frontend E2E Playwright remains a test runner only  
 
@@ -69,19 +72,72 @@ Deep-first is higher risk than a Page-first vertical slice. To keep it practical
 
 ### Progress tracker
 
-| Phase | Status | Exit gate |
-|---|---|---|
-| Phase 0 — Baseline and contracts | NOT STARTED | Baselines and contracts approved |
-| Phase 1 — Shared scan and verification foundation | NOT STARTED | Additive contracts and ledgers tested |
-| Phase 2 — CDP runtime foundation | NOT STARTED | CDP collector passes shadow tests |
-| Phase 3 — Deep Scan discovery | NOT STARTED | Rendered BFS and inventory reconciliation tested |
-| Phase 4 — Durable Deep Scan orchestration | NOT STARTED | Restart-safe page processing tested |
-| Phase 5 — Deep Scan interaction and journey execution | NOT STARTED | CDP interaction parity tested |
-| Phase 6 — Deep Scan aggregation and verification | NOT STARTED | Completeness and validation gates tested |
-| Phase 7 — Deep Scan UI and enterprise hardening | NOT STARTED | 50/200/800-page acceptance completed |
-| Phase 8 — Page Scan | NOT STARTED | Five-URL runtime scan accepted |
-| Phase 9 — Tag Scan | NOT STARTED | Public-container assessment accepted |
-| Phase 10 — Full migration and retirement | NOT STARTED | Backend Playwright removed after sign-off |
+> **Last synced with codebase:** 2026-07-30 (full code audit vs this plan). Completeness % = story-weighted estimate of plan intent implemented and wired (not exit-gate sign-off). Phase 10 excluded from program % below.
+
+**Methodology:** Done = 100 · Partial ≈ remaining work vs story tasks · Missing/Not started = 0. Overall Phases 0–9 ≈ **77%**.
+
+| Phase | Status | Completeness | Exit gate | Code reality (summary) |
+|---|---|---|---|---|
+| Phase 0 — Baseline and contracts | **PARTIAL** | **55%** | Baselines and contracts approved | Contract + safety docs + GO ADR exist; measured baseline runs empty; spikes mostly PENDING |
+| Phase 1 — Shared scan and verification foundation | **DONE (code)** | **93%** | Additive contracts and ledgers tested | `scan_types`, `CDP_SCAN_TYPES_ENABLED`, router, ledger, Deep/Page/Tag gates, EV isolation wired; attempt/retention gaps remain |
+| Phase 2 — CDP runtime foundation | **PARTIAL** | **67%** | CDP collector passes shadow tests | Collectors/supervisor/`cdp_slice` exist; Playwright still default; shadow suite & startup validate incomplete |
+| Phase 3 — Deep Scan discovery | **PARTIAL** | **65%** | Rendered BFS and inventory reconciliation tested | `cdp_bfs_crawler` default ON (needs nodriver); Redis frontier only with durable; locale/depth policy gaps |
+| Phase 4 — Durable Deep Scan orchestration | **PARTIAL** | **52%** | Restart-safe page processing tested | Celery app/queues/tasks exist; `AUDIT_DEEP_DURABLE_ORCHESTRATION` default OFF; `scan_page_task` real when nodriver; weak discovery resume |
+| Phase 5 — Deep Scan interaction and journey execution | **PARTIAL** | **78%** | CDP interaction parity tested | `cdp_slice` + safety + evidence + journeys wired; not full Playwright discovery port; target/frame managers mostly tests-only |
+| Phase 6 — Deep Scan aggregation and verification | **PARTIAL** | **74%** | Completeness and validation gates tested | `runtime_finish` wires aggregator + EV + gates; classic engines bypassed by `cdp_slice` (not fed CDP evidence) |
+| Phase 7 — Deep Scan UI and enterprise hardening | **PARTIAL** | **78%** | Synthetic 50/200/800 + UI; measured SLA | UI/progress/coverage/exports/cache done; measured 50/200/800 SLA still open |
+| Phase 8 — Page Scan | **DONE (code)** | **95%** | Five-URL CDP path without BFS; UI + E2E | `PageScanService` CDP-direct + gate/EV + `page-scan-summary`; sequential (not Celery fan-out) |
+| Phase 9 — Tag Scan | **DONE** | **98%** | Public-container assessment accepted | Full pipeline + TS-0→TS-7; Tag Playwright E2E optional gap |
+| Phase 10 — Full migration and retirement | **NOT STARTED** | **0%** | Backend Playwright removed after sign-off | Playwright remains default (`AUDIT_BROWSER_ENGINE=playwright`) |
+| **Phases 0–9 overall** | — | **~77%** | — | Tag + Page strongest; Deep durable cutover + measured baselines weakest |
+
+### Story status (synced 2026-07-30)
+
+| Story | Status | Completeness | Evidence |
+|---|---|---|---|
+| E0-S1 | **PARTIAL** | 40% | Schema/scripts exist; `playwright-baseline.json` `pending_capture`, `runs=[]` |
+| E0-S2 | **DONE** | 100% | `docs/v2/cdp-scan-contract.md` |
+| E0-S3 | **PARTIAL** | 50% | GO ADR exists; capacity/spikes unproven |
+| E1-S1 | **DONE** | 100% | `scan_types.py`, `CDP_SCAN_TYPES_ENABLED`, 422 validation |
+| E1-S2 | **PARTIAL** | 70% | Models/migration + page/interaction writes; attempt helpers/retention incomplete |
+| E1-S3 | **DONE** | 100% | Deep/Page `CoverageLedger`; Tag specialized ledger |
+| E1-S4 | **DONE** | 100% | Deep/Page/Tag gates on finish path (`runtime_finish`) |
+| E1-S5 | **DONE** | 90% | `ScanRouter` + controller/scheduler; still in-process threads by default |
+| E1-S6 | **DONE** | 100% | In-memory EV; concurrency tests |
+| E2-S1 | **PARTIAL** | 70% | nodriver + `cdp_config`/`cdp_client`; no startup validate/log |
+| E2-S2 | **PARTIAL** | 65% | Supervisor wired to slice/crawler/journeys; no proxy/locale pools |
+| E2-S3 | **DONE** | 95% | Network + data-layer collectors via `cdp_collector` |
+| E2-S4 | **PARTIAL** | 60% | `cdp_waits.py` tested; prod uses `cdp_slice.runtime` waits |
+| E2-S5 | **PARTIAL** | 55% | Opt-in shadow harness; ≥20 URL suite missing |
+| E2-S6 | **PARTIAL** | 60% | Screenshot module + field; request plumbing incomplete |
+| E3-S1 | **PARTIAL** | 70% | `url_policy.py`; locale/pagination/depth gaps |
+| E3-S2 | **PARTIAL** | 55% | `frontier.py`; Redis when durable; no fencing tokens |
+| E3-S3 | **PARTIAL** | 70% | CDP BFS default ON + needs nodriver engine |
+| E3-S4 | **PARTIAL** | 65% | Reconciler + in-memory inventory cache |
+| E4-S1 | **PARTIAL** | 60% | Celery app/queues/limits; durable default OFF |
+| E4-S2 | **PARTIAL** | 55% | State machine on durable path |
+| E4-S2A | **PARTIAL** | 30% | Discovery task exists; no mid-crawl resume/pipelining |
+| E4-S3 | **PARTIAL** | 70% | `scan_page_task` real when nodriver; else stub |
+| E4-S4 | **PARTIAL** | 40% | Per-domain concurrency; missing per-customer/backpressure |
+| E4-S5 | **PARTIAL** | 55% | Progress bridge when durable ON; cancel tests thin |
+| E5-S1 | **PARTIAL** | 55% | CDP inventory via slice; not full probe port |
+| E5-S2 | **DONE** | 95% | `safety_policy.py` wired |
+| E5-S3 | **PARTIAL** | 60% | `action_engine` wired; target/frame managers mostly unused |
+| E5-S4 | **DONE** | 90% | `evidence_window.py` in slice |
+| E5-S5 | **DONE** | 90% | Journey runner/schemas/executor wired Deep/Page |
+| E6-S1 | **DONE** | 80% | Aggregator via `runtime_finish` |
+| E6-S2 | **DONE** | 90% | EV adapter on production finish path |
+| E6-S3 | **PARTIAL** | 35% | `cdp_slice` replaces Launch/GTM/AEP engines (not feed-through) |
+| E6-S4 | **DONE** | 90% | `coverage_summary` / `completeness_status` / `validation_status` stamped |
+| E7-S1 | **DONE** | 100% | Scan-type picker enables Deep/Page/Tag |
+| E7-S2 | **DONE** | 100% | Progress stages + ledger counts |
+| E7-S3 | **DONE** | 85% | Deep/Page summaries + exports; generic summary thinner |
+| E7-S4 | **PARTIAL** | 25% | Synthetic 50/200/800 templates only |
+| E7-S5 | **DONE** | 80% | Inventory cache seed-not-replace (memory) |
+| E8-S1 → E8-S4 | **DONE** | 95% | CDP-direct Page Scan + UI/tests |
+| E9-S1 → E9-S6 | **DONE** | 98% | Tag Scan product + TS-0→TS-7 |
+
+**Next priority:** Capture measured Phase 0 baselines (E0-S1) and/or enable/prove durable Deep Scan cutover (`AUDIT_DEEP_DURABLE_ORCHESTRATION`) — see [`CDP_GAP_REGISTER_AND_STEP_BY_STEP.md`](./CDP_GAP_REGISTER_AND_STEP_BY_STEP.md).
 
 ---
 

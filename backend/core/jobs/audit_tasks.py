@@ -1,14 +1,15 @@
 """Celery tasks for durable Deep Scan (Phase 4 / E4-S1–S5).
 
-The runtime stays conservative: page collection remains lightweight here, but
-the task graph, ledger/state transitions, progress publication, cancellation,
-and idempotent completion behavior are now durable-path aware.
+Task graph: orchestrate → discover (optional) → scan_page* → aggregate.
+``scan_page`` performs real CDP page collection when nodriver is enabled;
+falls back to a lightweight no-browser completion for eager/unit tests.
 """
 
 from __future__ import annotations
 
 import logging
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
 from core.jobs.audit_celery_app import audit_celery_app
 from core.jobs.audit_task_config import (
@@ -16,9 +17,22 @@ from core.jobs.audit_task_config import (
     is_cancel_requested,
     load_audit_task_limits,
 )
+from core.jobs.domain_concurrency import get_domain_concurrency_gate
 from core.realtime.audit_progress_bridge import publish_progress_event
+from core.audit.page_scan.cdp_runner import (
+    collect_page_via_cdp,
+    execute_page_collection,
+    persist_page_collection_to_audit as _persist_page_collection_to_audit,
+    persist_page_result_to_db as _persist_page_result_to_db,
+)
 
 logger = logging.getLogger(__name__)
+
+
+def _is_retryable(exc: BaseException) -> bool:
+    text = str(exc).lower()
+    retry_tokens = ("timeout", "temporar", "connection", "websocket", "browser", "lease")
+    return any(token in text for token in retry_tokens)
 
 
 @audit_celery_app.task(name="audit.orchestrate_deep_scan", bind=True)
@@ -29,6 +43,9 @@ def orchestrate_deep_scan_task(
     entry_url: str,
     urls: Optional[List[str]] = None,
     inventory_seeds: Optional[List[str]] = None,
+    platforms: Optional[List[str]] = None,
+    interaction_scope: Optional[List[str]] = None,
+    journeys: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Initialize durable state and dispatch discovery or page work."""
     from core.audit.deep_scan.orchestrator import durable_progress_event, prepare_durable_deep_scan
@@ -39,6 +56,8 @@ def orchestrate_deep_scan_task(
             "reason": "durable_orchestration_disabled",
             "audit_session_id": audit_session_id,
         }
+    if is_cancel_requested(audit_session_id):
+        return {"ok": False, "reason": "cancelled", "audit_session_id": audit_session_id}
 
     meta = prepare_durable_deep_scan(
         audit_session_id=audit_session_id,
@@ -46,20 +65,29 @@ def orchestrate_deep_scan_task(
     )
     if urls:
         for page in urls:
-            scan_page_task.delay(audit_session_id, audit_id, "", page)
+            scan_page_task.delay(
+                audit_session_id,
+                audit_id,
+                "",
+                page,
+                platforms=platforms,
+                interaction_scope=interaction_scope,
+            )
     else:
         discover_urls_task.delay(
             audit_session_id,
             entry_url,
             inventory_seeds=inventory_seeds,
             audit_id=audit_id,
+            platforms=platforms,
+            interaction_scope=interaction_scope,
         )
     publish_progress_event(
         audit_session_id,
         durable_progress_event(
             audit_session_id,
             event="orchestrator_started",
-            payload={"audit_id": audit_id, "entry_url": entry_url},
+            payload={"audit_id": audit_id, "entry_url": entry_url, "journeys": len(journeys or [])},
         ),
     )
     logger.info(
@@ -78,8 +106,14 @@ def discover_urls_task(
     entry_url: str,
     inventory_seeds: Optional[List[str]] = None,
     audit_id: int = 0,
+    platforms: Optional[List[str]] = None,
+    interaction_scope: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Durable discovery task that seeds the page ledger and emits progress."""
+    from core.audit.deep_scan.cdp_bfs_crawler import (
+        cdp_deep_discovery_enabled,
+        run_cdp_bfs_discovery,
+    )
     from core.audit.deep_scan.inventory_reconciler import (
         collect_seed_inventory,
         reconcile_inventory,
@@ -93,6 +127,7 @@ def discover_urls_task(
         get_state_machine,
         persist_snapshot_to_redis,
     )
+    from core.browser.nodriver_pool import nodriver_enabled
 
     if not durable_orchestration_enabled():
         return {"ok": False, "reason": "durable_orchestration_disabled"}
@@ -117,15 +152,33 @@ def discover_urls_task(
             inventory_seeds=inventory_seeds,
         )
     )
+    rendered_urls: List[str] = list(seed_sources.get("entry") or [])
+    frontier_empty = True
+    if cdp_deep_discovery_enabled() and nodriver_enabled():
+        frontier_seeds: List[str] = []
+        for group in ("inventory_seeds", "sitemap", "historical"):
+            frontier_seeds.extend(seed_sources.get(group) or [])
+        discovery = asyncio.run(
+            run_cdp_bfs_discovery(
+                entry_url,
+                audit_session_id=audit_session_id,
+                seed_urls=frontier_seeds or None,
+            )
+        )
+        rendered_urls = list(discovery.urls or rendered_urls)
+        frontier_empty = bool(discovery.frontier_empty)
+
     reconciled = reconcile_inventory(
         entry_url=entry_url,
-        rendered_urls=seed_sources.get("entry") or [],
+        rendered_urls=rendered_urls,
         inventory_seeds=seed_sources.get("inventory_seeds") or None,
         sitemap_urls=seed_sources.get("sitemap") or None,
         historical_urls=seed_sources.get("historical") or None,
-        bfs_frontier_empty=True,
+        bfs_frontier_empty=frontier_empty,
     )
-    ledger = get_page_ledger(audit_session_id, lease_ttl_seconds=load_audit_task_limits().visibility_timeout)
+    ledger = get_page_ledger(
+        audit_session_id, lease_ttl_seconds=load_audit_task_limits().visibility_timeout
+    )
     if machine.state == DISCOVERING:
         persist_snapshot_to_redis(
             machine.transition(
@@ -143,7 +196,16 @@ def discover_urls_task(
         )
     )
     for url in reconciled.urls:
-        scan_page_task.delay(audit_session_id, audit_id, "", url)
+        if is_cancel_requested(audit_session_id):
+            break
+        scan_page_task.delay(
+            audit_session_id,
+            audit_id,
+            "",
+            url,
+            platforms=platforms,
+            interaction_scope=interaction_scope,
+        )
     publish_progress_event(
         audit_session_id,
         durable_progress_event(
@@ -183,7 +245,7 @@ def scan_page_task(
     attempt: int = 1,
     lease_token: str = "",
 ) -> Dict[str, Any]:
-    """Lease a page, perform lightweight work, and release durably."""
+    """Lease a page, run CDP collection, persist, and release durably."""
     from core.audit.deep_scan.orchestrator import durable_progress_event
     from core.audit.deep_scan.page_ledger import get_page_ledger
 
@@ -206,12 +268,11 @@ def scan_page_task(
                 "attempt": existing.attempt,
                 "status": "already_completed",
             }
-    # If caller already leased, honor token; otherwise lease by matching url.
+
     token = lease_token
     if not token:
         leased = ledger.lease_next(worker_id=str(self.request.id or "eager"))
         if leased is None or leased.url != url:
-            # Fall back: find by enqueue + lease cycle already happened elsewhere.
             return {
                 "ok": False,
                 "reason": "no_lease",
@@ -233,44 +294,143 @@ def scan_page_task(
             "attempt": attempt,
         }
 
-    ok = ledger.complete(page_id, lease_token=token)
-    if not ok:
-        ledger.fail(page_id, lease_token=token, reason="lease_mismatch", requeue=False)
+    limits = load_audit_task_limits()
+    gate = get_domain_concurrency_gate()
+    acquired = gate.acquire(url, timeout_s=min(30.0, float(limits.page_soft)))
+    if not acquired:
+        ledger.fail(
+            page_id,
+            lease_token=token,
+            reason="domain_concurrency_busy",
+            requeue=True,
+        )
         return {
             "ok": False,
-            "reason": "lease_mismatch",
+            "reason": "domain_concurrency_busy",
             "page_id": page_id,
             "url": url,
+            "domain": urlparse(url).hostname,
             "attempt": attempt,
         }
-    publish_progress_event(
-        audit_session_id,
-        durable_progress_event(
-            audit_session_id,
-            event="page_completed",
-            payload={
-                "audit_id": audit_id,
+
+    collection: Dict[str, Any] = {}
+    try:
+        try:
+            collection = execute_page_collection(
+                url,
+                platforms=platforms,
+                interaction_scope=interaction_scope,
+            )
+        except Exception as exc:
+            logger.warning("scan_page collection failed url=%s: %s", url, exc)
+            requeue = _is_retryable(exc) and int(attempt) <= int(limits.page_max_retries)
+            ledger.fail(
+                page_id,
+                lease_token=token,
+                reason=str(exc),
+                requeue=requeue,
+            )
+            _persist_page_result_to_db(
+                audit_id=audit_id,
+                audit_session_id=audit_session_id,
+                url=url,
+                status="failed",
+                error_message=str(exc),
+            )
+            if requeue:
+                try:
+                    raise self.retry(exc=exc, countdown=2)
+                except Exception:
+                    pass
+            return {
+                "ok": False,
+                "reason": "collection_failed",
+                "error": str(exc),
                 "page_id": page_id,
                 "url": url,
                 "attempt": attempt,
-                "platforms": list(platforms or []),
-                "interaction_scope": list(interaction_scope or []),
-                "safety_policy_version": safety_policy_version,
+                "requeued": requeue,
+            }
+
+        ok = ledger.complete(page_id, lease_token=token)
+        if not ok:
+            ledger.fail(page_id, lease_token=token, reason="lease_mismatch", requeue=False)
+            return {
+                "ok": False,
+                "reason": "lease_mismatch",
+                "page_id": page_id,
+                "url": url,
+                "attempt": attempt,
+            }
+
+        _persist_page_result_to_db(
+            audit_id=audit_id,
+            audit_session_id=audit_session_id,
+            url=url,
+            status="completed" if collection.get("ok", True) else "failed",
+            error_message="" if collection.get("ok", True) else "scenario_failures",
+        )
+        try:
+            from core.audit.coverage.interaction_recorder import persist_slice_interactions_to_db
+
+            persist_slice_interactions_to_db(
+                audit_id=audit_id,
+                audit_session_id=audit_session_id,
+                page_url=url,
+                inventory=list(collection.get("inventory") or []),
+                scenarios=list(collection.get("scenarios") or []),
+            )
+        except Exception as interaction_err:
+            logger.warning(
+                "Failed to persist interaction ledger for %s: %s",
+                url,
+                interaction_err,
+            )
+        _persist_page_collection_to_audit(
+            audit_id=audit_id,
+            audit_session_id=audit_session_id,
+            url=url,
+            scenarios=list(collection.get("scenarios") or []),
+            inventory=list(collection.get("inventory") or []),
+            ok=bool(collection.get("ok", True)),
+        )
+        publish_progress_event(
+            audit_session_id,
+            durable_progress_event(
+                audit_session_id,
+                event="page_completed",
+                payload={
+                    "audit_id": audit_id,
+                    "page_id": page_id,
+                    "url": url,
+                    "attempt": attempt,
+                    "platforms": list(platforms or []),
+                    "interaction_scope": list(interaction_scope or []),
+                    "safety_policy_version": safety_policy_version,
+                    "collection_mode": collection.get("mode"),
+                    "scenario_count": collection.get("scenario_count"),
+                },
+            ),
+        )
+        if ledger.is_drain_complete():
+            aggregate_scan_task.delay(audit_session_id, audit_id)
+        return {
+            "ok": True,
+            "task_id": self.request.id,
+            "audit_session_id": audit_session_id,
+            "audit_id": audit_id,
+            "page_id": page_id,
+            "url": url,
+            "attempt": attempt,
+            "status": "completed",
+            "collection": {
+                "mode": collection.get("mode"),
+                "scenario_count": collection.get("scenario_count"),
+                "failed_count": collection.get("failed_count", 0),
             },
-        ),
-    )
-    if ledger.is_drain_complete():
-        aggregate_scan_task.delay(audit_session_id, audit_id)
-    return {
-        "ok": True,
-        "task_id": self.request.id,
-        "audit_session_id": audit_session_id,
-        "audit_id": audit_id,
-        "page_id": page_id,
-        "url": url,
-        "attempt": attempt,
-        "status": "completed",
-    }
+        }
+    finally:
+        gate.release(url)
 
 
 @audit_celery_app.task(name="audit.aggregate_scan", bind=True)
@@ -330,9 +490,103 @@ def aggregate_scan_task(
                 reason="ledger_drained",
             )
         )
+
+    # Phase 5: execute stamped journeys after durable page drain.
+    try:
+        import asyncio
+
+        from sqlmodel import select
+
+        from core.audit.deep_scan.journey_executor import execute_journeys_for_scan
+        from database import get_db_session
+        from models import AnalyticsPresenceAuditDB
+
+        journeys = []
+        entry_url = ""
+        with get_db_session() as session:
+            audit = session.get(AnalyticsPresenceAuditDB, audit_id)
+            if audit is None:
+                audit = session.exec(
+                    select(AnalyticsPresenceAuditDB).where(
+                        AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                    )
+                ).first()
+            if audit is not None:
+                technical = dict(audit.technical_details or {})
+                journeys = list(technical.get("journeys") or [])
+                entry_url = str(
+                    technical.get("initial_url")
+                    or technical.get("entry_url")
+                    or (snap.pages[0].url if snap.pages else "")
+                )
+        pending = [
+            j
+            for j in journeys
+            if isinstance(j, dict) and not j.get("executed")
+        ]
+        if pending:
+            asyncio.run(
+                execute_journeys_for_scan(
+                    journeys=pending,
+                    entry_url=entry_url,
+                    audit_id=audit_id,
+                    audit_session_id=audit_session_id,
+                )
+            )
+    except Exception as journey_err:
+        logger.warning(
+            "Durable journey execution failed session=%s: %s",
+            audit_session_id,
+            journey_err,
+        )
+
+    # Phase 6: aggregator → ExactValidation → gate → persist → audit_completed WS.
+    verification: Dict[str, Any] = {}
+    try:
+        from sqlmodel import select
+
+        from core.audit.aggregation.runtime_finish import run_finish_runtime_verification
+        from core.audit.scan_types import SCAN_TYPE_DEEP
+        from database import get_db_session
+        from models import AnalyticsPresenceAuditDB
+
+        project_id = 0
+        with get_db_session() as session:
+            audit = session.get(AnalyticsPresenceAuditDB, audit_id)
+            if audit is None:
+                audit = session.exec(
+                    select(AnalyticsPresenceAuditDB).where(
+                        AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                    )
+                ).first()
+            if audit is not None:
+                project_id = int(getattr(audit, "project_id", 0) or 0)
+
+        verification = run_finish_runtime_verification(
+            audit_id=audit_id,
+            audit_session_id=audit_session_id,
+            scan_type=SCAN_TYPE_DEEP,
+            project_id=project_id,
+            run_ev=True,
+            emit_websocket=True,
+            frontier_empty=True,
+        )
+    except Exception as verify_err:
+        logger.warning(
+            "Durable verification spine failed session=%s: %s",
+            audit_session_id,
+            verify_err,
+        )
+        verification = {"ok": False, "reason": str(verify_err)}
+
+    gate_status = str(
+        (verification.get("completeness_status") if isinstance(verification, dict) else None)
+        or ""
+    ).lower()
+    success = snap.failed_count == 0 and gate_status in {"complete", "partial", ""}
     finished = mark_durable_scan_finished(
         audit_session_id=audit_session_id,
-        success=snap.failed_count == 0,
+        success=success and gate_status != "failed",
         reason="aggregate_complete",
     )
     publish_progress_event(
@@ -340,7 +594,16 @@ def aggregate_scan_task(
         durable_progress_event(
             audit_session_id,
             event="aggregate_completed",
-            payload={"audit_id": audit_id, "success": snap.failed_count == 0},
+            payload={
+                "audit_id": audit_id,
+                "success": success,
+                "completeness_status": verification.get("completeness_status")
+                if isinstance(verification, dict)
+                else None,
+                "validation_status": verification.get("validation_status")
+                if isinstance(verification, dict)
+                else None,
+            },
         ),
     )
     return {
@@ -350,4 +613,5 @@ def aggregate_scan_task(
         "audit_id": audit_id,
         "ledger": snap.as_dict(),
         "state": finished,
+        "verification": verification,
     }

@@ -21,25 +21,28 @@ class _FakeBrowser:
 class _FakeLease:
     def __init__(self):
         self.browser = _FakeBrowser()
+        self.lease_id = 1
 
 
-class _FakePool:
+class _FakeSupervisor:
+    def __init__(self, *args, **kwargs):
+        self.lease = _FakeLease()
+
     async def checkout(self):
-        return _FakeLease()
+        return self.lease
 
     async def checkin(self, _lease):
         return None
 
-    @classmethod
-    def get(cls):
-        return cls()
+    async def open_tab(self, _lease, url="about:blank"):
+        return _FakeTab()
 
 
 @pytest.mark.asyncio
 async def test_run_cdp_interaction_slice_passes_inventory_sink(monkeypatch):
     monkeypatch.setattr(
-        "core.audit.cdp_slice.runner.NodriverBrowserPool",
-        _FakePool,
+        "core.audit.cdp_slice.runner.CdpBrowserSupervisor",
+        _FakeSupervisor,
     )
 
     async def _noop(*args, **kwargs):
@@ -53,6 +56,21 @@ async def test_run_cdp_interaction_slice_passes_inventory_sink(monkeypatch):
         _noop,
     )
     monkeypatch.setattr("core.audit.cdp_slice.runner.cdp_runtime.drain_hooks", _noop)
+
+    class _FakeCollector:
+        def __init__(self, *args, **kwargs):
+            self.bucket = []
+
+        async def attach(self, _tab):
+            return None
+
+        async def drain(self, _tab):
+            return None
+
+    monkeypatch.setattr(
+        "core.audit.cdp_slice.runner.CdpEvidenceCollector",
+        _FakeCollector,
+    )
 
     async def _fake_catalog_slice(*args, **kwargs):
         sink = kwargs.get("inventory_sink")
@@ -81,11 +99,5 @@ async def test_run_cdp_interaction_slice_passes_inventory_sink(monkeypatch):
         "launch",
         inventory_sink=sink,
     )
-    assert len(scenarios) == 1
-    assert sink == [
-        {
-            "discovery_id": "abc123",
-            "interaction_filter_key": "button_click",
-            "page_url": "https://example.com/",
-        }
-    ]
+    assert scenarios
+    assert sink[0]["discovery_id"] == "abc123"

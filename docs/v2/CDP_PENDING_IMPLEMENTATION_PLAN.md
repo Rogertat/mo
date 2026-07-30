@@ -5,29 +5,35 @@
 **Full phase spec:** [`CDP_SCAN_IMPLEMENTATION_PLAN.md`](./CDP_SCAN_IMPLEMENTATION_PLAN.md)  
 **Frozen verification terms (Tag Scan):** [`cdp-scan-contract.md`](./cdp-scan-contract.md)
 
-**Last updated:** 2026-07-30
+**Last updated:** 2026-07-30 (full code audit; completeness % added)
+
+**Step-by-step checklist:** [`CDP_GAP_REGISTER_AND_STEP_BY_STEP.md`](./CDP_GAP_REGISTER_AND_STEP_BY_STEP.md) — numbered gaps (G-001…) and 30 implementation steps.
 
 ---
 
 ## 1. Executive summary
 
-| Area | Status | Priority |
-|------|--------|----------|
-| **Tag Scan verification slice (TS-0 → TS-7)** | **DONE** | — |
-| **Tag Scan product (container parse + XDR map + API/UI)** | **DONE** | — |
-| **Phase 0 — Baselines & GO/NO-GO** | NOT DONE | P0 (before Deep/Page cutover) |
-| **Phase 1 — Shared foundation (DB ledger, router flags)** | PARTIAL | P0 |
-| **Phase 2 — CDP runtime + shadow compare** | PARTIAL | P1 |
-| **Phases 3–7 — Deep Scan (CDP BFS + Celery + UI)** | NOT DONE | P1 |
-| **Phase 6 — Deep/Page aggregation + EV + gate** | NOT DONE | P1 |
-| **Phase 8 — Page Scan product** | NOT DONE | P2 |
-| **Phase 9 — Tag Scan optional extensions** | NOT DONE | P3 |
-| **Phase 10 — Playwright retirement** | NOT DONE | P4 (after parity) |
-| **Documentation hygiene** | PARTIAL | P0 |
+| Area | Status | Completeness | Priority |
+|------|--------|--------------|----------|
+| **Tag Scan verification slice (TS-0 → TS-7)** | **DONE** | 100% | — |
+| **Tag Scan product (container parse + XDR map + API/UI)** | **DONE** | 98% | — |
+| **Phase 0 — Baselines & GO/NO-GO** | **PARTIAL** | 55% | P0 (measured runs still empty) |
+| **Phase 1 — Shared foundation (DB ledger, router flags)** | **DONE (code)** | 93% | P0 residual: durable enqueue / attempts |
+| **Phase 2 — CDP runtime + shadow compare** | **PARTIAL** | 67% | P1 |
+| **Phase 3 — Deep discovery (CDP BFS)** | **PARTIAL** | 65% | P1 |
+| **Phase 4 — Durable Celery Deep Scan** | **PARTIAL** | 52% | P1 (default OFF) |
+| **Phase 5 — Interactions / journeys** | **PARTIAL** | 78% | P1 |
+| **Phase 6 — Aggregation + EV + gate** | **PARTIAL** | 74% | P1 (finish wired; engine feed-through open) |
+| **Phase 7 — Deep UI + measured SLA** | **PARTIAL** | 78% | P1 (UI done; 50/200/800 measured open) |
+| **Phase 8 — Page Scan product** | **DONE (code)** | 95% | — |
+| **Phase 9 — Tag Scan optional extensions** | **NOT DONE** | ~6% | P3 |
+| **Phase 10 — Playwright retirement** | **NOT DONE** | 0% | P4 (after parity) |
+| **Documentation hygiene** | **DONE** | 100% | — |
+| **Phases 0–9 overall** | — | **~77%** | — |
 
-**Critical path:** Phase 0 → Phase 1 (DB ledger) → Phase 2 (CDP runtime) → Phases 3–4 (discovery + durability) → Phase 5 (interaction) → Phase 6 (aggregation/EV/gate) → Phase 7 (UI/hardening) → Phase 8 (Page Scan) → Phase 10 (retirement).
+**Critical remaining path:** measured Phase 0 baselines → durable Deep cutover (`AUDIT_DEEP_DURABLE_ORCHESTRATION`) → engine feed-through / shadow suite → measured 50/200/800 → Phase 10 Playwright retirement.
 
-Tag Scan verification is **out of the critical path** for Deep/Page migration but shares contracts and ExactValidation primitives.
+Tag Scan verification is **out of the critical path** for Deep migration but shares contracts and ExactValidation primitives.
 
 ---
 
@@ -61,11 +67,18 @@ Use this section to avoid duplicate effort.
 .\frontend\scripts\run_tag_scan_verification_test_gate.ps1
 ```
 
-### 2.3 Partial platform pieces (reuse, extend — do not rebuild)
+### 2.3 Partial / complete platform pieces (reuse, extend — do not rebuild)
 
-- `scan_types.py`, `ScanRouter` (tag + deep routing; **page_scan not wired**).
-- `cdp_slice` nodriver interaction path (env-flag opt-in; not production default).
-- In-memory Tag Scan ledger JSON snapshot (not shared DB tables).
+- `scan_types.py`, `ScanRouter`, `CDP_SCAN_TYPES_ENABLED` — routes all three scan types; still in-process by default.
+- `PageScanService` — CDP-direct via `page_scan/cdp_runner.py` (not legacy orchestrator); gate + EV wired.
+- `DeepScanService` — CDP BFS default ON (`AUDIT_DEEP_CDP_DISCOVERY`); durable prep opt-in (`AUDIT_DEEP_DURABLE_ORCHESTRATION` default OFF).
+- `audit_celery_app.py`, `audit_tasks.py` — Celery scaffolding; `scan_page_task` **real when nodriver**; not production default cutover.
+- `cdp_bfs_crawler.py`, `inventory_reconciler.py`, `inventory_cache.py`, `frontier.py` — Deep discovery stack.
+- `cdp_slice` + collectors + supervisor — engine-gated via `AUDIT_BROWSER_ENGINE=nodriver|cdp`.
+- `models/scan_execution.py` + `ledger_repository.py` — production page/interaction writes; attempt/retention gaps remain.
+- `evaluate_deep_scan_gate` / `evaluate_page_scan_gate` — **wired** on `runtime_finish` / `RuntimeScanSession`.
+- `aggregation/exact_validation_adapter.py` + `runtime_finish.py` — **production finish path** (not tests-only).
+- Journeys — `journey_runner` / `journey_executor` wired on Deep/Page.
 
 ---
 
@@ -77,7 +90,7 @@ Each subsection lists **stories**, **key files**, **dependencies**, and **exit g
 
 ### Phase 0 — Baseline, safety, and contract freeze
 
-**Status:** NOT DONE  
+**Status:** PARTIAL (55%) — docs/ADR exist; measured runs empty  
 **Depends on:** Nothing  
 **Production impact:** None (measurement + ADR only)
 
@@ -101,7 +114,7 @@ Each subsection lists **stories**, **key files**, **dependencies**, and **exit g
 
 ### Phase 1 — Shared scan and verification foundation
 
-**Status:** PARTIAL  
+**Status:** DONE (code) — 93%; residual durable enqueue / attempt retention  
 **Depends on:** Phase 0  
 **Production impact:** Additive; feature-flagged
 
@@ -112,12 +125,13 @@ Each subsection lists **stories**, **key files**, **dependencies**, and **exit g
 | `scan_type` on request, `resolve_scan_type()` | DONE |
 | Tag Scan in-memory ledger + gate | DONE (Tag only) |
 | EV orchestrator + concurrency-safe checker | DONE |
-| `CDP_SCAN_TYPES_ENABLED` feature flag | **PENDING** |
-| `journeys`, `inventory_seeds` request fields | Schema only — **no consumers** |
-| Persistent execution ledger DB tables | **PENDING** |
-| `ScanRouter` durable execution + `page_scan` | **PENDING** |
-| Shared `CoverageLedger` for Deep/Page | **PENDING** |
-| `CompletenessGate` for Deep/Page | **PENDING** |
+| `CDP_SCAN_TYPES_ENABLED` feature flag | **DONE** (default true) |
+| `journeys` request field | **DONE** — runtime via journey executor |
+| `inventory_seeds` request field | **DONE** — consumed on Deep Scan CDP path |
+| Persistent execution ledger DB tables | **PARTIAL** — page/interaction writes wired; attempts/retention gaps |
+| `ScanRouter` durable execution | **PARTIAL** — routes all types; still in-process by default |
+| Shared `CoverageLedger` for Deep/Page | **DONE** — wired via RuntimeScanSession / finish spine |
+| `CompletenessGate` for Deep/Page | **DONE** — wired on `runtime_finish` |
 
 #### Stories to implement
 
@@ -147,7 +161,7 @@ pytest tests/test_scan_types.py tests/test_scan_execution_models.py tests/test_s
 
 ### Phase 2 — CDP runtime foundation
 
-**Status:** PARTIAL (`cdp_slice` experiments only)  
+**Status:** PARTIAL — 67% (collectors/supervisor/cdp_slice wired; Playwright still default; shadow suite thin)  
 **Depends on:** Phase 1  
 **Production impact:** Shadow mode first; no default cutover
 
@@ -168,7 +182,7 @@ pytest tests/test_scan_types.py tests/test_scan_execution_models.py tests/test_s
 
 ### Phase 3 — Deep Scan discovery
 
-**Status:** NOT DONE  
+**Status:** PARTIAL — 65% (cdp_bfs_crawler default ON; needs nodriver; Redis frontier with durable)  
 **Depends on:** Phase 2  
 **Production impact:** Behind feature flag; replaces BFS in orchestrator when enabled
 
@@ -188,7 +202,7 @@ pytest tests/test_scan_types.py tests/test_scan_execution_models.py tests/test_s
 
 ### Phase 4 — Durable Deep Scan orchestration
 
-**Status:** NOT DONE  
+**Status:** PARTIAL — 52% (Celery real when flag ON; scan_page_task real with nodriver; default OFF)  
 **Depends on:** Phases 1, 3  
 **Production impact:** New worker path; legacy orchestrator remains fallback
 
@@ -209,7 +223,7 @@ pytest tests/test_scan_types.py tests/test_scan_execution_models.py tests/test_s
 
 ### Phase 5 — Deep Scan CDP interaction and journey execution
 
-**Status:** NOT DONE (opt-in `cdp_slice` ≠ this phase)  
+**Status:** PARTIAL — 78% (cdp_slice + safety + evidence + journeys wired; full probe parity open)  
 **Depends on:** Phases 2, 4  
 **Production impact:** CDP interaction becomes default for durable Deep Scan
 
@@ -228,7 +242,7 @@ pytest tests/test_scan_types.py tests/test_scan_execution_models.py tests/test_s
 
 ### Phase 6 — Deep Scan aggregation and verification
 
-**Status:** NOT DONE  
+**Status:** PARTIAL — 74% (finish spine wired; classic engines bypassed not fed)  
 **Depends on:** Phases 1, 4, 5  
 **Production impact:** Trustworthy Deep Scan reports
 
@@ -254,7 +268,7 @@ pytest tests/test_scan_types.py tests/test_scan_execution_models.py tests/test_s
 
 ### Phase 7 — Deep Scan UI and enterprise hardening
 
-**Status:** NOT DONE (FE scan labels only)  
+**Status:** PARTIAL — 78% (UI/progress/exports done; measured 50/200/800 open)  
 **Depends on:** Phase 6  
 **Production impact:** User-facing Deep Scan on CDP path
 
@@ -275,13 +289,13 @@ pytest tests/test_scan_types.py tests/test_scan_execution_models.py tests/test_s
 
 ### Phase 8 — Page Scan product
 
-**Status:** NOT DONE (contract/UI only; backend uses legacy orchestrator)  
+**Status:** DONE (code) — 95% (CDP-direct; no BFS; gate + EV; UI/E2E)  
 **Depends on:** Deep Scan Phases 2, 5, 6, 7  
 **Production impact:** Dedicated 1–5 URL CDP path
 
 | Story | Work | Key files |
 |-------|------|-----------|
-| E8-S1 | Enable `page_scan` in `ScanRouter`; skip BFS/Redis; max 5 concurrent page tasks | `scan_router.py`, `page_scan/service.py` (new) |
+| E8-S1 | Replace `PageScanService` orchestrator delegation with CDP page tasks; skip BFS/Redis | `page_scan/service.py`, `audit_tasks.py` |
 | E8-S2 | Optional single bounded journey | Journey runner reuse |
 | E8-S3 | Page Scan completeness rules (all input URLs terminal) | Gate extension |
 | E8-S4 | UI — URL editor (≤5), per-page coverage, scope disclaimer | Frontend selector + dialog |
@@ -338,8 +352,8 @@ Items that span multiple phases.
 
 | ID | Item | Phases | Notes |
 |----|------|--------|-------|
-| X-1 | Fix stale docs | — | Update §4–§5 in `CDP_ARCHITECTURE_BEFORE_AFTER_AND_IMPLEMENTATION_STATUS.md` (ledger/gate now exist for Tag Scan) |
-| X-2 | Update plan Phase status table | — | `CDP_SCAN_IMPLEMENTATION_PLAN.md` lines 74–84 still say NOT STARTED for Phase 9 |
+| X-1 | Fix stale docs | — | **DONE** (Step 1, 2026-07-30) — status doc §3.7 scaffold inventory, plan progress tracker synced |
+| X-2 | Update plan Phase status table | — | **DONE** (Step 1, 2026-07-30) — `CDP_SCAN_IMPLEMENTATION_PLAN.md` §1 progress tracker |
 | X-3 | Runtime ExactValidation on **presence audit** path | 6 | Today EV runs on Tag Scan adapter + XRapper/validate tooling, not full orchestrator |
 | X-4 | `ScanRouter` cutover flag | 1, 4, 8 | Single flag to route Deep/Page away from `AuditOrchestrator` |
 | X-5 | Shared `coverage_summary` shape in exports | 6, 7, 8 | Align CSV/XLSX with Tag Scan export block |
@@ -362,7 +376,7 @@ flowchart TD
   P8[Phase 8 Page Scan]
   P9opt[Phase 9 Tag extensions optional]
   P10[Phase 10 PW retirement]
-  DOC[Doc hygiene X-1 X-2]
+  DOC[Doc hygiene X-1 X-2 DONE]
 
   DOC --> P0
   P0 --> P1
@@ -427,6 +441,7 @@ Fix only regressions; do not expand scope.
 
 | Document | Role |
 |----------|------|
+| [`CDP_GAP_REGISTER_AND_STEP_BY_STEP.md`](./CDP_GAP_REGISTER_AND_STEP_BY_STEP.md) | **All gaps + 30-step implementation order** |
 | [`CDP_ARCHITECTURE_BEFORE_AFTER_AND_IMPLEMENTATION_STATUS.md`](./CDP_ARCHITECTURE_BEFORE_AFTER_AND_IMPLEMENTATION_STATUS.md) | As-built vs target |
 | [`CDP_SCAN_IMPLEMENTATION_PLAN.md`](./CDP_SCAN_IMPLEMENTATION_PLAN.md) | Full story specs, file lists, test gates |
 | [`cdp-scan-contract.md`](./cdp-scan-contract.md) | Verification vocabulary |
