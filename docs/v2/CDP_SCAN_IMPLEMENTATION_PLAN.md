@@ -5,10 +5,7 @@
 > **Repository root:** `e:\TrueMeasure\Acclerator-XDR-Web-App`  
 > **Source brief:** `e:\TrueMeasure\PLAYWRIGHT_PERFORMANCE_ENGINEERING_BRIEF.md` v1.8  
 > **Status:** Implementation grounding document — execute one phase at a time  
-> **As-built truth (code-verified):** [`CDP_ARCHITECTURE_BEFORE_AFTER_AND_IMPLEMENTATION_STATUS.md`](./CDP_ARCHITECTURE_BEFORE_AFTER_AND_IMPLEMENTATION_STATUS.md)  
-> **Gap register & step-by-step order:** [`CDP_GAP_REGISTER_AND_STEP_BY_STEP.md`](./CDP_GAP_REGISTER_AND_STEP_BY_STEP.md)  
-> **Pending backlog:** [`CDP_PENDING_IMPLEMENTATION_PLAN.md`](./CDP_PENDING_IMPLEMENTATION_PLAN.md)  
-> **Delivery order:** Deep Scan first, then Page Scan, then Tag Scan *(Tag Scan shipped early in code)*  
+> **Delivery order:** Deep Scan first, then Page Scan, then Tag Scan  
 > **Production browser target:** CDP through `nodriver`; no Playwright in backend production paths after final sign-off  
 > **Testing:** Backend pytest; frontend Jest; frontend E2E Playwright remains a test runner only  
 
@@ -72,72 +69,19 @@ Deep-first is higher risk than a Page-first vertical slice. To keep it practical
 
 ### Progress tracker
 
-> **Last synced with codebase:** 2026-07-30 (full code audit vs this plan). Completeness % = story-weighted estimate of plan intent implemented and wired (not exit-gate sign-off). Phase 10 excluded from program % below.
-
-**Methodology:** Done = 100 · Partial ≈ remaining work vs story tasks · Missing/Not started = 0. Overall Phases 0–9 ≈ **77%**.
-
-| Phase | Status | Completeness | Exit gate | Code reality (summary) |
-|---|---|---|---|---|
-| Phase 0 — Baseline and contracts | **PARTIAL** | **55%** | Baselines and contracts approved | Contract + safety docs + GO ADR exist; measured baseline runs empty; spikes mostly PENDING |
-| Phase 1 — Shared scan and verification foundation | **DONE (code)** | **93%** | Additive contracts and ledgers tested | `scan_types`, `CDP_SCAN_TYPES_ENABLED`, router, ledger, Deep/Page/Tag gates, EV isolation wired; attempt/retention gaps remain |
-| Phase 2 — CDP runtime foundation | **PARTIAL** | **67%** | CDP collector passes shadow tests | Collectors/supervisor/`cdp_slice` exist; Playwright still default; shadow suite & startup validate incomplete |
-| Phase 3 — Deep Scan discovery | **PARTIAL** | **65%** | Rendered BFS and inventory reconciliation tested | `cdp_bfs_crawler` default ON (needs nodriver); Redis frontier only with durable; locale/depth policy gaps |
-| Phase 4 — Durable Deep Scan orchestration | **PARTIAL** | **52%** | Restart-safe page processing tested | Celery app/queues/tasks exist; `AUDIT_DEEP_DURABLE_ORCHESTRATION` default OFF; `scan_page_task` real when nodriver; weak discovery resume |
-| Phase 5 — Deep Scan interaction and journey execution | **PARTIAL** | **78%** | CDP interaction parity tested | `cdp_slice` + safety + evidence + journeys wired; not full Playwright discovery port; target/frame managers mostly tests-only |
-| Phase 6 — Deep Scan aggregation and verification | **PARTIAL** | **74%** | Completeness and validation gates tested | `runtime_finish` wires aggregator + EV + gates; classic engines bypassed by `cdp_slice` (not fed CDP evidence) |
-| Phase 7 — Deep Scan UI and enterprise hardening | **PARTIAL** | **78%** | Synthetic 50/200/800 + UI; measured SLA | UI/progress/coverage/exports/cache done; measured 50/200/800 SLA still open |
-| Phase 8 — Page Scan | **DONE (code)** | **95%** | Five-URL CDP path without BFS; UI + E2E | `PageScanService` CDP-direct + gate/EV + `page-scan-summary`; sequential (not Celery fan-out) |
-| Phase 9 — Tag Scan | **DONE** | **98%** | Public-container assessment accepted | Full pipeline + TS-0→TS-7; Tag Playwright E2E optional gap |
-| Phase 10 — Full migration and retirement | **NOT STARTED** | **0%** | Backend Playwright removed after sign-off | Playwright remains default (`AUDIT_BROWSER_ENGINE=playwright`) |
-| **Phases 0–9 overall** | — | **~77%** | — | Tag + Page strongest; Deep durable cutover + measured baselines weakest |
-
-### Story status (synced 2026-07-30)
-
-| Story | Status | Completeness | Evidence |
-|---|---|---|---|
-| E0-S1 | **PARTIAL** | 40% | Schema/scripts exist; `playwright-baseline.json` `pending_capture`, `runs=[]` |
-| E0-S2 | **DONE** | 100% | `docs/v2/cdp-scan-contract.md` |
-| E0-S3 | **PARTIAL** | 50% | GO ADR exists; capacity/spikes unproven |
-| E1-S1 | **DONE** | 100% | `scan_types.py`, `CDP_SCAN_TYPES_ENABLED`, 422 validation |
-| E1-S2 | **PARTIAL** | 70% | Models/migration + page/interaction writes; attempt helpers/retention incomplete |
-| E1-S3 | **DONE** | 100% | Deep/Page `CoverageLedger`; Tag specialized ledger |
-| E1-S4 | **DONE** | 100% | Deep/Page/Tag gates on finish path (`runtime_finish`) |
-| E1-S5 | **DONE** | 90% | `ScanRouter` + controller/scheduler; still in-process threads by default |
-| E1-S6 | **DONE** | 100% | In-memory EV; concurrency tests |
-| E2-S1 | **PARTIAL** | 70% | nodriver + `cdp_config`/`cdp_client`; no startup validate/log |
-| E2-S2 | **PARTIAL** | 65% | Supervisor wired to slice/crawler/journeys; no proxy/locale pools |
-| E2-S3 | **DONE** | 95% | Network + data-layer collectors via `cdp_collector` |
-| E2-S4 | **PARTIAL** | 60% | `cdp_waits.py` tested; prod uses `cdp_slice.runtime` waits |
-| E2-S5 | **PARTIAL** | 55% | Opt-in shadow harness; ≥20 URL suite missing |
-| E2-S6 | **PARTIAL** | 60% | Screenshot module + field; request plumbing incomplete |
-| E3-S1 | **PARTIAL** | 70% | `url_policy.py`; locale/pagination/depth gaps |
-| E3-S2 | **PARTIAL** | 55% | `frontier.py`; Redis when durable; no fencing tokens |
-| E3-S3 | **PARTIAL** | 70% | CDP BFS default ON + needs nodriver engine |
-| E3-S4 | **PARTIAL** | 65% | Reconciler + in-memory inventory cache |
-| E4-S1 | **PARTIAL** | 60% | Celery app/queues/limits; durable default OFF |
-| E4-S2 | **PARTIAL** | 55% | State machine on durable path |
-| E4-S2A | **PARTIAL** | 30% | Discovery task exists; no mid-crawl resume/pipelining |
-| E4-S3 | **PARTIAL** | 70% | `scan_page_task` real when nodriver; else stub |
-| E4-S4 | **PARTIAL** | 40% | Per-domain concurrency; missing per-customer/backpressure |
-| E4-S5 | **PARTIAL** | 55% | Progress bridge when durable ON; cancel tests thin |
-| E5-S1 | **PARTIAL** | 55% | CDP inventory via slice; not full probe port |
-| E5-S2 | **DONE** | 95% | `safety_policy.py` wired |
-| E5-S3 | **PARTIAL** | 60% | `action_engine` wired; target/frame managers mostly unused |
-| E5-S4 | **DONE** | 90% | `evidence_window.py` in slice |
-| E5-S5 | **DONE** | 90% | Journey runner/schemas/executor wired Deep/Page |
-| E6-S1 | **DONE** | 80% | Aggregator via `runtime_finish` |
-| E6-S2 | **DONE** | 90% | EV adapter on production finish path |
-| E6-S3 | **PARTIAL** | 35% | `cdp_slice` replaces Launch/GTM/AEP engines (not feed-through) |
-| E6-S4 | **DONE** | 90% | `coverage_summary` / `completeness_status` / `validation_status` stamped |
-| E7-S1 | **DONE** | 100% | Scan-type picker enables Deep/Page/Tag |
-| E7-S2 | **DONE** | 100% | Progress stages + ledger counts |
-| E7-S3 | **DONE** | 85% | Deep/Page summaries + exports; generic summary thinner |
-| E7-S4 | **PARTIAL** | 25% | Synthetic 50/200/800 templates only |
-| E7-S5 | **DONE** | 80% | Inventory cache seed-not-replace (memory) |
-| E8-S1 → E8-S4 | **DONE** | 95% | CDP-direct Page Scan + UI/tests |
-| E9-S1 → E9-S6 | **DONE** | 98% | Tag Scan product + TS-0→TS-7 |
-
-**Next priority:** Capture measured Phase 0 baselines (E0-S1) and/or enable/prove durable Deep Scan cutover (`AUDIT_DEEP_DURABLE_ORCHESTRATION`) — see [`CDP_GAP_REGISTER_AND_STEP_BY_STEP.md`](./CDP_GAP_REGISTER_AND_STEP_BY_STEP.md).
+| Phase | Status | Exit gate |
+|---|---|---|
+| Phase 0 — Baseline and contracts | NOT STARTED | Baselines and contracts approved |
+| Phase 1 — Shared scan and verification foundation | NOT STARTED | Additive contracts and ledgers tested |
+| Phase 2 — CDP runtime foundation | NOT STARTED | CDP collector passes shadow tests |
+| Phase 3 — Deep Scan discovery | NOT STARTED | Rendered BFS and inventory reconciliation tested |
+| Phase 4 — Durable Deep Scan orchestration | NOT STARTED | Restart-safe page processing tested |
+| Phase 5 — Deep Scan interaction and journey execution | NOT STARTED | CDP interaction parity tested |
+| Phase 6 — Deep Scan aggregation and verification | NOT STARTED | Completeness and validation gates tested |
+| Phase 7 — Deep Scan UI and enterprise hardening | NOT STARTED | 50/200/800-page acceptance completed |
+| Phase 8 — Page Scan | NOT STARTED | Five-URL runtime scan accepted |
+| Phase 9 — Tag Scan | NOT STARTED | Public-container assessment accepted |
+| Phase 10 — Full migration and retirement | NOT STARTED | Backend Playwright removed after sign-off |
 
 ---
 
@@ -602,6 +546,995 @@ Additional rules:
 ---
 
 # 10. Phase-wise Implementation
+
+## Pre-Phase-0 PoC — Nodriver CDP Architecture Feasibility
+
+> **Purpose:** Prove that nodriver/CDP can discover rendered pages, collect analytics evidence, exercise authorized interactions, compare a lightweight XDR specification, and produce a useful report before the full TrueMeasure implementation begins.  
+> **Location:** `e:\TrueMeasure\Acclerator-XDR-Web-App\experiments\cdp-arch\`  
+> **Source files:** One required file: `cdp_main.py`. At most one additional supporting Python module may be introduced only if the single-file PoC becomes unmaintainable.  
+> **Execution model:** One Python process, one long-lived Chromium browser, asynchronous page jobs, isolated context/tab per page, and bounded per-domain concurrency.  
+> **Not included:** Celery, Redis, database persistence, FastAPI integration, frontend changes, production authentication storage, production hardening, or modifications to existing TrueMeasure modules.  
+> **Relationship to later phases:** This is a disposable feasibility gate. It does not change Phase 0 or any subsequent phase.
+
+### PoC problem statement
+
+The full implementation assumes that nodriver can replace Playwright for TrueMeasure’s mandatory browser evidence:
+
+- Rendered breadth-first URL discovery.
+- Adobe Analytics, GTM/GA4, and AEP Edge network capture.
+- Data-layer extraction.
+- Forms, CTAs, scrolling, popups, tabs, and authorized journeys.
+- One reusable Chromium process with isolated page contexts.
+- Bounded concurrent page processing.
+- A coverage and validation summary suitable for later verification work.
+
+Those assumptions must be tested in isolation before introducing scan routing, Celery, Redis, DB tables, WebSocket changes, or production UI work.
+
+### What this PoC will accomplish
+
+The PoC will answer:
+
+1. Can nodriver start and reuse Chromium reliably in the target development environment?
+2. Can one Chromium process create and clean up isolated contexts/tabs per page?
+3. Can CDP-rendered BFS discover links generated after JavaScript execution?
+4. Can the crawl continue until its discovered frontier is empty?
+5. Can CDP capture Adobe `/b/ss/`, Google `g/collect`/`collect`, and AEP Edge requests?
+6. Can request bodies, query parameters, timestamps, frame IDs, and initiators be retained?
+7. Can the page data layer be read consistently?
+8. Can authorized interactions be attempted without fixed waits?
+9. Can optional authorized journeys be executed and associated with analytics evidence?
+10. Can the collected evidence be compared with a lightweight XDR specification?
+11. What are the measured page duration, total duration, throughput, memory behaviour, and failure profile?
+12. Is the evidence sufficient to justify starting the full phases?
+
+### What this PoC will not prove
+
+- It will not prove that every unknown URL on a customer site was discovered.
+- It will not prove production reliability or horizontal scalability.
+- It will not test Celery, Redis, DB recovery, WebSocket fan-out, or UI behaviour.
+- It will not implement the full ExactValidation service.
+- It will not implement all existing TrueMeasure platform audit logics.
+- It will not provide production-safe secret management.
+- It will not replace any current TrueMeasure execution path.
+- It will not guarantee the 800-page/40-minute target.
+
+### PoC file structure
+
+```text
+Acclerator-XDR-Web-App/
+└── experiments/
+    └── cdp-arch/
+        ├── cdp_main.py
+        ├── cdp_input.json       generated/provided runtime input; not a source module
+        └── cdp_report.json      generated output; not a source module
+```
+
+No package-level changes are required. The script is run directly from the repository environment.
+
+### Required dependency
+
+The PoC may install nodriver only in an isolated PoC environment until Phase 0 licensing and dependency approval is complete.
+
+The PoC must not:
+
+- Add Playwright.
+- Import current TrueMeasure browser engines.
+- Change `backend/requirements.txt`.
+- Change production environment files.
+- Import `httpx`, requests-based crawlers, or sitemap crawlers.
+
+### Code-style constraints
+
+`cdp_main.py` must follow these constraints:
+
+- One class: `CdpPocRunner`.
+- One public module-level function: `run_cdp_poc`.
+- Module-level imports only.
+- No imports inside functions or methods.
+- No nested function definitions.
+- No `try/except`.
+- No `print`.
+- No logging calls.
+- No source-code comments.
+- No unused imports or variables.
+- No unreachable code.
+- No input validation.
+- No fixed multi-second sleeps.
+- Explicit return types on functions and methods.
+- Input is treated as trusted PoC configuration.
+- Browser-startup or unrecoverable setup failures are allowed to fail the process.
+- Page-job exceptions may be collected through `asyncio.gather(..., return_exceptions=True)` and represented in the report without a `try/except`.
+
+### Public function contract
+
+`cdp_main.py` must expose:
+
+```python
+async def run_cdp_poc(input_data: dict[str, object]) -> dict[str, object]:
+    ...
+```
+
+Optional command-line execution may:
+
+1. Read `cdp_input.json`.
+2. Call `asyncio.run(run_cdp_poc(input_data))`.
+3. Write `cdp_report.json`.
+
+The function itself remains the primary interface.
+
+### Input contract
+
+```json
+{
+  "entry_url": "https://example.com",
+  "xdr_specification": {
+    "platforms": ["adobe", "gtm", "aep"],
+    "required_data_layer_paths": [
+      "page.pageInfo.pageName"
+    ],
+    "required_beacons": [
+      {
+        "platform": "adobe",
+        "url_contains": "/b/ss/",
+        "required_parameters": ["pageName"]
+      },
+      {
+        "platform": "gtm",
+        "url_contains": "g/collect",
+        "required_parameters": ["en"]
+      }
+    ],
+    "interaction_expectations": [
+      {
+        "interaction_type": "cta",
+        "selector": "[data-track-cta]",
+        "expected_event": "cta_click"
+      }
+    ]
+  },
+  "url_seeds": [
+    "https://example.com/products"
+  ],
+  "authorized_journeys": [
+    {
+      "name": "product-search",
+      "steps": [
+        {
+          "action": "navigate",
+          "value": "https://example.com/search"
+        },
+        {
+          "action": "fill",
+          "selector": "input[type=search]",
+          "value": "analytics"
+        },
+        {
+          "action": "click",
+          "selector": "button[type=submit]"
+        }
+      ],
+      "expected_beacon": "search"
+    }
+  ],
+  "canonical_url_rules": {
+    "allowed_domains": ["example.com"],
+    "remove_fragments": true,
+    "remove_query_parameters": ["utm_source", "utm_medium", "utm_campaign"],
+    "allowed_query_parameters": ["page", "category"],
+    "trailing_slash": "remove",
+    "maximum_urls": 100
+  },
+  "domain_concurrency_limits": {
+    "default": 3,
+    "example.com": 3,
+    "queued_page_workers": 20
+  },
+  "consent_configuration": {
+    "enabled": true,
+    "accept_selectors": [
+      "#onetrust-accept-btn-handler",
+      "button[data-consent=accept]"
+    ]
+  },
+  "authentication_configuration": {
+    "cookies": [],
+    "headers": {},
+    "local_storage": {}
+  },
+  "proxy_configuration": {
+    "enabled": false,
+    "server": "",
+    "username": "",
+    "password": "",
+    "health_check_url": "https://example.com"
+  },
+  "timeouts": {
+    "navigation_seconds": 30,
+    "beacon_seconds": 5,
+    "interaction_seconds": 5,
+    "journey_step_seconds": 10
+  },
+  "output_path": "experiments/cdp-arch/cdp_report.json"
+}
+```
+
+No validation layer is added. Missing or malformed fields may fail the PoC.
+
+### `CdpPocRunner` responsibility
+
+The single class owns:
+
+- Input configuration.
+- Browser lifecycle.
+- Proxy-health cache.
+- Frontier queue and seen set.
+- Canonical URL processing.
+- Per-domain semaphores.
+- CDP event collection.
+- Page context/tab lifecycle.
+- Rendered link extraction.
+- Interaction inventory and execution.
+- Journey execution.
+- XDR-lite comparison.
+- Timing and coverage aggregation.
+- Final report construction.
+
+The class must not become a generic framework. Methods should remain directly tied to this PoC.
+
+### Suggested class surface
+
+```text
+CdpPocRunner
+├── run
+├── start_browser
+├── stop_browser
+├── check_proxy_health
+├── normalize_url
+├── enqueue_url
+├── crawl_until_frontier_empty
+├── crawl_url
+├── extract_rendered_links
+├── process_pages
+├── process_page
+├── configure_context
+├── attach_network_monitor
+├── wait_for_dom_content_loaded
+├── wait_for_matching_beacon
+├── read_data_layers
+├── discover_interactions
+├── execute_interactions
+├── execute_journeys
+├── compare_xdr
+└── build_report
+```
+
+Private method naming may be used, but no additional class is required.
+
+### Execution architecture
+
+```text
+run_cdp_poc(input)
+    |
+    v
+CdpPocRunner.run
+    |
+    +--> start one nodriver Chromium browser
+    |
+    +--> check configured proxy once
+    |      cache health by proxy identity
+    |
+    +--> initialize frontier
+    |      entry URL + optional seeds
+    |
+    +--> CDP-rendered BFS
+    |      pop URL
+    |      acquire domain semaphore
+    |      create isolated context/tab
+    |      navigate to domcontentloaded
+    |      apply auth and consent configuration
+    |      perform bounded scrolling
+    |      extract rendered same-domain links
+    |      normalize and enqueue unseen links
+    |      close context/tab
+    |      repeat until frontier empty
+    |
+    +--> enqueue discovered pages for analysis
+    |
+    +--> asynchronous page workers
+    |      20 queued worker coroutines by default
+    |      actual active pages constrained by domain semaphore
+    |
+    +--> per-page CDP analysis
+    |      network capture
+    |      data-layer capture
+    |      interactions
+    |      beacon waits
+    |      timing
+    |
+    +--> optional authorized journeys
+    |
+    +--> XDR-lite comparison
+    |
+    +--> aggregate lite report
+    |
+    +--> close browser
+    |
+    v
+return report dictionary and write configured JSON file
+```
+
+### Browser lifecycle
+
+Requirements:
+
+1. Launch Chromium once.
+2. Reuse that Chromium for the complete PoC run.
+3. Create a new incognito browser context or isolated tab group for each crawl/page job where nodriver supports it.
+4. Apply cookies, headers, local storage, locale, and proxy configuration before page analysis.
+5. Close each page context after its result is collected.
+6. Close Chromium only after aggregation.
+7. Record:
+   - browser launch count
+   - contexts/tabs created
+   - contexts/tabs closed
+   - maximum concurrent pages
+   - browser version
+   - nodriver version
+
+PoC pass condition: browser launch count equals one for a successful run.
+
+### Asynchronous fan-out without Celery
+
+Celery is intentionally excluded.
+
+The PoC uses:
+
+- `asyncio.Queue` for discovered page-analysis jobs.
+- 20 queued worker coroutines by default.
+- Configurable queued worker count up to 50.
+- One `asyncio.Semaphore` per domain.
+- A global browser-context semaphore if required by measured stability.
+- `asyncio.gather` for worker completion.
+
+Queued workers do not imply 20–50 simultaneous requests to one customer domain. Actual concurrency is the minimum of:
+
+```text
+queued worker count
+domain concurrency limit
+global browser-context limit
+remaining page count
+```
+
+The PoC must report both queued worker count and observed maximum concurrency.
+
+### Nodriver BFS frontier
+
+The frontier is in-memory for the PoC:
+
+- `asyncio.Queue` or `collections.deque` for queued URLs.
+- `set[str]` for normalized URLs already seen.
+- Separate sets/maps for visited, failed, and excluded URLs.
+
+Initial frontier:
+
+- Normalized entry URL.
+- Normalized optional URL seeds.
+
+For every crawled URL:
+
+1. Create an isolated context/tab.
+2. Enable CDP lifecycle and network events before navigation.
+3. Navigate and wait for `DOMContentLoaded`.
+4. Apply consent handling.
+5. Perform bounded scrolling without reloading.
+6. Extract links from the rendered DOM.
+7. Observe accessible SPA route changes where practical.
+8. Normalize links.
+9. Keep only allowed-domain HTTP/HTTPS links.
+10. Enqueue unseen links.
+11. Mark the URL visited or failed.
+12. Close its context/tab.
+
+The frontier is empty only when:
+
+- No URLs remain queued.
+- No crawl jobs are active.
+
+The PoC must not use:
+
+- `httpx`.
+- sitemap discovery.
+- static HTML as the primary source.
+- entry-page-only extraction.
+- page-height-triggered reloads.
+
+### Canonical URL processing
+
+The PoC applies supplied rules only:
+
+- Allowed domains.
+- Fragment removal.
+- Query-parameter removal.
+- Query-parameter allowlist.
+- Trailing-slash policy.
+- Maximum URL count.
+
+The report must contain:
+
+- raw discovered URL
+- normalized URL
+- source URL
+- inclusion/exclusion outcome
+- exclusion reason
+
+Reaching `maximum_urls` must set the lite completeness result to `partial`, not `complete`.
+
+### Proxy-health cache
+
+If proxy configuration is enabled:
+
+1. Build a cache key from proxy server and username.
+2. Perform one configured health request through the browser/CDP path.
+3. Cache healthy/unhealthy state for the run.
+4. Do not repeat proxy preflight for every page.
+5. Record proxy-health duration and result.
+6. Do not include proxy credentials in the report.
+
+If the proxy is unhealthy and no direct fallback is configured, the PoC may fail fast.
+
+### Consent and authentication configuration
+
+Consent:
+
+- Attempt configured selectors in order.
+- Record whether a selector was found and activated.
+- Do not guess additional consent actions.
+
+Authentication:
+
+- Apply supplied cookies before navigation where possible.
+- Apply supplied headers at the context/session level.
+- Apply supplied local-storage values for the configured origin.
+- Do not persist secrets in the report.
+
+The PoC assumes configurations are authorized and trusted.
+
+### Network monitoring
+
+Before each navigation:
+
+1. Attach CDP network handlers.
+2. Enable the Network domain.
+3. Register lifecycle and target handlers.
+4. Inject any required pre-navigation hooks for `navigator.sendBeacon` and fetch keepalive bodies.
+
+Capture:
+
+- URL.
+- HTTP method.
+- Query parameters.
+- Request body where available.
+- Timestamp.
+- Frame ID.
+- Initiator.
+- Resource type.
+- Redirect relationship.
+- Matched platform.
+- Matched interaction/journey correlation ID.
+
+Platform classification:
+
+- Adobe Analytics: URL contains `/b/ss/`.
+- Google/GA4: URL contains `g/collect` or configured collect patterns.
+- AEP Web SDK: configured Adobe Edge domains/paths from the XDR input.
+
+### Event-driven waits
+
+The PoC must not use:
+
+- `networkidle`.
+- `wait_for_timeout(3000)`.
+- `wait_for_timeout(5000)`.
+- `wait_for_timeout(10000)`.
+- equivalent fixed multi-second sleeps.
+
+Nodriver does not expose Playwright’s literal `wait_for_response` API. The equivalent PoC behaviour is:
+
+```text
+enable CDP Network events
+→ create an asyncio event/future for the expected beacon predicate
+→ perform navigation or interaction
+→ resolve when matching requestWillBeSent evidence arrives
+→ bound with asyncio.wait_for(timeout)
+```
+
+Waiting rules:
+
+- Page readiness: `DOMContentLoaded` lifecycle event.
+- Beacon readiness: matching CDP network event.
+- DOM readiness: selector/state predicate.
+- SPA navigation: history/URL/lifecycle predicate.
+- Interaction completion: expected DOM state or qualifying analytics evidence.
+
+A bounded timeout is permitted. An unconditional fixed delay is not.
+
+### Scrolling and rendered-link discovery
+
+The PoC must:
+
+- Read current viewport and document height.
+- Scroll in bounded increments.
+- Extract new rendered links after each browser-observed DOM/animation-frame turn.
+- Stop after no new height/links within configured bounds.
+- Never perform a full page reload merely because page height changed.
+- Record scroll iterations and links added.
+
+### Interaction inventory
+
+The lite PoC checks:
+
+- Anchor/button CTAs.
+- Forms and submit controls.
+- Configured XDR selectors.
+- Scroll evidence.
+- Popup/new-tab targets generated by authorized actions.
+
+For every interaction, record:
+
+- page URL
+- type
+- selector/fingerprint
+- discovered
+- authorized
+- attempted
+- executed
+- beacon observed
+- expected event
+- result
+- elapsed milliseconds
+- reason when not successful
+
+The PoC must execute only:
+
+- Selectors explicitly present in the XDR specification.
+- Steps explicitly present in authorized journeys.
+- Basic non-destructive CTA controls when authorization is explicitly configured.
+
+The PoC does not attempt to implement the full production safety classifier.
+
+### Authorized journeys
+
+Supported lite actions:
+
+- `navigate`
+- `click`
+- `fill`
+- `scroll`
+- `wait_for_selector`
+
+For each journey:
+
+1. Create a dedicated context/tab.
+2. Apply authentication and consent configuration.
+3. Execute steps in order.
+4. Use event-driven DOM/network waits.
+5. Associate captured beacons with the journey and step.
+6. Compare the expected beacon/event.
+7. Record completed, failed, or not observed.
+8. Close the journey context.
+
+No journey is inferred automatically.
+
+### XDR-lite comparison
+
+The PoC does not call the production ExactValidation service.
+
+It performs lightweight checks:
+
+- Required data-layer path exists.
+- Required beacon URL pattern was observed.
+- Required beacon parameters were observed.
+- Configured interaction selector was discovered.
+- Configured interaction was attempted.
+- Expected interaction event/beacon was observed.
+- Authorized journey expected beacon was observed.
+
+Each check returns:
+
+- `check_id`
+- `category`
+- `expected`
+- `observed`
+- `status`: `pass`, `fail`, or `unknown`
+- source page/interaction/journey
+
+### Lite report schema
+
+```json
+{
+  "poc": {
+    "name": "nodriver-cdp-architecture",
+    "started_at": "ISO-8601",
+    "completed_at": "ISO-8601",
+    "duration_ms": 0,
+    "entry_url": "https://example.com",
+    "browser_version": "",
+    "nodriver_version": "",
+    "browser_launch_count": 1
+  },
+  "configuration_summary": {
+    "seed_count": 0,
+    "queued_page_workers": 20,
+    "domain_concurrency_limits": {},
+    "journeys_configured": 0,
+    "proxy_enabled": false,
+    "consent_enabled": false
+  },
+  "performance": {
+    "crawl_duration_ms": 0,
+    "analysis_duration_ms": 0,
+    "journey_duration_ms": 0,
+    "aggregation_duration_ms": 0,
+    "pages_per_minute": 0,
+    "maximum_observed_concurrency": 0,
+    "contexts_created": 0,
+    "contexts_closed": 0
+  },
+  "coverage": {
+    "frontier_empty": true,
+    "maximum_urls_reached": false,
+    "urls_discovered": 0,
+    "urls_attempted": 0,
+    "urls_completed": 0,
+    "urls_failed": 0,
+    "urls_excluded": 0,
+    "interactions_discovered": 0,
+    "interactions_authorized": 0,
+    "interactions_attempted": 0,
+    "interactions_observed": 0,
+    "journeys_configured": 0,
+    "journeys_completed": 0,
+    "journeys_failed": 0
+  },
+  "network_summary": {
+    "adobe_beacons": 0,
+    "gtm_ga4_beacons": 0,
+    "aep_edge_requests": 0,
+    "matching_beacons": []
+  },
+  "xdr_summary": {
+    "total_checks": 0,
+    "passed": 0,
+    "failed": 0,
+    "unknown": 0
+  },
+  "completeness": {
+    "status": "complete | partial | failed",
+    "reasons": []
+  },
+  "pages": [],
+  "journeys": [],
+  "xdr_checks": [],
+  "failures": []
+}
+```
+
+### Lite completeness rules
+
+Complete:
+
+- Browser launch succeeded once.
+- Frontier is empty.
+- Maximum URL cap was not reached.
+- Every discovered allowed URL has a completed or terminal-failed result.
+- Every authorized interaction has an attempted result.
+- Every configured journey has a terminal result.
+- XDR-lite comparison completed.
+- Contexts created equals contexts closed.
+
+Partial:
+
+- Frontier emptied but at least one page, authorized interaction, or journey failed.
+- URL cap was reached.
+- Required beacon/body evidence was unavailable for part of the scope.
+- Context cleanup count does not match.
+
+Failed:
+
+- Browser did not start.
+- Entry URL could not be processed.
+- Frontier did not terminate.
+- XDR-lite aggregation did not complete.
+
+### PoC implementation stories
+
+#### PoC Story P1 — Script skeleton and browser lifecycle
+
+**As an architecture evaluator, I want one nodriver browser reused across the run so that browser-pool feasibility is measured.**
+
+Tasks:
+
+1. Create `experiments/cdp-arch/cdp_main.py`.
+2. Add module-level imports.
+3. Add `CdpPocRunner`.
+4. Add `run_cdp_poc`.
+5. Start one browser.
+6. Create and close one test context/tab.
+7. Return lifecycle metadata.
+8. Write JSON to `output_path`.
+
+Exit:
+
+- One successful URL.
+- Browser launch count is one.
+- Context created/closed counts match.
+- No Playwright import.
+
+#### PoC Story P2 — Canonical URL rules and frontier
+
+**As an evaluator, I want rendered BFS to exhaust its discovered frontier so that CDP discovery can be assessed.**
+
+Tasks:
+
+1. Merge entry URL and seeds.
+2. Normalize URLs with supplied rules.
+3. Deduplicate.
+4. Build in-memory frontier.
+5. Crawl with nodriver only.
+6. Extract rendered links.
+7. Stop at frontier empty or maximum URL cap.
+8. Record raw/normalized/source relationships.
+
+Exit:
+
+- Multi-level rendered fixture routes are discovered.
+- Duplicate URLs are processed once.
+- No httpx, sitemap, or static-only crawler.
+
+#### PoC Story P3 — Asynchronous page workers
+
+**As an evaluator, I want bounded concurrent page processing so that throughput and browser stability are measured.**
+
+Tasks:
+
+1. Create page-analysis queue.
+2. Start configured worker coroutines.
+3. Apply global and per-domain semaphores.
+4. Create one context/tab per page.
+5. Collect duration and cleanup metrics.
+6. Use `return_exceptions=True` to retain page failures.
+
+Exit:
+
+- Observed concurrency never exceeds configured limits.
+- One Chromium is reused.
+- Context cleanup count matches.
+
+#### PoC Story P4 — Network and data-layer evidence
+
+**As an evaluator, I want analytics network and data-layer evidence so that nodriver parity can be assessed.**
+
+Tasks:
+
+1. Enable CDP Network events before navigation.
+2. Capture Adobe, Google, and AEP patterns.
+3. Capture request metadata and bodies where available.
+4. Inject sendBeacon/fetch hooks where required.
+5. Read required data-layer paths.
+6. Add per-page and aggregate evidence.
+
+Exit:
+
+- Golden fixture beacons are present in the JSON report.
+- Required request parameters/bodies are retained.
+- Data-layer paths are reported.
+
+#### PoC Story P5 — Event-driven interactions
+
+**As an evaluator, I want authorized interactions monitored without fixed sleeps so that runtime evidence quality can be measured.**
+
+Tasks:
+
+1. Discover configured selectors.
+2. Attach evidence window.
+3. Execute authorized action.
+4. Wait on CDP beacon/DOM predicates with bounded timeout.
+5. Record attempted/executed/observed states.
+6. Handle authorized popup/new-tab targets.
+
+Exit:
+
+- No fixed `wait_for_timeout`.
+- Interaction beacon is attributed to its action.
+- Missing beacon becomes a failed/unknown XDR-lite check.
+
+#### PoC Story P6 — Authorized journeys
+
+**As an evaluator, I want configured journeys executed in isolated contexts so that multi-step CDP feasibility is known.**
+
+Tasks:
+
+1. Implement supported action dispatch.
+2. Apply authentication and consent configuration.
+3. Execute ordered steps.
+4. Correlate expected beacon.
+5. Record journey timing and result.
+
+Exit:
+
+- At least one representative journey completes.
+- Journey evidence appears separately in the report.
+
+#### PoC Story P7 — XDR-lite comparison and report
+
+**As a decision maker, I want a concise evidence report so that the full implementation receives a GO or NO-GO decision.**
+
+Tasks:
+
+1. Compare required data-layer paths.
+2. Compare beacon patterns and parameters.
+3. Compare interaction expectations.
+4. Compare journey expectations.
+5. Calculate coverage/performance summaries.
+6. Apply lite completeness rules.
+7. Write deterministic JSON.
+
+Exit:
+
+- Report conforms to the lite schema.
+- No credentials appear in output.
+- Every failure has page/journey/check context.
+
+### PoC execution sequence
+
+```text
+P1 browser lifecycle
+    |
+    v
+P2 rendered BFS
+    |
+    v
+P3 bounded page concurrency
+    |
+    v
+P4 network + data layers
+    |
+    v
+P5 interactions
+    |
+    v
+P6 journeys
+    |
+    v
+P7 XDR-lite report
+```
+
+Complete and review one PoC story before adding the next.
+
+### Required PoC scenarios
+
+Run against authorized deterministic sites containing:
+
+1. Static multi-level links.
+2. JavaScript-created links.
+3. SPA route transitions.
+4. Duplicate and tracking-parameter URLs.
+5. Adobe `/b/ss/` beacon.
+6. GA4 `g/collect` beacon.
+7. AEP Edge request if available.
+8. Data-layer values before and after interaction.
+9. CTA that opens a popup/new tab.
+10. Form or search journey explicitly authorized for testing.
+11. Page with no matching beacon.
+12. Failed/unreachable seed.
+
+### Performance experiment matrix
+
+Use the same site and URL inventory for each run:
+
+| Run | Queued workers | Domain concurrency | Purpose |
+|---|---:|---:|---|
+| A | 1 | 1 | Sequential baseline |
+| B | 5 | 3 | Low parallelism |
+| C | 20 | 3 | Queue overhead with safe domain load |
+| D | 20 | 10 | Higher concurrency on an owned fixture only |
+| E | 50 | approved maximum | Stress test on an owned fixture only |
+
+For each run record:
+
+- total duration
+- crawl duration
+- analysis duration
+- pages per minute
+- p50/p95 page duration
+- peak observed concurrency
+- browser/context failures
+- contexts created/closed
+- beacon capture totals
+- XDR-lite result differences
+
+Do not run high-concurrency experiments against an unapproved customer production domain.
+
+### PoC GO/NO-GO criteria
+
+GO requires:
+
+- One Chromium launch for the run.
+- Browser/context lifecycle completes without leaked contexts in the agreed test set.
+- Rendered multi-level and SPA fixture URLs are discovered.
+- Frontier terminates correctly.
+- Adobe and Google golden beacons are captured with required parameters/bodies.
+- AEP request capture passes when an AEP fixture is supplied.
+- Required data-layer values are collected.
+- Authorized interaction evidence is correlated correctly.
+- At least one authorized journey completes.
+- JSON report is complete and deterministic for the same fixture.
+- Parallel runs improve throughput without changing evidence results.
+- No fixed waits, Playwright, httpx, sitemap crawling, print/log statements, or production imports are present.
+
+Conditional GO:
+
+- Core evidence works but one optional capability such as proxy authentication, popup attribution, or AEP fixture coverage needs a Phase 0 spike.
+- The limitation is explicit in the report and architecture decision record.
+
+NO-GO:
+
+- Mandatory beacon bodies cannot be captured reliably.
+- Rendered BFS cannot discover the golden fixture routes.
+- Context isolation or cleanup is unreliable.
+- Evidence changes materially with concurrency.
+- Browser crashes prevent completion at safe concurrency.
+- Interaction evidence cannot be attributed.
+- The generated report cannot distinguish checked, failed, and unknown scope.
+
+### How the PoC reduces risk in the full plan
+
+| PoC result | Full-plan impact |
+|---|---|
+| Browser lifecycle and version data | Phase 0 architecture decision and Phase 2 supervisor sizing |
+| Rendered BFS result | Phase 3 crawler design and URL-policy fixtures |
+| Concurrency measurements | Phase 4 worker count and domain limits |
+| Beacon/data-layer evidence | Phase 2 collectors and Phase 5 evidence parity |
+| Interaction results | Phase 5 inventory/action-engine scope |
+| Journey results | Phase 5 journey schema and safety requirements |
+| XDR-lite checks | Phase 6 ExactValidation adapter inputs |
+| Report/coverage fields | Phase 1 ledger schema and Phase 7 UX summary |
+| Failures and limitations | Phase 0 GO/NO-GO decisions and later acceptance gates |
+
+### PoC deliverables
+
+- `experiments/cdp-arch/cdp_main.py`
+- One or more redacted `cdp_input.json` examples as runtime artifacts
+- `cdp_report.json` from each experiment profile
+- A short PoC decision record added to the report’s `poc` section:
+  - `decision`: `go`, `conditional_go`, or `no_go`
+  - `proven_capabilities`
+  - `unproven_capabilities`
+  - `blocking_findings`
+  - `recommended_phase_0_actions`
+
+### PoC Cursor handoff prompt
+
+```text
+Repository: e:\TrueMeasure\Acclerator-XDR-Web-App
+
+Implement only PoC Story <P1-P7> from the Pre-Phase-0 PoC section in:
+e:\TrueMeasure\CDP_SCAN_IMPLEMENTATION_PLAN.md
+
+Work only under:
+e:\TrueMeasure\Acclerator-XDR-Web-App\experiments\cdp-arch
+
+Do not change any production TrueMeasure file or any phase in the implementation plan.
+Use nodriver only. Do not use Playwright, Celery, Redis, httpx, or sitemap crawling.
+Keep cdp_main.py to one class and one public module-level function.
+Use module-level imports only.
+Do not add nested functions, try/except, comments, print calls, or logging.
+Use DOMContentLoaded and CDP Network events with bounded asyncio waits.
+Use one long-lived Chromium and isolated context/tab per page.
+Stop after the selected PoC story and report the generated JSON evidence.
+```
+
+---
 
 ## Phase 0 — Baseline, Safety, and Contract Freeze
 
@@ -1819,26 +2752,16 @@ Tests:
 
 ### Epic E9 — Deliver fast deployed-container assessment
 
-The product label remains **Tag Scan**. Internally and in explanatory UI, define it as a deployed-container artifact assessment. Public Adobe Launch, GTM, and recoverable AEP Web SDK deployment artifacts are sufficient for the approved initial scope, provided ambiguous and unsupported constructs are visible and never silently treated as matching configuration.
-
-### Tag Scan explanation
-
-Tag Scan is the fastest of the three scan types because it does not try to browse the whole site and prove runtime behaviour page by page. Instead, it inspects the public tag-container artifacts that a live site exposes, such as Adobe Launch libraries, GTM container files, or recoverable AEP Web SDK deployment artifacts, and compares the recoverable configuration against the customer XDR.
-
-This scan is designed for questions like: "Is the expected container deployed?", "Which rules, tags, variables, and data elements are present?", and "Which XDR items appear to be mapped, missing, ambiguous, or unsupported in the deployed configuration?" It is a configuration assessment, not a runtime proof engine.
-
-That distinction matters. Tag Scan can confirm that a rule or tag appears in the deployed container, but it cannot guarantee that the rule actually fired on every live page, under every consent state, route, interaction, or journey. Runtime proof remains the responsibility of Deep Scan and Page Scan, which execute browser interactions and validate observed evidence.
-
-For the initial implementation, Tag Scan should favor speed, transparency, and explicit limitations. It should fetch the primary public container or recoverable deployment artifact, follow only the referenced files needed to interpret it, parse what is recoverable with confidence metadata, and clearly surface anything missing, unreadable, unsupported, or ambiguous. The result should help users quickly understand deployed tagging configuration without overstating certainty.
+The product label remains **Tag Scan**. Internally and in explanatory UI, define it as a deployed-container artifact assessment. Public Adobe/GTM artifacts are sufficient for the approved initial scope, provided ambiguous and unsupported constructs are visible and never silently treated as matching configuration.
 
 #### Story E9-S1 — Container discovery
 
-**As a user, I want TrueMeasure to locate the deployed Adobe/GTM container or AEP Web SDK deployment signals so that it can assess configuration quickly.**
+**As a user, I want TrueMeasure to locate the deployed Adobe/GTM container so that it can assess configuration quickly.**
 
 Tasks:
 
 1. Perform minimal CDP page load where static HTML is insufficient.
-2. Detect Adobe Launch, GTM, standalone Alloy, and related deployment URLs/IDs.
+2. Detect Adobe Launch, GTM, and related container URLs/IDs.
 3. Record source page, environment hints, URL, fetch time, and checksum.
 4. Follow referenced public chunks within strict limits.
 
@@ -1892,41 +2815,7 @@ Files:
 - New `backend/core/audit/tag_scan/gtm_parser.py`
 - Tests `backend/tests/test_gtm_tag_parser.py`
 
-#### Story E9-S4 — AEP Web SDK deployment parser
-
-**As a tagging specialist, I want recoverable AEP Web SDK configuration assessed from deployed artifacts so that Web SDK mappings can be checked without claiming runtime proof.**
-
-Supported deployment patterns:
-
-- AEP Web SDK delivered through Adobe Launch / Tags
-- standalone Alloy script deployments
-- hybrid deployments where recoverable configuration is split across public artifacts
-
-Extract where recoverable:
-
-- Alloy presence and version hints
-- datastream ID
-- org ID
-- edge domain / configuration hints
-- Launch-hosted Web SDK extension configuration
-- recoverable `sendEvent`, consent, and identity-related configuration markers
-- recoverable XDM/event-type literals
-- referenced chunks or module relationships needed to explain confidence
-
-Rules:
-
-- Do not claim that a recoverable artifact proves an Edge request fired on a live page.
-- Treat runtime-only configuration, custom code, and opaque minified constructs as ambiguous or unsupported.
-- Reuse Adobe Launch parser output when Web SDK is delivered through Launch rather than duplicating parsing responsibility.
-- Version the parser and record confidence and source location for every mapped item.
-
-Files:
-
-- New `backend/core/audit/tag_scan/aep_parser.py`
-- Update `backend/core/audit/tag_scan/service.py`
-- Tests `backend/tests/test_aep_tag_parser.py`
-
-#### Story E9-S5 — Container-to-XDR mapper
+#### Story E9-S4 — Container-to-XDR mapper
 
 **As a tagging specialist, I want every XDR item classified against the deployed container so that missing configuration is obvious.**
 
@@ -1944,7 +2833,7 @@ Files:
 - New `backend/core/audit/tag_scan/service.py`
 - Tests `backend/tests/test_tag_scan_xdr_mapper.py`
 
-#### Story E9-S6 — Tag Scan verification and UI
+#### Story E9-S5 — Tag Scan verification and UI
 
 Completeness requires:
 
@@ -1962,7 +2851,6 @@ Show:
 
 - container files checked
 - rules/tags found
-- AEP Web SDK configuration signals found
 - XDR items matched
 - missing items
 - items needing manual review
@@ -1975,7 +2863,7 @@ Files:
 
 Tests:
 
-- Golden Adobe, GTM, and AEP Web SDK fixtures.
+- Golden Adobe and GTM fixtures.
 - Corrupt/changed format.
 - Missing referenced chunk.
 - XDR mapped/missing/ambiguous.
