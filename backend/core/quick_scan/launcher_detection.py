@@ -154,7 +154,12 @@ async def _detect_launchers_cdp(url: str, timeout_ms: int) -> Dict[str, Any]:
         await asyncio.sleep(1)
         js_check = await page.evaluate(_JS_CHECK)
         if not isinstance(js_check, dict):
-            js_check = {}
+            try:
+                from core.browser.cdp_page_adapter import coerce_evaluate_object
+
+                js_check = coerce_evaluate_object(js_check)
+            except Exception:
+                js_check = {}
         network = _classify_requests(request_urls)
         return _build_result(request_urls=request_urls, js_check=js_check, network=network)
 
@@ -197,7 +202,12 @@ async def _detect_launchers_playwright(url: str, timeout_ms: int) -> Dict[str, A
 
         js_check = await page.evaluate(_JS_CHECK)
         if not isinstance(js_check, dict):
-            js_check = {}
+            try:
+                from core.browser.cdp_page_adapter import coerce_evaluate_object
+
+                js_check = coerce_evaluate_object(js_check)
+            except Exception:
+                js_check = {}
         network = _classify_requests(request_urls)
         return _build_result(request_urls=request_urls, js_check=js_check, network=network)
     finally:

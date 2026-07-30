@@ -532,11 +532,25 @@ class QuickAnalyticsScanService:
         logger.debug("Phase 3: Checking JavaScript objects for analytics...")
         js_check = await self.page.evaluate(JS_OBJECTS_EVAL)
         if not isinstance(js_check, dict):
-            logger.warning(
-                "Quick scan JS object check returned %r; treating as empty dict",
-                type(js_check).__name__,
-            )
-            js_check = {}
+            try:
+                from core.browser.cdp_page_adapter import coerce_evaluate_object
+
+                coerced = coerce_evaluate_object(js_check)
+            except Exception:
+                coerced = {}
+            if coerced:
+                logger.warning(
+                    "Quick scan JS object check returned %r; coerced to dict with %s keys",
+                    type(js_check).__name__,
+                    len(coerced),
+                )
+                js_check = coerced
+            else:
+                logger.warning(
+                    "Quick scan JS object check returned %r; treating as empty dict",
+                    type(js_check).__name__,
+                )
+                js_check = {}
 
         if scan_session_id:
             scan_status_manager.update_progress(
