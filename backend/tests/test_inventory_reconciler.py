@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
 from core.audit.deep_scan.inventory_reconciler import reconcile_inventory
+from core.audit.deep_scan.inventory_reconciler import collect_seed_inventory
 
 
 def test_reconcile_prefers_rendered_then_appends_orphan_seeds():
@@ -51,3 +56,19 @@ def test_reconcile_drops_cross_domain_seeds():
     )
     assert "https://evil.com/x" not in result.urls
     assert "https://example.com/ok" in result.urls
+
+
+@pytest.mark.asyncio
+async def test_collect_seed_inventory_includes_sitemap_and_inventory_seeds():
+    with patch(
+        "core.audit.deep_scan.inventory_reconciler._discover_sitemap_seed_urls",
+        new_callable=AsyncMock,
+        return_value=["https://example.com/sitemap-only", "https://evil.com/x"],
+    ):
+        sources = await collect_seed_inventory(
+            entry_url="https://example.com/",
+            inventory_seeds=["https://example.com/promo"],
+        )
+    assert sources["entry"] == ["https://example.com/"]
+    assert sources["inventory_seeds"] == ["https://example.com/promo"]
+    assert sources["sitemap"] == ["https://example.com/sitemap-only"]

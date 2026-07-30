@@ -45,7 +45,7 @@ def test_orchestrate_and_scan_page_eager(monkeypatch):
         args=["eager-sess", 1, "", "https://example.com/"],
     ).get()
     assert page["ok"] is True
-    assert page["status"] == "completed_stub"
+    assert page["status"] == "completed"
 
     page2 = audit_tasks.scan_page_task.apply(
         args=["eager-sess", 1, "", "https://example.com/about"],
@@ -69,3 +69,31 @@ def test_discover_urls_task_eager(monkeypatch):
     assert out["ok"] is True
     assert "https://example.com/" in out["urls"]
     assert "https://example.com/promo" in out["urls"]
+    assert out["enqueued"] >= 1
+
+
+def test_aggregate_waits_until_ledger_drained(monkeypatch):
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    from core.jobs import audit_tasks
+
+    monkeypatch.setattr(audit_tasks, "durable_orchestration_enabled", lambda: True)
+    audit_tasks.orchestrate_deep_scan_task.apply(
+        args=["eager-sess", 1, "https://example.com/"],
+        kwargs={"urls": ["https://example.com/", "https://example.com/about"]},
+    ).get()
+    out = audit_tasks.aggregate_scan_task.apply(args=["eager-sess", 1]).get()
+    assert out["ok"] is False
+    assert out["reason"] == "ledger_not_drained"
+
+
+def test_scan_page_honors_cancellation(monkeypatch):
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    from core.jobs import audit_tasks
+
+    monkeypatch.setattr(audit_tasks, "durable_orchestration_enabled", lambda: True)
+    monkeypatch.setattr(audit_tasks, "is_cancel_requested", lambda session_id: True)
+    out = audit_tasks.scan_page_task.apply(
+        args=["eager-sess", 1, "", "https://example.com/"],
+    ).get()
+    assert out["ok"] is False
+    assert out["reason"] == "cancelled"

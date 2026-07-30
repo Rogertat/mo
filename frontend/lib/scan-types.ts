@@ -33,9 +33,9 @@ export const SCAN_TYPE_OPTIONS: ScanTypeOption[] = [
     value: SCAN_TYPE_PAGE,
     title: "Page Scan",
     description:
-      "Runtime audit of selected page(s) or the full site. You choose which interactions to validate.",
-    duration: "~2 – 60+ mins",
-    evidenceHint: "Current / up to 5 / full site · browser interaction evidence",
+      "Runtime audit of selected pages only. You choose which interactions to validate.",
+    duration: "~2 – 10 mins",
+    evidenceHint: "1 to 5 selected pages · browser interaction evidence",
   },
   {
     value: SCAN_TYPE_DEEP,
@@ -61,7 +61,7 @@ export function scanTypeAutoSelectsInteractions(scanType: ScanType): boolean {
   return scanType === SCAN_TYPE_DEEP
 }
 
-export type PageScanMode = "single" | "manual_entry" | "all"
+export type PageScanMode = "single" | "manual_entry"
 
 /** Legacy audit_depth value paired with each scan type for backend compatibility. */
 export function auditDepthForScanType(
@@ -71,7 +71,6 @@ export function auditDepthForScanType(
   if (scanType === SCAN_TYPE_TAG) return "single"
   if (scanType === SCAN_TYPE_PAGE) {
     if (pageMode === "manual_entry") return "manual_entry"
-    if (pageMode === "all") return "all"
     return "single"
   }
   return "all"

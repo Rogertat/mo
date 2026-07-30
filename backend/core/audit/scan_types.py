@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Literal, Optional, TYPE_CHECKING
+from urllib.parse import urlparse
 
 if TYPE_CHECKING:
     from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
@@ -47,7 +48,7 @@ def resolve_target_url(request: "AnalyticsPresenceAuditRequest | object") -> str
     return resolved
 
 
-def _effective_page_urls(request: "AnalyticsPresenceAuditRequest | object") -> list[str]:
+def resolve_page_scan_urls(request: "AnalyticsPresenceAuditRequest | object") -> list[str]:
     from core.audit.issue_counting import normalize_audit_url
 
     urls = getattr(request, "urls", None) or []
@@ -70,6 +71,39 @@ def _effective_page_urls(request: "AnalyticsPresenceAuditRequest | object") -> l
         return []
 
 
+def _validate_page_scan_journeys(
+    request: "AnalyticsPresenceAuditRequest | object",
+    effective_urls: list[str],
+) -> None:
+    journeys = getattr(request, "journeys", None) or []
+    if len(journeys) > 1:
+        raise ValueError("page_scan supports at most one journey")
+    if not journeys:
+        return
+    journey = journeys[0] if isinstance(journeys[0], dict) else {}
+    allowed_domains = {
+        str(item).strip().lower()
+        for item in (journey.get("allowed_domains") or [])
+        if str(item).strip()
+    }
+    if allowed_domains:
+        for url in effective_urls:
+            if urlparse(url).netloc.lower() not in allowed_domains:
+                raise ValueError(
+                    "page_scan journey allowed_domains must include every selected URL"
+                )
+    risky_actions = {"submit", "purchase", "checkout", "login", "delete", "update_account"}
+    actions = journey.get("actions") or []
+    if any(
+        str((step or {}).get("action") or "").strip().lower() in risky_actions
+        for step in actions
+    ):
+        if not str(journey.get("test_identity_reference") or "").strip():
+            raise ValueError(
+                "page_scan state-changing journeys require test_identity_reference"
+            )
+
+
 def validate_scan_request(request: "AnalyticsPresenceAuditRequest | object") -> None:
     """Validate scan-type-specific request combinations."""
     scan_type = resolve_scan_type(request)
@@ -90,20 +124,12 @@ def validate_scan_request(request: "AnalyticsPresenceAuditRequest | object") -> 
         resolve_target_url(request)
 
     if scan_type == SCAN_TYPE_PAGE:
-        raw_depth = str(getattr(request, "audit_depth", None) or "single").strip().lower()
-        # Full-site Page Scan crawls from the entry URL (depth=all) — no explicit URL list required.
-        if raw_depth in {"all", "entire"}:
-            raw_url = getattr(request, "url", None)
-            raw_entry_url = getattr(request, "entry_url", None)
-            if not _non_blank(raw_url) and not _non_blank(raw_entry_url):
-                raise ValueError("page_scan full-site mode requires url or entry_url")
-            resolve_target_url(request)
-            return
-        effective_urls = _effective_page_urls(request)
+        effective_urls = resolve_page_scan_urls(request)
         if not effective_urls:
             raise ValueError("page_scan requires 1 to 5 URLs")
         if len(effective_urls) > 5:
             raise ValueError("page_scan supports at most 5 URLs")
+        _validate_page_scan_journeys(request, effective_urls)
 
 
 def resolve_effective_audit_depth(request: "AnalyticsPresenceAuditRequest | object") -> str:
@@ -114,9 +140,7 @@ def resolve_effective_audit_depth(request: "AnalyticsPresenceAuditRequest | obje
     if scan_type == SCAN_TYPE_DEEP:
         return "all"
     if scan_type == SCAN_TYPE_PAGE:
-        raw_depth = getattr(request, "audit_depth", None)
-        normalized = str(raw_depth or "single").strip().lower()
-        return normalized or "single"
+        return "single"
     raw_depth = getattr(request, "audit_depth", None)
     return str(raw_depth or "single").strip().lower() or "single"
 

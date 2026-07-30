@@ -62,22 +62,25 @@ class ExactValidationService:
     # Synthetic URL when no per-page payload exists (aligns with GTM validation service)
     GLOBAL_ISSUE_URL = "__global__"
 
-    def __init__(self, log_capture=None):
+    def __init__(self, log_capture=None, *, output_dir: str = "output"):
         self.summary = []
         self.negative_log = []
         self.log_capture = log_capture
+        self.output_dir = str(output_dir or "output")
         # Don't clean up files in constructor - this causes race conditions
         # Files will be cleaned up right before generation instead
+
+    def _output_path(self, filename: str) -> str:
+        return os.path.join(self.output_dir, filename)
 
     def _cleanup_previous_results(self):
         """Clean up previous validation result files to ensure fresh results"""
         try:
-            import os
-            output_dir = 'output'
             files_to_clean = ["summary_report.json", "final_Error_log1.json"]
+            os.makedirs(self.output_dir, exist_ok=True)
             
             for file_name in files_to_clean:
-                file_path = os.path.join(output_dir, file_name)
+                file_path = self._output_path(file_name)
                 if os.path.exists(file_path):
                     try:
                         os.remove(file_path)
@@ -643,9 +646,9 @@ class ExactValidationService:
         logging.error("Validation aborted: %s", issue)
         if self.log_capture:
             self.log_capture.add_log("ERROR: Validation could not complete: %s" % issue)
-        os.makedirs("output", exist_ok=True)
+        os.makedirs(self.output_dir, exist_ok=True)
         grouped = {"__validation__": [{"issue": issue}]}
-        with open("output/final_Error_log1.json", "w", encoding="utf-8") as f:
+        with open(self._output_path("final_Error_log1.json"), "w", encoding="utf-8") as f:
             json.dump(grouped, f, indent=2, ensure_ascii=False)
         data = {
             self.TOTAL_PAGES_KEY: str(count),
@@ -653,7 +656,7 @@ class ExactValidationService:
             self.PASSED_PAGES_KEY: "0",
         }
         self.summary.append(data)
-        with open("output/summary_report.json", "w", encoding="utf-8") as f:
+        with open(self._output_path("summary_report.json"), "w", encoding="utf-8") as f:
             json.dump(self.summary, f, indent=2, ensure_ascii=False)
         return {
             "total_pages": count,
@@ -702,8 +705,8 @@ class ExactValidationService:
                 passed_pages = max(0, denom - failed_pages)
 
             # Ensure output directory exists
-            os.makedirs('output', exist_ok=True)
-            with open("output/final_Error_log1.json", "w", encoding="utf-8") as f:
+            os.makedirs(self.output_dir, exist_ok=True)
+            with open(self._output_path("final_Error_log1.json"), "w", encoding="utf-8") as f:
                 json.dump(grouped_output, f, indent=2, ensure_ascii=False)
 
             print("SUCCESS: Grouped data saved to final_Error_log1.json")
@@ -723,7 +726,7 @@ class ExactValidationService:
             }
             self.summary.append(data)
 
-        with open("output/summary_report.json", "w", encoding="utf-8") as f:
+        with open(self._output_path("summary_report.json"), "w", encoding="utf-8") as f:
             json.dump(self.summary, f, indent=2, ensure_ascii=False)
 
         print("SUCCESS: Summary report saved to summary_report.json")
@@ -753,8 +756,8 @@ class CustomLogHandler(logging.Handler):
 custom_handler = CustomLogHandler()
 logger.addHandler(custom_handler)
 
-# Ensure output directory exists
-os.makedirs('output', exist_ok=True)
+# Ensure default output directory exists
+os.makedirs("output", exist_ok=True)
 
 # Step 2.8 — architecture §5 / Appendix F.3 preferred name
 ContractChecker = ExactValidationService

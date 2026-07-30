@@ -1,0 +1,99 @@
+"""Normalized CDP interaction inventory (Phase 5 / E5-S1).
+
+This layer persists discovered CDP interactions before execution so later action,
+evidence, and journey phases can reference a stable interaction record.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from typing import Any, Dict, Optional
+
+from core.interaction.cdp.locators import build_cdp_locator
+
+
+def build_cdp_inventory_id(
+    *,
+    page_url: str,
+    interaction_filter_key: str,
+    control: Optional[Dict[str, Any]] = None,
+    locator_value: str = "",
+) -> str:
+    """Stable identity for one discovered interaction candidate."""
+    control = control or {}
+    raw = "|".join(
+        [
+            str(page_url or "").strip(),
+            str(interaction_filter_key or "").strip().lower(),
+            str(control.get("tag") or "").strip().lower(),
+            str(control.get("selector") or locator_value or "").strip(),
+            str(control.get("dom_path") or "").strip(),
+            str(control.get("frame_path") or "").strip(),
+            str(control.get("shadow_path") or "").strip(),
+            str(control.get("href") or "").strip(),
+            str(control.get("text") or control.get("aria_label") or "").strip(),
+        ]
+    )
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+
+
+def build_cdp_inventory_item(
+    *,
+    page_url: str,
+    interaction_filter_key: str,
+    category: str,
+    action: str,
+    discovery_source: str,
+    control: Optional[Dict[str, Any]] = None,
+    metadata: Optional[Dict[str, Any]] = None,
+    title: str = "",
+    classification_confidence: float = 1.0,
+) -> Dict[str, Any]:
+    """Build one normalized interaction inventory item."""
+    control = dict(control or {})
+    metadata = dict(metadata or {})
+    locator = build_cdp_locator(control)
+    selector = str(locator.get("selector") or "").strip()
+    if selector and not metadata.get("selector"):
+        metadata["selector"] = selector
+        metadata["selector_unique"] = locator.get("selector_unique", True)
+        metadata["selector_source"] = locator.get("selector_source") or "cdp_discovery"
+
+    discovery_id = build_cdp_inventory_id(
+        page_url=page_url,
+        interaction_filter_key=interaction_filter_key,
+        control=control,
+        locator_value=selector,
+    )
+    label = str(
+        metadata.get("control_label")
+        or control.get("text")
+        or control.get("aria_label")
+        or title
+        or interaction_filter_key
+    ).strip()
+    limitations = []
+    if control.get("closed_shadow_root"):
+        limitations.append("closed_shadow_root")
+    if control.get("inaccessible_frame"):
+        limitations.append("inaccessible_frame")
+    return {
+        "discovery_id": discovery_id,
+        "page_url": str(page_url or "").strip(),
+        "interaction_filter_key": str(interaction_filter_key or "").strip().lower(),
+        "classification_confidence": float(classification_confidence or 0.0),
+        "classification_signals": {
+            "rule": "cdp_catalog_inventory",
+            "category": str(category or "").strip(),
+            "action": str(action or "").strip(),
+        },
+        "element": control,
+        "element_metadata": metadata,
+        "discovery_source": discovery_source,
+        "locator": locator,
+        "tracking_contract": None,
+        "region_path": list(control.get("region_path") or []),
+        "inventory_state": "discovered",
+        "title": str(title or label).strip(),
+        "limitations": limitations,
+    }

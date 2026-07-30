@@ -65,24 +65,60 @@ class DeepScanService:
         if cdp_deep_discovery_enabled() and nodriver_enabled():
             try:
                 inventory_seeds = list(getattr(request, "inventory_seeds", None) or [])
+                from core.audit.deep_scan.inventory_reconciler import (
+                    collect_seed_inventory,
+                    reconcile_inventory,
+                )
+                from core.audit.deep_scan.inventory_cache import get_inventory_cache
+
+                seed_sources = await collect_seed_inventory(
+                    entry_url=target_url,
+                    project_id=request.project_id,
+                    inventory_seeds=inventory_seeds or None,
+                    audit_logger=logger,
+                )
+                cache = get_inventory_cache()
+                cache_lookup = cache.lookup(
+                    entry_url=target_url,
+                    policy_version="url_policy_v1",
+                    sitemap_urls=seed_sources.get("sitemap") or (),
+                    inventory_seeds=seed_sources.get("inventory_seeds") or (),
+                )
+                if cache_lookup.hit and cache_lookup.seed_urls:
+                    seed_sources["historical"] = list(seed_sources.get("historical") or []) + list(
+                        cache_lookup.seed_urls
+                    )
+                frontier_seeds = []
+                for group in ("inventory_seeds", "sitemap", "historical"):
+                    frontier_seeds.extend(seed_sources.get(group) or [])
                 discovered = await discover_urls_cdp_bfs(
                     target_url,
                     audit_session_id=audit_session_id,
-                    seed_urls=inventory_seeds or None,
+                    seed_urls=frontier_seeds or None,
                 )
                 if discovered:
-                    from core.audit.deep_scan.inventory_reconciler import (
-                        reconcile_inventory,
-                    )
-
                     reconciled = reconcile_inventory(
                         entry_url=target_url,
                         rendered_urls=discovered,
-                        inventory_seeds=inventory_seeds or None,
+                        inventory_seeds=seed_sources.get("inventory_seeds") or None,
+                        sitemap_urls=seed_sources.get("sitemap") or None,
+                        historical_urls=seed_sources.get("historical") or None,
                         bfs_frontier_empty=True,
                     )
                     urls_for_audit = reconciled.urls
                     reconciliation_meta = reconciled.as_metadata()
+                    reconciliation_meta["inventory_cache"] = {
+                        "hit": cache_lookup.hit,
+                        "seeded_urls": len(cache_lookup.seed_urls),
+                        "invalidation_reason": cache_lookup.invalidation_reason,
+                    }
+                    cache.store(
+                        entry_url=target_url,
+                        policy_version="url_policy_v1",
+                        sitemap_urls=seed_sources.get("sitemap") or (),
+                        inventory_seeds=seed_sources.get("inventory_seeds") or (),
+                        discovered_urls=reconciled.urls,
+                    )
                     # Keep depth=all for scoring metadata, but pass explicit URLs so
                     # orchestrator does not re-crawl when interaction_scope is set.
                     discovery_source = "cdp_bfs"

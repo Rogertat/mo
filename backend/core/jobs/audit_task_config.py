@@ -6,9 +6,10 @@ Does not collide with deploy-recheck Celery in ``core.deploy.recheck_tasks``.
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Dict, Optional
 
 
 QUEUE_ORCHESTRATOR = "audit-orchestrator"
@@ -115,6 +116,10 @@ def page_ledger_key_prefix(session_id: str) -> str:
     return f"xdr:deep_page_ledger:{session_id}"
 
 
+def progress_snapshot_key(session_id: str) -> str:
+    return f"xdr:audit:progress_snapshot:{session_id}"
+
+
 def resolve_optional_redis_url() -> Optional[str]:
     for var in (
         "AUDIT_CELERY_BROKER_URL",
@@ -126,3 +131,64 @@ def resolve_optional_redis_url() -> Optional[str]:
         if value.startswith("redis://"):
             return value
     return None
+
+
+def _redis_client():
+    url = resolve_optional_redis_url()
+    if not url:
+        return None
+    import redis
+
+    return redis.from_url(url, decode_responses=True, socket_connect_timeout=2)
+
+
+def set_cancel_requested(session_id: str, *, ttl_seconds: int = 86400) -> bool:
+    client = _redis_client()
+    if client is None:
+        return False
+    try:
+        client.set(cancel_key(session_id), "1", ex=max(60, int(ttl_seconds)))
+        return True
+    except Exception:
+        return False
+
+
+def clear_cancel_requested(session_id: str) -> bool:
+    client = _redis_client()
+    if client is None:
+        return False
+    try:
+        client.delete(cancel_key(session_id))
+        return True
+    except Exception:
+        return False
+
+
+def is_cancel_requested(session_id: str) -> bool:
+    client = _redis_client()
+    if client is None:
+        return False
+    try:
+        return bool(client.exists(cancel_key(session_id)))
+    except Exception:
+        return False
+
+
+def persist_progress_snapshot(
+    session_id: str,
+    event: Dict[str, Any],
+    *,
+    ttl_seconds: int = 86400,
+) -> bool:
+    client = _redis_client()
+    if client is None:
+        return False
+    try:
+        client.set(
+            progress_snapshot_key(session_id),
+            json.dumps(event),
+            ex=max(60, int(ttl_seconds)),
+        )
+        return True
+    except Exception:
+        return False
