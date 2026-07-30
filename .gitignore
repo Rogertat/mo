@@ -95,3 +95,4 @@ tag_scan_poc/*
 gtm_tag_scan_poc/*
 
 image.png
+backend/venv1/Lib/site-packages/_black_version.pyi
