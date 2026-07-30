@@ -61,6 +61,7 @@ import {
 } from "@/lib/format-audit-duration"
 import { TagScanSummary } from "@/components/tag-scan-summary"
 import { DeepScanSummary } from "@/components/deep-scan-summary"
+import { PageScanSummary } from "@/components/page-scan-summary"
 import {
   buildTagScanTableRows,
   buildTagScanUrlGroups,
@@ -71,6 +72,7 @@ import {
   TAG_SCAN_TECHNICAL_FIX_LABEL,
 } from "@/lib/tag-scan-results"
 import { isDeepScanAuditData } from "@/lib/deep-scan-results"
+import { isPageScanAuditData } from "@/lib/page-scan-results"
 import {
   enrichAuditRow,
   getMistrackedDetailDisplay,
@@ -2204,6 +2206,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     () => isDeepScanAuditData(auditData),
     [auditData]
   )
+  const isPageScanAudit = React.useMemo(
+    () => isPageScanAuditData(auditData),
+    [auditData]
+  )
 
   const handleDownloadDeepScanPartial = React.useCallback(() => {
     if (!auditData) return
@@ -2280,6 +2286,48 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       setRetryingDeepScanPages(false)
     }
   }, [auditSessionId, auditData, retryingDeepScanPages, toast])
+
+  const handleDownloadPageScanPartial = React.useCallback(() => {
+    if (!auditData) return
+    try {
+      const requestedUrls = Array.isArray(
+        (auditData as { technical_details?: { requested_urls?: unknown[] } })
+          ?.technical_details?.requested_urls
+      )
+        ? (
+            (auditData as { technical_details?: { requested_urls?: unknown[] } })
+              .technical_details?.requested_urls || []
+          ).length
+        : 0
+      const exportData = transformAuditData(
+        auditData,
+        scenariosForDisplay || [],
+        categoryIssues,
+        getSourceUrlForScenario,
+        Math.max(1, requestedUrls),
+        (scenariosForDisplay || []).length
+      )
+      const blob = generateCSVReport(exportData)
+      const filename = generateFilename(
+        String(auditData.url || "page-scan"),
+        "csv"
+      ).replace(/\.csv$/i, "-partial.csv")
+      downloadFile(blob, filename)
+    } catch (error) {
+      console.error("Page Scan partial export failed:", error)
+      toast({
+        title: "Failed to download partial results",
+        description: "Please try again.",
+        variant: "destructive",
+      })
+    }
+  }, [
+    auditData,
+    scenariosForDisplay,
+    categoryIssues,
+    getSourceUrlForScenario,
+    toast,
+  ])
 
   const urlGroups = React.useMemo(() => {
     if (isTagScanAudit && auditData) {
@@ -4643,6 +4691,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         />
       ) : null}
 
+      {isPageScanAudit && auditData ? (
+        <PageScanSummary
+          audit={auditData}
+          onDownloadPartial={handleDownloadPageScanPartial}
+        />
+      ) : null}
+
       {/* CMS connect dialog — replaced by GTM deploy configuration */}
       {/* <AuditCmsConnectDialog ... /> */}
 
@@ -5340,7 +5395,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       </div>
 
       {/* Deep Scan summary already shows rich coverage; keep chip grid for other scan types. */}
-      {!isDeepScanAudit ? <AuditCoverageSummary audit={auditData} /> : null}
+      {!isDeepScanAudit && !isPageScanAudit ? <AuditCoverageSummary audit={auditData} /> : null}
 
       {/* Row 2: Issue Summary */}
       <div className="mb-4 space-y-4">

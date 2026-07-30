@@ -18,6 +18,7 @@ import {
 import { normalizeAuditUrl } from '@/lib/audit-url-normalize';
 import { buildTagScanExportSummary } from '@/lib/tag-scan-results';
 import { buildDeepScanExportSummary } from '@/lib/deep-scan-results';
+import { buildPageScanExportSummary } from '@/lib/page-scan-results';
 
 /** Scenario ID to business impact (non-technical). Explains consequences if issue not fixed. */
 const SCENARIO_BUSINESS_IMPACT: Record<string, string> = {
@@ -217,6 +218,22 @@ export interface AuditExportData {
       url?: string;
       reason?: string;
       message?: string;
+    }>;
+    partialWarning: string | null;
+  };
+  pageScan?: {
+    completenessStatus: string;
+    completenessLabel: string;
+    validationStatus: string;
+    validationLabel: string;
+    disclaimer: string;
+    urlsDeclared: number | null;
+    urlsChecked: number | null;
+    urlsFailed: number | null;
+    pageRows: Array<{
+      url: string;
+      status: string;
+      scenarioCount?: number | null;
     }>;
     partialWarning: string | null;
   };
@@ -508,6 +525,7 @@ export function transformAuditData(
 
   const tagScan = buildTagScanExportSummary(auditData);
   const deepScan = buildDeepScanExportSummary(auditData);
+  const pageScan = buildPageScanExportSummary(auditData);
 
   return {
     header: {
@@ -538,6 +556,7 @@ export function transformAuditData(
     },
     tagScan: tagScan ?? undefined,
     deepScan: deepScan ?? undefined,
+    pageScan: pageScan ?? undefined,
   };
 }
 
@@ -898,6 +917,33 @@ export function generateCSVReport(data: AuditExportData): Blob {
     }
     csvData.push(`Disclaimer,${q(data.deepScan.disclaimer)}`);
   }
+  if (data.pageScan) {
+    csvData.push('');
+    csvData.push('=== PAGE SCAN COVERAGE (SELECTED PAGES ONLY) ===');
+    if (data.pageScan.partialWarning) {
+      csvData.push(`Warning,${q(data.pageScan.partialWarning)}`);
+    }
+    csvData.push(`Completeness,${q(data.pageScan.completenessLabel)}`);
+    csvData.push(`Validation,${q(data.pageScan.validationLabel)}`);
+    if (data.pageScan.urlsDeclared != null) {
+      csvData.push(`Pages selected,${data.pageScan.urlsDeclared}`);
+    }
+    if (data.pageScan.urlsChecked != null) {
+      csvData.push(`Pages checked,${data.pageScan.urlsChecked}`);
+    }
+    if (data.pageScan.urlsFailed != null) {
+      csvData.push(`Pages could not check,${data.pageScan.urlsFailed}`);
+    }
+    csvData.push(`Disclaimer,${q(data.pageScan.disclaimer)}`);
+    if (data.pageScan.pageRows?.length) {
+      csvData.push('Page URL,Status,Checks');
+      data.pageScan.pageRows.forEach((row) => {
+        csvData.push(
+          `${q(row.url)},${q(row.status)},${row.scenarioCount != null ? row.scenarioCount : ''}`
+        );
+      });
+    }
+  }
   csvData.push('');
 
   // Group data by URL
@@ -1044,6 +1090,35 @@ export function generateXLSXReport(data: AuditExportData): Blob {
       ]);
     }
     summaryData.push(['Disclaimer', data.deepScan.disclaimer]);
+  }
+  if (data.pageScan) {
+    summaryData.push([]);
+    summaryData.push(['=== PAGE SCAN COVERAGE (SELECTED PAGES ONLY) ===']);
+    if (data.pageScan.partialWarning) {
+      summaryData.push(['Warning', data.pageScan.partialWarning]);
+    }
+    summaryData.push(['Completeness', data.pageScan.completenessLabel]);
+    summaryData.push(['Validation', data.pageScan.validationLabel]);
+    if (data.pageScan.urlsDeclared != null) {
+      summaryData.push(['Pages selected', data.pageScan.urlsDeclared]);
+    }
+    if (data.pageScan.urlsChecked != null) {
+      summaryData.push(['Pages checked', data.pageScan.urlsChecked]);
+    }
+    if (data.pageScan.urlsFailed != null) {
+      summaryData.push(['Pages could not check', data.pageScan.urlsFailed]);
+    }
+    summaryData.push(['Disclaimer', data.pageScan.disclaimer]);
+    if (data.pageScan.pageRows?.length) {
+      summaryData.push(['Page URL', 'Status', 'Checks']);
+      data.pageScan.pageRows.forEach((row) => {
+        summaryData.push([
+          row.url,
+          row.status,
+          row.scenarioCount != null ? row.scenarioCount : '',
+        ]);
+      });
+    }
   }
 
   const summarySheet = XLSX.utils.aoa_to_sheet(summaryData);

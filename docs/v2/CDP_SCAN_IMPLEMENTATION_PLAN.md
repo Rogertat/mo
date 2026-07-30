@@ -84,7 +84,7 @@ Deep-first is higher risk than a Page-first vertical slice. To keep it practical
 | Phase 5 — Deep Scan interaction and journey execution | **NOT STARTED** | CDP interaction parity tested | `journey_runner` tested only; opt-in `cdp_slice` ≠ this phase |
 | Phase 6 — Deep Scan aggregation and verification | **NOT STARTED** | Completeness and validation gates tested | `audit_aggregator`, `exact_validation_adapter` exist; **unwired** on finish path |
 | Phase 7 — Deep Scan UI and enterprise hardening | **COMPLETE (code)** | Synthetic 50/200/800 templates + UI/retry; measured SLA still operator/ADR | Deep Scan summary, progress, cancel/retry, exports, inventory cache line |
-| Phase 8 — Page Scan | **PARTIAL** | Five-URL runtime scan accepted | `PageScanService` + wizard **done**; still delegates to `AuditOrchestrator` |
+| Phase 8 — Page Scan | **COMPLETE (code)** | Five-URL CDP path without BFS/orchestrator; UI + E2E | `PageScanService` CDP direct + `page-scan-summary` |
 | Phase 9 — Tag Scan | **DONE** | Public-container assessment accepted | Full pipeline + TS-0→TS-7 verification |
 | Phase 10 — Full migration and retirement | **NOT STARTED** | Backend Playwright removed after sign-off | Playwright remains default |
 

@@ -409,8 +409,11 @@ Run gate: `.\backend\scripts\run_phase7_test_gate.ps1`
 - One failed URL → partial status, not false "complete".
 - Playwright E2E for Page Scan flow.
 
-- [ ] Step 27 complete
-- [ ] Step 28 complete
+- [x] Step 27 complete (`PageScanService` CDP direct path; no `AuditOrchestrator` / BFS)
+- [x] Step 28 complete (page-scan summary UI, per-page coverage, export, E2E spec)
+
+Run gate: `.\backend\scripts\run_phase8_test_gate.ps1`  
+Optional E2E: `cd frontend; npx playwright test e2e/page-scan-results.spec.ts`
 
 ---
 
@@ -552,16 +555,16 @@ Can run anytime after Tag Scan TS-7. Does not block Deep/Page.
 | G-074 | 50/200/800-page acceptance benchmarks |
 | G-075 | Coverage in CSV/XLSX exports |
 
-### Phase 8 — Page Scan (5 open)
+### Phase 8 — Page Scan (closed)
 
 | ID | Gap |
 |----|-----|
-| G-080 | Dedicated CDP pipeline (no orchestrator) |
-| G-081 | Skip BFS and Redis frontier |
-| G-082 | `page-scan-results.ts` + `page-scan-summary.tsx` |
-| G-083 | Per-page coverage UI |
-| G-084 | Optional bounded journey |
-| G-085 | Page Scan Playwright E2E |
+| G-080 | Dedicated CDP pipeline (no orchestrator) — DONE |
+| G-081 | Skip BFS and Redis frontier — DONE |
+| G-082 | `page-scan-results.ts` + `page-scan-summary.tsx` — DONE |
+| G-083 | Per-page coverage UI — DONE |
+| G-084 | Optional bounded journey — DONE |
+| G-085 | Page Scan Playwright E2E — DONE |
 
 ### Phase 10 — Playwright retirement (6 open)
 
@@ -681,7 +684,7 @@ Phase 4  [ ] Step 16 [ ] Step 17 [ ] Step 18 [ ] Step 19
 Phase 5  [ ] Step 20 [ ] Step 21
 Phase 6  [ ] Step 22 [ ] Step 23
 Phase 7  [x] Step 24 [x] Step 25 [x] Step 26
-Phase 8  [ ] Step 27 [ ] Step 28
+Phase 8  [x] Step 27 [x] Step 28
 Phase 10 [ ] Step 29 [ ] Step 30
 
 DONE: Step 1 (docs), Phase 9 Tag Scan (product + verification)

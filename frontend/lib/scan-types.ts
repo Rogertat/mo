@@ -33,7 +33,7 @@ export const SCAN_TYPE_OPTIONS: ScanTypeOption[] = [
     value: SCAN_TYPE_PAGE,
     title: "Page Scan",
     description:
-      "Runtime audit of selected pages only. You choose which interactions to validate.",
+      "Runtime audit of up to five selected pages only — no site-wide crawl.",
     duration: "~2 – 10 mins",
     evidenceHint: "1 to 5 selected pages · browser interaction evidence",
   },

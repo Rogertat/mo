@@ -162,12 +162,12 @@ Status: **OPEN** = not done | **PARTIAL** = scaffold exists, not wired | **DONE*
 
 | ID | Gap | Status | Phase |
 |----|-----|--------|-------|
-| G-080 | Dedicated ≤5-URL CDP pipeline (no `AuditOrchestrator`) | OPEN | 8 |
-| G-081 | Page Scan skips BFS and Redis frontier | OPEN | 8 |
-| G-082 | `page-scan-results.ts` + `page-scan-summary.tsx` | OPEN | 8 |
-| G-083 | Per-page coverage UI | OPEN | 8 |
-| G-084 | Optional bounded journey for Page Scan | OPEN | 8 |
-| G-085 | Page Scan Playwright E2E flow | OPEN | 8 |
+| G-080 | Dedicated ≤5-URL CDP pipeline (no `AuditOrchestrator`) | DONE | 8 |
+| G-081 | Page Scan skips BFS and Redis frontier | DONE | 8 |
+| G-082 | `page-scan-results.ts` + `page-scan-summary.tsx` | DONE | 8 |
+| G-083 | Per-page coverage UI | DONE | 8 |
+| G-084 | Optional bounded journey for Page Scan | DONE (≤1 journey; existing contract) | 8 |
+| G-085 | Page Scan Playwright E2E flow | DONE (`e2e/page-scan-results.spec.ts`) | 8 |
 
 **Already partial:** `PageScanService` + `ScanRouter` routing, frontend URL picker wizard
 
