@@ -2029,6 +2029,102 @@ def _execute_gtm_implementation_with_db_update(
         db.close()
 
 
+def _resolve_gtm_heal_context_from_config(config: AutotagConfigureDB) -> Dict[str, Any]:
+    """Reconstruct heal_context for post-heal proof from stored config state."""
+    heal_context: Dict[str, Any] = {}
+
+    raw_completion = config.completion_details if isinstance(config.completion_details, dict) else {}
+    stored_ctx = raw_completion.get("heal_context")
+    if isinstance(stored_ctx, dict) and stored_ctx:
+        heal_context.update(stored_ctx)
+    for key in ("row_keys", "scenario_ids", "heal_rows", "heal_url", "url"):
+        if key not in heal_context and raw_completion.get(key) is not None:
+            heal_context[key] = raw_completion.get(key)
+
+    try:
+        schema = json.loads(config.auto_tag_schema_details or "{}")
+    except (json.JSONDecodeError, TypeError):
+        schema = {}
+    history = schema.get("gtm_heal_history") if isinstance(schema, dict) else None
+    impl_id = str(config.implementation_id or raw_completion.get("implementation_id") or "").strip()
+    if isinstance(history, list):
+        for item in reversed(history):
+            if not isinstance(item, dict):
+                continue
+            item_impl = str(item.get("implementation_id") or "").strip()
+            if impl_id and item_impl and item_impl != impl_id:
+                continue
+            if int(item.get("config_id") or 0) not in (0, int(config.id or 0)):
+                if impl_id and item_impl != impl_id:
+                    continue
+            manifest = item.get("deploy_manifest")
+            if isinstance(manifest, dict):
+                ctx = manifest.get("heal_context")
+                if isinstance(ctx, dict) and ctx:
+                    for k, v in ctx.items():
+                        heal_context.setdefault(k, v)
+            row_keys = item.get("row_keys")
+            if row_keys and not heal_context.get("row_keys"):
+                heal_context["row_keys"] = list(row_keys)
+            if heal_context.get("row_keys") or heal_context.get("heal_rows"):
+                break
+
+    try:
+        impl_results = (
+            json.loads(config.implementation_results) if config.implementation_results else {}
+        )
+    except (json.JSONDecodeError, TypeError):
+        impl_results = {}
+    results = impl_results.get("results") if isinstance(impl_results, dict) else {}
+    if isinstance(results, dict):
+        deploy_manifest = results.get("deploy_manifest")
+        if isinstance(deploy_manifest, dict):
+            ctx = deploy_manifest.get("heal_context")
+            if isinstance(ctx, dict) and ctx:
+                for k, v in ctx.items():
+                    heal_context.setdefault(k, v)
+
+    if impl_id and not heal_context.get("implementation_id"):
+        heal_context["implementation_id"] = impl_id
+    return heal_context
+
+
+def _persist_gtm_completion_details(
+    config_id: int,
+    *,
+    implementation_id: str,
+    heal_context: Dict[str, Any],
+    completion: Dict[str, Any],
+) -> None:
+    """Seed ``completion_details`` so ``/gtm/heal-runtime-proof`` can verify after publish."""
+    from database import DatabaseSessionManager
+
+    with DatabaseSessionManager() as db:
+        config = db.get(AutotagConfigureDB, config_id)
+        if not config:
+            return
+        prior = config.completion_details if isinstance(config.completion_details, dict) else {}
+        heal_url = str(completion.get("heal_url") or heal_context.get("heal_url") or "").strip()
+        config.completion_details = {
+            **prior,
+            "flow": "gtm_heal",
+            "implementation_id": str(implementation_id or ""),
+            "heal_url": heal_url or prior.get("heal_url"),
+            "url": heal_url or prior.get("url"),
+            "heal_context": dict(heal_context),
+            "deploy_manifest": completion.get("deploy_manifest")
+            or completion.get("manifest")
+            or prior.get("deploy_manifest")
+            or {},
+            "row_keys": list(heal_context.get("row_keys") or prior.get("row_keys") or []),
+            "scenario_ids": list(
+                heal_context.get("scenario_ids") or prior.get("scenario_ids") or []
+            ),
+        }
+        db.add(config)
+        db.commit()
+
+
 def _load_gtm_proof_context(config_id: int, heal_context: Dict[str, Any]) -> Dict[str, Any]:
     """Build proof context from DB state + heal_context (GTM uses implementation_results)."""
     from database import DatabaseSessionManager
@@ -2057,6 +2153,7 @@ def _load_gtm_proof_context(config_id: int, heal_context: Dict[str, Any]) -> Dic
                 completion["manifest"] = deploy_manifest
         completion["implementation_id"] = str(config.implementation_id or "")
         completion["heal_context"] = heal_context
+        completion["flow"] = "gtm_heal"
         from core.heal.gtm.heal_url import resolve_gtm_heal_url
 
         heal_url = resolve_gtm_heal_url(
@@ -2104,6 +2201,23 @@ class GtmHealExecutor:
         from core.heal.manifest import finalize_manifest_for_storage
 
         completion = _load_gtm_proof_context(config_id, heal_context)
+        # Persist proof contract so the UI can call /gtm/heal-runtime-proof after settle
+        # (mirrors AEP completion_details seeding), even when deferred proof is off.
+        try:
+            _persist_gtm_completion_details(
+                config_id,
+                implementation_id=implementation_id,
+                heal_context=heal_context,
+                completion=completion,
+            )
+            completion = _load_gtm_proof_context(config_id, heal_context)
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "Failed to seed GTM completion_details for proof (config_id=%s)",
+                config_id,
+                exc_info=True,
+            )
+
         from core.heal.gtm.proof_policy import gtm_deferred_proof_enabled
 
         proof_requested = bool(

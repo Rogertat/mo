@@ -113,7 +113,9 @@ class TagScanService:
             logger.info(
                 "Tag Scan platform selected=%s preferred=%s discovered=%s",
                 parser_platform_label(parser_platform),
-                parser_platform_label(preferred_platform) if preferred_platform else preferred_platform,
+                parser_platform_label(preferred_platform)
+                if preferred_platform
+                else preferred_platform,
                 format_platforms_for_log(
                     discovery.platforms_detected,
                     audit_context=display_context,
@@ -178,6 +180,27 @@ class TagScanService:
                     coverage_summary = dict(coverage_summary)
                     coverage_summary["draft_blueprint_available"] = True
                     coverage_summary["draft_metric_count"] = int(
+                        (draft_blueprint.get("draft_meta") or {}).get("metric_count")
+                        or 0
+                    )
+
+            draft_blueprint = None
+            no_xdr = any(
+                item.reason_code == "no_xdr_expectations" for item in mapping.items
+            )
+            if no_xdr:
+                draft_blueprint = build_draft_blueprint_from_parse(
+                    platform=parser_platform or "launch",
+                    launch_parse=launch_parse,
+                    gtm_parse=gtm_parse,
+                    aep_parse=aep_parse,
+                    project_title=str(getattr(request, "project_name", "") or ""),
+                    project_domain=str(target_url or ""),
+                )
+                if draft_blueprint is not None:
+                    coverage_summary = dict(coverage_summary)
+                    coverage_summary["draft_blueprint_available"] = True
+                    coverage_summary["draft_metric_count"] = int(
                         (draft_blueprint.get("draft_meta") or {}).get("metric_count") or 0
                     )
 
@@ -196,6 +219,7 @@ class TagScanService:
                 coverage_summary=coverage_summary,
                 completeness_status=completeness_status,
                 validation_status=validation_status,
+                draft_blueprint=draft_blueprint,
                 draft_blueprint=draft_blueprint,
             )
 

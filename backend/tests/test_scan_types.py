@@ -117,10 +117,23 @@ class TestScanRequestValidation:
         page_request = AnalyticsPresenceAuditRequest(
             **_base_payload(scan_type=SCAN_TYPE_PAGE, audit_depth="single")
         )
+        page_full_request = AnalyticsPresenceAuditRequest(
+            **_base_payload(scan_type=SCAN_TYPE_PAGE, audit_depth="all")
+        )
 
         assert resolve_effective_audit_depth(tag_request) == "single"
         assert resolve_effective_audit_depth(deep_request) == "all"
         assert resolve_effective_audit_depth(page_request) == "single"
+        assert resolve_effective_audit_depth(page_full_request) == "all"
+
+    def test_page_scan_full_site_accepts_entry_url_without_url_list(self):
+        """Page Scan Full uses crawl depth=all with the project entry URL only."""
+        request = AnalyticsPresenceAuditRequest(
+            **_base_payload(scan_type=SCAN_TYPE_PAGE, audit_depth="all")
+        )
+        validate_scan_request(request)
+        assert resolve_effective_audit_depth(request) == "all"
+        assert uses_scan_router(resolve_scan_type(request)) is False
 
     def test_unknown_scan_type_rejected(self):
         with pytest.raises(ValidationError, match="Unsupported scan_type"):

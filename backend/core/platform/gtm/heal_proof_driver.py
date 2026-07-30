@@ -26,6 +26,18 @@ _ENVIRONMENT_BLOCK_MARKERS = (
     "access denied",
 )
 
+# Events a passive page collect can reasonably observe without driving clicks/forms.
+_PAGE_LOAD_PROVABLE_MARKERS = (
+    "page_view",
+    "pageview",
+    "page_load",
+    "pageload",
+    "gtm.js",
+    "gtm.load",
+    "gtm.dom",
+    "user_engagement",
+)
+
 
 def _is_environment_block(reason: str) -> bool:
     text = str(reason or "").lower()
@@ -34,6 +46,57 @@ def _is_environment_block(reason: str) -> bool:
 
 def _normalize_event_name(raw: Any) -> str:
     return str(raw or "").strip().lower()
+
+
+def _is_heal_proof_contract(expected_contract: Any) -> bool:
+    if not isinstance(expected_contract, dict):
+        return False
+    flow = str(expected_contract.get("flow") or "").strip().lower()
+    if flow in {"gtm_heal", "gtm"}:
+        return True
+    if isinstance(expected_contract.get("heal_context"), dict):
+        return True
+    if expected_contract.get("heal_rows") or expected_contract.get("row_keys"):
+        return True
+    return False
+
+
+def _is_page_load_provable_event(name: str) -> bool:
+    """True when a passive ``collect_page`` visit can observe this event."""
+    norm = _normalize_event_name(name)
+    if not norm:
+        return False
+    try:
+        from core.platform.gtm.ga4_collect_utils import (
+            is_ga4_baseline_event_name,
+            is_ga4_click_proof_event_name,
+        )
+
+        if is_ga4_baseline_event_name(norm):
+            return True
+        if is_ga4_click_proof_event_name(norm):
+            return False
+    except Exception:  # noqa: BLE001
+        pass
+    if any(marker in norm for marker in _PAGE_LOAD_PROVABLE_MARKERS):
+        return True
+    # Forms / leads / purchases need interaction — not page-load only.
+    if any(
+        token in norm
+        for token in (
+            "form",
+            "submit",
+            "click",
+            "cta",
+            "purchase",
+            "add_to_cart",
+            "lead",
+            "search",
+        )
+    ):
+        return False
+    # Unknown custom events: do not hard-require on passive collect.
+    return False
 
 
 def _expected_event_names(expected_contract: Any) -> List[str]:
@@ -60,22 +123,26 @@ def _expected_event_names(expected_contract: Any) -> List[str]:
     if not isinstance(expected_contract, dict):
         return names
 
-    for key in ("expected_events", "event_names", "events"):
-        for item in expected_contract.get(key) or []:
-            add(item)
+    # Prefer explicit expected_events / heal rows over full catalog lists.
+    for item in expected_contract.get("expected_events") or []:
+        add(item)
 
     heal_ctx = expected_contract.get("heal_context")
     if isinstance(heal_ctx, dict):
+        for row in heal_ctx.get("heal_rows") or []:
+            if isinstance(row, dict):
+                contract = row.get("expected_contract")
+                if isinstance(contract, dict):
+                    add(contract.get("datalayer_event_name") or contract.get("event_name"))
+                add(row.get("datalayer_event_name") or row.get("event_name"))
         for item in heal_ctx.get("event_names") or []:
-            add(item)
-
-    manifest = expected_contract.get("manifest") or expected_contract.get("deploy_manifest")
-    if isinstance(manifest, dict):
-        for item in manifest.get("event_names") or []:
             add(item)
 
     for row in expected_contract.get("rows") or expected_contract.get("heal_rows") or []:
         if isinstance(row, dict):
+            contract = row.get("expected_contract")
+            if isinstance(contract, dict):
+                add(contract.get("datalayer_event_name") or contract.get("event_name"))
             add(row.get("datalayer_event_name") or row.get("event_name") or row.get("en"))
 
     heal_plan = expected_contract.get("heal_plan")
@@ -85,6 +152,17 @@ def _expected_event_names(expected_contract: Any) -> List[str]:
         for row in heal_plan.get("rows") or []:
             if isinstance(row, dict):
                 add(row.get("datalayer_event_name") or row.get("event_name"))
+
+    # Only fall back to top-level / manifest event_names when nothing else was found
+    # AND this is not a heal proof (heal proofs must not require the full catalog).
+    if not names and not _is_heal_proof_contract(expected_contract):
+        for key in ("event_names", "events"):
+            for item in expected_contract.get(key) or []:
+                add(item)
+        manifest = expected_contract.get("manifest") or expected_contract.get("deploy_manifest")
+        if isinstance(manifest, dict):
+            for item in manifest.get("event_names") or []:
+                add(item)
 
     return names
 
@@ -170,12 +248,10 @@ class GtmProofDriver:
             normalize_gtm_web_data_payload,
         )
 
-        # Reuse validation service rules for presence / page_view / forms.
-        validator = GtmValidationService()
+        heal_proof = _is_heal_proof_contract(expected_contract)
+
         web_map = normalize_gtm_web_data_payload({target_url: page_cell})
         cell = web_map.get(target_url) or page_cell
-        validator._run_validation({target_url: cell})
-
         ga4_names = _get_ga4_event_names(cell if isinstance(cell, dict) else {})
         ga4_lower = {_normalize_event_name(n) for n in ga4_names}
         data_layer = cell.get("data_layer") if isinstance(cell, dict) else []
@@ -189,15 +265,32 @@ class GtmProofDriver:
         observed = sorted(ga4_lower | {e for e in dl_events if e})
 
         expected_events = _expected_event_names(expected_contract)
+        # Passive page collect cannot fire clicks/forms. For heal proofs, only require
+        # page-load-observable events; interaction events are skipped (presence is enough).
+        if heal_proof:
+            required_events = [
+                name for name in expected_events if _is_page_load_provable_event(name)
+            ]
+            skipped_interaction_events = [
+                name for name in expected_events if not _is_page_load_provable_event(name)
+            ]
+        else:
+            required_events = list(expected_events)
+            skipped_interaction_events = []
         missing_expected = [
             name
-            for name in expected_events
+            for name in required_events
             if _normalize_event_name(name) not in ga4_lower
             and _normalize_event_name(name) not in dl_events
         ]
 
         presence = _has_gtm_presence(cell if isinstance(cell, dict) else {})
-        issues = list(validator.negative_log)
+        issues: List[Dict[str, Any]] = []
+        if not heal_proof:
+            # Full audit-style checks only for non-heal callers.
+            validator = GtmValidationService()
+            validator._run_validation({target_url: cell})
+            issues = list(validator.negative_log)
         if missing_expected:
             for name in missing_expected:
                 issues.append(
@@ -212,6 +305,8 @@ class GtmProofDriver:
             "ga4_event_names": ga4_names,
             "observed_events": observed,
             "expected_events": expected_events,
+            "required_events": required_events,
+            "skipped_interaction_events": skipped_interaction_events,
             "missing_expected_events": missing_expected,
             "ga4_hit_count": len(
                 (cell.get("ga4_events") or cell.get("ga4_hits") or [])
@@ -220,6 +315,7 @@ class GtmProofDriver:
             ),
             "data_layer_items": len(data_layer),
             "issues": issues,
+            "heal_proof": heal_proof,
         }
 
         if not presence:
@@ -229,16 +325,26 @@ class GtmProofDriver:
                 "url": target_url,
                 "evidence": evidence,
             }
-        if issues:
+        if missing_expected:
             return {
                 "status": "failed",
                 "reason": "proof_checks_failed",
                 "url": target_url,
                 "evidence": evidence,
             }
+        if issues and not heal_proof:
+            return {
+                "status": "failed",
+                "reason": "proof_checks_failed",
+                "url": target_url,
+                "evidence": evidence,
+            }
+        reason = "g_collect_and_datalayer_ok"
+        if heal_proof and skipped_interaction_events and not required_events:
+            reason = "gtm_present_after_heal"
         return {
             "status": "passed",
-            "reason": "g_collect_and_datalayer_ok",
+            "reason": reason,
             "url": target_url,
             "evidence": evidence,
         }

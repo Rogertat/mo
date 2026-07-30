@@ -83,6 +83,10 @@ def test_gtm_executor_schedules_deferred_proof_after_publish(monkeypatch):
 
     monkeypatch.setattr(
         "core.platform.gtm.heal_executor._execute_gtm_implementation_with_db_update",
+        lambda *a, **k: "completed",
+    )
+    monkeypatch.setattr(
+        "core.platform.gtm.heal_executor._persist_gtm_completion_details",
         lambda *a, **k: None,
     )
     monkeypatch.setattr(
@@ -141,6 +145,10 @@ def test_gtm_executor_skips_deferred_when_proof_not_requested(monkeypatch):
 
     monkeypatch.setattr(
         "core.platform.gtm.heal_executor._execute_gtm_implementation_with_db_update",
+        lambda *a, **k: "completed",
+    )
+    monkeypatch.setattr(
+        "core.platform.gtm.heal_executor._persist_gtm_completion_details",
         lambda *a, **k: None,
     )
 

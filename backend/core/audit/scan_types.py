@@ -90,6 +90,15 @@ def validate_scan_request(request: "AnalyticsPresenceAuditRequest | object") -> 
         resolve_target_url(request)
 
     if scan_type == SCAN_TYPE_PAGE:
+        raw_depth = str(getattr(request, "audit_depth", None) or "single").strip().lower()
+        # Full-site Page Scan crawls from the entry URL (depth=all) — no explicit URL list required.
+        if raw_depth in {"all", "entire"}:
+            raw_url = getattr(request, "url", None)
+            raw_entry_url = getattr(request, "entry_url", None)
+            if not _non_blank(raw_url) and not _non_blank(raw_entry_url):
+                raise ValueError("page_scan full-site mode requires url or entry_url")
+            resolve_target_url(request)
+            return
         effective_urls = _effective_page_urls(request)
         if not effective_urls:
             raise ValueError("page_scan requires 1 to 5 URLs")
