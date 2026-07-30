@@ -275,11 +275,10 @@ Deep-first: Phase 0 → foundations → CDP runtime → discovery → Celery dur
 | `completeness_status` / `validation_status` / `coverage_summary` | **DONE** | 90% | Stamped into `evidence_summary` on Deep/Page finish |
 | Ledger invariants + 5% Deep threshold | **DONE** | 90% | Applied in production gate evaluation |
 
-### 3.5 PoC / Phase 0 foundations
+### 3.5 Phase 0 foundations
 
 | Item | Status | Completeness | Reality |
 |------|--------|--------------|---------|
-| Pre-Phase-0 nodriver PoC | **PARTIAL** | 40% | `backend/experiments/cdp-arch/` disposable |
 | Phase 0 baselines / GO-NO-GO ADR | **PARTIAL** | 55% | Contract + safety + GO ADR exist; measured baseline runs empty; spikes PENDING |
 | Persistent scan execution / leases / restart safety | **PARTIAL** | 50% | DB writes for pages/interactions; durable path opt-in; in-process restart still loses work |
 
@@ -321,7 +320,6 @@ Against the plan’s Phase 0–10 tracker (code wiring + completeness %, 2026-07
 
 | Phase | Plan intent | Status | Completeness | Notes |
 |-------|-------------|--------|--------------|-------|
-| Pre-0 PoC | Nodriver feasibility | **PARTIAL** | 40% | experiments + production modules |
 | 0 | Baselines, safety, GO/NO-GO | **PARTIAL** | 55% | Docs/ADR yes; measured runs empty |
 | 1 | scan_types, ledger, gate, router | **DONE (code)** | 93% | Attempt/retention gaps remain |
 | 2 | CDP runtime + shadow compare | **PARTIAL** | 67% | Collectors wired; PW default; shadow suite thin |
