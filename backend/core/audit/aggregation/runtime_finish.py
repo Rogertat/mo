@@ -67,11 +67,40 @@ def map_engine_validation_to_contract(ev_result: Mapping[str, Any]) -> Dict[str,
     }
 
 
+def _scenario_rows_as_dicts(rows: Any) -> List[Dict[str, Any]]:
+    """Normalize ORM relationship rows or plain dicts into aggregator/EV dicts.
+
+    ``AnalyticsPresenceAuditDB.scenario_results`` is a Relationship of
+    ``AnalyticsPresenceScenarioDB`` instances — never assign plain dicts to it.
+    """
+    out: List[Dict[str, Any]] = []
+    for row in rows or []:
+        if isinstance(row, Mapping):
+            out.append(dict(row))
+            continue
+        source_url = str(getattr(row, "source_url", None) or "")
+        out.append(
+            {
+                "scenario_id": getattr(row, "scenario_id", None),
+                "title": getattr(row, "scenario_title", None),
+                "status": getattr(row, "status", None),
+                "page_url": source_url,
+                "url": source_url,
+                "interaction_filter_key": getattr(row, "interaction_filter_key", None),
+                "details": getattr(row, "details", None),
+                "evidence": getattr(row, "evidence", None),
+                "recommendation": getattr(row, "recommendation", None),
+                "element_metadata": getattr(row, "element_metadata", None),
+            }
+        )
+    return out
+
+
 def build_audit_data_from_row(audit: Any) -> Dict[str, Any]:
     """Assemble aggregator/EV input from an AnalyticsPresenceAuditDB-like row."""
     technical = dict(getattr(audit, "technical_details", None) or {})
     evidence = dict(getattr(audit, "evidence_summary", None) or {})
-    scenarios = list(getattr(audit, "scenario_results", None) or [])
+    scenarios = _scenario_rows_as_dicts(getattr(audit, "scenario_results", None) or [])
     if not scenarios:
         # Durable page tasks may stash collections under technical_details.
         collections = technical.get("page_collections") or {}
@@ -183,7 +212,9 @@ async def finish_runtime_verification(
             data["technical_details"] = technical
             data["evidence_summary"] = dict(getattr(audit, "evidence_summary", None) or {})
             if not data.get("scenario_results"):
-                data["scenario_results"] = list(getattr(audit, "scenario_results", None) or [])
+                data["scenario_results"] = _scenario_rows_as_dicts(
+                    getattr(audit, "scenario_results", None) or []
+                )
 
         # Enrich URL lists from technical when durable pages only wrote page_collections.
         technical = dict(data.get("technical_details") or {})
@@ -325,10 +356,11 @@ async def finish_runtime_verification(
         evidence_out["exact_validation_pass"] = ev_mapped.get("exact_validation_pass")
         evidence_out.pop("live_partial", None)
 
-        # Persist scenarios collected during durable page tasks when audit JSON was empty.
-        if aggregated.get("scenario_results") and not getattr(audit, "scenario_results", None):
-            audit.scenario_results = list(aggregated.get("scenario_results") or [])
-            flag_modified(audit, "scenario_results")
+        # Do NOT assign dicts to audit.scenario_results — that attribute is a SQLAlchemy
+        # Relationship[AnalyticsPresenceScenarioDB]. Assigning plain dicts raises:
+        #   AttributeError: 'dict' object has no attribute '_sa_instance_state'
+        # Durable Deep/Page scenarios already live under technical_details.page_collections;
+        # AnalyticsPresenceScenarioDB rows are created by presence/orchestrator paths.
 
         audit.technical_details = technical_out
         flag_modified(audit, "technical_details")
