@@ -1085,6 +1085,7 @@ export default function AuditPage() {
             auditSessionId={currentAuditSessionId || undefined}
             auditId={currentAuditId || undefined}
             onViewLiveResults={currentAuditSessionId ? handleViewLiveResults : undefined}
+            onBack={handleBackToDashboard}
           />
         )}
         {view === "results" && isMultiPlatformView ? (

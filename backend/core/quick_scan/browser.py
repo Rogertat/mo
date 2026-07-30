@@ -1,4 +1,4 @@
-"""Playwright browser launch, resource blocking, stealth, and cleanup."""
+"""Browser launch, resource blocking, stealth, and cleanup (Playwright or CDP/nodriver)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import platform
 import sys
 from typing import Any, Dict, Optional, Tuple
 
-from playwright.async_api import Browser, BrowserContext, Page, Playwright, async_playwright
+from playwright.async_api import Browser, BrowserContext, Page, async_playwright
 
 from core.browser.audit_browser import (
     apply_playwright_stealth_to_context,
@@ -74,8 +74,17 @@ def get_launch_kwargs(proxy: Optional[Dict[str, str]]) -> Dict[str, Any]:
     return launch_kwargs
 
 
-async def launch_browser() -> tuple[Playwright, Browser, BrowserContext, Page]:
-    """Launch headless Chromium with optional proxy, stealth, and resource blocking."""
+async def launch_browser() -> tuple[Any, Any, Any, Any]:
+    """Launch headless Chromium (nodriver when enabled, else Playwright)."""
+    from core.browser.nodriver_pool import nodriver_enabled
+
+    if nodriver_enabled():
+        from core.browser.cdp_page_adapter import acquire_cdp_quick_scan_page
+
+        page = await acquire_cdp_quick_scan_page()
+        logger.info("Quick scan launch_browser: using CDP/nodriver")
+        return None, None, None, page
+
     ensure_windows_proactor_policy()
 
     playwright = await async_playwright().start()
@@ -99,13 +108,22 @@ async def launch_browser() -> tuple[Playwright, Browser, BrowserContext, Page]:
 
 
 async def cleanup_browser(
-    page: Optional[Page],
-    context: Optional[BrowserContext],
-    browser: Optional[Browser],
-    playwright: Optional[Playwright],
+    page: Optional[Any],
+    context: Optional[Any],
+    browser: Optional[Any],
+    playwright: Optional[Any],
 ) -> None:
-    """Close page, context, browser, and stop Playwright."""
+    """Close page/context/browser; stop Playwright or check in CDP lease."""
     cleanup_errors: list[str] = []
+
+    if page is not None and getattr(page, "tab", None) is not None:
+        try:
+            await page.close()
+        except Exception as exc:
+            cleanup_errors.append(f"CDP page close error: {exc}")
+        if cleanup_errors:
+            logger.warning("Cleanup warnings: %s", "; ".join(cleanup_errors))
+        return
 
     for label, resource, method in (
         ("Page", page, "close"),

@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo, useRef } from "react"
 import { useSearchParams } from "react-router-dom"
 import { Card } from "@/components/ui/card"
-import { CheckCircle, Loader2, Square, Gauge } from "lucide-react"
+import { ArrowLeft, CheckCircle, Loader2, Square, Gauge } from "lucide-react"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
 import { AuditApiService } from "@/lib/audit-api"
@@ -250,6 +250,8 @@ interface AuditLoadingProps {
   readonly auditId?: number
   /** Navigate to the Diagnostic Score / Results page to watch results stream in live. */
   readonly onViewLiveResults?: () => void
+  /** Return to the audit module dashboard (/audit). */
+  readonly onBack?: () => void
 }
 
 function initialTotalUrlsFromDepth(d: string): number {
@@ -297,7 +299,7 @@ function getTimeBasedProgressCeiling(startedAt: number, expectedMs: number): num
   return Math.min(97, Math.round(ceiling))
 }
 
-export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLiveResults }: AuditLoadingProps) {
+export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLiveResults, onBack }: AuditLoadingProps) {
   const [searchParams] = useSearchParams()
   // Format a date/time in UTC consistently across browsers
   const fmtUtc = (d?: string | number | Date) =>
@@ -1330,6 +1332,12 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
   return (
     <div className="flex min-h-screen items-center justify-center p-8">
       <Card className="w-full max-w-3xl p-8">
+        {onBack ? (
+          <Button variant="ghost" onClick={onBack} className="mb-3 -ml-2">
+            <ArrowLeft className="mr-2 h-4 w-4" />
+            Back
+          </Button>
+        ) : null}
         <div className="mb-8 text-center">
           <TrueMeasureBrandLockup variant="hero" className="mb-5" />
           <h1 className="mb-6 text-3xl font-bold text-gray-900">Diagnosis in Progress</h1>

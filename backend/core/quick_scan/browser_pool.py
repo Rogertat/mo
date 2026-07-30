@@ -1,23 +1,22 @@
-"""Singleton Chromium pool — one browser, isolated context per scan."""
+"""Singleton Chromium pool — Playwright shared browser, or nodriver lease per scan."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
 import threading
-from typing import Optional, Tuple
+from typing import Any, Optional, Tuple
 
-from playwright.async_api import Browser, BrowserContext, Page, Playwright, async_playwright
-
+from core.browser.nodriver_pool import nodriver_enabled
 from core.quick_scan.browser import create_scan_context, get_launch_kwargs, load_proxy_from_settings
 
 logger = logging.getLogger(__name__)
 
-_ContextPage = Tuple[BrowserContext, Page]
+_ContextPage = Tuple[Any, Any]
 
 
 class QuickScanBrowserPool:
-    """Thread-safe lazy singleton Playwright + Chromium process."""
+    """Thread-safe lazy singleton Playwright + Chromium process (or CDP leases)."""
 
     _instance: Optional["QuickScanBrowserPool"] = None
     _init_lock = threading.Lock()
@@ -25,8 +24,8 @@ class QuickScanBrowserPool:
     def __init__(self) -> None:
         self._async_lock: Optional[asyncio.Lock] = None
         self._lock_loop: Optional[asyncio.AbstractEventLoop] = None
-        self._playwright: Optional[Playwright] = None
-        self._browser: Optional[Browser] = None
+        self._playwright: Any = None
+        self._browser: Any = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
 
     def _ensure_lock(self) -> asyncio.Lock:
@@ -62,7 +61,9 @@ class QuickScanBrowserPool:
         self._async_lock = None
         self._lock_loop = None
 
-    async def _ensure_browser(self) -> Browser:
+    async def _ensure_browser(self) -> Any:
+        from playwright.async_api import async_playwright
+
         current_loop = asyncio.get_running_loop()
         if (
             self._browser
@@ -76,17 +77,32 @@ class QuickScanBrowserPool:
         self._loop = current_loop
         proxy = load_proxy_from_settings()
         self._browser = await self._playwright.chromium.launch(**get_launch_kwargs(proxy))
-        logger.info("Quick scan browser pool: launched shared Chromium")
+        logger.info("Quick scan browser pool: launched shared Chromium (Playwright)")
         return self._browser
 
     async def acquire(self) -> _ContextPage:
-        """Create an isolated context + page from the shared browser."""
+        """Create an isolated context + page (Playwright) or CDP page lease (nodriver)."""
+        if nodriver_enabled():
+            from core.browser.cdp_page_adapter import acquire_cdp_quick_scan_page
+
+            page = await acquire_cdp_quick_scan_page()
+            logger.info("Quick scan browser pool: acquired CDP/nodriver page")
+            return None, page
+
         async with self._ensure_lock():
             browser = await self._ensure_browser()
             return await create_scan_context(browser)
 
-    async def release(self, context: Optional[BrowserContext], page: Optional[Page]) -> None:
-        """Close per-scan context/page; keep shared browser alive."""
+    async def release(self, context: Optional[Any], page: Optional[Any]) -> None:
+        """Close per-scan context/page; keep shared Playwright browser alive when used."""
+        if nodriver_enabled() or getattr(page, "tab", None) is not None:
+            if page is not None:
+                try:
+                    await page.close()
+                except Exception as exc:
+                    logger.debug("CDP quick-scan release warning: %s", exc)
+            return
+
         for resource in (page, context):
             if resource:
                 try:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, List, Protocol
+from typing import Any, List, Protocol
 
 from core.quick_scan.config import (
     COOKIE_BANNER_POLL_INTERVAL_MS,
@@ -15,9 +15,6 @@ from core.quick_scan.config import (
     MAX_COOKIE_SELECTORS,
 )
 
-if TYPE_CHECKING:
-    from playwright.async_api import Page
-
 logger = logging.getLogger(__name__)
 
 
@@ -25,7 +22,7 @@ class ConsentProvider(Protocol):
     name: str
     selectors: List[str]
 
-    async def try_accept(self, page: Page, timeout_ms: int) -> bool: ...
+    async def try_accept(self, page: Any, timeout_ms: int) -> bool: ...
 
 
 @dataclass
@@ -35,7 +32,7 @@ class SelectorConsentProvider:
     name: str
     selectors: List[str] = field(default_factory=list)
 
-    async def try_accept(self, page: Page, timeout_ms: int) -> bool:
+    async def try_accept(self, page: Any, timeout_ms: int) -> bool:
         for selector in self.selectors:
             try:
                 button = page.locator(selector).first
@@ -83,7 +80,7 @@ CONSENT_PROVIDERS: List[SelectorConsentProvider] = [
 ]
 
 
-async def handle_cookies(page: Page) -> bool:
+async def handle_cookies(page: Any) -> bool:
     """Poll briefly for a late-rendered consent control and accept it.
 
     Returns True only when a control was clicked. Callers use that result
