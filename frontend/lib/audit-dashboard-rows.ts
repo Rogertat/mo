@@ -1,6 +1,7 @@
 import { enrichProjectFromAudits } from "@/lib/audit-project-status"
 import type { AnalyticsPresenceAudit, AuditDashboardProject, AuditType } from "@/lib/audit-api"
 import { backendTypeToFrontend } from "@/lib/audit-multi-platform"
+import { isScanType, scanTypeLabel, type ScanType } from "@/lib/scan-types"
 
 type DashboardAudit = AnalyticsPresenceAudit & {
   audit_type?: string
@@ -18,7 +19,37 @@ type DashboardRow = Record<string, unknown> & {
   audit_group_id?: string
   is_multi_platform?: boolean
   latest_audit_types?: AuditType[]
+  latest_scan_type?: ScanType | null
+  latest_scan_type_label?: string
   group_audit_session_ids?: string[]
+}
+
+/** Resolve explicit scan type from persisted audit metadata. */
+export function resolveAuditScanType(audit: DashboardAudit): ScanType | null {
+  const technical = audit.technical_details
+  if (technical && typeof technical === "object") {
+    const raw = String((technical as Record<string, unknown>).scan_type || "")
+      .trim()
+      .toLowerCase()
+    if (isScanType(raw)) {
+      return raw
+    }
+  }
+  // Legacy runtime audits predate scan_type but used the Page/Deep orchestrator path.
+  return "page_scan"
+}
+
+export function formatAuditScanTypeLabel(
+  scanTypes: Array<ScanType | null | undefined>
+): string {
+  const labels = Array.from(
+    new Set(
+      scanTypes
+        .filter((value): value is ScanType => Boolean(value))
+        .map((value) => scanTypeLabel(value))
+    )
+  )
+  return labels.length > 0 ? labels.join(", ") : "—"
 }
 
 export type BuildAuditDashboardRowsOptions = {
@@ -139,6 +170,7 @@ function buildSingleAuditRow(
     normalizeAuditType,
     persistedAuditTypeBySession
   )
+  const resolvedScanType = resolveAuditScanType(audit)
 
   return {
     ...project,
@@ -147,6 +179,8 @@ function buildSingleAuditRow(
     latest_audit_session_id: auditSessionId || audit.audit_session_id,
     latest_audit_type: resolvedAuditType,
     latest_audit_types: resolvedAuditType ? [resolvedAuditType] : [],
+    latest_scan_type: resolvedScanType,
+    latest_scan_type_label: formatAuditScanTypeLabel([resolvedScanType]),
     is_multi_platform: false,
     created_date: runCreatedAt || project.created_date,
     audit_run_created_at: runCreatedAt,
@@ -196,6 +230,8 @@ function buildGroupedAuditRow(
 
   const runCreatedAt = auditRunTimestamp(primary, project)
   const primaryType = platformTypes[0] || resolveAuditType(primary, normalizeAuditType, persistedAuditTypeBySession)
+  const scanTypes = sortedAudits.map(resolveAuditScanType)
+  const primaryScanType = scanTypes[0] ?? null
 
   return {
     ...project,
@@ -204,6 +240,8 @@ function buildGroupedAuditRow(
     latest_audit_session_id: auditSessionId || primary.audit_session_id,
     latest_audit_type: primaryType,
     latest_audit_types: platformTypes,
+    latest_scan_type: primaryScanType,
+    latest_scan_type_label: formatAuditScanTypeLabel(scanTypes),
     audit_group_id: groupId,
     is_multi_platform: platformTypes.length > 1,
     group_audit_session_ids: sortedAudits
@@ -284,6 +322,8 @@ function buildRowsForProject(
         latest_status: "Yet to start",
         latest_health_score: undefined,
         latest_audit_session_id: undefined,
+        latest_scan_type: null,
+        latest_scan_type_label: "—",
         audit_row_id: `project-${project.id}-no-audit`,
         audit_run_created_at: project.created_date || null,
         is_multi_platform: false,
