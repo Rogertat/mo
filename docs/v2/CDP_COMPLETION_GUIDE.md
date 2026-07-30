@@ -2,7 +2,7 @@
 
 **Purpose:** Actionable roadmap to close every gap and complete the CDP Scan program.  
 **Audience:** Engineering leads, backend/frontend developers, QA  
-**Last updated:** 2026-07-30 (code-verified)
+**Last updated:** 2026-07-30 (full code audit; completeness % ~77% for Phases 0–9)
 
 **Related docs:**
 
@@ -20,22 +20,42 @@
 
 | Metric | Value |
 |--------|-------|
-| **Overall program completion** | ~25–30% |
-| **Only fully complete phase** | Phase 9 — Tag Scan (product + TS-0→TS-7 verification) |
+| **Overall program completion (Phases 0–9)** | **~77%** |
+| **Phase 10 (Playwright retirement)** | **0%** |
+| **Fully complete product phases** | Phase 9 Tag Scan (~98%); Phase 8 Page Scan (~95% code); Phase 1 foundation (~93% code) |
 | **Production browser default** | Playwright (`AUDIT_BROWSER_ENGINE=playwright`) |
-| **Deep Scan default discovery** | Legacy HTTP/sitemap BFS (not CDP-rendered BFS) |
-| **Durable orchestration** | Celery scaffold exists; API never enqueues workers |
-| **Completeness gates (Deep/Page)** | Logic exists in tests; finish path uses URL-count shortcut |
-| **Open required gaps** | 54 |
-| **Open optional gaps (Phase 9)** | 5 |
+| **Deep Scan CDP discovery flag** | Default ON (`AUDIT_DEEP_CDP_DISCOVERY`) — still needs nodriver engine |
+| **Durable orchestration** | Celery stack exists; `AUDIT_DEEP_DURABLE_ORCHESTRATION` default **OFF** (~52%) |
+| **Completeness gates (Deep/Page)** | Wired on `runtime_finish` (~90%) |
+| **ExactValidation (Deep/Page)** | Wired on finish path when `project_id > 0` (~90%) |
+| **Largest remaining gaps** | Measured baselines/SLA, durable cutover, classic-engine feed-through, PW retirement |
+
+### Phase completeness scoreboard
+
+| Phase | Status | Completeness |
+|-------|--------|--------------|
+| 0 Baseline/contracts | PARTIAL | 55% |
+| 1 Shared foundation | DONE (code) | 93% |
+| 2 CDP runtime | PARTIAL | 67% |
+| 3 Deep discovery | PARTIAL | 65% |
+| 4 Durable orchestration | PARTIAL | 52% |
+| 5 Interactions/journeys | PARTIAL | 78% |
+| 6 Aggregation/verification | PARTIAL | 74% |
+| 7 Deep UI/hardening | PARTIAL | 78% |
+| 8 Page Scan | DONE (code) | 95% |
+| 9 Tag Scan | DONE | 98% |
+| 10 Playwright retirement | NOT STARTED | 0% |
+| **0–9 overall** | — | **~77%** |
 
 ### What is already done (do not rebuild)
 
 - Tag Scan full pipeline: discovery → parsers → XDR map → EV → gate → persist → UI
-- `scan_types.py`, `ScanRouter`, API validation, frontend scan-type picker
-- DB execution table models + migration (no production writes yet)
-- CDP modules as opt-in scaffolding: `cdp_bfs_crawler`, `inventory_reconciler`, Celery tasks, state machine, page ledger
-- `cdp_slice` nodriver path, interaction inventory/safety/evidence helpers
+- Page Scan CDP-direct: 1–5 URLs, no BFS, gate + EV, UI/exports/E2E
+- `scan_types.py`, `ScanRouter`, `CDP_SCAN_TYPES_ENABLED`, frontend scan-type picker
+- Deep/Page coverage ledger, completeness gates, ExactValidation finish spine
+- DB execution page/interaction writes via ledger repository
+- CDP modules: collectors, supervisor, `cdp_slice`, BFS crawler, journeys
+- Celery audit app/tasks (opt-in durable; page task real when nodriver)
 - ExactValidation concurrency safety (session-scoped output)
 
 ---
@@ -45,9 +65,9 @@
 The CDP program is **complete** when all seven conditions hold:
 
 1. **Deep Scan** uses CDP rendered-BFS + durable Celery workers — not `audit_depth="all"` via legacy `AuditOrchestrator`.
-2. **Page Scan** uses a dedicated ≤5 URL CDP path — not legacy orchestrator delegation.
-3. **Every scan type** persists a coverage ledger and runs a completeness gate before marking complete.
-4. **Deep/Page** run runtime ExactValidation with audit-scoped, concurrency-safe output.
+2. **Page Scan** dedicated ≤5 URL CDP path is **done in code**; keep regression coverage and optional Celery fan-out if required.
+3. **Every scan type** already has ledger + gate wiring; keep Deep durable default-off path proven under restart.
+4. **Deep/Page** ExactValidation is wired on finish; confirm parity fixtures and concurrent soak.
 5. **Shadow compare** documents Playwright vs CDP parity before default cutover.
 6. **Playwright** is removed from backend production paths after monitored soak.
 7. **Docs** reflect actual wiring (status doc, plan phase table, contract).

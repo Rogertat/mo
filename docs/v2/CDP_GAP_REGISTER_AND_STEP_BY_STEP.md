@@ -2,7 +2,7 @@
 
 **Purpose:** Single checklist of **every gap** between today’s codebase and the CDP target architecture, with an ordered step-by-step implementation sequence.
 
-**Sources (code-verified 2026-07-30):**
+**Sources (code-verified 2026-07-30 — full audit):**
 - [`CDP_ARCHITECTURE_BEFORE_AFTER_AND_IMPLEMENTATION_STATUS.md`](./CDP_ARCHITECTURE_BEFORE_AFTER_AND_IMPLEMENTATION_STATUS.md) — as-built vs target
 - [`CDP_PENDING_IMPLEMENTATION_PLAN.md`](./CDP_PENDING_IMPLEMENTATION_PLAN.md) — phase backlog
 - [`CDP_SCAN_IMPLEMENTATION_PLAN.md`](./CDP_SCAN_IMPLEMENTATION_PLAN.md) — full story specs & test gates
@@ -18,179 +18,178 @@
 
 ## 1. What is already done (do not re-implement)
 
-| Area | Status | Key paths |
-|------|--------|-----------|
-| Tag Scan product | **DONE** | `backend/core/audit/tag_scan/*`, `TagScanService` |
-| Tag Scan verification TS-0 → TS-7 | **DONE** | `coverage/tag_scan_ledger.py`, `completeness_gate.py`, `tag_scan/exact_validation_adapter.py` |
-| Tag Scan frontend | **DONE** | `frontend/lib/tag-scan-results.ts`, `components/tag-scan-summary.tsx` |
-| `scan_type` API + validation | **DONE** | `models/analytics_presence_schemas.py`, `core/audit/scan_types.py` |
-| `ScanRouter` (all 3 types) | **PARTIAL** | `core/audit/scan_router.py` — routes tag/deep/page; still in-process threads |
-| `PageScanService` entry path | **PARTIAL** | `core/audit/page_scan/service.py` — delegates to `AuditOrchestrator` |
-| `DeepScanService` entry path | **PARTIAL** | `core/audit/deep_scan/service.py` — legacy crawl + opt-in CDP BFS |
-| Frontend scan-type picker + schedule | **DONE** | `scan-type-picker.tsx`, `audit-depth-dialog.tsx`, `app/schedule/page.tsx` |
-| `cdp_slice` nodriver interactions | **PARTIAL** | `core/audit/cdp_slice/*` — opt-in via `AUDIT_BROWSER_ENGINE=nodriver` |
-| Celery audit scaffolding | **PARTIAL** | `core/jobs/audit_celery_app.py`, `audit_tasks.py` — not production cutover |
-| CDP BFS crawler (opt-in) | **PARTIAL** | `core/audit/deep_scan/cdp_bfs_crawler.py` — `AUDIT_DEEP_CDP_DISCOVERY=1` |
-| DB execution table models | **PARTIAL** | `models/scan_execution.py` — no production writes |
-| Deep/Page gate functions | **PARTIAL** | `evaluate_deep_scan_gate`, `evaluate_page_scan_gate` — tests only |
-| Runtime EV adapter | **PARTIAL** | `aggregation/exact_validation_adapter.py` — tests only |
+| Area | Status | Completeness | Key paths |
+|------|--------|--------------|-----------|
+| Tag Scan product | **DONE** | 98% | `backend/core/audit/tag_scan/*`, `TagScanService` |
+| Tag Scan verification TS-0 → TS-7 | **DONE** | 100% | ledger, gate, EV adapter, exit-gate scripts |
+| Tag Scan frontend | **DONE** | 98% | `tag-scan-results.ts`, `tag-scan-summary.tsx` |
+| `scan_type` API + validation + flag | **DONE** | 100% | `scan_types.py`, `CDP_SCAN_TYPES_ENABLED` |
+| `ScanRouter` (all 3 types) | **DONE** | 90% | Routes tag/deep/page; in-process by default |
+| `PageScanService` CDP-direct | **DONE** | 95% | `page_scan/service.py` + `cdp_runner.py`; no BFS |
+| Page Scan UI + E2E | **DONE** | 95% | `page-scan-summary.tsx`, `e2e/page-scan-results.spec.ts` |
+| Deep/Page coverage ledger + gates + EV finish | **DONE** | 90% | `CoverageLedger`, `runtime_finish`, `completeness_gate` |
+| Execution DB page/interaction writes | **DONE** | 70% | `scan_execution.py` + `ledger_repository.py` (attempts/retention gaps) |
+| Frontend scan-type picker + Deep UI | **DONE** | 90% | picker, deep-scan-summary, progress stages, exports |
+| `cdp_slice` + collectors + supervisor | **PARTIAL** | 70% | Wired when `AUDIT_BROWSER_ENGINE=nodriver` |
+| CDP BFS crawler | **PARTIAL** | 70% | Default ON via `AUDIT_DEEP_CDP_DISCOVERY`; needs nodriver |
+| Celery durable Deep path | **PARTIAL** | 52% | App/tasks real; `AUDIT_DEEP_DURABLE_ORCHESTRATION` default OFF |
+| Journeys | **DONE** | 90% | `journey_runner` / `journey_executor` on Deep/Page |
+| Phase 0 contract/ADR/safety docs | **PARTIAL** | 55% | Docs exist; measured baselines empty |
 
-**Program completion today: ~25–30%.** Tag Scan + routing shell are real; Deep/Page durability and verification spine are not.
+**Program completion today (Phases 0–9): ~77%.** Phase 10 Playwright retirement: **0%**. Tag + Page strongest; durable Deep cutover + measured baselines weakest.
 
 ---
 
 ## 2. Complete gap register
 
-Status: **OPEN** = not done | **PARTIAL** = scaffold exists, not wired | **DONE** = skip
+Status: **OPEN** = not done | **PARTIAL** = scaffold exists / incomplete | **DONE** = skip  
+**Completeness %** = estimate of plan intent implemented and wired (2026-07-30).
 
 ### 2.1 Documentation & governance
 
-| ID | Gap | Status | Phase |
-|----|-----|--------|-------|
-| G-001 | Stale status doc (page_scan routing, Celery, BFS, inventory_seeds) | **DONE** | X |
-| G-002 | Stale plan phase table (`CDP_SCAN_IMPLEMENTATION_PLAN.md` §progress) | **DONE** | X |
-| G-003 | Playwright baseline benchmarks (`docs/benchmarks/playwright-baseline.json`) | OPEN | 0 |
-| G-004 | Platform-wide contract freeze for Deep/Page fields | OPEN | 0 |
-| G-005 | GO/NO-GO ADR — 800-page / 40-minute feasibility | OPEN | 0 |
-| G-006 | Safety policy (blocked interactions, domain allowlists) | OPEN | 0 |
+| ID | Gap | Status | Completeness | Phase |
+|----|-----|--------|--------------|-------|
+| G-001 | Stale status doc | **DONE** | 100% | X |
+| G-002 | Stale plan phase table | **DONE** | 100% | X |
+| G-003 | Playwright baseline measured runs | **PARTIAL** | 40% | 0 |
+| G-004 | Platform-wide contract freeze Deep/Page | **DONE** | 100% | 0 |
+| G-005 | GO/NO-GO ADR — 800-page / 40-minute feasibility | **PARTIAL** | 50% | 0 |
+| G-006 | Safety policy (blocked interactions, domain allowlists) | **DONE** | 100% | 0 |
 
 ### 2.2 Phase 1 — Shared foundation
 
-| ID | Gap | Status | Phase |
-|----|-----|--------|-------|
-| G-010 | `CDP_SCAN_TYPES_ENABLED` feature flag + 422 for invalid combos | OPEN | 1 |
-| G-011 | `ledger_repository.py` — idempotent DB writes for execution ledger | OPEN | 1 |
-| G-012 | Wire `CoverageLedger` into Deep/Page orchestration path | OPEN | 1 |
-| G-013 | Wire `evaluate_deep_scan_gate` on Deep Scan finish path | OPEN | 1 |
-| G-014 | Wire `evaluate_page_scan_gate` on Page Scan finish path | OPEN | 1 |
-| G-015 | `ScanRouter` durable enqueue (not `run_in_executor` threads) | OPEN | 1 |
-| G-016 | `journeys` runtime execution (not schema validation only) | OPEN | 1 |
-| G-017 | `audit_scan_journeys` DB writes | OPEN | 1 |
-| G-018 | Production writes to `audit_scan_pages` / interactions / attempts | OPEN | 1 |
-| G-019 | `stamp_runtime_scan_metadata` uses full gate (not URL-count shortcut) | OPEN | 1 |
+| ID | Gap | Status | Completeness | Phase |
+|----|-----|--------|--------------|-------|
+| G-010 | `CDP_SCAN_TYPES_ENABLED` + 422 invalid combos | **DONE** | 100% | 1 |
+| G-011 | `ledger_repository.py` idempotent DB writes | **DONE** | 90% | 1 |
+| G-012 | Wire `CoverageLedger` into Deep/Page path | **DONE** | 100% | 1 |
+| G-013 | Wire `evaluate_deep_scan_gate` on finish | **DONE** | 100% | 1 |
+| G-014 | Wire `evaluate_page_scan_gate` on finish | **DONE** | 100% | 1 |
+| G-015 | `ScanRouter` durable enqueue (not threads) | **OPEN** | 20% | 1 |
+| G-016 | `journeys` runtime execution | **DONE** | 90% | 1 |
+| G-017 | `audit_scan_journeys` DB writes | **PARTIAL** | 60% | 1 |
+| G-018 | Production writes pages / interactions / attempts | **PARTIAL** | 70% | 1 |
+| G-019 | Finish path uses full gate (not URL-count shortcut) | **DONE** | 95% | 1 |
 
-**Already partial (extend, don’t rebuild):**
-- `inventory_seeds` consumed on Deep Scan CDP path when `AUDIT_DEEP_CDP_DISCOVERY=1`
-- `models/scan_execution.py` + migration + query helpers (test-only today)
+**Already partial (extend, don't rebuild):**
+- `inventory_seeds` consumed on Deep Scan CDP path
+- `models/scan_execution.py` + migration + query helpers + ledger repository
 
 ### 2.3 Phase 2 — CDP runtime
 
-| ID | Gap | Status | Phase |
-|----|-----|--------|-------|
-| G-020 | `cdp_collector.py` — network/DOM/beacon evidence collector | OPEN | 2 |
-| G-021 | `shadow_compare.py` — Playwright vs CDP parity harness | OPEN | 2 |
-| G-022 | Wire `CDP_SHADOW_MODE` to shadow harness | OPEN | 2 |
-| G-023 | Wire `CdpBrowserSupervisor` into audit + worker paths | OPEN | 2 |
-| G-024 | CDP readiness waits (no `networkidle`, bounded timeouts) | PARTIAL | 2 |
-| G-025 | Screenshot policy for CDP path | OPEN | 2 |
-| G-026 | `cdp_slice` integrated with ledger + EV (not standalone) | OPEN | 2 |
+| ID | Gap | Status | Completeness | Phase |
+|----|-----|--------|--------------|-------|
+| G-020 | `cdp_collector.py` network/DOM/beacon collector | **DONE** | 95% | 2 |
+| G-021 | `cdp_shadow_compare.py` PW vs CDP harness | **PARTIAL** | 55% | 2 |
+| G-022 | Wire `CDP_SHADOW_MODE` to shadow harness | **PARTIAL** | 60% | 2 |
+| G-023 | Wire `CdpBrowserSupervisor` into audit/workers | **PARTIAL** | 65% | 2 |
+| G-024 | CDP readiness waits (no `networkidle`) | **PARTIAL** | 60% | 2 |
+| G-025 | Screenshot policy for CDP path | **PARTIAL** | 60% | 2 |
+| G-026 | `cdp_slice` integrated with ledger + EV | **PARTIAL** | 75% | 2 |
 
-**Already partial:** `cdp_config.py`, `cdp_client.py`, `cdp_browser_supervisor.py`, `nodriver_pool.py`, `cdp_slice/*`
+**Already partial:** `cdp_config.py`, `cdp_client.py`, `cdp_browser_supervisor.py`, `nodriver_pool.py`, `cdp_slice/*`, collectors
 
 ### 2.4 Phase 3 — Deep Scan discovery
 
-| ID | Gap | Status | Phase |
-|----|-----|--------|-------|
-| G-030 | CDP rendered BFS as **default** Deep Scan discovery | OPEN | 3 |
-| G-031 | `bfs_frontier.py` — full frontier module per plan | OPEN | 3 |
-| G-032 | Redis frontier for discovery state | OPEN | 3 |
-| G-033 | Discovery ledger writes (page states in DB) | OPEN | 3 |
-| G-034 | Inventory reconciliation as default (not opt-in flag only) | PARTIAL | 3 |
-| G-035 | URL normalization + domain policy enforcement | PARTIAL | 3 |
+| ID | Gap | Status | Completeness | Phase |
+|----|-----|--------|--------------|-------|
+| G-030 | CDP rendered BFS as default Deep discovery | **PARTIAL** | 70% | 3 |
+| G-031 | Frontier module per plan | **PARTIAL** | 55% | 3 |
+| G-032 | Redis frontier for discovery state | **PARTIAL** | 50% | 3 |
+| G-033 | Discovery ledger writes (page states in DB) | **PARTIAL** | 65% | 3 |
+| G-034 | Inventory reconciliation default | **PARTIAL** | 65% | 3 |
+| G-035 | URL normalization + domain policy | **PARTIAL** | 70% | 3 |
 
-**Already partial:** `cdp_bfs_crawler.py`, `inventory_reconciler.py`, `inventory_cache.py`
+**Already partial:** `cdp_bfs_crawler.py`, `frontier.py`, `inventory_reconciler.py`, `inventory_cache.py`, `url_policy.py`
 
 ### 2.5 Phase 4 — Durable orchestration
 
-| ID | Gap | Status | Phase |
-|----|-----|--------|-------|
-| G-040 | Production Celery worker startup (not test-only) | OPEN | 4 |
-| G-041 | `AUDIT_DEEP_DURABLE_ORCHESTRATION` production cutover | OPEN | 4 |
-| G-042 | Real `scan_page_task` (runs page audit, not stub) | OPEN | 4 |
-| G-043 | Replace `DeepScanService` → in-process `AuditOrchestrator` | OPEN | 4 |
-| G-044 | DB lease writes (`lease_owner`, `lease_heartbeat_at`) | OPEN | 4 |
-| G-045 | Restart-safe resume (no duplicate/lost pages) | OPEN | 4 |
-| G-046 | Cancel semantics (DB + Redis, worker checks) | OPEN | 4 |
-| G-047 | WebSocket progress via Redis bridge (`audit_progress_bridge`) | PARTIAL | 4 |
-| G-048 | Capacity controls (per-domain, per-customer concurrency) | OPEN | 4 |
-| G-049 | Durable discovery task (`audit-discovery` queue) | OPEN | 4 |
+| ID | Gap | Status | Completeness | Phase |
+|----|-----|--------|--------------|-------|
+| G-040 | Production Celery worker startup | **PARTIAL** | 40% | 4 |
+| G-041 | `AUDIT_DEEP_DURABLE_ORCHESTRATION` production cutover | **OPEN** | 15% | 4 |
+| G-042 | Real `scan_page_task` (not stub) | **PARTIAL** | 70% | 4 |
+| G-043 | Replace in-process Deep with durable default | **OPEN** | 20% | 4 |
+| G-044 | DB lease writes (`lease_owner`, heartbeat) | **PARTIAL** | 50% | 4 |
+| G-045 | Restart-safe resume (no duplicate/lost pages) | **OPEN** | 25% | 4 |
+| G-046 | Cancel semantics (DB + Redis, worker checks) | **PARTIAL** | 55% | 4 |
+| G-047 | WebSocket progress via Redis bridge | **PARTIAL** | 60% | 4 |
+| G-048 | Capacity controls (per-domain, per-customer) | **PARTIAL** | 40% | 4 |
+| G-049 | Durable discovery task with mid-crawl resume | **PARTIAL** | 30% | 4 |
 
-**Already partial:** `audit_celery_app.py`, `audit_tasks.py`, `deep_scan/orchestrator.py`, `state_machine.py`, `page_ledger.py`
+**Already partial:** `audit_celery_app.py`, `audit_tasks.py`, `deep_scan/orchestrator.py`, `state_machine.py`, `page_ledger.py`, `audit_progress_bridge.py`
 
 ### 2.6 Phase 5 — CDP interaction & journeys
 
-| ID | Gap | Status | Phase |
-|----|-----|--------|-------|
-| G-050 | Full interaction probe parity (CTA/form/scroll/frames/popups) | OPEN | 5 |
-| G-051 | Wire `journey_runner.py` to ScanRouter / DeepScanService | OPEN | 5 |
-| G-052 | Safety classifier + skip reasons in interaction DB rows | OPEN | 5 |
-| G-053 | CDP action engine (port from Playwright interaction) | OPEN | 5 |
-| G-054 | Evidence correlation (beacon IDs ↔ interactions) | OPEN | 5 |
-| G-055 | `test_cdp_interaction_parity.py` — fixture parity suite | OPEN | 5 |
+| ID | Gap | Status | Completeness | Phase |
+|----|-----|--------|--------------|-------|
+| G-050 | Full interaction probe parity | **OPEN** | 40% | 5 |
+| G-051 | Wire `journey_runner` to Deep/Page | **DONE** | 90% | 5 |
+| G-052 | Safety classifier + skip reasons | **DONE** | 90% | 5 |
+| G-053 | CDP action engine (popup/frame attach) | **PARTIAL** | 60% | 5 |
+| G-054 | Evidence correlation (beacon ↔ interactions) | **DONE** | 85% | 5 |
+| G-055 | `test_cdp_interaction_parity.py` fixture suite | **OPEN** | 20% | 5 |
 
-**Already partial:** `cdp_slice` catalogs, `deep_scan/journey_runner.py` (tests only)
+**Already partial:** `cdp_slice` catalogs, `interaction/cdp/*`, journey executor
 
 ### 2.7 Phase 6 — Aggregation & verification
 
-| ID | Gap | Status | Phase |
-|----|-----|--------|-------|
-| G-060 | Wire `run_exact_validation_from_runtime` on finish path | OPEN | 6 |
-| G-061 | `validation_status` on Deep/Page final `evidence_summary` | OPEN | 6 |
-| G-062 | `audit_aggregator` merge from durable ledger (all paths) | OPEN | 6 |
-| G-063 | Gate thresholds applied in production (5% page failure, etc.) | OPEN | 6 |
-| G-064 | Ledger invariants enforced on Deep/Page | OPEN | 6 |
-| G-065 | WebSocket completion emitted once after gate | OPEN | 6 |
-| G-066 | Rich `coverage_summary` on Deep/Page (parity with Tag Scan) | OPEN | 6 |
+| ID | Gap | Status | Completeness | Phase |
+|----|-----|--------|--------------|-------|
+| G-060 | Wire ExactValidation on finish path | **DONE** | 90% | 6 |
+| G-061 | `validation_status` on Deep/Page evidence_summary | **DONE** | 90% | 6 |
+| G-062 | `audit_aggregator` merge from ledger | **PARTIAL** | 75% | 6 |
+| G-063 | Gate thresholds applied in production | **DONE** | 90% | 6 |
+| G-064 | Ledger invariants enforced on Deep/Page | **DONE** | 85% | 6 |
+| G-065 | WebSocket completion after gate | **DONE** | 85% | 6 |
+| G-066 | Rich `coverage_summary` on Deep/Page | **PARTIAL** | 80% | 6 |
+| G-067 | Feed CDP evidence through classic Launch/GTM/AEP engines | **OPEN** | 20% | 6 |
 
-**Already partial:** `audit_aggregator.py` (nodriver per-URL only), `exact_validation_adapter.py` (tests only), `stamp.py`
+**Already wired:** `runtime_finish.py`, `exact_validation_adapter.py`, `audit_aggregator.py`
 
 ### 2.8 Phase 7 — Deep Scan UI & hardening
 
-| ID | Gap | Status | Phase |
-|----|-----|--------|-------|
-| G-070 | `deep-scan-results.ts` + `deep-scan-summary.tsx` | DONE | 7 |
-| G-071 | Progress UI from ledger (attempted/complete/skipped pages) | DONE | 7 |
-| G-072 | Completeness / validation badges for Deep Scan | DONE | 7 |
-| G-073 | Cancel / retry / partial download with warning | DONE | 7 |
-| G-074 | 50 / 200 / 800-page acceptance benchmarks | PARTIAL (synthetic templates; measured runs pending) | 7 |
-| G-075 | Shared `coverage_summary` in CSV/XLSX exports | DONE | 7 |
-| G-076 | Incremental URL cache UI surfacing | DONE | 7 |
-
-**Already partial:** Dashboard scan-type label, generic `audit-coverage-summary.tsx`
+| ID | Gap | Status | Completeness | Phase |
+|----|-----|--------|--------------|-------|
+| G-070 | `deep-scan-results.ts` + `deep-scan-summary.tsx` | **DONE** | 100% | 7 |
+| G-071 | Progress UI from ledger | **DONE** | 100% | 7 |
+| G-072 | Completeness / validation badges for Deep Scan | **DONE** | 100% | 7 |
+| G-073 | Cancel / retry / partial download with warning | **DONE** | 95% | 7 |
+| G-074 | 50 / 200 / 800-page measured acceptance | **PARTIAL** | 25% | 7 |
+| G-075 | Shared `coverage_summary` in CSV/XLSX exports | **DONE** | 100% | 7 |
+| G-076 | Incremental URL cache UI surfacing | **DONE** | 90% | 7 |
 
 ### 2.9 Phase 8 — Page Scan product
 
-| ID | Gap | Status | Phase |
-|----|-----|--------|-------|
-| G-080 | Dedicated ≤5-URL CDP pipeline (no `AuditOrchestrator`) | DONE | 8 |
-| G-081 | Page Scan skips BFS and Redis frontier | DONE | 8 |
-| G-082 | `page-scan-results.ts` + `page-scan-summary.tsx` | DONE | 8 |
-| G-083 | Per-page coverage UI | DONE | 8 |
-| G-084 | Optional bounded journey for Page Scan | DONE (≤1 journey; existing contract) | 8 |
-| G-085 | Page Scan Playwright E2E flow | DONE (`e2e/page-scan-results.spec.ts`) | 8 |
-
-**Already partial:** `PageScanService` + `ScanRouter` routing, frontend URL picker wizard
+| ID | Gap | Status | Completeness | Phase |
+|----|-----|--------|--------------|-------|
+| G-080 | Dedicated ≤5-URL CDP pipeline (no legacy orchestrator) | **DONE** | 95% | 8 |
+| G-081 | Page Scan skips BFS and Redis frontier | **DONE** | 100% | 8 |
+| G-082 | `page-scan-results.ts` + `page-scan-summary.tsx` | **DONE** | 100% | 8 |
+| G-083 | Per-page coverage UI | **DONE** | 100% | 8 |
+| G-084 | Optional bounded journey for Page Scan | **DONE** | 100% | 8 |
+| G-085 | Page Scan Playwright E2E flow | **DONE** | 95% | 8 |
 
 ### 2.10 Phase 9 — Tag Scan extensions (optional)
 
-| ID | Gap | Status | Priority |
-|----|-----|--------|----------|
-| G-090 | Tag Scan E2E Playwright UI flow | OPEN | P2 |
-| G-091 | Golden fixtures (corrupt/oversized containers) | OPEN | P3 |
-| G-092 | Authenticated Reactor / GTM API adapters | OPEN | P3 |
-| G-093 | Tag → Deep config/runtime compare reports | OPEN | P3 |
-| G-094 | TS-4 v2 field-level eVar/prop validation | OPEN | P3 |
+| ID | Gap | Status | Completeness | Priority |
+|----|-----|--------|--------------|----------|
+| G-090 | Tag Scan E2E Playwright UI flow | **OPEN** | 10% | P2 |
+| G-091 | Golden fixtures (corrupt/oversized containers) | **OPEN** | 20% | P3 |
+| G-092 | Authenticated Reactor / GTM API adapters | **OPEN** | 0% | P3 |
+| G-093 | Tag → Deep config/runtime compare reports | **OPEN** | 0% | P3 |
+| G-094 | TS-4 v2 field-level eVar/prop validation | **OPEN** | 0% | P3 |
 
 ### 2.11 Phase 10 — Playwright retirement
 
-| ID | Gap | Status | Phase |
-|----|-----|--------|-------|
-| G-100 | Inventory all Playwright imports (audit, heal, proof, quick_scan, validate) | OPEN | 10 |
-| G-101 | Feature-flag cutover: internal → 10% → 50% → 100% | OPEN | 10 |
-| G-102 | Remove Playwright from `requirements.txt` | OPEN | 10 |
-| G-103 | Remove `core/browser/pool.py` Playwright pool | OPEN | 10 |
-| G-104 | Deprecate `audit_depth` UI (API compatibility window) | OPEN | 10 |
-| G-105 | Rollback runbook for soak period | OPEN | 10 |
+| ID | Gap | Status | Completeness | Phase |
+|----|-----|--------|--------------|-------|
+| G-100 | Inventory all Playwright imports | **OPEN** | 0% | 10 |
+| G-101 | Feature-flag cutover: internal → 10% → 50% → 100% | **OPEN** | 0% | 10 |
+| G-102 | Remove Playwright from `requirements.txt` | **OPEN** | 0% | 10 |
+| G-103 | Remove `core/browser/pool.py` Playwright pool | **OPEN** | 0% | 10 |
+| G-104 | Deprecate `audit_depth` UI | **OPEN** | 0% | 10 |
+| G-105 | Rollback runbook for soak period | **OPEN** | 0% | 10 |
 
 ### 2.12 Frontend cleanup (minor)
 

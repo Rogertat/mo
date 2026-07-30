@@ -135,6 +135,8 @@ target URL → Launch script / _satellite → fetch library + chunks
           → adobe_parser → XDR map → coverage + gate
 ```
 
+See **§7 How Adobe Launch data is parsed** for the full parse mechanics.
+
 ### Google Tag Manager
 
 **Recovers:** container ID, version hints, macros/variables, tags, predicates/triggers, trigger→tag relationships.
@@ -158,7 +160,223 @@ AEP is **not** shaped like a single GTM container — it is a deployment-artifac
 
 ---
 
-## 7. XDR classification model
+## 7. How Adobe Launch data is parsed
+
+> **Code:** `backend/core/audit/tag_scan/adobe_parser.py` (`parse_launch_build`)  
+> **Helpers:** `js_extract.py` (balanced `{…}` / `[…]` extraction)  
+> **Output model:** `LaunchParseResult` in `schemas.py`  
+> **Parser version:** `launch-1.0`
+
+### 7.1 What “Launch tags” means here
+
+In Adobe Launch / Adobe Tags, what practitioners call “tags” are usually **rules** made of:
+
+| Part | Role in the published build |
+|------|-----------------------------|
+| **Event** | When the rule fires (click, page top, custom event, …) |
+| **Condition** | Whether the rule should continue |
+| **Action** | What runs (set variables, send beacon, Alloy `sendEvent`, custom code, …) |
+| **Data element** | Named value source (`%Page URL%`, DOM path, JS object, …) |
+| **Extension** | Vendor module pack (`adobe-analytics`, `core`, `adobe-alloy`, …) |
+
+Tag Scan does **not** call the private Reactor API. It parses the **public Turbine library** served on the page (typically `launch-*.min.js` from `assets.adobedtm.com`).
+
+### 7.2 Input to the parser
+
+```text
+1. Discovery finds the Launch script URL on the page
+2. Artifact fetcher downloads the JS body (and referenced chunks when present)
+3. TagScanService calls parse_launch_build(body, artifact_url=…)
+```
+
+The parser receives a **minified JS string**. It is a **heuristic / literal extract**, not a full JavaScript AST or a Reactor property export.
+
+### 7.3 Parse pipeline (step by step)
+
+```text
+parse_launch_build(body)
+  │
+  ├─ build_metadata          ← buildInfo { buildDate, turbineVersion, … }
+  ├─ extensions              ← extensions:{…} block + known package markers
+  ├─ rule_details            ← rules:[ { id, name, events, conditions, actions } ]
+  ├─ data_element_details    ← dataElements:{ name: { modulePath, settings } }
+  │     │
+  │     └─ if structured blocks missing → named-resource heuristic fallback
+  │
+  ├─ delegates               ← classic `ext::events::click` + modern modulePath
+  ├─ org_ids                 ← `…@AdobeOrg`
+  ├─ environment mentions    ← development / staging / production string literals
+  ├─ event_types             ← eventType / XDM web.* literals + rule eventKey
+  ├─ report_suite_candidates ← reportSuiteId(s) near Analytics markers
+  ├─ custom_code_indicators  ← custom-code modules / opaque function settings
+  └─ property_metadata       ← property:{ name, id, domains } + company.orgId
+```
+
+### 7.4 How structured objects are cut out of minified JS
+
+Launch builds embed Turbine config as large object/array literals. Helpers in `js_extract.py`:
+
+| Helper | Job |
+|--------|-----|
+| `find_assignment_start(text, key)` | Find `rules:` / `dataElements:` / `extensions:` / `settings:` opener |
+| `extract_balanced(text, start)` | Walk braces/brackets with string awareness → full `{…}` or `[…]` |
+| `split_top_level_objects(array)` | Split `[{…},{…}]` into rule/component objects |
+| `split_top_level_object_entries(obj)` | Split `{ name: {…}, … }` for data elements / extensions |
+
+This lets the parser work on **minified** builds without needing pretty-printed JSON.
+
+### 7.5 Rules — the main “tag” recovery path
+
+Primary path: find the Turbine `rules` array, then for each rule object:
+
+1. Read top-level string fields: `id`, `name`
+2. Parse nested arrays: `events`, `conditions`, `actions`
+3. For each component, read `modulePath` and `settings`
+4. Normalize `modulePath` into a delegate id
+
+**Modern Turbine modulePath form**
+
+```text
+adobe-analytics/src/lib/actions/setVariables.js
+        │              │         │
+   extension      component   leaf (action name)
+```
+
+Normalized to: `adobe-analytics::actions::setVariables`
+
+**Classic delegate form** (also scanned globally)
+
+```text
+core::events::click
+adobe-analytics::actions::send-beacon
+```
+
+| Component field | Meaning |
+|-----------------|---------|
+| `module_path` | Raw path from the build |
+| `extension` / `leaf` / `delegate_id` | Normalized identity |
+| `settings_summary` | Safe string fields from `settings` (eventKey, path, type, …) |
+| `data_element_refs` | `%Data Element Name%` references found in settings |
+| `is_custom_code` | Custom-code module or opaque `function(` settings |
+| `is_send_beacon` | Analytics send-beacon style action |
+| `disposition` | `discovered` or `unsupported` (custom code) |
+| `confidence` | `high` / `medium` |
+
+If any component is custom code, the **rule disposition** becomes `ambiguous` — evidence exists, but the action payload is not fully understandable from the public build.
+
+### 7.6 Data elements
+
+Primary path: Turbine `dataElements:{ Name: { modulePath, settings }, … }`
+
+For each entry:
+
+- Key → data element **name**
+- `modulePath` → extension + leaf (e.g. `core` / `javascript-variable`)
+- `settings` → path / attribute / type summaries
+- Custom-code DEs → `disposition=unsupported`
+
+### 7.7 Extensions, property, and secondary signals
+
+| Recovered signal | How it is found |
+|------------------|-----------------|
+| Extensions | `extensions:{…}` block; else known package strings (`adobe-analytics`, `adobe-alloy`, …) |
+| Build metadata | `buildInfo` object (`buildDate`, `turbineVersion`, `appVersion`, …) |
+| Property | `property:{ name, id, settings.domains }` |
+| Company org | `company:{ orgId }` and/or `@AdobeOrg` literals |
+| Event types | `eventType` / `web.webinteraction.*` / `web.webpagedetails.*` literals; plus rule `eventKey` |
+| Report suites | `reportSuiteId(s)` near Analytics markers |
+| Env mentions | String literals like `production` — **mention only**, not proof of that published archive |
+
+### 7.8 Fallback when structured Turbine blocks are missing
+
+If `rules` / `dataElements` structured recovery fails (older/minified variants), `_classify_named_resources` scans `name:"…"` literals and classifies them by nearby markers:
+
+- Near `type:"rule"` / `::events::` / `::actions::` → rule candidate  
+- Near data-element / `path:` markers → data element candidate  
+- Keyword-only names → low-confidence `rule_candidate`
+
+Fallback is capped (≈80 names) and marked medium/low confidence. `parse_status` becomes **`partial`** when no structured rules were recovered.
+
+### 7.9 What the parser produces (`LaunchParseResult`)
+
+| Field | Content |
+|-------|---------|
+| `rule_details` | Full rules with events / conditions / actions |
+| `data_element_details` | Named DEs with module + settings summary |
+| `rules` / `data_elements` | Flat finding lists (for counts / inventory UI) |
+| `extensions` / `delegates` | Extension and module identities |
+| `event_types` / `report_suite_candidates` / `org_ids` | Analytics / XDM signals |
+| `custom_code_indicators` | Opaque constructs that must not be over-claimed |
+| `property_metadata` | Property name, domains, org |
+| `parse_status` | `complete` \| `partial` \| `failed` |
+| `limitations` | Human-readable disclaimer list (always attached) |
+| `counts` | Totals for coverage summary (`launch_rules_found`, …) |
+
+### 7.10 How parsed Launch data becomes XDR results
+
+```text
+LaunchParseResult
+      │
+      ▼
+map_launch_parse_to_xdr(parse, expectations)
+      │
+      ├─ no XDR → inventory-only / observed rows (+ optional draft blueprint)
+      └─ with XDR → each expectation classified:
+            mapped | missing | ambiguous | unsupported | not_applicable
+      │
+      ▼
+ExactValidation (mapped items only) → CompletenessGate → UI labels
+```
+
+Mapping uses recoverable rule names, event/action delegates, DE names, and settings summaries. Custom-code-heavy rules tend toward **ambiguous** / **unsupported**, not false **mapped**.
+
+### 7.11 Explicit limitations (honest uncertainty)
+
+| Limitation | Consequence |
+|------------|-------------|
+| Public builds are minified | Display names may be incomplete |
+| Heuristic extract, not full AST | Some constructs recovered only partially |
+| Custom-code modules are opaque | Must not treat as fully understood config |
+| Reactor API exports out of scope | No private property JSON |
+| Config assessment only | Does **not** prove the tag fired on a live page |
+| Rule events/actions ≠ live CTA clicks | UI “interactions” are configured rule components |
+
+### 7.12 Example (conceptual)
+
+Given a Turbine fragment conceptually like:
+
+```js
+rules:[{
+  id:"RL123",
+  name:"Page Load - AA",
+  events:[{ modulePath:"core/src/lib/events/library-loaded.js", settings:{} }],
+  conditions:[],
+  actions:[{
+    modulePath:"adobe-analytics/src/lib/actions/setVariables.js",
+    settings:{ /* eVars, props, %Page Name% refs */ }
+  },{
+    modulePath:"adobe-analytics/src/lib/actions/send-beacon.js",
+    settings:{}
+  }]
+}]
+```
+
+The parser recovers roughly:
+
+| Output | Value |
+|--------|-------|
+| Rule | `Page Load - AA` (`RL123`) |
+| Event | `core::events::library-loaded` |
+| Actions | `adobe-analytics::actions::setVariables`, `…::send-beacon` |
+| DE refs | Any `%…%` names inside setVariables settings |
+| Disposition | `discovered` (no custom code) |
+| Confidence | `high` when name + events present |
+
+That structured rule then feeds XDR mapping (e.g. expected `page_view_event` → `mapped` / `missing` / …).
+
+---
+
+## 8. XDR classification model
 
 Backend states are precise. The UI reuses existing Johari-style issue labels.
 
@@ -179,7 +397,7 @@ Backend states are precise. The UI reuses existing Johari-style issue labels.
 
 ---
 
-## 8. Three independent statuses
+## 9. Three independent statuses
 
 These must never be conflated:
 
@@ -213,7 +431,7 @@ These must never be conflated:
 
 ---
 
-## 9. Coverage ledger (authoritative)
+## 10. Coverage ledger (authoritative)
 
 `coverage_summary` is a **derived** projection. The ledger is the source of truth at `technical_details.tag_scan.ledger`.
 
@@ -245,7 +463,7 @@ Unclassified XDR rows block `completeness_status: complete`.
 
 ---
 
-## 10. Module map
+## 11. Module map
 
 | File | Responsibility |
 |------|----------------|
@@ -264,7 +482,7 @@ Unclassified XDR rows block `completeness_status: complete`.
 
 ---
 
-## 11. Frontend experience contract
+## 12. Frontend experience contract
 
 ### Progress stages
 
@@ -296,7 +514,7 @@ Reuses the existing audit results table. Rows are **configuration interaction re
 
 ---
 
-## 12. Deep analysis
+## 13. Deep analysis
 
 ### Architectural strengths
 
@@ -333,7 +551,7 @@ Reuses the existing audit results table. Rows are **configuration interaction re
 
 ---
 
-## 13. Mental model
+## 14. Mental model
 
 Think of Tag Scan as **static analysis of the published tag-manager build**, not a browser test suite.
 
@@ -348,7 +566,7 @@ Use **Page Scan** / **Deep Scan** when you need runtime beacon proof, consent-pa
 
 ---
 
-## 14. Related documents
+## 15. Related documents
 
 | Document | Role |
 |----------|------|
