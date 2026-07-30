@@ -1,8 +1,12 @@
-"""Deep/Page runtime audit aggregation helpers (Phase 6 / E6-S1 foundation)."""
+"""Deep/Page runtime audit aggregation helpers (Phase 6 / E6-S1 foundation).
+
+CDP slice scenarios can be mapped toward engine-shaped page buckets via
+``cdp_evidence_to_engine_shape`` (see ``exact_validation_adapter``) before ExactValidation.
+"""
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from core.audit.coverage.completeness import build_runtime_coverage_summary
 
@@ -49,6 +53,29 @@ def _dedupe_scenarios(
         seen.add(key)
         rows.append(row)
     return rows
+
+
+def mandatory_work_is_non_terminal(
+    *,
+    discovered_interactions: Optional[Sequence[Mapping[str, Any]]] = None,
+    scenario_results: Optional[Sequence[Mapping[str, Any]]] = None,
+    journey_results: Optional[Sequence[Mapping[str, Any]]] = None,
+) -> bool:
+    """True when discovered interactions/journeys lack a terminal disposition."""
+    discovered = list(discovered_interactions or [])
+    scenarios = _dedupe_scenarios(scenario_results or [])
+    journeys = list(journey_results or [])
+    terminal_count = len(_terminal_interaction_rows(scenarios))
+    if discovered and terminal_count < len(discovered):
+        return True
+    journeys_terminal = sum(
+        1
+        for row in journeys
+        if _norm_key(row.get("status")) in {"completed", "failed", "blocked", "skipped"}
+    )
+    if journeys and journeys_terminal < len(journeys):
+        return True
+    return False
 
 
 def build_audit_coverage_summary(
@@ -121,19 +148,29 @@ def build_audit_coverage_summary(
             "interaction_failures": failed_interaction_count,
             "journeys_total": len(journeys),
             "journeys_terminal": sum(
-                1 for row in journeys if _norm_key(row.get("status")) in {"completed", "failed", "blocked", "skipped"}
+                1
+                for row in journeys
+                if _norm_key(row.get("status")) in {"completed", "failed", "blocked", "skipped"}
             ),
             "validation_status": validation_status,
             "exact_validation_run": bool(exact_validation_run),
         },
     )
-    if (discovered_count > 0 and terminal_count < discovered_count) or (
-        journeys and summary.get("journeys_terminal", 0) < len(journeys)
-    ):
+    non_terminal = mandatory_work_is_non_terminal(
+        discovered_interactions=discovered,
+        scenario_results=scenarios,
+        journey_results=journeys,
+    )
+    if non_terminal:
+        # Reject complete aggregation while mandatory work is non-terminal (Phase 6).
         summary["completeness_status"] = "partial"
         summary["mandatory_work_non_terminal"] = True
+        summary["aggregation_accepted"] = False
+        summary["aggregation_reject_reason"] = "mandatory_work_non_terminal"
     else:
         summary["mandatory_work_non_terminal"] = False
+        summary["aggregation_accepted"] = True
+        summary["aggregation_reject_reason"] = ""
     return summary
 
 
@@ -145,7 +182,12 @@ def aggregate_runtime_audit_result(
     exact_validation_run: bool = False,
     validation_summary: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Return an updated audit payload with coverage + validation summary fields."""
+    """Return an updated audit payload with coverage + validation summary fields.
+
+    When mandatory work is non-terminal, aggregation is marked rejected
+    (``aggregation_accepted=False``) and ``completeness_status`` cannot be
+    ``complete``. ExactValidation should be skipped by finish callers in that case.
+    """
     result = dict(audit_data or {})
     technical = dict(result.get("technical_details") or {})
     evidence = dict(result.get("evidence_summary") or {})
@@ -166,6 +208,11 @@ def aggregate_runtime_audit_result(
         "exact_validation_run": bool(exact_validation_run),
         **dict(validation_summary or {}),
     }
+    if coverage.get("aggregation_accepted") is False:
+        technical["aggregation_rejected"] = True
+        technical["aggregation_reject_reason"] = coverage.get("aggregation_reject_reason")
+    else:
+        technical["aggregation_rejected"] = False
     evidence["coverage_summary"] = coverage
     evidence["completeness_status"] = str(coverage.get("completeness_status") or "partial")
     evidence["validation_status"] = validation_status

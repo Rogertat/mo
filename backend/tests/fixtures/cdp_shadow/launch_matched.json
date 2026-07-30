@@ -1,0 +1,41 @@
+{
+  "platform": "launch",
+  "url": "https://example.com/",
+  "playwright": {
+    "requests": [
+      {
+        "url": "https://assets.adobedtm.com/launch-EN123.min.js",
+        "body": ""
+      },
+      {
+        "url": "https://example.com/b/ss/examplersid/1/JS-2.0",
+        "body": "pe=lnk_o&pev2=Buy Now&c1=home"
+      }
+    ],
+    "data_layers": {
+      "digitalData": {"present": true, "value": {"page": {"pageName": "home"}}}
+    },
+    "frames": [],
+    "errors": [],
+    "elapsed_ms": 210
+  },
+  "cdp": {
+    "requests": [
+      {
+        "url": "https://assets.adobedtm.com/launch-EN123.min.js",
+        "body": ""
+      },
+      {
+        "url": "https://example.com/b/ss/examplersid/1/JS-2.0",
+        "body": "pe=lnk_o&pev2=Buy Now&c1=home"
+      }
+    ],
+    "data_layers": {
+      "digitalData": {"present": true, "value": {"page": {"pageName": "home"}}}
+    },
+    "frames": [],
+    "errors": [],
+    "elapsed_ms": 195
+  },
+  "expect_matched": true
+}

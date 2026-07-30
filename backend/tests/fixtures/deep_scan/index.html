@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Deep Scan Fixture Home</title>
+  <link rel="canonical" href="https://fixture.example/" />
+</head>
+<body>
+  <nav>
+    <a href="/about">About</a>
+    <a href="/en/products">Products (en)</a>
+    <a href="/fr/products">Products (fr)</a>
+    <a href="/blog?page=2">Blog page 2</a>
+    <a href="/blog?p=3&id=42">Blog p=3</a>
+    <a href="https://evil.example/track">External</a>
+    <a href="/assets/logo.png">Logo</a>
+    <a href="mailto:info@fixture.example">Email</a>
+  </nav>
+  <script>
+    // SPA route hint for link_extractor
+    const route = { path: "/spa/checkout" };
+  </script>
+</body>
+</html>

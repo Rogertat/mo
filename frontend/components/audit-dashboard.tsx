@@ -864,7 +864,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         <TableCell className="text-center break-words">
           {getSelectedToolLabel(project)}
         </TableCell>
+        {/* Temporarily hidden: Platform column
         <TableCell className="text-center">{project.project_platform || 'Web'}</TableCell>
+        */}
         <TableCell className="text-center">--</TableCell>
         <TableCell className="text-center">--</TableCell>
         <TableCell className="text-center">--</TableCell>
@@ -928,7 +930,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         <TableCell className="break-words px-5 py-3.5 text-left text-[13px] text-[#5F6368]">
           {getSelectedToolLabel(project)}
         </TableCell>
+        {/* Temporarily hidden: Platform column
         <TableCell className="px-5 py-3.5 text-left text-[13px] text-[#5F6368]">{project.project_platform || 'Web'}</TableCell>
+        */}
         <TableCell className="px-5 py-3.5 text-left text-[13px] text-[#5F6368]">
           {project.latest_scan_type_label || "—"}
         </TableCell>
@@ -1359,7 +1363,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 <TableHead className="dashboard-table-head w-[11%] px-5 py-3.5 text-left font-semibold">Website Name</TableHead>
                 <TableHead className="dashboard-table-head w-[10%] px-5 py-3.5 text-left font-semibold">Detected Tools</TableHead>
                 <TableHead className="dashboard-table-head w-[10%] px-5 py-3.5 text-left font-semibold">Selected Tool</TableHead>
+                {/* Temporarily hidden: Platform column
                 <TableHead className="dashboard-table-head w-[7%] px-5 py-3.5 text-left font-semibold">Platform</TableHead>
+                */}
                 <TableHead className="dashboard-table-head w-[9%] px-5 py-3.5 text-left font-semibold">Scan Type</TableHead>
                 <TableHead className="dashboard-table-head w-[8%] px-5 py-3.5 text-left font-semibold">Audited On</TableHead>
                 <TableHead className="dashboard-table-head w-[8%] px-5 py-3.5 text-left font-semibold">
@@ -1383,7 +1389,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 </TableHead>
                 <TableHead className="dashboard-table-head w-[8%] px-5 py-3.5 text-left font-semibold">Audit Status</TableHead>
                 <TableHead className="dashboard-table-head w-[6%] px-5 py-3.5 text-center font-semibold">Result</TableHead>
-                <TableHead className="dashboard-table-head sticky right-0 z-20 w-[23%] bg-white px-5 py-3.5 text-center font-semibold">Actions</TableHead>
+                <TableHead className="dashboard-table-head sticky right-0 z-20 w-[23%] bg-gray-50 px-5 py-3.5 text-center font-semibold">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -1393,7 +1399,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 if (tableLoading) {
                   return (
                     <TableRow>
-                      <TableCell colSpan={10} className="text-center py-8 text-muted-foreground">
+                      <TableCell colSpan={9} className="text-center py-8 text-muted-foreground">
                         Loading projects...
                       </TableCell>
                     </TableRow>
@@ -1402,7 +1408,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 if (filteredProjects.length === 0) {
                   return (
                     <TableRow>
-                      <TableCell colSpan={10} className="text-center py-8">
+                      <TableCell colSpan={9} className="text-center py-8">
                         <div className="flex flex-col items-center gap-2">
                           <Search className="h-8 w-8 text-gray-400" />
                           <p className="text-gray-500">No projects found</p>

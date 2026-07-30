@@ -61,3 +61,16 @@ def test_build_cdp_inventory_item_contains_expected_fields():
     assert item["element_metadata"]["selector"] == "button.signup"
     assert item["limitations"] == ["closed_shadow_root"]
     assert item["region_path"] == ["hero"]
+
+
+def test_normalize_frame_tree_used_for_inaccessible_limitations():
+    from core.interaction.cdp.frame_manager import normalize_frame_tree
+
+    tree = normalize_frame_tree(
+        [
+            {"frame_id": "iframe-0", "url": "https://example.com/embed", "accessible": True, "path": ["iframe", "0"]},
+            {"frame_id": "iframe-1", "url": "https://ads.example.com", "accessible": False, "reason": "cross_origin"},
+        ]
+    )
+    assert len(tree["accessible_frames"]) == 1
+    assert tree["limitations"][0]["reason"] == "cross_origin"

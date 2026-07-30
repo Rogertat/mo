@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from core.audit.aggregation.runtime_finish import (
+    _scenario_rows_as_dicts,
     build_audit_data_from_row,
     map_engine_validation_to_contract,
     merge_page_collection_into_audit_data,
@@ -79,6 +80,23 @@ def test_build_audit_data_from_row_reads_page_collections():
     assert data["journey_results"][0]["state"] == "completed"
 
 
+def test_scenario_rows_as_dicts_normalizes_orm_like_rows():
+    orm_row = MagicMock()
+    orm_row.scenario_id = "s1"
+    orm_row.scenario_title = "CTA click"
+    orm_row.status = "PASS"
+    orm_row.source_url = "https://example.com/"
+    orm_row.interaction_filter_key = "button_click"
+    orm_row.details = None
+    orm_row.evidence = None
+    orm_row.recommendation = None
+    orm_row.element_metadata = None
+    rows = _scenario_rows_as_dicts([orm_row, {"scenario_id": "s2", "status": "FAIL"}])
+    assert rows[0]["interaction_filter_key"] == "button_click"
+    assert rows[0]["page_url"] == "https://example.com/"
+    assert rows[1]["scenario_id"] == "s2"
+
+
 @pytest.mark.asyncio
 async def test_finish_runtime_verification_stamps_validation_and_gate(monkeypatch):
     from core.audit.aggregation import runtime_finish as mod
@@ -142,4 +160,6 @@ async def test_finish_runtime_verification_stamps_validation_and_gate(monkeypatc
     assert result["completeness_status"] in {"complete", "partial"}
     assert audit.evidence_summary["validation_status"] == "no_issues"
     assert "coverage_summary" in audit.evidence_summary
+    # Regression: never assign plain dicts onto the ORM relationship attribute.
+    assert audit.scenario_results is None
     emit.assert_called_once()

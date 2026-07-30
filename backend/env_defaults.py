@@ -307,6 +307,37 @@ def env_cdp_scan_types_enabled() -> bool:
     return _env_truthy("CDP_SCAN_TYPES_ENABLED", "true")
 
 
+def env_cdp_browser_canary_percent() -> int:
+    """Phase 10 prep: sticky CDP browser canary percentage (0–100). Default 0.
+
+    No production behaviour changes while this returns 0. Operators raise to
+    10 → 50 → 100 during cutover; see docs/v2/CDP_PHASE10_CUTOVER_CHECKLIST.md.
+    """
+    raw = _first_non_blank(os.getenv("CDP_BROWSER_CANARY_PERCENT"), "0")
+    try:
+        value = int(str(raw).strip())
+    except ValueError:
+        return 0
+    return max(0, min(100, value))
+
+
+def project_in_cdp_browser_canary(project_id: int | str | None) -> bool:
+    """Sticky hash canary: True when project falls under ``env_cdp_browser_canary_percent``.
+
+    Default percent is 0 → always False (no engine switch).
+    """
+    percent = env_cdp_browser_canary_percent()
+    if percent <= 0:
+        return False
+    if percent >= 100:
+        return True
+    import hashlib
+
+    digest = hashlib.sha256(str(project_id or "").encode("utf-8")).hexdigest()
+    bucket = int(digest[:8], 16) % 100
+    return bucket < percent
+
+
 def env_smtp_settings() -> dict[str, str | int]:
     host = _first_non_blank(os.getenv("SMTP_HOST"), _DEFAULT_SMTP_HOST)
     port_raw = _first_non_blank(os.getenv("SMTP_PORT"), str(_DEFAULT_SMTP_PORT))

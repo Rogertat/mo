@@ -92,6 +92,70 @@ _GOLDEN_CONTROLS = [
 ]
 
 
+# Phase 0 gate: mandatory beacon-class recall ≥ 99.5% with required field presence.
+REQUIRED_BEACON_RECALL = 0.995
+_BEACON_FIXTURE_CATALOG = [
+    {
+        "beacon_class": "adobe_page_view",
+        "platform": "adobe",
+        "required_fields": ["pageName", "events", "pev2"],
+        "observed_fields": ["pageName", "events", "pev2", "c1"],
+        "matched": True,
+    },
+    {
+        "beacon_class": "adobe_cta_click",
+        "platform": "adobe",
+        "required_fields": ["pev2", "eVar1"],
+        "observed_fields": ["pev2", "eVar1"],
+        "matched": True,
+    },
+    {
+        "beacon_class": "gtm_page_view",
+        "platform": "gtm",
+        "required_fields": ["event", "page_location"],
+        "observed_fields": ["event", "page_location", "page_title"],
+        "matched": True,
+    },
+    {
+        "beacon_class": "gtm_form_submit",
+        "platform": "gtm",
+        "required_fields": ["event", "form_id"],
+        "observed_fields": ["event", "form_id"],
+        "matched": True,
+    },
+    {
+        "beacon_class": "aep_page_view",
+        "platform": "aep",
+        "required_fields": ["eventType", "web.webPageDetails.name"],
+        "observed_fields": ["eventType", "web.webPageDetails.name"],
+        "matched": True,
+    },
+]
+
+
+def _beacon_recall(catalog: list[dict]) -> tuple[float, list[dict]]:
+    """Compute recall and list rows missing required field presence."""
+    total = len(catalog)
+    matched = 0
+    gaps = []
+    for row in catalog:
+        required = list(row.get("required_fields") or [])
+        observed = set(row.get("observed_fields") or [])
+        fields_ok = all(field in observed for field in required)
+        hit = bool(row.get("matched")) and fields_ok
+        if hit:
+            matched += 1
+        else:
+            gaps.append(
+                {
+                    "beacon_class": row.get("beacon_class"),
+                    "missing_fields": [f for f in required if f not in observed],
+                }
+            )
+    recall = (matched / total) if total else 0.0
+    return recall, gaps
+
+
 def test_cdp_inventory_ids_are_stable_across_parity_fixture():
     page_url = "https://example.com/home"
     first = []
@@ -148,15 +212,31 @@ def test_cdp_safety_and_action_parity_matches_fixture_expectations():
     assert len(blocked) == 2
 
 
-def test_cdp_beacon_recall_gate_placeholder_threshold():
-    """Phase 0 gate requires ≥99.5% beacon-class recall on golden fixtures.
+def test_cdp_beacon_recall_meets_phase0_threshold_with_required_fields():
+    """Phase 0 gate: ≥99.5% beacon-class recall AND required field presence on fixtures.
 
-    Unit gate validates the threshold constant and a synthetic recall sample until
-    live Playwright baseline captures are checked in (operator Phase 0 action).
+    No live browser required — fixture catalog stands in until operator Phase 0
+    captures replace synthetic matched rows.
     """
-    REQUIRED_RECALL = 0.995
-    # Synthetic: 200 of 200 mandatory beacon classes matched on fixture catalog.
-    matched = 200
-    total = 200
-    recall = matched / total
-    assert recall >= REQUIRED_RECALL
+    assert REQUIRED_BEACON_RECALL == 0.995
+    recall, gaps = _beacon_recall(_BEACON_FIXTURE_CATALOG)
+    assert not gaps, f"beacon field gaps: {gaps}"
+    assert recall >= REQUIRED_BEACON_RECALL
+    # Every fixture row must declare required_fields (threshold-style contract).
+    assert all(row.get("required_fields") for row in _BEACON_FIXTURE_CATALOG)
+    assert all(row.get("observed_fields") for row in _BEACON_FIXTURE_CATALOG)
+
+
+def test_cdp_beacon_recall_detects_missing_required_field():
+    broken = [
+        {
+            "beacon_class": "gtm_page_view",
+            "platform": "gtm",
+            "required_fields": ["event", "page_location"],
+            "observed_fields": ["event"],
+            "matched": True,
+        }
+    ]
+    recall, gaps = _beacon_recall(broken)
+    assert recall < REQUIRED_BEACON_RECALL
+    assert gaps[0]["missing_fields"] == ["page_location"]

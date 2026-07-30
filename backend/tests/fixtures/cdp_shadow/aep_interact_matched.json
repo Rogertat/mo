@@ -1,0 +1,33 @@
+{
+  "platform": "aep",
+  "url": "https://example.com/account",
+  "playwright": {
+    "requests": [
+      {
+        "url": "https://edge.adobedc.net/ee/v1/interact?configId=abc",
+        "body": "{\"events\":[{\"xdm\":{\"eventType\":\"web.webpagedetails.pageViews\"}}]}"
+      }
+    ],
+    "data_layers": {
+      "adobeDataLayer": {"present": true, "value": [{"event": "pageLoaded"}]}
+    },
+    "frames": [],
+    "errors": [],
+    "elapsed_ms": 240
+  },
+  "cdp": {
+    "requests": [
+      {
+        "url": "https://edge.adobedc.net/ee/v1/interact?configId=abc",
+        "body": "{\"events\":[{\"xdm\":{\"eventType\":\"web.webpagedetails.pageViews\"}}]}"
+      }
+    ],
+    "data_layers": {
+      "adobeDataLayer": {"present": true, "value": [{"event": "pageLoaded"}]}
+    },
+    "frames": [],
+    "errors": [],
+    "elapsed_ms": 230
+  },
+  "expect_matched": true
+}

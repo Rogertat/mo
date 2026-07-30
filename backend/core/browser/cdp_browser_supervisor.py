@@ -10,9 +10,11 @@ from typing import Any, Dict, Optional
 from core.browser.cdp_client import CdpClient
 from core.browser.cdp_config import CdpConfig, load_cdp_config
 from core.browser.cdp_health import browser_health_snapshot
-from core.browser.nodriver_pool import NodriverBrowserLease
+from core.browser.nodriver_pool import NodriverBrowserLease, nodriver_enabled
 
 logger = logging.getLogger(__name__)
+
+_BROWSER_VERSION_LOGGED = False
 
 
 @dataclass
@@ -44,6 +46,43 @@ class _LeaseState:
     recycled: bool = False
 
 
+def extract_browser_version(browser: Any) -> str:
+    """Best-effort Chromium/product version from a nodriver browser handle."""
+    if browser is None:
+        return ""
+    for attr in ("browser_version", "version", "product"):
+        value = getattr(browser, attr, None)
+        if value:
+            return str(value).strip()
+    info = getattr(browser, "info", None)
+    if isinstance(info, dict):
+        for key in ("Browser", "browser", "Product", "product", "version"):
+            if info.get(key):
+                return str(info[key]).strip()
+    return ""
+
+
+def _log_cdp_engine_active(lease: NodriverBrowserLease) -> None:
+    """Log once per process that the CDP engine is active, with browser version."""
+    global _BROWSER_VERSION_LOGGED
+    if _BROWSER_VERSION_LOGGED:
+        return
+    _BROWSER_VERSION_LOGGED = True
+    version = extract_browser_version(getattr(lease, "browser", None))
+    engine_note = "active" if nodriver_enabled() else "supervisor-checkout"
+    if version:
+        logger.info(
+            "CDP browser engine %s — Chromium/browser version=%s",
+            engine_note,
+            version,
+        )
+    else:
+        logger.info(
+            "CDP browser engine %s — Chromium/browser version unavailable at checkout",
+            engine_note,
+        )
+
+
 class CdpBrowserSupervisor:
     """Owns Chromium capacity for audit paths (slots, page/RSS recycle, metrics)."""
 
@@ -64,6 +103,10 @@ class CdpBrowserSupervisor:
         lease = await self.client.open_browser()
         self.metrics.checkouts += 1
         self._lease_state[int(lease.lease_id)] = _LeaseState()
+        try:
+            _log_cdp_engine_active(lease)
+        except Exception:
+            pass
         return lease
 
     async def checkin(self, lease: NodriverBrowserLease | None) -> None:

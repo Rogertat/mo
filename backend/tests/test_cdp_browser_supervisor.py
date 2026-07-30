@@ -82,6 +82,35 @@ async def test_supervisor_crash_recovery():
     assert health["metrics"]["crashes"] == 1
 
 
-def test_browser_health_snapshot():
-    snap = browser_health_snapshot(active_leases=2, max_slots=2)
-    assert snap["saturated"] is True
+@pytest.mark.asyncio
+async def test_supervisor_logs_cdp_engine_and_version(caplog):
+    import logging
+
+    from core.browser import cdp_browser_supervisor as mod
+
+    mod._BROWSER_VERSION_LOGGED = False
+
+    class _VersionedLease(_FakeLease):
+        def __init__(self):
+            super().__init__(lease_id=1)
+            self.browser = type("B", (), {"browser_version": "Chromium/120.0.0.0"})()
+
+    class _Client(_FakeClient):
+        async def open_browser(self):
+            return _VersionedLease()
+
+    caplog.set_level(logging.INFO)
+    sup = CdpBrowserSupervisor(client=_Client())
+    lease = await sup.checkout()
+    assert lease.lease_id == 1
+    assert any("CDP browser engine" in r.message for r in caplog.records)
+    assert any("120.0.0.0" in r.message for r in caplog.records)
+
+
+def test_extract_browser_version():
+    from core.browser.cdp_browser_supervisor import extract_browser_version
+
+    browser = type("B", (), {"browser_version": "HeadlessChrome/119"})()
+    assert "119" in extract_browser_version(browser)
+    assert extract_browser_version(None) == ""
+

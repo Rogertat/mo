@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo, useRef } from "react"
 import { useSearchParams } from "react-router-dom"
 import { Card } from "@/components/ui/card"
-import { CheckCircle, Loader2, Square, Gauge } from "lucide-react"
+import { ArrowLeft, CheckCircle, Loader2, Square, Gauge } from "lucide-react"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
 import { AuditApiService } from "@/lib/audit-api"
@@ -250,6 +250,8 @@ interface AuditLoadingProps {
   readonly auditId?: number
   /** Navigate to the Diagnostic Score / Results page to watch results stream in live. */
   readonly onViewLiveResults?: () => void
+  /** Return to the audit module dashboard (/audit). */
+  readonly onBack?: () => void
 }
 
 function initialTotalUrlsFromDepth(d: string): number {
@@ -297,7 +299,7 @@ function getTimeBasedProgressCeiling(startedAt: number, expectedMs: number): num
   return Math.min(97, Math.round(ceiling))
 }
 
-export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLiveResults }: AuditLoadingProps) {
+export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLiveResults, onBack }: AuditLoadingProps) {
   const [searchParams] = useSearchParams()
   // Format a date/time in UTC consistently across browsers
   const fmtUtc = (d?: string | number | Date) =>
@@ -1124,7 +1126,17 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
       : getSmoothedProgress(computedProgress)
     bumpProgress(smoothedProgress)
 
-    if (smoothedProgress >= 100) {
+    const stageLabel = String(
+      statusData?.stage_label ||
+      statusData?.current_stage ||
+      statusData?.current_activity ||
+      ""
+    ).trim()
+
+    if (stageLabel) {
+      setProgressStage(stageLabel)
+      setActivity(stageLabel)
+    } else if (smoothedProgress >= 100) {
       setActivity("Finalizing results...")
     } else {
       setActivity("Auditing")
@@ -1133,36 +1145,11 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
 
   // Helper: Update URL information from status
   const updateUrlInformation = (statusData: any) => {
-    // Durable Deep Scan ledger fields (plain-language, no Celery terms).
-    const pagesFound = Number(statusData?.pages_found)
-    const pagesChecked = Number(statusData?.pages_checked)
-    const needingRetry = Number(statusData?.pages_needing_retry)
-    if (Number.isFinite(pagesFound) && pagesFound > 0) {
-      const nextTotal = Math.floor(pagesFound)
-      setTotalUrls(shouldClampToSinglePage(nextTotal) ? 1 : nextTotal)
-      setPlannedTotalResolved(true)
-    }
-    if (Number.isFinite(pagesChecked) && pagesChecked >= 0) {
-      const nextCompleted = Math.floor(pagesChecked)
-      setCompletedUrls(
-        shouldClampToSinglePage(pagesFound || Number(statusData.total_urls))
-          ? Math.min(1, Math.max(0, nextCompleted))
-          : nextCompleted
-      )
-    }
-    if (Number.isFinite(needingRetry) && needingRetry >= 0) {
-      setPagesNeedingRetry(Math.floor(needingRetry))
-    }
-    const stage = String(statusData?.current_stage || statusData?.current_activity || "").trim()
-    if (stage) {
-      setProgressStage(stage)
-      if (!isCancelled) {
-        setActivity(stage)
-      }
-    }
-
-    if (statusData.total_urls != null) {
-      const v = Number(statusData.total_urls)
+    // Combine legacy URL counters with durable Deep Scan ledger fields.
+    const totalUrlsValue =
+      statusData.total_urls ?? statusData.pages_found ?? statusData.urls_discovered
+    if (totalUrlsValue != null) {
+      const v = Number(totalUrlsValue)
       if (Number.isFinite(v) && v > 0) {
         const nextTotal = Math.floor(v)
         setTotalUrls(shouldClampToSinglePage(nextTotal) ? 1 : nextTotal)
@@ -1173,15 +1160,43 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
       const v = Number(statusData.current_url_index)
       if (Number.isFinite(v) && v >= 0) setCurrentUrlIndex(Math.floor(v))
     }
-    if (statusData.completed_urls != null) {
-      const v = Number(statusData.completed_urls)
+    const completedUrlsValue =
+      statusData.completed_urls ?? statusData.pages_checked ?? statusData.urls_completed
+    if (completedUrlsValue != null) {
+      const v = Number(completedUrlsValue)
       if (Number.isFinite(v) && v >= 0) {
         const nextCompleted = Math.floor(v)
         setCompletedUrls(
-          shouldClampToSinglePage(Number(statusData.total_urls))
+          shouldClampToSinglePage(Number(totalUrlsValue))
             ? Math.min(1, Math.max(0, nextCompleted))
             : nextCompleted
         )
+      }
+    }
+    const retryValue = statusData.pages_needing_retry ?? statusData.urls_failed
+    if (retryValue != null) {
+      const retryCount = Number(retryValue)
+      if (Number.isFinite(retryCount) && retryCount >= 0) {
+        setPagesNeedingRetry(Math.floor(retryCount))
+        const total = Number(totalUrlsValue)
+        const completed = Number(completedUrlsValue)
+        const inProgress =
+          Number.isFinite(total) && Number.isFinite(completed)
+            ? Math.max(0, Math.floor(total) - Math.floor(completed) - Math.floor(retryCount))
+            : inProgressUrls
+        setInProgressUrls(inProgress)
+      }
+    }
+    const stage = String(
+      statusData?.stage_label ||
+        statusData?.current_stage ||
+        statusData?.current_activity ||
+        ""
+    ).trim()
+    if (stage) {
+      setProgressStage(stage)
+      if (!isCancelled) {
+        setActivity(stage)
       }
     }
   }
@@ -1317,6 +1332,12 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
   return (
     <div className="flex min-h-screen items-center justify-center p-8">
       <Card className="w-full max-w-3xl p-8">
+        {onBack ? (
+          <Button variant="ghost" onClick={onBack} className="mb-3 -ml-2">
+            <ArrowLeft className="mr-2 h-4 w-4" />
+            Back
+          </Button>
+        ) : null}
         <div className="mb-8 text-center">
           <TrueMeasureBrandLockup variant="hero" className="mb-5" />
           <h1 className="mb-6 text-3xl font-bold text-gray-900">Diagnosis in Progress</h1>

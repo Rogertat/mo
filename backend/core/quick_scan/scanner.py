@@ -117,6 +117,10 @@ class QuickAnalyticsScanService:
                 )
 
             t0 = time.time()
+            from core.browser.nodriver_pool import nodriver_enabled
+
+            if nodriver_enabled():
+                logger.info("Quick scan using AUDIT_BROWSER_ENGINE=nodriver (CDP)")
             if QUICK_SCAN_BROWSER_POOL:
                 self.context, self.page = await browser_pool.acquire()
                 self._from_pool = True
@@ -359,6 +363,8 @@ class QuickAnalyticsScanService:
 
         try:
             dom_script_sources = await self.page.evaluate(DOM_SCRIPT_SOURCES_EVAL)
+            if not isinstance(dom_script_sources, list):
+                dom_script_sources = []
             for src in dom_script_sources:
                 state.process_dom_script_src(src)
         except Exception as dom_scan_error:
@@ -372,7 +378,8 @@ class QuickAnalyticsScanService:
 
         js_check_early: Dict[str, Any] = {}
         try:
-            js_check_early = await self.page.evaluate(JS_OBJECTS_EVAL)
+            raw_early = await self.page.evaluate(JS_OBJECTS_EVAL)
+            js_check_early = raw_early if isinstance(raw_early, dict) else {}
         except Exception:
             pass
 
@@ -524,6 +531,12 @@ class QuickAnalyticsScanService:
 
         logger.debug("Phase 3: Checking JavaScript objects for analytics...")
         js_check = await self.page.evaluate(JS_OBJECTS_EVAL)
+        if not isinstance(js_check, dict):
+            logger.warning(
+                "Quick scan JS object check returned %r; treating as empty dict",
+                type(js_check).__name__,
+            )
+            js_check = {}
 
         if scan_session_id:
             scan_status_manager.update_progress(

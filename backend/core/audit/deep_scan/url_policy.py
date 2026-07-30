@@ -6,7 +6,7 @@ Additive and pure — does not change the live crawler until callers opt in.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import FrozenSet, Iterable, Optional, Set
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
@@ -29,6 +29,38 @@ DEFAULT_TRACKING_PARAMS: FrozenSet[str] = frozenset(
     }
 )
 
+# Common pagination query keys stripped for dedupe (does not affect allowlist keep-set).
+DEFAULT_PAGINATION_PARAMS: FrozenSet[str] = frozenset({"page", "p", "offset"})
+
+# ISO-ish language/locale path prefixes commonly used for localized sites.
+DEFAULT_LOCALE_PREFIXES: FrozenSet[str] = frozenset(
+    {
+        "en",
+        "en-us",
+        "en-gb",
+        "fr",
+        "fr-fr",
+        "fr-ca",
+        "de",
+        "de-de",
+        "es",
+        "es-es",
+        "es-mx",
+        "it",
+        "pt",
+        "pt-br",
+        "nl",
+        "ja",
+        "ko",
+        "zh",
+        "zh-cn",
+        "zh-tw",
+        "ar",
+        "hi",
+        "ru",
+    }
+)
+
 
 @dataclass(frozen=True)
 class UrlPolicy:
@@ -39,6 +71,10 @@ class UrlPolicy:
     remove_fragments: bool = True
     tracking_params: FrozenSet[str] = DEFAULT_TRACKING_PARAMS
     query_allowlist: Optional[FrozenSet[str]] = None
+    pagination_params: FrozenSet[str] = DEFAULT_PAGINATION_PARAMS
+    strip_pagination_params: bool = True
+    strip_locale_prefixes: bool = False
+    locale_prefixes: FrozenSet[str] = DEFAULT_LOCALE_PREFIXES
     max_url_length: int = 2048
     max_path_segments: int = 32
     allowed_schemes: FrozenSet[str] = frozenset({"http", "https"})
@@ -48,6 +84,21 @@ class UrlPolicy:
         if self.strip_www and host.startswith("www."):
             return host[4:]
         return host
+
+    def _strip_locale_path(self, path: str) -> str:
+        """Remove a leading locale segment when configured (e.g. /en/about → /about)."""
+        if not self.strip_locale_prefixes:
+            return path
+        segments = [s for s in (path or "/").split("/") if s]
+        if not segments:
+            return path or "/"
+        first = segments[0].lower()
+        if first not in self.locale_prefixes:
+            return path or "/"
+        rest = segments[1:]
+        if not rest:
+            return "/"
+        return "/" + "/".join(rest)
 
     def normalize(self, url: str) -> str:
         """Return a canonical URL identity string (empty if invalid)."""
@@ -78,6 +129,10 @@ class UrlPolicy:
         if path != "/" and path.endswith("/"):
             path = path.rstrip("/")
 
+        path = self._strip_locale_path(path)
+        if path != "/" and path.endswith("/"):
+            path = path.rstrip("/")
+
         segments = [s for s in path.split("/") if s]
         if len(segments) > self.max_path_segments:
             return ""
@@ -87,6 +142,8 @@ class UrlPolicy:
         for key, value in query_pairs:
             lower = key.lower()
             if lower in self.tracking_params:
+                continue
+            if self.strip_pagination_params and lower in self.pagination_params:
                 continue
             if self.query_allowlist is not None and lower not in self.query_allowlist:
                 continue

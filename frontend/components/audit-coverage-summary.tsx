@@ -3,6 +3,7 @@
 import type { AnalyticsPresenceAudit } from "@/lib/audit-api"
 import {
   coverageCompletionLabel,
+  coverageReasonGroups,
   coverageStatusChips,
   getAuditCoverageSummary,
 } from "@/lib/audit-coverage"
@@ -10,6 +11,7 @@ import {
 export function AuditCoverageSummary({ audit }: { audit: AnalyticsPresenceAudit | null | undefined }) {
   const summary = getAuditCoverageSummary(audit)
   if (!summary) return null
+  const reasonGroups = coverageReasonGroups(audit)
 
   return (
     <div className="mb-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
@@ -30,6 +32,20 @@ export function AuditCoverageSummary({ audit }: { audit: AnalyticsPresenceAudit 
           </div>
         ))}
       </div>
+      {reasonGroups.length > 0 ? (
+        <details className="mt-3 rounded-md border border-gray-100 bg-gray-50 px-3 py-2">
+          <summary className="cursor-pointer text-sm font-medium text-gray-900">
+            Why some items were not checked
+          </summary>
+          <div className="mt-2 space-y-1 text-sm text-gray-600">
+            {reasonGroups.map((group) => (
+              <p key={group.label}>
+                {group.label}: {group.count}
+              </p>
+            ))}
+          </div>
+        </details>
+      ) : null}
     </div>
   )
 }

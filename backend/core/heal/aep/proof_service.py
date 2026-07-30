@@ -73,9 +73,20 @@ async def run_aep_heal_proof_for_config(
 
 @asynccontextmanager
 async def real_audit_page_factory():
-    """Production ``page_factory``: lease a browser from the audit pool, open a hardened audit
-    context (data-layer + sendBeacon capture hooks installed), yield a page, and clean up. Mirrors
-    ``aep_websdk_audit_engine._initialize_browser`` checkout/cleanup."""
+    """Production ``page_factory``: lease a browser, open a page, yield, and clean up.
+
+    Uses nodriver/CDP when ``AUDIT_BROWSER_ENGINE`` enables it; otherwise the Playwright
+    audit pool (data-layer + sendBeacon capture hooks via ``new_audit_browser_context``).
+    """
+    from core.browser.nodriver_pool import nodriver_enabled
+
+    if nodriver_enabled():
+        from core.browser.cdp_page_adapter import open_cdp_page
+
+        async with open_cdp_page() as page:
+            yield page
+        return
+
     from core.browser.pool import audit_browser_pool
     from core.browser.audit_browser import new_audit_browser_context
 

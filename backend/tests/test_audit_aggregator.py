@@ -23,7 +23,10 @@ def test_build_audit_coverage_summary_marks_partial_when_inventory_exceeds_termi
     assert summary["interactions_discovered"] == 2
     assert summary["interactions_terminal"] == 1
     assert summary["completeness_status"] == "partial"
+    assert summary["completeness_status"] != "complete"
     assert summary["mandatory_work_non_terminal"] is True
+    assert summary["aggregation_accepted"] is False
+    assert summary["aggregation_reject_reason"] == "mandatory_work_non_terminal"
 
 
 def test_build_audit_coverage_summary_complete_when_terminal_matches_inventory():
@@ -41,7 +44,28 @@ def test_build_audit_coverage_summary_complete_when_terminal_matches_inventory()
     )
     assert summary["completeness_status"] == "complete"
     assert summary["mandatory_work_non_terminal"] is False
+    assert summary["aggregation_accepted"] is True
     assert summary["validation_status"] == "not_run"
+
+
+def test_aggregate_runtime_audit_result_rejects_when_mandatory_non_terminal():
+    audit_data = {
+        "scenario_results": [
+            {"interaction_filter_key": "button_click", "status": "PASS"},
+        ],
+        "discovered_interactions": [
+            {"discovery_id": "a", "interaction_filter_key": "button_click"},
+            {"discovery_id": "b", "interaction_filter_key": "text_link"},
+        ],
+        "technical_details": {
+            "requested_urls": ["https://example.com/"],
+            "successful_urls": ["https://example.com/"],
+        },
+    }
+    out = aggregate_runtime_audit_result(audit_data, scan_type="deep_scan")
+    assert out["technical_details"]["aggregation_rejected"] is True
+    assert out["evidence_summary"]["completeness_status"] == "partial"
+    assert out["evidence_summary"]["completeness_status"] != "complete"
 
 
 def test_aggregate_runtime_audit_result_stamps_evidence_and_validation():
