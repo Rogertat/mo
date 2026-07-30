@@ -6,6 +6,8 @@ import logging
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.audit.scan_types import resolve_target_url
+from core.audit.coverage.completeness_gate import CompletenessGate
+from core.audit.coverage.tag_scan_ledger import TagScanCoverageLedger
 from core.audit.tag_scan.adobe_parser import parse_launch_build
 from core.audit.tag_scan.aep_parser import parse_aep_deployment
 from core.audit.tag_scan.artifact_fetcher import fetch_discovered_artifacts
@@ -18,11 +20,13 @@ from core.audit.tag_scan.schemas import (
     TagScanResultPayload,
     XdrMappingResult,
 )
+from core.audit.tag_scan.exact_validation_adapter import (
+    apply_validation_to_coverage_summary,
+    resolve_tag_scan_validation,
+)
 from core.audit.tag_scan.xdr_mapper import (
     build_draft_blueprint_from_parse,
-    build_tag_scan_coverage_summary,
     calculate_tag_scan_health_score,
-    determine_tag_scan_completeness_status,
     load_project_xdr_expectations,
     map_aep_parse_to_xdr,
     map_gtm_parse_to_xdr,
@@ -33,6 +37,7 @@ from core.platform.display_labels import (
     parser_platform_label,
     platforms_for_user_display,
 )
+from core.audit.tag_scan.verification_contract import TagScanGateResult, TagScanValidationResult
 from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
 
 logger = logging.getLogger(__name__)
@@ -97,7 +102,11 @@ class TagScanService:
                 enable_cdp_fallback=enable_cdp_fallback,
                 required_platforms=required_platforms,
             )
+            ledger = TagScanCoverageLedger(discovery.source_page_url)
+            ledger.record_discovery(discovery)
+
             fetch_result = await fetch_discovered_artifacts(discovery)
+            ledger.record_fetch(fetch_result)
             parser_platform = self._select_parser_platform(
                 discovery,
                 preferred=preferred_platform,
@@ -127,6 +136,12 @@ class TagScanService:
                 fetch_result,
                 parser_platform,
             )
+            ledger.record_parse(
+                parser_platform=parser_platform,
+                launch_parse=launch_parse,
+                gtm_parse=gtm_parse,
+                aep_parse=aep_parse,
+            )
 
             from database import get_db_session
 
@@ -144,27 +159,11 @@ class TagScanService:
                 aep_parse,
                 expectations,
             )
-            coverage_summary = build_tag_scan_coverage_summary(
-                discovery,
-                fetch_result,
-                mapping,
-                launch_parse=launch_parse,
-                gtm_parse=gtm_parse,
-                aep_parse=aep_parse,
-                audit_context=display_context,
-            )
-            completeness_status = determine_tag_scan_completeness_status(
-                discovery,
-                fetch_result,
-                mapping,
-                platform=parser_platform or "launch",
-                launch_parse=launch_parse,
-                gtm_parse=gtm_parse,
-                aep_parse=aep_parse,
-            )
-            validation_status = "pending"
+            ledger.record_mapping(mapping)
 
             draft_blueprint = None
+            draft_blueprint_available = None
+            draft_metric_count = None
             no_xdr = any(
                 item.reason_code == "no_xdr_expectations" for item in mapping.items
             )
@@ -178,12 +177,34 @@ class TagScanService:
                     project_domain=str(target_url or ""),
                 )
                 if draft_blueprint is not None:
-                    coverage_summary = dict(coverage_summary)
-                    coverage_summary["draft_blueprint_available"] = True
-                    coverage_summary["draft_metric_count"] = int(
+                    draft_blueprint_available = True
+                    draft_metric_count = int(
                         (draft_blueprint.get("draft_meta") or {}).get("metric_count")
                         or 0
                     )
+
+            (
+                coverage_summary,
+                validation_result,
+                gate_result,
+                completeness_status,
+                validation_status,
+                ledger_snapshot,
+            ) = self._build_verification_outcomes(
+                ledger=ledger,
+                discovery=discovery,
+                fetch_result=fetch_result,
+                mapping=mapping,
+                tag_scan_status=tag_scan_status,
+                parser_platform=parser_platform,
+                launch_parse=launch_parse,
+                gtm_parse=gtm_parse,
+                aep_parse=aep_parse,
+                audit_session_id=audit_session_id,
+                display_context=display_context,
+                draft_blueprint_available=draft_blueprint_available,
+                draft_metric_count=draft_metric_count,
+            )
 
             payload = TagScanResultPayload(
                 discovery=discovery,
@@ -201,6 +222,9 @@ class TagScanService:
                 completeness_status=completeness_status,
                 validation_status=validation_status,
                 draft_blueprint=draft_blueprint,
+                ledger=ledger_snapshot,
+                completeness_gate=gate_result,
+                validation=validation_result,
             )
 
             self._persist_result(
@@ -211,6 +235,8 @@ class TagScanService:
                 completeness_status=completeness_status,
                 validation_status=validation_status,
                 parser_platform=parser_platform,
+                validation_result=validation_result,
+                gate_result=gate_result,
             )
             return payload
         finally:
@@ -285,6 +311,67 @@ class TagScanService:
         if platforms & _GTM_PLATFORMS:
             return "gtm"
         return preferred
+
+    def _build_verification_outcomes(
+        self,
+        *,
+        ledger: TagScanCoverageLedger,
+        discovery,
+        fetch_result,
+        mapping: XdrMappingResult,
+        tag_scan_status: str,
+        parser_platform: Optional[str],
+        launch_parse: Optional[LaunchParseResult],
+        gtm_parse: Optional[GtmParseResult],
+        aep_parse: Optional[AepParseResult],
+        audit_session_id: str,
+        display_context: Optional[str],
+        draft_blueprint_available: Optional[bool],
+        draft_metric_count: Optional[int],
+    ) -> Tuple[Dict[str, Any], TagScanValidationResult, TagScanGateResult, str, str, Any]:
+        """Assemble coverage summary, validation, and completeness gate (TS-5)."""
+        platform = parser_platform or "launch"
+        coverage_summary = ledger.build_coverage_summary(
+            discovery,
+            launch_parse=launch_parse,
+            gtm_parse=gtm_parse,
+            aep_parse=aep_parse,
+            audit_context=display_context,
+            draft_blueprint_available=draft_blueprint_available,
+            draft_metric_count=draft_metric_count,
+        )
+        validation_result = resolve_tag_scan_validation(
+            mapping,
+            tag_scan_status=tag_scan_status,
+            platform=platform,
+            launch_parse=launch_parse,
+            gtm_parse=gtm_parse,
+            aep_parse=aep_parse,
+            audit_session_id=audit_session_id,
+        )
+        coverage_summary = apply_validation_to_coverage_summary(
+            coverage_summary,
+            validation_result,
+        )
+        ledger_snapshot = ledger.snapshot()
+        gate_result = CompletenessGate.evaluate_tag_scan(
+            ledger_snapshot,
+            discovery,
+            fetch_result,
+            mapping,
+            platform=platform,
+            launch_parse=launch_parse,
+            gtm_parse=gtm_parse,
+            aep_parse=aep_parse,
+        )
+        return (
+            coverage_summary,
+            validation_result,
+            gate_result,
+            gate_result.status,
+            validation_result.validation_status,
+            ledger_snapshot,
+        )
 
     def _parse_platform_artifacts(
         self,
@@ -361,6 +448,12 @@ class TagScanService:
         data = payload.model_dump()
         for artifact in data.get("fetch", {}).get("artifacts", []):
             artifact.pop("body", None)
+        if payload.ledger is not None:
+            data["ledger"] = payload.ledger.model_dump()
+        if payload.completeness_gate is not None:
+            data["completeness_gate"] = payload.completeness_gate.model_dump()
+        if payload.validation is not None:
+            data["validation"] = payload.validation.model_dump()
         return data
 
     def _persist_result(
@@ -373,6 +466,8 @@ class TagScanService:
         completeness_status: str,
         validation_status: str,
         parser_platform: Optional[str],
+        validation_result: Optional[TagScanValidationResult] = None,
+        gate_result: Optional[TagScanGateResult] = None,
     ) -> None:
         from database import get_db_session
         from models import AnalyticsPresenceAuditDB
@@ -392,6 +487,13 @@ class TagScanService:
             evidence_summary["completeness_status"] = completeness_status
             evidence_summary["validation_status"] = validation_status
             evidence_summary["coverage_summary"] = coverage_summary
+            if validation_result is not None:
+                evidence_summary["exact_validation_run"] = validation_result.exact_validation_run
+                evidence_summary["exact_validation_pass"] = validation_result.exact_validation_pass
+                if validation_result.issues:
+                    evidence_summary["validation_issue_count"] = len(validation_result.issues)
+            if gate_result is not None:
+                evidence_summary["completeness_reason_codes"] = list(gate_result.reason_codes or [])
 
             mapped = mapping.counts.get("mapped", 0)
             missing = mapping.counts.get("missing", 0)
@@ -432,7 +534,7 @@ class TagScanService:
                 evidence_summary["tag_scan_disclaimer"] = (
                     "Configuration assessment only — does not prove tags fired on live pages."
                 )
-                audit.recommendations = [
+                recommendations = [
                     (
                         f"Tag Scan {platform_label} assessment complete: "
                         f"{mapped} XDR item(s) mapped, {missing} missing. "
@@ -440,6 +542,21 @@ class TagScanService:
                         "not runtime firing proof."
                     )
                 ]
+                if validation_result is not None and validation_result.validation_status == "issues_found":
+                    issue_count = len(validation_result.issues)
+                    recommendations.append(
+                        (
+                            f"Tag Scan validation found {issue_count} configuration issue(s) "
+                            "against XDR expectations. Review missing, ambiguous, or weakly "
+                            "supported mappings in the configuration assessment."
+                        )
+                    )
+                elif validation_result is not None and validation_result.validation_status == "failed":
+                    recommendations.append(
+                        "Tag Scan validation could not be completed due to an internal error. "
+                        "Re-run Tag Scan or contact support if this persists."
+                    )
+                audit.recommendations = recommendations
 
             score_snapshot = calculate_tag_scan_health_score(mapping)
             health_score = int(score_snapshot.get("health_score", 0) or 0)

@@ -16,6 +16,7 @@ import {
   isGtmAuditType,
 } from '@/lib/gtm-audit-playbook';
 import { normalizeAuditUrl } from '@/lib/audit-url-normalize';
+import { buildTagScanExportSummary } from '@/lib/tag-scan-results';
 
 /** Scenario ID to business impact (non-technical). Explains consequences if issue not fixed. */
 const SCENARIO_BUSINESS_IMPACT: Record<string, string> = {
@@ -165,6 +166,30 @@ export interface AuditExportData {
   }>;
   technical: {
     issuesByCategory?: Record<string, number>;
+  };
+  tagScan?: {
+    completenessStatus: string;
+    completenessLabel: string;
+    validationStatus: string;
+    validationLabel: string;
+    exactValidationRun: boolean;
+    exactValidationPass: boolean | null;
+    disclaimer: string;
+    containerFilesChecked: number | null;
+    containerFilesFetched: number | null;
+    containerFilesFailed: number | null;
+    xdrItemsMapped: number | null;
+    xdrItemsMissing: number | null;
+    xdrItemsAmbiguous: number | null;
+    xdrItemsUnsupported: number | null;
+    xdrItemsObserved: number | null;
+    parseStatus: string | null;
+    skippedItems: Array<{
+      type?: string;
+      url?: string;
+      reason?: string;
+      message?: string;
+    }>;
   };
 }
 
@@ -452,6 +477,8 @@ export function transformAuditData(
     score: typeof score === 'number' ? score : 0,
   }));
 
+  const tagScan = buildTagScanExportSummary(auditData);
+
   return {
     header: {
       title: 'ANALYTICS AUDIT REPORT',
@@ -479,6 +506,7 @@ export function transformAuditData(
     technical: {
       issuesByCategory: auditData.technical_details?.issues_by_category || {},
     },
+    tagScan: tagScan ?? undefined,
   };
 }
 
@@ -750,6 +778,48 @@ export function generateCSVReport(data: AuditExportData): Blob {
   if (data.summary.warningScenarios !== undefined) {
     csvData.push(`${summaryScenarioCountLabel('WARN')},${data.summary.warningScenarios}`);
   }
+  if (data.tagScan) {
+    csvData.push('');
+    csvData.push('=== TAG SCAN VERIFICATION ===');
+    csvData.push('Metric,Value');
+    csvData.push(`Completeness,${q(data.tagScan.completenessLabel)}`);
+    csvData.push(`Validation,${q(data.tagScan.validationLabel)}`);
+    csvData.push(`Exact validation run,${data.tagScan.exactValidationRun ? 'Yes' : 'No'}`);
+    if (data.tagScan.exactValidationPass != null) {
+      csvData.push(`Exact validation pass,${data.tagScan.exactValidationPass ? 'Yes' : 'No'}`);
+    }
+    if (data.tagScan.containerFilesChecked != null) {
+      csvData.push(`Container files checked,${data.tagScan.containerFilesChecked}`);
+    }
+    if (data.tagScan.containerFilesFetched != null) {
+      csvData.push(`Container files fetched,${data.tagScan.containerFilesFetched}`);
+    }
+    if (data.tagScan.containerFilesFailed != null) {
+      csvData.push(`Container files failed,${data.tagScan.containerFilesFailed}`);
+    }
+    if (data.tagScan.xdrItemsMapped != null) {
+      csvData.push(`XDR items mapped,${data.tagScan.xdrItemsMapped}`);
+    }
+    if (data.tagScan.xdrItemsMissing != null) {
+      csvData.push(`XDR items missing,${data.tagScan.xdrItemsMissing}`);
+    }
+    if (data.tagScan.xdrItemsAmbiguous != null) {
+      csvData.push(`XDR items needing review,${data.tagScan.xdrItemsAmbiguous}`);
+    }
+    if (data.tagScan.parseStatus) {
+      csvData.push(`Parse status,${q(data.tagScan.parseStatus)}`);
+    }
+    csvData.push(`Disclaimer,${q(data.tagScan.disclaimer)}`);
+    if (data.tagScan.skippedItems.length > 0) {
+      csvData.push('');
+      csvData.push('Skipped item,Reason,URL');
+      data.tagScan.skippedItems.forEach((item) => {
+        csvData.push(
+          `${q(item.type || '')},${q(item.reason || item.message || '')},${q(item.url || '')}`
+        );
+      });
+    }
+  }
   csvData.push('');
 
   // Group data by URL
@@ -812,6 +882,42 @@ export function generateXLSXReport(data: AuditExportData): Blob {
   }
   if (data.summary.warningScenarios !== undefined) {
     summaryData.push([summaryScenarioCountLabel('WARN'), data.summary.warningScenarios]);
+  }
+  if (data.tagScan) {
+    summaryData.push([]);
+    summaryData.push(['=== TAG SCAN VERIFICATION ===']);
+    summaryData.push(['Metric', 'Value']);
+    summaryData.push(['Completeness', data.tagScan.completenessLabel]);
+    summaryData.push(['Validation', data.tagScan.validationLabel]);
+    summaryData.push(['Exact validation run', data.tagScan.exactValidationRun ? 'Yes' : 'No']);
+    if (data.tagScan.exactValidationPass != null) {
+      summaryData.push([
+        'Exact validation pass',
+        data.tagScan.exactValidationPass ? 'Yes' : 'No',
+      ]);
+    }
+    if (data.tagScan.containerFilesChecked != null) {
+      summaryData.push(['Container files checked', data.tagScan.containerFilesChecked]);
+    }
+    if (data.tagScan.containerFilesFetched != null) {
+      summaryData.push(['Container files fetched', data.tagScan.containerFilesFetched]);
+    }
+    if (data.tagScan.containerFilesFailed != null) {
+      summaryData.push(['Container files failed', data.tagScan.containerFilesFailed]);
+    }
+    if (data.tagScan.xdrItemsMapped != null) {
+      summaryData.push(['XDR items mapped', data.tagScan.xdrItemsMapped]);
+    }
+    if (data.tagScan.xdrItemsMissing != null) {
+      summaryData.push(['XDR items missing', data.tagScan.xdrItemsMissing]);
+    }
+    if (data.tagScan.xdrItemsAmbiguous != null) {
+      summaryData.push(['XDR items needing review', data.tagScan.xdrItemsAmbiguous]);
+    }
+    if (data.tagScan.parseStatus) {
+      summaryData.push(['Parse status', data.tagScan.parseStatus]);
+    }
+    summaryData.push(['Disclaimer', data.tagScan.disclaimer]);
   }
 
   const summarySheet = XLSX.utils.aoa_to_sheet(summaryData);

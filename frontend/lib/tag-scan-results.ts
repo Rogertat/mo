@@ -222,6 +222,328 @@ export function readTagScanCoverageSummary(
     : null
 }
 
+export type TagScanCompletenessStatus =
+  | "complete"
+  | "partial"
+  | "failed"
+  | "pending"
+  | "awaiting_blueprint"
+
+export type TagScanValidationStatus =
+  | "no_issues"
+  | "issues_found"
+  | "not_run"
+  | "failed"
+  | "pending"
+
+export type TagScanSkippedItem = {
+  type?: string
+  url?: string
+  reason?: string
+  message?: string
+}
+
+export type TagScanVerificationSummary = {
+  completenessStatus: TagScanCompletenessStatus
+  completenessLabel: string
+  validationStatus: TagScanValidationStatus
+  validationLabel: string
+  exactValidationRun: boolean
+  exactValidationPass: boolean | null
+  validationIssueCount: number | null
+  disclaimer: string
+  coverage: Record<string, unknown> | null
+  skippedItems: TagScanSkippedItem[]
+  statLines: string[]
+}
+
+function readCoverageNumber(
+  coverage: Record<string, unknown> | null,
+  key: string
+): number | null {
+  if (!coverage) return null
+  const value = Number(coverage[key])
+  return Number.isFinite(value) ? value : null
+}
+
+export function normalizeTagScanValidationStatus(
+  value: unknown,
+  audit?: TagScanAuditLike | null
+): TagScanValidationStatus {
+  const normalized = String(value || "").trim().toLowerCase()
+  if (normalized === "valid") return "no_issues"
+  if (normalized === "invalid") return "issues_found"
+  if (
+    normalized === "no_issues" ||
+    normalized === "issues_found" ||
+    normalized === "not_run" ||
+    normalized === "failed"
+  ) {
+    return normalized
+  }
+  if (normalized === "pending" || !normalized) {
+    const coverage = readTagScanCoverageSummary(audit)
+    if (coverage?.exact_validation_run === true) {
+      return coverage.exact_validation_pass === true ? "no_issues" : "issues_found"
+    }
+    return "not_run"
+  }
+  return "not_run"
+}
+
+export function readTagScanCompletenessStatus(
+  audit: TagScanAuditLike | null | undefined
+): TagScanCompletenessStatus {
+  const raw = String(audit?.evidence_summary?.completeness_status || "")
+    .trim()
+    .toLowerCase()
+  if (
+    raw === "complete" ||
+    raw === "partial" ||
+    raw === "failed" ||
+    raw === "awaiting_blueprint"
+  ) {
+    return raw
+  }
+  return raw === "pending" || !raw ? "pending" : "partial"
+}
+
+export function readTagScanValidationStatus(
+  audit: TagScanAuditLike | null | undefined
+): TagScanValidationStatus {
+  return normalizeTagScanValidationStatus(
+    audit?.evidence_summary?.validation_status,
+    audit
+  )
+}
+
+export function formatTagScanCompletenessLabel(
+  status: TagScanCompletenessStatus
+): string {
+  switch (status) {
+    case "complete":
+      return "Scan complete"
+    case "partial":
+      return "Completed with gaps"
+    case "failed":
+      return "Could not complete"
+    case "awaiting_blueprint":
+      return "Configure XDR to enable mapping"
+    default:
+      return "Scan in progress"
+  }
+}
+
+export function formatTagScanValidationLabel(
+  status: TagScanValidationStatus
+): string {
+  switch (status) {
+    case "no_issues":
+      return "No issues in checked scope"
+    case "issues_found":
+      return "Issues found"
+    case "not_run":
+      return "Validation not applicable"
+    case "failed":
+      return "Validation could not run"
+    default:
+      return "Validation pending"
+  }
+}
+
+export type TagScanBadgeVariant =
+  | "completed"
+  | "pending"
+  | "failed"
+  | "running"
+  | "inactive"
+
+export function tagScanCompletenessBadgeVariant(
+  status: TagScanCompletenessStatus
+): TagScanBadgeVariant {
+  switch (status) {
+    case "complete":
+      return "completed"
+    case "partial":
+      return "pending"
+    case "failed":
+      return "failed"
+    case "awaiting_blueprint":
+      return "running"
+    default:
+      return "inactive"
+  }
+}
+
+export function tagScanValidationBadgeVariant(
+  status: TagScanValidationStatus
+): TagScanBadgeVariant {
+  switch (status) {
+    case "no_issues":
+      return "completed"
+    case "issues_found":
+      return "pending"
+    case "failed":
+      return "failed"
+    case "not_run":
+      return "inactive"
+    default:
+      return "inactive"
+  }
+}
+
+export function readTagScanSkippedItems(
+  audit: TagScanAuditLike | null | undefined
+): TagScanSkippedItem[] {
+  const coverage = readTagScanCoverageSummary(audit)
+  const raw = coverage?.skipped_items
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter((item): item is TagScanSkippedItem => Boolean(item) && typeof item === "object")
+    .map((item) => ({
+      type: typeof item.type === "string" ? item.type : undefined,
+      url: typeof item.url === "string" ? item.url : undefined,
+      reason: typeof item.reason === "string" ? item.reason : undefined,
+      message: typeof item.message === "string" ? item.message : undefined,
+    }))
+}
+
+export function buildTagScanCoverageStatLines(
+  audit: TagScanAuditLike | null | undefined
+): string[] {
+  const coverage = readTagScanCoverageSummary(audit)
+  if (!coverage) return []
+
+  const lines: string[] = []
+  const platforms = coverage.platforms_detected_display ?? coverage.platforms_detected
+  if (Array.isArray(platforms) && platforms.length > 0) {
+    lines.push(`Platforms: ${platforms.map(String).join(", ")}`)
+  }
+
+  const checked = readCoverageNumber(coverage, "container_files_checked")
+  const fetched = readCoverageNumber(coverage, "container_files_fetched")
+  const failed = readCoverageNumber(coverage, "container_files_failed")
+  if (checked != null) {
+    const parts = [`Container files checked: ${checked}`]
+    if (fetched != null) parts.push(`fetched: ${fetched}`)
+    if (failed != null && failed > 0) parts.push(`failed: ${failed}`)
+    lines.push(parts.join(" · "))
+  }
+
+  const launchRules = readCoverageNumber(coverage, "launch_rules_found")
+  if (launchRules != null) lines.push(`Launch rules found: ${launchRules}`)
+  const gtmTags = readCoverageNumber(coverage, "gtm_tags_found")
+  if (gtmTags != null) lines.push(`GTM tags found: ${gtmTags}`)
+  const aepSignals = readCoverageNumber(coverage, "aep_config_signals_found")
+  if (aepSignals != null) lines.push(`AEP config signals found: ${aepSignals}`)
+
+  const mapped = readCoverageNumber(coverage, "xdr_items_mapped")
+  const missing = readCoverageNumber(coverage, "xdr_items_missing")
+  const ambiguous = readCoverageNumber(coverage, "xdr_items_ambiguous")
+  const unsupported = readCoverageNumber(coverage, "xdr_items_unsupported")
+  const observed = readCoverageNumber(coverage, "xdr_items_observed")
+  const xdrParts: string[] = []
+  if (mapped != null) xdrParts.push(`mapped: ${mapped}`)
+  if (missing != null) xdrParts.push(`missing: ${missing}`)
+  if (ambiguous != null) xdrParts.push(`needs review: ${ambiguous}`)
+  if (unsupported != null && unsupported > 0) xdrParts.push(`unsupported: ${unsupported}`)
+  if (observed != null && observed > 0) xdrParts.push(`observed: ${observed}`)
+  if (xdrParts.length > 0) {
+    lines.push(`XDR items — ${xdrParts.join(" · ")}`)
+  }
+
+  const parseStatus = String(coverage.parse_status || "").trim()
+  if (parseStatus) {
+    lines.push(`Parse status: ${parseStatus}`)
+  }
+
+  return lines
+}
+
+export function readTagScanVerificationSummary(
+  audit: TagScanAuditLike | null | undefined
+): TagScanVerificationSummary {
+  const coverage = readTagScanCoverageSummary(audit)
+  const completenessStatus = readTagScanCompletenessStatus(audit)
+  const validationStatus = readTagScanValidationStatus(audit)
+  const exactValidationRun = coverage?.exact_validation_run === true
+  const exactValidationPass =
+    coverage?.exact_validation_pass === true
+      ? true
+      : coverage?.exact_validation_pass === false
+        ? false
+        : null
+  const evidenceIssueCount = Number(audit?.evidence_summary?.validation_issue_count)
+  const coverageIssueCount = Number(coverage?.validation_issue_count)
+  const validationIssueCount = Number.isFinite(evidenceIssueCount)
+    ? evidenceIssueCount
+    : Number.isFinite(coverageIssueCount)
+      ? coverageIssueCount
+      : null
+
+  return {
+    completenessStatus,
+    completenessLabel: formatTagScanCompletenessLabel(completenessStatus),
+    validationStatus,
+    validationLabel: formatTagScanValidationLabel(validationStatus),
+    exactValidationRun,
+    exactValidationPass,
+    validationIssueCount,
+    disclaimer: readTagScanDisclaimer(audit),
+    coverage,
+    skippedItems: readTagScanSkippedItems(audit),
+    statLines: buildTagScanCoverageStatLines(audit),
+  }
+}
+
+export type TagScanExportSummary = {
+  completenessStatus: TagScanCompletenessStatus
+  completenessLabel: string
+  validationStatus: TagScanValidationStatus
+  validationLabel: string
+  exactValidationRun: boolean
+  exactValidationPass: boolean | null
+  disclaimer: string
+  containerFilesChecked: number | null
+  containerFilesFetched: number | null
+  containerFilesFailed: number | null
+  xdrItemsMapped: number | null
+  xdrItemsMissing: number | null
+  xdrItemsAmbiguous: number | null
+  xdrItemsUnsupported: number | null
+  xdrItemsObserved: number | null
+  parseStatus: string | null
+  skippedItems: TagScanSkippedItem[]
+}
+
+export function buildTagScanExportSummary(
+  audit: TagScanAuditLike | null | undefined
+): TagScanExportSummary | null {
+  if (!isTagScanAuditData(audit)) return null
+  const verification = readTagScanVerificationSummary(audit)
+  const coverage = verification.coverage
+  return {
+    completenessStatus: verification.completenessStatus,
+    completenessLabel: verification.completenessLabel,
+    validationStatus: verification.validationStatus,
+    validationLabel: verification.validationLabel,
+    exactValidationRun: verification.exactValidationRun,
+    exactValidationPass: verification.exactValidationPass,
+    disclaimer: verification.disclaimer,
+    containerFilesChecked: readCoverageNumber(coverage, "container_files_checked"),
+    containerFilesFetched: readCoverageNumber(coverage, "container_files_fetched"),
+    containerFilesFailed: readCoverageNumber(coverage, "container_files_failed"),
+    xdrItemsMapped: readCoverageNumber(coverage, "xdr_items_mapped"),
+    xdrItemsMissing: readCoverageNumber(coverage, "xdr_items_missing"),
+    xdrItemsAmbiguous: readCoverageNumber(coverage, "xdr_items_ambiguous"),
+    xdrItemsUnsupported: readCoverageNumber(coverage, "xdr_items_unsupported"),
+    xdrItemsObserved: readCoverageNumber(coverage, "xdr_items_observed"),
+    parseStatus:
+      typeof coverage?.parse_status === "string" ? coverage.parse_status : null,
+    skippedItems: verification.skippedItems,
+  }
+}
+
 export function readTagScanDisclaimer(
   audit: TagScanAuditLike | null | undefined
 ): string {
