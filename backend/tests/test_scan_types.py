@@ -9,10 +9,13 @@ from core.audit.scan_types import (
     SCAN_TYPE_DEEP,
     SCAN_TYPE_PAGE,
     SCAN_TYPE_TAG,
+    assert_scan_type_routing_allowed,
+    map_audit_depth_to_scan_type,
     resolve_effective_audit_depth,
     resolve_scan_type,
     resolve_target_url,
     uses_scan_router,
+    validate_journey_safety_contract,
     validate_scan_request,
 )
 from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
@@ -41,6 +44,13 @@ class TestResolveScanType:
     def test_explicit_deep_scan_routes(self):
         request = AnalyticsPresenceAuditRequest(**_base_payload(scan_type=SCAN_TYPE_DEEP))
         assert resolve_scan_type(request) == SCAN_TYPE_DEEP
+        assert uses_scan_router(resolve_scan_type(request)) is True
+
+    def test_explicit_page_scan_routes(self):
+        request = AnalyticsPresenceAuditRequest(
+            **_base_payload(scan_type=SCAN_TYPE_PAGE, urls=["https://example.com"])
+        )
+        assert resolve_scan_type(request) == SCAN_TYPE_PAGE
         assert uses_scan_router(resolve_scan_type(request)) is True
 
 
@@ -117,23 +127,46 @@ class TestScanRequestValidation:
         page_request = AnalyticsPresenceAuditRequest(
             **_base_payload(scan_type=SCAN_TYPE_PAGE, audit_depth="single")
         )
-        page_full_request = AnalyticsPresenceAuditRequest(
-            **_base_payload(scan_type=SCAN_TYPE_PAGE, audit_depth="all")
-        )
-
         assert resolve_effective_audit_depth(tag_request) == "single"
         assert resolve_effective_audit_depth(deep_request) == "all"
         assert resolve_effective_audit_depth(page_request) == "single"
-        assert resolve_effective_audit_depth(page_full_request) == "all"
+        assert resolve_effective_audit_depth(
+            AnalyticsPresenceAuditRequest(
+                **_base_payload(scan_type=SCAN_TYPE_PAGE, audit_depth="all", urls=["https://example.com"])
+            )
+        ) == "single"
 
-    def test_page_scan_full_site_accepts_entry_url_without_url_list(self):
-        """Page Scan Full uses crawl depth=all with the project entry URL only."""
-        request = AnalyticsPresenceAuditRequest(
-            **_base_payload(scan_type=SCAN_TYPE_PAGE, audit_depth="all")
-        )
-        validate_scan_request(request)
-        assert resolve_effective_audit_depth(request) == "all"
-        assert uses_scan_router(resolve_scan_type(request)) is False
+    def test_page_scan_requires_selected_pages_even_if_all_depth_requested(self):
+        with pytest.raises(ValidationError, match="page_scan requires 1 to 5 URLs"):
+            AnalyticsPresenceAuditRequest(
+                **_base_payload(scan_type=SCAN_TYPE_PAGE, audit_depth="all", url="")
+            )
+
+    def test_page_scan_journey_rules_are_enforced(self):
+        with pytest.raises(ValidationError, match="page_scan supports at most one journey"):
+            AnalyticsPresenceAuditRequest(
+                **_base_payload(
+                    scan_type=SCAN_TYPE_PAGE,
+                    urls=["https://example.com/a"],
+                    journeys=[{"name": "j1"}, {"name": "j2"}],
+                )
+            )
+
+        with pytest.raises(ValidationError, match="test_identity_reference"):
+            AnalyticsPresenceAuditRequest(
+                **_base_payload(
+                    scan_type=SCAN_TYPE_PAGE,
+                    urls=["https://example.com/a"],
+                    journeys=[
+                        {
+                            "name": "checkout",
+                            "version": "1",
+                            "allowed_domains": ["example.com"],
+                            "actions": [{"action": "submit", "target": "form.checkout"}],
+                        }
+                    ],
+                )
+            )
 
     def test_unknown_scan_type_rejected(self):
         with pytest.raises(ValidationError, match="Unsupported scan_type"):
@@ -147,3 +180,24 @@ class TestScanRequestValidation:
             )
         )
         assert request.audit_types == ["launch", "gtm"]
+
+
+def test_map_audit_depth_to_scan_type_documents_legacy_mapping():
+    assert map_audit_depth_to_scan_type("single") == SCAN_TYPE_PAGE
+    assert map_audit_depth_to_scan_type("all") == SCAN_TYPE_DEEP
+    assert map_audit_depth_to_scan_type("entire") == SCAN_TYPE_DEEP
+    assert map_audit_depth_to_scan_type(None) is None
+
+
+def test_validate_journey_safety_contract_requires_domains_for_actions():
+    with pytest.raises(ValueError, match="allowed_domains"):
+        validate_journey_safety_contract(
+            {"actions": [{"action": "click", "target": "button.cta"}]}
+        )
+
+
+def test_assert_scan_type_routing_allowed_blocks_page_scan_when_flag_off(monkeypatch):
+    monkeypatch.setattr("env_defaults.env_cdp_scan_types_enabled", lambda: False)
+    with pytest.raises(ValueError, match="CDP_SCAN_TYPES_ENABLED"):
+        assert_scan_type_routing_allowed(SCAN_TYPE_PAGE)
+    assert_scan_type_routing_allowed(SCAN_TYPE_TAG)

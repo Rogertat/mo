@@ -2,6 +2,46 @@ import { AuditApiService } from '@/lib/audit-api';
 import { API_CONFIG } from '@/lib/api-config';
 import { getAuthToken } from '@/lib/auth';
 
+export function mapAuditProgressStage(state: string): string {
+  switch (String(state || "").toUpperCase()) {
+    case "CREATED":
+      return "Preparing scan"
+    case "DISCOVERING":
+      return "Discovering pages"
+    case "QUEUING_PAGES":
+    case "SCANNING_PAGES":
+      return "Checking pages"
+    case "AGGREGATING":
+      return "Checking important journeys"
+    case "VERIFYING":
+      return "Verifying results"
+    case "COMPLETED":
+    case "PARTIAL":
+    case "FAILED":
+      return "Preparing report"
+    default:
+      return "Preparing scan"
+  }
+}
+
+function mapAuditProgressPayload(data: any) {
+  const ledger = data?.page_ledger || {}
+  const completed = Number(ledger.completed || 0)
+  const failed = Number(ledger.failed || 0)
+  const total = Number(ledger.page_count || 0)
+  const percent = total > 0 ? Math.min(99, Math.round(((completed + failed) / total) * 100)) : 0
+  return {
+    status: "RUNNING",
+    progress_percentage: percent,
+    current_stage: mapAuditProgressStage(data?.state),
+    current_activity: mapAuditProgressStage(data?.state),
+    pages_found: total,
+    pages_checked: completed,
+    pages_needing_retry: failed,
+    page_ledger: ledger,
+  }
+}
+
 export class AuditWebSocketService {
   private socket: WebSocket | null = null;
   private auditSessionId: string | null = null;
@@ -196,6 +236,9 @@ export class AuditWebSocketService {
         break;
       case 'audit_completed':
         this.listeners.onComplete?.(data.payload);
+        break;
+      case 'audit_progress':
+        this.listeners.onStatusUpdate?.(mapAuditProgressPayload(data));
         break;
       default:
         console.warn('Unknown WebSocket message type:', data.type);

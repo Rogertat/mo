@@ -272,6 +272,41 @@ def env_aep_live_correction_enabled() -> bool:
     return _env_truthy("AEP_LIVE_CORRECTION_ENABLED", "false")
 
 
+def env_audit_deep_durable_orchestration_enabled() -> bool:
+    """Phase 4 durable Deep Scan orchestration (Celery/Redis). Default OFF."""
+    return _env_truthy("AUDIT_DEEP_DURABLE_ORCHESTRATION", "false")
+
+
+def env_audit_deep_cdp_discovery_enabled() -> bool:
+    """Phase 3 CDP rendered BFS discovery — feature-flagged default ON.
+
+    Explicit ``AUDIT_DEEP_CDP_DISCOVERY=false`` forces the legacy HTTP crawler.
+    Actual CDP execution still requires ``AUDIT_BROWSER_ENGINE=nodriver|cdp``.
+    """
+    return _env_truthy("AUDIT_DEEP_CDP_DISCOVERY", "true")
+
+
+def env_audit_deep_frontier_redis_enabled() -> bool:
+    """Redis-backed discovery frontier. Explicit flag wins; else follows durable ORCH."""
+    explicit = os.getenv("AUDIT_DEEP_FRONTIER_REDIS")
+    if explicit is not None and str(explicit).strip():
+        return _env_truthy("AUDIT_DEEP_FRONTIER_REDIS", "false")
+    return env_audit_deep_durable_orchestration_enabled()
+
+
+def env_cdp_enabled() -> bool:
+    return _env_truthy("CDP_ENABLED", "false")
+
+
+def env_cdp_shadow_mode() -> bool:
+    return _env_truthy("CDP_SHADOW_MODE", "false")
+
+
+def env_cdp_scan_types_enabled() -> bool:
+    """Gate Deep/Page scan routing behind operator opt-in. Tag Scan always routes."""
+    return _env_truthy("CDP_SCAN_TYPES_ENABLED", "true")
+
+
 def env_smtp_settings() -> dict[str, str | int]:
     host = _first_non_blank(os.getenv("SMTP_HOST"), _DEFAULT_SMTP_HOST)
     port_raw = _first_non_blank(os.getenv("SMTP_PORT"), str(_DEFAULT_SMTP_PORT))

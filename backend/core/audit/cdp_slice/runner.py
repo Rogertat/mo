@@ -26,7 +26,11 @@ from core.audit.cdp_slice.beacon import (
     extract_payload_summary,
     pick_evidence_beacon,
 )
-from core.browser.nodriver_pool import NodriverBrowserPool
+from core.browser.cdp_browser_supervisor import CdpBrowserSupervisor
+from core.browser.cdp_collector import CdpEvidenceCollector
+from core.interaction.cdp.evidence_window import build_evidence_window
+from core.interaction.cdp.inventory import build_cdp_inventory_item
+from core.interaction.cdp.safety_policy import classify_cdp_interaction_safety
 from core.platform.ids import (
     PLATFORM_AEP_WEBSDK,
     PLATFORM_GTM,
@@ -86,6 +90,39 @@ PLATFORM_LABELS = {
     PLATFORM_GTM: "GTM/GA4",
     PLATFORM_AEP_WEBSDK: "AEP Web SDK",
 }
+
+
+def _append_inventory_item(
+    sink: Optional[List[Dict[str, Any]]],
+    seen_ids: Optional[Set[str]],
+    *,
+    page_url: str,
+    filter_key: str,
+    category: str,
+    action: str,
+    discovery_source: str,
+    control: Optional[Dict[str, Any]] = None,
+    metadata: Optional[Dict[str, Any]] = None,
+    title: str = "",
+) -> None:
+    if sink is None:
+        return
+    item = build_cdp_inventory_item(
+        page_url=page_url,
+        interaction_filter_key=filter_key,
+        category=category,
+        action=action,
+        discovery_source=discovery_source,
+        control=control,
+        metadata=metadata,
+        title=title,
+    )
+    item_id = str(item.get("discovery_id") or "").strip()
+    if seen_ids is not None and item_id:
+        if item_id in seen_ids:
+            return
+        seen_ids.add(item_id)
+    sink.append(item)
 
 
 def _discover_cap() -> int:
@@ -292,7 +329,8 @@ def _element_context_for_contract(metadata: Optional[Dict[str, Any]]) -> Dict[st
         or meta.get("heading")
         or ""
     ).strip()
-    return {
+    selector = str(meta.get("selector") or "").strip()
+    ctx = {
         "text": label,
         "control_label": label,
         "aria_label": str(meta.get("aria_label") or label).strip(),
@@ -302,6 +340,83 @@ def _element_context_for_contract(metadata: Optional[Dict[str, Any]]) -> Dict[st
         "tag": str(meta.get("tag") or "").strip(),
         "class_name": str(meta.get("class_name") or "").strip(),
     }
+    if selector:
+        ctx["selector"] = selector
+    return ctx
+
+
+_CLICK_LIKE_FILTER_KEYS = frozenset(
+    {
+        "button_click",
+        "card_click",
+        "text_link",
+        "cta",
+        "click_to_top",
+        "click_phone",
+        "click_whatsapp",
+        "logo_home",
+        "image_click",
+    }
+)
+
+
+def _cdp_control_metadata(
+    control: Dict[str, Any],
+    *,
+    name: str = "",
+    heading: str = "",
+) -> Dict[str, Any]:
+    """Build element_metadata for CDP scenarios, including heal-ready CSS selector."""
+    label = name or str(control.get("text") or "").strip()
+    section_heading = heading or str(control.get("heading") or "").strip()
+    selector = str(control.get("selector") or "").strip()
+    meta: Dict[str, Any] = {
+        "control_label": label,
+        "text": label,
+        "section_heading": section_heading,
+        "tag": str(control.get("tag") or ""),
+        "href": str(control.get("href") or ""),
+    }
+    if selector:
+        meta["selector"] = selector
+        meta["selector_unique"] = True
+        meta["selector_source"] = "cdp_stamp"
+    return meta
+
+
+def _finalize_cdp_element_metadata(metadata: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Merge CDP element metadata and stamp heal-ready selector fields."""
+    meta = dict(metadata or {})
+    element = {"engine": "nodriver_cdp", **meta}
+    selector = str(element.get("selector") or "").strip()
+    if selector:
+        if element.get("selector_unique") is None:
+            element["selector_unique"] = True
+        element.setdefault("selector_source", "cdp_stamp")
+    return element
+
+
+def _default_cdp_heal_gap_code(
+    status: str,
+    filter_key: str,
+    row: Dict[str, Any],
+) -> Optional[str]:
+    """Default inject-oriented gap_code for healable CDP FAIL/WARN rows."""
+    status_u = str(status or "").strip().upper()
+    if status_u not in {"FAIL", "WARN"}:
+        return None
+    key = str(filter_key or "").strip().lower()
+    if key == "exit_link":
+        return "exit_link"
+    contract = row.get("expected_contract")
+    contract = contract if isinstance(contract, dict) else {}
+    trigger = str(contract.get("event_trigger_type") or "").strip().lower()
+    has_dl_event = bool(str(contract.get("datalayer_event_name") or "").strip())
+    if has_dl_event and (key in _CLICK_LIKE_FILTER_KEYS or trigger == "click"):
+        return "missing_datalayer"
+    if key in _CLICK_LIKE_FILTER_KEYS or trigger in {"click", "mouseover", "focus"}:
+        return "missing_tracking"
+    return None
 
 
 def _attach_expected_contract(
@@ -365,6 +480,7 @@ def _build_scenario(
     details: str,
     evidence: List[str],
     metadata: Optional[Dict[str, Any]] = None,
+    evidence_window: Optional[Dict[str, Any]] = None,
     index: int = 0,
 ) -> Dict[str, Any]:
     label = PLATFORM_LABELS.get(platform_id, platform_id)
@@ -390,8 +506,10 @@ def _build_scenario(
                 else f"Ensure {label} fires the expected signal for this interaction."
             )
         ),
-        "element_metadata": {"engine": "nodriver_cdp", **(metadata or {})},
+        "element_metadata": _finalize_cdp_element_metadata(metadata),
     }
+    if evidence_window:
+        row["evidence_window"] = dict(evidence_window)
     if status == "INFO":
         row["gap_code"] = "interaction_not_on_page"
     _attach_expected_contract(
@@ -401,6 +519,10 @@ def _build_scenario(
         status=status,
         metadata=metadata,
     )
+    if not str(row.get("gap_code") or "").strip():
+        gap_code = _default_cdp_heal_gap_code(status, filter_key, row)
+        if gap_code:
+            row["gap_code"] = gap_code
     return row
 
 
@@ -409,39 +531,27 @@ async def _perform_action(
     action: str,
     selector: str,
     page_url: str,
+    *,
+    control: Optional[Dict[str, Any]] = None,
+    action_id: str = "",
 ) -> bool:
-    if action in ("click", "click_nav", "click_to_top"):
-        if action == "click_to_top":
-            await cdp_runtime.bounded_scroll(tab, steps=4)
-        ok = await cdp_runtime.click_selector(tab, selector)
-        if action == "click_nav":
-            await asyncio.sleep(0.4)
-            await cdp_runtime.restore_url_if_needed(tab, page_url)
-        return ok
-    if action == "hover":
-        return await cdp_runtime.hover_selector(tab, selector)
-    if action == "fill":
-        return await cdp_runtime.fill_selector(tab, selector, "1" if "otp" in selector.lower() else "audit-test")
-    if action == "fill_submit":
-        return await cdp_runtime.fill_and_submit(tab, selector, "audit query")
-    if action == "form":
-        return await cdp_runtime.form_engage(tab, selector)
-    if action == "observe":
-        return await cdp_runtime.observe_selector(tab, selector)
-    if action == "video":
-        return await cdp_runtime.video_play(tab, selector)
-    if action == "scroll":
-        await cdp_runtime.bounded_scroll(tab)
-        return True
-    if action == "scroll_h":
-        return await cdp_runtime.horizontal_scroll(tab, selector)
-    if action == "file":
-        return await cdp_runtime.set_file_input(tab, selector, _tmp_upload_file())
-    if action.startswith("gesture_"):
-        return await cdp_runtime.run_gesture(tab, action, selector)
-    if action == "page_load":
-        return True
-    return False
+    """Execute via CDP action engine (Phase 5 / E5-S3); keep bool for callers."""
+    from core.interaction.cdp.action_engine import build_action_plan, execute_cdp_action
+
+    ctrl = dict(control or {})
+    if selector and not ctrl.get("selector"):
+        ctrl["selector"] = selector
+    plan = build_action_plan(ctrl, action=action)
+    if action_id:
+        plan["action_id"] = action_id
+    # Catalog path already checked visibility; avoid double-probe flakiness.
+    result = await execute_cdp_action(
+        tab,
+        plan,
+        page_url=page_url,
+        skip_actionability_probe=True,
+    )
+    return bool(result.get("ok"))
 
 
 def _catalog_specs_for_platform(
@@ -578,13 +688,14 @@ async def _run_single_horizontal_scroll_scenario(
             status="FAIL",
             details=f"Could not exercise control '{name}'.",
             evidence=[],
-            metadata={
-                "control_label": name,
-                "text": name,
-                "section_heading": heading,
-                "tag": str(control.get("tag") or ""),
-                "href": str(control.get("href") or ""),
-            },
+            metadata=_cdp_control_metadata(control, name=name, heading=heading),
+            evidence_window=build_evidence_window(
+                bucket,
+                platform_id=platform,
+                since=before,
+                prefer="scroll",
+                control_label=name,
+            ),
         )
     if platform == PLATFORM_AEP_WEBSDK:
         status, detail, best = aep_verdict_for_window(
@@ -606,13 +717,14 @@ async def _run_single_horizontal_scroll_scenario(
         status=status,
         details=detail,
         evidence=_payload_evidence(best),
-        metadata={
-            "control_label": name,
-            "text": name,
-            "section_heading": heading,
-            "tag": str(control.get("tag") or ""),
-            "href": str(control.get("href") or ""),
-        },
+        metadata=_cdp_control_metadata(control, name=name, heading=heading),
+        evidence_window=build_evidence_window(
+            bucket,
+            platform_id=platform,
+            since=before,
+            prefer="scroll",
+            control_label=name,
+        ),
     )
 
 
@@ -623,6 +735,8 @@ async def _run_catalog_slice(
     keys: Set[str],
     *,
     platform: str,
+    inventory_sink: Optional[List[Dict[str, Any]]] = None,
+    inventory_seen: Optional[Set[str]] = None,
 ) -> List[Dict[str, Any]]:
     scenarios: List[Dict[str, Any]] = []
     specs = _catalog_specs_for_platform(platform, keys)
@@ -651,6 +765,12 @@ async def _run_catalog_slice(
                     status="PASS",
                     details=f"{label} page view beacon observed.",
                     evidence=_payload_evidence(page_beacon),
+                    evidence_window=build_evidence_window(
+                        bucket,
+                        platform_id=platform,
+                        since=0,
+                        prefer="page_view",
+                    ),
                 )
             )
         else:
@@ -664,6 +784,12 @@ async def _run_catalog_slice(
                     status="FAIL",
                     details=f"No {label} page view beacon observed after load.",
                     evidence=[],
+                    evidence_window=build_evidence_window(
+                        bucket,
+                        platform_id=platform,
+                        since=0,
+                        prefer="page_view",
+                    ),
                 )
             )
 
@@ -675,6 +801,18 @@ async def _run_catalog_slice(
 
         # Page-level scroll actions (no per-control needed beyond optional marker)
         if spec.action in ("scroll",) and spec.key != "horizontal_scroll":
+            _append_inventory_item(
+                inventory_sink,
+                inventory_seen,
+                page_url=url,
+                filter_key=spec.key,
+                category=spec.category,
+                action=spec.action,
+                discovery_source="cdp_catalog_scroll",
+                control={"tag": "body", "selector": "body", "text": spec.label},
+                metadata={"control_label": spec.label, "selector": "body"},
+                title=spec.label,
+            )
             before = len(bucket)
             if spec.key == "scroll_reveal_animation":
                 await cdp_runtime.discover_by_selector(
@@ -708,6 +846,25 @@ async def _run_catalog_slice(
             continue
 
         if spec.key == "horizontal_scroll":
+            _append_inventory_item(
+                inventory_sink,
+                inventory_seen,
+                page_url=url,
+                filter_key=spec.key,
+                category=spec.category,
+                action=spec.action,
+                discovery_source="cdp_catalog_scroll_h",
+                control={
+                    "tag": "body",
+                    "selector": str(spec.selector or "body"),
+                    "text": spec.label,
+                },
+                metadata={
+                    "control_label": spec.label,
+                    "selector": str(spec.selector or "body"),
+                },
+                title=spec.label,
+            )
             scenarios.append(
                 await _run_single_horizontal_scroll_scenario(
                     tab,
@@ -782,6 +939,48 @@ async def _run_catalog_slice(
             selector = str(control.get("selector") or "")
             name = str(control.get("text") or spec.label)
             heading = str(control.get("heading") or "")
+            metadata = _cdp_control_metadata(control, name=name, heading=heading)
+            safety = classify_cdp_interaction_safety(
+                filter_key=spec.key,
+                action=spec.action,
+                control=control,
+            )
+            metadata.update(safety.to_metadata())
+            _append_inventory_item(
+                inventory_sink,
+                inventory_seen,
+                page_url=url,
+                filter_key=spec.key,
+                category=spec.category,
+                action=spec.action,
+                discovery_source="cdp_catalog",
+                control=control,
+                metadata=metadata,
+                title=spec.label,
+            )
+            if not safety.allowed:
+                scenarios.append(
+                    _build_scenario(
+                        platform_id=platform,
+                        page_url=url,
+                        filter_key=spec.key,
+                        title=f"{spec.label} - {name}",
+                        category=spec.category,
+                        status="INFO",
+                        details=f"Skipped by CDP safety policy: {safety.reason}.",
+                        evidence=[],
+                        metadata=metadata,
+                        evidence_window=build_evidence_window(
+                            bucket,
+                            platform_id=platform,
+                            since=before,
+                            prefer="any",
+                            control_label=name,
+                        ),
+                        index=int(control.get("index") or 0),
+                    )
+                )
+                continue
             ok = await _perform_action(tab, spec.action, selector, url)
             if ok:
                 await cdp_runtime.wait_for_platform_beacon(
@@ -799,13 +998,14 @@ async def _run_catalog_slice(
                         status="FAIL",
                         details=f"Could not exercise control '{name}'.",
                         evidence=[],
-                        metadata={
-                            "control_label": name,
-                            "text": name,
-                            "section_heading": heading,
-                            "tag": str(control.get("tag") or ""),
-                            "href": str(control.get("href") or ""),
-                        },
+                        metadata=metadata,
+                        evidence_window=build_evidence_window(
+                            bucket,
+                            platform_id=platform,
+                            since=before,
+                            prefer="any",
+                            control_label=name,
+                        ),
                         index=int(control.get("index") or 0),
                     )
                 )
@@ -828,11 +1028,14 @@ async def _run_catalog_slice(
                             else f"Control present on page (observe-only); no {label} beacon required in window."
                         ),
                         evidence=_payload_evidence(best),
-                        metadata={
-                            "control_label": name,
-                            "text": name,
-                            "section_heading": heading,
-                        },
+                        metadata=metadata,
+                        evidence_window=build_evidence_window(
+                            bucket,
+                            platform_id=platform,
+                            since=before,
+                            prefer="any",
+                            control_label=name,
+                        ),
                         index=int(control.get("index") or 0),
                     )
                 )
@@ -863,13 +1066,14 @@ async def _run_catalog_slice(
                         status=status,
                         details=detail,
                         evidence=_payload_evidence(best),
-                        metadata={
-                            "control_label": name,
-                            "text": name,
-                            "section_heading": heading,
-                            "tag": str(control.get("tag") or ""),
-                            "href": str(control.get("href") or ""),
-                        },
+                        metadata=metadata,
+                        evidence_window=build_evidence_window(
+                            bucket,
+                            platform_id=platform,
+                            since=before,
+                            prefer=prefer,
+                            control_label=name,
+                        ),
                         index=int(control.get("index") or 0),
                     )
                 )
@@ -903,6 +1107,48 @@ async def _run_catalog_slice(
                 selector = str(control.get("selector") or "")
                 name = str(control.get("text") or spec.label)
                 heading = str(control.get("heading") or "")
+                metadata = _cdp_control_metadata(control, name=name, heading=heading)
+                safety = classify_cdp_interaction_safety(
+                    filter_key=filter_key,
+                    action=spec.action,
+                    control=control,
+                )
+                metadata.update(safety.to_metadata())
+                _append_inventory_item(
+                    inventory_sink,
+                    inventory_seen,
+                    page_url=url,
+                    filter_key=filter_key,
+                    category=spec.category,
+                    action=spec.action,
+                    discovery_source="cdp_catalog_deferred",
+                    control=control,
+                    metadata=metadata,
+                    title=spec.label,
+                )
+                if not safety.allowed:
+                    scenarios.append(
+                        _build_scenario(
+                            platform_id=platform,
+                            page_url=url,
+                            filter_key=filter_key,
+                            title=f"{spec.label} - {name}",
+                            category=spec.category,
+                            status="INFO",
+                            details=f"Skipped by CDP safety policy: {safety.reason}.",
+                            evidence=[],
+                            metadata=metadata,
+                            evidence_window=build_evidence_window(
+                                bucket,
+                                platform_id=platform,
+                                since=before,
+                                prefer="any",
+                                control_label=name,
+                            ),
+                            index=int(control.get("index") or 0),
+                        )
+                    )
+                    continue
                 ok = await _perform_action(tab, spec.action, selector, url)
                 if ok:
                     await cdp_runtime.wait_for_platform_beacon(
@@ -920,13 +1166,14 @@ async def _run_catalog_slice(
                             status="FAIL",
                             details=f"Could not exercise control '{name}'.",
                             evidence=[],
-                            metadata={
-                                "control_label": name,
-                                "text": name,
-                                "section_heading": heading,
-                                "tag": str(control.get("tag") or ""),
-                                "href": str(control.get("href") or ""),
-                            },
+                            metadata=metadata,
+                            evidence_window=build_evidence_window(
+                                bucket,
+                                platform_id=platform,
+                                since=before,
+                                prefer="any",
+                                control_label=name,
+                            ),
                             index=int(control.get("index") or 0),
                         )
                     )
@@ -957,13 +1204,14 @@ async def _run_catalog_slice(
                         status=status,
                         details=detail,
                         evidence=_payload_evidence(best),
-                        metadata={
-                            "control_label": name,
-                            "text": name,
-                            "section_heading": heading,
-                            "tag": str(control.get("tag") or ""),
-                            "href": str(control.get("href") or ""),
-                        },
+                        metadata=metadata,
+                        evidence_window=build_evidence_window(
+                            bucket,
+                            platform_id=platform,
+                            since=before,
+                            prefer=prefer,
+                            control_label=name,
+                        ),
                         index=int(control.get("index") or 0),
                     )
                 )
@@ -979,6 +1227,9 @@ async def _run_base_slice(
     url: str,
     platform: str,
     keys: Set[str],
+    *,
+    inventory_sink: Optional[List[Dict[str, Any]]] = None,
+    inventory_seen: Optional[Set[str]] = None,
 ) -> List[Dict[str, Any]]:
     scenarios: List[Dict[str, Any]] = []
     label = PLATFORM_LABELS.get(platform, platform)
@@ -1001,6 +1252,12 @@ async def _run_base_slice(
                     else f"No {label} page view beacon observed after load."
                 ),
                 evidence=_payload_evidence(page_beacon),
+                evidence_window=build_evidence_window(
+                    bucket,
+                    platform_id=platform,
+                    since=0,
+                    prefer="page_view",
+                ),
             )
         )
 
@@ -1010,11 +1267,54 @@ async def _run_base_slice(
         if cap > 0:
             buttons = buttons[:cap]
         for button in buttons:
+            name = str(button.get("text") or "Button")
+            heading = str(button.get("heading") or "")
+            metadata = _cdp_control_metadata(button, name=name, heading=heading)
+            safety = classify_cdp_interaction_safety(
+                filter_key="button_click",
+                action="click",
+                control=button,
+            )
+            metadata.update(safety.to_metadata())
+            _append_inventory_item(
+                inventory_sink,
+                inventory_seen,
+                page_url=url,
+                filter_key="button_click",
+                category="Click Interactions",
+                action="click",
+                discovery_source="cdp_base_slice",
+                control=button,
+                metadata=metadata,
+                title="Button Click",
+            )
+            if not safety.allowed:
+                scenarios.append(
+                    _build_scenario(
+                        platform_id=platform,
+                        page_url=url,
+                        filter_key="button_click",
+                        title=f"Button Click - {name}",
+                        category="Click Interactions",
+                        status="INFO",
+                        details=f"Skipped by CDP safety policy: {safety.reason}.",
+                        evidence=[],
+                        metadata=metadata,
+                        evidence_window=build_evidence_window(
+                            bucket,
+                            platform_id=platform,
+                            since=before,
+                            prefer="click",
+                            control_label=name,
+                        ),
+                        index=int(button.get("index") or 0),
+                    )
+                )
+                continue
             before = len(bucket)
             selector = str(button.get("selector") or "")
             clicked = await cdp_runtime.click_selector(tab, selector)
             name = str(button.get("text") or selector)
-            heading = str(button.get("heading") or "")
             if clicked:
                 await cdp_runtime.wait_for_platform_beacon(
                     bucket, platform, _beacon_wait_s(), since=before
@@ -1044,17 +1344,32 @@ async def _run_base_slice(
                         )
                     ),
                     evidence=_payload_evidence(beacon),
-                    metadata={
-                        "control_label": name,
-                        "text": name,
-                        "section_heading": heading,
-                    },
+                    metadata=metadata,
+                    evidence_window=build_evidence_window(
+                        bucket,
+                        platform_id=platform,
+                        since=before,
+                        prefer="click",
+                        control_label=name,
+                    ),
                     index=int(button.get("index") or 0),
                 )
             )
             await cdp_runtime.restore_url_if_needed(tab, url)
 
     if "scroll" in keys:
+        _append_inventory_item(
+            inventory_sink,
+            inventory_seen,
+            page_url=url,
+            filter_key="scroll",
+            category="Scroll Interactions",
+            action="scroll",
+            discovery_source="cdp_base_slice",
+            control={"tag": "body", "selector": "body", "text": "Scroll"},
+            metadata={"control_label": "Scroll", "selector": "body"},
+            title="Scroll Depth Tracking",
+        )
         before = len(bucket)
         await cdp_runtime.bounded_scroll(tab)
         await cdp_runtime.wait_for_platform_beacon(
@@ -1076,6 +1391,12 @@ async def _run_base_slice(
                     else f"No {label} scroll beacon while scrolling."
                 ),
                 evidence=_payload_evidence(beacon),
+                evidence_window=build_evidence_window(
+                    bucket,
+                    platform_id=platform,
+                    since=before,
+                    prefer="scroll",
+                ),
             )
         )
     return scenarios
@@ -1087,26 +1408,35 @@ async def run_cdp_interaction_slice(
     *,
     interaction_scope: Optional[List[str]] = None,
     audit_logger: Any = None,
+    inventory_sink: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     platform = normalize_platform_id(platform_id)
     keys = scoped_cdp_keys(interaction_scope, platform_id=platform)
     if not keys:
         return []
 
-    pool = NodriverBrowserPool.get()
-    lease = await pool.checkout()
+    supervisor = CdpBrowserSupervisor()
+    lease = await supervisor.checkout()
     tab = None
     try:
-        browser = lease.browser
-        tab = await browser.get("about:blank", new_tab=True)
-        bucket: List[Dict[str, Any]] = []
-        await cdp_runtime.attach_network(tab, bucket)
-        await cdp_runtime.install_hooks(tab)
+        tab = await supervisor.open_tab(lease, "about:blank")
+        collector = CdpEvidenceCollector(page_id=url, scan_type="tag_scan")
+        bucket = collector.bucket
+        try:
+            await collector.attach(tab)
+        except Exception:
+            # Fall back to legacy runtime helpers if collector attach fails.
+            await cdp_runtime.attach_network(tab, bucket)
+            await cdp_runtime.install_hooks(tab)
         await tab.get(url)
         await asyncio.sleep(1.5)
         await cdp_runtime.apply_consent(tab)
         await cdp_runtime.wait_for_platform_beacon(bucket, platform, _beacon_wait_s())
-        await cdp_runtime.drain_hooks(tab, bucket)
+        try:
+            await collector.drain(tab)
+        except Exception:
+            await cdp_runtime.drain_hooks(tab, bucket)
+        inventory_seen: Set[str] = set()
 
         if platform in {PLATFORM_AEP_WEBSDK, PLATFORM_LAUNCH, PLATFORM_GTM}:
             scenarios = await _run_catalog_slice(
@@ -1115,9 +1445,19 @@ async def run_cdp_interaction_slice(
                 url,
                 keys,
                 platform=platform,
+                inventory_sink=inventory_sink,
+                inventory_seen=inventory_seen,
             )
         else:
-            scenarios = await _run_base_slice(tab, bucket, url, platform, keys)
+            scenarios = await _run_base_slice(
+                tab,
+                bucket,
+                url,
+                platform,
+                keys,
+                inventory_sink=inventory_sink,
+                inventory_seen=inventory_seen,
+            )
 
         if audit_logger is not None:
             passed = len([s for s in scenarios if s.get("status") == "PASS"])
@@ -1151,7 +1491,7 @@ async def run_cdp_interaction_slice(
     finally:
         if tab is not None:
             await asyncio.gather(tab.close(), return_exceptions=True)
-        await pool.checkin(lease)
+        await supervisor.checkin(lease)
 
 
 def merge_cdp_slice_scenarios(

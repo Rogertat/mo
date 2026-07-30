@@ -59,17 +59,20 @@ import {
   formatAuditElapsedLabel,
   resolveAuditElapsedSeconds,
 } from "@/lib/format-audit-duration"
+import { TagScanSummary } from "@/components/tag-scan-summary"
+import { DeepScanSummary } from "@/components/deep-scan-summary"
+import { PageScanSummary } from "@/components/page-scan-summary"
 import {
   buildTagScanTableRows,
   buildTagScanUrlGroups,
   isTagScanAuditData,
-  readTagScanCoverageSummary,
-  readTagScanDisclaimer,
   readTagScanDraftBlueprint,
   readTagScanDraftMetricCount,
   TAG_SCAN_NOT_IN_SCOPE_LABEL,
   TAG_SCAN_TECHNICAL_FIX_LABEL,
 } from "@/lib/tag-scan-results"
+import { isDeepScanAuditData } from "@/lib/deep-scan-results"
+import { isPageScanAuditData } from "@/lib/page-scan-results"
 import {
   enrichAuditRow,
   getMistrackedDetailDisplay,
@@ -98,7 +101,14 @@ import { getDarkSeverityForCategory } from "@/lib/audit-severity-utils"
 import { ensureAuditInteractionFiltersLoaded } from "@/lib/audit-interaction-filter-config"
 import { mapScenarioToCategory } from "@/lib/audit-scenario-category-utils"
 import { normalizeAuditUrl, matchScenarioUrlToRequestedBucket } from "@/lib/audit-url-normalize"
-import { resolveScenarioSourceUrl } from "@/lib/audit-export-utils"
+import {
+  downloadFile,
+  generateCSVReport,
+  generateFilename,
+  resolveScenarioSourceUrl,
+  transformAuditData,
+} from "@/lib/audit-export-utils"
+import { useToast } from "@/components/ui/use-toast"
 import { resolveShowInfrastructureIssues } from "@/lib/audit-validation-scope"
 import {
   getGtmAuditImpact,
@@ -237,9 +247,12 @@ import {
   type RollbackProgressSnapshot,
 } from "@/components/aep-rollback-progress-dialog"
 import { AuditAdobeHealBlockersDialog } from "@/components/audit-adobe-heal-blockers-dialog"
+import { AuditCoverageSummary } from "@/components/audit-coverage-summary"
 import {
   validateAdobeHealPrerequisites,
+  resolveAdobeDefineGoalsContractConfirmed,
   type AdobeHealValidationResult,
+  type AdobeHealValidationRow,
 } from "@/lib/audit-adobe-heal-validation"
 
 // Helper to get default base URL dynamically
@@ -573,8 +586,10 @@ function isRowReadyForRollback(
 }
 
 export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLive = false, onRunFinished }: AuditResultsProps) {
+  const { toast } = useToast()
   const runFinishedNotifiedRef = useRef(false)
   const healVerifyAbortRef = useRef<AbortController | null>(null)
+  const [retryingDeepScanPages, setRetryingDeepScanPages] = useState(false)
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
   const [selectedCategory, setSelectedCategory] = useState<string>("All")
   const [johariFilter, setJohariFilter] = useState<JohariFilter>("all")
@@ -616,6 +631,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       { scenarioId: string; status: string; url: string }
     >
     deployAllGoals?: boolean
+    defineGoalsContractConfirmed?: boolean
+    validationInputs?: {
+      goalMetrics: GoalMetricSpec[]
+      goalsLoaded: boolean
+      goalsConfigured: boolean
+      goalsAutoSelectable: boolean
+      healScopeSelectedCount?: number
+      healScopeEligibleTotal?: number
+    }
     rows?: Array<{
       category?: string
       scenario_id?: string
@@ -2178,6 +2202,132 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     () => isTagScanAuditData(auditData),
     [auditData]
   )
+  const isDeepScanAudit = React.useMemo(
+    () => isDeepScanAuditData(auditData),
+    [auditData]
+  )
+  const isPageScanAudit = React.useMemo(
+    () => isPageScanAuditData(auditData),
+    [auditData]
+  )
+
+  const handleDownloadDeepScanPartial = React.useCallback(() => {
+    if (!auditData) return
+    try {
+      const requestedUrls = Array.isArray(
+        (auditData as { technical_details?: { requested_urls?: unknown } })
+          ?.technical_details?.requested_urls
+      )
+        ? (
+            (auditData as { technical_details?: { requested_urls?: unknown[] } })
+              .technical_details?.requested_urls || []
+          ).length
+        : 0
+      const exportData = transformAuditData(
+        auditData,
+        scenariosForDisplay || [],
+        categoryIssues,
+        getSourceUrlForScenario,
+        Math.max(1, requestedUrls),
+        (scenariosForDisplay || []).length
+      )
+      const blob = generateCSVReport(exportData)
+      const filename = generateFilename(
+        String(auditData.url || "deep-scan"),
+        "csv"
+      ).replace(/\.csv$/i, "-partial.csv")
+      downloadFile(blob, filename)
+    } catch (error) {
+      console.error("Deep Scan partial export failed:", error)
+      toast({
+        title: "Failed to download partial results",
+        description: "Please try again.",
+        variant: "destructive",
+      })
+    }
+  }, [
+    auditData,
+    scenariosForDisplay,
+    categoryIssues,
+    getSourceUrlForScenario,
+    toast,
+  ])
+
+  const handleRetryDeepScanFailedPages = React.useCallback(async () => {
+    const sessionId = String(auditSessionId || auditData?.audit_session_id || "").trim()
+    if (!sessionId || retryingDeepScanPages) return
+    setRetryingDeepScanPages(true)
+    try {
+      const response = await AuditApiService.retryFailedPages(sessionId)
+      const count = Number(response.count ?? response.requeued?.length ?? 0)
+      if (response.status === "unavailable") {
+        toast({
+          title: "Retry unavailable",
+          description:
+            response.message ||
+            "Durable Deep Scan orchestration must be enabled to retry failed pages.",
+          variant: "destructive",
+        })
+        return
+      }
+      toast({
+        title: count > 0 ? "Failed pages requeued" : "Nothing to retry",
+        description: response.message || (count > 0
+          ? `Requeued ${count} page(s).`
+          : "No failed pages were available."),
+      })
+    } catch (error) {
+      toast({
+        title: "Retry failed",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "destructive",
+      })
+    } finally {
+      setRetryingDeepScanPages(false)
+    }
+  }, [auditSessionId, auditData, retryingDeepScanPages, toast])
+
+  const handleDownloadPageScanPartial = React.useCallback(() => {
+    if (!auditData) return
+    try {
+      const requestedUrls = Array.isArray(
+        (auditData as { technical_details?: { requested_urls?: unknown[] } })
+          ?.technical_details?.requested_urls
+      )
+        ? (
+            (auditData as { technical_details?: { requested_urls?: unknown[] } })
+              .technical_details?.requested_urls || []
+          ).length
+        : 0
+      const exportData = transformAuditData(
+        auditData,
+        scenariosForDisplay || [],
+        categoryIssues,
+        getSourceUrlForScenario,
+        Math.max(1, requestedUrls),
+        (scenariosForDisplay || []).length
+      )
+      const blob = generateCSVReport(exportData)
+      const filename = generateFilename(
+        String(auditData.url || "page-scan"),
+        "csv"
+      ).replace(/\.csv$/i, "-partial.csv")
+      downloadFile(blob, filename)
+    } catch (error) {
+      console.error("Page Scan partial export failed:", error)
+      toast({
+        title: "Failed to download partial results",
+        description: "Please try again.",
+        variant: "destructive",
+      })
+    }
+  }, [
+    auditData,
+    scenariosForDisplay,
+    categoryIssues,
+    getSourceUrlForScenario,
+    toast,
+  ])
 
   const urlGroups = React.useMemo(() => {
     if (isTagScanAudit && auditData) {
@@ -2462,11 +2612,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       })
     },
     [isTagScanAudit, showInfrastructureIssues, activeInteractionScope]
-  )
-
-  const tagScanCoverageSummary = React.useMemo(
-    () => (isTagScanAudit ? readTagScanCoverageSummary(auditData) : null),
-    [auditData, isTagScanAudit]
   )
 
   const tagScanDraftBlueprint = React.useMemo(
@@ -2890,7 +3035,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         gap_code?: string | null
         source_url?: string
       }>,
-      options?: { deployAllGoals?: boolean; rowKeys?: string[] },
+      options?: {
+        deployAllGoals?: boolean
+        rowKeys?: string[]
+        defineGoalsContractConfirmed?: boolean
+        validationInputs?: {
+          goalMetrics: GoalMetricSpec[]
+          goalsLoaded: boolean
+          goalsConfigured: boolean
+          goalsAutoSelectable: boolean
+          healScopeSelectedCount?: number
+          healScopeEligibleTotal?: number
+        }
+      },
       validation?: AdobeHealValidationResult | null
     ) => {
       const scenarioIds = Array.from(
@@ -2963,6 +3120,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         scenarioIds,
         beforeSnapshots,
         deployAllGoals: options?.deployAllGoals === true,
+        defineGoalsContractConfirmed: options?.defineGoalsContractConfirmed === true,
+        validationInputs: options?.validationInputs,
       })
       setHealConfirmOpen(true)
       setHealFlowError(null)
@@ -3127,6 +3286,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 rows: rowsForTypes,
               }),
               deployAllGoals: options?.deployAllGoals === true,
+              validationInputs: {
+                goalMetrics: validationGoalMetrics,
+                goalsLoaded: definedSignals.loaded,
+                goalsConfigured,
+                goalsAutoSelectable,
+                healScopeSelectedCount: rowsForTypes.length,
+                healScopeEligibleTotal: selectableForAutoHealEntries.length,
+              },
             })
             setAdobeHealBlockersOpen(true)
             return
@@ -3161,22 +3328,48 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     ]
   )
 
-  const handleAdobeHealBlockersProceed = React.useCallback(() => {
-    if (!pendingHeal) return
-    adobeHealBlockersProceedingRef.current = true
-    setAdobeHealBlockersOpen(false)
-    openHealConfirmInternal(
-      pendingHeal.url,
-      pendingHeal.categories,
-      pendingHeal.rows || [],
-      {
-        deployAllGoals: pendingHeal.deployAllGoals,
-        rowKeys: pendingHeal.rowKeys,
-      },
-      adobeHealValidation
-    )
-    adobeHealBlockersProceedingRef.current = false
-  }, [adobeHealValidation, openHealConfirmInternal, pendingHeal])
+  const handleAdobeHealBlockersProceed = React.useCallback(
+    (defineGoalsContractConfirmed: boolean) => {
+      if (!pendingHeal) return
+      adobeHealBlockersProceedingRef.current = true
+      setAdobeHealBlockersOpen(false)
+
+      let validation = adobeHealValidation
+      if (defineGoalsContractConfirmed && pendingHeal.validationInputs) {
+        validation = validateAdobeHealPrerequisites({
+          healUrl: pendingHeal.url,
+          rows: (pendingHeal.rows || []) as AdobeHealValidationRow[],
+          scenarioIds: pendingHeal.scenarioIds,
+          urlGroups,
+          goalMetrics: pendingHeal.validationInputs.goalMetrics,
+          goalsLoaded: pendingHeal.validationInputs.goalsLoaded,
+          goalsConfigured: pendingHeal.validationInputs.goalsConfigured,
+          goalsAutoSelectable: pendingHeal.validationInputs.goalsAutoSelectable,
+          defineGoalsContractConfirmed: true,
+          healScopeSelectedCount:
+            pendingHeal.validationInputs.healScopeSelectedCount,
+          healScopeEligibleTotal:
+            pendingHeal.validationInputs.healScopeEligibleTotal,
+        })
+        setAdobeHealValidation(validation)
+      }
+
+      openHealConfirmInternal(
+        pendingHeal.url,
+        pendingHeal.categories,
+        pendingHeal.rows || [],
+        {
+          deployAllGoals: pendingHeal.deployAllGoals,
+          rowKeys: pendingHeal.rowKeys,
+          defineGoalsContractConfirmed,
+          validationInputs: pendingHeal.validationInputs,
+        },
+        validation
+      )
+      adobeHealBlockersProceedingRef.current = false
+    },
+    [adobeHealValidation, openHealConfirmInternal, pendingHeal, urlGroups]
+  )
 
   const handleToolbarHealNow = React.useCallback(() => {
     const rows = Object.values(selectedIssuesByUrl).flatMap((m) => Object.values(m || {}))
@@ -3259,7 +3452,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             publishEnvironment: healPublishEnvironment,
             originalAuditId: auditData?.id,
             auditSessionId: auditSessionId || auditData?.audit_session_id,
-            defineGoalsContractConfirmed: deployPlatform === "adobe_launch",
+            defineGoalsContractConfirmed: resolveAdobeDefineGoalsContractConfirmed({
+              deployPlatform,
+              goalsConfigured: definedSignals.goalsConfigured,
+              pendingHealConfirmed: pendingHeal.defineGoalsContractConfirmed,
+              validation: adobeHealValidation,
+            }),
           }
         )
         setHealConfirmOpen(false)
@@ -3301,7 +3499,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           publishEnvironment: healPublishEnvironment,
           originalAuditId: auditData?.id,
           auditSessionId: auditSessionId || auditData?.audit_session_id,
-          defineGoalsContractConfirmed: deployPlatform === "adobe_launch",
+          defineGoalsContractConfirmed: resolveAdobeDefineGoalsContractConfirmed({
+            deployPlatform,
+            goalsConfigured: definedSignals.goalsConfigured,
+            pendingHealConfirmed: pendingHeal.defineGoalsContractConfirmed,
+            validation: adobeHealValidation,
+          }),
         }
       )
       lastHealDeployRef.current = { batch: healSnapshot, result }
@@ -3345,6 +3548,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     pendingHeal,
     healDeploying,
     refreshDeployRequests,
+    definedSignals.goalsConfigured,
+    adobeHealValidation,
+    auditData?.id,
+    auditSessionId,
+    healPublishEnvironment,
   ])
 
   const handleDeployConfigurationSaved = React.useCallback(() => {
@@ -4464,66 +4672,31 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         </div>
       )}
 
-      {/* Tag Scan — configuration assessment banner (temporarily hidden)
-      {isTagScanAudit && (
-        <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-          <p className="font-semibold">Tag Scan — configuration assessment</p>
-          <p className="mt-1">{readTagScanDisclaimer(auditData)}</p>
-          {tagScanCoverageSummary ? (
-            <p className="mt-2 text-xs text-amber-900/90">
-              {[
-                Array.isArray(tagScanCoverageSummary.platforms_detected)
-                  ? `Platforms: ${(tagScanCoverageSummary.platforms_detected as string[]).join(", ")}`
-                  : null,
-                tagScanCoverageSummary.launch_rules_found != null
-                  ? `Launch rules found: ${String(tagScanCoverageSummary.launch_rules_found)}`
-                  : null,
-                tagScanCoverageSummary.xdr_items_observed != null
-                  ? `Observed: ${String(tagScanCoverageSummary.xdr_items_observed)}`
-                  : null,
-                tagScanCoverageSummary.xdr_items_mapped != null
-                  ? `Mapped: ${String(tagScanCoverageSummary.xdr_items_mapped)}`
-                  : null,
-                tagScanCoverageSummary.xdr_items_missing != null
-                  ? `Missing: ${String(tagScanCoverageSummary.xdr_items_missing)}`
-                  : null,
-                tagScanCoverageSummary.xdr_items_ambiguous != null
-                  ? `Ambiguous: ${String(tagScanCoverageSummary.xdr_items_ambiguous)}`
-                  : null,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </p>
-          ) : null}
-          {tagScanDraftBlueprint && effectiveProjectId ? (
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="border-amber-300 bg-white text-amber-950 hover:bg-amber-100"
-                disabled={savingTagScanDraft}
-                onClick={() => void handleSaveTagScanDraftBlueprint()}
-              >
-                {savingTagScanDraft
-                  ? "Saving draft…"
-                  : `Save draft blueprint${
-                      tagScanDraftMetricCount > 0
-                        ? ` (${tagScanDraftMetricCount})`
-                        : ""
-                    }`}
-              </Button>
-              <span className="text-xs text-amber-900/80">
-                Imports observed container rules into Define Goals for this project.
-              </span>
-            </div>
-          ) : null}
-          {tagScanDraftMessage ? (
-            <p className="mt-2 text-xs text-amber-900">{tagScanDraftMessage}</p>
-          ) : null}
-        </div>
-      )}
-      */}
+      {isTagScanAudit && auditData ? (
+        <TagScanSummary
+          audit={auditData}
+          projectId={effectiveProjectId}
+          onSaveDraftBlueprint={tagScanDraftBlueprint ? handleSaveTagScanDraftBlueprint : undefined}
+          savingDraftBlueprint={savingTagScanDraft}
+          draftBlueprintMessage={tagScanDraftMessage}
+        />
+      ) : null}
+
+      {isDeepScanAudit && auditData ? (
+        <DeepScanSummary
+          audit={auditData}
+          onDownloadPartial={handleDownloadDeepScanPartial}
+          onRetryFailed={handleRetryDeepScanFailedPages}
+          retryingFailed={retryingDeepScanPages}
+        />
+      ) : null}
+
+      {isPageScanAudit && auditData ? (
+        <PageScanSummary
+          audit={auditData}
+          onDownloadPartial={handleDownloadPageScanPartial}
+        />
+      ) : null}
 
       {/* CMS connect dialog — replaced by GTM deploy configuration */}
       {/* <AuditCmsConnectDialog ... /> */}
@@ -5220,6 +5393,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           </div>
         </div>
       </div>
+
+      {/* Deep Scan summary already shows rich coverage; keep chip grid for other scan types. */}
+      {!isDeepScanAudit && !isPageScanAudit ? <AuditCoverageSummary audit={auditData} /> : null}
 
       {/* Row 2: Issue Summary */}
       <div className="mb-4 space-y-4">

@@ -1966,11 +1966,17 @@ def submit_signup_form(payload: Dict[str, Any] = Body(...), db: Session = Depend
         raise HTTPException(status_code=400, detail="An active account already exists for this email")
 
     _signup_otp_store.pop(email, None)
-    auto_password = _generate_temp_password()
+    password_raw = str(data.get("password") or "").strip()
+    if password_raw:
+        if len(password_raw) < 8:
+            raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+        chosen_password = password_raw
+    else:
+        chosen_password = _generate_temp_password()
     if existing_user:
         existing_user.name = name
         existing_user.allowed_domain = domain_name
-        existing_user.hashed_password = get_password_hash(auto_password)
+        existing_user.hashed_password = get_password_hash(chosen_password)
         existing_user.is_active = True
         if not str(getattr(existing_user, "role", "") or "").strip():
             existing_user.role = "viewer"
@@ -1984,7 +1990,7 @@ def submit_signup_form(payload: Dict[str, Any] = Body(...), db: Session = Depend
             UserCreate(
                 name=name,
                 email=email,
-                password=auto_password,
+                password=chosen_password,
                 role="viewer",
             ),
         )
@@ -4314,6 +4320,7 @@ async def run_analytics_presence_audit(
 
     from core.audit.issue_counting import normalize_audit_url
     from core.audit.scan_types import (
+        assert_scan_type_routing_allowed,
         resolve_effective_audit_depth,
         resolve_scan_type,
         resolve_target_url,
@@ -4321,6 +4328,7 @@ async def run_analytics_presence_audit(
 
     if resolve_scan_type(request) is not None:
         try:
+            assert_scan_type_routing_allowed(resolve_scan_type(request))
             normalized_url = resolve_target_url(request)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -5963,5 +5971,75 @@ def cancel_audit(
     except Exception as e:
         logger.error(f"Error cancelling audit {audit_session_id}: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to cancel audit: {str(e)}")
+
+
+@router.post(
+    "/api/analytics-presence-audit/{audit_session_id}/retry-failed-pages",
+    tags=["AnalyticsPresenceAudit"],
+)
+def retry_failed_pages(
+    audit_session_id: str,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Requeue durable Deep Scan pages that failed so workers can retry them (Phase 7)."""
+    deny_viewer_write(current_user)
+    try:
+        from sqlmodel import select
+
+        from core.audit.deep_scan.page_ledger import get_page_ledger
+        from core.jobs.audit_tasks import scan_page_task
+        from core.jobs.audit_task_config import durable_orchestration_enabled
+
+        statement = select(AnalyticsPresenceAuditDB).where(
+            AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+        )
+        audit = db.exec(statement).first()
+        if not audit:
+            raise HTTPException(status_code=404, detail="Audit not found")
+
+        if not durable_orchestration_enabled():
+            return {
+                "audit_session_id": audit_session_id,
+                "status": "unavailable",
+                "message": "Retry is available when durable Deep Scan orchestration is enabled.",
+                "requeued": [],
+            }
+
+        ledger = get_page_ledger(audit_session_id)
+        requeued = ledger.requeue_failed_pages()
+        for url in requeued:
+            try:
+                scan_page_task.delay(
+                    audit_session_id,
+                    int(audit.id or 0),
+                    "",
+                    url,
+                )
+            except Exception as enqueue_err:
+                logger.warning(
+                    "Retry enqueue failed for %s session=%s: %s",
+                    url,
+                    audit_session_id,
+                    enqueue_err,
+                )
+
+        return {
+            "audit_session_id": audit_session_id,
+            "status": "requeued" if requeued else "nothing_to_retry",
+            "message": (
+                f"Requeued {len(requeued)} failed page(s) for retry."
+                if requeued
+                else "No failed pages were available to retry."
+            ),
+            "requeued": requeued,
+            "count": len(requeued),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error retrying failed pages for {audit_session_id}: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to retry pages: {str(e)}")
+
 
 # WebSocket endpoint moved to websocket_routes.py to avoid duplication

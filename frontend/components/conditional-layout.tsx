@@ -27,7 +27,8 @@ const ConditionalProviders = ({ children }: { children: React.ReactNode }) => {
     return () => cancelAnimationFrame(t)
   }, [])
 
-  const isPublicAuthPage = pathname === "/login" || pathname === "/signup"
+  const isPublicAuthPage =
+    pathname === "/login" || pathname === "/signup" || pathname === "/onboarding"
 
   useEffect(() => {
     if (!mounted || isPublicAuthPage) return

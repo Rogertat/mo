@@ -1,14 +1,20 @@
 import {
+  buildTagScanExportSummary,
   buildTagScanTableRows,
   buildTagScanUrlGroups,
+  formatTagScanCompletenessLabel,
   formatTagScanDetail,
   formatTagScanInteractionType,
   formatTagScanMetadata,
   formatTagScanTechnicalFix,
+  formatTagScanValidationLabel,
   isTagScanAuditData,
+  normalizeTagScanValidationStatus,
   readTagScanDraftBlueprint,
   readTagScanDraftMetricCount,
   readTagScanMappingItems,
+  readTagScanSkippedItems,
+  readTagScanVerificationSummary,
   tagScanClassificationToIssueLabel,
   tagScanClassificationToScenarioStatus,
   TAG_SCAN_METADATA_LABEL,
@@ -21,7 +27,10 @@ const sampleAudit = {
   evidence_summary: {
     scan_type: "tag_scan",
     completeness_status: "complete",
-    validation_status: "pending",
+    validation_status: "issues_found",
+    validation_issue_count: 2,
+    exact_validation_run: true,
+    exact_validation_pass: false,
     tag_scan_disclaimer:
       "Configuration assessment only — does not prove tags fired on live pages.",
     coverage_summary: {
@@ -32,7 +41,20 @@ const sampleAudit = {
       xdr_items_mapped: 1,
       xdr_items_missing: 1,
       xdr_items_ambiguous: 1,
-      exact_validation_run: false,
+      exact_validation_run: true,
+      exact_validation_pass: false,
+      container_files_checked: 1,
+      container_files_fetched: 1,
+      container_files_failed: 0,
+      parse_status: "complete",
+      skipped_items: [
+        {
+          type: "referenced_chunk",
+          url: "https://assets.adobedtm.com/rules.min.js",
+          reason: "auth_required",
+          message: "HTTP 403",
+        },
+      ],
     },
   },
   technical_details: {
@@ -92,6 +114,32 @@ describe("tag-scan-results", () => {
     expect(isTagScanAuditData(sampleAudit)).toBe(true)
     expect(isTagScanAuditData({ evidence_summary: { scan_type: "page_scan" } })).toBe(false)
     expect(isTagScanAuditData(null)).toBe(false)
+  })
+
+  it("reads verification summary and normalizes legacy validation statuses", () => {
+    const verification = readTagScanVerificationSummary(sampleAudit)
+    expect(verification.completenessStatus).toBe("complete")
+    expect(verification.completenessLabel).toBe(formatTagScanCompletenessLabel("complete"))
+    expect(verification.validationStatus).toBe("issues_found")
+    expect(verification.validationLabel).toBe(formatTagScanValidationLabel("issues_found"))
+    expect(verification.exactValidationRun).toBe(true)
+    expect(verification.exactValidationPass).toBe(false)
+    expect(verification.validationIssueCount).toBe(2)
+    expect(verification.statLines.join(" ")).toContain("Launch rules found")
+    expect(verification.statLines.join(" ")).toContain("mapped: 1")
+
+    expect(normalizeTagScanValidationStatus("valid")).toBe("no_issues")
+    expect(normalizeTagScanValidationStatus("invalid")).toBe("issues_found")
+    expect(normalizeTagScanValidationStatus("pending", sampleAudit)).toBe("issues_found")
+    expect(readTagScanSkippedItems(sampleAudit)).toHaveLength(1)
+  })
+
+  it("builds export summary for tag scan downloads", () => {
+    const exportSummary = buildTagScanExportSummary(sampleAudit)
+    expect(exportSummary).not.toBeNull()
+    expect(exportSummary?.validationStatus).toBe("issues_found")
+    expect(exportSummary?.containerFilesChecked).toBe(1)
+    expect(exportSummary?.skippedItems).toHaveLength(1)
   })
 
   it("maps backend classifications to existing Johari issue labels", () => {

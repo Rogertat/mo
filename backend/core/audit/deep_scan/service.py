@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import List, Optional
 
+from core.audit.coverage.runtime_session import RuntimeScanSession
 from core.audit.scan_types import SCAN_TYPE_DEEP, resolve_target_url
 from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
 
@@ -40,6 +41,14 @@ class DeepScanService:
             logger.info("Deep Scan cancelled before start: %s", audit_session_id)
             return
 
+        runtime_session = RuntimeScanSession(
+            audit_id=audit_id,
+            audit_session_id=audit_session_id,
+            scan_type=SCAN_TYPE_DEEP,
+        )
+        inventory_seeds = list(getattr(request, "inventory_seeds", None) or [])
+        journeys = list(getattr(request, "journeys", None) or [])
+
         service = AuditOrchestrator()
         audit_type_val = getattr(request, "audit_type", None) or "launch"
         discovery_mode = (
@@ -47,11 +56,180 @@ class DeepScanService:
             or DEFAULT_DISCOVERY_MODE
         )
 
+        # Feature-flagged default: CDP rendered BFS when enabled + nodriver.
+        # Explicit AUDIT_DEEP_CDP_DISCOVERY=false keeps legacy HTTP/sitemap crawler.
+        urls_for_audit = None
+        audit_depth = "all"
+        discovery_source = "legacy_http_crawler"
+
+        from core.audit.deep_scan.cdp_bfs_crawler import (
+            cdp_deep_discovery_enabled,
+            run_cdp_bfs_discovery,
+        )
+        from core.browser.nodriver_pool import nodriver_enabled
+
+        reconciliation_meta = None
+        durable_meta = None
+        discovery_ledger_meta = None
+        if cdp_deep_discovery_enabled() and nodriver_enabled():
+            try:
+                from core.audit.deep_scan.inventory_reconciler import (
+                    collect_seed_inventory,
+                    reconcile_inventory,
+                )
+                from core.audit.deep_scan.inventory_cache import get_inventory_cache
+
+                seed_sources = await collect_seed_inventory(
+                    entry_url=target_url,
+                    project_id=request.project_id,
+                    inventory_seeds=inventory_seeds or None,
+                    audit_logger=logger,
+                )
+                cache = get_inventory_cache()
+                cache_lookup = cache.lookup(
+                    entry_url=target_url,
+                    policy_version="url_policy_v1",
+                    sitemap_urls=seed_sources.get("sitemap") or (),
+                    inventory_seeds=seed_sources.get("inventory_seeds") or (),
+                )
+                if cache_lookup.hit and cache_lookup.seed_urls:
+                    seed_sources["historical"] = list(seed_sources.get("historical") or []) + list(
+                        cache_lookup.seed_urls
+                    )
+                frontier_seeds = []
+                for group in ("inventory_seeds", "sitemap", "historical"):
+                    frontier_seeds.extend(seed_sources.get(group) or [])
+                discovery = await run_cdp_bfs_discovery(
+                    target_url,
+                    audit_session_id=audit_session_id,
+                    seed_urls=frontier_seeds or None,
+                )
+                if discovery.urls:
+                    reconciled = reconcile_inventory(
+                        entry_url=target_url,
+                        rendered_urls=discovery.urls,
+                        inventory_seeds=seed_sources.get("inventory_seeds") or None,
+                        sitemap_urls=seed_sources.get("sitemap") or None,
+                        historical_urls=seed_sources.get("historical") or None,
+                        bfs_frontier_empty=bool(discovery.frontier_empty),
+                    )
+                    urls_for_audit = reconciled.urls
+                    reconciliation_meta = reconciled.as_metadata()
+                    reconciliation_meta.update(discovery.as_metadata())
+                    reconciliation_meta["inventory_cache"] = {
+                        "hit": cache_lookup.hit,
+                        "seeded_urls": len(cache_lookup.seed_urls),
+                        "invalidation_reason": cache_lookup.invalidation_reason,
+                    }
+                    cache.store(
+                        entry_url=target_url,
+                        policy_version="url_policy_v1",
+                        sitemap_urls=seed_sources.get("sitemap") or (),
+                        inventory_seeds=seed_sources.get("inventory_seeds") or (),
+                        discovered_urls=reconciled.urls,
+                    )
+                    discovery_source = "cdp_bfs"
+                    discovery_ledger_meta = self._persist_discovery_ledger(
+                        audit_id=audit_id,
+                        audit_session_id=audit_session_id,
+                        urls=reconciled.urls,
+                        orphan_candidates=reconciled.orphan_candidates,
+                        failed_urls=discovery.failed,
+                        excluded_urls=discovery.excluded,
+                        discovery_source=discovery_source,
+                    )
+                    logger.info(
+                        "Deep Scan using CDP BFS discovery: %s URL(s) frontier_empty=%s",
+                        len(urls_for_audit),
+                        discovery.frontier_empty,
+                    )
+            except Exception as disc_err:
+                logger.warning(
+                    "CDP Deep discovery failed; using legacy crawler: %s", disc_err
+                )
+                urls_for_audit = None
+                discovery_source = "legacy_http_crawler_fallback"
+
+        # Phase 4: durable Celery cutover when enabled — enqueue and return.
+        # Legacy in-process orchestrator remains the fallback.
+        try:
+            from core.jobs.audit_task_config import durable_orchestration_enabled
+
+            if durable_orchestration_enabled():
+                from core.jobs.audit_tasks import orchestrate_deep_scan_task
+
+                runtime_session.stamp_request_metadata(
+                    journeys=journeys,
+                    inventory_seeds=inventory_seeds,
+                    discovery_source=discovery_source,
+                )
+                declared_urls = list(urls_for_audit or [target_url])
+                runtime_session.record_declared_urls(
+                    declared_urls,
+                    discovery_source=discovery_source,
+                )
+                async_result = orchestrate_deep_scan_task.delay(
+                    audit_session_id,
+                    audit_id,
+                    target_url,
+                    urls=urls_for_audit,
+                    inventory_seeds=inventory_seeds or None,
+                    platforms=[str(audit_type_val)],
+                    interaction_scope=interaction_scope,
+                    journeys=journeys or None,
+                )
+                durable_meta = {
+                    "durable_orchestration": True,
+                    "enqueued": True,
+                    "celery_task_id": getattr(async_result, "id", None),
+                    "mode": "celery_cutover",
+                    "page_count": len(declared_urls),
+                    "discovery_source": discovery_source,
+                }
+                self._stamp_discovery_source(
+                    audit_id=audit_id,
+                    audit_session_id=audit_session_id,
+                    discovery_source=discovery_source,
+                    discovered_count=len(urls_for_audit) if urls_for_audit else None,
+                    reconciliation_meta=reconciliation_meta,
+                    durable_meta=durable_meta,
+                    discovery_ledger_meta=discovery_ledger_meta,
+                )
+                # Phase 6: defer aggregator/EV/gate to aggregate_scan_task.
+                logger.info(
+                    "Deep Scan durable Celery enqueue session=%s task_id=%s pages=%s",
+                    audit_session_id,
+                    durable_meta.get("celery_task_id"),
+                    durable_meta.get("page_count"),
+                )
+                return
+        except Exception as durable_err:
+            logger.warning(
+                "Durable Deep Scan enqueue failed; falling back to in-process: %s",
+                durable_err,
+            )
+            durable_meta = {
+                "durable_orchestration": False,
+                "enqueue_error": str(durable_err),
+                "fallback": "in_process_orchestrator",
+            }
+
+        runtime_session.stamp_request_metadata(
+            journeys=journeys,
+            inventory_seeds=inventory_seeds,
+            discovery_source=discovery_source,
+        )
+        declared_urls = list(urls_for_audit or [target_url])
+        runtime_session.record_declared_urls(
+            declared_urls,
+            discovery_source=discovery_source,
+        )
+
         await service.create_comprehensive_audit(
             project_id=request.project_id,
             url=target_url,
-            urls=None,
-            audit_depth="all",
+            urls=urls_for_audit,
+            audit_depth=audit_depth,
             audit_session_id=audit_session_id,
             audit_id=audit_id,
             audit_type=audit_type_val,
@@ -60,30 +238,123 @@ class DeepScanService:
             discovery_mode=discovery_mode,
         )
 
-        self._stamp_scan_type(audit_id, audit_session_id)
+        if journeys:
+            try:
+                from core.audit.deep_scan.journey_executor import execute_journeys_for_scan
 
-    def _stamp_scan_type(self, audit_id: int, audit_session_id: str) -> None:
-        from database import get_db_session
-        from models import AnalyticsPresenceAuditDB
-        from sqlmodel import select
-
-        with get_db_session() as session:
-            audit = session.get(AnalyticsPresenceAuditDB, audit_id)
-            if audit is None:
-                statement = select(AnalyticsPresenceAuditDB).where(
-                    AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                await execute_journeys_for_scan(
+                    journeys=journeys,
+                    entry_url=target_url,
+                    audit_id=audit_id,
+                    audit_session_id=audit_session_id,
+                    ledger=runtime_session.ledger,
+                    allow_risky_override=False,
                 )
-                audit = session.exec(statement).first()
-            if audit is None:
-                return
+            except Exception as journey_err:
+                logger.warning("Deep Scan journey execution failed: %s", journey_err)
 
-            technical_details = dict(audit.technical_details or {})
-            technical_details["scan_type"] = SCAN_TYPE_DEEP
-            audit.technical_details = technical_details
+        self._stamp_discovery_source(
+            audit_id=audit_id,
+            audit_session_id=audit_session_id,
+            discovery_source=discovery_source,
+            discovered_count=len(urls_for_audit) if urls_for_audit else None,
+            reconciliation_meta=reconciliation_meta,
+            durable_meta=durable_meta,
+            discovery_ledger_meta=discovery_ledger_meta,
+        )
+        frontier_empty = True
+        if isinstance(reconciliation_meta, dict):
+            frontier_empty = bool(
+                reconciliation_meta.get("bfs_frontier_empty", reconciliation_meta.get("frontier_empty", True))
+            )
+        runtime_session.finish(
+            project_id=request.project_id,
+            run_verification=True,
+            emit_websocket=True,
+            frontier_empty=frontier_empty,
+        )
 
-            evidence_summary = dict(audit.evidence_summary or {})
-            evidence_summary["scan_type"] = SCAN_TYPE_DEEP
-            audit.evidence_summary = evidence_summary
+    def _persist_discovery_ledger(
+        self,
+        *,
+        audit_id: int,
+        audit_session_id: str,
+        urls: List[str],
+        orphan_candidates: Optional[List[str]] = None,
+        failed_urls: Optional[dict] = None,
+        excluded_urls: Optional[dict] = None,
+        discovery_source: str = "cdp_bfs",
+    ) -> Optional[dict]:
+        """Persist discovery page states to audit_scan_pages (G-033)."""
+        try:
+            from database import get_db_session
+            from core.audit.coverage.ledger_repository import LedgerRepository
 
-            session.add(audit)
-            session.commit()
+            repo = LedgerRepository(audit_id=audit_id, audit_session_id=audit_session_id)
+            with get_db_session() as db:
+                return repo.persist_discovery_inventory(
+                    db,
+                    urls=list(urls or []),
+                    discovery_source=discovery_source,
+                    orphan_candidates=list(orphan_candidates or []),
+                    failed_urls=dict(failed_urls or {}),
+                    excluded_urls=dict(excluded_urls or {}),
+                )
+        except Exception as exc:
+            logger.warning("Discovery ledger persist failed: %s", exc)
+            return {"error": str(exc)}
+
+    def _stamp_discovery_source(
+        self,
+        *,
+        audit_id: int,
+        audit_session_id: str,
+        discovery_source: str,
+        discovered_count: Optional[int],
+        reconciliation_meta: Optional[dict] = None,
+        durable_meta: Optional[dict] = None,
+        discovery_ledger_meta: Optional[dict] = None,
+    ) -> None:
+        try:
+            from sqlalchemy.orm.attributes import flag_modified
+            from sqlmodel import select
+
+            from database import get_db_session
+            from models import AnalyticsPresenceAuditDB
+
+            with get_db_session() as session:
+                audit = session.get(AnalyticsPresenceAuditDB, audit_id)
+                if audit is None:
+                    audit = session.exec(
+                        select(AnalyticsPresenceAuditDB).where(
+                            AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                        )
+                    ).first()
+                if audit is None:
+                    return
+                technical = dict(audit.technical_details or {})
+                technical["discovery_source"] = discovery_source
+                if discovered_count is not None:
+                    technical["cdp_discovered_url_count"] = discovered_count
+                if reconciliation_meta:
+                    technical["inventory_reconciliation"] = reconciliation_meta
+                if durable_meta:
+                    technical["durable_orchestration"] = durable_meta
+                if discovery_ledger_meta:
+                    technical["discovery_ledger"] = discovery_ledger_meta
+                audit.technical_details = technical
+                flag_modified(audit, "technical_details")
+                evidence = dict(audit.evidence_summary or {})
+                evidence["discovery_source"] = discovery_source
+                if durable_meta and durable_meta.get("durable_orchestration"):
+                    evidence["durable_orchestration"] = True
+                if reconciliation_meta is not None:
+                    evidence["bfs_frontier_empty"] = bool(
+                        reconciliation_meta.get("bfs_frontier_empty")
+                    )
+                audit.evidence_summary = evidence
+                flag_modified(audit, "evidence_summary")
+                session.add(audit)
+                session.commit()
+        except Exception as exc:
+            logger.warning("Failed to stamp discovery_source: %s", exc)

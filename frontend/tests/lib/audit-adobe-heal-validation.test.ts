@@ -527,7 +527,7 @@ describe("audit-adobe-heal-validation", () => {
     ).toBe(false)
   })
 
-  it("blocks inject when click heal has no site push and Define Goals are not saved", () => {
+  it("blocks inject when click heal has no site push and contract is not confirmed", () => {
     const result = validateAdobeHealPrerequisites({
       healUrl: "https://xerabank.xerago.com/contact.html",
       rows: [
@@ -568,8 +568,57 @@ describe("audit-adobe-heal-validation", () => {
     const inject = result.checks.find((c) => c.id === "inject_event_not_approved")
     expect(inject?.passed).toBe(false)
     expect(inject?.message).toContain("Inject blocked")
+    expect(result.canConfirmAutoSelectedContract).toBe(true)
     expect(result.launchBlockers.some((b) => b.id === "inject_event_not_approved")).toBe(true)
+    expect(result.blockers.some((b) => b.id === "cms_code_changes_required")).toBe(false)
     expect(result.hasBlockers).toBe(true)
+  })
+
+  it("passes inject approval when auto-selected click contract is confirmed", () => {
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://xerabank.xerago.com/contact.html",
+      rows: [
+        {
+          scenario_id: "cta_interaction_2b6c06205cbcc839",
+          category: "Button Click Tracking",
+          status: "FAIL",
+          gap_code: "missing_datalayer",
+          interaction_filter_key: "button_click",
+        } as AdobeHealValidationRow,
+      ],
+      scenarioIds: ["cta_interaction_2b6c06205cbcc839"],
+      urlGroups: [
+        {
+          url: "https://xerabank.xerago.com/contact.html",
+          allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [
+        {
+          ...baseMetric,
+          metricId: 11,
+          metricName: "Button Click",
+          eventName: "clickInteraction",
+          eventPaths: ["clickInteraction.label"],
+          dimensions: [
+            { name: "CTA Text", datalayerPaths: ["clickInteraction.label"] },
+          ],
+          triggerTypes: new Set(["click"]),
+        },
+      ],
+      goalsLoaded: true,
+      goalsConfigured: false,
+      goalsAutoSelectable: true,
+      defineGoalsContractConfirmed: true,
+    })
+
+    const inject = result.checks.find((c) => c.id === "inject_event_not_approved")
+    const dataLayer = result.checks.find((c) => c.id === "data_layer_values_missing")
+    expect(inject?.passed).toBe(true)
+    expect(dataLayer?.passed).toBe(true)
+    expect(result.canConfirmAutoSelectedContract).toBe(false)
+    expect(result.launchBlockers.length).toBe(0)
+    expect(result.blockers.some((b) => b.id === "cms_code_changes_required")).toBe(false)
   })
 
   it("passes inject approval when Define Goals are saved for a missing-datalayer click", () => {

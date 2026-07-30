@@ -1,6 +1,7 @@
 """Tests for contract-driven Adobe Launch Auto Heal."""
 
 from core.heal.launch.core.contract_bridge import (
+    ensure_heal_row_inject_prerequisites,
     enrich_scoped_project_data_with_contracts,
     extract_contracts_from_heal_rows,
     merge_contract_goals_into_scoped_data,
@@ -89,6 +90,46 @@ def test_normalize_heal_row_preserves_contract_fields():
     assert row is not None
     assert row["expected_contract"]["datalayer_event_name"] == "clickInteraction"
     assert row["element_context"]["href"] == "tel:+123"
+
+
+def test_ensure_heal_row_inject_prerequisites_defaults_gap_code_and_selector():
+    row = ensure_heal_row_inject_prerequisites(
+        {
+            "scenario_id": "cdp_launch_card_click_2",
+            "interaction_filter_key": "card_click",
+            "element_metadata": {
+                "engine": "nodriver_cdp",
+                "text": "Apply Now",
+                "tag": "a",
+                "href": "/apply",
+                "selector": "main .card a.apply-now",
+            },
+            "expected_contract": _button_contract_dict(),
+        }
+    )
+    assert row["gap_code"] == "missing_datalayer"
+    meta = row["element_metadata"]
+    assert meta["selector"] == "main .card a.apply-now"
+    assert meta["selector_unique"] is True
+    assert meta["selector_source"] == "cdp_stamp"
+
+
+def test_ensure_heal_row_inject_prerequisites_href_fallback_for_legacy_rows():
+    row = ensure_heal_row_inject_prerequisites(
+        {
+            "interaction_filter_key": "card_click",
+            "element_metadata": {
+                "engine": "nodriver_cdp",
+                "tag": "a",
+                "href": "/apply",
+                "text": "Apply Now",
+            },
+            "expected_contract": _button_contract_dict(),
+        }
+    )
+    assert row["gap_code"] == "missing_datalayer"
+    assert row["element_metadata"]["selector"] == 'a[href="/apply"]'
+    assert row["element_metadata"]["selector_source"] == "href_fallback"
 
 
 def test_resolve_launch_beacon_intent_phone_link():

@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Optional, List, Dict, Any, Tuple
 import time
 import logging
+from types import SimpleNamespace
 from core.platform.launch.analytics_beacon import (
     check_link_tracking_in_payload,
     classify_ss_beacon,
@@ -18,8 +19,32 @@ from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
 from core.browser.web_proxy_settings import get_web_proxy_enabled, get_web_proxy_entries_raw
 from core.interaction.probes.probe_config import WHATSAPP_HOSTS, WHATSAPP_SCHEMES
 from core.interaction.probes.link_utils import resolve_link_kind
+from env_defaults import env_audit_attempt_max_secs, env_audit_cta_adaptive_wait_enabled
 
 logger = logging.getLogger(__name__)
+LAUNCH_CTA_POST_CLICK_MAX_SECS = 3.0
+CTA_ATTEMPT_MAX_SECS = env_audit_attempt_max_secs()
+
+
+def _cta_adaptive_wait_enabled() -> bool:
+    return env_audit_cta_adaptive_wait_enabled()
+
+
+async def _wait_for_cta_tracking(predicate, *, max_seconds: float, step_seconds: float = 0.1):
+    """Compatibility wait helper kept for timing-contract tests."""
+    deadline = time.monotonic() + max(0.0, float(max_seconds))
+    if not _cta_adaptive_wait_enabled():
+        while time.monotonic() < deadline:
+            await asyncio.sleep(max(0.01, float(step_seconds)))
+        return SimpleNamespace(satisfied=False, reason="fixed_wait")
+
+    while time.monotonic() < deadline:
+        if predicate():
+            return SimpleNamespace(satisfied=True, reason="predicate_satisfied")
+        await asyncio.sleep(max(0.01, float(step_seconds)))
+    return SimpleNamespace(satisfied=False, reason="timeout")
+
+
 CTA_LOCATOR_SELECTOR = (
     "button, input[type='button'], input[type='submit'], [role='button'], "
     "a.button, a.btn, a[class*='btn'], a[class*='button'], a[class*='cta'], "

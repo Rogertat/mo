@@ -694,29 +694,11 @@ export default function SchedulePage() {
                           </p>
                         </div>
                       </label>
-                      <label
-                        htmlFor="schedule-page-scan-full"
-                        className={cn(
-                          "flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2",
-                          pageScanMode === "all"
-                            ? "border-[#249E5E] bg-white"
-                            : "border-transparent bg-white/60 hover:border-gray-200"
-                        )}
-                      >
-                        <RadioGroupItem
-                          value="all"
-                          id="schedule-page-scan-full"
-                          className="mt-0.5 h-3.5 w-3.5 border-gray-300 text-[#249E5E]"
-                        />
-                        <div>
-                          <div className="text-xs font-medium text-gray-900">Full site</div>
-                          <p className="text-[11px] text-gray-500">
-                            Crawl and audit discoverable pages site-wide. Interactions stay as you
-                            select below.
-                          </p>
-                        </div>
-                      </label>
                     </RadioGroup>
+                    <div className="rounded-md border border-blue-200 bg-blue-50 p-2.5 text-[11px] text-blue-900">
+                      Scheduled Page Scan checks selected pages only. It does not crawl the rest of
+                      the site.
+                    </div>
                     {pageScanMode === "manual_entry" ? (
                       <ManualUrlEntryPanel
                         baseUrl={withUrlScheme(targetUrl)}

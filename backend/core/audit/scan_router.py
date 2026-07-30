@@ -132,6 +132,26 @@ class ScanRouter:
             )
             return
 
+        if scan_type == "page_scan":
+            from core.audit.page_scan.service import PageScanService
+
+            logger.info(
+                "ScanRouter routing page_scan for audit_session_id=%s audit_id=%s",
+                audit_session_id,
+                audit_id,
+            )
+            service = PageScanService()
+            await service.run_page_scan(
+                request,
+                audit_session_id,
+                audit_id,
+                actor_user_id=actor_user_id,
+                actor_email=actor_email,
+                interaction_scope=interaction_scope,
+                show_infrastructure_issues=show_infrastructure_issues,
+            )
+            return
+
         raise ValueError(
             f"ScanRouter does not handle scan_type '{scan_type}' yet; use the legacy audit path."
         )

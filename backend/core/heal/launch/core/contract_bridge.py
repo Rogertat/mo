@@ -131,7 +131,7 @@ def normalize_heal_row(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         if field in {"expected_contract", "observed_contract"} and not isinstance(value, dict):
             continue
         row[field] = value
-    return row
+    return ensure_heal_row_inject_prerequisites(row)
 
 
 def element_context_from_heal_row(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -370,6 +370,86 @@ def stamp_define_goals_contract_on_heal_row(
     enriched["contract_provenance"] = dict(contract.get("provenance") or {})
     if not str(enriched.get("gap_code") or "").strip():
         enriched["gap_code"] = "missing_tracking"
+    return ensure_heal_row_inject_prerequisites(enriched)
+
+
+_CLICK_LIKE_FILTER_KEYS = frozenset(
+    {
+        "button_click",
+        "card_click",
+        "text_link",
+        "cta",
+        "click_to_top",
+        "click_phone",
+        "click_whatsapp",
+        "logo_home",
+        "image_click",
+    }
+)
+
+
+def _default_heal_gap_code_for_row(row: Dict[str, Any]) -> Optional[str]:
+    """Infer inject-oriented gap_code when audit rows omitted it."""
+    contract = read_expected_contract(row)
+    filter_key = str(
+        row.get("interaction_filter_key")
+        or (contract.interaction_filter_key if contract else "")
+        or ""
+    ).strip().lower()
+    if filter_key == "exit_link":
+        return "exit_link"
+    trigger = str((contract.event_trigger_type if contract else "") or "").strip().lower()
+    has_dl_event = bool(
+        str((contract.datalayer_event_name if contract else "") or "").strip()
+    )
+    if has_dl_event and (filter_key in _CLICK_LIKE_FILTER_KEYS or trigger == "click"):
+        return "missing_datalayer"
+    if filter_key in _CLICK_LIKE_FILTER_KEYS or trigger in {
+        "click",
+        "mouseover",
+        "focus",
+    }:
+        return "missing_tracking"
+    return None
+
+
+def _ensure_cdp_selector_metadata(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Backfill heal CSS selector metadata for CDP audit rows."""
+    meta = row.get("element_metadata")
+    if not isinstance(meta, dict):
+        return row
+    enriched = dict(row)
+    element = dict(meta)
+    selector = str(element.get("selector") or "").strip()
+    if selector:
+        if element.get("selector_unique") is None and str(
+            element.get("engine") or ""
+        ).strip() == "nodriver_cdp":
+            element["selector_unique"] = True
+            element.setdefault("selector_source", "cdp_stamp")
+        enriched["element_metadata"] = element
+        return enriched
+
+    tag = str(element.get("tag") or "").strip().lower()
+    href = str(element.get("href") or "").strip()
+    if tag == "a" and href and href not in {"#", "#top"}:
+        escaped_href = href.replace("\\", "\\\\").replace('"', '\\"')
+        element["selector"] = f'a[href="{escaped_href}"]'
+        element["selector_unique"] = False
+        element.setdefault("selector_source", "href_fallback")
+        enriched["element_metadata"] = element
+    return enriched
+
+
+def ensure_heal_row_inject_prerequisites(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Stamp gap_code and selector metadata required for Launch inject heals."""
+    if not isinstance(row, dict):
+        return row
+    enriched = _ensure_cdp_selector_metadata(dict(row))
+    if not str(enriched.get("gap_code") or "").strip():
+        gap_code = _default_heal_gap_code_for_row(enriched)
+        if gap_code:
+            enriched["gap_code"] = gap_code
     return enriched
 
 
@@ -1059,6 +1139,7 @@ __all__ = [
     "element_context_from_heal_row",
     "enrich_scoped_project_data_with_contracts",
     "ensure_expected_contract_on_heal_row",
+    "ensure_heal_row_inject_prerequisites",
     "merge_observed_goals_into_scoped_data",
     "extract_contracts_from_heal_rows",
     "merge_contract_goals_into_scoped_data",

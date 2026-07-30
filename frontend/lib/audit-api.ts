@@ -612,6 +612,19 @@ export class AuditApiService {
     return ApiClient.post<any>(endpoint)
   }
 
+  /** Requeue durable Deep Scan failed pages for another attempt. */
+  static async retryFailedPages(auditSessionId: string): Promise<{
+    audit_session_id: string
+    status: string
+    message: string
+    requeued?: string[]
+    count?: number
+  }> {
+    return ApiClient.post<any>(
+      `/analytics-presence-audit/${auditSessionId}/retry-failed-pages`
+    )
+  }
+
   static async createAuditSchedule(payload: CreateAuditScheduleRequest): Promise<AuditSchedule> {
     return ApiClient.post<AuditSchedule>('/audit-schedules', payload)
   }

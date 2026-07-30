@@ -1,0 +1,236 @@
+"""CDP/nodriver breadth-first rendered discovery for Deep Scan (Phase 3 / E3-S3).
+
+Feature-flagged default ON via ``AUDIT_DEEP_CDP_DISCOVERY`` (default ``true``).
+Set ``AUDIT_DEEP_CDP_DISCOVERY=false`` to force the legacy HTTP/sitemap crawler.
+Actual CDP execution still requires ``AUDIT_BROWSER_ENGINE=nodriver|cdp``.
+
+Uses ``DiscoveryFrontier`` (E3-S2) for queued/leased/visited/failed tracking.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Sequence
+
+from core.audit.deep_scan.frontier import (
+    DiscoveryFrontier,
+    FrontierSnapshot,
+    clear_memory_frontier,
+    create_frontier,
+)
+from core.audit.deep_scan.link_extractor import (
+    extract_js_route_hints,
+    extract_links_from_html,
+    merge_link_sources,
+)
+from core.audit.deep_scan.url_policy import DEFAULT_URL_POLICY, UrlPolicy
+
+logger = logging.getLogger(__name__)
+
+
+def cdp_deep_discovery_enabled() -> bool:
+    """Feature-flagged default ON — Deep Scan prefers CDP rendered BFS."""
+    try:
+        from env_defaults import env_audit_deep_cdp_discovery_enabled
+
+        return bool(env_audit_deep_cdp_discovery_enabled())
+    except Exception:
+        return os.getenv("AUDIT_DEEP_CDP_DISCOVERY", "true").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        )
+
+
+def _max_pages() -> int:
+    raw = os.getenv("AUDIT_DEEP_CDP_DISCOVERY_MAX_PAGES", "200").strip()
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return 200
+
+
+@dataclass
+class DiscoveryResult:
+    """Declared inventory + frontier dispositions for ledger persistence."""
+
+    urls: List[str] = field(default_factory=list)
+    frontier_empty: bool = False
+    visited: List[str] = field(default_factory=list)
+    failed: Dict[str, str] = field(default_factory=dict)
+    excluded: Dict[str, str] = field(default_factory=dict)
+    snapshot: Optional[FrontierSnapshot] = None
+
+    def as_metadata(self) -> Dict[str, Any]:
+        return {
+            "urls_discovered": len(self.urls),
+            "bfs_frontier_empty": self.frontier_empty,
+            "frontier_empty": self.frontier_empty,
+            "visited_count": len(self.visited),
+            "failed_count": len(self.failed),
+            "excluded_count": len(self.excluded),
+        }
+
+
+async def _page_html(tab: Any) -> str:
+    try:
+        raw = await tab.evaluate("document.documentElement.outerHTML")
+        if isinstance(raw, str):
+            return raw
+        if isinstance(raw, dict) and "value" in raw:
+            return str(raw.get("value") or "")
+        return str(raw or "")
+    except Exception:
+        return ""
+
+
+async def run_cdp_bfs_discovery(
+    entry_url: str,
+    *,
+    max_pages: Optional[int] = None,
+    policy: Optional[UrlPolicy] = None,
+    audit_logger: Any = None,
+    audit_session_id: Optional[str] = None,
+    seed_urls: Optional[Sequence[str]] = None,
+    frontier: Optional[DiscoveryFrontier] = None,
+) -> DiscoveryResult:
+    """Rendered BFS discovery via nodriver with frontier dispositions."""
+    from core.browser.cdp_browser_supervisor import CdpBrowserSupervisor
+    from core.browser.nodriver_pool import nodriver_enabled
+
+    url_policy = policy or DEFAULT_URL_POLICY
+    seed = url_policy.normalize(entry_url)
+    if not seed:
+        return DiscoveryResult()
+    if not nodriver_enabled():
+        if audit_logger is not None:
+            audit_logger.warning(
+                "CDP Deep discovery requested but nodriver is disabled; skipping"
+            )
+        return DiscoveryResult(urls=[seed], frontier_empty=True)
+
+    limit = max_pages if max_pages is not None else _max_pages()
+    session_id = str(audit_session_id or "").strip() or f"cdp-bfs:{seed}"
+    owned_frontier = frontier is None
+    fr = frontier or create_frontier(session_id)
+
+    initial: List[str] = [seed]
+    if seed_urls:
+        initial.extend(
+            url_policy.filter_urls(list(seed_urls), entry_url=seed, limit=limit)
+        )
+    fr.enqueue(initial)
+
+    supervisor = CdpBrowserSupervisor()
+    lease = await supervisor.checkout()
+    tab = None
+    failed_reasons: Dict[str, str] = {}
+    try:
+        tab = await supervisor.open_tab(lease, "about:blank")
+        visited = 0
+        while visited < limit:
+            if fr.is_cancelled():
+                break
+            current = fr.lease_next()
+            if not current:
+                break
+            visited += 1
+            try:
+                await tab.get(current)
+                supervisor.record_page(lease)
+                await asyncio.sleep(0.8)
+                try:
+                    from core.audit.cdp_slice import runtime as cdp_runtime
+
+                    await cdp_runtime.apply_consent(tab)
+                    await cdp_runtime.bounded_scroll(tab, steps=2)
+                except Exception:
+                    pass
+                html = await _page_html(tab)
+                raw_links = merge_link_sources(
+                    extract_links_from_html(html, base_url=current),
+                    extract_js_route_hints(html, base_url=current),
+                )
+                eligible = url_policy.filter_urls(
+                    raw_links, entry_url=seed, limit=limit
+                )
+                fr.enqueue(eligible)
+                fr.mark_visited(current)
+                if supervisor.should_recycle(lease):
+                    lease = await supervisor.recycle_if_needed(lease)
+                    tab = await supervisor.open_tab(lease, "about:blank")
+            except Exception as page_err:
+                logger.warning("CDP BFS failed on %s: %s", current, page_err)
+                if audit_logger is not None:
+                    audit_logger.warning(
+                        f"CDP discovery page failed: {current}: {page_err}"
+                    )
+                failed_reasons[current] = str(page_err)
+                fr.mark_failed(current, str(page_err))
+                try:
+                    lease = await supervisor.recover_from_crash(lease, page_err)
+                    tab = await supervisor.open_tab(lease, "about:blank")
+                except Exception:
+                    pass
+                continue
+
+        snap = fr.snapshot()
+        ordered = snap.discovered[:limit] or [seed]
+        if audit_logger is not None:
+            audit_logger.info(
+                f"CDP BFS discovery finished: {len(ordered)} URL(s) from {entry_url} "
+                f"(frontier_empty={fr.is_empty()})"
+            )
+        failed = dict(failed_reasons)
+        for url in snap.failed:
+            failed.setdefault(url, "failed")
+        return DiscoveryResult(
+            urls=ordered,
+            frontier_empty=fr.is_empty(),
+            visited=list(snap.visited),
+            failed=failed,
+            excluded={url: "excluded" for url in snap.excluded},
+            snapshot=snap,
+        )
+    except Exception as exc:
+        logger.exception("CDP BFS discovery failed for %s: %s", entry_url, exc)
+        if audit_logger is not None:
+            audit_logger.warning(f"CDP discovery failed; falling back to entry URL: {exc}")
+        return DiscoveryResult(urls=[seed], frontier_empty=False, failed={seed: str(exc)})
+    finally:
+        if tab is not None:
+            await asyncio.gather(tab.close(), return_exceptions=True)
+        await supervisor.checkin(lease)
+        if owned_frontier:
+            clear_memory_frontier(session_id)
+
+
+async def discover_urls_cdp_bfs(
+    entry_url: str,
+    *,
+    max_pages: Optional[int] = None,
+    policy: Optional[UrlPolicy] = None,
+    audit_logger: Any = None,
+    audit_session_id: Optional[str] = None,
+    seed_urls: Optional[Sequence[str]] = None,
+    frontier: Optional[DiscoveryFrontier] = None,
+) -> list[str]:
+    """Rendered BFS discovery via nodriver. Returns normalized eligible URLs.
+
+    On any hard failure, returns ``[normalized_entry]`` so callers can fall back
+    without aborting the audit.
+    """
+    result = await run_cdp_bfs_discovery(
+        entry_url,
+        max_pages=max_pages,
+        policy=policy,
+        audit_logger=audit_logger,
+        audit_session_id=audit_session_id,
+        seed_urls=seed_urls,
+        frontier=frontier,
+    )
+    return list(result.urls)
