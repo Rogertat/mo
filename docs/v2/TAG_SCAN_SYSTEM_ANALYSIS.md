@@ -574,3 +574,70 @@ Use **Page Scan** / **Deep Scan** when you need runtime beacon proof, consent-pa
 | [`cdp-scan-contract.md`](./cdp-scan-contract.md) | Frozen JSON shapes, ledger, completeness / validation |
 | [`CDP_GAP_REGISTER_AND_STEP_BY_STEP.md`](./CDP_GAP_REGISTER_AND_STEP_BY_STEP.md) | Implementation status (Tag Scan TS-0→TS-7 marked DONE) |
 | [`CDP_ARCHITECTURE_BEFORE_AFTER_AND_IMPLEMENTATION_STATUS.md`](./CDP_ARCHITECTURE_BEFORE_AFTER_AND_IMPLEMENTATION_STATUS.md) | Broader CDP architecture context |
+
+---
+
+## 16. Why GTM Tag Scan fails (reason reference)
+
+> **Code:** `gtm_parser.py`, `completeness_gate._evaluate_gtm`, `container_discovery._discover_gtm_artifacts`  
+> When the UI / `evidence_summary` shows **`completeness_status: failed`** (or `parse_status: failed`) for GTM, use this section.
+
+### Gate-level reason (what the CompletenessGate returns)
+
+| Gate `reason_code` | Meaning | Typical root cause |
+|--------------------|---------|-------------------|
+| `container_not_found` | No GTM artifact on the page | Page has no `GTM-XXXX` / `gtm.js`; wrong URL; SPA injects GTM after static HTML (CDP fallback did not find it) |
+| `primary_fetch_failed` | GTM URL discovered but body not fetched | CDN blocked, network error, auth wall, empty response, size/limit skip |
+| `parse_failed` | Container fetched but parser could not recover usable structure | See parser warnings below — **most common live failure** |
+
+Partial (not failed) uses codes like `parse_partial`, `parse_warnings`, `missing_referenced_chunk`, `unresolved_mapping`.
+
+### Parser-level reasons (`gtm_parse.warnings` / `parse_status: failed`)
+
+GTM Tag Scan does **not** call the GTM API. It downloads the **public** `gtm.js?id=GTM-…` runtime and heuristically extracts a JSON-ish `resource` / `data` / `__resource` object (`tags`, `predicates`, `macros`, `rules`).
+
+| Warning / condition | Why it fails |
+|---------------------|--------------|
+| `empty_gtm_container_body` | Fetched body is empty — nothing to parse |
+| `gtm_resource_object_not_recovered` | No balanced `resource`/`data`/`__resource` object could be cut out and JSON-decoded |
+| `gtm_container_format_drift_or_unsupported_encoding` | Script looks like GTM (`googletagmanager.com` / `google_tag_manager`) but encoding/minify shape drifted beyond the heuristic extractor |
+| `gtm_*_json_decode_failed` | Object literal found but not convertible to JSON |
+| `gtm_embedded_fields_without_resource_wrapper` | `tags`/`macros`/`predicates` markers exist without a recoverable wrapper |
+| `no_recoverable_gtm_tags_or_triggers` | Resource recovered but both tag and trigger arrays are empty / unusable |
+| `gtm_opaque_tag_function:*` | Custom HTML / `__html` / `__img` tags → **ambiguous**, not usually a hard fail alone |
+
+### Primary reason GTM fails in practice
+
+```text
+Public GTM containers are heavily minified / obfuscated.
+Tag Scan’s gtm_parser is a heuristic literal extract — not a full GTM compiler
+and not the GTM Admin API.
+
+If the published gtm.js no longer embeds a recoverable resource object
+in a shape the extractor understands → parse_status = failed
+→ CompletenessGate reason_code = parse_failed
+→ completeness_status = failed
+→ UI: “Scan could not be completed”
+```
+
+That is **not** the same as “GTM is missing on the site.” Discovery and fetch can succeed while parse still fails.
+
+### What to check when debugging a failed GTM Tag Scan
+
+1. `technical_details.tag_scan.discovery` — was `gtm` detected? Is `gtm.js?id=GTM-…` present?  
+2. `technical_details.tag_scan.fetch` — was the primary artifact `status: fetched` with non-empty body?  
+3. `technical_details.tag_scan.parse.gtm.parse_status` + `warnings` — look for `gtm_resource_object_not_recovered` or `format_drift`.  
+4. `completeness_gate.reason_codes` — maps to the table above.  
+5. Confirm the scanned page is the one that actually loads that container (not a wrong host / blocked region).
+
+### What GTM failure does *not* mean
+
+| Misread | Reality |
+|---------|---------|
+| “Tags never fire on the site” | Tag Scan never proves runtime fire — use Page/Deep Scan |
+| “XDR mapping failed” | Mapping only runs after a usable parse; failed usually stops at discover/fetch/parse |
+| “Ambiguous custom HTML = failed” | Opaque tags are `ambiguous` / partial; they alone should not force `failed` |
+
+### Honest product stance
+
+GTM Tag Scan succeeds when the **public container shape** matches what `gtm_parser` can recover (see fixture `gtm-GTM-DEMO123.js`). Live Google-published containers that have drifted encoding → **expected `parse_failed` until the parser is updated**, not a silent false success.

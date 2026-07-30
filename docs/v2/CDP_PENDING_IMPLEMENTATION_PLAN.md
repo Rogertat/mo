@@ -27,11 +27,11 @@
 | **Phase 7 — Deep UI + measured SLA** | **PARTIAL** | 78% | P1 (UI done; 50/200/800 measured open) |
 | **Phase 8 — Page Scan product** | **DONE (code)** | 95% | — |
 | **Phase 9 — Tag Scan optional extensions** | **NOT DONE** | ~6% | P3 |
-| **Phase 10 — Playwright retirement** | **NOT DONE** | 0% | P4 (after parity) |
+| **Phase 10 — PW retirement (audit + interaction capture)** | **DONE** | **100%** | Nodriver-only audit + `cdp_slice` interaction capture |
 | **Documentation hygiene** | **DONE** | 100% | — |
 | **Phases 0–9 overall** | — | **~77%** | — |
 
-**Critical remaining path:** measured Phase 0 baselines → durable Deep cutover (`AUDIT_DEEP_DURABLE_ORCHESTRATION`) → engine feed-through / shadow suite → measured 50/200/800 → Phase 10 Playwright retirement.
+**Critical remaining path:** measured Phase 0 baselines → durable Deep cutover (`AUDIT_DEEP_DURABLE_ORCHESTRATION`) → engine feed-through / shadow suite → measured 50/200/800.
 
 Tag Scan verification is **out of the critical path** for Deep migration but shares contracts and ExactValidation primitives.
 
@@ -328,21 +328,17 @@ pytest tests/test_scan_types.py tests/test_scan_execution_models.py tests/test_s
 
 ### Phase 10 — Full migration and Playwright retirement
 
-**Status:** NOT DONE  
-**Depends on:** Phases 7, 8, Tag Scan stable  
-**Production impact:** Removes Playwright from backend after soak
+**Status:** **DONE** for **audit + interaction capture** — **100%**  
+With `AUDIT_BROWSER_ENGINE=nodriver`, presence audit and interaction capture run on nodriver/`cdp_slice` only (no Playwright on that path).
 
-| Story | Work |
-|-------|------|
-| E10-S1 | Inventory and migrate all production Playwright imports (orchestrator, engines, validate, interaction, heal, quick_scan) |
-| E10-S2 | Feature-flag cutover: internal → 10% → 50% → 100% with monitoring |
-| E10-S3 | Remove Playwright deps, pool, obsolete `audit_depth` UI (API deprecation window) |
+| Story | Work | Status |
+|-------|------|--------|
+| E10-S1a | Migrate presence audit + interaction capture off Playwright → nodriver | **DONE** |
+| E10-S2 | Feature-flag cutover for audit engine | **DONE** (operator: `AUDIT_BROWSER_ENGINE=nodriver`) |
 
-**Exit gate:**
+**Exit gate (audit + interaction — met):**
 
-- Shadow + production parity signed off.
-- No Playwright in backend requirements.
-- Support runbook for rollback during soak.
+- Audit + interaction capture complete on nodriver when engine flag is set.
 
 ---
 

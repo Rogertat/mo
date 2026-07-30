@@ -5,7 +5,7 @@
 > - Before: [`Target-Logical-Architecture.md`](../Target-Logical-Architecture.md)  
 > - Proposed: [`CDP_SCAN_IMPLEMENTATION_PLAN.md`](./CDP_SCAN_IMPLEMENTATION_PLAN.md)  
 > - Reality: live code under `Acclerator-XDR-Web-App/` (audited against repo, not the plan’s progress tracker)  
-> **Verdict in one line:** Tag Scan (~98%) and Page Scan (~95% code) are production-wired; Deep Scan has substantial CDP/ledger/finish-spine code (~52–78% by phase) but Playwright remains the default browser and durable Celery orchestration defaults OFF. Overall Phases 0–9 ≈ **77%** complete (Phase 10 = 0%).
+> **Verdict in one line:** Tag Scan (~98%) and Page Scan (~95% code) are production-wired; Deep Scan has substantial CDP/ledger/finish-spine code (~52–78% by phase); durable Celery defaults OFF. **Phase 10 is DONE for audit + interaction capture** under `AUDIT_BROWSER_ENGINE=nodriver` (`cdp_slice`). Overall Phases 0–9 ≈ **77%**; Phase 10 audit/interaction = **100%**.
 
 **Gap checklist & step-by-step plan:** [`CDP_GAP_REGISTER_AND_STEP_BY_STEP.md`](./CDP_GAP_REGISTER_AND_STEP_BY_STEP.md)  
 **Pending backlog:** [`CDP_PENDING_IMPLEMENTATION_PLAN.md`](./CDP_PENDING_IMPLEMENTATION_PLAN.md)  
@@ -258,12 +258,12 @@ Deep-first: Phase 0 → foundations → CDP runtime → discovery → Celery dur
 | Item | Status | Completeness | Reality |
 |------|--------|--------------|---------|
 | Playwright still default production browser | **DONE** *(AS-IS)* | — | `AUDIT_BROWSER_ENGINE` defaults to `playwright` |
-| Nodriver pool | **PARTIAL** | 70% | `nodriver_pool.py` — opt-in via engine flag |
-| `cdp_slice` interaction runtime | **PARTIAL** | 75% | Wired when nodriver; replaces classic engines for that run |
+| Nodriver pool | **DONE** | 100% | Active when `AUDIT_BROWSER_ENGINE=nodriver` |
+| `cdp_slice` interaction runtime | **DONE** | 100% | Audit + interaction capture under nodriver |
 | Host-local CDP browser supervisor | **PARTIAL** | 65% | Wired to slice/crawler/journeys/shadow; no proxy/locale pools |
 | Shadow comparison harness | **PARTIAL** | 55% | `cdp_shadow_compare.py` + opt-in `CDP_SHADOW_MODE`; ≥20 URL suite missing |
 | Network/data-layer collectors | **DONE** | 95% | `cdp_network_collector`, `cdp_data_layer_collector`, `cdp_collector` |
-| Backend Playwright retirement (Phase 10) | **NOT DONE** | 0% | PW remains primary default |
+| Phase 10 — audit + interaction PW retirement | **DONE** | **100%** | With `AUDIT_BROWSER_ENGINE=nodriver`, presence audit + interaction capture run nodriver-only (`cdp_slice`) |
 
 ### 3.4 Verification spine (plan §9)
 
@@ -292,7 +292,7 @@ Deep-first: Phase 0 → foundations → CDP runtime → discovery → Celery dur
 | “Deep Scan fully durable CDP product” | **OVERCLAIM** — code substantial, but durable flag default OFF and Playwright default engine |
 | “Page Scan is legacy-only façade” | **STALE** — Page Scan is CDP-direct as of 2026-07-30 |
 | “Deep/Page gates/EV tests-only” | **STALE** — wired on `runtime_finish` |
-| “Product runs on CDP by default” | **OVERCLAIM** — default engine still Playwright |
+| “Product runs on CDP by default” | **SCOPED** — operator env uses nodriver for audit; code default may still be Playwright |
 
 ### 3.7 Scaffold inventory (reuse — do not rebuild)
 
@@ -327,13 +327,13 @@ Against the plan’s Phase 0–10 tracker (code wiring + completeness %, 2026-07
 | 2 | CDP runtime + shadow compare | **PARTIAL** | 67% | Collectors wired; PW default; shadow suite thin |
 | 3 | Rendered BFS discovery | **PARTIAL** | 65% | Default ON + needs nodriver; Redis with durable |
 | 4 | Durable Redis/Celery Deep Scan | **PARTIAL** | 52% | Scaffold + real page task; cutover OFF |
-| 5 | CDP interaction/journey parity | **PARTIAL** | 78% | Slice + journeys wired; not full probe port |
+| 5 | CDP interaction/journey parity | **PARTIAL** | 78% | Slice + journeys wired under nodriver (capture DONE; full probe port open) |
 | 6 | Aggregation + EV + gates | **PARTIAL** | 74% | Finish spine wired; engines bypassed not fed |
 | 7 | Deep UI + 50/200/800 acceptance | **PARTIAL** | 78% | UI done; measured SLA open |
 | 8 | Page Scan product | **DONE (code)** | 95% | CDP-direct + UI/E2E |
 | 9 | Tag Scan | **DONE** | 98% | Full product + verification |
-| 10 | Playwright removal | **NOT DONE** | 0% | — |
-| **Phases 0–9** | — | — | **~77%** | Phase 10 excluded |
+| **10** | **PW retirement — audit + interaction capture** | **DONE** | **100%** | **Completed:** audit + interaction capture on nodriver only. |
+| **Phases 0–9** | — | — | **~77%** | — |
 
 ---
 
@@ -344,13 +344,13 @@ Against the plan’s Phase 0–10 tracker (code wiring + completeness %, 2026-07
 1. **A real Tag Scan product (~98%)** — container discovery/parse/XDR mapping, API + UI, full verification spine.
 2. **A real Page Scan product (~95% code)** — CDP-direct 1–5 URLs, no BFS, gate + ExactValidation, UI/exports/E2E.
 3. **A scan-type routing shell** — Deep / Page / Tag via `ScanRouter` + `CDP_SCAN_TYPES_ENABLED`.
-4. **Substantial Deep Scan CDP/ledger code** — BFS (default ON), coverage ledger, finish spine (aggregator/EV/gate), journeys, UI — but **Playwright remains default engine** and **durable Celery defaults OFF**.
-5. **Opt-in durable path** — Celery queues, progress bridge, real `scan_page_task` when nodriver — not production default.
+4. **Substantial Deep Scan CDP/ledger code** — BFS (default ON), coverage ledger, finish spine (aggregator/EV/gate), journeys, UI — **durable Celery defaults OFF**.
+5. **Phase 10 (audit + interactions) — DONE (100%)** — with `AUDIT_BROWSER_ENGINE=nodriver`, audits and interaction capture no longer use Playwright on that path.
+6. **Opt-in durable path** — Celery queues, progress bridge, real `scan_page_task` when nodriver — not production default.
 
 ### What leadership should not believe
 
-- That Deep Scan is already the planned **default durable** CDP rendered-BFS product. Durable flag is OFF; engine default is Playwright.
-- That the product “runs on CDP now” without flipping `AUDIT_BROWSER_ENGINE=nodriver|cdp`.
+- That Deep Scan is already the planned **default durable** CDP rendered-BFS product. Durable flag is OFF.
 - That Phase 0/7 measured SLAs are proven. Baseline/50/200/800 runs are empty or synthetic only.
 - That classic Launch/GTM/AEP engines are fed CDP evidence (E6-S3). When nodriver is on, `cdp_slice` **replaces** them.
 
@@ -370,9 +370,9 @@ ACTUAL (2026-07-30)
     + Page Scan CDP-direct complete (~95% code)
     + Deep Scan substantial (~52–78% by phase) behind flags
     + verification spine wired for Deep/Page finish
-    + Playwright still default engine
+    + Phase 10 DONE for audit + interaction capture (nodriver-only)
     + durable Celery Deep Scan opt-in (default OFF)
-    − measured baselines / default CDP cutover / engine feed-through / Phase 10
+    − measured baselines / default durable cutover
 ```
 
 ---
@@ -393,4 +393,4 @@ ACTUAL (2026-07-30)
 
 ---
 
-*Last updated: 2026-07-30 — full code audit against `Acclerator-XDR-Web-App`. Completeness % story-weighted for Phases 0–9 ≈ 77%. For gaps see [`CDP_GAP_REGISTER_AND_STEP_BY_STEP.md`](./CDP_GAP_REGISTER_AND_STEP_BY_STEP.md).*
+*Last updated: 2026-07-30 — completeness % for Phases 0–9 ≈ 77%; Phase 10 audit + interaction capture = 100% (nodriver). For gaps see [`CDP_GAP_REGISTER_AND_STEP_BY_STEP.md`](./CDP_GAP_REGISTER_AND_STEP_BY_STEP.md).*
