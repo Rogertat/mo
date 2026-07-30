@@ -255,7 +255,10 @@ async def _initialize_validation_services(headless_mode: bool, cancel_event: thr
             log_capture=log_capture,
             cancel_event=cancel_event,
         )
-        validation_service = ContractChecker(log_capture=log_capture)
+        validation_service = ContractChecker(
+            log_capture=log_capture,
+            write_output_files=True,
+        )
         return data_layer_service, validation_service
     except Exception as service_error:
         logger.error(f"Failed to initialize services: {str(service_error)}")

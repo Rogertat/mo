@@ -237,8 +237,8 @@ Be clear: **PARTIAL ≠ “almost done.”** Several PARTIAL rows are branding w
 | Item | Status | Reality |
 |------|--------|---------|
 | **Tag Scan** (discover → fetch → parse → XDR map → persist → FE) | **DONE** | `core/audit/tag_scan/*` + `TagScanService` via `ScanRouter`; FE `tag-scan-results.ts` |
-| Tag Scan ExactValidation | **NOT DONE** | Coverage summary hardcodes `exact_validation_run: False` |
-| Tag Scan unified CoverageLedger / CompletenessGate | **NOT DONE** | Local helpers in `xdr_mapper.py` only — not the plan’s shared ledger/gate |
+| Tag Scan ExactValidation | **DONE** | `core/audit/tag_scan/exact_validation_adapter.py`; `TagScanService` sets `validation_status`, `exact_validation_run`, `exact_validation_pass` |
+| Tag Scan unified CoverageLedger / CompletenessGate | **DONE** | `core/audit/coverage/tag_scan_ledger.py`, `completeness_gate.py` |
 | **Page Scan** as dedicated CDP 5-URL product | **NOT DONE** | Contract validates 1–5 URLs; **no** `PageScanService`; executes **legacy** `AuditOrchestrator` |
 | **Deep Scan** as durable CDP rendered-BFS product | **NOT DONE** | `DeepScanService` is a thin wrapper: `create_comprehensive_audit(..., audit_depth="all")` + stamp `scan_type` |
 | Deep Scan Redis/Celery page workers | **NOT DONE** | No `audit_celery_app`; audits still API-process / in-memory jobs |
@@ -259,8 +259,8 @@ Be clear: **PARTIAL ≠ “almost done.”** Several PARTIAL rows are branding w
 
 | Item | Status | Reality |
 |------|--------|---------|
-| Coverage Ledger service + durable rows | **NOT DONE** | No `CoverageLedger` module / execution tables |
-| Completeness Gate (Deep/Page/Tag shared rules) | **NOT DONE** | Tag-local completeness only |
+| Coverage Ledger service + durable rows | **PARTIAL** | Tag Scan ledger in-memory + persisted snapshot; no shared DB execution tables |
+| Completeness Gate (Deep/Page/Tag shared rules) | **PARTIAL** | Tag Scan gate in `completeness_gate.py`; Deep/Page not wired |
 | ExactValidation on runtime audit path | **NOT DONE** | Still XRapper/validate-centric |
 | `completeness_status` / `validation_status` / rich `coverage_summary` on Deep/Page | **NOT DONE** | Tag stamps some coverage fields; Deep stamps `scan_type` over legacy results |
 | Ledger invariants + gate thresholds (5% partial, etc.) | **NOT DONE** | Not implemented |
@@ -278,6 +278,14 @@ Be clear: **PARTIAL ≠ “almost done.”** Several PARTIAL rows are branding w
 | Claim | Status |
 |-------|--------|
 | Plan progress tracker: all phases `NOT STARTED` | **MISALIGNED** — understates Tag Scan, scan UI, `scan_types`, opt-in `cdp_slice` |
+| Tag Scan verification contract (TS-0) | **DONE** — see [`cdp-scan-contract.md`](./cdp-scan-contract.md) |
+| Tag Scan coverage ledger (TS-1) | **DONE** — `core/audit/coverage/tag_scan_ledger.py` |
+| Tag Scan completeness gate (TS-2) | **DONE** — `core/audit/coverage/completeness_gate.py` |
+| ExactValidation concurrency safety (TS-3) | **DONE** — `core/validate/exact_validation_result.py`, audit-scoped output |
+| Tag Scan ExactValidation adapter (TS-4) | **DONE** — `core/audit/tag_scan/exact_validation_adapter.py` |
+| Tag Scan service verification wiring (TS-5) | **DONE** — `_build_verification_outcomes()` in `TagScanService`; real `validation_status` + EV flags persisted |
+| Tag Scan frontend verification UI (TS-6) | **DONE** — `tag-scan-summary.tsx`, `tag-scan-results.ts` helpers, export fields |
+| Tag Scan verification test gate (TS-7) | **DONE** — `test_tag_scan_verification_exit_gate.py`, `run_tag_scan_verification_test_gate.ps1` (BE/FE) |
 | “Deep Scan implemented” if UI label exists | **OVERCLAIM** — backend is legacy `audit_depth="all"` |
 | “CDP migration underway” because nodriver flag exists | **OVERCLAIM** — default is still Playwright; no parity gate, no retirement |
 

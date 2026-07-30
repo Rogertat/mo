@@ -20,7 +20,13 @@ from core.audit.tag_scan.schemas import (
 from core.audit.tag_scan.adobe_parser import parse_launch_build
 from core.audit.tag_scan.aep_parser import parse_aep_deployment
 from core.audit.tag_scan.gtm_parser import parse_gtm_container
-from core.audit.tag_scan.service import TagScanService
+from core.audit.tag_scan.verification_contract import (
+    TagScanCoverageSummary,
+    TagScanGateResult,
+    TagScanLedgerItem,
+    TagScanLedgerSnapshot,
+    TagScanValidationResult,
+)
 
 __all__ = [
     "TagScanService",
@@ -42,4 +48,17 @@ __all__ = [
     "TagScanResultPayload",
     "XdrMappingItem",
     "XdrMappingResult",
+    "TagScanCoverageSummary",
+    "TagScanGateResult",
+    "TagScanLedgerItem",
+    "TagScanLedgerSnapshot",
+    "TagScanValidationResult",
 ]
+
+
+def __getattr__(name: str):
+    if name == "TagScanService":
+        from core.audit.tag_scan.service import TagScanService
+
+        return TagScanService
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

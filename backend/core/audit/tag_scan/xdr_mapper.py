@@ -39,7 +39,10 @@ _CLASSIFICATION_KEYS = (
     CLASSIFICATION_OBSERVED,
 )
 
-COMPLETENESS_AWAITING_BLUEPRINT = "awaiting_blueprint"
+from core.audit.coverage.completeness_gate import (
+    COMPLETENESS_AWAITING_BLUEPRINT,
+    determine_tag_scan_completeness_status,
+)
 
 _LAUNCH_PLATFORMS = frozenset({"adobe_launch", "adobe_dtm", "launch"})
 _GTM_PLATFORMS = frozenset({"gtm"})
@@ -677,49 +680,27 @@ def build_tag_scan_coverage_summary(
     gtm_parse: GtmParseResult | None = None,
     aep_parse: AepParseResult | None = None,
     audit_context: str | None = None,
+    parser_platform: str | None = None,
 ) -> dict:
-    """Build Tag Scan coverage summary for Launch, GTM, and/or AEP parser output."""
-    from core.platform.display_labels import platforms_for_user_display
+    """Build Tag Scan coverage summary from the coverage ledger (TS-1)."""
+    from core.audit.coverage.tag_scan_ledger import TagScanCoverageLedger
 
-    fetched_or_attempted = [
-        artifact
-        for artifact in fetch.artifacts
-        if artifact.status
-        in {"fetched", "missing", "auth_required", "inaccessible"}
-    ]
-    counts = dict(mapping.counts)
-    launch_parse = launch_parse or LaunchParseResult(parse_status="failed")
-    launch_rules_count = len(launch_parse.rule_details)
-    gtm_tags = len(gtm_parse.tag_details) if gtm_parse is not None else None
-    aep_signals = len(aep_parse.config_signals) if aep_parse is not None else None
-
-    if gtm_parse is not None or aep_parse is not None:
-        launch_rules_found = launch_rules_count if launch_rules_count > 0 else None
-    else:
-        launch_rules_found = launch_rules_count
-
-    platforms_display = list(discovery.platforms_detected_display or [])
-    if not platforms_display:
-        platforms_display = platforms_for_user_display(
-            discovery.platforms_detected,
-            audit_context=audit_context,
-        )
-
-    return {
-        "scan_type": "tag_scan",
-        "container_files_checked": len(fetched_or_attempted),
-        "platforms_detected": list(discovery.platforms_detected),
-        "platforms_detected_display": platforms_display,
-        "launch_rules_found": launch_rules_found,
-        "gtm_tags_found": gtm_tags,
-        "aep_config_signals_found": aep_signals,
-        "xdr_items_mapped": counts.get(CLASSIFICATION_MAPPED, 0),
-        "xdr_items_missing": counts.get(CLASSIFICATION_MISSING, 0),
-        "xdr_items_ambiguous": counts.get(CLASSIFICATION_AMBIGUOUS, 0),
-        "xdr_items_unsupported": counts.get(CLASSIFICATION_UNSUPPORTED, 0),
-        "xdr_items_observed": counts.get(CLASSIFICATION_OBSERVED, 0),
-        "exact_validation_run": False,
-    }
+    ledger = TagScanCoverageLedger.from_pipeline(
+        discovery,
+        fetch,
+        mapping,
+        parser_platform=parser_platform,
+        launch_parse=launch_parse,
+        gtm_parse=gtm_parse,
+        aep_parse=aep_parse,
+    )
+    return ledger.build_coverage_summary(
+        discovery,
+        launch_parse=launch_parse,
+        gtm_parse=gtm_parse,
+        aep_parse=aep_parse,
+        audit_context=audit_context,
+    )
 
 
 def tag_scan_classification_to_status(
@@ -867,211 +848,6 @@ def determine_completeness_status(
         launch_parse=parse,
         gtm_parse=gtm_parse,
     )
-
-
-def determine_tag_scan_completeness_status(
-    discovery: DiscoveryResult,
-    fetch: FetchResult,
-    mapping: XdrMappingResult,
-    *,
-    platform: str,
-    launch_parse: LaunchParseResult | None = None,
-    gtm_parse: GtmParseResult | None = None,
-    aep_parse: AepParseResult | None = None,
-) -> str:
-    normalized = _normalize_platform(platform)
-    if normalized in _GTM_PLATFORMS:
-        return _determine_gtm_completeness(discovery, fetch, mapping, gtm_parse)
-    if normalized in _AEP_PLATFORMS:
-        return _determine_aep_completeness(discovery, fetch, mapping, aep_parse)
-    return _determine_launch_completeness(discovery, fetch, mapping, launch_parse)
-
-
-def _is_inventory_only_mapping(mapping: XdrMappingResult) -> bool:
-    """True when every item is no-XDR inventory (observed), not a mapping failure."""
-    items = list(mapping.items or [])
-    if not items:
-        return False
-    return all(
-        item.classification == CLASSIFICATION_OBSERVED
-        or item.reason_code == REASON_NO_XDR_EXPECTATIONS
-        for item in items
-    )
-
-
-def _true_unresolved_count(mapping: XdrMappingResult) -> int:
-    """Ambiguous/unsupported that are real mapping issues (excludes inventory-only)."""
-    count = int(mapping.counts.get(CLASSIFICATION_AMBIGUOUS, 0) or 0)
-    for item in mapping.items or []:
-        if item.classification != CLASSIFICATION_UNSUPPORTED:
-            continue
-        if item.reason_code == REASON_NO_XDR_EXPECTATIONS:
-            continue
-        count += 1
-    return count
-
-
-def _determine_launch_completeness(
-    discovery: DiscoveryResult,
-    fetch: FetchResult,
-    mapping: XdrMappingResult,
-    parse: LaunchParseResult | None,
-) -> str:
-    launch_parse = parse or LaunchParseResult(parse_status="failed")
-    launch_detected = any(
-        platform in _LAUNCH_PLATFORMS or platform in {"adobe_launch", "adobe_dtm"}
-        for platform in discovery.platforms_detected
-    )
-    launch_artifacts = [
-        artifact
-        for artifact in discovery.artifacts
-        if artifact.platform in {"adobe_launch", "adobe_dtm"}
-    ]
-    if not launch_detected and not launch_artifacts:
-        return "failed"
-
-    fetched_launch = [
-        artifact
-        for artifact in fetch.artifacts
-        if artifact.platform in {"adobe_launch", "adobe_dtm"}
-        and artifact.status == "fetched"
-    ]
-    if not fetched_launch:
-        return "failed"
-
-    if launch_parse.parse_status == "failed":
-        return "failed"
-
-    fetch_warnings = list(fetch.warnings)
-    missing_refs = any(
-        artifact.status in {"missing", "auth_required", "inaccessible"}
-        for artifact in fetch.artifacts
-        if artifact.platform in {"adobe_launch", "adobe_dtm"}
-    )
-    unresolved = _true_unresolved_count(mapping)
-    inventory_only = _is_inventory_only_mapping(mapping)
-
-    if (
-        launch_parse.parse_status == "partial"
-        or launch_parse.warnings
-        or fetch_warnings
-        or missing_refs
-        or unresolved > 0
-    ):
-        return "partial"
-
-    if inventory_only:
-        return COMPLETENESS_AWAITING_BLUEPRINT
-
-    return "complete"
-
-
-def _determine_gtm_completeness(
-    discovery: DiscoveryResult,
-    fetch: FetchResult,
-    mapping: XdrMappingResult,
-    parse: GtmParseResult | None,
-) -> str:
-    gtm_parse = parse or GtmParseResult(parse_status="failed")
-    gtm_detected = "gtm" in set(discovery.platforms_detected)
-    gtm_artifacts = [artifact for artifact in discovery.artifacts if artifact.platform == "gtm"]
-    if not gtm_detected and not gtm_artifacts:
-        return "failed"
-
-    fetched_gtm = [
-        artifact
-        for artifact in fetch.artifacts
-        if artifact.platform == "gtm" and artifact.status == "fetched"
-    ]
-    if not fetched_gtm:
-        return "failed"
-
-    if gtm_parse.parse_status == "failed":
-        return "failed"
-
-    fetch_warnings = list(fetch.warnings)
-    missing_refs = any(
-        artifact.status in {"missing", "auth_required", "inaccessible"}
-        for artifact in fetch.artifacts
-        if artifact.platform == "gtm"
-    )
-    unresolved = _true_unresolved_count(mapping)
-    inventory_only = _is_inventory_only_mapping(mapping)
-
-    if (
-        gtm_parse.parse_status == "partial"
-        or gtm_parse.warnings
-        or fetch_warnings
-        or missing_refs
-        or unresolved > 0
-    ):
-        return "partial"
-
-    if inventory_only:
-        return COMPLETENESS_AWAITING_BLUEPRINT
-
-    return "complete"
-
-
-def _determine_aep_completeness(
-    discovery: DiscoveryResult,
-    fetch: FetchResult,
-    mapping: XdrMappingResult,
-    parse: AepParseResult | None,
-) -> str:
-    aep_parse = parse or AepParseResult(parse_status="failed")
-    aep_detected = bool(
-        {"aep_launch_hosted", "aep_standalone"} & set(discovery.platforms_detected)
-    )
-    aep_artifacts = [
-        artifact
-        for artifact in discovery.artifacts
-        if artifact.platform in {"aep_launch_hosted", "aep_standalone"}
-    ]
-    if not aep_detected and not aep_artifacts:
-        return "failed"
-
-    has_launch_fetch = any(
-        artifact.platform in {"adobe_launch", "adobe_dtm"} and artifact.status == "fetched"
-        for artifact in fetch.artifacts
-    )
-    has_alloy_fetch = any(
-        artifact.platform == "aep_standalone" and artifact.status == "fetched"
-        for artifact in fetch.artifacts
-    )
-    if aep_parse.deployment_pattern == "standalone" and not has_alloy_fetch:
-        return "failed"
-    if aep_parse.deployment_pattern in {"launch_hosted", "hybrid"} and not (
-        has_launch_fetch or has_alloy_fetch
-    ):
-        if not aep_parse.config_signals:
-            return "failed"
-
-    if aep_parse.parse_status == "failed":
-        return "failed"
-
-    fetch_warnings = list(fetch.warnings)
-    missing_refs = any(
-        artifact.status in {"missing", "auth_required", "inaccessible"}
-        for artifact in fetch.artifacts
-        if artifact.platform in {"adobe_launch", "adobe_dtm", "aep_standalone"}
-    )
-    unresolved = _true_unresolved_count(mapping)
-    inventory_only = _is_inventory_only_mapping(mapping)
-
-    if (
-        aep_parse.parse_status == "partial"
-        or aep_parse.warnings
-        or fetch_warnings
-        or missing_refs
-        or unresolved > 0
-    ):
-        return "partial"
-
-    if inventory_only:
-        return COMPLETENESS_AWAITING_BLUEPRINT
-
-    return "complete"
 
 
 def _normalize_platform(platform: str) -> str:

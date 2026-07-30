@@ -59,12 +59,11 @@ import {
   formatAuditElapsedLabel,
   resolveAuditElapsedSeconds,
 } from "@/lib/format-audit-duration"
+import { TagScanSummary } from "@/components/tag-scan-summary"
 import {
   buildTagScanTableRows,
   buildTagScanUrlGroups,
   isTagScanAuditData,
-  readTagScanCoverageSummary,
-  readTagScanDisclaimer,
   readTagScanDraftBlueprint,
   readTagScanDraftMetricCount,
   TAG_SCAN_NOT_IN_SCOPE_LABEL,
@@ -2475,11 +2474,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     [isTagScanAudit, showInfrastructureIssues, activeInteractionScope]
   )
 
-  const tagScanCoverageSummary = React.useMemo(
-    () => (isTagScanAudit ? readTagScanCoverageSummary(auditData) : null),
-    [auditData, isTagScanAudit]
-  )
-
   const tagScanDraftBlueprint = React.useMemo(
     () => (isTagScanAudit ? readTagScanDraftBlueprint(auditData) : null),
     [auditData, isTagScanAudit]
@@ -4538,66 +4532,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         </div>
       )}
 
-      {/* Tag Scan — configuration assessment banner (temporarily hidden)
-      {isTagScanAudit && (
-        <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-          <p className="font-semibold">Tag Scan — configuration assessment</p>
-          <p className="mt-1">{readTagScanDisclaimer(auditData)}</p>
-          {tagScanCoverageSummary ? (
-            <p className="mt-2 text-xs text-amber-900/90">
-              {[
-                Array.isArray(tagScanCoverageSummary.platforms_detected)
-                  ? `Platforms: ${(tagScanCoverageSummary.platforms_detected as string[]).join(", ")}`
-                  : null,
-                tagScanCoverageSummary.launch_rules_found != null
-                  ? `Launch rules found: ${String(tagScanCoverageSummary.launch_rules_found)}`
-                  : null,
-                tagScanCoverageSummary.xdr_items_observed != null
-                  ? `Observed: ${String(tagScanCoverageSummary.xdr_items_observed)}`
-                  : null,
-                tagScanCoverageSummary.xdr_items_mapped != null
-                  ? `Mapped: ${String(tagScanCoverageSummary.xdr_items_mapped)}`
-                  : null,
-                tagScanCoverageSummary.xdr_items_missing != null
-                  ? `Missing: ${String(tagScanCoverageSummary.xdr_items_missing)}`
-                  : null,
-                tagScanCoverageSummary.xdr_items_ambiguous != null
-                  ? `Ambiguous: ${String(tagScanCoverageSummary.xdr_items_ambiguous)}`
-                  : null,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </p>
-          ) : null}
-          {tagScanDraftBlueprint && effectiveProjectId ? (
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="border-amber-300 bg-white text-amber-950 hover:bg-amber-100"
-                disabled={savingTagScanDraft}
-                onClick={() => void handleSaveTagScanDraftBlueprint()}
-              >
-                {savingTagScanDraft
-                  ? "Saving draft…"
-                  : `Save draft blueprint${
-                      tagScanDraftMetricCount > 0
-                        ? ` (${tagScanDraftMetricCount})`
-                        : ""
-                    }`}
-              </Button>
-              <span className="text-xs text-amber-900/80">
-                Imports observed container rules into Define Goals for this project.
-              </span>
-            </div>
-          ) : null}
-          {tagScanDraftMessage ? (
-            <p className="mt-2 text-xs text-amber-900">{tagScanDraftMessage}</p>
-          ) : null}
-        </div>
-      )}
-      */}
+      {isTagScanAudit && auditData ? (
+        <TagScanSummary
+          audit={auditData}
+          projectId={effectiveProjectId}
+          onSaveDraftBlueprint={tagScanDraftBlueprint ? handleSaveTagScanDraftBlueprint : undefined}
+          savingDraftBlueprint={savingTagScanDraft}
+          draftBlueprintMessage={tagScanDraftMessage}
+        />
+      ) : null}
 
       {/* CMS connect dialog — replaced by GTM deploy configuration */}
       {/* <AuditCmsConnectDialog ... /> */}

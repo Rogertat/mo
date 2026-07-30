@@ -136,7 +136,12 @@ class TestTagScanService:
         assert payload.mapping is not None
         assert payload.coverage_summary["scan_type"] == "tag_scan"
         assert payload.coverage_summary["launch_rules_found"] >= 4
-        assert payload.coverage_summary["exact_validation_run"] is False
+        assert payload.coverage_summary["exact_validation_run"] is True
+        assert payload.coverage_summary["exact_validation_pass"] is True
+        assert payload.coverage_summary["container_files_fetched"] >= 1
+        assert payload.coverage_summary["ledger_row_count"] > 0
+        assert payload.ledger is not None
+        assert payload.ledger.row_count > 0
         assert payload.completeness_status in {"complete", "partial", "failed"}
 
         mapped_items = [
@@ -150,7 +155,9 @@ class TestTagScanService:
         saved = session.add.call_args_list[0][0][0]
         assert saved.evidence_summary["scan_type"] == "tag_scan"
         assert saved.evidence_summary["completeness_status"] == payload.completeness_status
-        assert saved.evidence_summary["validation_status"] == "pending"
+        assert saved.evidence_summary["validation_status"] == payload.validation_status
+        assert saved.evidence_summary["validation_status"] in {"no_issues", "issues_found"}
+        assert saved.technical_details["tag_scan"]["validation"]["exact_validation_run"] is True
         assert "coverage_summary" in saved.evidence_summary
         assert "tag_scan_disclaimer" in saved.evidence_summary
         if payload.completeness_status == "complete":
@@ -163,8 +170,206 @@ class TestTagScanService:
         assert saved.total_scenarios == len(payload.mapping.items)
         assert saved.technical_details["scan_type"] == "tag_scan"
         assert saved.technical_details["tag_scan"]["mapping"] is not None
+        assert saved.technical_details["tag_scan"]["ledger"]["schema_version"] == "tag-scan-ledger-1"
+        assert saved.technical_details["tag_scan"]["ledger"]["items"]
+        assert saved.technical_details["tag_scan"]["completeness_gate"]["status"] == payload.completeness_status
         fetch_artifacts = saved.technical_details["tag_scan"]["fetch"]["artifacts"]
         assert all("body" not in artifact for artifact in fetch_artifacts)
+
+    async def test_inventory_only_sets_validation_not_run(self):
+        launch_body = FIXTURE.read_text(encoding="utf-8")
+        discovery = DiscoveryResult(
+            source_page_url="https://example.com",
+            discovery_method="static_html",
+            platforms_detected=["adobe_launch"],
+            artifacts=[
+                DiscoveredArtifact(
+                    platform="adobe_launch",
+                    deployment_pattern="launch_hosted",
+                    artifact_url=LAUNCH_URL,
+                    source_page_url="https://example.com",
+                    discovery_method="static_html",
+                )
+            ],
+            static_html_available=True,
+        )
+        fetch_result = FetchResult(
+            artifacts=[
+                FetchedArtifact(
+                    url=LAUNCH_URL,
+                    status="fetched",
+                    http_status=200,
+                    platform="adobe_launch",
+                    body=launch_body,
+                )
+            ]
+        )
+
+        audit = MagicMock()
+        audit.technical_details = {}
+        audit.evidence_summary = {}
+        session = MagicMock()
+        session.get.return_value = audit
+        row = MagicMock()
+        row.project_data = {"goals": []}
+
+        service = TagScanService()
+        request = AnalyticsPresenceAuditRequest(
+            project_id=1,
+            url="https://example.com",
+            scan_type="tag_scan",
+        )
+
+        with patch("database.get_db_session") as mock_db:
+            mock_db.return_value.__enter__.return_value = session
+            with patch(
+                "db.query.project_queries.get_complete_details_by_project",
+                return_value=row,
+            ):
+                with patch(
+                    "core.audit.tag_scan.service.discover_deployments",
+                    new=AsyncMock(return_value=discovery),
+                ):
+                    with patch(
+                        "core.audit.tag_scan.service.fetch_discovered_artifacts",
+                        new=AsyncMock(return_value=fetch_result),
+                    ):
+                        payload = await service.run_tag_scan(
+                            request,
+                            "audit_inventory_only",
+                            200,
+                            enable_cdp_fallback=False,
+                        )
+
+        assert payload.validation_status == "not_run"
+        assert payload.coverage_summary["exact_validation_run"] is False
+        assert payload.coverage_summary["exact_validation_pass"] is None
+        assert payload.completeness_status == "awaiting_blueprint"
+        saved = session.add.call_args_list[0][0][0]
+        assert saved.evidence_summary["validation_status"] == "not_run"
+        assert saved.evidence_summary["exact_validation_run"] is False
+
+    async def test_validation_issues_do_not_force_overall_fail_when_complete(self):
+        launch_body = FIXTURE.read_text(encoding="utf-8")
+        project_data = {
+            "goals": [
+                {
+                    "goal_id": 1,
+                    "goal_name": "Demo",
+                    "kpi_categories": [
+                        {
+                            "kpi_category_id": 1,
+                            "kpi_category_name": "Engagement",
+                            "kpis": [
+                                {
+                                    "kpi_id": 1,
+                                    "kpi_name": "Page Load",
+                                    "metrics": [
+                                        {
+                                            "metric_id": 1,
+                                            "metric_name": "Page Load",
+                                            "events": [
+                                                {
+                                                    "event_id": 1,
+                                                    "event_name": "event1",
+                                                    "event_trigger_type": "Pageload",
+                                                    "datalayer_event_name": "pageLoad",
+                                                },
+                                                {
+                                                    "event_id": 2,
+                                                    "event_name": "eventCheckout",
+                                                    "event_trigger_type": "Pageload",
+                                                    "datalayer_event_name": "checkoutCompleteUniqueXYZ",
+                                                },
+                                            ],
+                                        }
+                                    ],
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ]
+        }
+
+        discovery = DiscoveryResult(
+            source_page_url="https://example.com",
+            discovery_method="static_html",
+            platforms_detected=["adobe_launch"],
+            artifacts=[
+                DiscoveredArtifact(
+                    platform="adobe_launch",
+                    deployment_pattern="launch_hosted",
+                    artifact_url=LAUNCH_URL,
+                    source_page_url="https://example.com",
+                    discovery_method="static_html",
+                )
+            ],
+            static_html_available=True,
+        )
+        fetch_result = FetchResult(
+            artifacts=[
+                FetchedArtifact(
+                    url=LAUNCH_URL,
+                    status="fetched",
+                    http_status=200,
+                    platform="adobe_launch",
+                    body=launch_body,
+                )
+            ]
+        )
+
+        audit = MagicMock()
+        audit.technical_details = {}
+        audit.evidence_summary = {}
+        session = MagicMock()
+        session.get.return_value = audit
+        row = MagicMock()
+        row.project_data = project_data
+
+        service = TagScanService()
+        request = AnalyticsPresenceAuditRequest(
+            project_id=1,
+            url="https://example.com",
+            scan_type="tag_scan",
+        )
+
+        with patch("database.get_db_session") as mock_db:
+            mock_db.return_value.__enter__.return_value = session
+            with patch(
+                "db.query.project_queries.get_complete_details_by_project",
+                return_value=row,
+            ):
+                with patch(
+                    "core.audit.tag_scan.service.discover_deployments",
+                    new=AsyncMock(return_value=discovery),
+                ):
+                    with patch(
+                        "core.audit.tag_scan.service.fetch_discovered_artifacts",
+                        new=AsyncMock(return_value=fetch_result),
+                    ):
+                        payload = await service.run_tag_scan(
+                            request,
+                            "audit_validation_issues",
+                            201,
+                            enable_cdp_fallback=False,
+                        )
+
+        issue_items = [
+            item
+            for item in payload.mapping.items
+            if item.classification in {"missing", "ambiguous", "unsupported"}
+        ]
+        assert issue_items, "expected at least one non-mapped XDR item for validation issues"
+        assert payload.validation_status == "issues_found"
+        assert payload.coverage_summary["exact_validation_run"] is True
+        assert payload.coverage_summary["exact_validation_pass"] is False
+        assert payload.completeness_status in {"complete", "partial"}
+
+        saved = session.add.call_args_list[0][0][0]
+        assert saved.evidence_summary["validation_issue_count"] >= 1
+        assert saved.overall_status != "FAIL"
+        assert len(saved.recommendations) >= 2
 
     async def test_no_launch_artifact_still_persists_summary(self):
         discovery = DiscoveryResult(

@@ -4,12 +4,14 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 import time
 import uuid
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
+from typing import Any, Dict, List, Optional
 from urllib.parse import parse_qs, urlparse
 
 import pymysql
@@ -20,6 +22,11 @@ from core.validate.common import (  # noqa: F401
     TimestampFormatter,
     ValidationCancelledError,
 )
+from core.validate.exact_validation_result import ExactValidationResult
+
+_LEGACY_OUTPUT_LOCK = threading.Lock()
+_SUMMARY_REPORT_FILENAME = "summary_report.json"
+_ERROR_LOG_FILENAME = "final_Error_log1.json"
 
 class ExactValidationService:
     """
@@ -62,32 +69,81 @@ class ExactValidationService:
     # Synthetic URL when no per-page payload exists (aligns with GTM validation service)
     GLOBAL_ISSUE_URL = "__global__"
 
-    def __init__(self, log_capture=None):
+    def __init__(
+        self,
+        log_capture=None,
+        *,
+        audit_session_id: Optional[str] = None,
+        write_output_files: bool = False,
+    ):
         self.summary = []
         self.negative_log = []
         self.log_capture = log_capture
+        self.audit_session_id = str(audit_session_id).strip() if audit_session_id else None
+        self.write_output_files = bool(write_output_files)
+        self.last_result: Optional[ExactValidationResult] = None
         # Don't clean up files in constructor - this causes race conditions
         # Files will be cleaned up right before generation instead
 
+    @staticmethod
+    def _safe_session_id(audit_session_id: str) -> str:
+        cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "_", str(audit_session_id or "").strip())
+        return cleaned or "anonymous"
+
+    def _output_directory(self) -> Optional[Path]:
+        if not self.write_output_files:
+            return None
+        if self.audit_session_id:
+            return Path("output") / self._safe_session_id(self.audit_session_id)
+        return Path("output")
+
     def _cleanup_previous_results(self):
-        """Clean up previous validation result files to ensure fresh results"""
+        """Clean prior result files in this service's output directory only."""
+        output_dir = self._output_directory()
+        if output_dir is None:
+            return
         try:
-            import os
-            output_dir = 'output'
-            files_to_clean = ["summary_report.json", "final_Error_log1.json"]
-            
+            files_to_clean = [_SUMMARY_REPORT_FILENAME, _ERROR_LOG_FILENAME]
             for file_name in files_to_clean:
-                file_path = os.path.join(output_dir, file_name)
-                if os.path.exists(file_path):
+                file_path = output_dir / file_name
+                if file_path.exists():
                     try:
-                        os.remove(file_path)
-                        print(f"DEBUG: Cleaned up previous result file: {file_name}")
+                        file_path.unlink()
+                        print(f"DEBUG: Cleaned up previous result file: {file_path}")
                     except Exception as cleanup_error:
-                        print(f"DEBUG: Could not clean up {file_name}: {cleanup_error}")
-                        
+                        print(f"DEBUG: Could not clean up {file_path}: {cleanup_error}")
         except Exception as e:
             print(f"DEBUG: Error during cleanup: {str(e)}")
             # Don't fail validation if cleanup fails
+
+    def _write_output_artifacts(
+        self,
+        grouped_output: Dict[str, Any],
+        summary_rows: List[Dict[str, Any]],
+    ) -> Optional[Dict[str, str]]:
+        output_dir = self._output_directory()
+        if output_dir is None:
+            return None
+
+        def _write() -> Dict[str, str]:
+            output_dir.mkdir(parents=True, exist_ok=True)
+            error_path = output_dir / _ERROR_LOG_FILENAME
+            summary_path = output_dir / _SUMMARY_REPORT_FILENAME
+            with open(error_path, "w", encoding="utf-8") as handle:
+                json.dump(grouped_output, handle, indent=2, ensure_ascii=False)
+            with open(summary_path, "w", encoding="utf-8") as handle:
+                json.dump(summary_rows, handle, indent=2, ensure_ascii=False)
+            return {
+                "error_log": str(error_path),
+                "summary_report": str(summary_path),
+            }
+
+        if self.audit_session_id:
+            return _write()
+
+        with _LEGACY_OUTPUT_LOCK:
+            self._cleanup_previous_results()
+            return _write()
 
     def _get_project_data(self, project_id: int, total_pages: int, scanned_pages: int):
         """Get project data from database with error handling"""
@@ -638,30 +694,37 @@ class ExactValidationService:
 
     def _generate_failure_summary(self, total_pages: int, scanned_pages: int, issue: str) -> dict:
         self.summary = []
-        self._cleanup_previous_results()
         count = total_pages if total_pages > 0 else 1
         logging.error("Validation aborted: %s", issue)
         if self.log_capture:
             self.log_capture.add_log("ERROR: Validation could not complete: %s" % issue)
-        os.makedirs("output", exist_ok=True)
         grouped = {"__validation__": [{"issue": issue}]}
-        with open("output/final_Error_log1.json", "w", encoding="utf-8") as f:
-            json.dump(grouped, f, indent=2, ensure_ascii=False)
-        data = {
+        summary_rows = [{
             self.TOTAL_PAGES_KEY: str(count),
             self.FAILED_PAGES_KEY: str(count),
             self.PASSED_PAGES_KEY: "0",
-        }
-        self.summary.append(data)
-        with open("output/summary_report.json", "w", encoding="utf-8") as f:
-            json.dump(self.summary, f, indent=2, ensure_ascii=False)
-        return {
-            "total_pages": count,
-            "scanned_pages": scanned_pages,
-            "failed_pages": count,
-            "passed_pages": 0,
-            "issues_count": 1,
-        }
+        }]
+        output_paths = None
+        if self.audit_session_id:
+            self._cleanup_previous_results()
+            output_paths = self._write_output_artifacts(grouped, summary_rows)
+        elif self.write_output_files:
+            output_paths = self._write_output_artifacts(grouped, summary_rows)
+        self.summary = list(summary_rows)
+        result = ExactValidationResult(
+            total_pages=count,
+            scanned_pages=scanned_pages,
+            failed_pages=count,
+            passed_pages=0,
+            issues_count=1,
+            negative_log=list(self.negative_log),
+            summary_rows=summary_rows,
+            grouped_errors=grouped,
+            audit_session_id=self.audit_session_id,
+            output_paths=output_paths,
+        )
+        self.last_result = result
+        return result.to_legacy_dict()
 
     def _generate_exact_summary(
         self, total_pages: int, scanned_pages: int, summary_page_total: int | None = None
@@ -673,12 +736,13 @@ class ExactValidationService:
         print(f"🔍 DEBUG [ENV]: negative_log contents: {self.negative_log[:5]}...")  # Show first 5 errors
         print(f"🔍 DEBUG [ENV]: negative_log length: {len(self.negative_log)}")
         print(f"🔍 DEBUG [ENV]: negative_log type: {type(self.negative_log)}")
-        
-        # Clean up previous files right before generating new ones (prevents race conditions)
-        self._cleanup_previous_results()
+
+        if self.audit_session_id:
+            self._cleanup_previous_results()
 
         failed_pages = 0
         passed_pages = denom
+        grouped_output: Dict[str, Any] = {}
 
         if len(self.negative_log) != 0:
             grouped_data = defaultdict(list)
@@ -691,7 +755,6 @@ class ExactValidationService:
                 if issue not in [i['issue'] for i in grouped_data[url]]:
                     grouped_data[url].append({'issue': issue})
 
-            # Convert to normal dict and write to JSON
             grouped_output = dict(grouped_data)
             urls_with_issues = set(grouped_output.keys())
             if urls_with_issues == {self.GLOBAL_ISSUE_URL}:
@@ -701,42 +764,44 @@ class ExactValidationService:
                 failed_pages = len(grouped_output)
                 passed_pages = max(0, denom - failed_pages)
 
-            # Ensure output directory exists
-            os.makedirs('output', exist_ok=True)
-            with open("output/final_Error_log1.json", "w", encoding="utf-8") as f:
-                json.dump(grouped_output, f, indent=2, ensure_ascii=False)
+            print("SUCCESS: Grouped validation issues for %s URL(s)" % len(grouped_output))
 
-            print("SUCCESS: Grouped data saved to final_Error_log1.json")
-
-            data = {
+            summary_rows = [{
                 self.TOTAL_PAGES_KEY: str(denom),
                 self.FAILED_PAGES_KEY: str(failed_pages),
-                self.PASSED_PAGES_KEY: str(passed_pages)
-            }
-            self.summary.append(data)
+                self.PASSED_PAGES_KEY: str(passed_pages),
+            }]
+            self.summary = list(summary_rows)
         else:
-            # No errors found, all pages passed
-            data = {
+            summary_rows = [{
                 self.TOTAL_PAGES_KEY: str(denom),
                 self.FAILED_PAGES_KEY: "0",
-                self.PASSED_PAGES_KEY: str(denom)
-            }
-            self.summary.append(data)
+                self.PASSED_PAGES_KEY: str(denom),
+            }]
+            self.summary = list(summary_rows)
 
-        with open("output/summary_report.json", "w", encoding="utf-8") as f:
-            json.dump(self.summary, f, indent=2, ensure_ascii=False)
+        output_paths = None
+        if self.write_output_files:
+            output_paths = self._write_output_artifacts(grouped_output, self.summary)
+            if output_paths:
+                print("SUCCESS: Summary report saved to %s" % output_paths.get("summary_report"))
 
-        print("SUCCESS: Summary report saved to summary_report.json")
-
-        result = {
-            "total_pages": denom,
-            "scanned_pages": scanned_pages,
-            "failed_pages": failed_pages if len(self.negative_log) != 0 else 0,
-            "passed_pages": passed_pages if len(self.negative_log) != 0 else denom,
-            "issues_count": len(self.negative_log)
-        }
-        print(f"🔍 DEBUG [ENV]: _generate_exact_summary returning: {result}")
-        return result
+        result = ExactValidationResult(
+            total_pages=denom,
+            scanned_pages=scanned_pages,
+            failed_pages=failed_pages if len(self.negative_log) != 0 else 0,
+            passed_pages=passed_pages if len(self.negative_log) != 0 else denom,
+            issues_count=len(self.negative_log),
+            negative_log=list(self.negative_log),
+            summary_rows=list(self.summary),
+            grouped_errors=grouped_output,
+            audit_session_id=self.audit_session_id,
+            output_paths=output_paths,
+        )
+        self.last_result = result
+        legacy = result.to_legacy_dict()
+        print(f"🔍 DEBUG [ENV]: _generate_exact_summary returning: {legacy}")
+        return legacy
 
 # Global log capture instance
 log_capture = LogCapture()

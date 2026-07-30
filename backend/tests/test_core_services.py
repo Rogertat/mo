@@ -277,45 +277,46 @@ class TestExactValidationService:
         
         assert service.log_capture == log_capture
     
-    @patch('core.validate.contract_checker.os.path.exists')
-    @patch('core.validate.contract_checker.os.remove')
-    def test_cleanup_previous_results_success(self, mock_remove, mock_exists):
+    def test_cleanup_previous_results_success(self, tmp_path, monkeypatch):
         """Test cleaning up previous results successfully"""
         from core.validate.orchestrator import ExactValidationService
-        
-        mock_exists.return_value = True
-        
-        service = ExactValidationService()
+
+        monkeypatch.chdir(tmp_path)
+        output_dir = tmp_path / "output"
+        output_dir.mkdir()
+        (output_dir / "summary_report.json").write_text("{}", encoding="utf-8")
+
+        service = ExactValidationService(write_output_files=True)
         service._cleanup_previous_results()
-        
-        # Should attempt to remove files
-        assert mock_exists.called
-    
-    @patch('core.validate.contract_checker.os.path.exists')
-    @patch('core.validate.contract_checker.os.remove')
-    def test_cleanup_previous_results_file_not_exists(self, mock_remove, mock_exists):
+
+        assert not (output_dir / "summary_report.json").exists()
+
+    def test_cleanup_previous_results_file_not_exists(self, tmp_path, monkeypatch):
         """Test cleaning up when files don't exist"""
         from core.validate.orchestrator import ExactValidationService
-        
-        mock_exists.return_value = False
-        
-        service = ExactValidationService()
+
+        monkeypatch.chdir(tmp_path)
+        service = ExactValidationService(write_output_files=True)
         service._cleanup_previous_results()
-        
-        # Should not attempt to remove
-        assert not mock_remove.called
-    
-    @patch('core.validate.contract_checker.os.path.exists')
-    @patch('core.validate.contract_checker.os.remove')
-    def test_cleanup_previous_results_exception(self, mock_remove, mock_exists):
+
+    def test_cleanup_previous_results_exception(self, tmp_path, monkeypatch):
         """Test cleaning up with exception"""
         from core.validate.orchestrator import ExactValidationService
-        
-        mock_exists.return_value = True
-        mock_remove.side_effect = Exception("Permission denied")
-        
-        service = ExactValidationService()
-        # Should not raise exception
+        from pathlib import Path
+
+        monkeypatch.chdir(tmp_path)
+        service = ExactValidationService(write_output_files=True)
+
+        original_unlink = Path.unlink
+
+        def _unlink_raises(self, *args, **kwargs):
+            if self.name == "summary_report.json":
+                raise OSError("Permission denied")
+            return original_unlink(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "unlink", _unlink_raises)
+        (tmp_path / "output").mkdir()
+        (tmp_path / "output" / "summary_report.json").write_text("{}", encoding="utf-8")
         service._cleanup_previous_results()
     
     def test_get_data_layer_status_none(self):
