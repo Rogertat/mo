@@ -266,11 +266,10 @@ Overall Phases 0–9 ≈ **77%**. Phase 10 audit/interaction scope = **DONE (100
 | ExactValidation on audit finish | **DONE** | 90% | When `project_id > 0` |
 | `completeness_status` / `coverage_summary` | **DONE** | 90% | Stamped on Deep/Page finish |
 
-### 3.5 PoC / Phase 0
+### 3.5 Phase 0
 
 | Item | Status | Completeness | Reality |
 |------|--------|--------------|---------|
-| Pre-0 nodriver PoC | **PARTIAL** | 40% | experiments + production modules |
 | Phase 0 baselines | **PARTIAL** | 55% | Docs/ADR yes; measured runs empty |
 
 ---
@@ -281,7 +280,6 @@ Against the plan’s Phase 0–10 tracker (code wiring + completeness %, 2026-07
 
 | Phase | Plan intent | Status | Completeness | Notes |
 |-------|-------------|--------|--------------|-------|
-| Pre-0 PoC | Nodriver feasibility | **PARTIAL** | 40% | experiments + production modules |
 | 0 | Baselines, safety, GO/NO-GO | **PARTIAL** | 55% | Docs/ADR yes; measured runs empty |
 | 1 | scan_types, ledger, gate, router | **DONE (code)** | 93% | Attempt/retention gaps remain |
 | 2 | CDP runtime + shadow compare | **PARTIAL** | 67% | Collectors wired; shadow suite thin |
