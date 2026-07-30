@@ -272,6 +272,11 @@ def env_aep_live_correction_enabled() -> bool:
     return _env_truthy("AEP_LIVE_CORRECTION_ENABLED", "false")
 
 
+def env_audit_deep_durable_orchestration_enabled() -> bool:
+    """Phase 4 durable Deep Scan orchestration (Celery/Redis). Default OFF."""
+    return _env_truthy("AUDIT_DEEP_DURABLE_ORCHESTRATION", "false")
+
+
 def env_smtp_settings() -> dict[str, str | int]:
     host = _first_non_blank(os.getenv("SMTP_HOST"), _DEFAULT_SMTP_HOST)
     port_raw = _first_non_blank(os.getenv("SMTP_PORT"), str(_DEFAULT_SMTP_PORT))

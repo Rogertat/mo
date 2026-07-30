@@ -1,0 +1,128 @@
+"""Audit Celery / durable Deep Scan task configuration (Phase 4 / E4-S1).
+
+Default is OFF. Enable with ``AUDIT_DEEP_DURABLE_ORCHESTRATION=1``.
+Does not collide with deploy-recheck Celery in ``core.deploy.recheck_tasks``.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from typing import Optional
+
+
+QUEUE_ORCHESTRATOR = "audit-orchestrator"
+QUEUE_DISCOVERY = "audit-discovery"
+QUEUE_PAGE = "audit-page"
+QUEUE_AGGREGATE = "audit-aggregate"
+
+AUDIT_QUEUES = (
+    QUEUE_ORCHESTRATOR,
+    QUEUE_DISCOVERY,
+    QUEUE_PAGE,
+    QUEUE_AGGREGATE,
+)
+
+
+def _truthy(name: str, default: str = "") -> bool:
+    return os.getenv(name, default).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _int_env(name: str, default: int) -> int:
+    raw = (os.getenv(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return default
+
+
+def durable_orchestration_enabled() -> bool:
+    """Feature flag — safe default keeps in-process Deep Scan."""
+    return _truthy("AUDIT_DEEP_DURABLE_ORCHESTRATION")
+
+
+def audit_broker_url() -> str:
+    return (
+        (os.getenv("AUDIT_CELERY_BROKER_URL") or "").strip()
+        or (os.getenv("CELERY_BROKER_URL") or "").strip()
+        or (os.getenv("REDIS_URL") or "").strip()
+        or "redis://localhost:6379/1"
+    )
+
+
+def audit_result_backend() -> str:
+    return (
+        (os.getenv("AUDIT_CELERY_RESULT_BACKEND") or "").strip()
+        or audit_broker_url()
+    )
+
+
+@dataclass(frozen=True)
+class AuditTaskLimits:
+    orchestrator_soft: int = 3300
+    orchestrator_hard: int = 3600
+    discovery_soft: int = 2400
+    discovery_hard: int = 2700
+    page_soft: int = 105
+    page_hard: int = 120
+    aggregate_soft: int = 300
+    aggregate_hard: int = 360
+    visibility_timeout: int = 180
+    worker_prefetch: int = 1
+    page_max_retries: int = 1
+    per_domain_concurrency: int = 2
+
+
+def load_audit_task_limits() -> AuditTaskLimits:
+    return AuditTaskLimits(
+        orchestrator_soft=_int_env("AUDIT_TASK_ORCHESTRATOR_SOFT", 3300),
+        orchestrator_hard=_int_env("AUDIT_TASK_ORCHESTRATOR_HARD", 3600),
+        discovery_soft=_int_env("AUDIT_TASK_DISCOVERY_SOFT", 2400),
+        discovery_hard=_int_env("AUDIT_TASK_DISCOVERY_HARD", 2700),
+        page_soft=_int_env("AUDIT_TASK_PAGE_SOFT", 105),
+        page_hard=_int_env("AUDIT_TASK_PAGE_HARD", 120),
+        aggregate_soft=_int_env("AUDIT_TASK_AGGREGATE_SOFT", 300),
+        aggregate_hard=_int_env("AUDIT_TASK_AGGREGATE_HARD", 360),
+        visibility_timeout=_int_env("AUDIT_TASK_VISIBILITY_TIMEOUT", 180),
+        worker_prefetch=_int_env("AUDIT_TASK_WORKER_PREFETCH", 1),
+        page_max_retries=_int_env("AUDIT_TASK_PAGE_MAX_RETRIES", 1),
+        per_domain_concurrency=_int_env("AUDIT_TASK_PER_DOMAIN_CONCURRENCY", 2),
+    )
+
+
+def celery_eager_mode() -> bool:
+    """Use Celery eager mode for unit tests / local without workers."""
+    return _truthy("AUDIT_CELERY_TASK_ALWAYS_EAGER", "0") or _truthy(
+        "CELERY_TASK_ALWAYS_EAGER", "0"
+    )
+
+
+def progress_channel(session_id: str) -> str:
+    return f"xdr:audit:progress:{session_id}"
+
+
+def cancel_key(session_id: str) -> str:
+    return f"xdr:audit:cancel:{session_id}"
+
+
+def frontier_key_prefix(session_id: str) -> str:
+    return f"xdr:deep_frontier:{session_id}"
+
+
+def page_ledger_key_prefix(session_id: str) -> str:
+    return f"xdr:deep_page_ledger:{session_id}"
+
+
+def resolve_optional_redis_url() -> Optional[str]:
+    for var in (
+        "AUDIT_CELERY_BROKER_URL",
+        "REDIS_URL",
+        "CELERY_BROKER_URL",
+        "BROKER_URL",
+    ):
+        value = (os.getenv(var) or "").strip()
+        if value.startswith("redis://"):
+            return value
+    return None

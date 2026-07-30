@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import List, Optional
 
+from core.audit.coverage.stamp import stamp_runtime_scan_metadata
 from core.audit.scan_types import SCAN_TYPE_DEEP, resolve_target_url
 from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
 
@@ -47,11 +48,76 @@ class DeepScanService:
             or DEFAULT_DISCOVERY_MODE
         )
 
+        # Default: legacy HTTP/sitemap crawl inside orchestrator (urls=None, depth=all).
+        # Opt-in: CDP rendered BFS when AUDIT_DEEP_CDP_DISCOVERY is enabled.
+        urls_for_audit = None
+        audit_depth = "all"
+        discovery_source = "legacy_http_crawler"
+
+        from core.audit.deep_scan.cdp_bfs_crawler import (
+            cdp_deep_discovery_enabled,
+            discover_urls_cdp_bfs,
+        )
+        from core.browser.nodriver_pool import nodriver_enabled
+
+        reconciliation_meta = None
+        durable_meta = None
+        if cdp_deep_discovery_enabled() and nodriver_enabled():
+            try:
+                inventory_seeds = list(getattr(request, "inventory_seeds", None) or [])
+                discovered = await discover_urls_cdp_bfs(
+                    target_url,
+                    audit_session_id=audit_session_id,
+                    seed_urls=inventory_seeds or None,
+                )
+                if discovered:
+                    from core.audit.deep_scan.inventory_reconciler import (
+                        reconcile_inventory,
+                    )
+
+                    reconciled = reconcile_inventory(
+                        entry_url=target_url,
+                        rendered_urls=discovered,
+                        inventory_seeds=inventory_seeds or None,
+                        bfs_frontier_empty=True,
+                    )
+                    urls_for_audit = reconciled.urls
+                    reconciliation_meta = reconciled.as_metadata()
+                    # Keep depth=all for scoring metadata, but pass explicit URLs so
+                    # orchestrator does not re-crawl when interaction_scope is set.
+                    discovery_source = "cdp_bfs"
+                    logger.info(
+                        "Deep Scan using CDP BFS discovery: %s URL(s)",
+                        len(urls_for_audit),
+                    )
+            except Exception as disc_err:
+                logger.warning(
+                    "CDP Deep discovery failed; using legacy crawler: %s", disc_err
+                )
+                urls_for_audit = None
+                discovery_source = "legacy_http_crawler_fallback"
+
+        # Phase 4: optional durable state + page ledger (default OFF).
+        # Still runs the existing in-process audit until page-task cutover.
+        try:
+            from core.audit.deep_scan.orchestrator import (
+                prepare_durable_deep_scan,
+            )
+            from core.jobs.audit_task_config import durable_orchestration_enabled
+
+            if durable_orchestration_enabled():
+                durable_meta = prepare_durable_deep_scan(
+                    audit_session_id=audit_session_id,
+                    urls=urls_for_audit,
+                )
+        except Exception as durable_err:
+            logger.warning("Durable Deep Scan prepare failed: %s", durable_err)
+
         await service.create_comprehensive_audit(
             project_id=request.project_id,
             url=target_url,
-            urls=None,
-            audit_depth="all",
+            urls=urls_for_audit,
+            audit_depth=audit_depth,
             audit_session_id=audit_session_id,
             audit_id=audit_id,
             audit_type=audit_type_val,
@@ -60,30 +126,77 @@ class DeepScanService:
             discovery_mode=discovery_mode,
         )
 
-        self._stamp_scan_type(audit_id, audit_session_id)
+        if durable_meta and durable_meta.get("durable_orchestration"):
+            try:
+                from core.audit.deep_scan.orchestrator import mark_durable_scan_finished
 
-    def _stamp_scan_type(self, audit_id: int, audit_session_id: str) -> None:
-        from database import get_db_session
-        from models import AnalyticsPresenceAuditDB
-        from sqlmodel import select
-
-        with get_db_session() as session:
-            audit = session.get(AnalyticsPresenceAuditDB, audit_id)
-            if audit is None:
-                statement = select(AnalyticsPresenceAuditDB).where(
-                    AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                finished = mark_durable_scan_finished(
+                    audit_session_id=audit_session_id,
+                    success=True,
+                    reason="legacy_orchestrator_completed",
                 )
-                audit = session.exec(statement).first()
-            if audit is None:
-                return
+                durable_meta = {**durable_meta, "finished": finished}
+            except Exception as finish_err:
+                logger.warning("Durable Deep Scan finish failed: %s", finish_err)
 
-            technical_details = dict(audit.technical_details or {})
-            technical_details["scan_type"] = SCAN_TYPE_DEEP
-            audit.technical_details = technical_details
+        stamp_runtime_scan_metadata(
+            audit_id=audit_id,
+            audit_session_id=audit_session_id,
+            scan_type=SCAN_TYPE_DEEP,
+        )
+        self._stamp_discovery_source(
+            audit_id=audit_id,
+            audit_session_id=audit_session_id,
+            discovery_source=discovery_source,
+            discovered_count=len(urls_for_audit) if urls_for_audit else None,
+            reconciliation_meta=reconciliation_meta,
+            durable_meta=durable_meta,
+        )
 
-            evidence_summary = dict(audit.evidence_summary or {})
-            evidence_summary["scan_type"] = SCAN_TYPE_DEEP
-            audit.evidence_summary = evidence_summary
+    def _stamp_discovery_source(
+        self,
+        *,
+        audit_id: int,
+        audit_session_id: str,
+        discovery_source: str,
+        discovered_count: Optional[int],
+        reconciliation_meta: Optional[dict] = None,
+        durable_meta: Optional[dict] = None,
+    ) -> None:
+        try:
+            from sqlalchemy.orm.attributes import flag_modified
+            from sqlmodel import select
 
-            session.add(audit)
-            session.commit()
+            from database import get_db_session
+            from models import AnalyticsPresenceAuditDB
+
+            with get_db_session() as session:
+                audit = session.get(AnalyticsPresenceAuditDB, audit_id)
+                if audit is None:
+                    audit = session.exec(
+                        select(AnalyticsPresenceAuditDB).where(
+                            AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                        )
+                    ).first()
+                if audit is None:
+                    return
+                technical = dict(audit.technical_details or {})
+                technical["discovery_source"] = discovery_source
+                if discovered_count is not None:
+                    technical["cdp_discovered_url_count"] = discovered_count
+                if reconciliation_meta:
+                    technical["inventory_reconciliation"] = reconciliation_meta
+                if durable_meta:
+                    technical["durable_orchestration"] = durable_meta
+                audit.technical_details = technical
+                flag_modified(audit, "technical_details")
+                evidence = dict(audit.evidence_summary or {})
+                evidence["discovery_source"] = discovery_source
+                if durable_meta and durable_meta.get("durable_orchestration"):
+                    evidence["durable_orchestration"] = True
+                audit.evidence_summary = evidence
+                flag_modified(audit, "evidence_summary")
+                session.add(audit)
+                session.commit()
+        except Exception as exc:
+            logger.warning("Failed to stamp discovery_source: %s", exc)
