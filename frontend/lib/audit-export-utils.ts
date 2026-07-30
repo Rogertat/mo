@@ -17,6 +17,7 @@ import {
 } from '@/lib/gtm-audit-playbook';
 import { normalizeAuditUrl } from '@/lib/audit-url-normalize';
 import { buildTagScanExportSummary } from '@/lib/tag-scan-results';
+import { buildDeepScanExportSummary } from '@/lib/deep-scan-results';
 
 /** Scenario ID to business impact (non-technical). Explains consequences if issue not fixed. */
 const SCENARIO_BUSINESS_IMPACT: Record<string, string> = {
@@ -190,6 +191,34 @@ export interface AuditExportData {
       reason?: string;
       message?: string;
     }>;
+  };
+  deepScan?: {
+    completenessStatus: string;
+    completenessLabel: string;
+    validationStatus: string;
+    validationLabel: string;
+    exactValidationRun: boolean;
+    exactValidationPass: boolean | null;
+    disclaimer: string;
+    urlsDeclared: number | null;
+    urlsChecked: number | null;
+    urlsFailed: number | null;
+    urlsSkipped: number | null;
+    interactionsDiscovered: number | null;
+    interactionsTerminal: number | null;
+    interactionsSkipped: number | null;
+    interactionFailures: number | null;
+    journeysTotal: number | null;
+    journeysCompleted: number | null;
+    inventoryCacheHit: boolean | null;
+    inventoryCacheSeeded: number | null;
+    skippedItems: Array<{
+      type?: string;
+      url?: string;
+      reason?: string;
+      message?: string;
+    }>;
+    partialWarning: string | null;
   };
 }
 
@@ -478,6 +507,7 @@ export function transformAuditData(
   }));
 
   const tagScan = buildTagScanExportSummary(auditData);
+  const deepScan = buildDeepScanExportSummary(auditData);
 
   return {
     header: {
@@ -507,6 +537,7 @@ export function transformAuditData(
       issuesByCategory: auditData.technical_details?.issues_by_category || {},
     },
     tagScan: tagScan ?? undefined,
+    deepScan: deepScan ?? undefined,
   };
 }
 
@@ -820,6 +851,53 @@ export function generateCSVReport(data: AuditExportData): Blob {
       });
     }
   }
+  if (data.deepScan) {
+    csvData.push('');
+    csvData.push('=== DEEP SCAN COVERAGE ===');
+    csvData.push('Metric,Value');
+    if (data.deepScan.partialWarning) {
+      csvData.push(`Warning,${q(data.deepScan.partialWarning)}`);
+    }
+    csvData.push(`Completeness,${q(data.deepScan.completenessLabel)}`);
+    csvData.push(`Validation,${q(data.deepScan.validationLabel)}`);
+    csvData.push(`Exact validation run,${data.deepScan.exactValidationRun ? 'Yes' : 'No'}`);
+    if (data.deepScan.exactValidationPass != null) {
+      csvData.push(`Exact validation pass,${data.deepScan.exactValidationPass ? 'Yes' : 'No'}`);
+    }
+    if (data.deepScan.urlsDeclared != null) {
+      csvData.push(`Pages found,${data.deepScan.urlsDeclared}`);
+    }
+    if (data.deepScan.urlsChecked != null) {
+      csvData.push(`Pages checked,${data.deepScan.urlsChecked}`);
+    }
+    if (data.deepScan.urlsFailed != null) {
+      csvData.push(`Pages could not check,${data.deepScan.urlsFailed}`);
+    }
+    if (data.deepScan.interactionsDiscovered != null) {
+      csvData.push(`Interactions found,${data.deepScan.interactionsDiscovered}`);
+    }
+    if (data.deepScan.interactionsTerminal != null) {
+      csvData.push(`Interactions checked,${data.deepScan.interactionsTerminal}`);
+    }
+    if (data.deepScan.interactionsSkipped != null) {
+      csvData.push(`Not checked for safety,${data.deepScan.interactionsSkipped}`);
+    }
+    if (data.deepScan.journeysCompleted != null) {
+      csvData.push(`Journeys completed,${data.deepScan.journeysCompleted}`);
+    }
+    if (data.deepScan.inventoryCacheHit != null) {
+      csvData.push(
+        `Inventory cache,${
+          data.deepScan.inventoryCacheHit ? 'hit' : 'miss'
+        }${
+          data.deepScan.inventoryCacheSeeded != null
+            ? ` (${data.deepScan.inventoryCacheSeeded} seeded)`
+            : ''
+        }`
+      );
+    }
+    csvData.push(`Disclaimer,${q(data.deepScan.disclaimer)}`);
+  }
   csvData.push('');
 
   // Group data by URL
@@ -918,6 +996,54 @@ export function generateXLSXReport(data: AuditExportData): Blob {
       summaryData.push(['Parse status', data.tagScan.parseStatus]);
     }
     summaryData.push(['Disclaimer', data.tagScan.disclaimer]);
+  }
+  if (data.deepScan) {
+    summaryData.push([]);
+    summaryData.push(['=== DEEP SCAN COVERAGE ===']);
+    summaryData.push(['Metric', 'Value']);
+    if (data.deepScan.partialWarning) {
+      summaryData.push(['Warning', data.deepScan.partialWarning]);
+    }
+    summaryData.push(['Completeness', data.deepScan.completenessLabel]);
+    summaryData.push(['Validation', data.deepScan.validationLabel]);
+    summaryData.push([
+      'Exact validation run',
+      data.deepScan.exactValidationRun ? 'Yes' : 'No',
+    ]);
+    if (data.deepScan.exactValidationPass != null) {
+      summaryData.push([
+        'Exact validation pass',
+        data.deepScan.exactValidationPass ? 'Yes' : 'No',
+      ]);
+    }
+    if (data.deepScan.urlsDeclared != null) {
+      summaryData.push(['Pages found', data.deepScan.urlsDeclared]);
+    }
+    if (data.deepScan.urlsChecked != null) {
+      summaryData.push(['Pages checked', data.deepScan.urlsChecked]);
+    }
+    if (data.deepScan.urlsFailed != null) {
+      summaryData.push(['Pages could not check', data.deepScan.urlsFailed]);
+    }
+    if (data.deepScan.interactionsDiscovered != null) {
+      summaryData.push(['Interactions found', data.deepScan.interactionsDiscovered]);
+    }
+    if (data.deepScan.interactionsTerminal != null) {
+      summaryData.push(['Interactions checked', data.deepScan.interactionsTerminal]);
+    }
+    if (data.deepScan.interactionsSkipped != null) {
+      summaryData.push(['Not checked for safety', data.deepScan.interactionsSkipped]);
+    }
+    if (data.deepScan.journeysCompleted != null) {
+      summaryData.push(['Journeys completed', data.deepScan.journeysCompleted]);
+    }
+    if (data.deepScan.inventoryCacheHit != null) {
+      summaryData.push([
+        'Inventory cache',
+        data.deepScan.inventoryCacheHit ? 'hit' : 'miss',
+      ]);
+    }
+    summaryData.push(['Disclaimer', data.deepScan.disclaimer]);
   }
 
   const summarySheet = XLSX.utils.aoa_to_sheet(summaryData);

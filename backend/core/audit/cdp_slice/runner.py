@@ -26,7 +26,8 @@ from core.audit.cdp_slice.beacon import (
     extract_payload_summary,
     pick_evidence_beacon,
 )
-from core.browser.nodriver_pool import NodriverBrowserPool
+from core.browser.cdp_browser_supervisor import CdpBrowserSupervisor
+from core.browser.cdp_collector import CdpEvidenceCollector
 from core.interaction.cdp.evidence_window import build_evidence_window
 from core.interaction.cdp.inventory import build_cdp_inventory_item
 from core.interaction.cdp.safety_policy import classify_cdp_interaction_safety
@@ -530,39 +531,27 @@ async def _perform_action(
     action: str,
     selector: str,
     page_url: str,
+    *,
+    control: Optional[Dict[str, Any]] = None,
+    action_id: str = "",
 ) -> bool:
-    if action in ("click", "click_nav", "click_to_top"):
-        if action == "click_to_top":
-            await cdp_runtime.bounded_scroll(tab, steps=4)
-        ok = await cdp_runtime.click_selector(tab, selector)
-        if action == "click_nav":
-            await asyncio.sleep(0.4)
-            await cdp_runtime.restore_url_if_needed(tab, page_url)
-        return ok
-    if action == "hover":
-        return await cdp_runtime.hover_selector(tab, selector)
-    if action == "fill":
-        return await cdp_runtime.fill_selector(tab, selector, "1" if "otp" in selector.lower() else "audit-test")
-    if action == "fill_submit":
-        return await cdp_runtime.fill_and_submit(tab, selector, "audit query")
-    if action == "form":
-        return await cdp_runtime.form_engage(tab, selector)
-    if action == "observe":
-        return await cdp_runtime.observe_selector(tab, selector)
-    if action == "video":
-        return await cdp_runtime.video_play(tab, selector)
-    if action == "scroll":
-        await cdp_runtime.bounded_scroll(tab)
-        return True
-    if action == "scroll_h":
-        return await cdp_runtime.horizontal_scroll(tab, selector)
-    if action == "file":
-        return await cdp_runtime.set_file_input(tab, selector, _tmp_upload_file())
-    if action.startswith("gesture_"):
-        return await cdp_runtime.run_gesture(tab, action, selector)
-    if action == "page_load":
-        return True
-    return False
+    """Execute via CDP action engine (Phase 5 / E5-S3); keep bool for callers."""
+    from core.interaction.cdp.action_engine import build_action_plan, execute_cdp_action
+
+    ctrl = dict(control or {})
+    if selector and not ctrl.get("selector"):
+        ctrl["selector"] = selector
+    plan = build_action_plan(ctrl, action=action)
+    if action_id:
+        plan["action_id"] = action_id
+    # Catalog path already checked visibility; avoid double-probe flakiness.
+    result = await execute_cdp_action(
+        tab,
+        plan,
+        page_url=page_url,
+        skip_actionability_probe=True,
+    )
+    return bool(result.get("ok"))
 
 
 def _catalog_specs_for_platform(
@@ -1426,20 +1415,27 @@ async def run_cdp_interaction_slice(
     if not keys:
         return []
 
-    pool = NodriverBrowserPool.get()
-    lease = await pool.checkout()
+    supervisor = CdpBrowserSupervisor()
+    lease = await supervisor.checkout()
     tab = None
     try:
-        browser = lease.browser
-        tab = await browser.get("about:blank", new_tab=True)
-        bucket: List[Dict[str, Any]] = []
-        await cdp_runtime.attach_network(tab, bucket)
-        await cdp_runtime.install_hooks(tab)
+        tab = await supervisor.open_tab(lease, "about:blank")
+        collector = CdpEvidenceCollector(page_id=url, scan_type="tag_scan")
+        bucket = collector.bucket
+        try:
+            await collector.attach(tab)
+        except Exception:
+            # Fall back to legacy runtime helpers if collector attach fails.
+            await cdp_runtime.attach_network(tab, bucket)
+            await cdp_runtime.install_hooks(tab)
         await tab.get(url)
         await asyncio.sleep(1.5)
         await cdp_runtime.apply_consent(tab)
         await cdp_runtime.wait_for_platform_beacon(bucket, platform, _beacon_wait_s())
-        await cdp_runtime.drain_hooks(tab, bucket)
+        try:
+            await collector.drain(tab)
+        except Exception:
+            await cdp_runtime.drain_hooks(tab, bucket)
         inventory_seen: Set[str] = set()
 
         if platform in {PLATFORM_AEP_WEBSDK, PLATFORM_LAUNCH, PLATFORM_GTM}:
@@ -1495,7 +1491,7 @@ async def run_cdp_interaction_slice(
     finally:
         if tab is not None:
             await asyncio.gather(tab.close(), return_exceptions=True)
-        await pool.checkin(lease)
+        await supervisor.checkin(lease)
 
 
 def merge_cdp_slice_scenarios(

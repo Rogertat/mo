@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -44,8 +44,10 @@ class TestPageScanService:
                 new_callable=AsyncMock,
             ) as mock_audit:
                 with patch(
-                    "core.audit.page_scan.service.stamp_runtime_scan_metadata"
-                ) as mock_stamp:
+                    "core.audit.page_scan.service.RuntimeScanSession"
+                ) as mock_session_cls:
+                    mock_session = MagicMock()
+                    mock_session_cls.return_value = mock_session
                     await service.run_page_scan(
                         request,
                         "audit_page",
@@ -60,13 +62,9 @@ class TestPageScanService:
         assert kwargs["interaction_scope"] == ["page_load", "button_click"]
         assert kwargs["audit_session_id"] == "audit_page"
         assert kwargs["audit_id"] == 55
-        mock_stamp.assert_called_once_with(
-            audit_id=55,
-            audit_session_id="audit_page",
-            scan_type="page_scan",
-        )
+        mock_session.record_declared_urls.assert_called_once()
+        mock_session.finish.assert_called_once()
 
-    @pytest.mark.asyncio
     @pytest.mark.asyncio
     async def test_run_page_scan_skips_when_cancelled(self):
         service = PageScanService()
@@ -81,9 +79,9 @@ class TestPageScanService:
                 new_callable=AsyncMock,
             ) as mock_audit:
                 with patch(
-                    "core.audit.page_scan.service.stamp_runtime_scan_metadata"
-                ) as mock_stamp:
+                    "core.audit.page_scan.service.RuntimeScanSession"
+                ) as mock_session_cls:
                     await service.run_page_scan(request, "audit_cancelled", 1)
 
         mock_audit.assert_not_awaited()
-        mock_stamp.assert_not_called()
+        mock_session_cls.assert_not_called()

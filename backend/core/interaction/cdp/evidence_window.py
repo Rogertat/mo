@@ -55,6 +55,17 @@ def build_evidence_window(
         "best_beacon_url": str((best or {}).get("url") or ""),
         "best_beacon_summary": summary,
         "best_beacon_index": (since + window.index(best)) if best in window else -1,
+        "correlated_beacon_ids": _beacon_ids(platform_beacons),
         "observed_reason": "matched_platform_beacon" if best is not None else "",
         "not_observed_reason": "" if best is not None else "no_qualifying_beacon",
     }
+
+
+def _beacon_ids(beacons: List[Dict[str, Any]]) -> List[str]:
+    ids: List[str] = []
+    for index, beacon in enumerate(beacons):
+        raw = beacon.get("id") or beacon.get("request_id") or beacon.get("url") or f"beacon-{index}"
+        value = str(raw).strip()
+        if value and value not in ids:
+            ids.append(value[:256])
+    return ids

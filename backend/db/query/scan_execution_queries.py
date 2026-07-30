@@ -64,6 +64,11 @@ def create_or_get_interaction(
     )
     row = db.exec(statement).first()
     if row is not None:
+        if safety_classification and not row.safety_classification:
+            row.safety_classification = safety_classification
+            db.add(row)
+            db.commit()
+            db.refresh(row)
         return row
     row = AuditScanInteractionDB(
         audit_id=audit_id,
@@ -73,6 +78,44 @@ def create_or_get_interaction(
         locator_fingerprint=locator_fingerprint,
         safety_classification=safety_classification,
     )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def update_interaction_result(
+    db: Session,
+    row: AuditScanInteractionDB,
+    *,
+    state: str,
+    safety_classification: Optional[str] = None,
+    skip_reason: Optional[str] = None,
+    failure_reason: Optional[str] = None,
+    attempted: Optional[bool] = None,
+    executed: Optional[bool] = None,
+    observed: Optional[bool] = None,
+    eligible: Optional[bool] = None,
+    correlated_beacon_ids: Optional[list] = None,
+) -> AuditScanInteractionDB:
+    """Persist terminal interaction disposition (Phase 5 / E5-S2)."""
+    row.state = state
+    if safety_classification is not None:
+        row.safety_classification = safety_classification
+    if skip_reason is not None:
+        row.skip_reason = skip_reason
+    if failure_reason is not None:
+        row.failure_reason = failure_reason
+    if attempted is not None:
+        row.attempted = bool(attempted)
+    if executed is not None:
+        row.executed = bool(executed)
+    if observed is not None:
+        row.observed = bool(observed)
+    if eligible is not None:
+        row.eligible = bool(eligible)
+    if correlated_beacon_ids is not None:
+        row.correlated_beacon_ids = list(correlated_beacon_ids)
     db.add(row)
     db.commit()
     db.refresh(row)
@@ -109,5 +152,6 @@ __all__ = [
     "create_or_get_interaction",
     "create_or_get_page",
     "get_page_by_hash",
+    "update_interaction_result",
     "update_page_state",
 ]

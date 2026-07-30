@@ -41,7 +41,7 @@ export const SCAN_TYPE_OPTIONS: ScanTypeOption[] = [
     value: SCAN_TYPE_DEEP,
     title: "Deep Scan",
     description:
-      "Comprehensive site audit. All supported interactions are included automatically.",
+      "Checks the declared site inventory in a browser, including eligible interactions and journeys.",
     duration: "~30 – 60+ mins",
     evidenceHint: "Full inventory · all interactions selected by default",
   },

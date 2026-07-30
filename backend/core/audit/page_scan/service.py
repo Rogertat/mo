@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 from typing import List, Optional
 
-from core.audit.coverage.stamp import stamp_runtime_scan_metadata
+from core.audit.coverage.runtime_session import RuntimeScanSession
 from core.audit.scan_types import (
     SCAN_TYPE_PAGE,
     resolve_page_scan_urls,
@@ -55,6 +55,18 @@ class PageScanService:
             logger.info("Page Scan cancelled before start: %s", audit_session_id)
             return
 
+        runtime_session = RuntimeScanSession(
+            audit_id=audit_id,
+            audit_session_id=audit_session_id,
+            scan_type=SCAN_TYPE_PAGE,
+        )
+        journeys = list(getattr(request, "journeys", None) or [])
+        runtime_session.stamp_request_metadata(
+            journeys=journeys,
+            discovery_source="page_scan_request",
+        )
+        runtime_session.record_declared_urls(urls_val, discovery_source="page_scan_request")
+
         service = AuditOrchestrator()
         audit_type_val = getattr(request, "audit_type", None) or "launch"
         discovery_mode = (
@@ -75,8 +87,24 @@ class PageScanService:
             discovery_mode=discovery_mode,
         )
 
-        stamp_runtime_scan_metadata(
-            audit_id=audit_id,
-            audit_session_id=audit_session_id,
-            scan_type=SCAN_TYPE_PAGE,
+        if journeys:
+            try:
+                from core.audit.deep_scan.journey_executor import execute_journeys_for_scan
+
+                # Page Scan contract: at most one journey (enforced in scan_types).
+                await execute_journeys_for_scan(
+                    journeys=journeys[:1],
+                    entry_url=target_url,
+                    audit_id=audit_id,
+                    audit_session_id=audit_session_id,
+                    ledger=runtime_session.ledger,
+                    allow_risky_override=False,
+                )
+            except Exception as journey_err:
+                logger.warning("Page Scan journey execution failed: %s", journey_err)
+
+        runtime_session.finish(
+            project_id=request.project_id,
+            run_verification=True,
+            emit_websocket=True,
         )

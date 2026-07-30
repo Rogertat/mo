@@ -97,3 +97,34 @@ def test_scan_page_honors_cancellation(monkeypatch):
     ).get()
     assert out["ok"] is False
     assert out["reason"] == "cancelled"
+
+
+def test_scan_page_runs_collection_helper(monkeypatch):
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    from core.jobs import audit_tasks
+    from core.audit.deep_scan.page_ledger import clear_page_ledger, get_page_ledger
+
+    clear_page_ledger("eager-sess")
+    ledger = get_page_ledger("eager-sess")
+    ledger.enqueue_urls(["https://example.com/"])
+
+    monkeypatch.setattr(audit_tasks, "durable_orchestration_enabled", lambda: True)
+    monkeypatch.setattr(audit_tasks, "is_cancel_requested", lambda session_id: False)
+    monkeypatch.setattr(
+        audit_tasks,
+        "execute_page_collection",
+        lambda url, platforms=None, interaction_scope=None: {
+            "ok": True,
+            "mode": "stub_no_browser",
+            "url": url,
+            "scenario_count": 0,
+            "failed_count": 0,
+            "scenarios": [],
+        },
+    )
+    out = audit_tasks.scan_page_task.apply(
+        args=["eager-sess", 1, "", "https://example.com/"],
+    ).get()
+    assert out["ok"] is True
+    assert out["status"] == "completed"
+    assert out["collection"]["mode"] == "stub_no_browser"

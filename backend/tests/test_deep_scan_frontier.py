@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+from core.audit.deep_scan.discovery.bfs_frontier import (
+    FakeRedisClient,
+    RedisDiscoveryFrontier,
+    create_frontier as create_frontier_plan_path,
+)
 from core.audit.deep_scan.frontier import (
     MemoryDiscoveryFrontier,
+    RedisDiscoveryFrontier as RedisFrontier,
     clear_memory_frontier,
     create_frontier,
     frontier_redis_enabled,
@@ -13,6 +19,19 @@ from core.audit.deep_scan.frontier import (
 
 def test_frontier_redis_disabled_by_default(monkeypatch):
     monkeypatch.delenv("AUDIT_DEEP_FRONTIER_REDIS", raising=False)
+    monkeypatch.delenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", raising=False)
+    assert frontier_redis_enabled() is False
+
+
+def test_frontier_redis_auto_enabled_with_durable_orchestration(monkeypatch):
+    monkeypatch.delenv("AUDIT_DEEP_FRONTIER_REDIS", raising=False)
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "true")
+    assert frontier_redis_enabled() is True
+
+
+def test_frontier_redis_explicit_false_overrides_durable(monkeypatch):
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "true")
+    monkeypatch.setenv("AUDIT_DEEP_FRONTIER_REDIS", "false")
     assert frontier_redis_enabled() is False
 
 
@@ -29,6 +48,7 @@ def test_memory_frontier_enqueue_dedupes_and_leases():
     assert snap.visited == ["https://a.example/"]
     assert snap.failed == ["https://b.example/"]
     assert "https://a.example/" in snap.discovered
+    assert snap.frontier_empty is True
 
 
 def test_memory_frontier_cancel_stops_leasing():
@@ -42,9 +62,44 @@ def test_memory_frontier_cancel_stops_leasing():
 
 def test_create_frontier_defaults_to_memory(monkeypatch):
     monkeypatch.delenv("AUDIT_DEEP_FRONTIER_REDIS", raising=False)
+    monkeypatch.delenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", raising=False)
     clear_memory_frontier("sess-x")
     fr = create_frontier("sess-x")
     assert isinstance(fr, MemoryDiscoveryFrontier)
     fr.enqueue(["https://example.com/"])
     same = get_memory_frontier("sess-x")
     assert same.lease_next() == "https://example.com/"
+
+
+def test_redis_frontier_survives_process_restart_via_shared_client():
+    """Simulate API restart: new frontier instance, same Redis/client store."""
+    store = FakeRedisClient()
+    session_id = "restart-sess"
+    first = RedisFrontier(session_id, client=store)
+    assert first.enqueue(["https://example.com/", "https://example.com/about"]) == 2
+    first_url = first.lease_next()
+    assert first_url == "https://example.com/"
+    first.mark_visited(first_url)
+    first.enqueue(["https://example.com/promo"])
+
+    # New process / new frontier object reconnects to the same store.
+    resumed = RedisDiscoveryFrontier(session_id, client=store)
+    snap = resumed.snapshot()
+    assert "https://example.com/" in snap.visited
+    assert "https://example.com/about" in snap.queued
+    assert "https://example.com/promo" in snap.queued
+    assert resumed.lease_next() == "https://example.com/about"
+    resumed.mark_visited("https://example.com/about")
+    assert resumed.lease_next() == "https://example.com/promo"
+    resumed.mark_failed("https://example.com/promo", "unreachable")
+    assert resumed.is_empty() is True
+    final = resumed.snapshot()
+    assert final.frontier_empty is True
+    assert "https://example.com/promo" in final.failed
+
+
+def test_plan_path_bfs_frontier_reexport():
+    store = FakeRedisClient()
+    fr = create_frontier_plan_path("plan-path", client=store)
+    assert fr.enqueue(["https://example.com/a"]) == 1
+    assert fr.lease_next() == "https://example.com/a"

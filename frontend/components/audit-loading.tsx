@@ -315,6 +315,8 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
   const [logs, setLogs] = useState<string[]>([])
   const [progress, setProgress] = useState<number>(0)
   const [activity, setActivity] = useState<string>("Auditing")
+  const [progressStage, setProgressStage] = useState<string>("")
+  const [pagesNeedingRetry, setPagesNeedingRetry] = useState<number>(0)
   const [totalUrls, setTotalUrls] = useState<number>(() =>
     hasManualMultiUrlInput ? Math.max(1, manualUrlCount ?? 1) : initialTotalUrlsFromDepth(depthKey)
   )
@@ -325,6 +327,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
   const [isCancelling, setIsCancelling] = useState<boolean>(false)
   const [isCancelled, setIsCancelled] = useState<boolean>(false)
   const [showCancelDialog, setShowCancelDialog] = useState<boolean>(false)
+  const [isRetryingPages, setIsRetryingPages] = useState<boolean>(false)
   const pollingRef = useRef<NodeJS.Timeout | null>(null)
   const staticLogIndexRef = useRef(0)
   const lastLogIndexRef = useRef(0)
@@ -417,6 +420,45 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
   const handleCancelClick = () => {
     if (!auditSessionId || isCancelling || isCancelled) return
     setShowCancelDialog(true)
+  }
+
+  const handleRetryFailedPages = async () => {
+    if (!auditSessionId || isRetryingPages || isCancelled || isCancelling) return
+    setIsRetryingPages(true)
+    setActivity("Retrying failed pages...")
+    try {
+      const response = await AuditApiService.retryFailedPages(auditSessionId)
+      const count = Number(response.count ?? response.requeued?.length ?? 0)
+      if (response.status === "unavailable") {
+        setLogs((prev) => [
+          ...prev,
+          `[${fmtUtc()}] Retry unavailable — durable Deep Scan orchestration is not enabled`,
+        ])
+        setActivity("Retry unavailable")
+      } else if (count > 0) {
+        setPagesNeedingRetry(0)
+        setLogs((prev) => [
+          ...prev,
+          `[${fmtUtc()}] Requeued ${count} failed page(s) for retry`,
+        ])
+        setActivity("Checking pages")
+      } else {
+        setLogs((prev) => [
+          ...prev,
+          `[${fmtUtc()}] No failed pages were available to retry`,
+        ])
+        setActivity(progressStage || "Auditing")
+      }
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : "Unknown error occurred"
+      setLogs((prev) => [
+        ...prev,
+        `[${fmtUtc()}] Failed to retry pages: ${errorMessage}`,
+      ])
+      setActivity(progressStage || "Auditing")
+    } finally {
+      setIsRetryingPages(false)
+    }
   }
 
   const handleCancelConfirm = async () => {
@@ -961,8 +1003,12 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
   // Helper: Calculate progress from backend status data
   const calculateProgressFromStatus = (statusData: any): number => {
     const backendProgress = Number(statusData?.progress_percentage)
-    const statusTotalUrls = Number(statusData?.total_urls)
-    const statusCompletedUrls = Number(statusData?.completed_urls)
+    const statusTotalUrls = Number(
+      statusData?.total_urls ?? statusData?.pages_found
+    )
+    const statusCompletedUrls = Number(
+      statusData?.completed_urls ?? statusData?.pages_checked
+    )
     const tUrls = Number.isFinite(statusTotalUrls) && statusTotalUrls > 0
       ? statusTotalUrls
       : totalUrlsRef.current
@@ -1087,6 +1133,34 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
 
   // Helper: Update URL information from status
   const updateUrlInformation = (statusData: any) => {
+    // Durable Deep Scan ledger fields (plain-language, no Celery terms).
+    const pagesFound = Number(statusData?.pages_found)
+    const pagesChecked = Number(statusData?.pages_checked)
+    const needingRetry = Number(statusData?.pages_needing_retry)
+    if (Number.isFinite(pagesFound) && pagesFound > 0) {
+      const nextTotal = Math.floor(pagesFound)
+      setTotalUrls(shouldClampToSinglePage(nextTotal) ? 1 : nextTotal)
+      setPlannedTotalResolved(true)
+    }
+    if (Number.isFinite(pagesChecked) && pagesChecked >= 0) {
+      const nextCompleted = Math.floor(pagesChecked)
+      setCompletedUrls(
+        shouldClampToSinglePage(pagesFound || Number(statusData.total_urls))
+          ? Math.min(1, Math.max(0, nextCompleted))
+          : nextCompleted
+      )
+    }
+    if (Number.isFinite(needingRetry) && needingRetry >= 0) {
+      setPagesNeedingRetry(Math.floor(needingRetry))
+    }
+    const stage = String(statusData?.current_stage || statusData?.current_activity || "").trim()
+    if (stage) {
+      setProgressStage(stage)
+      if (!isCancelled) {
+        setActivity(stage)
+      }
+    }
+
     if (statusData.total_urls != null) {
       const v = Number(statusData.total_urls)
       if (Number.isFinite(v) && v > 0) {
@@ -1255,6 +1329,21 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
             pagesCrawled={pagesCrawled}
             isCancelled={isCancelled}
           />
+          {(progressStage || pagesNeedingRetry > 0) && !isCancelled ? (
+            <div className="mt-3 space-y-1 text-xs text-gray-600">
+              {progressStage ? (
+                <p>
+                  <span className="font-semibold text-gray-800">Stage:</span> {progressStage}
+                </p>
+              ) : null}
+              <p>
+                Pages found: {Math.max(1, totalUrls)} · checked: {completedSafe}
+                {pagesNeedingRetry > 0
+                  ? ` · needing retry: ${pagesNeedingRetry}`
+                  : ""}
+              </p>
+            </div>
+          ) : null}
         </div>
 
         <div className="space-y-2 mb-6">
@@ -1272,7 +1361,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
             <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
               <Button
                 onClick={handleCancelClick}
-                disabled={isCancelling}
+                disabled={isCancelling || isRetryingPages}
                 variant="destructive"
                 size="sm"
                 className="flex items-center gap-2"
@@ -1280,6 +1369,17 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
                 <Square className="h-4 w-4" />
                 {isCancelling ? "Cancelling..." : "Stop Audit"}
               </Button>
+              {pagesNeedingRetry > 0 ? (
+                <Button
+                  onClick={handleRetryFailedPages}
+                  disabled={isRetryingPages || isCancelling}
+                  variant="outline"
+                  size="sm"
+                  className="flex items-center gap-2 border-amber-300 text-amber-900 hover:bg-amber-50"
+                >
+                  {isRetryingPages ? "Retrying..." : `Retry failed pages (${pagesNeedingRetry})`}
+                </Button>
+              ) : null}
               {onViewLiveResults && (
                 <Button
                   onClick={onViewLiveResults}

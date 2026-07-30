@@ -5,7 +5,10 @@
 > **Repository root:** `e:\TrueMeasure\Acclerator-XDR-Web-App`  
 > **Source brief:** `e:\TrueMeasure\PLAYWRIGHT_PERFORMANCE_ENGINEERING_BRIEF.md` v1.8  
 > **Status:** Implementation grounding document — execute one phase at a time  
-> **Delivery order:** Deep Scan first, then Page Scan, then Tag Scan  
+> **As-built truth (code-verified):** [`CDP_ARCHITECTURE_BEFORE_AFTER_AND_IMPLEMENTATION_STATUS.md`](./CDP_ARCHITECTURE_BEFORE_AFTER_AND_IMPLEMENTATION_STATUS.md)  
+> **Gap register & step-by-step order:** [`CDP_GAP_REGISTER_AND_STEP_BY_STEP.md`](./CDP_GAP_REGISTER_AND_STEP_BY_STEP.md)  
+> **Pending backlog:** [`CDP_PENDING_IMPLEMENTATION_PLAN.md`](./CDP_PENDING_IMPLEMENTATION_PLAN.md)  
+> **Delivery order:** Deep Scan first, then Page Scan, then Tag Scan *(Tag Scan shipped early in code)*  
 > **Production browser target:** CDP through `nodriver`; no Playwright in backend production paths after final sign-off  
 > **Testing:** Backend pytest; frontend Jest; frontend E2E Playwright remains a test runner only  
 
@@ -69,19 +72,45 @@ Deep-first is higher risk than a Page-first vertical slice. To keep it practical
 
 ### Progress tracker
 
-| Phase | Status | Exit gate |
+> **Last synced with codebase:** 2026-07-30 (Step 1 doc hygiene). Prefer the status doc and gap register over this table when they disagree.
+
+| Phase | Status | Exit gate | Code reality (summary) |
+|---|---|---|---|
+| Phase 0 — Baseline and contracts | **NOT STARTED** | Baselines and contracts approved | No benchmark JSON or GO/NO-GO ADR |
+| Phase 1 — Shared scan and verification foundation | **PARTIAL** | Additive contracts and ledgers tested | `scan_types`, `ScanRouter`, Tag ledger/gate **done**; DB production writes, `CDP_SCAN_TYPES_ENABLED`, Deep/Page gate wiring **pending** |
+| Phase 2 — CDP runtime foundation | **PARTIAL** | CDP collector passes shadow tests | `cdp_slice`, `nodriver_pool`, `cdp_browser_supervisor` scaffold; `cdp_collector`, `shadow_compare` **missing** |
+| Phase 3 — Deep Scan discovery | **PARTIAL** | Rendered BFS and inventory reconciliation tested | Opt-in `cdp_bfs_crawler.py` + reconciler; not default; no Redis frontier |
+| Phase 4 — Durable Deep Scan orchestration | **PARTIAL** | Restart-safe page processing tested | `audit_celery_app`, `audit_tasks`, state machine scaffold; `scan_page_task` stub; no production cutover |
+| Phase 5 — Deep Scan interaction and journey execution | **NOT STARTED** | CDP interaction parity tested | `journey_runner` tested only; opt-in `cdp_slice` ≠ this phase |
+| Phase 6 — Deep Scan aggregation and verification | **NOT STARTED** | Completeness and validation gates tested | `audit_aggregator`, `exact_validation_adapter` exist; **unwired** on finish path |
+| Phase 7 — Deep Scan UI and enterprise hardening | **COMPLETE (code)** | Synthetic 50/200/800 templates + UI/retry; measured SLA still operator/ADR | Deep Scan summary, progress, cancel/retry, exports, inventory cache line |
+| Phase 8 — Page Scan | **PARTIAL** | Five-URL runtime scan accepted | `PageScanService` + wizard **done**; still delegates to `AuditOrchestrator` |
+| Phase 9 — Tag Scan | **DONE** | Public-container assessment accepted | Full pipeline + TS-0→TS-7 verification |
+| Phase 10 — Full migration and retirement | **NOT STARTED** | Backend Playwright removed after sign-off | Playwright remains default |
+
+### Completed stories (do not re-implement)
+
+| Story | Status | Evidence |
 |---|---|---|
-| Phase 0 — Baseline and contracts | NOT STARTED | Baselines and contracts approved |
-| Phase 1 — Shared scan and verification foundation | NOT STARTED | Additive contracts and ledgers tested |
-| Phase 2 — CDP runtime foundation | NOT STARTED | CDP collector passes shadow tests |
-| Phase 3 — Deep Scan discovery | NOT STARTED | Rendered BFS and inventory reconciliation tested |
-| Phase 4 — Durable Deep Scan orchestration | NOT STARTED | Restart-safe page processing tested |
-| Phase 5 — Deep Scan interaction and journey execution | NOT STARTED | CDP interaction parity tested |
-| Phase 6 — Deep Scan aggregation and verification | NOT STARTED | Completeness and validation gates tested |
-| Phase 7 — Deep Scan UI and enterprise hardening | NOT STARTED | 50/200/800-page acceptance completed |
-| Phase 8 — Page Scan | NOT STARTED | Five-URL runtime scan accepted |
-| Phase 9 — Tag Scan | NOT STARTED | Public-container assessment accepted |
-| Phase 10 — Full migration and retirement | NOT STARTED | Backend Playwright removed after sign-off |
+| E1-S1 (partial) | **PARTIAL** | `scan_types.py`, schema fields — missing `CDP_SCAN_TYPES_ENABLED` flag |
+| E1-S2 (partial) | **PARTIAL** | `models/scan_execution.py`, migration, queries — no production writes |
+| E1-S3 (partial) | **PARTIAL** | `coverage/ledger.py`, `tag_scan_ledger.py` — Tag wired; Deep/Page not |
+| E1-S4 (partial) | **PARTIAL** | `completeness_gate.py` — Tag wired; Deep/Page functions test-only |
+| E1-S5 (partial) | **PARTIAL** | `scan_router.py` routes all 3 types; not durable |
+| E1-S6 | **DONE** | EV concurrency safety — `exact_validation_result.py`, `contract_checker.py` |
+| E2-S1 (partial) | **PARTIAL** | `cdp_config.py`, `cdp_client.py`, `nodriver` in requirements |
+| E2-S2 (partial) | **PARTIAL** | `cdp_browser_supervisor.py` — not wired to audit/workers |
+| E3-S3 (partial) | **PARTIAL** | `cdp_bfs_crawler.py` — opt-in via `AUDIT_DEEP_CDP_DISCOVERY` |
+| E3-S4 (partial) | **PARTIAL** | `inventory_reconciler.py`, `inventory_cache.py` |
+| E4-S1 (partial) | **PARTIAL** | `audit_celery_app.py`, `audit_tasks.py`, `audit_task_config.py` |
+| E4-S2 (partial) | **PARTIAL** | `deep_scan/orchestrator.py`, `state_machine.py`, `page_ledger.py` |
+| E6-S1 (partial) | **PARTIAL** | `aggregation/audit_aggregator.py` — nodriver per-URL path only |
+| E6-S2 (partial) | **PARTIAL** | `aggregation/exact_validation_adapter.py` — tests only |
+| E8-S1 (partial) | **PARTIAL** | `page_scan/service.py` — entry path only |
+| E9-S1 → E9-S6 | **DONE** | `tag_scan/*`, `TagScanService`, verification TS-0→TS-7 |
+| E7-S1 (partial) | **PARTIAL** | `scan-type-picker.tsx`, `audit-depth-dialog.tsx`, schedule `scan_type` |
+
+**Next story to implement:** E0-S1 (Phase 0 baselines) — see [`CDP_GAP_REGISTER_AND_STEP_BY_STEP.md`](./CDP_GAP_REGISTER_AND_STEP_BY_STEP.md) Step 2.
 
 ---
 

@@ -24,6 +24,8 @@ class InteractionLedgerRow:
     attempted: bool = False
     observed: bool = False
     safety_classification: Optional[str] = None
+    page_url: str = ""
+    correlated_beacon_ids: List[str] = field(default_factory=list)
 
 
 @dataclass

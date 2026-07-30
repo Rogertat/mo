@@ -158,6 +158,15 @@ class AuditProgressBridge:
                 except Exception as exc:
                     logger.debug("audit progress async dispatch failed: %s", exc)
 
+    def stop(self) -> None:
+        try:
+            if self._pubsub is not None:
+                self._pubsub.close()
+        except Exception:
+            pass
+        self._pubsub = None
+        self._client = None
+
 
 def load_progress_snapshot(audit_session_id: str) -> Optional[Dict[str, Any]]:
     url = resolve_optional_redis_url()
@@ -173,12 +182,3 @@ def load_progress_snapshot(audit_session_id: str) -> Optional[Dict[str, Any]]:
         return json.loads(raw)
     except Exception:
         return None
-
-    def stop(self) -> None:
-        try:
-            if self._pubsub is not None:
-                self._pubsub.close()
-        except Exception:
-            pass
-        self._pubsub = None
-        self._client = None

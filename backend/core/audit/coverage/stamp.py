@@ -60,7 +60,33 @@ def stamp_runtime_scan_metadata(
     audit_session_id: str,
     scan_type: str,
 ) -> None:
-    """Write scan_type, coverage_summary, and completeness_status onto the audit row."""
+    """Write scan_type, coverage_summary, and gate-driven completeness_status onto the audit row."""
+    if scan_type not in {"page_scan", "deep_scan"}:
+        _stamp_runtime_scan_metadata_legacy(
+            audit_id=audit_id,
+            audit_session_id=audit_session_id,
+            scan_type=scan_type,
+        )
+        return
+
+    from core.audit.coverage.runtime_session import RuntimeScanSession
+
+    session = RuntimeScanSession(
+        audit_id=int(audit_id or 0),
+        audit_session_id=audit_session_id,
+        scan_type=scan_type,
+        persist_db=bool(audit_id),
+    )
+    session.finish()
+
+
+def _stamp_runtime_scan_metadata_legacy(
+    *,
+    audit_id: Optional[int],
+    audit_session_id: str,
+    scan_type: str,
+) -> None:
+    """Legacy URL-count stamp for non runtime scan types."""
     try:
         from sqlalchemy.orm.attributes import flag_modified
         from sqlmodel import select
@@ -105,7 +131,6 @@ def stamp_runtime_scan_metadata(
             evidence_summary["scan_type"] = scan_type
             evidence_summary["coverage_summary"] = coverage
             evidence_summary["completeness_status"] = coverage["completeness_status"]
-            # Clear live_partial if still set after final stamp.
             evidence_summary.pop("live_partial", None)
             audit.evidence_summary = evidence_summary
             flag_modified(audit, "evidence_summary")

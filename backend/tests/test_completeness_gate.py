@@ -54,6 +54,36 @@ def test_page_scan_gate_complete_when_urls_and_validation_done():
     assert result["status"] == "complete"
 
 
+def test_page_scan_gate_complete_with_contract_validation_status():
+    result = evaluate_page_scan_gate(
+        {
+            "urls_declared": 2,
+            "urls_failed": 0,
+            "interactions_eligible": 3,
+            "interactions_attempted": 3,
+            "validation_status": "no_issues",
+            "exact_validation_run": True,
+        }
+    )
+    assert result["status"] == "complete"
+
+
+def test_deep_scan_gate_complete_when_issues_found_but_validation_ran():
+    result = evaluate_deep_scan_gate(
+        {
+            "urls_checked": 10,
+            "urls_failed": 0,
+            "interactions_discovered": 4,
+            "interactions_terminal": 4,
+            "validation_status": "issues_found",
+            "exact_validation_run": True,
+            "mandatory_work_non_terminal": False,
+            "frontier_empty": True,
+        }
+    )
+    assert result["status"] == "complete"
+
+
 def test_page_scan_gate_fails_when_more_than_half_urls_fail():
     result = evaluate_page_scan_gate(
         {

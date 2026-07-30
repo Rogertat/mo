@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -24,7 +24,8 @@ def _request(**overrides):
 
 class TestDeepScanService:
     @pytest.mark.asyncio
-    async def test_run_deep_scan_uses_full_site_depth(self):
+    async def test_run_deep_scan_uses_full_site_depth(self, monkeypatch):
+        monkeypatch.setenv("AUDIT_DEEP_CDP_DISCOVERY", "false")
         service = DeepScanService()
         request = _request()
 
@@ -37,8 +38,10 @@ class TestDeepScanService:
                 new_callable=AsyncMock,
             ) as mock_audit:
                 with patch(
-                    "core.audit.deep_scan.service.stamp_runtime_scan_metadata"
-                ) as mock_stamp:
+                    "core.audit.deep_scan.service.RuntimeScanSession"
+                ) as mock_session_cls:
+                    mock_session = MagicMock()
+                    mock_session_cls.return_value = mock_session
                     with patch.object(service, "_stamp_discovery_source"):
                         await service.run_deep_scan(request, "audit_deep", 99)
 
@@ -47,11 +50,7 @@ class TestDeepScanService:
         assert kwargs["audit_depth"] == "all"
         assert kwargs["url"].rstrip("/") == "https://example.com"
         assert kwargs["urls"] is None
-        mock_stamp.assert_called_once_with(
-            audit_id=99,
-            audit_session_id="audit_deep",
-            scan_type="deep_scan",
-        )
+        mock_session.finish.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_run_deep_scan_skips_when_cancelled(self):
@@ -66,10 +65,7 @@ class TestDeepScanService:
                 "core.audit.orchestrator.AuditOrchestrator.create_comprehensive_audit",
                 new_callable=AsyncMock,
             ) as mock_audit:
-                with patch(
-                    "core.audit.deep_scan.service.stamp_runtime_scan_metadata"
-                ) as mock_stamp:
+                with patch("core.audit.deep_scan.service.RuntimeScanSession"):
                     await service.run_deep_scan(request, "audit_deep", 99)
 
         mock_audit.assert_not_awaited()
-        mock_stamp.assert_not_called()

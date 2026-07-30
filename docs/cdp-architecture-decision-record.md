@@ -1,5 +1,7 @@
 # CDP Architecture Decision Record
 
+> **Moved:** Prefer [`docs/v2/cdp-architecture-decision-record.md`](./v2/cdp-architecture-decision-record.md) for the Phase 0 ADR with capacity worksheet, spike checklist, and numeric thresholds.
+
 ## Decision
 
 Status: `GO for implementation`, with explicit constraints.

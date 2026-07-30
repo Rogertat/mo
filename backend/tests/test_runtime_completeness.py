@@ -93,38 +93,13 @@ def test_coverage_counts_from_audit_prefers_technical_lists():
     assert (declared, checked, failed, skipped) == (3, 2, 1, 0)
 
 
-def test_stamp_runtime_scan_metadata_writes_coverage_without_touching_status():
-    audit = MagicMock()
-    audit.overall_status = "PASS"
-    audit.technical_details = {
-        "requested_urls": ["https://a", "https://b"],
-        "successful_urls": ["https://a", "https://b"],
-        "failed_urls": [],
-    }
-    audit.evidence_summary = {
-        "successfully_analyzed_pages": 2,
-        "live_partial": True,
-    }
-
-    session = MagicMock()
-    session.get.return_value = audit
-    session_cm = MagicMock()
-    session_cm.__enter__.return_value = session
-    session_cm.__exit__.return_value = False
-
-    with patch("database.get_db_session", return_value=session_cm), patch(
-        "sqlalchemy.orm.attributes.flag_modified"
-    ):
+def test_stamp_runtime_scan_metadata_delegates_to_runtime_session_for_page_scan():
+    with patch("core.audit.coverage.runtime_session.RuntimeScanSession") as mock_session_cls:
+        mock_session = MagicMock()
+        mock_session_cls.return_value = mock_session
         stamp_runtime_scan_metadata(
             audit_id=10,
             audit_session_id="sess",
             scan_type="page_scan",
         )
-
-    assert audit.overall_status == "PASS"
-    assert audit.technical_details["scan_type"] == "page_scan"
-    assert audit.evidence_summary["scan_type"] == "page_scan"
-    assert audit.evidence_summary["completeness_status"] == COMPLETE
-    assert audit.evidence_summary["coverage_summary"]["urls_declared"] == 2
-    assert "live_partial" not in audit.evidence_summary
-    session.commit.assert_called_once()
+        mock_session.finish.assert_called_once()
