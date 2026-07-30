@@ -96,3 +96,12 @@ gtm_tag_scan_poc/*
 
 image.png
 backend/venv1/Lib/site-packages/_black_version.pyi
+backend/experiments/gtm_tag_scan_poc/*
+
+backend/experiments/launch_tag_scan_poc/*
+
+backend/experiments/poc/aep_poc/*
+
+backend/experiments/poc/*
+
+backend/experiments/tag_scan_poc/*
