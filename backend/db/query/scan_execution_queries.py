@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Optional
+import os
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, Optional
 
 from sqlmodel import Session, select
 
@@ -12,6 +14,27 @@ from models.scan_execution import (
     AuditScanJourneyDB,
     AuditScanPageDB,
 )
+
+# Default TTL for age-based ledger retention (overridable via env).
+DEFAULT_LEDGER_RETENTION_DAYS = 90
+
+
+def ledger_retention_days() -> int:
+    """Return configured retention window in days (minimum 1)."""
+    raw = os.getenv("AUDIT_SCAN_LEDGER_RETENTION_DAYS", "").strip()
+    if not raw:
+        return DEFAULT_LEDGER_RETENTION_DAYS
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return DEFAULT_LEDGER_RETENTION_DAYS
+
+
+def retention_cutoff(*, older_than_days: Optional[int] = None) -> datetime:
+    """UTC cutoff for age-based cleanup (rows with created_at strictly older)."""
+    days = older_than_days if older_than_days is not None else ledger_retention_days()
+    days = max(1, int(days))
+    return datetime.now(timezone.utc) - timedelta(days=days)
 
 
 def get_page_by_hash(db: Session, *, audit_id: int, url_hash: str) -> Optional[AuditScanPageDB]:
@@ -144,14 +167,69 @@ def update_page_state(
     return page
 
 
+def cleanup_scan_execution_older_than(
+    db: Session,
+    *,
+    older_than_days: Optional[int] = None,
+    cutoff: Optional[datetime] = None,
+    dry_run: bool = False,
+) -> Dict[str, Any]:
+    """Delete ledger rows older than the retention cutoff (TTL/age-based).
+
+    Order: interactions → attempts → journeys → pages (children before parents).
+    Returns counts per table; when ``dry_run`` is True, no rows are deleted.
+    """
+    threshold = cutoff or retention_cutoff(older_than_days=older_than_days)
+    # Normalize naive datetimes to UTC for SQLite/MySQL mixed comparisons.
+    if threshold.tzinfo is None:
+        threshold = threshold.replace(tzinfo=timezone.utc)
+
+    def _fetch(model, *, time_field: str = "created_at"):
+        column = getattr(model, time_field)
+        return list(db.exec(select(model).where(column < threshold)).all())
+
+    interactions = _fetch(AuditScanInteractionDB)
+    # Attempts use started_at (no created_at column).
+    attempts = _fetch(AuditScanAttemptDB, time_field="started_at")
+    journeys = _fetch(AuditScanJourneyDB)
+    pages = _fetch(AuditScanPageDB)
+
+    counts: Dict[str, int] = {
+        "interactions": len(interactions),
+        "attempts": len(attempts),
+        "journeys": len(journeys),
+        "pages": len(pages),
+    }
+
+    if dry_run:
+        return {
+            "cutoff": threshold.isoformat(),
+            "deleted": False,
+            "counts": counts,
+        }
+
+    for row in (*interactions, *attempts, *journeys, *pages):
+        db.delete(row)
+    db.commit()
+    return {
+        "cutoff": threshold.isoformat(),
+        "deleted": True,
+        "counts": counts,
+    }
+
+
 __all__ = [
     "AuditScanAttemptDB",
     "AuditScanInteractionDB",
     "AuditScanJourneyDB",
     "AuditScanPageDB",
+    "DEFAULT_LEDGER_RETENTION_DAYS",
+    "cleanup_scan_execution_older_than",
     "create_or_get_interaction",
     "create_or_get_page",
     "get_page_by_hash",
+    "ledger_retention_days",
+    "retention_cutoff",
     "update_interaction_result",
     "update_page_state",
 ]

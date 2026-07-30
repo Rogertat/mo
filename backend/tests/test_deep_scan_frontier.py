@@ -103,3 +103,45 @@ def test_plan_path_bfs_frontier_reexport():
     fr = create_frontier_plan_path("plan-path", client=store)
     assert fr.enqueue(["https://example.com/a"]) == 1
     assert fr.lease_next() == "https://example.com/a"
+
+
+def test_discovery_resume_from_frontier_snapshot_dict():
+    """Simulate restore: rebuild frontier progress from a persisted snapshot dict."""
+    store = FakeRedisClient()
+    session_id = "snap-restore-sess"
+    first = RedisFrontier(session_id, client=store)
+    first.enqueue(
+        [
+            "https://example.com/",
+            "https://example.com/about",
+            "https://example.com/promo",
+        ]
+    )
+    home = first.lease_next()
+    first.mark_visited(home)
+    snap = first.snapshot()
+    snap_dict = {
+        "discovered": list(snap.discovered),
+        "queued": list(snap.queued),
+        "visited": list(snap.visited),
+        "failed": list(snap.failed),
+        "frontier_empty": bool(snap.frontier_empty),
+    }
+    assert "https://example.com/" in snap_dict["visited"]
+    assert "https://example.com/about" in snap_dict["queued"]
+    assert "https://example.com/promo" in snap_dict["queued"]
+    assert snap_dict["frontier_empty"] is False
+
+    # New worker reconnects with same store (snapshot restore proxy).
+    resumed = RedisDiscoveryFrontier(session_id, client=store)
+    restored = resumed.snapshot()
+    assert set(restored.visited) == set(snap_dict["visited"])
+    assert set(restored.queued) == set(snap_dict["queued"])
+    assert restored.frontier_empty is False
+
+    assert resumed.lease_next() == "https://example.com/about"
+    resumed.mark_visited("https://example.com/about")
+    assert resumed.lease_next() == "https://example.com/promo"
+    resumed.mark_visited("https://example.com/promo")
+    assert resumed.is_empty() is True
+    assert resumed.snapshot().frontier_empty is True

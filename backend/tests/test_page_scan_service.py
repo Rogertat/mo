@@ -204,3 +204,65 @@ class TestPageScanService:
         assert mock_collect.await_count == 5
         mock_bfs.assert_not_called()
         assert mock_stamp.call_count >= 1
+
+    @pytest.mark.asyncio
+    async def test_bounded_concurrency_preserves_outcome_order(self):
+        """Pages run under Semaphore(min(5, n)) but outcomes stay request-ordered."""
+        service = PageScanService()
+        urls = [f"https://example.com/p{i}" for i in range(4)]
+        request = _request(urls=urls)
+        started: list[str] = []
+        release_order = {"https://example.com/p0": 0.05, "https://example.com/p1": 0.01}
+
+        async def _collect(url, **_kwargs):
+            import asyncio
+
+            started.append(url)
+            await asyncio.sleep(release_order.get(url, 0.02))
+            return {
+                "ok": True,
+                "mode": "stub_no_browser",
+                "url": url,
+                "scenario_count": 0,
+                "scenarios": [],
+                "inventory": [],
+            }
+
+        stamped_outcomes = {}
+
+        def _stamp(**kwargs):
+            if kwargs.get("page_outcomes") is not None:
+                stamped_outcomes["urls"] = [o["url"] for o in kwargs["page_outcomes"]]
+
+        with patch(
+            "core.audit.page_scan.service._is_cancelled",
+            return_value=False,
+        ):
+            with patch(
+                "core.audit.page_scan.service.RuntimeScanSession"
+            ) as mock_session_cls:
+                mock_session = MagicMock()
+                mock_session.ledger = MagicMock()
+                mock_session_cls.return_value = mock_session
+                with patch(
+                    "core.audit.page_scan.cdp_runner.collect_page_via_cdp",
+                    new_callable=AsyncMock,
+                    side_effect=_collect,
+                ):
+                    with patch("core.audit.page_scan.cdp_runner.persist_page_result_to_db"):
+                        with patch(
+                            "core.audit.page_scan.cdp_runner.persist_page_collection_to_audit"
+                        ):
+                            with patch.object(
+                                PageScanService,
+                                "_stamp_page_scan_meta",
+                                side_effect=_stamp,
+                            ):
+                                await service.run_page_scan(
+                                    request, "audit_concurrent", 11
+                                )
+
+        assert stamped_outcomes["urls"] == urls
+        recorded = [c.args[0] for c in mock_session.ledger.record_page_result.call_args_list]
+        assert recorded == urls
+

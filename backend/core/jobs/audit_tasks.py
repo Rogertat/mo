@@ -342,6 +342,23 @@ def scan_page_task(
                     raise self.retry(exc=exc, countdown=2)
                 except Exception:
                     pass
+            else:
+                # Terminal soft-fail after retries exhausted / non-retryable.
+                try:
+                    from core.jobs.audit_dead_letter import record_dead_letter
+
+                    record_dead_letter(
+                        audit_session_id=audit_session_id,
+                        audit_id=audit_id,
+                        page_id=str(page_id or ""),
+                        url=url,
+                        attempt=int(attempt or 0),
+                        reason="collection_failed_terminal",
+                        error=str(exc),
+                        task_id=str(getattr(self.request, "id", "") or ""),
+                    )
+                except Exception as dlq_err:
+                    logger.warning("Failed to record DLQ entry: %s", dlq_err)
             return {
                 "ok": False,
                 "reason": "collection_failed",
@@ -350,26 +367,63 @@ def scan_page_task(
                 "url": url,
                 "attempt": attempt,
                 "requeued": requeue,
+                "dead_lettered": not requeue,
             }
 
         ok = ledger.complete(page_id, lease_token=token)
         if not ok:
             ledger.fail(page_id, lease_token=token, reason="lease_mismatch", requeue=False)
+            try:
+                from core.jobs.audit_dead_letter import record_dead_letter
+
+                record_dead_letter(
+                    audit_session_id=audit_session_id,
+                    audit_id=audit_id,
+                    page_id=str(page_id or ""),
+                    url=url,
+                    attempt=int(attempt or 0),
+                    reason="lease_mismatch",
+                    error="lease_mismatch",
+                    task_id=str(getattr(self.request, "id", "") or ""),
+                )
+            except Exception as dlq_err:
+                logger.warning("Failed to record DLQ entry: %s", dlq_err)
             return {
                 "ok": False,
                 "reason": "lease_mismatch",
                 "page_id": page_id,
                 "url": url,
                 "attempt": attempt,
+                "dead_lettered": True,
             }
 
+        collection_ok = bool(collection.get("ok", True))
         _persist_page_result_to_db(
             audit_id=audit_id,
             audit_session_id=audit_session_id,
             url=url,
-            status="completed" if collection.get("ok", True) else "failed",
-            error_message="" if collection.get("ok", True) else "scenario_failures",
+            status="completed" if collection_ok else "failed",
+            error_message="" if collection_ok else str(
+                collection.get("error") or "scenario_failures"
+            ),
         )
+        if not collection_ok:
+            # Soft-fail: collection returned without raising but marked not-ok.
+            try:
+                from core.jobs.audit_dead_letter import record_dead_letter
+
+                record_dead_letter(
+                    audit_session_id=audit_session_id,
+                    audit_id=audit_id,
+                    page_id=str(page_id or ""),
+                    url=url,
+                    attempt=int(attempt or 0),
+                    reason="collection_soft_fail",
+                    error=str(collection.get("error") or "scenario_failures"),
+                    task_id=str(getattr(self.request, "id", "") or ""),
+                )
+            except Exception as dlq_err:
+                logger.warning("Failed to record DLQ entry: %s", dlq_err)
         try:
             from core.audit.coverage.interaction_recorder import persist_slice_interactions_to_db
 

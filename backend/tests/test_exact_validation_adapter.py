@@ -7,6 +7,7 @@ import pytest
 
 from core.audit.aggregation.exact_validation_adapter import (
     adapt_runtime_evidence_to_validation_input,
+    cdp_evidence_to_engine_shape,
     run_exact_validation_from_runtime,
 )
 
@@ -43,6 +44,21 @@ def test_adapt_runtime_evidence_to_validation_input_builds_expected_page_shape()
     assert page["console_data"][0]["event"] == "Page Load"
     assert page["console_data"][1]["event"] == "formStart"
     assert page["no_interaction_clicks"][0]["href"] == "/pricing"
+
+
+def test_cdp_evidence_to_engine_shape_aliases_adapter():
+    audit = {
+        "scenario_results": [
+            {
+                "page_url": "https://example.com/",
+                "interaction_filter_key": "page_load",
+                "status": "PASS",
+                "title": "Home",
+            }
+        ],
+        "discovered_interactions": [],
+    }
+    assert cdp_evidence_to_engine_shape(audit) == adapt_runtime_evidence_to_validation_input(audit)
 
 
 @pytest.mark.asyncio

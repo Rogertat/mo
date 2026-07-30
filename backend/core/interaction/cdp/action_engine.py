@@ -110,8 +110,15 @@ async def execute_cdp_action(
     *,
     page_url: str = "",
     skip_actionability_probe: bool = False,
+    list_targets: Optional[Any] = None,
 ) -> Dict[str, Any]:
-    """Execute one CDP action plan and return a structured result."""
+    """Execute one CDP action plan and return a structured result.
+
+    ``list_targets`` is an optional async callable ``() -> list[dict]`` used after
+    ``click_nav`` to detect popup/new-tab targets via ``target_manager``. When
+    omitted, click_nav still runs; callers such as journey_executor may wrap with
+    ``capture_and_detect_new_targets`` instead.
+    """
     from core.audit.cdp_slice import runtime as cdp_runtime
 
     action = str(plan.get("action") or "").strip().lower()
@@ -142,6 +149,13 @@ async def execute_cdp_action(
                 "action_id": action_id,
                 "attempted": False,
             }
+
+    targets_before: Optional[list] = None
+    if action == "click_nav" and callable(list_targets):
+        try:
+            targets_before = list(await list_targets() or [])
+        except Exception:
+            targets_before = []
 
     async def _run() -> bool:
         if action in ("click", "click_nav", "click_to_top"):
@@ -216,7 +230,7 @@ async def execute_cdp_action(
             "error": str(exc)[:200],
         }
 
-    return {
+    result: Dict[str, Any] = {
         "ok": bool(ok),
         "reason": "" if ok else "action_failed",
         "action": action,
@@ -225,3 +239,22 @@ async def execute_cdp_action(
         "attempted": True,
         "value_used": value if action in {"fill", "type", "fill_submit", "navigate"} else None,
     }
+
+    # After click_nav, detect new targets when a lister is available.
+    # Full attach/activate remains TODO until supervisor exposes Target.attachToTarget.
+    if action == "click_nav" and callable(list_targets) and targets_before is not None:
+        try:
+            from core.interaction.cdp.target_manager import handle_post_click_targets
+
+            after = list(await list_targets() or [])
+            result["target_delta"] = handle_post_click_targets(targets_before, after)
+        except Exception as exc:
+            logger.debug("post-click target detection skipped: %s", exc)
+            result["target_delta"] = {
+                "popup_opened": False,
+                "new_target_count": 0,
+                "attach_status": "detection_failed",
+            }
+
+    return result
+

@@ -7,6 +7,7 @@ collection helpers (``collect_page_via_cdp``) and the shared finish spine.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -19,6 +20,9 @@ from core.audit.scan_types import (
 from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
 
 logger = logging.getLogger(__name__)
+
+# Phase 8: bounded fan-out across selected pages (plan ≤5 concurrent).
+_PAGE_SCAN_MAX_CONCURRENCY = 5
 
 
 def _is_cancelled(audit_session_id: str) -> bool:
@@ -94,29 +98,62 @@ class PageScanService:
         platforms = [str(audit_type_val)]
         page_outcomes: List[Dict[str, Any]] = []
 
-        for page_url in urls_val:
+        concurrency = min(_PAGE_SCAN_MAX_CONCURRENCY, max(1, len(urls_val)))
+        semaphore = asyncio.Semaphore(concurrency)
+
+        async def _collect_one(index: int, page_url: str) -> Dict[str, Any]:
             if _is_cancelled(audit_session_id):
+                return {
+                    "index": index,
+                    "url": page_url,
+                    "cancelled": True,
+                    "collection": None,
+                }
+            async with semaphore:
+                if _is_cancelled(audit_session_id):
+                    return {
+                        "index": index,
+                        "url": page_url,
+                        "cancelled": True,
+                        "collection": None,
+                    }
+                try:
+                    collection = await collect_page_via_cdp(
+                        page_url,
+                        platforms=platforms,
+                        interaction_scope=interaction_scope,
+                    )
+                except Exception as page_err:
+                    logger.warning(
+                        "Page Scan CDP collection failed url=%s: %s", page_url, page_err
+                    )
+                    collection = {
+                        "ok": False,
+                        "mode": "cdp_error",
+                        "url": page_url,
+                        "scenario_count": 0,
+                        "scenarios": [],
+                        "inventory": [],
+                        "error": str(page_err),
+                    }
+                return {
+                    "index": index,
+                    "url": page_url,
+                    "cancelled": False,
+                    "collection": collection,
+                }
+
+        results = await asyncio.gather(
+            *[_collect_one(i, page_url) for i, page_url in enumerate(urls_val)]
+        )
+        # Preserve request URL order for aggregation / outcomes.
+        for item in sorted(results, key=lambda row: int(row["index"])):
+            page_url = str(item["url"])
+            if item.get("cancelled") or item.get("collection") is None:
                 logger.info("Page Scan cancelled mid-run: %s", audit_session_id)
                 break
 
-            try:
-                collection = await collect_page_via_cdp(
-                    page_url,
-                    platforms=platforms,
-                    interaction_scope=interaction_scope,
-                )
-            except Exception as page_err:
-                logger.warning("Page Scan CDP collection failed url=%s: %s", page_url, page_err)
-                collection = {
-                    "ok": False,
-                    "mode": "cdp_error",
-                    "url": page_url,
-                    "scenario_count": 0,
-                    "scenarios": [],
-                    "inventory": [],
-                    "error": str(page_err),
-                }
-
+            collection = item["collection"]
             ok = bool(collection.get("ok"))
             error_message = str(collection.get("error") or "")
             if not ok and not error_message:

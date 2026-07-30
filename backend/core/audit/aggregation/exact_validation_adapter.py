@@ -71,6 +71,16 @@ def adapt_runtime_evidence_to_validation_input(
     return dict(pages)
 
 
+def cdp_evidence_to_engine_shape(audit_data: Mapping[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """Map CDP slice / runtime audit scenarios into engine-shaped page buckets.
+
+    Thin adapter used by aggregator docs and ExactValidation wiring. Prefer this
+    name at the CDP→engine boundary; implementation delegates to
+    ``adapt_runtime_evidence_to_validation_input`` so EV inputs stay consistent.
+    """
+    return adapt_runtime_evidence_to_validation_input(audit_data)
+
+
 async def run_exact_validation_from_runtime(
     *,
     project_id: int,
@@ -86,7 +96,7 @@ async def run_exact_validation_from_runtime(
 
     temp_dir = output_dir or tempfile.mkdtemp(prefix="xdr-validation-")
     try:
-        payload = adapt_runtime_evidence_to_validation_input(audit_data)
+        payload = cdp_evidence_to_engine_shape(audit_data)
         service = service_cls(log_capture=log_capture, output_dir=temp_dir)
         result = await service.validate_data(
             max(1, len(payload)),

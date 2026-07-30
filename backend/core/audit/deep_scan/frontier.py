@@ -288,10 +288,23 @@ class FakeRedisClient:
     def hkeys(self, key: str) -> List[str]:
         return list((self._hashes.get(key) or {}).keys())
 
+    def set(self, key: str, value: str, ex: int = None) -> bool:
+        self._hashes.setdefault("__strings__", {})[str(key)] = str(value)
+        if ex is not None:
+            self._ttls[str(key)] = int(ex)
+        return True
+
+    def get(self, key: str) -> Optional[str]:
+        return (self._hashes.get("__strings__") or {}).get(str(key))
+
     def delete(self, *keys: str) -> int:
         removed = 0
+        strings = self._hashes.get("__strings__") or {}
         for key in keys:
             existed = False
+            if key in strings:
+                del strings[key]
+                existed = True
             for store in (self._hashes, self._sets, self._lists, self._ttls):
                 if key in store:
                     del store[key]

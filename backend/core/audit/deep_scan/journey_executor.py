@@ -118,7 +118,22 @@ async def execute_journeys_for_scan(
                     value=step.get("value"),
                 )
                 plan["timeout_seconds"] = float(step.get("timeout_seconds") or plan["timeout_seconds"])
-                result = await execute_cdp_action(tab, plan, page_url=current_url)
+                step_action = str(step.get("action") or "click").strip().lower()
+                # click_nav: detect popup/new-tab targets when Target listing is available.
+                list_targets = None
+                if step_action == "click_nav":
+                    from core.interaction.cdp.target_manager import list_targets_from_tab
+
+                    async def _list_targets():
+                        return await list_targets_from_tab(tab)
+
+                    list_targets = _list_targets
+                result = await execute_cdp_action(
+                    tab,
+                    plan,
+                    page_url=current_url,
+                    list_targets=list_targets,
+                )
                 try:
                     current_url = str(await tab.evaluate("location.href") or current_url)
                 except Exception:

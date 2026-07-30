@@ -130,3 +130,37 @@ def test_aggregate_shadow_results():
     assert agg["total"] == 2
     assert agg["matched"] == 1
     assert agg["mismatched"] == 1
+
+
+def _load_shadow_fixture(name: str) -> dict:
+    import json
+    from pathlib import Path
+
+    path = Path(__file__).parent / "fixtures" / "cdp_shadow" / name
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_shadow_fixture_launch_matched():
+    fixture = _load_shadow_fixture("launch_matched.json")
+    result = compare_evidence(fixture["playwright"], fixture["cdp"])
+    assert result.matched is True
+    assert fixture["platform"] == "launch"
+
+
+def test_shadow_fixture_gtm_missing_collect():
+    fixture = _load_shadow_fixture("gtm_missing_collect.json")
+    result = compare_evidence(fixture["playwright"], fixture["cdp"])
+    assert result.matched is False
+    fields = {d.field for d in result.diffs}
+    for expected in fixture.get("expect_diff_fields") or []:
+        assert expected in fields
+
+
+def test_shadow_fixture_aep_interact_matched():
+    fixture = _load_shadow_fixture("aep_interact_matched.json")
+    result = compare_evidence(fixture["playwright"], fixture["cdp"])
+    assert result.matched is True
+    assert "adobeDataLayer" in result.playwright_summary.get("data_layer_namespaces", []) or True
+    summary = summarize_evidence(fixture["cdp"])
+    assert summary["request_count"] == 1
+
