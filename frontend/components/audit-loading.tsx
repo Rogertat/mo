@@ -1078,7 +1078,16 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
       : getSmoothedProgress(computedProgress)
     bumpProgress(smoothedProgress)
 
-    if (smoothedProgress >= 100) {
+    const stageLabel = String(
+      statusData?.stage_label ||
+      statusData?.current_stage ||
+      statusData?.current_activity ||
+      ""
+    ).trim()
+
+    if (stageLabel) {
+      setActivity(stageLabel)
+    } else if (smoothedProgress >= 100) {
       setActivity("Finalizing results...")
     } else {
       setActivity("Auditing")
@@ -1087,8 +1096,9 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
 
   // Helper: Update URL information from status
   const updateUrlInformation = (statusData: any) => {
-    if (statusData.total_urls != null) {
-      const v = Number(statusData.total_urls)
+    const totalUrlsValue = statusData.total_urls ?? statusData.pages_found ?? statusData.urls_discovered
+    if (totalUrlsValue != null) {
+      const v = Number(totalUrlsValue)
       if (Number.isFinite(v) && v > 0) {
         const nextTotal = Math.floor(v)
         setTotalUrls(shouldClampToSinglePage(nextTotal) ? 1 : nextTotal)
@@ -1099,15 +1109,28 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
       const v = Number(statusData.current_url_index)
       if (Number.isFinite(v) && v >= 0) setCurrentUrlIndex(Math.floor(v))
     }
-    if (statusData.completed_urls != null) {
-      const v = Number(statusData.completed_urls)
+    const completedUrlsValue = statusData.completed_urls ?? statusData.pages_checked ?? statusData.urls_completed
+    if (completedUrlsValue != null) {
+      const v = Number(completedUrlsValue)
       if (Number.isFinite(v) && v >= 0) {
         const nextCompleted = Math.floor(v)
         setCompletedUrls(
-          shouldClampToSinglePage(Number(statusData.total_urls))
+          shouldClampToSinglePage(Number(totalUrlsValue))
             ? Math.min(1, Math.max(0, nextCompleted))
             : nextCompleted
         )
+      }
+    }
+    const retryValue = statusData.pages_needing_retry ?? statusData.urls_failed
+    if (retryValue != null) {
+      const retryCount = Number(retryValue)
+      if (Number.isFinite(retryCount) && retryCount >= 0) {
+        const total = Number(totalUrlsValue)
+        const completed = Number(completedUrlsValue)
+        const inProgress = Number.isFinite(total) && Number.isFinite(completed)
+          ? Math.max(0, Math.floor(total) - Math.floor(completed) - Math.floor(retryCount))
+          : inProgressUrls
+        setInProgressUrls(inProgress)
       }
     }
   }

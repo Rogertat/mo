@@ -18,10 +18,12 @@ def test_translate_progress_to_ws_message():
         "payload": {"url": "https://example.com/"},
     }
     msg = translate_progress_to_ws_message(event)
-    assert msg["type"] == "audit_progress"
+    assert msg["type"] == "audit_status_update"
     assert msg["audit_session_id"] == "s1"
     assert msg["state"] == "SCANNING_PAGES"
+    assert msg["stage_label"] == "Checking pages"
     assert msg["page_ledger"]["completed"] == 2
+    assert msg["urls_completed"] == 2
 
 
 def test_bridge_start_subscribes_to_all_sessions(monkeypatch):
