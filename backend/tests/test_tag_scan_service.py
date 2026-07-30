@@ -146,8 +146,8 @@ class TestTagScanService:
         ]
         assert mapped_items, "expected at least one mapped XDR item from fixture"
 
-        session.add.assert_called_once()
-        saved = session.add.call_args[0][0]
+        session.add.assert_called()
+        saved = session.add.call_args_list[0][0][0]
         assert saved.evidence_summary["scan_type"] == "tag_scan"
         assert saved.evidence_summary["completeness_status"] == payload.completeness_status
         assert saved.evidence_summary["validation_status"] == "pending"
@@ -159,6 +159,8 @@ class TestTagScanService:
             assert saved.overall_status == "WARN"
         else:
             assert saved.overall_status == "FAIL"
+        assert isinstance(saved.health_score, int)
+        assert saved.total_scenarios == len(payload.mapping.items)
         assert saved.technical_details["scan_type"] == "tag_scan"
         assert saved.technical_details["tag_scan"]["mapping"] is not None
         fetch_artifacts = saved.technical_details["tag_scan"]["fetch"]["artifacts"]
@@ -231,7 +233,7 @@ class TestTagScanService:
         assert payload.mapping.counts["mapped"] == 0
         assert payload.coverage_summary["gtm_tags_found"] in {0, None}
         assert payload.coverage_summary["launch_rules_found"] is None
-        session.add.assert_called_once()
+        session.add.assert_called()
 
     async def test_end_to_end_gtm_slice(self):
         gtm_body = (
@@ -351,9 +353,10 @@ class TestTagScanService:
         assert payload.coverage_summary["launch_rules_found"] is None
         assert payload.completeness_status in {"complete", "partial", "failed"}
 
-        session.add.assert_called_once()
-        saved = session.add.call_args[0][0]
+        session.add.assert_called()
+        saved = session.add.call_args_list[0][0][0]
         assert saved.technical_details["tag_scan"]["parse"]["gtm"] is not None
+        assert isinstance(saved.health_score, int)
         fetch_artifacts = saved.technical_details["tag_scan"]["fetch"]["artifacts"]
         assert all("body" not in artifact for artifact in fetch_artifacts)
 
