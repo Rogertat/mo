@@ -1040,16 +1040,19 @@ async def _run_catalog_slice(
                     )
                 )
             else:
+                # Prefer must be set for all platforms — evidence_window always
+                # consumes it. AEP uses aep_verdict_for_window for status, but
+                # still needs prefer for the evidence envelope (was UnboundLocalError).
+                prefer = "any"
+                if spec.action in ("click", "click_nav", "click_to_top"):
+                    prefer = "click"
+                elif spec.action in ("scroll", "scroll_h"):
+                    prefer = "scroll"
                 if platform == PLATFORM_AEP_WEBSDK:
                     status, detail, best = aep_verdict_for_window(
                         spec.key, bucket[before:], control_label=name
                     )
                 else:
-                    prefer = "any"
-                    if spec.action in ("click", "click_nav", "click_to_top"):
-                        prefer = "click"
-                    elif spec.action in ("scroll", "scroll_h"):
-                        prefer = "scroll"
                     status, detail, best = _generic_platform_verdict(
                         platform,
                         bucket[before:],
@@ -1178,16 +1181,16 @@ async def _run_catalog_slice(
                         )
                     )
                     continue
+                prefer = "any"
+                if spec.action in ("click", "click_nav", "click_to_top"):
+                    prefer = "click"
+                elif spec.action in ("scroll", "scroll_h"):
+                    prefer = "scroll"
                 if platform == PLATFORM_AEP_WEBSDK:
                     status, detail, best = aep_verdict_for_window(
                         filter_key, bucket[before:], control_label=name
                     )
                 else:
-                    prefer = "any"
-                    if spec.action in ("click", "click_nav", "click_to_top"):
-                        prefer = "click"
-                    elif spec.action in ("scroll", "scroll_h"):
-                        prefer = "scroll"
                     status, detail, best = _generic_platform_verdict(
                         platform,
                         bucket[before:],
