@@ -194,6 +194,36 @@ class RuntimeScanSession:
                 audit.evidence_summary = evidence_summary
                 flag_modified(audit, "evidence_summary")
 
+                from core.audit.aggregation.runtime_finish import (
+                    apply_terminal_audit_fields,
+                    build_audit_data_from_row,
+                    persist_finish_scenario_rows,
+                )
+
+                finish_data = build_audit_data_from_row(audit)
+                terminal = apply_terminal_audit_fields(
+                    audit,
+                    scenarios=finish_data.get("scenario_results") or [],
+                    completeness_status=completeness_status,
+                )
+                if getattr(audit, "technical_details", None):
+                    flag_modified(audit, "technical_details")
+                if getattr(audit, "evidence_summary", None):
+                    flag_modified(audit, "evidence_summary")
+                if not terminal.get("skipped"):
+                    try:
+                        persist_finish_scenario_rows(
+                            session,
+                            audit_id=int(audit.id),
+                            scenarios=finish_data.get("scenario_results") or [],
+                        )
+                    except Exception as scenario_exc:
+                        logger.warning(
+                            "Coverage-only finish failed to persist scenarios for %s: %s",
+                            self.audit_session_id,
+                            scenario_exc,
+                        )
+
                 session.add(audit)
                 session.commit()
                 return {
@@ -201,6 +231,8 @@ class RuntimeScanSession:
                     "completeness_status": completeness_status,
                     "validation_status": evidence_summary.get("validation_status"),
                     "coverage_summary": coverage,
+                    "overall_status": terminal.get("overall_status"),
+                    "health_score": terminal.get("health_score"),
                 }
         except Exception as exc:
             logger.warning(
