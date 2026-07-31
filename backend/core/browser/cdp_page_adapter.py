@@ -181,6 +181,55 @@ def _normalize_js_for_nodriver(script: str, *, arg: Any = None) -> str:
     return s
 
 
+def _decode_nodriver_deep_value(value: Any) -> Any:
+    """Convert CDP deep-serialized values into normal Python types.
+
+    Nodriver's ``tab.evaluate`` defaults to deep serialization. Plain JS objects
+    arrive as ``[[key, value], ...]`` entry lists (not dicts). Nested object /
+    array payloads may also appear as ``{"type": "object"|"array", "value": ...}``.
+    """
+    if isinstance(value, dict):
+        type_ = value.get("type") or value.get("type_")
+        if type_ == "object" and isinstance(value.get("value"), list):
+            return _decode_nodriver_deep_value(value["value"])
+        if type_ == "array" and isinstance(value.get("value"), list):
+            return [_decode_nodriver_deep_value(item) for item in value["value"]]
+        if type_ in {"string", "number", "boolean", "bigint"} and "value" in value:
+            return value["value"]
+        if type_ in {"undefined", "null"}:
+            return None
+        return {str(k): _decode_nodriver_deep_value(v) for k, v in value.items()}
+    if isinstance(value, list):
+        if value and all(
+            isinstance(item, (list, tuple))
+            and len(item) == 2
+            and isinstance(item[0], str)
+            for item in value
+        ):
+            return {
+                str(key): _decode_nodriver_deep_value(item)
+                for key, item in value
+            }
+        return [_decode_nodriver_deep_value(item) for item in value]
+    return value
+
+
+def _parse_evaluate_result(raw: Any) -> Any:
+    """Parse adapter evaluate results (JSON string or deep-serialized value)."""
+    if isinstance(raw, str):
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            return raw
+    return _decode_nodriver_deep_value(raw)
+
+
+def coerce_evaluate_object(value: Any) -> Dict[str, Any]:
+    """Best-effort coerce an evaluate result into a dict for presence checks."""
+    decoded = _parse_evaluate_result(value)
+    return decoded if isinstance(decoded, dict) else {}
+
+
 class CdpPageAdapter:
     """Nodriver tab with a Playwright-like API used by Quick Scan / heal proof."""
 
@@ -352,7 +401,19 @@ class CdpPageAdapter:
         if callable(expression):
             raise TypeError("CdpPageAdapter.evaluate expects a JavaScript string, not a Python callable")
         script = _normalize_js_for_nodriver(str(expression or ""), arg=arg)
-        return await self.tab.evaluate(script)
+        # Nodriver deep-serializes plain objects as [[key, value], ...] lists.
+        # JSON round-trip restores Playwright-like dict/list/primitive results so
+        # quick-scan presence checks (hasAlloy, hasSatellite, …) are not discarded.
+        encoded = (
+            "(() => {\n"
+            f"  const __xdr_v = ({script});\n"
+            "  if (__xdr_v === undefined) return 'null';\n"
+            "  try { return JSON.stringify(__xdr_v); }\n"
+            "  catch (e) { return 'null'; }\n"
+            "})()"
+        )
+        raw = await self.tab.evaluate(encoded)
+        return _parse_evaluate_result(raw)
 
     async def wait_for_function(
         self,

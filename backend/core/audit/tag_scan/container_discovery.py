@@ -46,11 +46,11 @@ ALLOY_SCRIPT_REL_RE = re.compile(
 ADOBE_RESOURCES_RE = re.compile(r"adoberesources\.net|assets\.adobedtm\.com", re.IGNORECASE)
 
 DATASTREAM_RE = re.compile(
-    r"""datastreamId["']?\s*[:=]\s*["']?([a-f0-9-]{8,})""",
+    r"""(?:datastreamId|edgeConfigId)["']?\s*[:=]\s*["']?([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})""",
     re.IGNORECASE,
 )
 ORG_ID_RE = re.compile(
-    r"""orgId["']?\s*[:=]\s*["']?(@?AdobeOrg@[A-F0-9]+)""",
+    r"""orgId["']?\s*[:=]\s*["']([A-Z0-9]{24}@AdobeOrg)""",
     re.IGNORECASE,
 )
 EDGE_DOMAIN_RE = re.compile(

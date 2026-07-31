@@ -84,8 +84,11 @@ EVENT_TYPE_RE = re.compile(
     r"""|["']((?:web\.webinteraction|web\.webpagedetails)\.[A-Za-z0-9_.]+)["']"""
 )
 DE_REF_RE = re.compile(r"""%([^%]{1,160})%""")
+# Word-boundary aware so ``eventType:"..."`` is not misread as ``type``.
 STRING_FIELD_RE = re.compile(
-    r"""["']?(id|name|modulePath|eventKey|method|scope|type|attribute|path)["']?\s*[:=]\s*["']([^"']*)["']""",
+    r"""(?:["'](id|name|modulePath|eventKey|method|scope|type|eventType|attribute|path)["']"""
+    r"""|(?<![A-Za-z0-9_])(id|name|modulePath|eventKey|method|scope|type|eventType|attribute|path))"""
+    r"""\s*[:=]\s*["']([^"']*)["']""",
     re.IGNORECASE,
 )
 CUSTOM_CODE_RE = re.compile(r"custom[-_]?code|customCode", re.IGNORECASE)
@@ -168,8 +171,8 @@ def _settings_summary(settings_literal: str) -> Dict[str, Any]:
     if not settings_literal:
         return summary
     for match in STRING_FIELD_RE.finditer(settings_literal):
-        key = match.group(1)
-        value = match.group(2)
+        key = match.group(1) or match.group(2) or ""
+        value = match.group(3) or ""
         if key in {"modulePath", "id", "name"}:
             continue
         if key and value and key not in summary:
@@ -804,6 +807,17 @@ def parse_launch_build(body: str, *, artifact_url: str = "") -> LaunchParseResul
         result.parse_status = "failed"
         result.warnings.append("empty_launch_build_body")
     elif not result.rule_details:
-        result.parse_status = "partial"
-        result.warnings.append("no_structured_rules_recovered")
+        rules_start = find_assignment_start(text, "rules")
+        rules_lit = (
+            extract_balanced(text, rules_start) if rules_start is not None else None
+        )
+        # Published builds may intentionally ship rules:[] while keeping XDM /
+        # analytics config in dataElements (common on Launch-hosted AEP).
+        if rules_lit == "[]" and (
+            result.data_element_details or result.extensions or result.event_types
+        ):
+            result.parse_status = "complete"
+        else:
+            result.parse_status = "partial"
+            result.warnings.append("no_structured_rules_recovered")
     return result
