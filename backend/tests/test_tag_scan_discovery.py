@@ -42,7 +42,7 @@ SAMPLE_ALLOY_HTML = """
   <script src="https://cdn1.adoberesources.net/alloy/2.19.0/alloy.min.js"></script>
   <script>
     window.alloy = window.alloy || function(){};
-    alloy("configure", { datastreamId: "a1b2c3d4-e5f6-7890-abcd-ef1234567890", orgId: "@AdobeOrg@ABCDEF" });
+    alloy("configure", { datastreamId: "a1b2c3d4-e5f6-7890-abcd-ef1234567890", orgId: "65B229AE5ED637A00A495E96@AdobeOrg" });
   </script>
 </head>
 <body></body>
@@ -127,7 +127,7 @@ class TestStaticHtmlDiscovery:
         alloy = next(a for a in artifacts if a.platform == "aep_standalone")
         assert "alloy.min.js" in alloy.artifact_url
         assert signals["datastream_id"] == "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
-        assert signals["org_id"] == "@AdobeOrg@ABCDEF"
+        assert signals["org_id"] == "65B229AE5ED637A00A495E96@AdobeOrg"
         assert signals["alloy_global_marker"] is True
 
     def test_detects_launch_hosted_aep_signals(self):

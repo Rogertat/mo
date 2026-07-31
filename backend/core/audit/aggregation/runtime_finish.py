@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from core.audit.aggregation.audit_aggregator import aggregate_runtime_audit_result
 from core.audit.coverage.completeness_gate import (
@@ -11,8 +11,166 @@ from core.audit.coverage.completeness_gate import (
     evaluate_page_scan_gate,
 )
 from core.audit.scan_types import SCAN_TYPE_DEEP, SCAN_TYPE_PAGE
+from core.audit.scoring import (
+    calculate_weighted_health_score,
+    count_scenario_statuses,
+    overall_status_from_weighted_score,
+)
 
 logger = logging.getLogger(__name__)
+
+
+def resolve_terminal_overall_status(
+    *,
+    completeness_status: str,
+    health_score: int,
+) -> str:
+    """Map finish-gate + health score to a terminal product overall_status.
+
+    Page/Deep finish must leave RUNNING so the dashboard stops treating the
+    audit as in-progress. Failed completeness stays FAIL; otherwise use the
+    existing weighted-score bands (COMPLETED / WARN / FAIL).
+    """
+    if str(completeness_status or "").strip().lower() == "failed":
+        return "FAIL"
+    return overall_status_from_weighted_score(int(health_score or 0))
+
+
+def apply_terminal_audit_fields(
+    audit: Any,
+    *,
+    scenarios: Sequence[Mapping[str, Any]],
+    completeness_status: str,
+) -> Dict[str, Any]:
+    """Stamp terminal status/health/counts on an audit row (preserves CANCELLED)."""
+    current = str(getattr(audit, "overall_status", "") or "").strip().upper()
+    if current == "CANCELLED":
+        return {
+            "overall_status": "CANCELLED",
+            "health_score": int(getattr(audit, "health_score", 0) or 0),
+            "skipped": True,
+        }
+
+    scenario_list = [dict(row) for row in (scenarios or []) if isinstance(row, Mapping)]
+    weighted = calculate_weighted_health_score(scenario_list)
+    health_score = int(weighted.get("health_score", 0) or 0)
+    counts = count_scenario_statuses(scenario_list)
+    overall_status = resolve_terminal_overall_status(
+        completeness_status=completeness_status,
+        health_score=health_score,
+    )
+
+    audit.overall_status = overall_status
+    audit.health_score = health_score
+    audit.total_scenarios = int(counts["total"])
+    audit.passed_scenarios = int(counts["passed"])
+    audit.failed_scenarios = int(counts["failed"])
+    audit.warning_scenarios = int(counts["warning"])
+
+    recommendations = list(getattr(audit, "recommendations", None) or [])
+    if not recommendations or recommendations == ["Audit in progress..."]:
+        if overall_status == "FAIL":
+            audit.recommendations = ["Audit completed with failures."]
+        elif overall_status == "WARN":
+            audit.recommendations = ["Audit completed with warnings."]
+        else:
+            audit.recommendations = ["Audit completed successfully."]
+
+    category_breakdown = weighted.get("category_scores") or {}
+    if isinstance(category_breakdown, dict) and category_breakdown:
+        technical = dict(getattr(audit, "technical_details", None) or {})
+        technical["category_breakdown"] = category_breakdown
+        audit.technical_details = technical
+        evidence = dict(getattr(audit, "evidence_summary", None) or {})
+        from core.audit.scoring import category_scores_to_percentage_map
+
+        evidence["category_scores"] = category_scores_to_percentage_map(category_breakdown)
+        audit.evidence_summary = evidence
+
+    return {
+        "overall_status": overall_status,
+        "health_score": health_score,
+        "total_scenarios": int(counts["total"]),
+        "skipped": False,
+    }
+
+
+def persist_finish_scenario_rows(
+    session: Any,
+    *,
+    audit_id: int,
+    scenarios: Sequence[Mapping[str, Any]],
+) -> int:
+    """Replace AnalyticsPresenceScenarioDB rows from finish payload (idempotent)."""
+    from sqlmodel import select
+
+    from models import AnalyticsPresenceScenarioDB
+
+    scenario_list = [dict(row) for row in (scenarios or []) if isinstance(row, Mapping)]
+    existing = session.exec(
+        select(AnalyticsPresenceScenarioDB).where(
+            AnalyticsPresenceScenarioDB.audit_id == audit_id
+        )
+    ).all()
+    for row in existing:
+        session.delete(row)
+
+    written = 0
+    for index, scenario_data in enumerate(scenario_list):
+        scenario_id = str(
+            scenario_data.get("scenario_id")
+            or scenario_data.get("id")
+            or f"scenario_{index + 1}"
+        )[:100]
+        title = str(
+            scenario_data.get("scenario_title")
+            or scenario_data.get("title")
+            or scenario_id
+        )[:255]
+        status = str(scenario_data.get("status") or "UNKNOWN")[:20]
+        source_url = str(
+            scenario_data.get("source_url")
+            or scenario_data.get("page_url")
+            or scenario_data.get("url")
+            or ""
+        ).strip()[:500] or None
+        details = scenario_data.get("details")
+        if isinstance(details, str) and len(details) > 1000:
+            details = details[:997] + "..."
+        recommendation = scenario_data.get("recommendation")
+        if isinstance(recommendation, str) and len(recommendation) > 1000:
+            recommendation = recommendation[:997] + "..."
+        evidence = scenario_data.get("evidence")
+        if evidence is not None and not isinstance(evidence, list):
+            evidence = [str(evidence)]
+        filter_key = scenario_data.get("interaction_filter_key")
+        if filter_key is not None:
+            filter_key = str(filter_key)[:32] or None
+        element_metadata = scenario_data.get("element_metadata")
+        if element_metadata is not None and not isinstance(element_metadata, dict):
+            element_metadata = None
+        category = scenario_data.get("category")
+        if category is not None:
+            category = str(category)[:128] or None
+
+        session.add(
+            AnalyticsPresenceScenarioDB(
+                audit_id=audit_id,
+                scenario_id=scenario_id,
+                scenario_title=title,
+                status=status,
+                evidence=evidence,
+                details=details,
+                recommendation=recommendation,
+                source_url=source_url,
+                interaction_filter_key=filter_key,
+                category=category,
+                ui_details=scenario_data.get("ui_details"),
+                element_metadata=element_metadata,
+            )
+        )
+        written += 1
+    return written
 
 
 def map_engine_validation_to_contract(ev_result: Mapping[str, Any]) -> Dict[str, Any]:
@@ -357,15 +515,39 @@ async def finish_runtime_verification(
         evidence_out.pop("live_partial", None)
 
         # Do NOT assign dicts to audit.scenario_results — that attribute is a SQLAlchemy
-        # Relationship[AnalyticsPresenceScenarioDB]. Assigning plain dicts raises:
-        #   AttributeError: 'dict' object has no attribute '_sa_instance_state'
-        # Durable Deep/Page scenarios already live under technical_details.page_collections;
-        # AnalyticsPresenceScenarioDB rows are created by presence/orchestrator paths.
-
+        # Relationship[AnalyticsPresenceScenarioDB]. Persist durable rows via
+        # persist_finish_scenario_rows below; page_collections remain the EV source.
         audit.technical_details = technical_out
         flag_modified(audit, "technical_details")
         audit.evidence_summary = evidence_out
         flag_modified(audit, "evidence_summary")
+
+        scenario_rows = list(data.get("scenario_results") or [])
+        terminal = apply_terminal_audit_fields(
+            audit,
+            scenarios=scenario_rows,
+            completeness_status=completeness_status,
+        )
+        # Re-apply after terminal helper may have merged category fields onto the row.
+        if getattr(audit, "technical_details", None):
+            flag_modified(audit, "technical_details")
+        if getattr(audit, "evidence_summary", None):
+            flag_modified(audit, "evidence_summary")
+
+        if not terminal.get("skipped"):
+            try:
+                persist_finish_scenario_rows(
+                    session,
+                    audit_id=int(audit.id),
+                    scenarios=scenario_rows,
+                )
+            except Exception as scenario_exc:
+                logger.warning(
+                    "Failed to persist finish scenario rows for %s: %s",
+                    audit_session_id,
+                    scenario_exc,
+                )
+
         session.add(audit)
         session.commit()
 
@@ -378,6 +560,8 @@ async def finish_runtime_verification(
             "validation_status": ev_mapped["validation_status"],
             "exact_validation_run": bool(ev_mapped["exact_validation_run"]),
             "exact_validation_pass": ev_mapped.get("exact_validation_pass"),
+            "overall_status": terminal.get("overall_status"),
+            "health_score": terminal.get("health_score"),
             "gate": gate,
             "coverage_summary": coverage,
         }

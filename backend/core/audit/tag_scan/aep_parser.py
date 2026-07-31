@@ -20,14 +20,21 @@ PARSER_VERSION = "aep-1.0"
 
 _AEP_PLATFORMS = frozenset({"aep_launch_hosted", "aep_standalone"})
 
+# Launch Web SDK extension stores the datastream as edgeConfigId; standalone
+# alloy("configure") uses datastreamId. Require UUID-shaped values so schema
+# helper text like `datastreamId:Ar().unique().required()` is ignored.
+_DATASTREAM_UUID = (
+    r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}"
+)
 DATASTREAM_RE = re.compile(
-    r"""datastreamId["']?\s*[:=]\s*["']?([a-f0-9-]{8,})""",
+    rf"""(?:datastreamId|edgeConfigId)["']?\s*[:=]\s*["']?({_DATASTREAM_UUID})""",
     re.IGNORECASE,
 )
 ORG_ID_RE = re.compile(
-    r"""orgId["']?\s*[:=]\s*["']?(@?AdobeOrg@[A-F0-9]+)""",
+    r"""orgId["']?\s*[:=]\s*["']([A-Z0-9]{24}@AdobeOrg)""",
     re.IGNORECASE,
 )
+ORG_ID_BARE_RE = re.compile(r"\b([A-Z0-9]{24}@AdobeOrg)\b")
 EDGE_DOMAIN_RE = re.compile(
     r"""edgeDomain["']?\s*[:=]\s*["']([^"']+)""",
     re.IGNORECASE,
@@ -63,7 +70,7 @@ def parse_aep_deployment(
     """Build an AEP Web SDK assessment from discovery, fetch, and optional Launch parse."""
     warnings: List[str] = []
     artifact_urls: List[str] = []
-    deployment_pattern = _resolve_deployment_pattern(discovery)
+    deployment_pattern = _resolve_deployment_pattern(discovery, launch_parse=launch_parse)
 
     page_signals = _merge_page_signals(discovery)
     datastream_id = str(page_signals.get("datastream_id") or "").strip()
@@ -88,6 +95,17 @@ def parse_aep_deployment(
         datastream_id = datastream_id or _first_signal_value(launch_signals, "datastream_id")
         org_id = org_id or _first_signal_value(launch_signals, "org_id")
         edge_domain = edge_domain or _first_signal_value(launch_signals, "edge_domain")
+
+    # Launch-hosted Web SDK: edgeConfigId/orgId/edgeDomain live in the Launch
+    # build (extension instance settings), not always as page HTML signals.
+    for url, body in _launch_artifact_bodies(fetch_result):
+        if url not in artifact_urls:
+            artifact_urls.append(url)
+        hosted_signals = _extract_config_from_js(body, source_hint="launch_build")
+        config_signals.extend(hosted_signals)
+        datastream_id = datastream_id or _first_signal_value(hosted_signals, "datastream_id")
+        org_id = org_id or _first_signal_value(hosted_signals, "org_id")
+        edge_domain = edge_domain or _first_signal_value(hosted_signals, "edge_domain")
 
     alloy_bodies = _alloy_artifact_bodies(fetch_result)
     for url, body in alloy_bodies:
@@ -122,6 +140,9 @@ def parse_aep_deployment(
             limitations=list(LIMITATIONS),
         )
 
+    if deployment_pattern == "unknown" and _has_alloy_extension(launch_parse):
+        deployment_pattern = "launch_hosted"
+
     parse_status = _resolve_parse_status(
         warnings=warnings,
         config_signals=config_signals,
@@ -153,7 +174,11 @@ def parse_aep_deployment(
     )
 
 
-def _resolve_deployment_pattern(discovery: DiscoveryResult) -> str:
+def _resolve_deployment_pattern(
+    discovery: DiscoveryResult,
+    *,
+    launch_parse: LaunchParseResult | None = None,
+) -> str:
     patterns = [
         artifact.deployment_pattern
         for artifact in discovery.artifacts
@@ -176,6 +201,8 @@ def _resolve_deployment_pattern(discovery: DiscoveryResult) -> str:
             return "standalone"
         if "aep_launch_hosted" in discovery.platforms_detected:
             return "launch_hosted"
+    if _has_alloy_extension(launch_parse):
+        return "launch_hosted"
     return "unknown"
 
 
@@ -234,9 +261,7 @@ def _extract_from_launch_parse(
     config_signals: List[AepConfigSignal] = []
     event_markers: List[AepEventMarker] = []
 
-    alloy_extension = any(
-        "alloy" in finding.value.lower() for finding in launch_parse.extensions
-    )
+    alloy_extension = _has_alloy_extension(launch_parse)
     if alloy_extension:
         config_signals.append(
             AepConfigSignal(
@@ -246,6 +271,17 @@ def _extract_from_launch_parse(
             )
         )
 
+    for finding in launch_parse.org_ids or []:
+        value = str(finding.value or "").strip()
+        if value and ORG_ID_BARE_RE.fullmatch(value):
+            config_signals.append(
+                AepConfigSignal(
+                    signal_type="org_id",
+                    value=value,
+                    source_hint="launch.org_ids",
+                )
+            )
+
     for rule in launch_parse.rule_details:
         if not _rule_uses_alloy(rule):
             continue
@@ -254,9 +290,25 @@ def _extract_from_launch_parse(
         warnings.extend(rule_warnings)
         for action in rule.actions:
             settings = action.settings_summary or {}
-            for key in ("datastreamId", "datastream_id", "orgId", "org_id", "edgeDomain"):
+            for key in (
+                "datastreamId",
+                "datastream_id",
+                "edgeConfigId",
+                "edge_config_id",
+                "orgId",
+                "org_id",
+                "edgeDomain",
+            ):
                 if settings.get(key):
-                    signal_type = key.replace("Id", "_id").lower()
+                    signal_type = {
+                        "datastreamId": "datastream_id",
+                        "datastream_id": "datastream_id",
+                        "edgeConfigId": "datastream_id",
+                        "edge_config_id": "datastream_id",
+                        "orgId": "org_id",
+                        "org_id": "org_id",
+                        "edgeDomain": "edge_domain",
+                    }[key]
                     config_signals.append(
                         AepConfigSignal(
                             signal_type=signal_type,
@@ -265,7 +317,117 @@ def _extract_from_launch_parse(
                         )
                     )
 
+    # Launch-hosted AEP often publishes rules:[] and keeps XDM payloads in
+    # adobe-alloy data elements (xdmObject). That is complete config evidence.
+    if not event_markers:
+        event_markers.extend(_markers_from_launch_data_elements(launch_parse))
+
+    # Last resort: XDM eventType strings recovered as Launch findings.
+    if not event_markers and alloy_extension:
+        for index, finding in enumerate(launch_parse.event_types or []):
+            value = str(finding.value or "").strip()
+            if not value or "web." not in value.lower():
+                continue
+            event_markers.append(
+                AepEventMarker(
+                    marker_id=f"launch_event_type_{index + 1}",
+                    name=value,
+                    xdm_event_type=value,
+                    source="launch_event_type",
+                    artifact_url=launch_parse.artifact_url,
+                    confidence="medium",
+                    disposition="discovered",
+                )
+            )
+
     return config_signals, event_markers, warnings
+
+
+def _markers_from_launch_data_elements(
+    launch_parse: LaunchParseResult,
+) -> List[AepEventMarker]:
+    """Build AEP event markers from adobe-alloy XDM data elements."""
+    markers: List[AepEventMarker] = []
+    for index, data_element in enumerate(launch_parse.data_element_details or []):
+        module_path = str(data_element.module_path or "").lower()
+        if "adobe-alloy" not in module_path:
+            continue
+        if "xdmobject" not in module_path.replace("-", "").replace("_", ""):
+            # Variable / identity DEs are config helpers, not event markers.
+            if "xdm" not in str(data_element.name or "").lower():
+                continue
+        settings = data_element.settings_summary or {}
+        xdm_event_type = _xdm_event_type_from_settings(settings)
+        if not xdm_event_type:
+            continue
+        markers.append(
+            AepEventMarker(
+                marker_id=f"launch_de_{index + 1}",
+                name=data_element.name,
+                xdm_event_type=xdm_event_type,
+                source="launch_data_element",
+                artifact_url=launch_parse.artifact_url,
+                confidence=data_element.confidence or "high",
+                disposition="discovered",
+                settings_summary={
+                    "module_path": data_element.module_path,
+                    **dict(settings),
+                },
+            )
+        )
+    return markers
+
+
+def _extract_config_from_js(body: str, *, source_hint: str) -> List[AepConfigSignal]:
+    """Recover datastream / org / edgeDomain assignments from JS text."""
+    text = body or ""
+    signals: List[AepConfigSignal] = []
+    for regex, signal_type in (
+        (DATASTREAM_RE, "datastream_id"),
+        (ORG_ID_RE, "org_id"),
+        (EDGE_DOMAIN_RE, "edge_domain"),
+    ):
+        match = regex.search(text)
+        if match:
+            value = match.group(1)
+            # Ignore alloy library schema defaults like edgeDomain:Ar().domain()
+            if "(" in value or value.lower() in {"required", "unique"}:
+                continue
+            signals.append(
+                AepConfigSignal(
+                    signal_type=signal_type,
+                    value=value,
+                    source_hint=source_hint,
+                )
+            )
+    if not any(s.signal_type == "org_id" for s in signals):
+        bare = ORG_ID_BARE_RE.search(text)
+        if bare:
+            signals.append(
+                AepConfigSignal(
+                    signal_type="org_id",
+                    value=bare.group(1),
+                    source_hint=source_hint,
+                )
+            )
+    return signals
+
+
+def _has_alloy_extension(launch_parse: LaunchParseResult | None) -> bool:
+    if launch_parse is None:
+        return False
+    return any("alloy" in finding.value.lower() for finding in launch_parse.extensions)
+
+
+def _launch_artifact_bodies(fetch_result: FetchResult) -> List[Tuple[str, str]]:
+    bodies: List[Tuple[str, str]] = []
+    for artifact in fetch_result.artifacts:
+        if artifact.platform not in {"adobe_launch", "adobe_dtm"}:
+            continue
+        if artifact.status != "fetched" or not artifact.body:
+            continue
+        bodies.append((artifact.url, artifact.body))
+    return bodies
 
 
 def _extract_from_alloy_script(
@@ -274,24 +436,11 @@ def _extract_from_alloy_script(
     artifact_url: str,
 ) -> Tuple[List[AepConfigSignal], List[AepEventMarker], List[str]]:
     warnings: List[str] = []
-    config_signals: List[AepConfigSignal] = []
+    config_signals: List[AepConfigSignal] = _extract_config_from_js(
+        body, source_hint="alloy_script"
+    )
     event_markers: List[AepEventMarker] = []
     text = body or ""
-
-    for regex, signal_type in (
-        (DATASTREAM_RE, "datastream_id"),
-        (ORG_ID_RE, "org_id"),
-        (EDGE_DOMAIN_RE, "edge_domain"),
-    ):
-        match = regex.search(text)
-        if match:
-            config_signals.append(
-                AepConfigSignal(
-                    signal_type=signal_type,
-                    value=match.group(1),
-                    source_hint="alloy_script",
-                )
-            )
 
     if RUNTIME_PROOF_RE.search(text) and not DATASTREAM_RE.search(text):
         warnings.append("runtime_endpoint_reference_without_full_config")
@@ -345,9 +494,7 @@ def _extract_from_alloy_script(
         )
 
     opaque_blocks = [
-        block
-        for block in send_event_blocks
-        if not XDM_EVENT_TYPE_RE.search(block)
+        block for block in send_event_blocks if not XDM_EVENT_TYPE_RE.search(block)
     ]
     for index, _block in enumerate(opaque_blocks):
         event_markers.append(
@@ -434,7 +581,7 @@ def _xdm_event_type_from_settings(settings: Dict[str, Any]) -> str:
         value = xdm.get("eventType") or xdm.get("Type")
         if value:
             return str(value)
-    for key in ("eventType", "Type"):
+    for key in ("eventType", "Type", "type"):
         value = str(settings.get(key) or "").strip()
         if value and value.lower() not in {"other", "web"} and "." in value:
             return value
