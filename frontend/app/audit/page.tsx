@@ -1083,6 +1083,8 @@ export default function AuditPage() {
             depth={auditDepth}
             auditSessionId={currentAuditSessionId || undefined}
             auditId={currentAuditId || undefined}
+            auditType={chosenAuditType || activePlatform || undefined}
+            interactionScope={diagnosisInteractionScope}
             onViewLiveResults={currentAuditSessionId ? handleViewLiveResults : undefined}
             onBack={handleBackToDashboard}
           />

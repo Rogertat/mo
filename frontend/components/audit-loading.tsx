@@ -20,7 +20,13 @@ import {
 } from "@/components/ui/alert-dialog"
 import { cn } from "@/lib/utils"
 import { TrueMeasureBrandLockup } from "@/components/true-measure-brand-lockup"
-import { STATIC_AUDIT_LOGS } from "@/lib/static-audit-logs"
+import {
+  buildCustomerFacingAuditLogs,
+  resolveAuditLogPlatformLabel,
+  visibleCustomerLogCount,
+} from "@/lib/static-audit-logs"
+import { readActiveAuditSession } from "@/lib/active-audit-session"
+import { getFilterKeyLabelSync } from "@/lib/audit-interaction-filter-taxonomy"
 
 /** Latest URL counters from audit log rows (engine writes these in `data`). */
 function extractLatestUrlStatsFromRawLogs(serverLogs: unknown[]): {
@@ -248,6 +254,10 @@ interface AuditLoadingProps {
   readonly depth?: string
   readonly auditSessionId?: string
   readonly auditId?: number
+  /** Platform being diagnosed (Adobe Launch / GTM / AEP). */
+  readonly auditType?: string
+  /** Interaction filter keys selected for this diagnosis. */
+  readonly interactionScope?: readonly string[]
   /** Navigate to the Diagnostic Score / Results page to watch results stream in live. */
   readonly onViewLiveResults?: () => void
   /** Return to the audit module dashboard (/audit). */
@@ -299,7 +309,15 @@ function getTimeBasedProgressCeiling(startedAt: number, expectedMs: number): num
   return Math.min(97, Math.round(ceiling))
 }
 
-export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLiveResults, onBack }: AuditLoadingProps) {
+export function AuditLoading({
+  depth = "10",
+  auditSessionId,
+  auditId,
+  auditType,
+  interactionScope,
+  onViewLiveResults,
+  onBack,
+}: AuditLoadingProps) {
   const [searchParams] = useSearchParams()
   // Format a date/time in UTC consistently across browsers
   const fmtUtc = (d?: string | number | Date) =>
@@ -314,7 +332,8 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
     return Math.floor(parsed)
   }, [searchParams])
   const hasManualMultiUrlInput = (manualUrlCount ?? 0) > 1
-  const [logs, setLogs] = useState<string[]>([])
+  // Customer-facing status notes only (cancel / retry). Engine logs stay hidden.
+  const [statusNotes, setStatusNotes] = useState<string[]>([])
   const [progress, setProgress] = useState<number>(0)
   const [activity, setActivity] = useState<string>("Auditing")
   const [progressStage, setProgressStage] = useState<string>("")
@@ -330,8 +349,8 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
   const [isCancelled, setIsCancelled] = useState<boolean>(false)
   const [showCancelDialog, setShowCancelDialog] = useState<boolean>(false)
   const [isRetryingPages, setIsRetryingPages] = useState<boolean>(false)
+  const [staticReveal, setStaticReveal] = useState(7)
   const pollingRef = useRef<NodeJS.Timeout | null>(null)
-  const staticLogIndexRef = useRef(0)
   const lastLogIndexRef = useRef(0)
   const currentProgressRef = useRef(0)
   const backendProgressStateRef = useRef<{ valid: boolean; ts: number }>({
@@ -340,9 +359,8 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
   })
   const totalUrlsRef = useRef(1)
   const completedUrlsRef = useRef(0)
-  const logsRef = useRef<string[]>([])
   const scrollAreaRef = useRef<HTMLDivElement | null>(null)
-  const delayedLogTimersRef = useRef<ReturnType<typeof setTimeout>[]>([])
+  const revealedAtRef = useRef<string[]>([])
   const completionHandledRef = useRef(false)
   const analysisCompleteRef = useRef(false)
   const auditStartedAtRef = useRef(Date.now())
@@ -353,6 +371,102 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
   const progressStorageKey = auditSessionId
     ? `xelera:audit-loading-progress:${auditSessionId}`
     : null
+
+  const resolvedAuditType = useMemo(() => {
+    const fromProp = String(auditType || "").trim()
+    if (fromProp) return fromProp
+    const fromUrl = String(searchParams.get("auditType") || "").trim()
+    if (fromUrl) return fromUrl
+    return String(readActiveAuditSession()?.auditType || "adobe_launch").trim()
+  }, [auditType, searchParams])
+
+  const resolvedInteractionScope = useMemo(() => {
+    if (interactionScope && interactionScope.length > 0) {
+      return interactionScope.map((v) => String(v || "").trim()).filter(Boolean)
+    }
+    const fromUrl = String(searchParams.get("interactionScope") || "")
+      .split(",")
+      .map((v) => v.trim())
+      .filter(Boolean)
+    if (fromUrl.length > 0) return fromUrl
+    return readActiveAuditSession()?.interactionScope || []
+  }, [interactionScope, searchParams])
+
+  const interactionLabels = useMemo(
+    () =>
+      resolvedInteractionScope.map((key) => {
+        const label = getFilterKeyLabelSync(key)
+        if (label && label !== key) return label
+        return key
+          .split("_")
+          .filter(Boolean)
+          .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+          .join(" ")
+      }),
+    [resolvedInteractionScope]
+  )
+
+  const platformLabel = useMemo(
+    () => resolveAuditLogPlatformLabel(resolvedAuditType),
+    [resolvedAuditType]
+  )
+
+  const customerLogScript = useMemo(
+    () =>
+      buildCustomerFacingAuditLogs({
+        platformLabel,
+        totalPages: plannedTotalResolved
+          ? Math.max(1, totalUrls)
+          : Math.max(
+              1,
+              hasManualMultiUrlInput ? manualUrlCount ?? 1 : initialTotalUrlsFromDepth(depthKey)
+            ),
+        interactionLabels,
+      }),
+    [
+      platformLabel,
+      plannedTotalResolved,
+      totalUrls,
+      hasManualMultiUrlInput,
+      manualUrlCount,
+      depthKey,
+      interactionLabels,
+    ]
+  )
+
+  const isAuditCompleteView =
+    activity === "Completed" || (progress >= 100 && !isCancelled)
+
+  const visibleCount = visibleCustomerLogCount({
+    totalLines: customerLogScript.length,
+    progress,
+    completedPages: completedUrls,
+    totalPages: Math.max(1, totalUrls),
+    isComplete: isAuditCompleteView,
+    isCancelled,
+  })
+
+  const effectiveVisibleCount = Math.min(
+    customerLogScript.length,
+    Math.max(visibleCount, staticReveal)
+  )
+
+  useEffect(() => {
+    if (revealedAtRef.current.length >= effectiveVisibleCount) return
+    const next = revealedAtRef.current.slice()
+    while (next.length < effectiveVisibleCount) {
+      next.push(fmtUtc())
+    }
+    revealedAtRef.current = next
+  }, [effectiveVisibleCount])
+
+  const displayLogs = [
+    ...customerLogScript
+      .slice(0, effectiveVisibleCount)
+      .map((line, index) => `[${revealedAtRef.current[index] || fmtUtc()}] ${line}`),
+    ...statusNotes,
+  ]
+
   const shouldClampToSinglePage = (resolvedTotal?: number) => {
     if (!isSinglePageScope) return false
     if (hasManualMultiUrlInput) return false
@@ -432,20 +546,20 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
       const response = await AuditApiService.retryFailedPages(auditSessionId)
       const count = Number(response.count ?? response.requeued?.length ?? 0)
       if (response.status === "unavailable") {
-        setLogs((prev) => [
+        setStatusNotes((prev) => [
           ...prev,
           `[${fmtUtc()}] Retry unavailable — durable Deep Scan orchestration is not enabled`,
         ])
         setActivity("Retry unavailable")
       } else if (count > 0) {
         setPagesNeedingRetry(0)
-        setLogs((prev) => [
+        setStatusNotes((prev) => [
           ...prev,
           `[${fmtUtc()}] Requeued ${count} failed page(s) for retry`,
         ])
         setActivity("Checking pages")
       } else {
-        setLogs((prev) => [
+        setStatusNotes((prev) => [
           ...prev,
           `[${fmtUtc()}] No failed pages were available to retry`,
         ])
@@ -453,7 +567,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
       }
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : "Unknown error occurred"
-      setLogs((prev) => [
+      setStatusNotes((prev) => [
         ...prev,
         `[${fmtUtc()}] Failed to retry pages: ${errorMessage}`,
       ])
@@ -483,7 +597,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
       
       setIsCancelled(true)
       setActivity("Audit cancelled")
-      setLogs(prev => [...prev, `[${fmtUtc()}] 🛑 Audit cancelled by user`])
+      setStatusNotes(prev => [...prev, `[${fmtUtc()}] Audit cancelled by user`])
       
       // Stop polling
       if (pollingRef.current) {
@@ -516,7 +630,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
       })
       
       const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred'
-      setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ❌ Failed to cancel audit: ${errorMessage}`])
+      setStatusNotes(prev => [...prev, `[${new Date().toLocaleTimeString()}] Failed to cancel audit: ${errorMessage}`])
       setIsCancelling(false)
       
       // Show error to user
@@ -656,46 +770,18 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
     completedUrlsRef.current = completedUrls
   }, [completedUrls])
 
-  useEffect(() => {
-    logsRef.current = logs
-  }, [logs])
+  // Engine logs are kept only for progress math — never shown in the Audit Log panel.
+  const engineLogsRef = useRef<string[]>([])
 
-  // Helper function to create delayed log update
-    const createDelayedLogUpdate = (logLine: string, delay: number) => {
-      const timerId = setTimeout(() => {
-      setLogs(prevLogs => [...prevLogs, logLine])
-      }, delay)
-      delayedLogTimersRef.current.push(timerId)
-    }
-
-  // Helper function to add logs with streaming effect
-    const addLogsWithDelay = (newLogs: string[]) => {
-      if (newLogs.length === 0) return
-    
-      newLogs.forEach((logLine, index) => {
-        createDelayedLogUpdate(logLine, index * 300)
-      })
-    }
-
-  // Helper: Format logs with timestamps (include level/url, keep JSON details for optional display)
+  // Helper: Format logs with timestamps (used for progress parsing only)
     const formatLogs = (logs: any[]): string[] => {
       return logs.map((log: any) => {
         const timestamp = log.timestamp ? fmtUtc(log.timestamp) : fmtUtc()
         const level = (log.level || '').toString().toUpperCase()
         const lvl = level ? `${level} ` : ''
         const url = log.url ? ` (${log.url})` : ''
-        const data = log.data ? ` | data=${safeStringify(log.data)}` : ''
-        return `[${timestamp}] ${lvl}${log.message}${url}${data}`
+        return `[${timestamp}] ${lvl}${log.message}${url}`
       })
-    }
-
-    // Helper: stringify without crashing on circular values
-    const safeStringify = (val: any) => {
-      try {
-        return JSON.stringify(val)
-      } catch {
-        return String(val)
-      }
     }
 
     // Helper: Update progress from formatted logs
@@ -729,6 +815,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
         const serverLogs = logData.logs || []
 
         const allFormattedLogs = formatLogs(serverLogs)
+        engineLogsRef.current = allFormattedLogs
 
         analysisCompleteRef.current = serverLogs.some((log: { message?: string }) =>
           String(log?.message || "").toLowerCase().includes("all analysis complete")
@@ -788,12 +875,12 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
           }
         }
 
-        if (serverLogs.length <= lastLogIndexRef.current) return
-        
-        const delta = serverLogs.slice(lastLogIndexRef.current)
-        const formatted = formatLogs(delta)
-        addLogsWithDelay(formatted)
-        lastLogIndexRef.current = serverLogs.length
+        // Advance customer log reveal with server activity, but never show engine lines.
+        if (serverLogs.length > lastLogIndexRef.current) {
+          const delta = serverLogs.length - lastLogIndexRef.current
+          setStaticReveal((prev) => prev + Math.max(1, Math.min(3, delta)))
+          lastLogIndexRef.current = serverLogs.length
+        }
       } catch (error) {
         console.error('Error fetching logs:', error)
       }
@@ -1028,7 +1115,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
     const normalizedBackend = Number.isFinite(backendProgress) && backendProgress >= 0
       ? (backendProgress >= 100 ? 100 : Math.min(92, Math.round(backendProgress)))
       : null
-    const logProgress = calculateProgressFromLogs(logsRef.current)
+    const logProgress = calculateProgressFromLogs(engineLogsRef.current)
 
     // Multi-page audits: blend page counters with log/backend signals so intra-page work still moves the bar.
     if (hasUrlCounters && tUrls > 1) {
@@ -1297,7 +1384,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
   // Debug log before return
   console.log('Rendering AuditLoading. Current progress state:', progress, 'Activity:', activity)
 
-  // Auto-scroll to bottom when logs update
+  // Auto-scroll to bottom when customer-facing logs update
   useEffect(() => {
     if (scrollAreaRef.current) {
       // Try to find the Radix ScrollArea viewport first
@@ -1309,7 +1396,16 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
         scrollAreaRef.current.scrollTop = scrollAreaRef.current.scrollHeight
       }
     }
-  }, [logs])
+  }, [displayLogs.length])
+
+  // Keep revealing customer-safe log lines while the audit runs (even if engine logs are empty).
+  useEffect(() => {
+    if (!auditSessionId || isCancelled || isAuditCompleteView) return
+    const timer = setInterval(() => {
+      setStaticReveal((prev) => prev + 1)
+    }, 1600)
+    return () => clearInterval(timer)
+  }, [auditSessionId, isCancelled, isAuditCompleteView])
 
   const enforceSinglePageCounters =
     isSinglePageScope &&
@@ -1420,11 +1516,15 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
           <h3 className="text-sm font-semibold text-gray-700 mb-3">Audit Log</h3>
           <ScrollArea ref={scrollAreaRef} className="h-64 rounded-lg border bg-gray-50 p-4">
             <div className="space-y-1 font-mono text-xs">
-              {logs.map((log, index) => (
-                <div key={`log-${index}-${log.substring(0, 30)}`} className="text-gray-700">
-                  {log}
-                </div>
-              ))}
+              {displayLogs.length === 0 ? (
+                <div className="text-gray-500">Preparing diagnosis log...</div>
+              ) : (
+                displayLogs.map((log, index) => (
+                  <div key={`log-${index}-${log.substring(0, 40)}`} className="text-gray-700">
+                    {log}
+                  </div>
+                ))
+              )}
             </div>
           </ScrollArea>
         </div>
