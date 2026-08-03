@@ -116,6 +116,10 @@ const router = createBrowserRouter([
       },
       { path: "settings", lazy: lazyPage(() => import("@/app/settings/page")) },
       {
+        path: "settings/interactions",
+        lazy: lazyPage(() => import("@/app/settings/interactions/page")),
+      },
+      {
         path: "settings/white-labeling",
         lazy: lazyPage(() => import("@/app/settings/white-labeling/page")),
       },

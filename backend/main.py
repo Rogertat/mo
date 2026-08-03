@@ -138,6 +138,7 @@ adobe_aep_routes = _import_controller("adobe_aep_controller")
 app_integration_routes = _import_controller("app_integration_controller")
 white_label_routes = _import_controller("white_label_controller")
 audit_interaction_filter_routes = _import_controller("audit_interaction_filter_controller")
+interaction_management_routes = _import_controller("interaction_management_controller")
 autotag_routes = _import_controller("autotag_controller")
 base_routes = _import_controller("base_controller")
 deploy_credentials_routes = _import_controller("deploy_credentials_controller")
@@ -742,6 +743,11 @@ async def startup_scheduler_event():
             filter_inserted = bootstrap_audit_interaction_filters()
             if filter_inserted:
                 logger.info("Seeded %s audit interaction filter rows", filter_inserted)
+            from core.interaction_management import bootstrap_interaction_management
+
+            management_inserted = bootstrap_interaction_management()
+            if management_inserted:
+                logger.info("Seeded %s interaction management rows", management_inserted)
             blueprint_inserted = bootstrap_tracking_blueprint_registry()
             if blueprint_inserted:
                 logger.info("Seeded %s tracking blueprint rows", blueprint_inserted)
@@ -982,6 +988,7 @@ if routers_available:
         autotag_routes,
         heal_interaction_routes,
         audit_interaction_filter_routes,
+        interaction_management_routes,
         tracking_blueprint_routes,
         diagnosis_routes,
         deploy_credentials_routes,

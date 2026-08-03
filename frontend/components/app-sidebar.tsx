@@ -1,6 +1,6 @@
 "use client"
 
-import { Settings, Home, Menu, FileSearch, ClipboardCheck, Blocks, CalendarDays } from "lucide-react"
+import { Settings, Home, Menu, FileSearch, ClipboardCheck, Blocks, CalendarDays, MousePointerClick } from "lucide-react"
 import { Link, useLocation } from "react-router-dom"
 import { useState, useEffect, useCallback } from "react"
 
@@ -141,6 +141,16 @@ export function AppSidebar() {
       icon: Blocks,
       matchPaths: ["/configuration"],
     },
+    ...(isAdmin
+      ? [
+          {
+            title: "Interaction Management",
+            url: "/settings/interactions",
+            icon: MousePointerClick,
+            matchPaths: ["/settings/interactions"],
+          },
+        ]
+      : []),
     {
       title: "Settings",
       url: "/settings",
@@ -155,6 +165,10 @@ export function AppSidebar() {
     }
     // Keep Audit inactive on Schedule (and other sibling routes).
     if (item.url === "/audit" && pathname.startsWith("/schedule")) {
+      return false
+    }
+    // Keep Settings inactive on Interaction Management (sibling under /settings).
+    if (item.url === "/settings" && pathname.startsWith("/settings/interactions")) {
       return false
     }
     return item.matchPaths.some((matchPath) => {
