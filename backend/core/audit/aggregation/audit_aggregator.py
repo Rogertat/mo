@@ -216,6 +216,14 @@ def aggregate_runtime_audit_result(
     evidence["coverage_summary"] = coverage
     evidence["completeness_status"] = str(coverage.get("completeness_status") or "partial")
     evidence["validation_status"] = validation_status
+    from core.audit.coverage.stamp import apply_classic_page_count_fields
+
+    apply_classic_page_count_fields(
+        evidence,
+        declared=int(coverage.get("urls_declared") or 0),
+        checked=int(coverage.get("urls_checked") or coverage.get("urls_completed") or 0),
+        failed=int(coverage.get("urls_failed") or 0),
+    )
     result["technical_details"] = technical
     result["evidence_summary"] = evidence
     return result

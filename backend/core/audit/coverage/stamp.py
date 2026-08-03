@@ -36,6 +36,10 @@ def coverage_counts_from_audit(audit: Any) -> tuple[int, int, int, int]:
             0,
         )
     if declared <= 0:
+        coverage = evidence.get("coverage_summary") or technical.get("coverage_summary") or {}
+        if isinstance(coverage, dict):
+            declared = _as_int(coverage.get("urls_declared"), 0)
+    if declared <= 0:
         declared = 1  # single-page fallback
 
     checked = len(successful) if isinstance(successful, list) and successful else 0
@@ -52,6 +56,29 @@ def coverage_counts_from_audit(audit: Any) -> tuple[int, int, int, int]:
 
     skipped = max(0, declared - checked - failed_count)
     return declared, checked, failed_count, skipped
+
+
+def apply_classic_page_count_fields(
+    evidence: dict[str, Any],
+    *,
+    declared: int,
+    checked: Optional[int] = None,
+    failed: Optional[int] = None,
+) -> dict[str, Any]:
+    """Mirror URL coverage counts into classic evidence page-count fields.
+
+    CDP Page/Deep finish historically only wrote ``coverage_summary.urls_*``.
+    Results UI and exports still read ``requested_pages`` / ``total_pages_scanned``.
+    """
+    declared_n = max(0, _as_int(declared, 0))
+    if declared_n > 0:
+        evidence["requested_pages"] = declared_n
+        evidence["total_pages_scanned"] = declared_n
+    if checked is not None:
+        evidence["successfully_analyzed_pages"] = max(0, _as_int(checked, 0))
+    if failed is not None:
+        evidence["failed_pages"] = max(0, _as_int(failed, 0))
+    return evidence
 
 
 def stamp_runtime_scan_metadata(
@@ -131,6 +158,12 @@ def _stamp_runtime_scan_metadata_legacy(
             evidence_summary["scan_type"] = scan_type
             evidence_summary["coverage_summary"] = coverage
             evidence_summary["completeness_status"] = coverage["completeness_status"]
+            apply_classic_page_count_fields(
+                evidence_summary,
+                declared=declared,
+                checked=checked,
+                failed=failed_count,
+            )
             evidence_summary.pop("live_partial", None)
             audit.evidence_summary = evidence_summary
             flag_modified(audit, "evidence_summary")

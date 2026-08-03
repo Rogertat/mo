@@ -200,7 +200,20 @@ def build_export_data(
         if (getattr(s, "scenario_id", None) or "") not in EXCEL_EXCLUDED_AEP_SCENARIO_IDS
     ]
     evidence_summary = audit.evidence_summary or {}
-    total_pages_scanned = evidence_summary.get("total_pages_scanned") or 0
+    technical_details = audit.technical_details or {}
+    coverage_summary = (
+        evidence_summary.get("coverage_summary")
+        or technical_details.get("coverage_summary")
+        or {}
+    )
+    requested_urls = technical_details.get("requested_urls") or []
+    total_pages_scanned = (
+        evidence_summary.get("total_pages_scanned")
+        or evidence_summary.get("requested_pages")
+        or (coverage_summary.get("urls_declared") if isinstance(coverage_summary, dict) else None)
+        or (len(requested_urls) if isinstance(requested_urls, list) and requested_urls else 0)
+        or 0
+    )
     total_issues_found = evidence_summary.get("total_issues_found") or 0
     all_issues = evidence_summary.get("all_issues") or []
 
@@ -208,7 +221,6 @@ def build_export_data(
     analyzed_urls = sorted(pages_by_url.keys())
 
     # Add failed URLs to pages_by_url so all attempted URLs appear in report
-    technical_details = audit.technical_details or {}
     aep_org_id = None
     alloy_versions = None
     try:

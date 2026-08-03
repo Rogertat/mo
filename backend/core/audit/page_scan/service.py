@@ -349,6 +349,12 @@ class PageScanService:
                     "page_scan_disclaimer",
                     "Selected pages only — this is not a full-site Deep Scan.",
                 )
+                from core.audit.coverage.stamp import apply_classic_page_count_fields
+
+                apply_classic_page_count_fields(
+                    evidence,
+                    declared=len(requested_urls) if requested_urls else 1,
+                )
                 audit.evidence_summary = evidence
                 flag_modified(audit, "evidence_summary")
                 session.add(audit)
