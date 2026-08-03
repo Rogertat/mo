@@ -367,8 +367,14 @@ def _cdp_control_metadata(
     heading: str = "",
 ) -> Dict[str, Any]:
     """Build element_metadata for CDP scenarios, including heal-ready CSS selector."""
-    label = name or str(control.get("text") or "").strip()
-    section_heading = heading or str(control.get("heading") or "").strip()
+    label = name or str(control.get("text") or control.get("aria_label") or "").strip()
+    section_heading = (
+        heading
+        or str(control.get("heading") or "").strip()
+        or str(control.get("section_heading") or "").strip()
+        or str(control.get("nearest_heading") or "").strip()
+        or str(control.get("card_context") or "").strip()
+    )
     selector = str(control.get("selector") or "").strip()
     meta: Dict[str, Any] = {
         "control_label": label,
@@ -377,6 +383,15 @@ def _cdp_control_metadata(
         "tag": str(control.get("tag") or ""),
         "href": str(control.get("href") or ""),
     }
+    card_context = str(control.get("card_context") or "").strip()
+    if card_context and card_context != section_heading:
+        meta["card_context"] = card_context
+    nearest = str(control.get("nearest_heading") or "").strip()
+    if nearest and nearest != section_heading:
+        meta["nearest_heading"] = nearest
+    placement_id = str(control.get("placement_id") or "").strip()
+    if placement_id:
+        meta["placement_id"] = placement_id
     if selector:
         meta["selector"] = selector
         meta["selector_unique"] = True

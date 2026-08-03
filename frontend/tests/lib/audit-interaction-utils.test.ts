@@ -177,7 +177,7 @@ describe("audit-interaction-utils", () => {
     )
     expect(enriched.interactionType).toBe("Unclassified")
     expect(enriched.interaction).toBe("scroll")
-    expect(enriched.metadata).toBe("Not Applicable")
+    expect(enriched.metadata).toBe("page is https://example.com/page")
     expect(enriched.technicalFixAvailable).toBe(false)
     expect(enriched.technicalFix).toBe("")
   })
@@ -727,11 +727,14 @@ describe("audit-interaction-utils", () => {
       buildScopedInteractionMetadataSummary(
         {
           scenario_id: "scroll_depth_tracking",
+          interaction_filter_key: "scroll",
           element_metadata: { control_label: "Scroll depth" },
+          source_url: "https://example.com/about",
         },
-        "Vertical scroll"
+        "Vertical scroll",
+        "https://example.com/about"
       )
-    ).toBe("Not Applicable")
+    ).toBe("page is https://example.com/about")
   })
 
   it("enrichAuditRow uses scoped metadata rules for aep_websdk audits", () => {
@@ -927,7 +930,7 @@ describe("audit-interaction-utils", () => {
     expect(enriched.interaction).toBe("cta_click")
   })
 
-  it("enrichAuditRow shows not applicable for non-scoped GTM interactions", () => {
+  it("enrichAuditRow shows page URL for scroll interactions", () => {
     const enriched = enrichAuditRow(
       {
         scenario_id: "scroll_depth_tracking",
@@ -941,10 +944,10 @@ describe("audit-interaction-utils", () => {
       "gtm",
       "Dark Data"
     )
-    expect(enriched.metadata).toBe("Not Applicable")
+    expect(enriched.metadata).toBe("page is https://example.com/")
   })
 
-  it("enrichAuditRow shows not applicable for non-button/form AEP interactions", () => {
+  it("enrichAuditRow shows page URL for AEP scroll interactions", () => {
     const enriched = enrichAuditRow(
       {
         scenario_id: "scroll_depth_tracking",
@@ -958,7 +961,7 @@ describe("audit-interaction-utils", () => {
       "aep_websdk",
       "Dark Data"
     )
-    expect(enriched.metadata).toBe("Not Applicable")
+    expect(enriched.metadata).toBe("page is https://example.com/")
   })
 
   it("builds button_click_tracking metadata from a single tag context (not all CTAs)", () => {
@@ -975,7 +978,7 @@ describe("audit-interaction-utils", () => {
     expect(md).not.toContain("→")
   })
 
-  it("Adobe Launch metadata is Not Applicable for scroll rows", () => {
+  it("Adobe Launch metadata shows page URL for scroll rows", () => {
     const enriched = enrichAuditRow(
       {
         scenario_id: "scroll_depth_tracking",
@@ -990,7 +993,59 @@ describe("audit-interaction-utils", () => {
       "adobe_launch",
       "Mistracked"
     )
-    expect(enriched.metadata).toBe("Not Applicable")
+    expect(enriched.metadata).toBe("page is https://example.com/page")
+  })
+
+  it("Adobe Launch metadata shows page URL for page load rows", () => {
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "adobe_page_view",
+        scenario_title: "Adobe Analytics Page Load",
+        category: "Page Lifecycle",
+        status: "FAIL",
+        interaction_filter_key: "page_load",
+        details: "No Adobe Analytics page view beacon observed after load.",
+      },
+      "https://xerabankaep.xerago.com/index.html",
+      [],
+      "launch",
+      "Dark Data"
+    )
+    expect(enriched.metadata).toBe("page is https://xerabankaep.xerago.com/index.html")
+  })
+
+  it("click metadata includes surrounding section/context around the CTA", () => {
+    expect(
+      buildScopedInteractionMetadataSummary(
+        {
+          scenario_id: "cdp_launch_text_link",
+          interaction_filter_key: "text_link",
+          element_metadata: {
+            control_label: "Savings Account",
+            card_context: "Personal Banking Products",
+            placement_id: "hero",
+          },
+        },
+        "Text link click"
+      )
+    ).toBe("cta is Savings Account section is Personal Banking Products placement is Hero")
+  })
+
+  it("form metadata prefers form_name", () => {
+    expect(
+      buildScopedInteractionMetadataSummary(
+        {
+          scenario_id: "aep_form_start_1",
+          interaction_filter_key: "form",
+          element_metadata: {
+            form_name: "Open Account",
+            control_label: "Form 1",
+            section_heading: "Get Started",
+          },
+        },
+        "Form"
+      )
+    ).toBe("form is Open Account section is Get Started")
   })
 
   it("Adobe Launch metadata keeps button tag context only", () => {
