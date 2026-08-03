@@ -4018,6 +4018,27 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     []
   )
 
+  /** Sync Auto Heal status from backend after rollback (same path as post-heal). */
+  const refreshHealRecordsFromBackend = React.useCallback(
+    async (pid: number) => {
+      try {
+        const res = await getAutotagByProject(pid)
+        if (deployPlatform === "aep_websdk") {
+          setHealRecords(mergeAepHealRecordsFromBackend(pid, res))
+        } else if (deployPlatform === "gtm") {
+          setHealRecords(mergeHealRecordsFromBackend(pid, res))
+        } else if (deployPlatform === "adobe_launch") {
+          setHealRecords(mergeAdobeHealRecordsFromBackend(pid, res))
+        } else {
+          setHealRecords(readHealRecords(pid))
+        }
+      } catch {
+        setHealRecords(readHealRecords(pid))
+      }
+    },
+    [deployPlatform]
+  )
+
   const handleToolbarRollBack = React.useCallback(() => {
     openBulkRollbackConfirm(getSelectedRollbackStorageKeys())
   }, [getSelectedRollbackStorageKeys, openBulkRollbackConfirm])
@@ -4220,8 +4241,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           if (warnings.length > 0) {
             setRollbackProgressWarning(warnings[0])
           }
+          await refreshHealRecordsFromBackend(pid)
         } else {
           setRollbackPhase("error")
+          // Still sync — some impl groups may have finalized successfully.
+          await refreshHealRecordsFromBackend(pid)
         }
       } finally {
         setRollingBackRowKey(null)
@@ -4299,8 +4323,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           setPendingBulkRollbackKeys(null)
           setPendingRollbackKey(null)
           setPendingRollback(null)
+          await refreshHealRecordsFromBackend(pid)
         } else {
           setAepRollbackPhase("error")
+          await refreshHealRecordsFromBackend(pid)
         }
       } finally {
         setRollingBackRowKey(null)
@@ -4365,8 +4391,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         setPendingBulkRollbackKeys(null)
         setPendingRollbackKey(null)
         setPendingRollback(null)
+        await refreshHealRecordsFromBackend(pid)
       } else {
         setRollbackPhase("error")
+        await refreshHealRecordsFromBackend(pid)
       }
     } finally {
       setRollingBackRowKey(null)
@@ -4383,6 +4411,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     pendingRollbackKey,
     projectId,
     refreshDeployRequests,
+    refreshHealRecordsFromBackend,
     rollingBackRowKey,
   ])
 

@@ -370,6 +370,9 @@ export interface AuditDashboardResponse {
   page?: number
   page_size?: number
   total_pages?: number
+  total_records?: number
+  has_next?: boolean
+  has_previous?: boolean
   summary?: {
     completed?: number
     completed_this_month?: number

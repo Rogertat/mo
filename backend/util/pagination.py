@@ -40,9 +40,13 @@ def pagination_meta(
     total = max(0, int(total_count))
     size = max(1, int(page_size))
     total_pages = max(1, (total + size - 1) // size) if total else 1
+    safe_page = int(page)
     return {
         "count": total,
-        "page": int(page),
+        "total_records": total,
+        "page": safe_page,
         "page_size": size,
         "total_pages": total_pages,
+        "has_next": safe_page < total_pages,
+        "has_previous": safe_page > 1 and total > 0,
     }
