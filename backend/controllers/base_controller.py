@@ -4988,21 +4988,9 @@ def get_analytics_presence_audit_summary(db: Session = Depends(get_db)):
 
 def _clean_audit_dashboard_status(overall_status: Optional[str]) -> str:
     """Map DB overall_status to dashboard UI labels (mirrors frontend getCleanStatus)."""
-    if not overall_status:
-        return "Yet to start"
-    status = str(overall_status).upper().replace("-", "_")
-    if status in {"COMPLETED", "UNKNOWN", "FAIL", "WARN", "PASS", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL"}:
-        return "Completed"
-    if status in {"CANCELLED", "CANCELED"}:
-        return "Cancelled"
-    if status == "FAILED":
-        return "Failed"
-    if status in {"RUNNING", "IN_PROGRESS", "IN PROGRESS"}:
-        return "In Progress"
-    spaced = str(overall_status).upper().replace("-", " ")
-    if spaced in {"IN PROGRESS"}:
-        return "In Progress"
-    return "Yet to start"
+    from db.query.analytics_presence_queries import clean_audit_dashboard_status
+
+    return clean_audit_dashboard_status(overall_status)
 
 
 def _audit_group_key(audit: AnalyticsPresenceAuditDB) -> Optional[str]:
@@ -5123,12 +5111,18 @@ def get_analytics_presence_audit_dashboard(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Return dashboard rows (one per project) with DB LIMIT/OFFSET when paginated."""
+    import time
+
+    from db.query.analytics_presence_queries import (
+        compute_analytics_presence_dashboard_summary,
+    )
     from db.query.project_queries import (
         build_project_filter_statement,
         count_projects_matching,
     )
     from util.pagination import normalize_page_params, pagination_meta
 
+    started = time.perf_counter()
     effective_owner = _get_effective_owner_filter(owner, current_user)
     sort_norm = (sort or "newest").strip().lower()
     status_norm = (status or "all-status").strip().lower()
@@ -5268,6 +5262,7 @@ def get_analytics_presence_audit_dashboard(
     total_count = 0
     page_n, size_n = 1, 10
     scanned_projects = 0
+    sql_summary: Optional[Dict[str, Any]] = None
 
     if can_sql_page:
         page_n, size_n, offset = normalize_page_params(page, page_size)
@@ -5289,24 +5284,12 @@ def get_analytics_presence_audit_dashboard(
             for project in page_projects
         ]
 
-        # Summary cards need all projects — only on page 1 (FE keeps prior summary on later pages).
+        # Summary cards: one SQL join for latest-audit meta (no full Project ORM load).
         if page_n == 1:
-            all_projects = list(db.exec(statement).all())
-            all_ids = [p.id for p in all_projects if p.id is not None]
-            latest_meta = _fetch_analytics_presence_audits_for_projects(
-                db, all_ids, 1, meta_only=True
+            sql_summary = compute_analytics_presence_dashboard_summary(
+                db, statement, row_count=total_count
             )
-            filtered_for_summary = [
-                _enrich_latest(
-                    project,
-                    (latest_meta.get(project.id) or [None])[0]
-                    if project.id is not None
-                    else None,
-                )
-                for project in all_projects
-            ]
-        else:
-            filtered_for_summary = []
+        filtered_for_summary = []
     elif paginate:
         # Status / health sort: need lite meta for all, then page; full audits for page only.
         page_n, size_n, offset = normalize_page_params(page, page_size)
@@ -5370,7 +5353,6 @@ def get_analytics_presence_audit_dashboard(
         page_rows = filtered
         scanned_projects = len(page_rows)
 
-    summary = _build_summary(filtered_for_summary, row_count=total_count)
     if can_sql_page and page_n > 1:
         # Keep total for pagination; card totals are filled on page 1 only.
         summary = {
@@ -5384,6 +5366,10 @@ def get_analytics_presence_audit_dashboard(
             "row_count": total_count,
             "summary_deferred": True,
         }
+    elif sql_summary is not None:
+        summary = sql_summary
+    else:
+        summary = _build_summary(filtered_for_summary, row_count=total_count)
 
     page_audits = [audit for item in page_rows for audit in item["audits"]]
     scenarios_by_audit_id = _scenario_rows_by_audit_id_for_scoped_audits(db, page_audits)
@@ -5423,14 +5409,16 @@ def get_analytics_presence_audit_dashboard(
     }
     if paginate:
         payload.update(pagination_meta(total_count=total_count, page=page_n, page_size=size_n))
+    duration_ms = (time.perf_counter() - started) * 1000
     logger.info(
-        "AUDIT_DASHBOARD_OK projects=%s rows=%s returned=%s page=%s page_size=%s sql_page=%s",
+        "AUDIT_DASHBOARD_OK projects=%s rows=%s returned=%s page=%s page_size=%s sql_page=%s duration_ms=%.1f",
         scanned_projects,
         total_count,
         len(result_projects),
         page_n if paginate else None,
         size_n if paginate else None,
         can_sql_page,
+        duration_ms,
     )
     return payload
 

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import List
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from sqlalchemy import func, or_
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import load_only
 from sqlmodel import Session, select
 
@@ -12,6 +13,209 @@ from models import AnalyticsPresenceAuditDB
 
 # Max platform slots per grouped audit run (launch + gtm + aep + buffer).
 GROUP_LOOKUP_ROW_LIMIT = 20
+
+# Dashboard status labels (mirrors frontend getCleanStatus / base_controller cleaner).
+_COMPLETED_STATUSES = {
+    "COMPLETED",
+    "UNKNOWN",
+    "FAIL",
+    "WARN",
+    "PASS",
+    "POOR",
+    "EXCELLENT",
+    "GOOD",
+    "FAIR",
+    "CRITICAL",
+}
+_CANCELLED_STATUSES = {"CANCELLED", "CANCELED"}
+_IN_PROGRESS_STATUSES = {"RUNNING", "IN_PROGRESS"}
+
+
+def clean_audit_dashboard_status(overall_status: Optional[str]) -> str:
+    """Map DB overall_status to dashboard UI labels."""
+    if not overall_status:
+        return "Yet to start"
+    status = str(overall_status).upper().replace("-", "_")
+    if status in _COMPLETED_STATUSES:
+        return "Completed"
+    if status in _CANCELLED_STATUSES:
+        return "Cancelled"
+    if status == "FAILED":
+        return "Failed"
+    if status in _IN_PROGRESS_STATUSES:
+        return "In Progress"
+    spaced = str(overall_status).upper().replace("-", " ")
+    if spaced in {"IN PROGRESS"}:
+        return "In Progress"
+    return "Yet to start"
+
+
+def resolve_dashboard_row_status(
+    overall_status: Optional[str],
+    audit_session_id: Optional[str],
+    *,
+    has_audit: bool,
+) -> str:
+    """
+    Status used for dashboard cards/rows.
+
+    Matches base_controller enrichment: unrecognized non-empty status with a
+    session id is treated as Completed.
+    """
+    if not has_audit:
+        return "Yet to start"
+    clean = clean_audit_dashboard_status(overall_status)
+    if clean == "Yet to start" and audit_session_id:
+        raw = str(overall_status or "").strip()
+        if raw and clean_audit_dashboard_status(raw) == "Yet to start":
+            return "Completed"
+    return clean
+
+
+def fetch_latest_audit_meta_for_project_statement(
+    db: Session,
+    project_statement,
+) -> List[Tuple[Any, ...]]:
+    """
+    One round-trip: filtered projects + latest audit meta only.
+
+    Returns tuples of:
+      (project_id, project_created_date, overall_status, health_score, audit_session_id)
+    Missing audits yield NULL status/score/session.
+    """
+    filtered_projects = project_statement.order_by(None).subquery()
+    projects_sq = select(
+        filtered_projects.c.id.label("id"),
+        filtered_projects.c.created_date.label("created_date"),
+    ).subquery()
+
+    max_created = (
+        select(
+            AnalyticsPresenceAuditDB.project_id.label("project_id"),
+            func.max(AnalyticsPresenceAuditDB.created_date).label("max_created"),
+        )
+        .where(AnalyticsPresenceAuditDB.project_id.in_(select(projects_sq.c.id)))
+        .group_by(AnalyticsPresenceAuditDB.project_id)
+        .subquery()
+    )
+    max_id = (
+        select(
+            AnalyticsPresenceAuditDB.project_id.label("project_id"),
+            func.max(AnalyticsPresenceAuditDB.id).label("max_id"),
+        )
+        .select_from(AnalyticsPresenceAuditDB)
+        .join(
+            max_created,
+            and_(
+                AnalyticsPresenceAuditDB.project_id == max_created.c.project_id,
+                AnalyticsPresenceAuditDB.created_date == max_created.c.max_created,
+            ),
+        )
+        .group_by(AnalyticsPresenceAuditDB.project_id)
+        .subquery()
+    )
+
+    stmt = (
+        select(
+            projects_sq.c.id,
+            projects_sq.c.created_date,
+            AnalyticsPresenceAuditDB.overall_status,
+            AnalyticsPresenceAuditDB.health_score,
+            AnalyticsPresenceAuditDB.audit_session_id,
+        )
+        .select_from(projects_sq)
+        .outerjoin(max_id, projects_sq.c.id == max_id.c.project_id)
+        .outerjoin(
+            AnalyticsPresenceAuditDB,
+            AnalyticsPresenceAuditDB.id == max_id.c.max_id,
+        )
+    )
+    return list(db.exec(stmt).all())
+
+
+def aggregate_dashboard_summary_from_meta(
+    rows: Sequence[Tuple[Any, ...]],
+    *,
+    row_count: int,
+    now: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """Build summary card counts from lightweight (project, latest-audit) rows."""
+    clock = now or datetime.utcnow()
+    month_start = datetime(clock.year, clock.month, 1)
+    quarter_month = ((clock.month - 1) // 3) * 3 + 1
+    quarter_start = datetime(clock.year, quarter_month, 1)
+
+    completed = 0
+    completed_this_month = 0
+    yet_to_start = 0
+    cancelled = 0
+    cancelled_this_quarter = 0
+    action_needed = 0
+
+    for row in rows:
+        project_created = row[1]
+        overall_status = row[2]
+        health_score = row[3]
+        audit_session_id = row[4]
+        has_audit = not (
+            overall_status is None
+            and health_score is None
+            and audit_session_id is None
+        )
+
+        status = resolve_dashboard_row_status(
+            overall_status,
+            audit_session_id,
+            has_audit=has_audit,
+        )
+
+        created = project_created
+        if isinstance(created, datetime) and created.tzinfo is not None:
+            created = created.replace(tzinfo=None)
+
+        if status == "Completed":
+            completed += 1
+            if created and created >= month_start:
+                completed_this_month += 1
+            if health_score is not None:
+                try:
+                    if float(health_score) < 60:
+                        action_needed += 1
+                except (TypeError, ValueError):
+                    pass
+        elif status == "Yet to start":
+            yet_to_start += 1
+        elif status == "Cancelled":
+            cancelled += 1
+            if created and created >= quarter_start:
+                cancelled_this_quarter += 1
+
+    return {
+        "completed": completed,
+        "completed_this_month": completed_this_month,
+        "yet_to_start": yet_to_start,
+        "cancelled": cancelled,
+        "cancelled_this_quarter": cancelled_this_quarter,
+        "action_needed": action_needed,
+        "project_count": len(rows),
+        "row_count": row_count,
+    }
+
+
+def compute_analytics_presence_dashboard_summary(
+    db: Session,
+    project_statement,
+    *,
+    row_count: int,
+    now: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """
+    Summary cards without loading full Project ORM rows or chunked UNION audits.
+
+    Uses one SQL statement: filtered projects LEFT JOIN latest audit meta.
+    """
+    rows = fetch_latest_audit_meta_for_project_statement(db, project_statement)
+    return aggregate_dashboard_summary_from_meta(rows, row_count=row_count, now=now)
 
 
 def analytics_presence_audit_group_lookup_options():

@@ -60,18 +60,23 @@ Omit `page` / `page_size` for legacy “return all” (project dropdown).
 
 ## Backend processing order
 
+### Fast path (`sort=newest|oldest`, no status / action_needed / health sort)
+
 1. Receive request  
 2. Validate `page` / `page_size` via `normalize_page_params`  
 3. Apply project search / filters in SQL (`build_project_filter_statement`)  
-4. Fetch latest audit per project (`per_project_limit=1` internally)  
-5. Apply status / `action_needed` filters  
-6. Sort (`newest` | `oldest` | `health_asc` | `health_desc`)  
-7. Count filtered projects  
-8. Slice page: `filtered[offset : offset + page_size]`  
-9. Optionally re-fetch audits for page IDs if `per_project_limit > 1`  
-10. Serialize page + `pagination_meta` + summary  
+4. `COUNT` matching projects  
+5. `OFFSET/LIMIT` page projects only  
+6. Load audits **only for page project IDs**  
+7. **Page 1 only:** summary via one SQL join (`compute_analytics_presence_dashboard_summary`) — latest audit meta for filtered projects, no full Project ORM load and no chunked UNION for all IDs  
+8. **Page > 1:** `summary_deferred: true` (FE keeps prior card totals)  
+9. Serialize page + `pagination_meta` + summary  
 
-Helpers: `backend/util/pagination.py`.
+### Slow path (status filter, action_needed, or health sort)
+
+Still loads lite latest-audit meta for all filtered projects in memory, then filters/sorts/pages.
+
+Helpers: `backend/util/pagination.py`, `db/query/analytics_presence_queries.py`.
 
 ---
 
@@ -98,8 +103,9 @@ Table call uses `per_project_limit: 1` so page size maps 1:1 to visible rows.
 User → AuditDashboard → AuditApiService.getAuditDashboard
   → GET .../dashboard?page&page_size&...
   → FastAPI get_analytics_presence_audit_dashboard
-  → SQL project filter + LIMIT 1 audits (all) + page slice + page audits
-  → JSON → table + ProjectPagination
+  → COUNT + page projects + page audits
+  → page 1: SQL summary join (latest meta only)
+  → JSON → table + ProjectPagination + summary cards
 ```
 
 ---
@@ -108,7 +114,8 @@ User → AuditDashboard → AuditApiService.getAuditDashboard
 
 | Before | After |
 |--------|-------|
-| Fetch up to 30 audits × all projects | Latest (1) for all; full limit only for page |
+| Page 1 loaded all Project ORM rows + chunked UNION audits for summary | One SQL join for latest-audit meta; aggregate in-process |
+| Fetch up to 30 audits × all projects | Full audit payload only for current page |
 | Expand to many audit-run rows, heap-slice | One row per project; `page_size` = table rows |
 | Large JSON / slow responses | Page-sized `projects` array |
 
@@ -117,6 +124,7 @@ User → AuditDashboard → AuditApiService.getAuditDashboard
 ## Related code
 
 - Backend: `controllers/base_controller.py` → `get_analytics_presence_audit_dashboard`
+- Summary SQL: `db/query/analytics_presence_queries.py` → `compute_analytics_presence_dashboard_summary`
 - Pagination helpers: `util/pagination.py`
 - Frontend table: `frontend/components/audit-dashboard.tsx`
 - API client: `frontend/lib/audit-api.ts` → `getAuditDashboard`
