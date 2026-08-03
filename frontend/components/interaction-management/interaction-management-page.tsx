@@ -6,7 +6,6 @@ import {
   ArrowUp,
   ArrowUpDown,
   Loader2,
-  MousePointerClick,
   Pencil,
   Plus,
   Power,
@@ -331,18 +330,12 @@ export function InteractionManagementPage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
-            <MousePointerClick className="h-6 w-6 text-green-700" />
-            Interaction Management
-          </h1>
-          <p className="text-sm text-muted-foreground max-w-3xl">
-            Manage all supported interactions used across Page Scan, Deep Scan, and Tag Scan.
-            Configure the Default profile or domain profiles with tier classification without
-            changing the source code.
-          </p>
-        </div>
-        <Button type="button" className="bg-green-600 hover:bg-green-700" onClick={openCreate}>
+        <p className="text-sm text-muted-foreground max-w-3xl">
+          Manage all supported interactions used across Page Scan, Deep Scan, and Tag Scan.
+          Configure the Default profile or domain profiles with tier classification without
+          changing the source code.
+        </p>
+        <Button type="button" className="bg-green-600 hover:bg-green-700 shrink-0" onClick={openCreate}>
           <Plus className="h-4 w-4 mr-2" />
           Add interaction
         </Button>
