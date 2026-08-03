@@ -12,6 +12,7 @@ import { auditWebSocket } from "@/services/audit-websocket"
 import {
   AuditApiService,
   resolveDiscoveryModeForApi,
+  type AuditDashboardProject,
   type AuditType,
 } from "@/lib/audit-api"
 import {
@@ -193,7 +194,7 @@ export default function AuditPage() {
         require_analytics_tool: true,
       })
       const sortedRows = buildAuditDashboardRows(
-        Array.isArray(list) ? list : [],
+        (Array.isArray(list) ? list : []) as unknown as AuditDashboardProject[],
         normalizeAuditType,
         persistedAuditTypeBySession,
         { latestOnly: true }

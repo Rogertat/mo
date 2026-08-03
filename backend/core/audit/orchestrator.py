@@ -259,10 +259,38 @@ async def shutdown_audit_playwright_resources() -> None:
 class ComprehensiveAuditService:
     """Service for managing comprehensive audit data based on real audit results"""
     
-    # Configuration for parallel processing
-    MAX_CONCURRENT_AUDITS = 6  # Max parallel URL audits
-    MAX_CONCURRENT_PAGES = 8  # Max pages per browser instance (semaphore limit)
-    BATCH_TIMEOUT_SECONDS = 2400  # Max time per URL batch (40 min to accommodate uncapped CTA clicking)
+    # Configuration for parallel processing (env-overridable; see env_defaults).
+    # Prefer AUDIT_DEEP_DURABLE_ORCHESTRATION for 1k–10k+ page runs.
+    MAX_CONCURRENT_AUDITS = 6  # Max parallel URL audits (AUDIT_MAX_CONCURRENT_URLS)
+    MAX_CONCURRENT_PAGES = 8  # Max pages per browser instance (AUDIT_MAX_CONCURRENT_PAGES)
+    BATCH_TIMEOUT_SECONDS = 2400  # Max time per URL batch (AUDIT_BATCH_TIMEOUT_SECONDS)
+
+    @classmethod
+    def _max_concurrent_audits(cls) -> int:
+        try:
+            from env_defaults import env_audit_max_concurrent_urls
+
+            return int(env_audit_max_concurrent_urls())
+        except Exception:
+            return int(cls.MAX_CONCURRENT_AUDITS)
+
+    @classmethod
+    def _max_concurrent_pages(cls) -> int:
+        try:
+            from env_defaults import env_audit_max_concurrent_pages
+
+            return int(env_audit_max_concurrent_pages())
+        except Exception:
+            return int(cls.MAX_CONCURRENT_PAGES)
+
+    @classmethod
+    def _batch_timeout_seconds(cls) -> int:
+        try:
+            from env_defaults import env_audit_batch_timeout_seconds
+
+            return int(env_audit_batch_timeout_seconds())
+        except Exception:
+            return int(cls.BATCH_TIMEOUT_SECONDS)
     
     # Class-level dictionary to track cancellation flags
     _cancellation_flags = {}
@@ -899,9 +927,10 @@ class ComprehensiveAuditService:
                         )
 
                         # Create semaphore to limit concurrent pages (3-5 max)
-                        semaphore = asyncio.Semaphore(self.MAX_CONCURRENT_PAGES)
+                        page_slots = self._max_concurrent_pages()
+                        semaphore = asyncio.Semaphore(page_slots)
                         audit_logger.info(
-                            f"Using semaphore limit of {self.MAX_CONCURRENT_PAGES} concurrent pages"
+                            f"Using semaphore limit of {page_slots} concurrent pages"
                         )
 
                     except Exception as browser_error:
@@ -930,10 +959,19 @@ class ComprehensiveAuditService:
                     audit_type=audit_type_normalized,
                 )
                 
-                for batch_start in range(0, total_urls, self.MAX_CONCURRENT_AUDITS):
+                batch_size = self._max_concurrent_audits()
+                batch_timeout = self._batch_timeout_seconds()
+                audit_logger.info(
+                    "In-process batch config: size=%s timeout_s=%s "
+                    "(prefer AUDIT_DEEP_DURABLE_ORCHESTRATION for large scans)",
+                    batch_size,
+                    batch_timeout,
+                )
+
+                for batch_start in range(0, total_urls, batch_size):
                     # Check for cancellation before processing each batch
                     if self.is_audit_cancelled(audit_session_id):
-                        audit_logger.info(f"Audit cancelled by user. Stopping at batch {batch_start//self.MAX_CONCURRENT_AUDITS + 1}")
+                        audit_logger.info(f"Audit cancelled by user. Stopping at batch {batch_start//batch_size + 1}")
                         # Validate progress calculation for cancellation
                         if total_urls > 0 and len(completed_urls) >= 0 and len(completed_urls) <= total_urls:
                             progress = int((len(completed_urls) / total_urls) * 100)
@@ -958,10 +996,10 @@ class ComprehensiveAuditService:
                             "total_urls": total_urls
                         }
                     
-                    batch_end = min(batch_start + self.MAX_CONCURRENT_AUDITS, total_urls)
+                    batch_end = min(batch_start + batch_size, total_urls)
                     batch_urls = urls_to_process[batch_start:batch_end]
                     
-                    audit_logger.info(f"Starting batch {batch_start//self.MAX_CONCURRENT_AUDITS + 1}: processing {len(batch_urls)} URLs")
+                    audit_logger.info(f"Starting batch {batch_start//batch_size + 1}: processing {len(batch_urls)} URLs")
                     
                     # Create tasks for this batch - pass shared browser, semaphore, and audit_type
                     tasks = [
@@ -991,13 +1029,13 @@ class ComprehensiveAuditService:
                     # Run batch in parallel
                     done_tasks, pending_tasks = await asyncio.wait(
                         tasks,
-                        timeout=self.BATCH_TIMEOUT_SECONDS,
+                        timeout=batch_timeout,
                     )
                     if pending_tasks:
                         audit_logger.error(
                             "Batch %s timed out after %s seconds; cancelling %s pending URL tasks",
-                            batch_start // self.MAX_CONCURRENT_AUDITS + 1,
-                            self.BATCH_TIMEOUT_SECONDS,
+                            batch_start // batch_size + 1,
+                            batch_timeout,
                             len(pending_tasks),
                         )
                         for pending_task in pending_tasks:
@@ -1018,7 +1056,7 @@ class ComprehensiveAuditService:
                         else:
                             batch_results.append({
                                 "success": False,
-                                "error": f"Batch timeout after {self.BATCH_TIMEOUT_SECONDS} seconds",
+                                "error": f"Batch timeout after {batch_timeout} seconds",
                                 "error_type": "BatchTimeoutError",
                             })
                     
