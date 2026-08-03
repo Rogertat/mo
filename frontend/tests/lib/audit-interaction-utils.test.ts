@@ -1277,7 +1277,7 @@ describe("audit-interaction-utils", () => {
     expect(enriched.technicalFix).not.toContain("adobeDataLayer.push")
   })
 
-  it("omits technical fix when expected_contract is absent", () => {
+  it("shows filter-key technical fix when expected_contract is absent for click interactions", () => {
     setAuditInteractionFilters({
       filterKeys: [
         {
@@ -1311,8 +1311,9 @@ describe("audit-interaction-utils", () => {
       "launch",
       "Dark Data"
     )
-    expect(enriched.technicalFixAvailable).toBe(false)
-    expect(enriched.technicalFix).toBe("")
+    expect(enriched.technicalFixAvailable).toBe(true)
+    expect(enriched.technicalFix).toContain("adobeDataLayer.push")
+    expect(enriched.technicalFix).toContain("internalcampaignClick")
   })
 
   it("omits technical fix for scroll rows without expected_contract", () => {
@@ -1368,5 +1369,63 @@ describe("audit-interaction-utils", () => {
     )
     expect(enriched.technicalFixAvailable).toBe(false)
     expect(enriched.technicalFix).toBe("")
+  })
+
+  it("omits technical fix for explicit page_load filter key", () => {
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "adobe_page_view",
+        scenario_title: "Page View",
+        category: "Page Lifecycle",
+        status: "FAIL",
+        interaction_filter_key: "page_load",
+        details: "No Adobe Analytics page view beacon observed.",
+      },
+      "https://example.com/",
+      [],
+      "launch",
+      "Dark Data"
+    )
+    expect(enriched.technicalFixAvailable).toBe(false)
+    expect(enriched.technicalFix).toBe("")
+  })
+
+  it("shows technical fix for logo_home dark data without contract", () => {
+    setAuditInteractionFilters({
+      filterKeys: [
+        {
+          key: "logo_home",
+          label: "Logo / Home",
+          is_active: true,
+          sort_order: 0,
+        },
+      ],
+      scenarioFilterKey: {},
+      scenarioFilterKeyPrefix: {},
+      linkKindFilterKey: {},
+      placementFilterKey: {},
+      interactionKindFilterKey: {},
+      logoHomeRule: {},
+      defaultClickFilterKey: null,
+      filterKeyToIssueTypes: {},
+    })
+
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "cdp_launch_logo_home",
+        scenario_title: "Adobe Analytics Logo/Home click",
+        category: "Click Interactions",
+        status: "FAIL",
+        interaction_filter_key: "logo_home",
+        details: "Could not exercise control 'Xera Bank — Home'.",
+        element_metadata: { control_label: "Xera Bank — Home", text: "Xera Bank — Home" },
+      },
+      "https://xerabankaep.xerago.com/index.html",
+      [],
+      "launch",
+      "Dark Data"
+    )
+    expect(enriched.technicalFixAvailable).toBe(true)
+    expect(enriched.technicalFix).toContain("adobeDataLayer.push")
   })
 })

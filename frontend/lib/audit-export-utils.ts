@@ -631,9 +631,15 @@ export function computeAuditExportMetrics(
     if (url && url !== '/') uniqueUrls.add(url);
   });
 
+  const coverageSummary =
+    (evidenceSummary.coverage_summary as Record<string, unknown> | undefined) ||
+    (technicalDetails.coverage_summary as Record<string, unknown> | undefined) ||
+    {};
+
   const totalPagesScanned =
     Number(evidenceSummary.requested_pages) ||
     Number(evidenceSummary.total_pages_scanned) ||
+    Number(coverageSummary.urls_declared) ||
     uniqueUrls.size ||
     0;
 

@@ -4567,7 +4567,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const auditMetrics = React.useMemo(() => {
     const evidenceSummary = (auditData as any)?.evidence_summary || {};
     const technicalDetails = (auditData as any)?.technical_details || {};
-    
+    const coverageSummary =
+      (evidenceSummary.coverage_summary as Record<string, unknown> | undefined) ||
+      (technicalDetails.coverage_summary as Record<string, unknown> | undefined) ||
+      {};
+    const requestedUrls = Array.isArray(technicalDetails.requested_urls)
+      ? (technicalDetails.requested_urls as unknown[])
+      : [];
+
     // Keep "Total Issues Found" aligned with visible issue rows (same scope /
     // infrastructure filters as the Issue Summary cards and URL tables).
     const totalIssuesCount = urlGroups.reduce((total, urlGroup) => {
@@ -4579,8 +4586,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       return total + issuesInGroup
     }, 0);
 
+    // Page count = URLs scanned — never fall back to total_scenarios (diagnostic checks).
+    const totalPagesScanned =
+      Number(evidenceSummary.requested_pages) ||
+      Number(evidenceSummary.total_pages_scanned) ||
+      Number(coverageSummary.urls_declared) ||
+      requestedUrls.length ||
+      urlGroups.length ||
+      0;
+
     return {
-      totalPagesScanned: evidenceSummary.requested_pages || evidenceSummary.total_pages_scanned || auditData?.total_scenarios || 0,
+      totalPagesScanned,
       scanningTime: evidenceSummary.scanning_time || 'N/A',
       totalIssuesFound: totalIssuesCount,
       tagsDetected: evidenceSummary.tags_detected || technicalDetails.tags_detected || trackingIds.length,

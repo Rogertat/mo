@@ -2193,13 +2193,20 @@ export function shouldShowTechnicalFix(rawStatus: string | undefined): boolean {
   return u === "FAIL" || u === "WARN" || u === "ORPHAN"
 }
 
+/** Page view + generic scroll: product exception — no Technical Fix required. */
+export const NO_TECHNICAL_FIX_FILTER_KEYS = new Set(["page_load", "scroll"])
+
+export function resolveRowInteractionFilterKey(row: AuditRowContext): string {
+  const storedKey = String(row.interaction_filter_key || "").trim()
+  if (storedKey) return storedKey
+  return (
+    resolveInteractionFilterKeySync(row.scenario_id, row.element_metadata) || ""
+  ).trim()
+}
+
 /** Single source of truth for resolving the Interaction Type label for a row. */
 export function resolveInteractionTypeForRow(row: AuditRowContext): string {
-  const storedKey = String(row.interaction_filter_key || "").trim()
-  const resolvedKey =
-    storedKey ||
-    resolveInteractionFilterKeySync(row.scenario_id, row.element_metadata) ||
-    ""
+  const resolvedKey = resolveRowInteractionFilterKey(row)
   return resolvedKey ? getFilterKeyLabelSync(resolvedKey) : "Unclassified"
 }
 
@@ -2210,7 +2217,8 @@ export function enrichAuditRow(
   auditType: string,
   issueTypeLabel: string
 ): EnrichedAuditRow {
-  const interactionType = resolveInteractionTypeForRow(row)
+  const filterKey = resolveRowInteractionFilterKey(row)
+  const interactionType = filterKey ? getFilterKeyLabelSync(filterKey) : "Unclassified"
   let interaction: string
   if (usesScopedInteractionMetadata(auditType)) {
     interaction = resolveExpectedEventNameForRow(row, auditType)
@@ -2234,12 +2242,32 @@ export function enrichAuditRow(
     : buildMetadataSummary(row, pageUrl)
   let technicalFix = ""
   let technicalFixAvailable = false
-  if (shouldShowTechnicalFix(row.status)) {
+  if (
+    shouldShowTechnicalFix(row.status) &&
+    !NO_TECHNICAL_FIX_FILTER_KEYS.has(filterKey)
+  ) {
     const expectedContract = readExpectedContract(row)
     if (expectedContract) {
       const platform = resolveAuditDeployPlatform(auditType, expectedContract)
       technicalFix = contractToTechnicalFix(expectedContract, platform)
       technicalFixAvailable = Boolean(technicalFix.trim())
+    } else if (filterKey) {
+      // CDP finish historically dropped contracts; still show a filter-key fix
+      // for healable interactions (everything except page_load / scroll).
+      const platform = resolveAuditDeployPlatform(auditType)
+      const fallback = buildFilterKeyFallbackTechnicalFix(filterKey, {
+        isGtm: platform === "gtm",
+        interactionLabel: interaction,
+        scenarioId: row.scenario_id,
+        pageUrl,
+        details: row.details,
+        recommendation: row.recommendation,
+        evidence: row.evidence,
+      })
+      if (fallback?.available) {
+        technicalFix = fallback.snippet
+        technicalFixAvailable = true
+      }
     }
   }
 
