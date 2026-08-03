@@ -2284,9 +2284,6 @@ export function shouldShowTechnicalFix(rawStatus: string | undefined): boolean {
   return u === "FAIL" || u === "WARN" || u === "ORPHAN"
 }
 
-/** Page view + generic scroll: product exception — no Technical Fix required. */
-export const NO_TECHNICAL_FIX_FILTER_KEYS = new Set(["page_load", "scroll"])
-
 export function resolveRowInteractionFilterKey(row: AuditRowContext): string {
   const storedKey = String(row.interaction_filter_key || "").trim()
   if (storedKey) return storedKey
@@ -2333,18 +2330,14 @@ export function enrichAuditRow(
     : buildMetadataSummary(row, pageUrl)
   let technicalFix = ""
   let technicalFixAvailable = false
-  if (
-    shouldShowTechnicalFix(row.status) &&
-    !NO_TECHNICAL_FIX_FILTER_KEYS.has(filterKey)
-  ) {
+  if (shouldShowTechnicalFix(row.status)) {
     const expectedContract = readExpectedContract(row)
     if (expectedContract) {
       const platform = resolveAuditDeployPlatform(auditType, expectedContract)
       technicalFix = contractToTechnicalFix(expectedContract, platform)
       technicalFixAvailable = Boolean(technicalFix.trim())
     } else if (filterKey) {
-      // CDP finish historically dropped contracts; still show a filter-key fix
-      // for healable interactions (everything except page_load / scroll).
+      // Include page_load / scroll — Technical Fix applies to all interactions.
       const platform = resolveAuditDeployPlatform(auditType)
       const fallback = buildFilterKeyFallbackTechnicalFix(filterKey, {
         isGtm: platform === "gtm",

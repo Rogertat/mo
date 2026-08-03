@@ -167,6 +167,7 @@ describe("audit-interaction-utils", () => {
         scenario_title: "Scroll Depth Tracking",
         category: "Form & Engagement Tracking Audit",
         status: "WARN",
+        interaction_filter_key: "scroll",
         details:
           "Scroll depth analysis completed; not all 25/50/75/100% milestones were observed in GA4 payloads.",
       },
@@ -175,11 +176,11 @@ describe("audit-interaction-utils", () => {
       "gtm",
       "Mistracked"
     )
-    expect(enriched.interactionType).toBe("Unclassified")
+    expect(enriched.interactionType.toLowerCase()).toContain("scroll")
     expect(enriched.interaction).toBe("scroll")
     expect(enriched.metadata).toBe("page is https://example.com/page")
-    expect(enriched.technicalFixAvailable).toBe(false)
-    expect(enriched.technicalFix).toBe("")
+    expect(enriched.technicalFixAvailable).toBe(true)
+    expect(enriched.technicalFix).toContain("dataLayer.push")
   })
 
   it("formats technical fix snippets as numbered deployment steps", () => {
@@ -1371,7 +1372,7 @@ describe("audit-interaction-utils", () => {
     expect(enriched.technicalFix).toContain("internalcampaignClick")
   })
 
-  it("omits technical fix for scroll rows without expected_contract", () => {
+  it("shows technical fix for scroll rows without expected_contract", () => {
     setAuditInteractionFilters({
       filterKeys: [
         {
@@ -1404,11 +1405,12 @@ describe("audit-interaction-utils", () => {
       "gtm",
       "Dark Data"
     )
-    expect(enriched.technicalFixAvailable).toBe(false)
-    expect(enriched.technicalFix).toBe("")
+    expect(enriched.technicalFixAvailable).toBe(true)
+    expect(enriched.technicalFix).toContain("dataLayer.push")
+    expect(enriched.technicalFix).toContain("scroll")
   })
 
-  it("omits page-load technical fix without expected_contract", () => {
+  it("omits technical fix for infrastructure rows without filter key", () => {
     const enriched = enrichAuditRow(
       {
         scenario_id: "gtm_error_detection",
@@ -1422,11 +1424,12 @@ describe("audit-interaction-utils", () => {
       "gtm",
       "Dark Data"
     )
+    // No interaction_filter_key and no contract → no Technical Fix snippet.
     expect(enriched.technicalFixAvailable).toBe(false)
     expect(enriched.technicalFix).toBe("")
   })
 
-  it("omits technical fix for explicit page_load filter key", () => {
+  it("shows technical fix for explicit page_load filter key", () => {
     const enriched = enrichAuditRow(
       {
         scenario_id: "adobe_page_view",
@@ -1441,8 +1444,9 @@ describe("audit-interaction-utils", () => {
       "launch",
       "Dark Data"
     )
-    expect(enriched.technicalFixAvailable).toBe(false)
-    expect(enriched.technicalFix).toBe("")
+    expect(enriched.technicalFixAvailable).toBe(true)
+    expect(enriched.technicalFix).toContain("adobeDataLayer.push")
+    expect(enriched.technicalFix.toLowerCase()).toMatch(/pageload|page_view|page view/i)
   })
 
   it("shows technical fix for logo_home dark data without contract", () => {

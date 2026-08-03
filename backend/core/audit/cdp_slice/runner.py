@@ -296,10 +296,6 @@ def _tmp_upload_file() -> str:
     return str(path)
 
 
-# Technical Fix is not required for page view / generic scroll (product exception).
-_NO_TECHNICAL_FIX_KEYS: Set[str] = {"page_load", "scroll"}
-
-
 def _blueprint_platform_id(platform_id: str) -> str:
     """Map canonical audit platform ids to tracking-blueprint platform keys."""
     pid = normalize_platform_id(platform_id, default="")
@@ -442,12 +438,15 @@ def _attach_expected_contract(
     status: str,
     metadata: Optional[Dict[str, Any]] = None,
 ) -> None:
-    """Attach blueprint expected_contract for Dark Data / Mistracked Technical Fix."""
+    """Attach blueprint expected_contract for Dark Data / Mistracked Technical Fix.
+
+    Applies to all interaction keys (including page_load and scroll).
+    """
     status_u = str(status or "").strip().upper()
     if status_u not in {"FAIL", "WARN"}:
         return
     key = str(filter_key or "").strip().lower()
-    if not key or key in _NO_TECHNICAL_FIX_KEYS:
+    if not key:
         return
     if isinstance(row.get("expected_contract"), dict):
         return
