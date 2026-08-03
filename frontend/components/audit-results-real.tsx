@@ -514,8 +514,8 @@ function scenarioToIterationRow(
 type JohariFilter = "all" | "open" | "blind" | "hiddenUnknown" | "orphan"
 
 const AUDIT_TABLE_HEADER_CLASS =
-  "px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500 whitespace-nowrap"
-const AUDIT_TABLE_CELL_CLASS = "px-4 py-3 align-top text-xs text-gray-700"
+  "overflow-hidden px-2 py-3 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500 text-ellipsis whitespace-nowrap"
+const AUDIT_TABLE_CELL_CLASS = "px-2 py-3 align-top text-xs text-gray-700"
 
 const JOHARI_MISTRACKED_TEXT_CLASS = "text-orange-800"
 const JOHARI_DARK_DATA_TEXT_CLASS = "text-red-800"
@@ -545,7 +545,7 @@ function healChannelTextClass(label: string): string {
 }
 
 const AUTO_HEAL_BUTTON_CLASS =
-  "h-7 border-green-600 px-3 text-xs font-medium text-green-600 hover:bg-green-50 hover:text-green-700 disabled:opacity-50"
+  "h-7 max-w-full border-green-600 px-2 text-[11px] font-medium text-green-600 hover:bg-green-50 hover:text-green-700 disabled:opacity-50"
 
 function iterationMatchesJohariFilter(rawStatus: string, johariFilter: JohariFilter): boolean {
   const status = String(rawStatus || "").toUpperCase()
@@ -4701,7 +4701,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
   return (
     <AuditHealHistoryProvider>
-    <div className="px-8 pt-4 pb-8">
+    <div className="max-w-full min-w-0 overflow-x-hidden px-4 pt-4 pb-8 sm:px-8">
       <Button variant="ghost" onClick={onBack} className="mb-3">
         <ArrowLeft className="mr-2 h-4 w-4" />
         {auditRunning ? "Back to Progress" : "Back to Dashboard"}
@@ -5528,7 +5528,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           </div>
         ) : null}
 
-        <div className="grid gap-3 md:grid-cols-5">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
               {([
                 {
                   key: "all",
@@ -5796,14 +5796,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm"
             >
               {/* URL header */}
-              <div className="flex items-center justify-between px-4 py-3">
-                <div className="flex items-center gap-2">
+              <div className="flex min-w-0 items-center justify-between gap-3 px-4 py-3">
+                <div className="flex min-w-0 items-center gap-2">
                   <button
                     type="button"
                     onClick={() => toggleUrl(ug.url)}
                     aria-expanded={expandedUrls.has(ug.url)}
                     aria-controls={`url-box-${uIdx}`}
-                    className="rounded p-1 hover:bg-gray-100"
+                    className="shrink-0 rounded p-1 hover:bg-gray-100"
                     title={expandedUrls.has(ug.url) ? "Collapse" : "Expand"}
                   >
                     {expandedUrls.has(ug.url) ? (
@@ -5824,18 +5824,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                     })()}
                     target="_blank" 
                     rel="noopener noreferrer"
-                    className="text-sm font-medium text-emerald-700 hover:text-emerald-800 hover:underline"
+                    className="min-w-0 truncate text-sm font-medium text-emerald-700 hover:text-emerald-800 hover:underline"
                     title={ug.url}
                   >
-                    {(() => {
-                      const MAX_LEN = 45;
-                      const urlStr = String(ug.url || '');
-                      if (urlStr.length <= MAX_LEN) return urlStr;
-                      return urlStr.slice(0, MAX_LEN) + '...';
-                    })()}
+                    {String(ug.url || "")}
                   </a>
                 </div>
-              <div className="text-sm text-gray-500">
+              <div className="shrink-0 whitespace-nowrap text-sm text-gray-500">
                 {urlStillScanning
                   ? "Scanning…"
                   : (() => {
@@ -5886,26 +5881,37 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
                   {/* Table structure for scenarios (Page Results sheet) */}
                   {ug.allCategories && ug.allCategories.length > 0 && (
-                    <div className="overflow-x-auto overflow-hidden">
-                      <table className="w-full min-w-[1280px] border-collapse bg-white">
+                    <div className="w-full max-w-full overflow-x-auto">
+                      <table className="w-full min-w-[1100px] table-fixed border-collapse bg-white">
+                        <colgroup>
+                          <col className="w-[11%]" />
+                          <col className="w-[12%]" />
+                          <col className="w-[9%]" />
+                          <col className="w-[9%]" />
+                          <col className="w-[14%]" />
+                          <col className="w-[12%]" />
+                          <col className="w-[5%]" />
+                          <col className="w-[16%]" />
+                          <col className="w-[12%]" />
+                        </colgroup>
                         <thead>
                           <tr className="border-b border-gray-200 bg-white">
                             <th className={AUDIT_TABLE_HEADER_CLASS}>Interaction Type</th>
                             <th className={AUDIT_TABLE_HEADER_CLASS}>Tracking Event</th>
-                            <th className={`${AUDIT_TABLE_HEADER_CLASS} w-[130px] max-w-[130px]`}>Metadata</th>
+                            <th className={AUDIT_TABLE_HEADER_CLASS}>Metadata</th>
                             <th className={AUDIT_TABLE_HEADER_CLASS}>Issue Type</th>
-                            <th className={`${AUDIT_TABLE_HEADER_CLASS} min-w-[200px]`}>Detail</th>
-                            <th className={`${AUDIT_TABLE_HEADER_CLASS} min-w-[200px]`}>Technical Fix</th>
-                            <th className={`${AUDIT_TABLE_HEADER_CLASS} w-[72px]`}>Select</th>
+                            <th className={AUDIT_TABLE_HEADER_CLASS}>Detail</th>
+                            <th className={AUDIT_TABLE_HEADER_CLASS}>Technical Fix</th>
+                            <th className={`${AUDIT_TABLE_HEADER_CLASS} text-center`}>Select</th>
                             <th
-                              className={`${AUDIT_TABLE_HEADER_CLASS} min-w-[140px] ${
+                              className={`${AUDIT_TABLE_HEADER_CLASS} ${
                                 deployConfigured ? "" : "text-gray-400"
                               }`}
                               title={!deployConfigured ? healConnectDisabledTitle : undefined}
                             >
                               Auto Heal
                             </th>
-                            <th className={`${AUDIT_TABLE_HEADER_CLASS} min-w-[120px]`}>
+                            <th className={AUDIT_TABLE_HEADER_CLASS}>
                               Heal Status
                             </th>
                           </tr>
@@ -6021,7 +6027,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                   className="border-b border-gray-100 bg-white"
                                 >
                                   <td className={AUDIT_TABLE_CELL_CLASS}>
-                                    <div className="font-medium text-gray-800 whitespace-nowrap">
+                                    <div className="truncate font-medium text-gray-800" title={row.interactionType}>
                                       {row.interactionType}
                                     </div>
                                   </td>
@@ -6029,7 +6035,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
-                                          <div className="font-medium text-gray-900 cursor-help break-words">
+                                          <div className="line-clamp-3 cursor-help break-words font-medium text-gray-900">
                                             {row.interaction}
                                           </div>
                                         </TooltipTrigger>
@@ -6041,7 +6047,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                       </Tooltip>
                                     </TooltipProvider>
                                   </td>
-                                  <td className={`${AUDIT_TABLE_CELL_CLASS} w-[130px] max-w-[130px]`}>
+                                  <td className={AUDIT_TABLE_CELL_CLASS}>
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
@@ -6282,7 +6288,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                               type="button"
                                               onClick={() => setDeployDialogOpen(true)}
                                               title="Click to view deployment details"
-                                              className={`relative h-7 w-[7.75rem] overflow-hidden rounded-md border text-xs font-medium tabular-nums transition-colors ${
+                                              className={`relative h-7 w-full max-w-[7.75rem] overflow-hidden rounded-md border text-xs font-medium tabular-nums transition-colors ${
                                                 failed
                                                   ? "border-red-500 text-red-700"
                                                   : cancelled
@@ -6344,7 +6350,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 }
                                               }}
                                               title="Click to view rollback details"
-                                              className={`relative h-7 w-[7.75rem] overflow-hidden rounded-md border text-xs font-medium tabular-nums transition-colors ${
+                                              className={`relative h-7 w-full max-w-[7.75rem] overflow-hidden rounded-md border text-xs font-medium tabular-nums transition-colors ${
                                                 failed
                                                   ? "border-red-500 text-red-700"
                                                   : done
@@ -6583,7 +6589,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                               )
                                             }}
                                           >
-                                            {isEditorUser ? "Request Auto Heal" : "Auto Heal Now"}
+                                            {isEditorUser ? "Request Heal" : "Heal Now"}
                                           </Button>
                                         )
                                       })()
