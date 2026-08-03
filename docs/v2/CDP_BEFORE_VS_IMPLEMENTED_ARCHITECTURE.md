@@ -239,9 +239,14 @@ Live Deep / Page scans run on **CDP / nodriver**. **No Playwright is used.**
 |------|----------------|
 | `AUDIT_BROWSER_ENGINE` | CDP / nodriver path active — Playwright not used |
 | `AUDIT_DEEP_CDP_DISCOVERY` | `true` — CDP BFS for Deep Scan |
+| `AUDIT_DEEP_CDP_DISCOVERY_MAX_PAGES` | BFS inventory cap (raise for 700+ sites; code default 200) |
 | `AUDIT_DEEP_DURABLE_ORCHESTRATION` | `false` — Deep Scan usually in-process, not Celery |
+| `AUDIT_MAX_CONCURRENT_URLS` | Parallel URL audits (lower = stabler on large sites) |
+| `CDP_BROWSER_MAX_RSS_MB` / `CDP_BROWSER_MAX_PAGES` | Chromium recycle thresholds |
 | `CDP_SCAN_TYPES_ENABLED` | `true` — Page/Deep routing active |
 | `CDP_BROWSER_CANARY_PERCENT` | Optional canary helper |
+
+**Large sites (100–800+ pages):** in-process Deep Scan can stall after ~100–150 pages (Chromium memory / recycle / one hung URL blocking a batch). Prefer lower `AUDIT_MAX_CONCURRENT_URLS`, higher `CDP_BROWSER_MAX_RSS_MB`, and for production-scale runs enable durable orchestration with audit Celery workers.
 
 ### 4.4 Before → Proposed → Implemented (capability matrix)
 
