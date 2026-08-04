@@ -11,6 +11,7 @@ from core.governance.deploy_authz import require_admin
 from core.interaction_management.defaults import normalize_selected_profile, profile_catalog
 from core.interaction_management.service import (
     bootstrap_interaction_management,
+    create_domain_record,
     create_interaction,
     list_profile_interactions,
     patch_interaction,
@@ -18,10 +19,12 @@ from core.interaction_management.service import (
     set_interaction_active,
 )
 from database import get_db
+from db.query.interaction_management_queries import list_domains
 from middleware.jwt_auth import get_current_user
 from models import UserDB
-from models.interaction_management import PROFILE_TYPE_DEFAULT, VALID_PROFILE_TYPES
+from models.interaction_management import PROFILE_TYPE_DEFAULT, VALID_PROFILE_TYPES, domain_to_dict
 from models.interaction_management_api_schemas import (
+    InteractionDomainCreatePayload,
     InteractionEntryCreatePayload,
     InteractionEntryPatchPayload,
 )
@@ -37,7 +40,6 @@ def _resolve_profile(
     tier_key: Optional[str] = None,
 ) -> Dict[str, str]:
     cleaned_type = (profile_type or PROFILE_TYPE_DEFAULT).strip().lower()
-    # Accept legacy "tier" by folding into domain+tier.
     if cleaned_type == "tier":
         cleaned_type = "domain"
     if cleaned_type not in VALID_PROFILE_TYPES:
@@ -55,10 +57,25 @@ def _resolve_profile(
 
 @router.get("/profiles", response_model=Dict[str, Any])
 def read_profiles(
+    db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ) -> Dict[str, Any]:
     require_admin(current_user)
-    return profile_catalog()
+    domains = [domain_to_dict(row) for row in list_domains(db, active_only=True)]
+    return profile_catalog(domains)
+
+
+@router.post("/domains", response_model=Dict[str, Any])
+def create_domain_entry(
+    payload: InteractionDomainCreatePayload,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+) -> Dict[str, Any]:
+    require_admin(current_user)
+    try:
+        return create_domain_record(db, payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.get("/interactions", response_model=Dict[str, Any])
@@ -104,7 +121,10 @@ def create_interaction_entry(
     try:
         return create_interaction(db, data)
     except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        status = 409 if "already exists" in str(exc).lower() or "unknown domain" in str(exc).lower() else 400
+        if "unknown domain" in str(exc).lower():
+            status = 400
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
 
 
 @router.patch("/interactions/{entry_id}", response_model=Dict[str, Any])

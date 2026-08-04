@@ -20,6 +20,23 @@ class ScanTypesPayload(BaseModel):
     tag_scan: bool = True
 
 
+class InteractionDomainCreatePayload(BaseModel):
+    key: str = Field(..., min_length=1, max_length=64)
+    name: str = Field(..., min_length=1, max_length=128)
+    industry: Optional[str] = Field(default=None, max_length=64)
+    description: Optional[str] = Field(default=None, max_length=512)
+    is_active: bool = True
+    sort_order: int = 0
+
+    @field_validator("key")
+    @classmethod
+    def normalize_key(cls, value: str) -> str:
+        cleaned = value.strip().lower().replace(" ", "_")
+        if not cleaned:
+            raise ValueError("key is required")
+        return cleaned
+
+
 class InteractionEntryCreatePayload(BaseModel):
     interaction_key: str = Field(..., min_length=1, max_length=64)
     name: str = Field(..., min_length=1, max_length=128)

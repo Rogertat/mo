@@ -726,6 +726,11 @@ async def startup_scheduler_event():
             )
 
             ensure_deploy_request_governance_columns(engine)
+            from db.migration.ensure_interaction_management_columns import (
+                ensure_interaction_management_entry_columns,
+            )
+
+            ensure_interaction_management_entry_columns(engine)
             from core.governance.deploy_run_reconciliation import (
                 run_startup_deploy_reconciliation,
             )

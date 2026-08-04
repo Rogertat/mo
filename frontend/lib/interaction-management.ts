@@ -10,6 +10,16 @@ export type InteractionScanTypes = {
 
 export type InteractionPlatform = "adobe_launch" | "gtm" | "aep"
 
+export type InteractionDomain = {
+  id?: number
+  key: string
+  name: string
+  industry?: string | null
+  description?: string | null
+  is_active?: boolean
+  sort_order?: number
+}
+
 export type InteractionManagementEntry = {
   id: number
   profile_type: InteractionProfileType
@@ -39,8 +49,9 @@ export type InteractionProfileOption = {
 
 export type InteractionManagementCatalog = {
   profile_types: InteractionProfileOption[]
-  domains: { key: string; name: string }[]
+  domains: InteractionDomain[]
   tiers: { key: string; name: string }[]
+  industries?: { key: string; name: string }[]
   selected: {
     profile_type: InteractionProfileType
     profile_key: string
@@ -66,6 +77,15 @@ export type InteractionEntryInput = {
   profile_key?: string
   domain_key?: string
   tier_key?: string
+}
+
+export type InteractionDomainInput = {
+  key: string
+  name: string
+  industry?: string | null
+  description?: string | null
+  is_active?: boolean
+  sort_order?: number
 }
 
 async function readError(response: Response): Promise<string> {
@@ -100,6 +120,24 @@ export async function fetchInteractionCatalog(params: {
     throw new Error(await readError(response))
   }
   return (await response.json()) as InteractionManagementCatalog
+}
+
+export async function createInteractionDomain(
+  payload: InteractionDomainInput
+): Promise<InteractionDomain> {
+  const response = await fetch(
+    `${API_CONFIG.BASE_URL}/interaction-management/domains`,
+    {
+      method: "POST",
+      headers: getAuthRequestHeaders(),
+      credentials: "include",
+      body: JSON.stringify(payload),
+    }
+  )
+  if (!response.ok) {
+    throw new Error(await readError(response))
+  }
+  return (await response.json()) as InteractionDomain
 }
 
 export async function createInteractionEntry(

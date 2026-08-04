@@ -12,19 +12,31 @@ from models.interaction_management import (
     parse_domain_tier_key,
 )
 
-DOMAIN_PROFILES: List[Dict[str, str]] = [
-    {"key": "banking", "name": "Banking"},
-    {"key": "ecommerce", "name": "E-commerce"},
-    {"key": "healthcare", "name": "Healthcare"},
-    {"key": "insurance", "name": "Insurance"},
-    {"key": "travel", "name": "Travel"},
-    {"key": "education", "name": "Education"},
+# Real domains (customer/site), not industry types.
+# industry is optional metadata (e.g. xerabank → banking).
+SEED_DOMAINS: List[Dict[str, Any]] = [
+    {
+        "key": "xerabank",
+        "name": "XeraBank",
+        "industry": "banking",
+        "description": "Banking domain example — Tier 1/2/3 hold categorized interactions.",
+        "sort_order": 0,
+    },
 ]
 
 TIER_PROFILES: List[Dict[str, str]] = [
     {"key": "tier_1", "name": "Tier 1"},
     {"key": "tier_2", "name": "Tier 2"},
     {"key": "tier_3", "name": "Tier 3"},
+]
+
+INDUSTRY_OPTIONS: List[Dict[str, str]] = [
+    {"key": "banking", "name": "Banking"},
+    {"key": "ecommerce", "name": "E-commerce"},
+    {"key": "healthcare", "name": "Healthcare"},
+    {"key": "insurance", "name": "Insurance"},
+    {"key": "travel", "name": "Travel"},
+    {"key": "education", "name": "Education"},
 ]
 
 
@@ -34,6 +46,7 @@ def resolve_profile_label(
     *,
     domain_key: Optional[str] = None,
     tier_key: Optional[str] = None,
+    domain_name: Optional[str] = None,
 ) -> str:
     if profile_type == PROFILE_TYPE_DEFAULT:
         return "Default"
@@ -42,18 +55,15 @@ def resolve_profile_label(
     domain = domain_key or resolved_domain or ""
     tier = tier_key or resolved_tier or "tier_1"
 
-    domain_name = next(
-        (item["name"] for item in DOMAIN_PROFILES if item["key"] == domain),
-        domain.replace("_", " ").title() or "Domain",
-    )
+    label_domain = domain_name or (domain.replace("_", " ").title() if domain else "Domain")
     tier_name = next(
         (item["name"] for item in TIER_PROFILES if item["key"] == tier),
         tier.replace("_", " ").title() or "Tier",
     )
-    return f"{domain_name} · {tier_name}"
+    return f"{label_domain} · {tier_name}"
 
 
-def profile_catalog() -> Dict[str, Any]:
+def profile_catalog(domains: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     return {
         "profile_types": [
             {
@@ -64,19 +74,22 @@ def profile_catalog() -> Dict[str, Any]:
             },
             {
                 "key": PROFILE_TYPE_DOMAIN,
-                "name": "Domain",
-                "description": "Domain profiles with tier classification (e.g. Banking · Tier 1).",
+                "name": "Domain + Tier",
+                "description": "Real domains (e.g. XeraBank) with Tier 1/2/3 classification and categories.",
                 "available": True,
             },
         ],
-        "domains": DOMAIN_PROFILES,
+        "domains": domains or [],
         "tiers": TIER_PROFILES,
+        "industries": INDUSTRY_OPTIONS,
         "hierarchy": {
-            "description": "Default → Domain → Tier classification within that domain",
+            "description": "Default → Domain (e.g. XeraBank) → Tier → Category → Interaction",
             "levels": [
                 {"key": "default", "name": "Default"},
-                {"key": "domain", "name": "Domain"},
+                {"key": "domain", "name": "Domain (customer/site)"},
                 {"key": "tier", "name": "Tier (within domain)"},
+                {"key": "category", "name": "Category (within tier)"},
+                {"key": "interaction", "name": "Interaction"},
             ],
         },
     }
@@ -88,10 +101,11 @@ def normalize_selected_profile(
     *,
     domain_key: Optional[str] = None,
     tier_key: Optional[str] = None,
+    domain_name: Optional[str] = None,
+    default_domain_key: str = "xerabank",
 ) -> Dict[str, str]:
     cleaned_type = (profile_type or PROFILE_TYPE_DEFAULT).strip().lower()
     if cleaned_type not in {PROFILE_TYPE_DEFAULT, PROFILE_TYPE_DOMAIN}:
-        # Legacy standalone "tier" requests map into domain+tier.
         if cleaned_type == "tier":
             cleaned_type = PROFILE_TYPE_DOMAIN
         else:
@@ -107,7 +121,7 @@ def normalize_selected_profile(
         }
 
     parsed_domain, parsed_tier = parse_domain_tier_key(profile_key or "")
-    resolved_domain = (domain_key or parsed_domain or "banking").strip().lower()
+    resolved_domain = (domain_key or parsed_domain or default_domain_key).strip().lower()
     resolved_tier = (tier_key or parsed_tier or "tier_1").strip().lower()
     composed_key = make_domain_tier_key(resolved_domain, resolved_tier)
     return {
@@ -120,6 +134,7 @@ def normalize_selected_profile(
             composed_key,
             domain_key=resolved_domain,
             tier_key=resolved_tier,
+            domain_name=domain_name,
         ),
     }
 
@@ -153,6 +168,8 @@ def seed_rows_from_filter_keys(filter_keys: List[Any]) -> List[Dict[str, Any]]:
             {
                 "profile_type": PROFILE_TYPE_DEFAULT,
                 "profile_key": "default",
+                "domain_key": None,
+                "tier_key": None,
                 "interaction_key": key,
                 "name": name,
                 "category": category,
