@@ -253,13 +253,11 @@ class RedisPageLedger:
         if client is not None:
             self._client = client
         else:
-            import redis
+            from core.jobs.audit_task_config import make_redis_client
 
-            self._client = redis.from_url(
-                redis_url,
-                decode_responses=True,
-                socket_connect_timeout=2,
-            )
+            self._client = make_redis_client(redis_url)
+            if self._client is None:
+                raise RuntimeError("Redis URL required for RedisPageLedger")
             self._client.ping()
 
     def _key(self, name: str) -> str:
@@ -454,9 +452,11 @@ def clear_page_ledger(session_id: str) -> None:
         url = _redis_url()
         if not url:
             return
-        import redis
+        from core.jobs.audit_task_config import make_redis_client
 
-        client = redis.from_url(url, decode_responses=True, socket_connect_timeout=1)
+        client = make_redis_client(url, socket_connect_timeout=1)
+        if client is None:
+            return
         prefix = f"xdr:deep_page_ledger:{key}"
         for name in ("order", "pages", "by_url"):
             client.delete(f"{prefix}:{name}")

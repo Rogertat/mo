@@ -133,13 +133,32 @@ def resolve_optional_redis_url() -> Optional[str]:
     return None
 
 
-def _redis_client():
-    url = resolve_optional_redis_url()
-    if not url:
+def make_redis_client(
+    url: Optional[str] = None,
+    *,
+    decode_responses: bool = True,
+    socket_connect_timeout: float = 2.0,
+):
+    """Create a Redis client.
+
+    Forces RESP2 (``protocol=2``) so redis-py 5+/8 can talk to older Windows
+    Redis builds (e.g. 3.0.x) that reject the HELLO handshake.
+    """
+    resolved = (url or resolve_optional_redis_url() or "").strip()
+    if not resolved:
         return None
     import redis
 
-    return redis.from_url(url, decode_responses=True, socket_connect_timeout=2)
+    return redis.from_url(
+        resolved,
+        decode_responses=decode_responses,
+        socket_connect_timeout=socket_connect_timeout,
+        protocol=2,
+    )
+
+
+def _redis_client():
+    return make_redis_client()
 
 
 def set_cancel_requested(session_id: str, *, ttl_seconds: int = 86400) -> bool:
