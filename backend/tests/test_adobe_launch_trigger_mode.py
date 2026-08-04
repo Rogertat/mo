@@ -631,3 +631,107 @@ def test_build_plan_authorizes_cdp_page_load_trigger_mode():
         and d.get("trigger_mode_reason") == "approved_page_load_listen"
         for d in trigger.get("decisions") or []
     )
+
+
+def test_decide_trigger_mode_allows_scroll_inject_without_css_selector():
+    """CDP vertical scroll is page-level; body selector must not block inject."""
+    contract = contract_from_dict(
+        {
+            "interaction_filter_key": "scroll",
+            "platform": "adobe_launch",
+            "datalayer_event_name": "scrollDepth",
+            "datalayer_root": "scroll",
+            "event_trigger_type": "scroll",
+            "beacon_type": "link",
+            "required_field_paths": ["scroll.percent"],
+            "expected_datalayer_push": {
+                "event": "scrollDepth",
+                "scroll": {"percent": "<Scroll Percent>"},
+            },
+            "provenance": {"contract_source": "legacy_unverified"},
+        }
+    )
+    assert contract is not None
+    row = {
+        "scenario_id": "cdp_launch_scroll",
+        "interaction_filter_key": "scroll",
+        "gap_code": "missing_datalayer",
+        "event_name_approved": True,
+        "data_layer_namespace": "adobeDataLayer",
+        "duplicate_risk_preflight": {"passed": True},
+        "element_context": {"tag": "body", "selector": "body"},
+    }
+    decision = decide_trigger_mode(row, contract, row["element_context"])
+    assert decision["trigger_mode"] == "inject"
+    assert decision["trigger_mode_reason"] == "approved_missing_datalayer_injection"
+
+
+def test_stamp_scroll_inject_push_source_without_element_selector():
+    from core.heal.launch.core.launch_rule_scope import (
+        HEAL_CORRELATION_FIELD,
+        stamp_heal_rule_scope_on_metric,
+    )
+
+    contract = contract_from_dict(
+        {
+            "interaction_filter_key": "scroll",
+            "platform": "adobe_launch",
+            "datalayer_event_name": "scrollDepth",
+            "datalayer_root": "scroll",
+            "event_trigger_type": "scroll",
+            "beacon_type": "link",
+            "required_field_paths": ["scroll.percent"],
+            "expected_datalayer_push": {
+                "event": "scrollDepth",
+                "scroll": {"percent": "<Scroll Percent>"},
+            },
+            "provenance": {
+                "contract_source": "define_goals",
+                "data_layer_namespace": "adobeDataLayer",
+            },
+        }
+    )
+    assert contract is not None
+    row = {
+        "scenario_id": "cdp_launch_scroll",
+        "interaction_filter_key": "scroll",
+        "gap_code": "missing_datalayer",
+        "event_name_approved": True,
+        "data_layer_namespace": "adobeDataLayer",
+        "duplicate_risk_preflight": {"passed": True},
+        "element_context": {"tag": "body", "selector": "body"},
+    }
+    metric = stamp_heal_rule_scope_on_metric(
+        {"metadata": {}},
+        contract,
+        row["element_context"],
+        row,
+    )
+    meta = metric["metadata"]
+    assert meta["trigger_mode"] == "inject"
+    assert "element_selector" not in meta
+    push = meta["heal_datalayer_push_source"]
+    assert "scrollDepth" in push
+    assert "scrollPercent" in push or "percent" in push
+    assert HEAL_CORRELATION_FIELD in push
+
+
+def test_ensure_heal_row_infers_scroll_gap_code():
+    from core.heal.launch.core.contract_bridge import ensure_heal_row_inject_prerequisites
+
+    row = ensure_heal_row_inject_prerequisites(
+        {
+            "scenario_id": "cdp_launch_scroll",
+            "interaction_filter_key": "scroll",
+            "expected_contract": {
+                "interaction_filter_key": "scroll",
+                "platform": "adobe_launch",
+                "datalayer_event_name": "scrollDepth",
+                "datalayer_root": "scroll",
+                "event_trigger_type": "scroll",
+                "required_field_paths": ["scroll.percent"],
+                "expected_datalayer_push": {"event": "scrollDepth"},
+            },
+        }
+    )
+    assert row["gap_code"] == "missing_datalayer"

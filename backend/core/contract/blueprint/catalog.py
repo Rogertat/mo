@@ -118,8 +118,8 @@ def _launch_scroll_row(key: str, label: str, scenario_id: str, issue_types: List
         "platform": PLATFORM_ADOBE_LAUNCH,
         "label": label,
         "coarse_interaction": "Scroll",
-        "datalayer_event_name": "",  # site must supply
-        # "datalayer_event_name": "scrollDepth",
+        # Default event for Launch inject Auto Heal (listen still prefers site pushes).
+        "datalayer_event_name": "scrollDepth",
         "datalayer_root": "scroll",
         "event_trigger_type": "scroll",
         "beacon_type": "link",

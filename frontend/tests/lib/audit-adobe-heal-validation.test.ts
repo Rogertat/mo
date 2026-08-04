@@ -703,4 +703,83 @@ describe("audit-adobe-heal-validation", () => {
     expect(inject?.passed).toBe(true)
     expect(result.launchBlockers.some((b) => b.id === "inject_event_not_approved")).toBe(false)
   })
+
+  it("passes Define Goals check for CDP vertical scroll when a scrollDepth metric exists", () => {
+    const scrollMetric: GoalMetricSpec = {
+      goalName: "Engagement",
+      kpiCategoryName: "Scroll",
+      kpiName: "Scroll Depth",
+      metricId: 42,
+      metricName: "Scroll Depth",
+      eventName: "scrollDepth",
+      dimensions: [{ name: "Scroll Percent", datalayerPaths: ["scroll.percent"] }],
+      eventPaths: ["scroll.percent"],
+      triggerTypes: new Set(["scroll"]),
+    }
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://xerabank.xerago.com/index.html",
+      rows: [
+        {
+          scenario_id: "cdp_launch_scroll",
+          scenario_title: "Adobe Analytics Scroll Depth Tracking",
+          category: "Scroll Interactions",
+          interaction_filter_key: "scroll",
+          status: "FAIL",
+        },
+      ],
+      scenarioIds: ["cdp_launch_scroll"],
+      urlGroups: [
+        {
+          url: "https://xerabank.xerago.com/index.html",
+          allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [scrollMetric],
+      goalsLoaded: true,
+      goalsConfigured: true,
+      goalsAutoSelectable: false,
+    })
+
+    const dataLayer = result.checks.find((c) => c.id === "data_layer_values_missing")
+    expect(dataLayer?.passed).toBe(true)
+  })
+
+  it("blocks vertical scroll heal when saved goals have no Scroll metric", () => {
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://xerabank.xerago.com/index.html",
+      rows: [
+        {
+          scenario_id: "cdp_launch_scroll",
+          category: "Scroll Interactions",
+          interaction_filter_key: "scroll",
+          status: "FAIL",
+        },
+      ],
+      scenarioIds: ["cdp_launch_scroll"],
+      urlGroups: [
+        {
+          url: "https://xerabank.xerago.com/index.html",
+          allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [
+        {
+          ...baseMetric,
+          metricId: 11,
+          metricName: "Button Click",
+          eventName: "clickInteraction",
+          eventPaths: ["clickInteraction.label"],
+          dimensions: [{ name: "CTA Text", datalayerPaths: ["clickInteraction.label"] }],
+          triggerTypes: new Set(["click"]),
+        },
+      ],
+      goalsLoaded: true,
+      goalsConfigured: true,
+      goalsAutoSelectable: false,
+    })
+
+    const dataLayer = result.checks.find((c) => c.id === "data_layer_values_missing")
+    expect(dataLayer?.passed).toBe(false)
+    expect(dataLayer?.message).toContain("No heal-ready Define Goals metrics match")
+  })
 })
