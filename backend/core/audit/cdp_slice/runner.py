@@ -407,6 +407,176 @@ def _finalize_cdp_element_metadata(metadata: Optional[Dict[str, Any]]) -> Dict[s
     return element
 
 
+def _runtime_override_filter_key(
+    detected_key: str,
+    *,
+    platform_id: str,
+    prefer: str,
+    beacon: Optional[Dict[str, Any]],
+    metadata: Optional[Dict[str, Any]] = None,
+    status: str = "",
+) -> Optional[str]:
+    """Promote heuristic classifications when runtime tracking proves a better type."""
+    from core.interaction.probes.expected_signals import (
+        SIGNAL_LINK_CLICK,
+        SIGNAL_SCROLL,
+        SIGNAL_SEARCH,
+        expected_signal_for,
+    )
+
+    if beacon is None:
+        return None
+    key = str(detected_key or "").strip().lower()
+    if not key:
+        return None
+    if str(status or "").strip().upper() not in {"PASS", "WARN"}:
+        return None
+    meta = metadata or {}
+    platform = normalize_platform_id(platform_id)
+    summary = extract_payload_summary(
+        platform,
+        str(beacon.get("url") or ""),
+        str(beacon.get("body") or ""),
+    )
+    expected = expected_signal_for(key)
+
+    from core.audit.cdp_slice.beacon import (
+        is_click_beacon,
+        is_page_view_beacon,
+        is_scroll_beacon,
+    )
+
+    event_name = str(
+        summary.get("event")
+        or summary.get("event_type")
+        or summary.get("link_name")
+        or summary.get("interaction_name")
+        or ""
+    ).strip().lower()
+
+    runtime_signal: Optional[str] = None
+    if is_scroll_beacon(platform, str(beacon.get("url") or ""), str(beacon.get("body") or "")):
+        runtime_signal = SIGNAL_SCROLL
+    elif "search" in event_name:
+        runtime_signal = SIGNAL_SEARCH
+    elif is_click_beacon(platform, str(beacon.get("url") or ""), str(beacon.get("body") or "")):
+        runtime_signal = SIGNAL_LINK_CLICK
+    elif is_page_view_beacon(platform, str(beacon.get("url") or ""), str(beacon.get("body") or "")):
+        runtime_signal = "page_view"
+
+    if not runtime_signal:
+        return None
+    if expected == runtime_signal:
+        return None
+
+    # Never turn a failed interaction row into page_load because of a redirect side effect.
+    if runtime_signal == "page_view":
+        return "page_load" if key == "page_load" else None
+
+    if runtime_signal == SIGNAL_SEARCH:
+        return "search"
+
+    if runtime_signal == SIGNAL_SCROLL:
+        if expected == SIGNAL_SCROLL:
+            return None
+        if key == "horizontal_scroll" or prefer == "scroll_h":
+            return "horizontal_scroll"
+        return "scroll"
+
+    if runtime_signal != SIGNAL_LINK_CLICK:
+        return None
+
+    if expected == SIGNAL_LINK_CLICK:
+        return None
+
+    tag = str(meta.get("tag") or "").strip().lower()
+    href = str(meta.get("href") or "").strip().lower()
+    label = _norm_text(meta.get("control_label") or meta.get("text") or "")
+    selector = _norm_text(meta.get("selector"))
+    input_type = _norm_text(meta.get("input_type"))
+
+    if "search" in label or "search" in selector or input_type == "search":
+        return "search"
+    if href.startswith("tel:"):
+        return "click_phone"
+    if "wa.me" in href or "whatsapp" in href:
+        return "click_whatsapp"
+    if key == "logo_home":
+        return "logo_home"
+    if key in {"dropdown", "multi_select_dropdown", "tabs", "filters", "sort_selection", "category_selection", "location"}:
+        return key
+    if key in {
+        "popup",
+        "modal_interaction",
+        "alert_popup",
+        "side_drawer",
+        "fullscreen_overlay",
+        "menu_navigation",
+        "hamburger_menu",
+        "breadcrumb_navigation",
+        "pagination",
+        "sidebar_navigation",
+        "anchor_link_navigation",
+        "carousel_slider",
+        "image_zoom",
+        "lightbox_interaction",
+        "gallery_interaction",
+        "hero_banner",
+        "toast_notifications",
+        "confirmation_dialogs",
+        "login",
+        "signup",
+        "password_toggle",
+        "forgot_password",
+        "social_login",
+    }:
+        return key
+    if "logo" in label and (href == "/" or href.endswith("/home")):
+        return "logo_home"
+    if "top" in label:
+        return "click_to_top"
+    if tag == "img":
+        return "image_click"
+    if tag == "a":
+        return "text_link"
+    if tag in {"select", "option"}:
+        return "dropdown"
+    if tag in {"input", "textarea"} and input_type in {"search", "text", "email", "tel", "password"}:
+        return "form"
+    return "button_click"
+
+
+def _metadata_with_runtime_classification(
+    metadata: Optional[Dict[str, Any]],
+    *,
+    detected_key: str,
+    platform_id: str,
+    prefer: str,
+    beacon: Optional[Dict[str, Any]],
+    status: str = "",
+) -> Dict[str, Any]:
+    meta = dict(metadata or {})
+    detected = str(detected_key or "").strip().lower()
+    if detected:
+        meta.setdefault("detected_interaction_filter_key", detected)
+    runtime_key = _runtime_override_filter_key(
+        detected,
+        platform_id=platform_id,
+        prefer=prefer,
+        beacon=beacon,
+        metadata=meta,
+        status=status,
+    )
+    if runtime_key:
+        meta["runtime_interaction_filter_key"] = runtime_key
+        meta["final_interaction_filter_key"] = runtime_key
+        meta["classification_source"] = "runtime_beacon_override"
+    elif detected:
+        meta.setdefault("final_interaction_filter_key", detected)
+        meta.setdefault("classification_source", "discovery")
+    return meta
+
+
 def _default_cdp_heal_gap_code(
     status: str,
     filter_key: str,
@@ -424,8 +594,15 @@ def _default_cdp_heal_gap_code(
     trigger = str(contract.get("event_trigger_type") or "").strip().lower()
     has_dl_event = bool(str(contract.get("datalayer_event_name") or "").strip())
     if has_dl_event and (key in _CLICK_LIKE_FILTER_KEYS or trigger == "click"):
+        # Prefer a more specific identity finding when the row already says so.
+        details = str(row.get("details") or "").lower()
+        if "generic placeholder" in details or "cta-level" in details:
+            return "generic_interaction_identity"
         return "missing_datalayer"
     if key in _CLICK_LIKE_FILTER_KEYS or trigger in {"click", "mouseover", "focus"}:
+        details = str(row.get("details") or "").lower()
+        if "generic placeholder" in details or "cta-level" in details:
+            return "generic_interaction_identity"
         return "missing_tracking"
     return None
 
@@ -498,6 +675,13 @@ def _build_scenario(
     index: int = 0,
 ) -> Dict[str, Any]:
     label = PLATFORM_LABELS.get(platform_id, platform_id)
+    resolved_meta = _finalize_cdp_element_metadata(metadata)
+    final_filter_key = str(
+        resolved_meta.get("final_interaction_filter_key")
+        or resolved_meta.get("runtime_interaction_filter_key")
+        or filter_key
+        or ""
+    ).strip()
     sid = f"cdp_{platform_id}_{filter_key}"
     if index:
         sid = f"{sid}_{index}"
@@ -505,7 +689,7 @@ def _build_scenario(
         "scenario_id": sid,
         "scenario_title": title if title.startswith(label) else f"{label} {title}",
         "status": status,
-        "interaction_filter_key": filter_key,
+        "interaction_filter_key": final_filter_key or filter_key,
         "category": category,
         "source_url": page_url,
         "evidence": evidence,
@@ -517,15 +701,43 @@ def _build_scenario(
             else (
                 "No matching control on this page."
                 if status == "INFO"
-                else f"Ensure {label} fires the expected signal for this interaction."
+                else (
+                    "Finding for client: interactions are tracked with a generic event name "
+                    "(e.g. adobeEvent / pev2 catch-all / GTM en=click). Map AEP "
+                    "webInteraction.name, Launch pev2, or GTM link_text/event name to "
+                    "each interaction so reports can tell them apart."
+                    if (
+                        status == "WARN"
+                        and "generic placeholder" in str(details or "").lower()
+                    )
+                    else f"Ensure {label} fires the expected signal for this interaction."
+                )
             )
         ),
-        "element_metadata": _finalize_cdp_element_metadata(metadata),
+        "element_metadata": resolved_meta,
     }
     if evidence_window:
         row["evidence_window"] = dict(evidence_window)
     if status == "INFO":
         row["gap_code"] = "interaction_not_on_page"
+        row["status_label"] = "N/A"
+        row["validation_layer"] = "coverage"
+    elif status == "PASS":
+        row["status_label"] = "PASS"
+        row["validation_layer"] = (
+            "presence" if str(filter_key or "").strip().lower() == "page_load" else "accuracy"
+        )
+    elif status == "WARN" and "generic placeholder" in str(details or "").lower():
+        row["gap_code"] = "generic_interaction_identity"
+        row["status_label"] = "WARN"
+        row["validation_layer"] = "accuracy"
+        row["finding_type"] = "generic_interaction_identity"
+    elif status == "WARN":
+        row["status_label"] = "WARN"
+        row["validation_layer"] = "accuracy"
+    else:
+        row["status_label"] = str(status or "FAIL")
+        row["validation_layer"] = "accuracy"
     _attach_expected_contract(
         row,
         platform_id=platform_id,
@@ -640,6 +852,28 @@ def _generic_platform_verdict(
                 f"{target or ' interaction'} (duplicate tracking).",
                 best,
             )
+        # Option C: Launch / GTM identity for every interaction type (click, scroll, …).
+        if control_label and prefer != "page_view":
+            from core.interaction.probes.expected_signals import (
+                identity_finding_for_names,
+                interaction_identity_names_from_beacon,
+            )
+
+            names = interaction_identity_names_from_beacon(
+                platform,
+                str(best.get("url") or ""),
+                str(best.get("body") or ""),
+            )
+            finding = identity_finding_for_names(
+                names,
+                control_label,
+                platform_label=label,
+                # Clicks need a name; scroll/other may omit name but still WARN on generics.
+                require_name=(prefer == "click"),
+            )
+            if finding is not None:
+                status, detail = finding
+                return (status, detail, best)
         return (
             "PASS",
             f"{label} beacon observed after{target or ' interaction'}.",
@@ -722,6 +956,14 @@ async def _run_single_horizontal_scroll_scenario(
             prefer="scroll",
             control_label=name,
         )
+    metadata = _metadata_with_runtime_classification(
+        _cdp_control_metadata(control, name=name, heading=heading),
+        detected_key=spec.key,
+        platform_id=platform,
+        prefer="scroll",
+        beacon=best,
+        status=status,
+    )
     return _build_scenario(
         platform_id=platform,
         page_url=url,
@@ -731,7 +973,7 @@ async def _run_single_horizontal_scroll_scenario(
         status=status,
         details=detail,
         evidence=_payload_evidence(best),
-        metadata=_cdp_control_metadata(control, name=name, heading=heading),
+        metadata=metadata,
         evidence_window=build_evidence_window(
             bucket,
             platform_id=platform,
@@ -1073,6 +1315,14 @@ async def _run_catalog_slice(
                         prefer=prefer,
                         control_label=name,
                     )
+                metadata = _metadata_with_runtime_classification(
+                    metadata,
+                    detected_key=spec.key,
+                    platform_id=platform,
+                    prefer=prefer,
+                    beacon=best,
+                    status=status,
+                )
                 scenarios.append(
                     _build_scenario(
                         platform_id=platform,
@@ -1211,6 +1461,14 @@ async def _run_catalog_slice(
                         prefer=prefer,
                         control_label=name,
                     )
+                metadata = _metadata_with_runtime_classification(
+                    metadata,
+                    detected_key=filter_key,
+                    platform_id=platform,
+                    prefer=prefer,
+                    beacon=best,
+                    status=status,
+                )
                 scenarios.append(
                     _build_scenario(
                         platform_id=platform,

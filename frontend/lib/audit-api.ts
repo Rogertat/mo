@@ -226,6 +226,9 @@ export interface AnalyticsPresenceScenario {
   category?: string
   ui_details?: string
   interaction_filter_key?: string | null
+  detected_interaction_filter_key?: string | null
+  runtime_interaction_filter_key?: string | null
+  final_interaction_filter_key?: string | null
   element_metadata?: Record<string, unknown>
   gap_code?: string | null
   expected_contract?: Record<string, unknown> | null

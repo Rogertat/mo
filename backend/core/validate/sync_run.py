@@ -16,6 +16,7 @@ import requests
 from dotenv import load_dotenv
 from fastapi import HTTPException
 
+from core.jobs.audit_task_config import make_redis_client
 from middleware.decorators import instrument
 from core.governance.activity_log import log_activity
 from core.validate.common import ValidationCancelledError
@@ -80,14 +81,9 @@ def _begin_redis_validation_lock() -> bool:
     if not url:
         return True
     try:
-        import redis as redis_mod
-
-        client = redis_mod.from_url(
-            url,
-            decode_responses=True,
-            socket_connect_timeout=2,
-            socket_timeout=5,
-        )
+        client = make_redis_client(url, decode_responses=True, socket_connect_timeout=2)
+        if client is None:
+            return True
         token = f"{os.getpid()}:{uuid.uuid4().hex}"
         if client.set(_VALIDATION_REDIS_KEY, token, nx=True, ex=_VALIDATION_REDIS_TTL_SEC):
             _redis_validation_lock_token = token
@@ -112,14 +108,9 @@ def _release_redis_validation_lock() -> None:
     if not url:
         return
     try:
-        import redis as redis_mod
-
-        client = redis_mod.from_url(
-            url,
-            decode_responses=True,
-            socket_connect_timeout=2,
-            socket_timeout=5,
-        )
+        client = make_redis_client(url, decode_responses=True, socket_connect_timeout=2)
+        if client is None:
+            return
         lua = (
             "if redis.call('get', KEYS[1]) == ARGV[1] then "
             "return redis.call('del', KEYS[1]) else return 0 end"

@@ -7,7 +7,16 @@ AUDIT_DEEP_DURABLE_ORCHESTRATION=1
 REDIS_URL=redis://localhost:6379/1
 # optional dedicated broker
 # AUDIT_CELERY_BROKER_URL=redis://localhost:6379/1
+
+# Large-site inventory (defaults are 200 without these)
+AUDIT_DEEP_CDP_DISCOVERY_MAX_PAGES=12000
+AUDIT_DEEP_SITEMAP_SEED_LIMIT=12000
+AUDIT_DEEP_FRONTIER_REDIS=1
+AUDIT_DEEP_PAGE_LEDGER_REDIS=1
 ```
+
+Keep the API process and audit Celery workers running together. The scheduler only
+triggers Deep Scan; durable workers own page completion for 1k–10k+ URLs.
 
 ## Start worker (Windows)
 

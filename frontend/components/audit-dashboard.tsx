@@ -5,7 +5,6 @@ import { useNavigate } from "react-router-dom"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Input } from "@/components/ui/input"
 import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, X, Eye, Filter, ArrowDownWideNarrow, FileSearch } from "lucide-react"
 import {
@@ -471,6 +470,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
   const auditActionButtonClass =
     "border-primary/30 text-primary hover:bg-primary/5 hover:text-primary disabled:opacity-50"
+
+  /** Shared cell chrome for the audit projects table (fits container, no horizontal scroll). */
+  const auditTableHeadClass =
+    "dashboard-table-head overflow-hidden text-ellipsis whitespace-nowrap px-3 py-3.5 text-left align-middle font-semibold"
+  const auditTableCellClass = "overflow-hidden px-3 py-3.5 align-middle"
+  const auditTableEllipsisClass = "overflow-hidden text-ellipsis whitespace-nowrap"
 
   // Reset health sort when general sort is applied and vice versa
   useEffect(() => {
@@ -938,40 +943,44 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     const label = urlType === 'dev' ? 'Dev:' : 'Test:'
 
     const noAnalytics = isNoAnalyticsProject(project)
+    const detectedTools = getDetectedToolsLabel(project)
+    const selectedTool = getSelectedToolLabel(project)
     return (
-      <TableRow 
+      <tr
         key={`${project.id}-${urlType}`}
-        className={`group ${bgColor}`}
+        className={`group h-12 ${bgColor}`}
       >
-        <TableCell className="font-medium max-w-[200px] pl-8">
-          <div className="flex items-center gap-1.5">
-            <span className={`text-xs ${labelColor} font-semibold`}>{label}</span>
-            <span className="truncate text-sm">{url}</span>
+        <td className={cn(auditTableCellClass, "pl-8 font-medium")}>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className={`shrink-0 text-xs font-semibold ${labelColor}`}>{label}</span>
+            <span className={cn("min-w-0 text-sm", auditTableEllipsisClass)} title={url}>
+              {url}
+            </span>
           </div>
-        </TableCell>
-        <TableCell className="text-center break-words">
-          {getDetectedToolsLabel(project)}
-        </TableCell>
-        <TableCell className="text-center break-words">
-          {getSelectedToolLabel(project)}
-        </TableCell>
+        </td>
+        <td className={cn(auditTableCellClass, auditTableEllipsisClass)} title={detectedTools}>
+          {detectedTools}
+        </td>
+        <td className={cn(auditTableCellClass, auditTableEllipsisClass)} title={selectedTool}>
+          {selectedTool}
+        </td>
         {/* Temporarily hidden: Platform column
-        <TableCell className="text-center">{project.project_platform || 'Web'}</TableCell>
+        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>{project.project_platform || 'Web'}</td>
         */}
-        <TableCell className="text-center">--</TableCell>
-        <TableCell className="text-center">--</TableCell>
-        <TableCell className="text-center">--</TableCell>
-        <TableCell className="text-center">
+        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>--</td>
+        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>--</td>
+        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>--</td>
+        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>
           <Badge variant="secondary" className="bg-gray-100 text-gray-700">Yet to start</Badge>
-        </TableCell>
-        <TableCell className="text-center">
+        </td>
+        <td className={cn(auditTableCellClass, "text-center")}>
           <span className="text-sm text-muted-foreground">--</span>
-        </TableCell>
-        <TableCell className="text-center sticky right-0 bg-inherit z-10">
-          <div className="flex gap-2 justify-center">
-            <Button 
-              size="sm" 
-              variant="outline" 
+        </td>
+        <td className={cn(auditTableCellClass, "text-center")}>
+          <div className="flex justify-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
               className="w-[95px] justify-center"
               onClick={(e) => {
                 e.stopPropagation()
@@ -989,12 +998,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                     : `Start audit for ${label} URL`
               }
             >
-              <RefreshCw className="h-4 w-4 mr-1" />
+              <RefreshCw className="mr-1 h-4 w-4" />
               Audit
             </Button>
           </div>
-        </TableCell>
-      </TableRow>
+        </td>
+      </tr>
     )
   }
 
@@ -1005,47 +1014,65 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     const projectStatus = getResolvedProjectStatus(project)
     const showCancel =
       projectStatus === "In Progress" || isRunningDbStatus(project.latest_status)
+    const websiteName = project.title || project.project_name || ""
+    const detectedTools = getDetectedToolsLabel(project)
+    const selectedTool = getSelectedToolLabel(project)
+    const scanTypeLabel = project.latest_scan_type_label || "—"
     return (
-      <TableRow 
+      <tr
         key={project.audit_row_id || `${project.id || "project"}-${project.latest_audit_session_id || project.created_date || project.title}`}
-        className="group border-b border-[#E8ECEF] hover:bg-[#F8F9FA]"
+        className="group h-12 hover:bg-[#F8F9FA]"
       >
-        <TableCell className="max-w-[200px] px-5 py-3.5 font-medium text-[#202124]">
-          <div className="flex items-center gap-1.5">
-            <span className="truncate flex-1">{project.title || project.project_name}</span>
-          </div>
-        </TableCell>
-        <TableCell className="break-words px-5 py-3.5 text-left text-[13px] text-[#5F6368]">
-          {getDetectedToolsLabel(project)}
-        </TableCell>
-        <TableCell className="break-words px-5 py-3.5 text-left text-[13px] text-[#5F6368]">
-          {getSelectedToolLabel(project)}
-        </TableCell>
+        <td
+          className={cn(auditTableCellClass, "font-medium text-[#202124]", auditTableEllipsisClass)}
+          title={websiteName}
+        >
+          {websiteName}
+        </td>
+        <td
+          className={cn(auditTableCellClass, "text-[13px] text-[#5F6368]", auditTableEllipsisClass)}
+          title={detectedTools}
+        >
+          {detectedTools}
+        </td>
+        <td
+          className={cn(auditTableCellClass, "text-[13px] text-[#5F6368]", auditTableEllipsisClass)}
+          title={selectedTool}
+        >
+          {selectedTool}
+        </td>
         {/* Temporarily hidden: Platform column
-        <TableCell className="px-5 py-3.5 text-left text-[13px] text-[#5F6368]">{project.project_platform || 'Web'}</TableCell>
+        <td className={cn(auditTableCellClass, "text-[13px] text-[#5F6368]", auditTableEllipsisClass)}>
+          {project.project_platform || 'Web'}
+        </td>
         */}
-        <TableCell className="px-5 py-3.5 text-left text-[13px] text-[#5F6368]">
-          {project.latest_scan_type_label || "—"}
-        </TableCell>
-        <TableCell className="px-5 py-3.5 text-left text-[13px] text-[#5F6368]">{project.created_date ? new Date(project.created_date).toLocaleDateString() : 'N/A'}</TableCell>
-        <TableCell className="px-5 py-3.5 text-left">
+        <td
+          className={cn(auditTableCellClass, "text-[13px] text-[#5F6368]", auditTableEllipsisClass)}
+          title={scanTypeLabel}
+        >
+          {scanTypeLabel}
+        </td>
+        <td className={cn(auditTableCellClass, "text-[13px] text-[#5F6368]", auditTableEllipsisClass)}>
+          {project.created_date ? new Date(project.created_date).toLocaleDateString() : "N/A"}
+        </td>
+        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>
           {renderHealthScoreCell(project)}
-        </TableCell>
-        <TableCell className="px-5 py-3.5 text-left">
+        </td>
+        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>
           <Badge className={`${getStatusColor(projectStatus)} whitespace-nowrap`} variant="secondary">
             {projectStatus}
           </Badge>
-        </TableCell>
-        <TableCell className="px-5 py-3.5 text-center">
+        </td>
+        <td className={cn(auditTableCellClass, "text-center")}>
           {renderAuditResultButton(project)}
-        </TableCell>
-        <TableCell className="sticky right-0 z-10 overflow-visible bg-inherit px-5 py-3.5 text-center">
+        </td>
+        <td className={cn(auditTableCellClass, "text-center")}>
           {isViewerUser ? (
             <span className="block text-center text-gray-400">—</span>
           ) : (
           <div
             className={cn(
-              "mx-auto inline-flex w-max flex-nowrap items-center justify-center",
+              "mx-auto inline-flex w-max max-w-full flex-nowrap items-center justify-center",
               showCancel ? "gap-1" : "gap-1.5"
             )}
           >
@@ -1080,7 +1107,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               <Button
                 size="xsmall"
                 variant="destructive"
-                className="shrink-0 justify-center gap-1 px-2.5 whitespace-nowrap"
+                className="shrink-0 justify-center gap-1 whitespace-nowrap px-2.5"
                 onClick={(e) => handleCancelAuditClick(project, e)}
                 disabled={cancellingAudit === `project:${project.id}`}
                 title="Cancel diagnosis"
@@ -1095,8 +1122,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             )}
           </div>
           )}
-        </TableCell>
-      </TableRow>
+        </td>
+      </tr>
     )
   }
 
@@ -1447,65 +1474,76 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             </DropdownMenu>
           </div>
         </div>
-        <div className="overflow-x-auto rounded-lg border border-[#D1D5DB] bg-white">
-          <Table className="table-fixed">
-            <TableHeader>
-              <TableRow className="border-b border-[#D1D5DB] hover:bg-transparent">
-                <TableHead className="dashboard-table-head w-[11%] px-5 py-3.5 text-left font-semibold">Website Name</TableHead>
-                <TableHead className="dashboard-table-head w-[10%] px-5 py-3.5 text-left font-semibold">Detected Tools</TableHead>
-                <TableHead className="dashboard-table-head w-[10%] px-5 py-3.5 text-left font-semibold">Selected Tool</TableHead>
+        <div className="w-full overflow-hidden rounded-lg border border-[#D1D5DB] bg-white">
+          <table className="w-full table-fixed border-collapse">
+            <colgroup>
+              <col className="w-[13%]" />
+              <col className="w-[22%]" />
+              <col className="w-[11%]" />
+              <col className="w-[9%]" />
+              <col className="w-[8%]" />
+              <col className="w-[9%]" />
+              <col className="w-[10%]" />
+              <col className="w-[6%]" />
+              <col className="w-[12%]" />
+            </colgroup>
+            <thead>
+              <tr className="bg-gray-50">
+                <th className={auditTableHeadClass}>Website Name</th>
+                <th className={auditTableHeadClass}>Detected Tools</th>
+                <th className={auditTableHeadClass}>Selected Tool</th>
                 {/* Temporarily hidden: Platform column
-                <TableHead className="dashboard-table-head w-[7%] px-5 py-3.5 text-left font-semibold">Platform</TableHead>
+                <th className={auditTableHeadClass}>Platform</th>
                 */}
-                <TableHead className="dashboard-table-head w-[9%] px-5 py-3.5 text-left font-semibold">Scan Type</TableHead>
-                <TableHead className="dashboard-table-head w-[8%] px-5 py-3.5 text-left font-semibold">Audited On</TableHead>
-                <TableHead className="dashboard-table-head w-[8%] px-5 py-3.5 text-left font-semibold">
+                <th className={auditTableHeadClass}>Scan Type</th>
+                <th className={auditTableHeadClass}>Audited On</th>
+                <th className={auditTableHeadClass}>
                   <button
                     type="button"
-                    className="inline-flex items-center gap-1"
+                    className="inline-flex max-w-full items-center gap-1 overflow-hidden text-ellipsis"
                     onClick={() => setHealthSort(prev => prev === 'none' ? 'desc' : prev === 'desc' ? 'asc' : 'none')}
                     title="Sort by Overall Score"
                   >
                     Overall Score
                     {healthSort === 'none' && (
-                      <ArrowUpDown className="ml-1 h-4 w-4 text-gray-400" />
+                      <ArrowUpDown className="ml-1 h-4 w-4 shrink-0 text-gray-400" />
                     )}
                     {healthSort === 'asc' && (
-                      <ArrowUp className="ml-1 h-4 w-4 text-gray-600" />
+                      <ArrowUp className="ml-1 h-4 w-4 shrink-0 text-gray-600" />
                     )}
                     {healthSort === 'desc' && (
-                      <ArrowDown className="ml-1 h-4 w-4 text-gray-600" />
+                      <ArrowDown className="ml-1 h-4 w-4 shrink-0 text-gray-600" />
                     )}
                   </button>
-                </TableHead>
-                <TableHead className="dashboard-table-head w-[8%] px-5 py-3.5 text-left font-semibold">Audit Status</TableHead>
-                <TableHead className="dashboard-table-head w-[6%] px-5 py-3.5 text-center font-semibold">Result</TableHead>
-                <TableHead className="dashboard-table-head sticky right-0 z-20 w-[23%] bg-gray-50 px-5 py-3.5 text-center font-semibold">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
+                </th>
+                <th className={auditTableHeadClass}>Audit Status</th>
+                <th className={cn(auditTableHeadClass, "text-center")}>Result</th>
+                <th className={cn(auditTableHeadClass, "text-center")}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
               {(() => {
                 const filteredProjects = getFilteredProjects()
                 const paginatedProjects = getPaginatedProjects()
                 if (tableLoading) {
                   return (
-                    <TableRow>
-                      <TableCell colSpan={9} className="text-center py-8 text-muted-foreground">
+                    <tr>
+                      <td colSpan={9} className="py-8 text-center align-middle text-muted-foreground">
                         Loading projects...
-                      </TableCell>
-                    </TableRow>
+                      </td>
+                    </tr>
                   )
                 }
                 if (filteredProjects.length === 0) {
                   return (
-                    <TableRow>
-                      <TableCell colSpan={9} className="text-center py-8">
+                    <tr>
+                      <td colSpan={9} className="py-8 text-center align-middle">
                         <div className="flex flex-col items-center gap-2">
                           <Search className="h-8 w-8 text-gray-400" />
                           <p className="text-gray-500">No projects found</p>
                         </div>
-                      </TableCell>
-                    </TableRow>
+                      </td>
+                    </tr>
                   )
                 }
                 return paginatedProjects.flatMap((project: any) => {
@@ -1522,8 +1560,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                     return rows
                   })
               })()}
-            </TableBody>
-          </Table>
+            </tbody>
+          </table>
         </div>
         {/* Pagination Controls */}
         {(() => {

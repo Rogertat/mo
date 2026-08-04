@@ -12,6 +12,7 @@ from core.audit.coverage.completeness_gate import (
 )
 from core.audit.scan_types import SCAN_TYPE_DEEP, SCAN_TYPE_PAGE
 from core.audit.scoring import (
+    calculate_layered_validation_scores,
     calculate_weighted_health_score,
     count_scenario_statuses,
     overall_status_from_weighted_score,
@@ -53,6 +54,9 @@ def apply_terminal_audit_fields(
 
     scenario_list = [dict(row) for row in (scenarios or []) if isinstance(row, Mapping)]
     weighted = calculate_weighted_health_score(scenario_list)
+    layered = calculate_layered_validation_scores(scenario_list)
+    # Keep PRD weighted health as the persisted health_score (backward compatible).
+    # Presence / accuracy / coverage are stamped alongside for the redesigned report.
     health_score = int(weighted.get("health_score", 0) or 0)
     counts = count_scenario_statuses(scenario_list)
     overall_status = resolve_terminal_overall_status(
@@ -77,19 +81,39 @@ def apply_terminal_audit_fields(
             audit.recommendations = ["Audit completed successfully."]
 
     category_breakdown = weighted.get("category_scores") or {}
+    technical = dict(getattr(audit, "technical_details", None) or {})
     if isinstance(category_breakdown, dict) and category_breakdown:
-        technical = dict(getattr(audit, "technical_details", None) or {})
         technical["category_breakdown"] = category_breakdown
-        audit.technical_details = technical
-        evidence = dict(getattr(audit, "evidence_summary", None) or {})
-        from core.audit.scoring import category_scores_to_percentage_map
+    technical["validation_layers"] = {
+        "presence_score": layered.get("presence_score"),
+        "accuracy_score": layered.get("accuracy_score"),
+        "coverage_score": layered.get("coverage_score"),
+        "page_score": layered.get("page_score"),
+        "executed": layered.get("executed"),
+        "not_applicable": layered.get("not_applicable"),
+        "weighted_health_score": health_score,
+    }
+    audit.technical_details = technical
 
+    evidence = dict(getattr(audit, "evidence_summary", None) or {})
+    from core.audit.scoring import category_scores_to_percentage_map
+
+    if isinstance(category_breakdown, dict) and category_breakdown:
         evidence["category_scores"] = category_scores_to_percentage_map(category_breakdown)
-        audit.evidence_summary = evidence
+    evidence["presence_score"] = layered.get("presence_score")
+    evidence["accuracy_score"] = layered.get("accuracy_score")
+    evidence["coverage_score"] = layered.get("coverage_score")
+    evidence["page_score"] = layered.get("page_score")
+    evidence["validation_layers"] = technical["validation_layers"]
+    audit.evidence_summary = evidence
 
     return {
         "overall_status": overall_status,
         "health_score": health_score,
+        "presence_score": layered.get("presence_score"),
+        "accuracy_score": layered.get("accuracy_score"),
+        "coverage_score": layered.get("coverage_score"),
+        "page_score": layered.get("page_score"),
         "total_scenarios": int(counts["total"]),
         "skipped": False,
     }

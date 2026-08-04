@@ -40,13 +40,30 @@ async def collect_page_via_cdp(
         interaction_scope=interaction_scope,
         inventory_sink=inventory,
     )
-    failed = [s for s in (scenarios or []) if str(s.get("status") or "").upper() == "FAIL"]
+    # Collection success ≠ interaction accuracy. Scenario FAILs are accuracy gaps and
+    # must not mark the URL as a failed page (that collapsed presence with accuracy and
+    # tripped completeness "too_many_failed_urls" when any click mismatched).
+    failed = [
+        s for s in (scenarios or []) if str(s.get("status") or "").upper() == "FAIL"
+    ]
+    passed = [
+        s for s in (scenarios or []) if str(s.get("status") or "").upper() == "PASS"
+    ]
+    info = [
+        s for s in (scenarios or []) if str(s.get("status") or "").upper() == "INFO"
+    ]
+    warn = [
+        s for s in (scenarios or []) if str(s.get("status") or "").upper() == "WARN"
+    ]
     return {
-        "ok": len(failed) == 0,
+        "ok": True,
         "mode": "cdp_slice",
         "url": url,
         "scenario_count": len(scenarios or []),
         "failed_count": len(failed),
+        "passed_count": len(passed),
+        "info_count": len(info),
+        "warn_count": len(warn),
         "scenarios": list(scenarios or []),
         "inventory": list(inventory),
     }
@@ -141,6 +158,16 @@ def persist_page_collection_to_audit(
                 "inventory": list(inventory or []),
                 "ok": bool(ok),
                 "scenario_count": len(scenarios or []),
+                "failed_count": sum(
+                    1
+                    for s in (scenarios or [])
+                    if isinstance(s, dict) and str(s.get("status") or "").upper() == "FAIL"
+                ),
+                "passed_count": sum(
+                    1
+                    for s in (scenarios or [])
+                    if isinstance(s, dict) and str(s.get("status") or "").upper() == "PASS"
+                ),
             }
             technical["page_collections"] = collections
             requested = list(technical.get("requested_urls") or [])

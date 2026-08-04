@@ -61,6 +61,10 @@ def test_prepare_scenario_db_kwargs_persists_prescriptive_and_taxonomy_fields():
             "gap_code": "missing_tracking",
             "expected_contract": {"datalayer_event_name": "internalcampaignClick"},
             "prescriptive_mode": True,
+            "detected_interaction_filter_key": "hover",
+            "runtime_interaction_filter_key": "button_click",
+            "final_interaction_filter_key": "button_click",
+            "classification_source": "runtime_beacon_override",
         }
     )
     assert kwargs["interaction_filter_key"] == "click_phone"
@@ -70,6 +74,9 @@ def test_prepare_scenario_db_kwargs_persists_prescriptive_and_taxonomy_fields():
     assert kwargs["element_metadata"]["control_label"] == "Call Us"
     assert kwargs["element_metadata"]["gap_code"] == "missing_tracking"
     assert kwargs["element_metadata"]["expected_contract"]["datalayer_event_name"] == "internalcampaignClick"
+    assert kwargs["element_metadata"]["detected_interaction_filter_key"] == "hover"
+    assert kwargs["element_metadata"]["final_interaction_filter_key"] == "button_click"
+    assert kwargs["element_metadata"]["classification_source"] == "runtime_beacon_override"
     assert kwargs["evidence"][0].startswith("__METADATA_SOURCE_URL__:")
     assert "Button: tel:+123" in kwargs["evidence"]
 

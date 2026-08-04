@@ -44,6 +44,9 @@ export type AuditRowContext = {
   recommendation?: string
   source_url?: string
   interaction_filter_key?: string | null
+  detected_interaction_filter_key?: string | null
+  runtime_interaction_filter_key?: string | null
+  final_interaction_filter_key?: string | null
   element_metadata?: Record<string, unknown> | null
   expected_contract?: Record<string, unknown> | null
   observed_contract?: Record<string, unknown> | null
@@ -2285,6 +2288,18 @@ export function shouldShowTechnicalFix(rawStatus: string | undefined): boolean {
 }
 
 export function resolveRowInteractionFilterKey(row: AuditRowContext): string {
+  const meta =
+    row.element_metadata && typeof row.element_metadata === "object"
+      ? (row.element_metadata as Record<string, unknown>)
+      : null
+  const finalKey = String(
+    row.final_interaction_filter_key ||
+      row.runtime_interaction_filter_key ||
+      meta?.final_interaction_filter_key ||
+      meta?.runtime_interaction_filter_key ||
+      ""
+  ).trim()
+  if (finalKey) return finalKey
   const storedKey = String(row.interaction_filter_key || "").trim()
   if (storedKey) return storedKey
   return (
@@ -2296,6 +2311,28 @@ export function resolveRowInteractionFilterKey(row: AuditRowContext): string {
 export function resolveInteractionTypeForRow(row: AuditRowContext): string {
   const resolvedKey = resolveRowInteractionFilterKey(row)
   return resolvedKey ? getFilterKeyLabelSync(resolvedKey) : "Unclassified"
+}
+
+function appendRuntimeClassificationNote(
+  metadata: string,
+  row: AuditRowContext,
+  finalFilterKey: string
+): string {
+  const meta =
+    row.element_metadata && typeof row.element_metadata === "object"
+      ? (row.element_metadata as Record<string, unknown>)
+      : null
+  const detectedKey = String(
+    row.detected_interaction_filter_key || meta?.detected_interaction_filter_key || ""
+  ).trim()
+  const source = String(meta?.classification_source || "").trim().toLowerCase()
+  if (!finalFilterKey || !detectedKey || finalFilterKey === detectedKey) return metadata
+  if (source !== "runtime_beacon_override") return metadata
+  const finalLabel = getFilterKeyLabelSync(finalFilterKey) || finalFilterKey
+  const detectedLabel = getFilterKeyLabelSync(detectedKey) || detectedKey
+  const note = `Runtime classification: ${finalLabel} (detected as ${detectedLabel})`
+  if (!metadata || metadata === "Not Applicable") return note
+  return `${metadata} | ${note}`
 }
 
 export function enrichAuditRow(
@@ -2328,6 +2365,11 @@ export function enrichAuditRow(
   const metadata = usesScopedInteractionMetadata(auditType)
     ? buildScopedInteractionMetadataSummary(row, interactionType, pageUrl)
     : buildMetadataSummary(row, pageUrl)
+  const metadataWithClassification = appendRuntimeClassificationNote(
+    metadata,
+    row,
+    filterKey
+  )
   let technicalFix = ""
   let technicalFixAvailable = false
   if (shouldShowTechnicalFix(row.status)) {
@@ -2358,7 +2400,7 @@ export function enrichAuditRow(
   return {
     interactionType,
     interaction,
-    metadata,
+    metadata: metadataWithClassification,
     issueType: issueTypeLabel,
     technicalFix,
     technicalFixAvailable,

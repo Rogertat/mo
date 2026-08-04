@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import sys
-import types
-
 from core.realtime.audit_progress_bridge import AuditProgressBridge, translate_progress_to_ws_message
 
 
@@ -60,10 +57,9 @@ def test_bridge_start_subscribes_to_all_sessions(monkeypatch):
         "core.realtime.audit_progress_bridge.resolve_optional_redis_url",
         lambda: "redis://example",
     )
-    monkeypatch.setitem(
-        sys.modules,
-        "redis",
-        types.SimpleNamespace(from_url=lambda *args, **kwargs: FakeRedis()),
+    monkeypatch.setattr(
+        "core.realtime.audit_progress_bridge.make_redis_client",
+        lambda *args, **kwargs: FakeRedis(),
     )
 
     bridge = AuditProgressBridge(on_message=events.append)

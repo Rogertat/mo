@@ -30,6 +30,16 @@ class DeepScanService:
         from core.audit.orchestrator import AuditOrchestrator
         from core.interaction.discovery.discovery_engine import DEFAULT_DISCOVERY_MODE
 
+        # Deep Scan auto-discovers interactions per page — do not honor a manual picker.
+        # None → CDP slice uses the full platform catalog; missing controls stay INFO/N/A.
+        if interaction_scope:
+            logger.info(
+                "Deep Scan ignoring manual interaction_scope (%s keys); "
+                "using discovery-driven full catalog",
+                len(interaction_scope),
+            )
+        interaction_scope = None
+
         target_url = resolve_target_url(request)
         logger.info(
             "Deep Scan starting for audit_session_id=%s url=%s",
