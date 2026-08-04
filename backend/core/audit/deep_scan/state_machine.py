@@ -196,14 +196,11 @@ def persist_snapshot_to_redis(snapshot: StateSnapshot) -> bool:
     if not state_redis_enabled():
         return False
     try:
-        from core.jobs.audit_task_config import resolve_optional_redis_url
+        from core.jobs.audit_task_config import make_redis_client
 
-        url = resolve_optional_redis_url()
-        if not url:
+        client = make_redis_client()
+        if client is None:
             return False
-        import redis
-
-        client = redis.from_url(url, decode_responses=True, socket_connect_timeout=2)
         key = f"xdr:deep_state:{snapshot.session_id}"
         client.set(key, json.dumps(snapshot.as_dict()), ex=86400)
         return True

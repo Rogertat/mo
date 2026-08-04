@@ -21,16 +21,17 @@ The expected signal per key comes from the Phase-2 ground-truth call log
   playback, feedback observation) stay unconstrained: any interaction XDM counts, exactly as
   before. Guessing a shape for them would trade a false-PASS for a false-FAIL.
 
-Verdict policy for a constrained key: PASS when the expected signal is present; WARN only for
-mis-tagged variants of that same interaction (e.g. exit-only linkClicks) or duplicate expected
-hits; FAIL (Dark Data) when the expected interaction signal is missing — including when only
-destination page-view or auto-scroll XDM arrives after a navigating click.
+Verdict policy for a constrained key: PASS when the expected signal is present; WARN for
+mis-tagged variants (e.g. exit-only linkClicks) and for generic catch-all identity
+(e.g. webInteraction.name=adobeEvent on every CTA — Option C finding); FAIL (Dark Data)
+when the expected interaction signal is missing — including when only destination
+page-view or auto-scroll XDM arrives after a navigating click.
 """
 
 from __future__ import annotations
 
 import re
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from core.interaction.probes.beacon_capture import CaptureResult
 from util.aep_xdm_utils import (
@@ -46,6 +47,46 @@ _CLICK_TO_TOP_LABEL_RE = re.compile(
     r"^(?:(?:scroll|back|return|go)\s+)?(?:to\s+)?top"
     r"(?:\s+of\s+(?:the\s+)?(?:page|site))?$",
     re.IGNORECASE,
+)
+
+# Catch-all / placeholder names sites often put on every CTA across AEP / Launch / GTM.
+# Tracking fired, but CTA-level identity is missing — report as a finding (WARN), not Dark Data.
+_GENERIC_INTERACTION_NAMES = frozenset(
+    {
+        "adobeevent",
+        "adobe event",
+        "adobe_event",
+        "linkclick",
+        "link click",
+        "link_click",
+        "click",
+        "cta",
+        "cta click",
+        "cta_click",
+        "button",
+        "button click",
+        "button_click",
+        "interaction",
+        "custom event",
+        "customevent",
+        "custom_event",
+        "event",
+        "track",
+        "tracking",
+        "select_content",
+        "select content",
+        "lnk_o",
+        "lnk_e",
+        "general link",
+        "custom link",
+        "customlink",
+        "exit link",
+        "download link",
+        "scroll percentage",
+        "scroll percent",
+        "scroll%",
+        "percentage scrolled",
+    }
 )
 
 SIGNAL_LINK_CLICK = "link_click"
@@ -141,6 +182,21 @@ def _normalize_text(value: str) -> str:
     return " ".join(str(value or "").split()).strip().lower()
 
 
+def is_generic_interaction_name(name: str) -> bool:
+    """True when webInteraction.name is a catch-all placeholder (e.g. adobeEvent)."""
+    normalized = _normalize_text(name)
+    if not normalized:
+        return False
+    compact = normalized.replace("-", " ").replace("_", " ")
+    compact = " ".join(compact.split())
+    if compact in _GENERIC_INTERACTION_NAMES:
+        return True
+    # also accept compacted form without spaces (adobeevent already in set)
+    return compact.replace(" ", "") in {
+        n.replace(" ", "") for n in _GENERIC_INTERACTION_NAMES
+    }
+
+
 def _link_click_names(pushes: List[dict]) -> List[str]:
     names: List[str] = []
     for push in pushes:
@@ -189,6 +245,122 @@ def _name_relates_to_control(
     return False
 
 
+def identity_finding_for_names(
+    names: List[str],
+    control_label: str,
+    *,
+    interaction_filter_key: str = "",
+    platform_label: str = "Tracking",
+    require_name: bool = True,
+) -> Optional[tuple]:
+    """Option C identity check for any interaction (click, scroll, search, hover, …).
+
+    Returns:
+      None — identity OK, no control label, or name not required and absent
+      (WARN, detail) — generic catch-all name finding
+      (FAIL, detail) — wrong/missing attributable name
+    """
+    control = _normalize_text(control_label)
+    if not control:
+        return None
+    cleaned = [str(n).strip() for n in (names or []) if str(n).strip()]
+    if not cleaned:
+        if not require_name:
+            return None
+        return (
+            "FAIL",
+            f"{platform_label} interaction beacon captured but has no interaction name — "
+            "cannot attribute tracking to this control",
+        )
+    if any(
+        _name_relates_to_control(
+            n,
+            control_label,
+            interaction_filter_key=interaction_filter_key,
+        )
+        for n in cleaned
+    ):
+        return None
+    unique_names = sorted(set(cleaned))
+    shown = ", ".join(unique_names[:3])
+    if all(is_generic_interaction_name(n) for n in unique_names):
+        label = control_label.strip()
+        return (
+            "WARN",
+            "Finding: interaction tracking fired, but the interaction name is a generic "
+            f"placeholder ({shown}) instead of this control"
+            f"{f' ({label})' if label else ''}. "
+            "Per-interaction reporting is not possible while every action shares the "
+            "same name — map AEP webInteraction.name, Launch pev2 / link name, or "
+            "GTM event/link_text to the element label or id.",
+        )
+    return (
+        "FAIL",
+        f"{platform_label} interaction beacon names another element ({shown}) — "
+        "no tracking attributable to this control's interaction",
+    )
+
+
+def interaction_identity_names_from_beacon(
+    platform: str,
+    url: str,
+    body: str = "",
+) -> List[str]:
+    """Extract candidate identity strings from any platform interaction beacon."""
+    from core.audit.cdp_slice.beacon import extract_payload_summary
+    from core.platform.ids import (
+        PLATFORM_AEP_WEBSDK,
+        PLATFORM_GTM,
+        PLATFORM_LAUNCH,
+        normalize_platform_id,
+    )
+
+    platform_id = normalize_platform_id(platform)
+    summary = extract_payload_summary(platform_id, url, body)
+    names: List[str] = []
+
+    def _add(value: Any) -> None:
+        text = str(value or "").strip()
+        if text and text not in names:
+            names.append(text)
+
+    if platform_id == PLATFORM_AEP_WEBSDK:
+        _add(summary.get("interaction_name"))
+        # eventType can be a weak generic when name is absent (still useful as signal)
+        et = str(summary.get("event_type") or "").strip()
+        if et and "linkclick" in et.lower().replace(".", "").replace("_", ""):
+            pass  # prefer interaction_name only for clicks
+    elif platform_id == PLATFORM_LAUNCH:
+        _add(summary.get("link_name"))  # pev2 — clicks, custom links, some scroll labels
+        events = str(summary.get("events") or "").strip()
+        if events:
+            for part in events.replace("|", ",").split(","):
+                token = part.strip()
+                if token and not token.lower().startswith("event") and not token.isdigit():
+                    _add(token)
+    elif platform_id == PLATFORM_GTM:
+        for key in (
+            "link_text",
+            "button_text",
+            "cta_text",
+            "event_label",
+            "param_n",
+            "link_id",
+            "event",
+        ):
+            _add(summary.get(key))
+    return names
+
+
+# Backward-compatible alias
+click_identity_names_from_beacon = interaction_identity_names_from_beacon
+
+
+def _interaction_names_from_pushes(pushes: List[dict]) -> List[str]:
+    """Any webInteraction.name on XDM pushes (click, scroll, custom, …)."""
+    return _link_click_names(pushes)
+
+
 def aep_signal_verdict(
     interaction_filter_key: str,
     capture: CaptureResult,
@@ -213,42 +385,24 @@ def aep_signal_verdict(
 
     pushes = _pushes(capture)
     if _matches(signal, pushes):
-        if signal == SIGNAL_LINK_CLICK:
-            # Attribute the beacon to the element we actually clicked. A beacon does not always
-            # leave the browser inside the window of the interaction that caused it (alloy queues
-            # the first events behind its identity round trip), so an earlier probe's link-click
-            # can surface in this probe's window and false-PASS an untracked control — live-observed
-            # on the interactions bench 2026-07-12, where a hamburger button "passed" on the beacon
-            # of a menu anchor clicked by the previous probe.
-            names = _link_click_names(pushes)
-            control = _normalize_text(control_label)
-            if control:
-                if not names:
-                    return (
-                        "FAIL",
-                        "Link-click XDM was captured but has no webInteraction.name — "
-                        "cannot attribute tracking to this control",
-                    )
-                if not any(
-                    _name_relates_to_control(
-                        n,
-                        control_label,
-                        interaction_filter_key=interaction_filter_key,
-                    )
-                    for n in names
-                ):
-                    return (
-                        "FAIL",
-                        "Link-click XDM was captured but it names another element "
-                        f"({', '.join(sorted(set(names))[:3])}) — no tracking attributable to this "
-                        "control's interaction",
-                    )
-            if aep_link_clicks_are_exit_only(pushes):
-                return (
-                    "WARN",
-                    "Exit-link XDM only (webInteraction.type=exit) — mistracked; "
-                    "expected intentional linkClicks with type=other",
-                )
+        names = _interaction_names_from_pushes(pushes)
+        # Clicks must carry a control-attributable name; scroll/search may omit name
+        # but still WARN when a generic placeholder is present.
+        finding = identity_finding_for_names(
+            names,
+            control_label,
+            interaction_filter_key=interaction_filter_key,
+            platform_label="AEP",
+            require_name=(signal == SIGNAL_LINK_CLICK),
+        )
+        if finding is not None:
+            return finding
+        if signal == SIGNAL_LINK_CLICK and aep_link_clicks_are_exit_only(pushes):
+            return (
+                "WARN",
+                "Exit-link XDM only (webInteraction.type=exit) — mistracked; "
+                "expected intentional linkClicks with type=other",
+            )
         return ("PASS", f"Captured the expected AEP signal for this interaction ({signal})")
 
     observed = sorted(

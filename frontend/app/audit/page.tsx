@@ -12,6 +12,7 @@ import { auditWebSocket } from "@/services/audit-websocket"
 import {
   AuditApiService,
   resolveDiscoveryModeForApi,
+  type AuditDashboardProject,
   type AuditType,
 } from "@/lib/audit-api"
 import {
@@ -193,7 +194,7 @@ export default function AuditPage() {
         require_analytics_tool: true,
       })
       const sortedRows = buildAuditDashboardRows(
-        Array.isArray(list) ? list : [],
+        (Array.isArray(list) ? list : []) as unknown as AuditDashboardProject[],
         normalizeAuditType,
         persistedAuditTypeBySession,
         { latestOnly: true }
@@ -1057,8 +1058,8 @@ export default function AuditPage() {
   }, [currentAuditId, handleCompletionNavigation, loadProjects])
 
   return (
-    <div className="flex min-h-full">
-      <main className="flex-1 overflow-x-hidden">
+    <div className="flex min-h-full min-w-0">
+      <main className="min-w-0 max-w-full flex-1 overflow-x-hidden">
                {view === "dashboard" && (
                  <AuditDashboard 
                    onStartAudit={handleStartAudit} 

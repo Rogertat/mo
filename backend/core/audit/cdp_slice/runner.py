@@ -440,8 +440,15 @@ def _default_cdp_heal_gap_code(
     if has_dl_event and (
         key in _CLICK_LIKE_FILTER_KEYS or trigger == "click" or scroll_like
     ):
+        # Prefer a more specific identity finding when the row already says so.
+        details = str(row.get("details") or "").lower()
+        if "generic placeholder" in details or "cta-level" in details:
+            return "generic_interaction_identity"
         return "missing_datalayer"
     if key in _CLICK_LIKE_FILTER_KEYS or trigger in {"click", "mouseover", "focus"}:
+        details = str(row.get("details") or "").lower()
+        if "generic placeholder" in details or "cta-level" in details:
+            return "generic_interaction_identity"
         return "missing_tracking"
     if scroll_like:
         return "missing_tracking"
@@ -535,7 +542,17 @@ def _build_scenario(
             else (
                 "No matching control on this page."
                 if status == "INFO"
-                else f"Ensure {label} fires the expected signal for this interaction."
+                else (
+                    "Finding for client: interactions are tracked with a generic event name "
+                    "(e.g. adobeEvent / pev2 catch-all / GTM en=click). Map AEP "
+                    "webInteraction.name, Launch pev2, or GTM link_text/event name to "
+                    "each interaction so reports can tell them apart."
+                    if (
+                        status == "WARN"
+                        and "generic placeholder" in str(details or "").lower()
+                    )
+                    else f"Ensure {label} fires the expected signal for this interaction."
+                )
             )
         ),
         "element_metadata": _finalize_cdp_element_metadata(metadata),
@@ -544,6 +561,24 @@ def _build_scenario(
         row["evidence_window"] = dict(evidence_window)
     if status == "INFO":
         row["gap_code"] = "interaction_not_on_page"
+        row["status_label"] = "N/A"
+        row["validation_layer"] = "coverage"
+    elif status == "PASS":
+        row["status_label"] = "PASS"
+        row["validation_layer"] = (
+            "presence" if str(filter_key or "").strip().lower() == "page_load" else "accuracy"
+        )
+    elif status == "WARN" and "generic placeholder" in str(details or "").lower():
+        row["gap_code"] = "generic_interaction_identity"
+        row["status_label"] = "WARN"
+        row["validation_layer"] = "accuracy"
+        row["finding_type"] = "generic_interaction_identity"
+    elif status == "WARN":
+        row["status_label"] = "WARN"
+        row["validation_layer"] = "accuracy"
+    else:
+        row["status_label"] = str(status or "FAIL")
+        row["validation_layer"] = "accuracy"
     _attach_expected_contract(
         row,
         platform_id=platform_id,
@@ -658,6 +693,28 @@ def _generic_platform_verdict(
                 f"{target or ' interaction'} (duplicate tracking).",
                 best,
             )
+        # Option C: Launch / GTM identity for every interaction type (click, scroll, …).
+        if control_label and prefer != "page_view":
+            from core.interaction.probes.expected_signals import (
+                identity_finding_for_names,
+                interaction_identity_names_from_beacon,
+            )
+
+            names = interaction_identity_names_from_beacon(
+                platform,
+                str(best.get("url") or ""),
+                str(best.get("body") or ""),
+            )
+            finding = identity_finding_for_names(
+                names,
+                control_label,
+                platform_label=label,
+                # Clicks need a name; scroll/other may omit name but still WARN on generics.
+                require_name=(prefer == "click"),
+            )
+            if finding is not None:
+                status, detail = finding
+                return (status, detail, best)
         return (
             "PASS",
             f"{label} beacon observed after{target or ' interaction'}.",

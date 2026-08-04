@@ -38,7 +38,22 @@ def test_audit_queues_match_plan():
     )
 
 
-def test_default_task_limits():
+def test_default_task_limits(monkeypatch):
+    for key in (
+        "AUDIT_TASK_ORCHESTRATOR_SOFT",
+        "AUDIT_TASK_ORCHESTRATOR_HARD",
+        "AUDIT_TASK_PAGE_SOFT",
+        "AUDIT_TASK_PAGE_HARD",
+        "AUDIT_TASK_WORKER_PREFETCH",
+        "AUDIT_TASK_PAGE_MAX_RETRIES",
+        "AUDIT_TASK_DISCOVERY_SOFT",
+        "AUDIT_TASK_DISCOVERY_HARD",
+        "AUDIT_TASK_VISIBILITY_TIMEOUT",
+        "AUDIT_TASK_PER_DOMAIN_CONCURRENCY",
+        "AUDIT_TASK_AGGREGATE_SOFT",
+        "AUDIT_TASK_AGGREGATE_HARD",
+    ):
+        monkeypatch.delenv(key, raising=False)
     limits = load_audit_task_limits()
     assert limits.orchestrator_soft == 3300
     assert limits.orchestrator_hard == 3600
@@ -46,6 +61,16 @@ def test_default_task_limits():
     assert limits.page_hard == 120
     assert limits.worker_prefetch == 1
     assert limits.page_max_retries == 1
+
+
+def test_task_limits_honor_env(monkeypatch):
+    monkeypatch.setenv("AUDIT_TASK_ORCHESTRATOR_SOFT", "14400")
+    monkeypatch.setenv("AUDIT_TASK_ORCHESTRATOR_HARD", "15600")
+    monkeypatch.setenv("AUDIT_TASK_VISIBILITY_TIMEOUT", "600")
+    limits = load_audit_task_limits()
+    assert limits.orchestrator_soft == 14400
+    assert limits.orchestrator_hard == 15600
+    assert limits.visibility_timeout == 600
 
 
 def test_broker_url_prefers_audit_specific(monkeypatch):

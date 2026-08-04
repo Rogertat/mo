@@ -13,6 +13,7 @@ from typing import Any, Awaitable, Callable, Dict, Optional
 
 from core.jobs.audit_task_config import (
     durable_orchestration_enabled,
+    make_redis_client,
     persist_progress_snapshot,
     progress_channel,
     progress_snapshot_key,
@@ -35,9 +36,9 @@ def publish_progress_event(
     try:
         persist_progress_snapshot(audit_session_id, event)
         _persist_progress_to_db(audit_session_id, event)
-        import redis
-
-        client = redis.from_url(url, decode_responses=True, socket_connect_timeout=2)
+        client = make_redis_client(url)
+        if client is None:
+            return False
         channel = progress_channel(audit_session_id)
         client.publish(channel, json.dumps(event))
         return True
@@ -143,11 +144,9 @@ class AuditProgressBridge:
         if not url:
             return False
         try:
-            import redis
-
-            self._client = redis.from_url(
-                url, decode_responses=True, socket_connect_timeout=2
-            )
+            self._client = make_redis_client(url)
+            if self._client is None:
+                return False
             self._pubsub = self._client.pubsub(ignore_subscribe_messages=True)
             if audit_session_id:
                 self._pubsub.subscribe(progress_channel(audit_session_id))
@@ -181,9 +180,13 @@ class AuditProgressBridge:
         on_message_async: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None,
         poll_interval: float = 0.25,
     ) -> None:
+        import asyncio
+
         while not stop_event.is_set():
-            msg = self.poll_once(timeout=poll_interval)
+            # Redis pubsub.get_message is blocking; keep it off the event loop.
+            msg = await asyncio.to_thread(self.poll_once, poll_interval)
             if msg is None:
+                await asyncio.sleep(0)
                 continue
             if on_message_async is not None:
                 try:
@@ -206,9 +209,9 @@ def load_progress_snapshot(audit_session_id: str) -> Optional[Dict[str, Any]]:
     if not url:
         return None
     try:
-        import redis
-
-        client = redis.from_url(url, decode_responses=True, socket_connect_timeout=2)
+        client = make_redis_client(url)
+        if client is None:
+            return None
         raw = client.get(progress_snapshot_key(audit_session_id))
         if not raw:
             return None

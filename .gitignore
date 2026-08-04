@@ -105,3 +105,4 @@ backend/experiments/poc/aep_poc/*
 backend/experiments/poc/*
 
 backend/experiments/tag_scan_poc/*
+dump.rdb

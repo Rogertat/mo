@@ -47,11 +47,16 @@ def cdp_deep_discovery_enabled() -> bool:
 
 
 def _max_pages() -> int:
-    raw = os.getenv("AUDIT_DEEP_CDP_DISCOVERY_MAX_PAGES", "200").strip()
     try:
-        return max(1, int(raw))
-    except ValueError:
-        return 200
+        from env_defaults import env_audit_deep_cdp_discovery_max_pages
+
+        return int(env_audit_deep_cdp_discovery_max_pages())
+    except Exception:
+        raw = os.getenv("AUDIT_DEEP_CDP_DISCOVERY_MAX_PAGES", "200").strip()
+        try:
+            return max(1, int(raw))
+        except ValueError:
+            return 200
 
 
 @dataclass

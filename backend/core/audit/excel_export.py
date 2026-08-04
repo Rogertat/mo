@@ -61,6 +61,7 @@ SCENARIO_BUSINESS_IMPACT: Dict[str, str] = {
     "aep_config_id": "Datastream Governance Risk: missing or inconsistent config ID can route events to the wrong destination.",
     "aep_page_view": "Journey Blindness: missing AEP page-view signals undercounts visits and distorts channel performance.",
     "aep_click_tracking_classified": "Conversion Blindness: click intent is not consistently classified in AEP, weakening attribution.",
+    "generic_interaction_identity": "Interaction Attribution Gap: events fire, but actions share a generic name (AEP adobeEvent / Launch pev2 catch-all / GTM en=click), so individual interactions cannot be distinguished in reports.",
     "aep_internal_search_classified": "Intent Ignorance: missing internal search classification hides direct customer demand signals.",
     "aep_form_submit_classified": "Lead Outcome Blindness: form submissions are not reliably classified, obscuring funnel completion.",
     "aep_commerce_events_classified": "Revenue Attribution Risk: missing commerce classifications weaken product and purchase insight.",
@@ -130,6 +131,12 @@ def _get_impact(
         and ("duplicate" in rec or "duplicate" in det)
     ):
         return AEP_CTA_DUPLICATE_WARN_IMPACT
+    if st in {"WARN", "FAIL"} and (
+        "generic placeholder" in det
+        or "cta-level reporting is not possible" in det
+        or "generic_interaction_identity" in det
+    ):
+        return SCENARIO_BUSINESS_IMPACT["generic_interaction_identity"]
     if st == "INFO" and (sid == "gtm_cta_tracking" or sid.startswith("gtm_cta_")):
         return (
             "Informational: submit-style CTA was tested without full form submission; "

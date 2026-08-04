@@ -141,6 +141,16 @@ export function AppSidebar() {
       icon: Blocks,
       matchPaths: ["/configuration"],
     },
+    // ...(isAdmin
+    //   ? [
+    //       {
+    //         title: "Interaction Management",
+    //         url: "/settings/interactions",
+    //         icon: MousePointerClick,
+    //         matchPaths: ["/settings/interactions"],
+    //       },
+    //     ]
+    //   : []),
     {
       title: "Settings",
       url: "/settings",

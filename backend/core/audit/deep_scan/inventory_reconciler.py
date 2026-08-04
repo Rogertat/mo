@@ -52,13 +52,24 @@ async def _discover_sitemap_seed_urls(
     )
 
 
+def _resolve_sitemap_seed_limit(sitemap_limit: Optional[int]) -> int:
+    if sitemap_limit is not None:
+        return max(1, int(sitemap_limit))
+    try:
+        from env_defaults import env_audit_deep_sitemap_seed_limit
+
+        return int(env_audit_deep_sitemap_seed_limit())
+    except Exception:
+        return 200
+
+
 async def collect_seed_inventory(
     *,
     entry_url: str,
     project_id: Optional[int] = None,
     inventory_seeds: Optional[Sequence[str]] = None,
     policy: Optional[UrlPolicy] = None,
-    sitemap_limit: int = 200,
+    sitemap_limit: Optional[int] = None,
     audit_logger=None,
 ) -> Dict[str, List[str]]:
     """Collect seed sources for reconciliation/frontier seeding."""
@@ -72,11 +83,13 @@ async def collect_seed_inventory(
             "historical": [],
         }
 
+    limit = _resolve_sitemap_seed_limit(sitemap_limit)
+
     sitemap_urls: List[str] = []
     try:
         sitemap_urls = await _discover_sitemap_seed_urls(
             seed,
-            limit=sitemap_limit,
+            limit=limit,
             audit_logger=audit_logger,
         )
     except Exception:
@@ -106,19 +119,19 @@ async def collect_seed_inventory(
             inventory_seeds,
             entry_url=seed,
             policy=url_policy,
-            limit=sitemap_limit,
+            limit=limit,
         ),
         "sitemap": _normalize_list(
             sitemap_urls,
             entry_url=seed,
             policy=url_policy,
-            limit=sitemap_limit,
+            limit=limit,
         ),
         "historical": _normalize_list(
             historical_urls,
             entry_url=seed,
             policy=url_policy,
-            limit=sitemap_limit,
+            limit=limit,
         ),
     }
 

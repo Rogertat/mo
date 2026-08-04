@@ -5400,27 +5400,32 @@ class AdvancedAnalyticsAuditEngine:
                 continue  # Skip unknown categories
             
             weight = CATEGORY_WEIGHTS[category]
-            total_weight += weight
-            
-            # Calculate average score for this category
-            category_points = 0.0
             total_scenarios = len(scenarios)
-            
-            for scenario in scenarios:
+
+            # INFO = N/A / not on page — neutral: exclude from numerator AND denominator
+            # (match AEP engine). All-INFO categories get display credit but no weight.
+            scored = [s for s in scenarios if s.get('status') != 'INFO']
+            scored_n = len(scored)
+            category_points = 0.0
+            for scenario in scored:
                 status = scenario.get('status', 'FAIL')
-                points = STATUS_POINTS.get(status, 0.0)
-                category_points += points
-            
-            # Average score for category (0.0 to 1.0)
-            category_score = category_points / total_scenarios if total_scenarios > 0 else 0.0
-            
-            # Count statuses
+                category_points += STATUS_POINTS.get(status, 0.0)
+
+            if scored_n:
+                category_score = category_points / scored_n
+                total_weight += weight
+                weighted_sum += category_score * weight
+                counts_toward_score = True
+            else:
+                category_score = 1.0
+                counts_toward_score = False
+
             passed = sum(1 for s in scenarios if s.get('status') == 'PASS')
             warned = sum(1 for s in scenarios if s.get('status') == 'WARN')
             failed = sum(1 for s in scenarios if s.get('status') == 'FAIL')
             orphaned = sum(1 for s in scenarios if s.get('status') == 'ORPHAN')
             info = sum(1 for s in scenarios if s.get('status') == 'INFO')
-            
+
             category_scores[category] = {
                 'score': category_score,
                 'score_percentage': round(category_score * 100, 2),
@@ -5430,15 +5435,14 @@ class AdvancedAnalyticsAuditEngine:
                 'failed': failed,
                 'orphaned': orphaned,
                 'info': info,
+                'scored': scored_n,
+                'counts_toward_score': counts_toward_score,
                 'weight': weight
             }
-            
-            # Add to weighted sum
-            weighted_sum += category_score * weight
-        
+
         # Calculate overall score
         overall_score = (weighted_sum / total_weight * 100) if total_weight > 0 else 0
-        
+
         return {
             'health_score': int(round(overall_score)),
             'category_scores': category_scores,

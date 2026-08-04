@@ -53,6 +53,36 @@ class TestDeepScanService:
         mock_session.finish.assert_called_once()
 
     @pytest.mark.asyncio
+    async def test_deep_scan_ignores_manual_interaction_scope(self, monkeypatch):
+        """Deep Scan is discovery-driven — manual interaction picker must not apply."""
+        monkeypatch.setenv("AUDIT_DEEP_CDP_DISCOVERY", "false")
+        monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "false")
+        service = DeepScanService()
+        request = _request()
+
+        with patch(
+            "core.audit.orchestrator.AuditOrchestrator.is_audit_cancelled",
+            return_value=False,
+        ):
+            with patch(
+                "core.audit.orchestrator.AuditOrchestrator.create_comprehensive_audit",
+                new_callable=AsyncMock,
+            ) as mock_audit:
+                with patch(
+                    "core.audit.deep_scan.service.RuntimeScanSession"
+                ) as mock_session_cls:
+                    mock_session_cls.return_value = MagicMock()
+                    with patch.object(service, "_stamp_discovery_source"):
+                        await service.run_deep_scan(
+                            request,
+                            "audit_deep",
+                            99,
+                            interaction_scope=["page_load", "button_click"],
+                        )
+
+        assert mock_audit.await_args.kwargs.get("interaction_scope") is None
+
+    @pytest.mark.asyncio
     async def test_run_deep_scan_skips_when_cancelled(self):
         service = DeepScanService()
         request = _request()
