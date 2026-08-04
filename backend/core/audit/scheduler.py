@@ -1,11 +1,27 @@
+"""Audit schedule timer + admission.
+
+Two ways to fire due rows in ``AuditScheduleDB``:
+
+1. **Celery Beat** (preferred for always-on): ``audit.sweep_due_schedules``
+   runs in a worker — no FastAPI process required.
+2. **API poll loop** (optional backup): ``scheduler_loop`` in ``main.py``.
+
+Both paths claim a schedule in the DB before starting work so dual timers
+cannot double-fire the same due row. Durable Page/Deep scans enqueue Celery
+tasks directly (no asyncio event loop required).
+"""
+
+from __future__ import annotations
+
 import asyncio
 import logging
+import threading
 import uuid
 from datetime import datetime
 from datetime import timedelta
-from typing import Optional
+from typing import Any, Dict, List, Optional
 
-from sqlmodel import Session, select
+from sqlmodel import Session
 
 from database import engine
 from models import AnalyticsPresenceAuditDB, AuditScheduleDB, ProjectDB, utc_now
@@ -17,23 +33,239 @@ logger = logging.getLogger(__name__)
 SCHEDULER_POLL_SECONDS = 30
 
 
-def _compute_next_run_at(schedule: AuditScheduleDB) -> Optional[datetime]:
-    now = utc_now()
+def _compute_next_run_at(
+    schedule: AuditScheduleDB,
+    *,
+    from_run_at: Optional[datetime] = None,
+) -> Optional[datetime]:
     if schedule.schedule_type == "once":
         return None
     if schedule.schedule_type == "interval_days" and schedule.interval_days and schedule.interval_days > 0:
-        base = schedule.next_run_at or now
+        base = from_run_at or schedule.next_run_at or utc_now()
         return base + timedelta(days=schedule.interval_days)
     return None
 
 
+def _build_request_from_schedule(schedule: AuditScheduleDB) -> AnalyticsPresenceAuditRequest:
+    depth = str(schedule.audit_depth or "single").strip().lower() or "single"
+    if depth == "manual_entry":
+        depth = "single"
+
+    req_kwargs: Dict[str, Any] = {
+        "project_id": schedule.project_id,
+        "url": schedule.target_url,
+        "audit_depth": depth,
+        "audit_type": schedule.audit_type or "launch",
+    }
+    scan_type = str(getattr(schedule, "scan_type", None) or "").strip().lower()
+    if scan_type:
+        req_kwargs["scan_type"] = scan_type
+    urls = getattr(schedule, "target_urls_json", None) or None
+    if urls:
+        req_kwargs["urls"] = urls
+    scope = getattr(schedule, "interaction_scope", None) or None
+    if scope:
+        req_kwargs["interaction_scope"] = list(scope)
+    return AnalyticsPresenceAuditRequest(**req_kwargs)
+
+
+def _stamp_schedule_trigger_meta(
+    *,
+    audit_id: int,
+    audit_session_id: str,
+    schedule_id: Optional[int],
+    celery_task_id: Optional[str] = None,
+    mode: str = "scheduled",
+) -> None:
+    try:
+        from sqlalchemy.orm.attributes import flag_modified
+        from sqlmodel import select
+
+        from database import get_db_session
+
+        with get_db_session() as session:
+            audit = session.get(AnalyticsPresenceAuditDB, audit_id)
+            if audit is None:
+                audit = session.exec(
+                    select(AnalyticsPresenceAuditDB).where(
+                        AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                    )
+                ).first()
+            if audit is None:
+                return
+            technical = dict(audit.technical_details or {})
+            technical["scheduled"] = True
+            if schedule_id is not None:
+                technical["schedule_id"] = int(schedule_id)
+            technical["schedule_trigger_mode"] = mode
+            if celery_task_id:
+                technical["celery_task_id"] = celery_task_id
+                technical["durable_orchestration"] = True
+            audit.technical_details = technical
+            flag_modified(audit, "technical_details")
+            session.add(audit)
+            session.commit()
+    except Exception as exc:
+        logger.debug("Failed to stamp schedule trigger meta: %s", exc)
+
+
+def try_enqueue_durable_scheduled_scan(
+    request: AnalyticsPresenceAuditRequest,
+    audit_session_id: str,
+    audit_id: int,
+    *,
+    schedule_id: Optional[int] = None,
+) -> Optional[str]:
+    """Enqueue Page/Deep work on Celery without FastAPI. Returns task id or None."""
+    from core.audit.scan_types import (
+        SCAN_TYPE_DEEP,
+        SCAN_TYPE_PAGE,
+        resolve_page_scan_urls,
+        resolve_scan_type,
+        resolve_target_url,
+    )
+    from core.jobs.audit_task_config import durable_orchestration_enabled
+
+    if not durable_orchestration_enabled():
+        return None
+
+    scan_type = resolve_scan_type(request)
+    if scan_type not in {SCAN_TYPE_DEEP, SCAN_TYPE_PAGE}:
+        return None
+
+    platforms = [str(getattr(request, "audit_type", None) or "launch")]
+    scope = list(getattr(request, "interaction_scope", None) or []) or None
+    entry_url = resolve_target_url(request)
+
+    if scan_type == SCAN_TYPE_PAGE:
+        from core.jobs.audit_tasks import orchestrate_page_scan_task
+
+        urls = resolve_page_scan_urls(request) or [entry_url]
+        async_result = orchestrate_page_scan_task.delay(
+            audit_session_id,
+            audit_id,
+            urls,
+            platforms=platforms,
+            interaction_scope=scope,
+        )
+        task_id = getattr(async_result, "id", None)
+        _stamp_schedule_trigger_meta(
+            audit_id=audit_id,
+            audit_session_id=audit_session_id,
+            schedule_id=schedule_id,
+            celery_task_id=str(task_id) if task_id else None,
+            mode="celery_beat_or_worker_page",
+        )
+        try:
+            from core.audit.page_scan.service import PageScanService
+
+            PageScanService._stamp_page_scan_meta(
+                audit_id=audit_id,
+                audit_session_id=audit_session_id,
+                requested_urls=urls,
+                target_url=entry_url,
+            )
+        except Exception as stamp_exc:
+            logger.debug("Page scan stamp skipped: %s", stamp_exc)
+        logger.info(
+            "Scheduled page_scan durable enqueue session=%s task_id=%s pages=%s",
+            audit_session_id,
+            task_id,
+            len(urls),
+        )
+        return str(task_id) if task_id else ""
+
+    from core.jobs.audit_tasks import orchestrate_deep_scan_task
+
+    urls = list(getattr(request, "urls", None) or []) or None
+    async_result = orchestrate_deep_scan_task.delay(
+        audit_session_id,
+        audit_id,
+        entry_url,
+        urls=urls,
+        platforms=platforms,
+        interaction_scope=scope,
+        journeys=list(getattr(request, "journeys", None) or []) or None,
+    )
+    task_id = getattr(async_result, "id", None)
+    _stamp_schedule_trigger_meta(
+        audit_id=audit_id,
+        audit_session_id=audit_session_id,
+        schedule_id=schedule_id,
+        celery_task_id=str(task_id) if task_id else None,
+        mode="celery_beat_or_worker_deep",
+    )
+    logger.info(
+        "Scheduled deep_scan durable enqueue session=%s task_id=%s",
+        audit_session_id,
+        task_id,
+    )
+    return str(task_id) if task_id else ""
+
+
+def _dispatch_in_background(
+    request: AnalyticsPresenceAuditRequest,
+    audit_session_id: str,
+    audit_id: int,
+    *,
+    interaction_scope: Optional[List[str]] = None,
+) -> None:
+    """Start scan work without requiring a FastAPI event loop."""
+    from controllers.base_controller import _run_audit_in_thread
+    from core.audit.scan_router import ScanRouter
+
+    scope = list(interaction_scope) if interaction_scope else None
+
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+
+    if loop is not None and loop.is_running():
+        if ScanRouter.should_route(request):
+            ScanRouter.schedule_in_executor(
+                loop,
+                request,
+                audit_session_id,
+                audit_id,
+                interaction_scope=scope,
+            )
+        else:
+            loop.run_in_executor(
+                None,
+                _run_audit_in_thread,
+                request,
+                audit_session_id,
+                audit_id,
+                None,
+                None,
+                scope,
+            )
+        return
+
+    if ScanRouter.should_route(request):
+        threading.Thread(
+            target=ScanRouter._run_in_thread,
+            args=(request, audit_session_id, audit_id, None, None, scope, False),
+            daemon=True,
+            name=f"scheduled-scan-{audit_session_id}",
+        ).start()
+    else:
+        threading.Thread(
+            target=_run_audit_in_thread,
+            args=(request, audit_session_id, audit_id, None, None, scope),
+            daemon=True,
+            name=f"scheduled-legacy-{audit_session_id}",
+        ).start()
+
+
 def _start_scheduled_audit(session: Session, schedule: AuditScheduleDB) -> str:
     """
-    Create an audit record and trigger the existing background worker.
-    Returns audit_session_id.
-    """
-    from controllers.base_controller import _run_audit_in_thread  # local import to avoid circular import at module load
+    Create an audit record and trigger scan work.
 
+    Prefers durable Celery enqueue (no FastAPI). Falls back to background
+    thread / API executor for Tag Scan and non-durable paths.
+    """
     audit_session_id = f"audit_{uuid.uuid4()}"
     audit_record = AnalyticsPresenceAuditDB(
         audit_session_id=audit_session_id,
@@ -51,60 +283,64 @@ def _start_scheduled_audit(session: Session, schedule: AuditScheduleDB) -> str:
     session.commit()
     session.refresh(audit_record)
 
-    # manual_entry is a UI mode; runtime uses single + explicit target_urls.
-    depth = str(schedule.audit_depth or "single").strip().lower() or "single"
-    if depth == "manual_entry":
-        depth = "single"
-
-    req_kwargs = {
-        "project_id": schedule.project_id,
-        "url": schedule.target_url,
-        "audit_depth": depth,
-        "audit_type": schedule.audit_type or "launch",
-    }
-    scan_type = str(getattr(schedule, "scan_type", None) or "").strip().lower()
-    if scan_type:
-        req_kwargs["scan_type"] = scan_type
-    urls = getattr(schedule, "target_urls_json", None) or None
-    if urls:
-        req_kwargs["urls"] = urls
+    req = _build_request_from_schedule(schedule)
     scope = getattr(schedule, "interaction_scope", None) or None
-    if scope:
-        req_kwargs["interaction_scope"] = list(scope)
-    req = AnalyticsPresenceAuditRequest(**req_kwargs)
-    loop = asyncio.get_running_loop()
-    from core.audit.scan_router import ScanRouter
 
-    if ScanRouter.should_route(req):
-        ScanRouter.schedule_in_executor(
-            loop,
-            req,
-            audit_session_id,
-            audit_record.id,
-            interaction_scope=list(scope) if scope else None,
-        )
-    else:
-        loop.run_in_executor(
-            None,
-            _run_audit_in_thread,
-            req,
-            audit_session_id,
-            audit_record.id,
-            None,
-            None,
-            list(scope) if scope else None,
-        )
+    celery_task_id = try_enqueue_durable_scheduled_scan(
+        req,
+        audit_session_id,
+        int(audit_record.id),
+        schedule_id=getattr(schedule, "id", None),
+    )
+    if celery_task_id is not None:
+        return audit_session_id
+
+    _stamp_schedule_trigger_meta(
+        audit_id=int(audit_record.id),
+        audit_session_id=audit_session_id,
+        schedule_id=getattr(schedule, "id", None),
+        mode="in_process_thread",
+    )
+    _dispatch_in_background(
+        req,
+        audit_session_id,
+        int(audit_record.id),
+        interaction_scope=list(scope) if scope else None,
+    )
     return audit_session_id
 
 
-async def process_due_schedules_once() -> None:
+def _claim_due_schedule(session: Session, schedule: AuditScheduleDB) -> None:
+    """Advance next_run_at / deactivate once so another timer cannot re-claim."""
+    previous_next = schedule.next_run_at
+    schedule.last_status = "triggering"
+    schedule.updated_date = utc_now()
+    schedule.next_run_at = _compute_next_run_at(schedule, from_run_at=previous_next)
+    if schedule.schedule_type == "once":
+        schedule.is_active = False
+    session.add(schedule)
+    session.commit()
+
+
+def process_due_schedules_once_sync() -> Dict[str, Any]:
+    """Sync due-schedule sweep — safe from Celery workers (no FastAPI)."""
     now = utc_now()
+    triggered = 0
+    failed = 0
+    skipped_inactive = 0
+
     with Session(engine) as session:
         from db.query.audit_queries import list_due_audit_schedules
 
         due_schedules = list_due_audit_schedules(session, now, limit=50)
         if not due_schedules:
-            return
+            return {
+                "ok": True,
+                "due": 0,
+                "triggered": 0,
+                "failed": 0,
+                "skipped_inactive": 0,
+            }
 
         for schedule in due_schedules:
             project = session.get(ProjectDB, schedule.project_id)
@@ -113,25 +349,38 @@ async def process_due_schedules_once() -> None:
                 schedule.last_status = "project_inactive"
                 schedule.updated_date = utc_now()
                 session.add(schedule)
+                session.commit()
+                skipped_inactive += 1
                 continue
 
             try:
+                _claim_due_schedule(session, schedule)
                 session_id = _start_scheduled_audit(session, schedule)
                 schedule.last_run_at = utc_now()
                 schedule.last_status = "triggered"
                 schedule.last_audit_session_id = session_id
-                schedule.next_run_at = _compute_next_run_at(schedule)
-                if schedule.schedule_type == "once":
-                    schedule.is_active = False
+                triggered += 1
             except Exception as exc:
                 logger.exception("Failed to trigger scheduled audit id=%s: %s", schedule.id, exc)
                 schedule.last_status = "trigger_failed"
-                schedule.next_run_at = _compute_next_run_at(schedule)
+                failed += 1
             finally:
                 schedule.updated_date = utc_now()
                 session.add(schedule)
+                session.commit()
 
-        session.commit()
+    return {
+        "ok": True,
+        "due": triggered + failed + skipped_inactive,
+        "triggered": triggered,
+        "failed": failed,
+        "skipped_inactive": skipped_inactive,
+    }
+
+
+async def process_due_schedules_once() -> None:
+    """Async wrapper used by the optional FastAPI poll loop."""
+    process_due_schedules_once_sync()
 
 
 async def scheduler_loop(stop_event: asyncio.Event) -> None:
@@ -152,4 +401,3 @@ async def scheduler_loop(stop_event: asyncio.Event) -> None:
         except asyncio.TimeoutError:
             continue
     logger.info("Audit scheduler loop stopped")
-

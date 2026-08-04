@@ -2,7 +2,7 @@
 
 **Purpose:** Close Phase 0 / 4 / 7 / 10 **exit gates** without breaking the live audit flow.  
 **Audience:** Local or staging machine (Windows).  
-**Related:** `CDP_SCAN_IMPLEMENTATION_PLAN.md`, `CDP_PHASE10_CUTOVER_CHECKLIST.md`, `CDP_PLAN_CODEBASE_AUDIT_REPORT.md`.
+**Related:** `CDP_SCAN_IMPLEMENTATION_PLAN.md`, `CDP_PHASE10_CUTOVER_CHECKLIST.md`, `CDP_PLAN_CODEBASE_AUDIT_REPORT.md`, `AUDIT_SCHEDULER_CELERY_REDIS.md` (scheduled audits + Celery/Redis code guide).
 
 > **Important:** Most Phase 1–9 **code is already present**. These days are measurement, soak, and cutover — not feature rewrites.
 

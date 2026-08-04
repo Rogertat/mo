@@ -141,27 +141,72 @@ class TestScanRouter:
         schedule.target_url = "https://example.com"
         schedule.audit_depth = "single"
         schedule.audit_type = "launch"
+        schedule.id = 7
+        schedule.scan_type = "tag_scan"
+        schedule.target_urls_json = None
+        schedule.interaction_scope = None
 
         session = MagicMock()
-        audit_record = MagicMock()
-        audit_record.id = 12
-        session.refresh = MagicMock()
+
+        def _refresh_tag(obj):
+            obj.id = 12
+
+        session.refresh = MagicMock(side_effect=_refresh_tag)
 
         loop = MagicMock()
+        loop.is_running.return_value = True
         request = _request(scan_type="tag_scan")
 
         with patch.object(scheduler, "AnalyticsPresenceAuditRequest", return_value=request):
-            with patch.object(ScanRouter, "should_route", return_value=True):
-                with patch.object(ScanRouter, "schedule_in_executor") as mock_schedule:
-                    with patch(
-                        "controllers.base_controller._run_audit_in_thread"
-                    ) as mock_legacy:
+            with patch.object(scheduler, "try_enqueue_durable_scheduled_scan", return_value=None):
+                with patch.object(ScanRouter, "should_route", return_value=True):
+                    with patch.object(ScanRouter, "schedule_in_executor") as mock_schedule:
                         with patch(
-                            "core.audit.scheduler.asyncio.get_running_loop",
-                            return_value=loop,
-                        ):
-                            scheduler._start_scheduled_audit(session, schedule)
+                            "controllers.base_controller._run_audit_in_thread"
+                        ) as mock_legacy:
+                            with patch(
+                                "core.audit.scheduler.asyncio.get_running_loop",
+                                return_value=loop,
+                            ):
+                                with patch.object(scheduler, "_stamp_schedule_trigger_meta"):
+                                    scheduler._start_scheduled_audit(session, schedule)
 
         mock_schedule.assert_called_once()
         mock_legacy.assert_not_called()
         loop.run_in_executor.assert_not_called()
+
+    def test_scheduler_durable_enqueue_skips_fastapi_loop(self):
+        from core.audit import scheduler
+
+        schedule = MagicMock()
+        schedule.project_id = 1
+        schedule.target_url = "https://example.com"
+        schedule.audit_depth = "entire"
+        schedule.audit_type = "launch"
+        schedule.id = 3
+        schedule.scan_type = "deep_scan"
+        schedule.target_urls_json = None
+        schedule.interaction_scope = None
+
+        session = MagicMock()
+
+        def _refresh_deep(obj):
+            obj.id = 44
+
+        session.refresh = MagicMock(side_effect=_refresh_deep)
+        request = _request(scan_type="deep_scan", audit_depth="entire")
+
+        with patch.object(scheduler, "AnalyticsPresenceAuditRequest", return_value=request):
+            with patch.object(
+                scheduler, "try_enqueue_durable_scheduled_scan", return_value="celery-task-1"
+            ) as mock_enqueue:
+                with patch.object(ScanRouter, "schedule_in_executor") as mock_schedule:
+                    with patch(
+                        "core.audit.scheduler.asyncio.get_running_loop",
+                        side_effect=RuntimeError("no loop"),
+                    ):
+                        session_id = scheduler._start_scheduled_audit(session, schedule)
+
+        assert session_id.startswith("audit_")
+        mock_enqueue.assert_called_once()
+        mock_schedule.assert_not_called()

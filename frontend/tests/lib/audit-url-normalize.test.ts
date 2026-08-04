@@ -1,4 +1,4 @@
-import { auditUrlsEquivalent, ensureScanUrl, matchScenarioUrlToRequestedBucket, normalizeAuditUrl } from "@/lib/audit-url-normalize"
+import { auditUrlsEquivalent, ensureScanUrl, matchScenarioUrlToRequestedBucket, normalizeAuditUrl, validateScanUrlInput } from "@/lib/audit-url-normalize"
 
 describe("matchScenarioUrlToRequestedBucket", () => {
   it("maps www vs apex to the same requested bucket", () => {
@@ -47,5 +47,42 @@ describe("normalizeAuditUrl", () => {
     expect(normalizeAuditUrl("http://localhost:8001/")).toBe(
       "http://localhost:8001/"
     )
+  })
+})
+
+describe("validateScanUrlInput", () => {
+  it("rejects empty input", () => {
+    expect(validateScanUrlInput("")).toEqual({
+      ok: false,
+      error: "Please enter a domain URL",
+    })
+    expect(validateScanUrlInput("   ")).toEqual({
+      ok: false,
+      error: "Please enter a domain URL",
+    })
+  })
+
+  it("rejects spaces and single-label hosts", () => {
+    expect(validateScanUrlInput("not a url").ok).toBe(false)
+    expect(validateScanUrlInput("notaurl").ok).toBe(false)
+  })
+
+  it("accepts domains with or without scheme", () => {
+    expect(validateScanUrlInput("example.com")).toEqual({
+      ok: true,
+      url: "https://example.com",
+    })
+    expect(validateScanUrlInput("https://www.example.com/path")).toEqual({
+      ok: true,
+      url: "https://www.example.com/path",
+    })
+  })
+
+  it("accepts localhost and IPv4", () => {
+    expect(validateScanUrlInput("localhost:3000")).toEqual({
+      ok: true,
+      url: "http://localhost:3000",
+    })
+    expect(validateScanUrlInput("127.0.0.1:8080").ok).toBe(true)
   })
 })

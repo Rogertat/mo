@@ -35,6 +35,90 @@ def _is_retryable(exc: BaseException) -> bool:
     return any(token in text for token in retry_tokens)
 
 
+@audit_celery_app.task(name="audit.sweep_due_schedules", bind=True)
+def sweep_due_schedules_task(self) -> Dict[str, Any]:
+    """Celery Beat entry: claim due ``AuditScheduleDB`` rows and start audits.
+
+    Runs entirely in a worker — FastAPI does not need to be up. Durable Page/Deep
+    scans enqueue further Celery tasks; Tag / non-durable paths start daemon threads.
+    """
+    from core.jobs.audit_task_config import schedule_beat_enabled
+
+    if not schedule_beat_enabled():
+        return {"ok": False, "reason": "schedule_beat_disabled"}
+
+    from core.audit.scheduler import process_due_schedules_once_sync
+
+    result = process_due_schedules_once_sync()
+    logger.info(
+        "audit.sweep_due_schedules triggered=%s failed=%s inactive=%s",
+        result.get("triggered"),
+        result.get("failed"),
+        result.get("skipped_inactive"),
+    )
+    return {"ok": True, "task_id": self.request.id, **result}
+
+
+@audit_celery_app.task(name="audit.orchestrate_page_scan", bind=True)
+def orchestrate_page_scan_task(
+    self,
+    audit_session_id: str,
+    audit_id: int,
+    urls: List[str],
+    platforms: Optional[List[str]] = None,
+    interaction_scope: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """Durable Page Scan: seed ledger with 1–5 URLs (no BFS) and fan out scan_page."""
+    from core.audit.deep_scan.orchestrator import durable_progress_event, prepare_durable_deep_scan
+
+    if not durable_orchestration_enabled():
+        return {
+            "ok": False,
+            "reason": "durable_orchestration_disabled",
+            "audit_session_id": audit_session_id,
+        }
+    if is_cancel_requested(audit_session_id):
+        return {"ok": False, "reason": "cancelled", "audit_session_id": audit_session_id}
+
+    page_urls = [str(u).strip() for u in (urls or []) if str(u).strip()]
+    if not page_urls:
+        return {"ok": False, "reason": "no_urls", "audit_session_id": audit_session_id}
+    if len(page_urls) > 5:
+        page_urls = page_urls[:5]
+
+    meta = prepare_durable_deep_scan(
+        audit_session_id=audit_session_id,
+        urls=page_urls,
+    )
+    for page in page_urls:
+        scan_page_task.delay(
+            audit_session_id,
+            audit_id,
+            "",
+            page,
+            platforms=platforms,
+            interaction_scope=interaction_scope,
+        )
+    publish_progress_event(
+        audit_session_id,
+        durable_progress_event(
+            audit_session_id,
+            event="page_orchestrator_started",
+            payload={
+                "audit_id": audit_id,
+                "page_count": len(page_urls),
+                "scan_type": "page_scan",
+            },
+        ),
+    )
+    logger.info(
+        "audit.orchestrate_page_scan session=%s pages=%s",
+        audit_session_id,
+        len(page_urls),
+    )
+    return {"ok": True, "task_id": self.request.id, "scan_type": "page_scan", **meta}
+
+
 @audit_celery_app.task(name="audit.orchestrate_deep_scan", bind=True)
 def orchestrate_deep_scan_task(
     self,

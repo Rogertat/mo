@@ -1795,6 +1795,8 @@ Tasks:
 7. Preserve existing `task_id` response field. For durable scans it may contain the orchestrator task ID; legacy scans continue returning the current value.
 8. Add OpenAPI and response snapshot tests.
 
+> **Scheduler + Celery/Redis code guide:** [`AUDIT_SCHEDULER_CELERY_REDIS.md`](./AUDIT_SCHEDULER_CELERY_REDIS.md) — timer stays in the API poll loop; durable Page/Deep work uses `audit_celery_app` via `ScanRouter` (do not use Celery Beat for `AuditScheduleDB`).
+
 Files:
 
 - New `backend/core/audit/scan_router.py`
@@ -2262,6 +2264,8 @@ Tasks:
 5. Require discovery/page/journey workers to check cancellation before navigation, before interactions, and before commit.
 6. Do not rely on Celery revoke as the correctness mechanism.
 7. Update `backend/core/audit/scheduler.py` to dispatch through the scan router.
+
+> **Implementation detail:** See [`AUDIT_SCHEDULER_CELERY_REDIS.md`](./AUDIT_SCHEDULER_CELERY_REDIS.md) for env flags, queue map, Page Scan durable cutover steps, and ops (`run-audit-worker.bat`).
 
 Files:
 
