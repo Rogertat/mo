@@ -1,4 +1,8 @@
-import { computeJohariCountsFromUrlGroups } from "@/lib/audit-results-filters"
+import {
+  computeJohariCountsFromUrlGroups,
+  defaultAuditResultsRowFilters,
+  healableRowsInFilterScope,
+} from "@/lib/audit-results-filters"
 
 describe("computeJohariCountsFromUrlGroups", () => {
   const urlGroups = [
@@ -114,5 +118,72 @@ describe("computeJohariCountsFromUrlGroups", () => {
       hiddenUnknown: 1,
       orphan: 0,
     })
+  })
+})
+
+describe("healableRowsInFilterScope rollback-ready Accurate rows", () => {
+  it("keeps PASS rows selectable when an Adobe heal deploy is still active", () => {
+    const url = "https://example.com/"
+    const ug = {
+      url,
+      allCategories: [
+        {
+          category: "Page Lifecycle",
+          iterations: [
+            {
+              scenario_id: "adobe_page_view",
+              scenario_title: "Adobe Analytics Page Load",
+              status: "PASS",
+              interaction_filter_key: "page_load",
+            },
+          ],
+        },
+      ],
+    }
+    const rowKey = "Page Lifecycle::adobe_page_view::0"
+    const storageKey = `${url}::${rowKey}`
+    const healRecords = {
+      [storageKey]: {
+        url,
+        rowKey,
+        implementationId: "impl-adobe-1",
+        rolledBack: false,
+        history: [
+          {
+            action: "healed" as const,
+            at: "2026-08-03T10:00:00.000Z",
+            implementationId: "impl-adobe-1",
+            verificationStatus: "verified" as const,
+          },
+        ],
+      },
+    }
+
+    const withoutHeal = healableRowsInFilterScope(
+      ug,
+      "all",
+      defaultAuditResultsRowFilters(),
+      {},
+      [],
+      "adobe_launch",
+      true,
+      ["page_load"],
+      "adobe_launch"
+    )
+    expect(withoutHeal).toHaveLength(0)
+
+    const withHeal = healableRowsInFilterScope(
+      ug,
+      "all",
+      defaultAuditResultsRowFilters(),
+      healRecords,
+      [],
+      "adobe_launch",
+      true,
+      ["page_load"],
+      "adobe_launch"
+    )
+    expect(withHeal).toHaveLength(1)
+    expect(withHeal[0]?.status).toBe("PASS")
   })
 })

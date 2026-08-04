@@ -563,7 +563,9 @@ export function applyAuditRowVisibility(
   )
 }
 
-/** Healable rows (FAIL/WARN) after Johari gate, infrastructure toggle, and active row filters. */
+/** Healable rows (FAIL/WARN) after Johari gate, infrastructure toggle, and active row filters.
+ * Also keeps PASS/Accurate rows that still have an active heal deploy (rollback-ready).
+ */
 export function healableRowsInFilterScope(
   ug: { url?: string; allCategories?: unknown[] },
   johariFilter: JohariFilter,
@@ -572,7 +574,8 @@ export function healableRowsInFilterScope(
   goalMetrics: GoalMetricSpec[],
   auditType: string,
   showInfrastructureIssues = false,
-  interactionScope?: readonly string[]
+  interactionScope?: readonly string[],
+  deployPlatform?: string
 ): AuditTableRow[] {
   const url = String(ug?.url || "")
   const allRows = applyAuditRowVisibility(
@@ -580,7 +583,15 @@ export function healableRowsInFilterScope(
     { showInfrastructureIssues, interactionScope }
   )
   const filteredRows = filterAuditTableRows(allRows, rowFilters, healRecords, url)
-  return filteredRows.filter((row) => isHealableAuditStatus(row.status))
+  return filteredRows.filter((row) => {
+    if (isHealableAuditStatus(row.status)) return true
+    // Adobe post-heal verification flips FAIL → PASS (Accurate). Keep those rows
+    // selectable for rollback until the heal is rolled back.
+    return isHealRecordReadyForRollback(
+      healRecords[healRecordStorageKey(url, row.key)],
+      deployPlatform
+    )
+  })
 }
 
 /** Rows selectable for heal across all URL groups, respecting Johari + row filters. */
@@ -592,7 +603,8 @@ export function collectHealableIssueEntries(
   goalMetrics: GoalMetricSpec[],
   auditType: string,
   showInfrastructureIssues = false,
-  interactionScope?: readonly string[]
+  interactionScope?: readonly string[],
+  deployPlatform?: string
 ): ReadonlyArray<HealableIssueEntry> {
   const entries: HealableIssueEntry[] = []
 
@@ -607,7 +619,8 @@ export function collectHealableIssueEntries(
       goalMetrics,
       auditType,
       showInfrastructureIssues,
-      interactionScope
+      interactionScope,
+      deployPlatform
     ).forEach((row) => {
       entries.push({
         url,

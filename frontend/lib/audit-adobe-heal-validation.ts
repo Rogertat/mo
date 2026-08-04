@@ -109,6 +109,76 @@ type UrlGroupLike = {
 }
 
 const LAUNCH_PRESENCE_SCENARIO_IDS = new Set(["adobe_launch", "aep_alloy_launch"])
+const GTM_PRESENCE_SCENARIO_IDS = new Set(["gtm_tag_presence", "gtm_library_validation"])
+const AEP_PRESENCE_SCENARIO_IDS = new Set([
+  "aep_websdk_loaded",
+  "aep_alloy_launch",
+  "aep_websdk_ee_detected",
+])
+
+export type HealDeployPlatform = "adobe_launch" | "gtm" | "aep_websdk" | string
+
+function platformScriptPresenceConfig(platform: HealDeployPlatform | undefined): {
+  scenarioIds: Set<string>
+  label: string
+  okMessage: string
+  failMessage: string
+} {
+  const normalized = String(platform || "adobe_launch").trim().toLowerCase()
+  if (normalized === "gtm") {
+    return {
+      scenarioIds: GTM_PRESENCE_SCENARIO_IDS,
+      label: "Google Tag Manager script on website",
+      okMessage: "GTM container script is detected on the audited page(s).",
+      failMessage:
+        "Google Tag Manager is not installed on the website (or did not load during audit). Add the GTM container snippet to your site template before tracking can fire.",
+    }
+  }
+  if (normalized === "aep_websdk") {
+    return {
+      scenarioIds: AEP_PRESENCE_SCENARIO_IDS,
+      label: "Adobe Experience Platform Web SDK on website",
+      okMessage: "AEP Web SDK (alloy) is detected on the audited page(s).",
+      failMessage:
+        "AEP Web SDK is not installed on the website (or did not load during audit). Add the Web SDK / Launch embed before tracking can fire.",
+    }
+  }
+  return {
+    scenarioIds: LAUNCH_PRESENCE_SCENARIO_IDS,
+    label: "Adobe Launch script on website",
+    okMessage: "Adobe Launch (or alloy via Launch) is detected on the audited page(s).",
+    failMessage:
+      "Adobe Launch is not installed on the website (or did not load during audit). Add the Launch embed snippet to your site template before tracking can fire.",
+  }
+}
+
+function checkPlatformScriptInstalled(
+  urlGroups: ReadonlyArray<UrlGroupLike>,
+  urls: string[],
+  platform?: HealDeployPlatform
+): AdobeHealValidationCheck {
+  const config = platformScriptPresenceConfig(platform)
+  const presenceRows = findScenarioOnUrls(urlGroups, urls, config.scenarioIds)
+  const failing = presenceRows.filter((r) => r.status === "FAIL" || r.status === "WARN")
+
+  if (failing.length === 0) {
+    return {
+      id: "launch_script_missing",
+      label: config.label,
+      passed: true,
+      message: config.okMessage,
+    }
+  }
+
+  const failingUrls = Array.from(new Set(failing.map((r) => r.url)))
+  return {
+    id: "launch_script_missing",
+    label: config.label,
+    passed: false,
+    message: config.failMessage,
+    urls: failingUrls,
+  }
+}
 
 const FAMILY_SELECTOR_FILTER_KEYS = new Set([
   "click_phone",
@@ -117,7 +187,7 @@ const FAMILY_SELECTOR_FILTER_KEYS = new Set([
 ])
 
 export const WEAK_SELECTOR_WARNING =
-  "Auto Heal can update Launch rules for this interaction, but the CSS selector could not be verified unique. Prefer a unique id or data-adobe-id / data-analytics-id / data-track attribute on the element so the Launch rule targets only that interaction."
+  "Auto Heal can update tracking rules for this interaction, but the CSS selector could not be verified unique. Prefer a unique id or data-adobe-id / data-analytics-id / data-track attribute on the element so the rule targets only that interaction."
 
 function readRowElementMeta(row: AdobeHealValidationRow): Record<string, unknown> {
   const record = row as Record<string, unknown>
@@ -269,33 +339,6 @@ function findScenarioOnUrls(
   })
 
   return matches
-}
-
-function checkLaunchScriptInstalled(
-  urlGroups: ReadonlyArray<UrlGroupLike>,
-  urls: string[]
-): AdobeHealValidationCheck {
-  const launchRows = findScenarioOnUrls(urlGroups, urls, LAUNCH_PRESENCE_SCENARIO_IDS)
-  const failing = launchRows.filter((r) => r.status === "FAIL" || r.status === "WARN")
-
-  if (failing.length === 0) {
-    return {
-      id: "launch_script_missing",
-      label: "Adobe Launch script on website",
-      passed: true,
-      message: "Adobe Launch (or alloy via Launch) is detected on the audited page(s).",
-    }
-  }
-
-  const failingUrls = Array.from(new Set(failing.map((r) => r.url)))
-  return {
-    id: "launch_script_missing",
-    label: "Adobe Launch script on website",
-    passed: false,
-    message:
-      "Adobe Launch is not installed on the website (or did not load during audit). Add the Launch embed snippet to your site template before tracking can fire.",
-    urls: failingUrls,
-  }
 }
 
 function listDeployReadyMetricsForHeal(
@@ -826,6 +869,8 @@ export function validateAdobeHealPrerequisites(input: {
   defineGoalsContractConfirmed?: boolean
   healScopeSelectedCount?: number
   healScopeEligibleTotal?: number
+  /** Platform for script-presence labeling (Launch / GTM / AEP). */
+  deployPlatform?: HealDeployPlatform
 }): AdobeHealValidationResult {
   const urls = collectUrlsForHeal(input.healUrl, input.rows, input.urlGroups)
   const scenarioIds = input.scenarioIds || []
@@ -841,7 +886,11 @@ export function validateAdobeHealPrerequisites(input: {
       scenarioIds
     )
 
-  const launchCheck = checkLaunchScriptInstalled(input.urlGroups, urls)
+  const launchCheck = checkPlatformScriptInstalled(
+    input.urlGroups,
+    urls,
+    input.deployPlatform
+  )
   const dataLayerCheck = checkDataLayerValuesDefined(
     input.goalMetrics,
     input.goalsLoaded,
@@ -918,7 +967,8 @@ export function resolveAdobeDefineGoalsContractConfirmed(input: {
   pendingHealConfirmed?: boolean
   validation: AdobeHealValidationResult | null | undefined
 }): boolean {
-  if (input.deployPlatform !== "adobe_launch") return false
+  const platform = String(input.deployPlatform || "").trim().toLowerCase()
+  if (!["adobe_launch", "gtm", "aep_websdk"].includes(platform)) return false
   if (input.pendingHealConfirmed === true) return true
   if (input.goalsConfigured) return true
   return adobeHealLaunchPrerequisitesMet(input.validation)
