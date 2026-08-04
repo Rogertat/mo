@@ -43,6 +43,21 @@ def extract_payload_summary(platform: str, url: str, body: str) -> Dict[str, Any
             value = (params.get(key) or [""])[0]
             if value:
                 detail[out_key] = value
+        # GA4 event params commonly used for click identity
+        for key, out_key in (
+            ("ep.link_text", "link_text"),
+            ("ep.link_url", "link_url"),
+            ("ep.link_classes", "link_classes"),
+            ("ep.link_id", "link_id"),
+            ("ep.button_text", "button_text"),
+            ("ep.cta_text", "cta_text"),
+            ("ep.n", "param_n"),
+            ("ep.event_label", "event_label"),
+            ("el", "event_label"),  # UA-style event label sometimes still present
+        ):
+            value = (params.get(key) or [""])[0]
+            if value and out_key not in detail:
+                detail[out_key] = value
         return detail
     if platform == PLATFORM_LAUNCH:
         page_name = (params.get("pageName") or [""])[0]
@@ -230,10 +245,40 @@ def aep_verdict_for_window(
 
     verdict = aep_signal_verdict(filter_key, capture, control_label=control_label)
     if verdict is None:
-        from core.interaction.probes.expected_signals import expected_signal_for
+        from core.interaction.probes.expected_signals import (
+            expected_signal_for,
+            identity_finding_for_names,
+            interaction_identity_names_from_beacon,
+        )
 
         # Real interaction XDM present (unconstrained keys, or unreadable constrained path).
         if capture.interaction_count > 0 or has_interaction:
+            # Option C for hover / media / etc.: still surface generic identity findings.
+            if control_label and best is not None:
+                names = interaction_identity_names_from_beacon(
+                    PLATFORM_AEP_WEBSDK,
+                    str(best.get("url") or ""),
+                    str(best.get("body") or ""),
+                )
+                # Also collect names from all beacons in the window.
+                for item in aep_beacons:
+                    for n in interaction_identity_names_from_beacon(
+                        PLATFORM_AEP_WEBSDK,
+                        str(item.get("url") or ""),
+                        str(item.get("body") or ""),
+                    ):
+                        if n not in names:
+                            names.append(n)
+                finding = identity_finding_for_names(
+                    names,
+                    control_label,
+                    interaction_filter_key=filter_key,
+                    platform_label="AEP Web SDK",
+                    require_name=False,
+                )
+                if finding is not None:
+                    status, detail = finding
+                    return (str(status), str(detail), best)
             return (
                 "PASS",
                 "AEP interaction beacon observed.",

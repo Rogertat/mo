@@ -115,6 +115,89 @@ def count_scenario_statuses(
             1 for s in scenarios if s.get("status") in ("FAIL", "ORPHAN")
         ),
         "warning": sum(1 for s in scenarios if s.get("status") == "WARN"),
+        "info": sum(1 for s in scenarios if s.get("status") == "INFO"),
+    }
+
+
+def _is_page_load_scenario(scenario: Dict[str, Any]) -> bool:
+    key = str(scenario.get("interaction_filter_key") or "").strip().lower()
+    if key == "page_load":
+        return True
+    sid = str(scenario.get("scenario_id") or "").strip().lower()
+    title = str(scenario.get("scenario_title") or "").strip().lower()
+    return "page_load" in sid or "page view" in title or "pageview" in title.replace(" ", "")
+
+
+def calculate_layered_validation_scores(
+    scenarios: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Presence / Accuracy / Coverage scores (0–100) separate from weighted health.
+
+    - Presence: page-load / install proof among page_load rows (PASS rate).
+      Falls back to any PASS if no page_load rows exist.
+    - Accuracy: among executed rows (PASS/WARN/FAIL/ORPHAN), weighted points
+      PASS=1, WARN=0.5, FAIL/ORPHAN=0. INFO/N/A excluded.
+    - Coverage: share of scenarios that were executed (not INFO/N/A).
+    - Overall page score: 0.2*presence + 0.5*accuracy + 0.3*coverage.
+    """
+    rows = [s for s in (scenarios or []) if isinstance(s, dict)]
+    if not rows:
+        return {
+            "presence_score": 0,
+            "accuracy_score": 0,
+            "coverage_score": 0,
+            "page_score": 0,
+            "executed": 0,
+            "not_applicable": 0,
+            "passed": 0,
+            "failed": 0,
+            "warning": 0,
+        }
+
+    page_load_rows = [s for s in rows if _is_page_load_scenario(s)]
+    if page_load_rows:
+        presence_pass = sum(
+            1 for s in page_load_rows if str(s.get("status") or "").upper() == "PASS"
+        )
+        presence_score = int(round(100.0 * presence_pass / len(page_load_rows)))
+    else:
+        any_pass = any(str(s.get("status") or "").upper() == "PASS" for s in rows)
+        presence_score = 100 if any_pass else 0
+
+    executed = [
+        s
+        for s in rows
+        if str(s.get("status") or "").upper() in {"PASS", "WARN", "FAIL", "ORPHAN"}
+    ]
+    na_rows = [s for s in rows if str(s.get("status") or "").upper() == "INFO"]
+    points = 0.0
+    for s in executed:
+        status = str(s.get("status") or "").upper()
+        if status == "PASS":
+            points += 1.0
+        elif status == "WARN":
+            points += 0.5
+    accuracy_score = int(round(100.0 * points / len(executed))) if executed else 0
+    coverage_score = (
+        int(round(100.0 * len(executed) / len(rows))) if rows else 0
+    )
+    page_score = int(
+        round(0.2 * presence_score + 0.5 * accuracy_score + 0.3 * coverage_score)
+    )
+    return {
+        "presence_score": presence_score,
+        "accuracy_score": accuracy_score,
+        "coverage_score": coverage_score,
+        "page_score": page_score,
+        "executed": len(executed),
+        "not_applicable": len(na_rows),
+        "passed": sum(1 for s in executed if str(s.get("status") or "").upper() == "PASS"),
+        "failed": sum(
+            1
+            for s in executed
+            if str(s.get("status") or "").upper() in {"FAIL", "ORPHAN"}
+        ),
+        "warning": sum(1 for s in executed if str(s.get("status") or "").upper() == "WARN"),
     }
 
 
