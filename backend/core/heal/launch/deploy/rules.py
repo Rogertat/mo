@@ -38,10 +38,11 @@ logger = logging.getLogger(__name__)
 def should_manage_global_page_view_for_rule_batch(
     rules: Optional[List[Dict[str, Any]]],
 ) -> bool:
-    """True when this rule batch may create/repair/sync Global Page View.
+    """True when this rule batch may create/repair/sync/co-publish Global Page View.
 
-    Interaction-only heals (click/scroll/…) must not mutate page view. Pageload
-    metric batches and the legacy empty-rules Autotag path still may.
+    Interaction-only heals (click/scroll/…) must leave page view completely
+    untouched. Pageload metric batches and the legacy empty-rules Autotag path
+    still may manage it.
     """
     rule_list = [r for r in (rules or []) if isinstance(r, dict)]
     if not rule_list:
@@ -491,7 +492,6 @@ async def create_rules(
         global_event_name = resolve_global_page_event_name(rules)
 
         pageload_rules = collect_pageload_rules(rules)
-        batch_has_pageload = bool(pageload_rules)
         # Pageload / infrastructure heals (or legacy Autotag with zero metric rules)
         # may create/repair Global Page View. Interaction-only heals must not —
         # Auto Heal for scroll/click/etc. was also healing adobe_page_view by default.
@@ -508,9 +508,9 @@ async def create_rules(
             embed and can drop the page beacon (AppMeasurement ``s`` unset → empty
             Omnibug). Always force-enable before publish.
 
-            When ``repair`` is True (pageload heal), also ensure Set Variables
-            pageName + merged pageload eVars via ensure_global_page_view_send_beacon.
-            Interaction-only heals pass ``repair=False`` so page view is not mutated.
+            When ``repair`` is True (pageload / page-view heal), also ensure Set
+            Variables pageName + merged pageload eVars via
+            ensure_global_page_view_send_beacon.
             """
             page_rule: Optional[Dict[str, Any]] = None
             if repair:
@@ -577,19 +577,13 @@ async def create_rules(
             if page_rule:
                 created_rules.append(page_rule)
                 return
-            if batch_has_pageload:
-                message = (
-                    "Pageload heal found no publishable Global Page View rule with "
-                    "Send Beacon (type=page). Metric rules alone do not send hits."
-                )
-                logger.error(message)
-                if fail_on_rule_error:
-                    raise ValueError(message)
-            else:
-                logger.warning(
-                    "Heal library has no page Send Beacon rule to co-publish; "
-                    "interaction-only publish may leave Omnibug empty on development."
-                )
+            message = (
+                "Pageload heal found no publishable Global Page View rule with "
+                "Send Beacon (type=page). Metric rules alone do not send hits."
+            )
+            logger.error(message)
+            if fail_on_rule_error:
+                raise ValueError(message)
 
         if manage_global_page_view:
             if skip_global_rule_creation:
@@ -673,11 +667,13 @@ async def create_rules(
                         if fail_on_rule_error:
                             raise ValueError(message)
         else:
+            # Scroll/click/etc. must not touch Page View at all — co-publishing or
+            # force-enabling still revises the rule in Reactor and looks like a heal.
             logger.info(
-                "Interaction-only Launch heal: skipping Global Page View create/repair/"
-                "sync; co-publishing existing page beacon if present."
+                "Interaction-only Launch heal: leaving Global Page View untouched "
+                "(no create/repair/sync/enable/co-publish). Heal page view only when "
+                "that scenario is selected."
             )
-            await _co_publish_page_beacon_for_library(repair=False)
 
     return created_rules
 

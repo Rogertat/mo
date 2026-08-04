@@ -1,4 +1,4 @@
-"""Interaction-only Launch heals must not create/repair Global Page View."""
+"""Interaction-only Launch heals must not create/repair/co-publish Global Page View."""
 
 from core.heal.launch.core.deploy_plan import filter_rules_for_heal_selection
 from core.heal.launch.deploy.rules import should_manage_global_page_view_for_rule_batch
@@ -57,3 +57,15 @@ def test_scroll_heal_filters_out_pageload_rules():
     )
     assert [r["rule_name"] for r in filtered] == ["Scroll Depth"]
     assert should_manage_global_page_view_for_rule_batch(filtered) is False
+
+
+def test_parallax_scroll_batch_does_not_manage_page_view():
+    """Regression: parallax Auto Heal must not enable/co-publish Page View Rule Using API."""
+    rules = [
+        {
+            "name": "01|Global|Scroll|Adobe Analytics|Parallax Scroll",
+            "trigger_type": "scroll",
+            "interaction_filter_key": "parallax_scroll",
+        }
+    ]
+    assert should_manage_global_page_view_for_rule_batch(rules) is False
