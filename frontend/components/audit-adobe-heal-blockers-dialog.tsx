@@ -23,6 +23,15 @@ type AuditAdobeHealBlockersDialogProps = {
   validation: AdobeHealValidationResult | null
   onOpenChange: (open: boolean) => void
   onProceed: (defineGoalsContractConfirmed: boolean) => void
+  /** Used for platform-specific copy (Launch / GTM / AEP). */
+  deployPlatform?: string
+}
+
+function platformHealLabel(platform?: string): string {
+  const normalized = String(platform || "").trim().toLowerCase()
+  if (normalized === "gtm") return "GTM"
+  if (normalized === "aep_websdk") return "AEP Web SDK"
+  return "Adobe Launch"
 }
 
 function BlockerSection({
@@ -81,8 +90,10 @@ export function AuditAdobeHealBlockersDialog({
   validation,
   onOpenChange,
   onProceed,
+  deployPlatform,
 }: AuditAdobeHealBlockersDialogProps) {
   const [contractConfirmed, setContractConfirmed] = React.useState(false)
+  const platformLabel = platformHealLabel(deployPlatform)
   const siteBlockers = validation?.siteBlockers || []
   const launchBlockers = validation?.launchBlockers || []
   const failedSite = siteBlockers.filter((check) => !check.passed)
@@ -112,7 +123,7 @@ export function AuditAdobeHealBlockersDialog({
             <div className="space-y-4 text-sm text-muted-foreground">
               <p>
                 Some selected issues need website or CMS changes; others can be
-                addressed with Adobe Launch rules. Review both sections before
+                addressed with {platformLabel} rules. Review both sections before
                 proceeding.
               </p>
 
@@ -130,16 +141,16 @@ export function AuditAdobeHealBlockersDialog({
 
               <BlockerSection
                 title="Website / CMS changes"
-                description="The site must expose markup or push data layer values. Auto Heal cannot fix these from Launch alone."
+                description={`The site must expose markup or push data layer values. Auto Heal cannot fix these from ${platformLabel} alone.`}
                 checks={failedSite}
                 emptyMessage="No CMS or site-code blockers for this selection."
               />
 
               <BlockerSection
-                title="Adobe Launch / Define Goals"
-                description="Configure metrics in Define Goals or use observed audit evidence so Launch rules can be generated."
+                title={`${platformLabel} / Define Goals`}
+                description={`Configure metrics in Define Goals or use observed audit evidence so ${platformLabel} rules can be generated.`}
                 checks={failedLaunch}
-                emptyMessage="Define Goals and Launch deploy prerequisites are satisfied for this selection."
+                emptyMessage={`Define Goals and ${platformLabel} deploy prerequisites are satisfied for this selection.`}
               />
 
               {canConfirmAutoSelectedContract ? (
@@ -155,7 +166,7 @@ export function AuditAdobeHealBlockersDialog({
                     I confirm the auto-selected KPI contracts (including{" "}
                     <code className="text-xs">datalayer_event_name</code>) for
                     click interactions with no site data-layer push. Auto Heal may
-                    inject tracking via Adobe Launch rules.
+                    inject tracking via {platformLabel} rules.
                   </span>
                 </label>
               ) : null}
@@ -164,7 +175,7 @@ export function AuditAdobeHealBlockersDialog({
                 <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-950">
                   {canConfirmAutoSelectedContract
                     ? "Confirm the auto-selected KPI contracts above, or save Define Goals with datalayer_event_name before deploying."
-                    : "Resolve the Adobe Launch / Define Goals blockers above before deploying. Auto Heal will not publish incomplete click rules."}
+                    : `Resolve the ${platformLabel} / Define Goals blockers above before deploying. Auto Heal will not publish incomplete click rules.`}
                 </div>
               ) : null}
             </div>
@@ -180,7 +191,7 @@ export function AuditAdobeHealBlockersDialog({
               onProceed(canConfirmAutoSelectedContract && contractConfirmed)
             }}
           >
-            Proceed with Adobe Launch deploy
+            Proceed with {platformLabel} deploy
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

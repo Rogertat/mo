@@ -160,7 +160,6 @@ export function AuditDepthDialog({
   const [pageScanMode, setPageScanMode] = useState<PageScanMode>("single")
   const [selectedToolIds, setSelectedToolIds] = useState<AuditWizardToolId[]>([])
   const [interactionScope, setInteractionScope] = useState<string[]>([])
-  const [showInfrastructureIssues, setShowInfrastructureIssues] = useState(false)
   const [manualUrls, setManualUrls] = useState<string[]>([""])
   const [manualUrlError, setManualUrlError] = useState("")
   const manualEntryUploadRef = useRef<HTMLDivElement>(null)
@@ -436,7 +435,7 @@ export function AuditDepthDialog({
       interactionScope: resolvedScope,
       showInfrastructureIssues: resolveShowInfrastructureIssues(
         resolvedScope,
-        showInfrastructureIssues,
+        false,
         getActiveFilterKeysSync()
       ),
       discoveryMode: DEFAULT_DISCOVERY_MODE,
@@ -460,9 +459,9 @@ export function AuditDepthDialog({
         interactionScope,
         scanTypeLabel(selectedScanType),
         getActiveFilterKeysSync(),
-        showInfrastructureIssues
+        false
       ),
-    [auditType, interactionScope, selectedScanType, showInfrastructureIssues]
+    [auditType, interactionScope, selectedScanType]
   )
 
   const confirmDisabled =
@@ -599,8 +598,6 @@ export function AuditDepthDialog({
                 value={interactionScope}
                 onChange={setInteractionScope}
                 auditType={auditType}
-                showInfrastructureIssues={showInfrastructureIssues}
-                onShowInfrastructureIssuesChange={setShowInfrastructureIssues}
               />
             ) : null}
 

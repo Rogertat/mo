@@ -59,6 +59,47 @@ describe("audit-adobe-heal-validation", () => {
     expect(result.hasBlockers).toBe(true)
   })
 
+  it("labels script presence for GTM and AEP platforms", () => {
+    const rows: AdobeHealValidationRow[] = [
+      { scenario_id: "gtm_cta_tracking", status: "FAIL" },
+    ]
+    const gtm = validateAdobeHealPrerequisites({
+      healUrl: "https://example.com/",
+      rows,
+      scenarioIds: ["gtm_cta_tracking"],
+      urlGroups: [
+        {
+          url: "https://example.com/",
+          allCategories: [{ iterations: [{ scenario_id: "gtm_tag_presence", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [baseMetric],
+      goalsLoaded: true,
+      goalsConfigured: true,
+      deployPlatform: "gtm",
+    })
+    expect(gtm.checks.find((c) => c.id === "launch_script_missing")?.label).toMatch(/Google Tag Manager/i)
+    expect(gtm.checks.find((c) => c.id === "launch_script_missing")?.passed).toBe(true)
+
+    const aep = validateAdobeHealPrerequisites({
+      healUrl: "https://example.com/",
+      rows: [{ scenario_id: "aep_button_click_tracking", status: "FAIL" }],
+      scenarioIds: ["aep_button_click_tracking"],
+      urlGroups: [
+        {
+          url: "https://example.com/",
+          allCategories: [{ iterations: [{ scenario_id: "aep_websdk_loaded", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [baseMetric],
+      goalsLoaded: true,
+      goalsConfigured: true,
+      deployPlatform: "aep_websdk",
+    })
+    expect(aep.checks.find((c) => c.id === "launch_script_missing")?.label).toMatch(/Web SDK/i)
+    expect(aep.checks.find((c) => c.id === "launch_script_missing")?.passed).toBe(true)
+  })
+
   it("flags missing data layer paths in Define Goals for interaction heals", () => {
     const result = validateAdobeHealPrerequisites({
       healUrl: "https://example.com/contact",
