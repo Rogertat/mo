@@ -466,8 +466,7 @@ def _gtm_tracking_blueprint_rows() -> List[Dict[str, Any]]:
             "platform": PLATFORM_GTM,
             "label": "Scroll Depth",
             "coarse_interaction": "Scroll",
-            "datalayer_event_name": "",  # was scroll
-            # "datalayer_event_name": "scroll",
+            "datalayer_event_name": "scroll",
             "datalayer_root": "",
             "event_trigger_type": "scroll",
             "beacon_type": None,

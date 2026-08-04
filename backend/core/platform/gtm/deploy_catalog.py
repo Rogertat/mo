@@ -209,7 +209,13 @@ def build_gtm_event_definitions_from_heal_rows(heal_rows: List[Dict[str, Any]]) 
 
         event_name = str(contract.get("datalayer_event_name") or "").strip()
         if not event_name:
-            continue
+            # Legacy GTM scroll blueprints left datalayer_event_name empty.
+            trigger = str(contract.get("event_trigger_type") or "").strip().lower()
+            filter_key = str(contract.get("interaction_filter_key") or "").strip().lower()
+            if trigger == "scroll" or "scroll" in filter_key:
+                event_name = "scroll"
+            else:
+                continue
         cell = merged.setdefault(event_name, {})
 
         for mapping in contract.get("dimension_mappings") or []:
@@ -220,7 +226,12 @@ def build_gtm_event_definitions_from_heal_rows(heal_rows: List[Dict[str, Any]]) 
             dl_path = _normalize_datalayer_path(dl_path, dimension_name=raw_name)
             if not dl_path:
                 continue
-            param_name = to_ga4_param_name(raw_name) or to_ga4_param_name(_path_tail(dl_path))
+            # GA4 recommended scroll param must stay snake_case on the collect hit.
+            if str(dl_path).strip().lower() in {"percent_scrolled", "scroll.percent"}:
+                param_name = "percent_scrolled"
+                dl_path = "percent_scrolled"
+            else:
+                param_name = to_ga4_param_name(raw_name) or to_ga4_param_name(_path_tail(dl_path))
             if param_name:
                 cell.setdefault(param_name, dl_path)
 
@@ -228,7 +239,11 @@ def build_gtm_event_definitions_from_heal_rows(heal_rows: List[Dict[str, Any]]) 
             path = _normalize_datalayer_path(coerce_first_path(required_path))
             if not path:
                 continue
-            param_name = to_ga4_param_name(_path_tail(path))
+            if str(path).strip().lower() in {"percent_scrolled", "scroll.percent"}:
+                param_name = "percent_scrolled"
+                path = "percent_scrolled"
+            else:
+                param_name = to_ga4_param_name(_path_tail(path))
             if param_name:
                 cell.setdefault(param_name, path)
 

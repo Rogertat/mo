@@ -168,8 +168,7 @@ def _gtm_scroll_row(key: str, label: str, scenario_id: str, issue_types: List[st
         "platform": PLATFORM_GTM,
         "label": label,
         "coarse_interaction": "Scroll",
-        "datalayer_event_name": "",  # site must supply
-        # "datalayer_event_name": "scroll",
+        "datalayer_event_name": "scroll",
         "datalayer_root": "",
         "event_trigger_type": "scroll",
         "beacon_type": None,

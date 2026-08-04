@@ -213,6 +213,7 @@ def test_build_gtm_event_definitions_from_heal_rows_ignores_non_gtm():
 
 def test_gtm_scroll_event_definition_uses_scroll_source_datalayer_push():
     from core.platform.gtm.heal_executor import (
+        _ensure_gtm_scroll_percent_parameters,
         _gtm_scroll_source_html,
         _is_gtm_scroll_event_definition,
     )
@@ -227,4 +228,33 @@ def test_gtm_scroll_event_definition_uses_scroll_source_datalayer_push():
     assert "window.dataLayer.push({event: \"scroll\", percent_scrolled: String(value)})" in html
     assert "var milestones = [25, 50, 75, 100];" in html
     assert "window.addEventListener('scroll', onScroll, {passive:true});" in html
+
+    ensured = _ensure_gtm_scroll_percent_parameters(
+        [{"event_name": "scroll", "parameters": {}}]
+    )
+    assert ensured[0]["parameters"]["percent_scrolled"] == "percent_scrolled"
+
+
+def test_build_gtm_event_definitions_from_heal_rows_scroll_fallback_event_name():
+    from core.platform.gtm.deploy_catalog import build_gtm_event_definitions_from_heal_rows
+
+    heal_rows = [
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": "",
+                "event_trigger_type": "scroll",
+                "interaction_filter_key": "scroll",
+                "dimension_mappings": [
+                    {"name": "Scroll Percent", "data_layer_path": "percent_scrolled"},
+                ],
+                "required_field_paths": ["percent_scrolled"],
+            }
+        }
+    ]
+
+    defs = build_gtm_event_definitions_from_heal_rows(heal_rows)
+    assert len(defs) == 1
+    assert defs[0]["event_name"] == "scroll"
+    assert defs[0]["parameters"]["percent_scrolled"] == "percent_scrolled"
 

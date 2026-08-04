@@ -364,6 +364,54 @@ def _is_gtm_scroll_event_definition(event_def: Dict[str, Any]) -> bool:
     )
 
 
+def _ensure_gtm_scroll_percent_parameters(
+    event_definitions: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Force GA4 ``percent_scrolled`` onto scroll events so depth is on the collect hit.
+
+    Scroll source HTML pushes ``percent_scrolled`` into dataLayer. If Define Goals /
+    heal contracts omit that dimension, the GA4 Event tag still fires ``en=scroll``
+    with no ``ep.percent_scrolled`` / ``epn.percent_scrolled``.
+    """
+    alias_keys = frozenset(
+        {
+            "percentscrolled",
+            "scrollpercent",
+            "scroll_percent",
+            "percentage_scrolled",
+            "percentagescrolled",
+        }
+    )
+    out: List[Dict[str, Any]] = []
+    for event_def in event_definitions or []:
+        if not isinstance(event_def, dict):
+            continue
+        ed = dict(event_def)
+        params = (
+            dict(ed.get("parameters") or {})
+            if isinstance(ed.get("parameters"), dict)
+            else {}
+        )
+        if _is_gtm_scroll_event_definition(
+            {"event_name": ed.get("event_name"), "parameters": params}
+        ):
+            for key in list(params.keys()):
+                key_norm = re.sub(r"[^a-z0-9]", "", str(key).lower())
+                path_norm = re.sub(
+                    r"[^a-z0-9]", "", str(params.get(key) or "").lower()
+                )
+                if key_norm in alias_keys or path_norm in {
+                    "percentscrolled",
+                    "scrollpercent",
+                }:
+                    params.pop(key, None)
+            # GA4 recommended event parameter name; matches scroll_source dataLayer key.
+            params["percent_scrolled"] = "percent_scrolled"
+            ed["parameters"] = params
+        out.append(ed)
+    return out
+
+
 def _gtm_scroll_source_html(event_name: str) -> str:
     """Custom HTML tag body that pushes scroll milestones into ``dataLayer``."""
     event_json = json.dumps(str(event_name or "scroll").strip() or "scroll")
@@ -772,6 +820,7 @@ def _execute_gtm_implementation_with_db_update(
                     event_definitions = build_gtm_event_definitions_from_heal_rows(
                         list((heal_context or {}).get("heal_rows") or [])
                     )
+                event_definitions = _ensure_gtm_scroll_percent_parameters(event_definitions)
                 if not event_definitions:
                     raise RuntimeError(
                         "No deployable GTM events found from Define Goals. "
@@ -1764,7 +1813,8 @@ def _execute_gtm_implementation_with_db_update(
                         },
                     ],
                     "firingTriggerId": [pageview_trigger_id] if pageview_trigger_id else [],
-                    "tagFiringOption": "oncePerPage",
+                    # GTM UI "Once per Page" maps to API enum oncePerLoad (not oncePerPage).
+                    "tagFiringOption": "oncePerLoad",
                 }
                 existing_source = existing_tags_by_name.get(source_tag_name)
                 if existing_source and existing_source.get("tagId"):
