@@ -190,6 +190,14 @@ class RuntimeScanSession:
                     bool(coverage.get("exact_validation_run")),
                 )
                 evidence_summary.setdefault("exact_validation_pass", None)
+                from core.audit.coverage.stamp import apply_classic_page_count_fields
+
+                apply_classic_page_count_fields(
+                    evidence_summary,
+                    declared=int(coverage.get("urls_declared") or 0),
+                    checked=int(coverage.get("urls_checked") or coverage.get("urls_completed") or 0),
+                    failed=int(coverage.get("urls_failed") or 0),
+                )
                 evidence_summary.pop("live_partial", None)
                 audit.evidence_summary = evidence_summary
                 flag_modified(audit, "evidence_summary")

@@ -89,7 +89,7 @@ def test_fail_button_click_without_selector_gets_missing_tracking_gap():
     assert "selector" not in (row.get("element_metadata") or {})
 
 
-def test_page_load_and_scroll_skip_technical_fix_contract():
+def test_page_load_and_scroll_get_technical_fix_contract():
     page = _build_scenario(
         platform_id=PLATFORM_AEP_WEBSDK,
         page_url="https://example.com",
@@ -110,8 +110,16 @@ def test_page_load_and_scroll_skip_technical_fix_contract():
         details="No AEP Edge beacon observed after interaction.",
         evidence=[],
     )
-    assert "expected_contract" not in page
-    assert "expected_contract" not in scroll
+    page_contract = page.get("expected_contract") or {}
+    scroll_contract = scroll.get("expected_contract") or {}
+    assert isinstance(page_contract, dict)
+    assert page_contract.get("interaction_filter_key") == "page_load"
+    assert str(page_contract.get("datalayer_event_name") or "")
+    assert isinstance(scroll_contract, dict)
+    assert scroll_contract.get("interaction_filter_key") == "scroll"
+    assert str(scroll_contract.get("datalayer_event_name") or "")
+    assert page.get("prescriptive_mode") is True
+    assert scroll.get("prescriptive_mode") is True
 
 
 def test_accurate_and_not_present_skip_technical_fix_contract():

@@ -296,10 +296,6 @@ def _tmp_upload_file() -> str:
     return str(path)
 
 
-# Technical Fix is not required for page view / generic scroll (product exception).
-_NO_TECHNICAL_FIX_KEYS: Set[str] = {"page_load", "scroll"}
-
-
 def _blueprint_platform_id(platform_id: str) -> str:
     """Map canonical audit platform ids to tracking-blueprint platform keys."""
     pid = normalize_platform_id(platform_id, default="")
@@ -367,8 +363,14 @@ def _cdp_control_metadata(
     heading: str = "",
 ) -> Dict[str, Any]:
     """Build element_metadata for CDP scenarios, including heal-ready CSS selector."""
-    label = name or str(control.get("text") or "").strip()
-    section_heading = heading or str(control.get("heading") or "").strip()
+    label = name or str(control.get("text") or control.get("aria_label") or "").strip()
+    section_heading = (
+        heading
+        or str(control.get("heading") or "").strip()
+        or str(control.get("section_heading") or "").strip()
+        or str(control.get("nearest_heading") or "").strip()
+        or str(control.get("card_context") or "").strip()
+    )
     selector = str(control.get("selector") or "").strip()
     meta: Dict[str, Any] = {
         "control_label": label,
@@ -377,6 +379,15 @@ def _cdp_control_metadata(
         "tag": str(control.get("tag") or ""),
         "href": str(control.get("href") or ""),
     }
+    card_context = str(control.get("card_context") or "").strip()
+    if card_context and card_context != section_heading:
+        meta["card_context"] = card_context
+    nearest = str(control.get("nearest_heading") or "").strip()
+    if nearest and nearest != section_heading:
+        meta["nearest_heading"] = nearest
+    placement_id = str(control.get("placement_id") or "").strip()
+    if placement_id:
+        meta["placement_id"] = placement_id
     if selector:
         meta["selector"] = selector
         meta["selector_unique"] = True
@@ -427,12 +438,15 @@ def _attach_expected_contract(
     status: str,
     metadata: Optional[Dict[str, Any]] = None,
 ) -> None:
-    """Attach blueprint expected_contract for Dark Data / Mistracked Technical Fix."""
+    """Attach blueprint expected_contract for Dark Data / Mistracked Technical Fix.
+
+    Applies to all interaction keys (including page_load and scroll).
+    """
     status_u = str(status or "").strip().upper()
     if status_u not in {"FAIL", "WARN"}:
         return
     key = str(filter_key or "").strip().lower()
-    if not key or key in _NO_TECHNICAL_FIX_KEYS:
+    if not key:
         return
     if isinstance(row.get("expected_contract"), dict):
         return

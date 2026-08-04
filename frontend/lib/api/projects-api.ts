@@ -66,6 +66,8 @@ export interface ProjectListParams {
   page?: number
   page_size?: number
   is_active?: boolean
+  require_domain_url?: boolean
+  require_analytics_tool?: boolean
 }
 
 export interface PaginatedProjects {

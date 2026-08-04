@@ -16,17 +16,10 @@ import {
   fetchDiagnosisCapabilities,
   type DiagnosisCapabilitiesResponse,
 } from "@/lib/diagnosis-capabilities"
-import {
-  groupIncludesInfrastructureInteraction,
-  scopeIncludesInfrastructureInteraction,
-} from "@/lib/audit-validation-scope"
-
 type AuditWizardInteractionPickerProps = {
   readonly value: string[]
   readonly onChange: (scope: string[]) => void
   readonly auditType?: string
-  readonly showInfrastructureIssues?: boolean
-  readonly onShowInfrastructureIssuesChange?: (show: boolean) => void
   readonly className?: string
 }
 
@@ -51,8 +44,6 @@ export function AuditWizardInteractionPicker({
   value,
   onChange,
   auditType,
-  showInfrastructureIssues = false,
-  onShowInfrastructureIssuesChange,
   className,
 }: AuditWizardInteractionPickerProps) {
   const normalizeScopeKeys = (scope: string[]): string[] => {
@@ -176,19 +167,8 @@ export function AuditWizardInteractionPicker({
   const activeGroup =
     filteredGroups.find((group) => group.categoryKey === activeCategoryKey) ?? filteredGroups[0]
 
-  const syncInfrastructureToggle = (nextScope: string[], prevScope: string[]) => {
-    if (!onShowInfrastructureIssuesChange) return
-    const hadInfra = scopeIncludesInfrastructureInteraction(prevScope, filterOptions)
-    const hasInfra = scopeIncludesInfrastructureInteraction(nextScope, filterOptions)
-    if (!hasInfra && hadInfra) {
-      onShowInfrastructureIssuesChange(false)
-    }
-  }
-
   const applyScope = (nextScope: string[]) => {
-    const normalized = normalizeScopeKeys(nextScope)
-    syncInfrastructureToggle(normalized, value)
-    onChange(normalized)
+    onChange(normalizeScopeKeys(nextScope))
   }
 
   const toggleInteraction = (key: string) => {
@@ -217,7 +197,6 @@ export function AuditWizardInteractionPicker({
     const allSupportedSelected =
       allKeys.length > 0 && allKeys.every((key) => selectedSet.has(key))
     if (allSupportedSelected) {
-      onShowInfrastructureIssuesChange?.(false)
       onChange([])
       return
     }
@@ -228,7 +207,6 @@ export function AuditWizardInteractionPicker({
     supportedFilterOptions.length > 0 &&
     supportedFilterOptions.every((item) => selectedSet.has(item.key))
   const someSelected = value.length > 0 && !allSelected
-  const infrastructureSelected = scopeIncludesInfrastructureInteraction(value, filterOptions)
 
   if (filtersLoading) {
     return <p className="text-sm text-gray-500">Loading interaction types…</p>
@@ -384,29 +362,6 @@ export function AuditWizardInteractionPicker({
                     )
                   })}
                 </div>
-
-                {groupIncludesInfrastructureInteraction(activeGroup.interactions) &&
-                infrastructureSelected &&
-                onShowInfrastructureIssuesChange ? (
-                  <label className="mt-4 flex items-start gap-2.5 rounded-xl border border-gray-200 bg-gray-50 p-3 text-xs text-gray-700">
-                    <Checkbox
-                      id="wizard-show-page-load-infrastructure"
-                      className="mt-0.5 border-gray-300 data-[state=checked]:border-[#249E5E] data-[state=checked]:bg-[#249E5E]"
-                      checked={showInfrastructureIssues}
-                      onCheckedChange={(checked) =>
-                        onShowInfrastructureIssuesChange(checked === true)
-                      }
-                    />
-                    <span>
-                      <span className="font-medium text-gray-900">
-                        Show infrastructure / Page Load issues in results
-                      </span>
-                      <span className="mt-0.5 block text-gray-600">
-                        Uncheck to run Page Load checks but hide infrastructure rows in results.
-                      </span>
-                    </span>
-                  </label>
-                ) : null}
               </>
             ) : (
               <p className="text-sm text-gray-500">No interactions match your search.</p>

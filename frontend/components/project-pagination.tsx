@@ -18,6 +18,8 @@ interface ProjectPaginationProps {
   readonly pageSize: number
   readonly onPageChange: (page: number) => void
   readonly onPageSizeChange: (pageSize: number) => void
+  /** Defaults to 5 / 10 / 20 / 50 for backward compatibility. */
+  readonly pageSizeOptions?: readonly number[]
 }
 
 export function ProjectPagination({
@@ -27,6 +29,7 @@ export function ProjectPagination({
   pageSize,
   onPageChange,
   onPageSizeChange,
+  pageSizeOptions = [5, 10, 20, 50],
 }: ProjectPaginationProps) {
   const getPageNumbers = () => {
     const pages = []
@@ -73,10 +76,11 @@ export function ProjectPagination({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="5">5</SelectItem>
-            <SelectItem value="10">10</SelectItem>
-            <SelectItem value="20">20</SelectItem>
-            <SelectItem value="50">50</SelectItem>
+            {pageSizeOptions.map((size) => (
+              <SelectItem key={size} value={size.toString()}>
+                {size}
+              </SelectItem>
+            ))}
           </SelectContent>
         </Select>
       </div>

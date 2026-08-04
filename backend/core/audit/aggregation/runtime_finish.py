@@ -101,9 +101,15 @@ def persist_finish_scenario_rows(
     audit_id: int,
     scenarios: Sequence[Mapping[str, Any]],
 ) -> int:
-    """Replace AnalyticsPresenceScenarioDB rows from finish payload (idempotent)."""
+    """Replace AnalyticsPresenceScenarioDB rows from finish payload (idempotent).
+
+    Prescriptive fields (``expected_contract``, ``gap_code``, etc.) live on the
+    scenario dict top level from CDP; fold them into ``element_metadata`` so the
+    results UI can render Technical Fix for non–page-view/scroll interactions.
+    """
     from sqlmodel import select
 
+    from core.audit.prescriptive_audit_fields import prepare_scenario_db_kwargs
     from models import AnalyticsPresenceScenarioDB
 
     scenario_list = [dict(row) for row in (scenarios or []) if isinstance(row, Mapping)]
@@ -117,39 +123,23 @@ def persist_finish_scenario_rows(
 
     written = 0
     for index, scenario_data in enumerate(scenario_list):
+        kwargs = prepare_scenario_db_kwargs(scenario_data)
         scenario_id = str(
-            scenario_data.get("scenario_id")
+            kwargs.get("scenario_id")
             or scenario_data.get("id")
             or f"scenario_{index + 1}"
         )[:100]
         title = str(
-            scenario_data.get("scenario_title")
+            kwargs.get("scenario_title")
             or scenario_data.get("title")
             or scenario_id
         )[:255]
-        status = str(scenario_data.get("status") or "UNKNOWN")[:20]
-        source_url = str(
-            scenario_data.get("source_url")
-            or scenario_data.get("page_url")
-            or scenario_data.get("url")
-            or ""
-        ).strip()[:500] or None
-        details = scenario_data.get("details")
-        if isinstance(details, str) and len(details) > 1000:
-            details = details[:997] + "..."
-        recommendation = scenario_data.get("recommendation")
-        if isinstance(recommendation, str) and len(recommendation) > 1000:
-            recommendation = recommendation[:997] + "..."
-        evidence = scenario_data.get("evidence")
-        if evidence is not None and not isinstance(evidence, list):
-            evidence = [str(evidence)]
-        filter_key = scenario_data.get("interaction_filter_key")
+        status = str(kwargs.get("status") or "UNKNOWN")[:20]
+        source_url = str(kwargs.get("source_url") or "").strip()[:500] or None
+        filter_key = kwargs.get("interaction_filter_key")
         if filter_key is not None:
             filter_key = str(filter_key)[:32] or None
-        element_metadata = scenario_data.get("element_metadata")
-        if element_metadata is not None and not isinstance(element_metadata, dict):
-            element_metadata = None
-        category = scenario_data.get("category")
+        category = kwargs.get("category")
         if category is not None:
             category = str(category)[:128] or None
 
@@ -159,14 +149,14 @@ def persist_finish_scenario_rows(
                 scenario_id=scenario_id,
                 scenario_title=title,
                 status=status,
-                evidence=evidence,
-                details=details,
-                recommendation=recommendation,
+                evidence=kwargs.get("evidence"),
+                details=kwargs.get("details"),
+                recommendation=kwargs.get("recommendation"),
                 source_url=source_url,
                 interaction_filter_key=filter_key,
                 category=category,
-                ui_details=scenario_data.get("ui_details"),
-                element_metadata=element_metadata,
+                ui_details=kwargs.get("ui_details"),
+                element_metadata=kwargs.get("element_metadata"),
             )
         )
         written += 1
@@ -231,25 +221,33 @@ def _scenario_rows_as_dicts(rows: Any) -> List[Dict[str, Any]]:
     ``AnalyticsPresenceAuditDB.scenario_results`` is a Relationship of
     ``AnalyticsPresenceScenarioDB`` instances — never assign plain dicts to it.
     """
+    from core.audit.prescriptive_audit_fields import enrich_scenario_api_dict
+
     out: List[Dict[str, Any]] = []
     for row in rows or []:
         if isinstance(row, Mapping):
-            out.append(dict(row))
+            out.append(enrich_scenario_api_dict(dict(row)))
             continue
         source_url = str(getattr(row, "source_url", None) or "")
         out.append(
-            {
-                "scenario_id": getattr(row, "scenario_id", None),
-                "title": getattr(row, "scenario_title", None),
-                "status": getattr(row, "status", None),
-                "page_url": source_url,
-                "url": source_url,
-                "interaction_filter_key": getattr(row, "interaction_filter_key", None),
-                "details": getattr(row, "details", None),
-                "evidence": getattr(row, "evidence", None),
-                "recommendation": getattr(row, "recommendation", None),
-                "element_metadata": getattr(row, "element_metadata", None),
-            }
+            enrich_scenario_api_dict(
+                {
+                    "scenario_id": getattr(row, "scenario_id", None),
+                    "title": getattr(row, "scenario_title", None),
+                    "scenario_title": getattr(row, "scenario_title", None),
+                    "status": getattr(row, "status", None),
+                    "page_url": source_url,
+                    "url": source_url,
+                    "source_url": source_url,
+                    "interaction_filter_key": getattr(row, "interaction_filter_key", None),
+                    "details": getattr(row, "details", None),
+                    "evidence": getattr(row, "evidence", None),
+                    "recommendation": getattr(row, "recommendation", None),
+                    "element_metadata": getattr(row, "element_metadata", None),
+                    "category": getattr(row, "category", None),
+                    "ui_details": getattr(row, "ui_details", None),
+                }
+            )
         )
     return out
 
@@ -512,6 +510,17 @@ async def finish_runtime_verification(
         evidence_out["validation_status"] = ev_mapped["validation_status"]
         evidence_out["exact_validation_run"] = bool(ev_mapped["exact_validation_run"])
         evidence_out["exact_validation_pass"] = ev_mapped.get("exact_validation_pass")
+        from core.audit.coverage.stamp import apply_classic_page_count_fields
+
+        declared_pages = int(coverage.get("urls_declared") or 0) or len(
+            list(technical_out.get("requested_urls") or [])
+        )
+        apply_classic_page_count_fields(
+            evidence_out,
+            declared=declared_pages,
+            checked=int(coverage.get("urls_checked") or coverage.get("urls_completed") or 0),
+            failed=int(coverage.get("urls_failed") or 0),
+        )
         evidence_out.pop("live_partial", None)
 
         # Do NOT assign dicts to audit.scenario_results — that attribute is a SQLAlchemy

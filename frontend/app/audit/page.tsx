@@ -30,6 +30,7 @@ import {
   type AuditSessionMap,
 } from "@/lib/audit-multi-platform"
 import { buildAuditDashboardRows } from "@/lib/audit-dashboard-rows"
+import { ProjectsApi } from "@/lib/api/projects-api"
 import {
   collectInProgressAuditSessionIds,
   isAuditLivePartial,
@@ -185,17 +186,14 @@ export default function AuditPage() {
         persistedAuditTypeBySession = {}
       }
 
-      // This call is ONLY for the project-selector dropdown (which project to audit).
-      // The table data is fetched and paged inside AuditDashboard itself.
-      // Use per_project_limit=1 + latestOnly so we get one row per project quickly.
-      const dashboard = await AuditApiService.getAuditDashboard({
-        per_project_limit: 1,
+      // Dropdown only needs project fields — use /api/projects, not the heavy audit dashboard.
+      const list = await ProjectsApi.getProjects({
         sort: "newest",
-        // No page/page_size → returns all projects (needed for the dropdown)
+        require_domain_url: true,
+        require_analytics_tool: true,
       })
-      const list = Array.isArray(dashboard?.projects) ? dashboard.projects : []
       const sortedRows = buildAuditDashboardRows(
-        list,
+        Array.isArray(list) ? list : [],
         normalizeAuditType,
         persistedAuditTypeBySession,
         { latestOnly: true }
@@ -1084,6 +1082,8 @@ export default function AuditPage() {
             depth={auditDepth}
             auditSessionId={currentAuditSessionId || undefined}
             auditId={currentAuditId || undefined}
+            auditType={chosenAuditType || activePlatform || undefined}
+            interactionScope={diagnosisInteractionScope}
             onViewLiveResults={currentAuditSessionId ? handleViewLiveResults : undefined}
             onBack={handleBackToDashboard}
           />
