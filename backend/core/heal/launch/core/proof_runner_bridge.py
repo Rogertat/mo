@@ -143,11 +143,21 @@ class ProfileProofDriver:
                 correlation_id=correlation_id,
             )
 
+        data_layer_pushes: List[Any] = []
+        try:
+            pushes = await page.evaluate("() => window.__healProofPushes || []")
+            if isinstance(pushes, list):
+                data_layer_pushes = pushes
+        except Exception:  # noqa: BLE001
+            logger.debug("proof could not read data-layer pushes", exc_info=True)
+
         return evaluate_proof_driver_evidence(
             beacon_urls,
             correlation_id=correlation_id,
             datalayer_event_name=datalayer_event_name,
             event_id=event_id,
+            data_layer_pushes=data_layer_pushes,
+            heal_correlation_field=str(row.get("heal_correlation_field") or ""),
         )
 
 

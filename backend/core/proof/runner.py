@@ -323,7 +323,10 @@ class RuntimeProofRunner:
                 "and/or PageName."
             )
         if passed_attempts and require_correlation and not correlation_seen:
-            return "No correlation eVar on matched beacons — legacy rule may have fired."
+            return (
+                "No heal correlation on data layer or Analytics beacon — "
+                "legacy rule may have fired."
+            )
         return ""
 
     @staticmethod

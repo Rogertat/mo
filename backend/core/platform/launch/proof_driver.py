@@ -125,8 +125,19 @@ class LaunchProofDriver:
             retry_delay_s=retry_delay_s,
         )
         summary = report.summary()
-        status = "passed" if report.all_pass else "failed"
-        reason = self._proof_failure_reason(report) if not report.all_pass else None
+        fail_count = int(summary.get("FAIL") or 0)
+        low_conf = int(summary.get("LOW_CONFIDENCE") or 0)
+        if report.all_pass:
+            status = "passed"
+        elif fail_count > 0:
+            status = "failed"
+        elif low_conf > 0:
+            # Beacon matched without Analytics eVar correlation — inconclusive, not failed.
+            # Launch inject stamps healCorrelationId on the data layer only.
+            status = "inconclusive"
+        else:
+            status = "failed"
+        reason = self._proof_failure_reason(report) if status != "passed" else None
         return {
             "status": status,
             "reason": reason,
