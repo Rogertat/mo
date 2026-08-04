@@ -210,3 +210,21 @@ def test_build_gtm_event_definitions_from_heal_rows_ignores_non_gtm():
     defs = build_gtm_event_definitions_from_heal_rows(heal_rows)
     assert defs == []
 
+
+def test_gtm_scroll_event_definition_uses_scroll_source_datalayer_push():
+    from core.platform.gtm.heal_executor import (
+        _gtm_scroll_source_html,
+        _is_gtm_scroll_event_definition,
+    )
+
+    event_def = {
+        "event_name": "scroll",
+        "parameters": {"percentScrolled": "percent_scrolled"},
+    }
+    assert _is_gtm_scroll_event_definition(event_def) is True
+
+    html = _gtm_scroll_source_html("scroll")
+    assert "window.dataLayer.push({event: \"scroll\", percent_scrolled: String(value)})" in html
+    assert "var milestones = [25, 50, 75, 100];" in html
+    assert "window.addEventListener('scroll', onScroll, {passive:true});" in html
+

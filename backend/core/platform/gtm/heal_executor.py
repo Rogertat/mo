@@ -350,6 +350,65 @@ def _gtm_trigger_event_name(value: str) -> str:
     return mapping.get(lower, raw)
 
 
+def _is_gtm_scroll_event_definition(event_def: Dict[str, Any]) -> bool:
+    """True when a GTM heal event should fire from native Scroll Depth milestones."""
+    if not isinstance(event_def, dict):
+        return False
+    event_name = str(event_def.get("event_name") or "").strip().lower()
+    params = event_def.get("parameters") if isinstance(event_def.get("parameters"), dict) else {}
+    param_paths = {str(v).strip().lower() for v in params.values() if str(v).strip()}
+    return (
+        "scroll" in event_name
+        or "percent_scrolled" in param_paths
+        or "scroll.percent" in param_paths
+    )
+
+
+def _gtm_scroll_source_html(event_name: str) -> str:
+    """Custom HTML tag body that pushes scroll milestones into ``dataLayer``."""
+    event_json = json.dumps(str(event_name or "scroll").strip() or "scroll")
+    return (
+        "<script>\n"
+        "(function(){\n"
+        "  if (window.__aaScrollHealInstalled) return;\n"
+        "  window.__aaScrollHealInstalled = true;\n"
+        "  window.dataLayer = window.dataLayer || [];\n"
+        "  var fired = {};\n"
+        "  var milestones = [25, 50, 75, 100];\n"
+        "  var ticking = false;\n"
+        "  function depthPct(){\n"
+        "    var doc = document.documentElement || {};\n"
+        "    var body = document.body || {};\n"
+        "    var scrollTop = window.pageYOffset || doc.scrollTop || body.scrollTop || 0;\n"
+        "    var view = window.innerHeight || doc.clientHeight || 0;\n"
+        "    var height = Math.max(doc.scrollHeight || 0, body.scrollHeight || 0) - view;\n"
+        "    if (height <= 0) return 100;\n"
+        "    return Math.min(100, Math.round((scrollTop / height) * 100));\n"
+        "  }\n"
+        "  function pushMilestone(value){\n"
+        "    window.dataLayer.push({event: " + event_json + ", percent_scrolled: String(value)});\n"
+        "  }\n"
+        "  function check(){\n"
+        "    ticking = false;\n"
+        "    var pct = depthPct();\n"
+        "    for (var i = 0; i < milestones.length; i++) {\n"
+        "      var m = milestones[i];\n"
+        "      if (pct >= m && !fired[m]) { fired[m] = true; pushMilestone(m); }\n"
+        "    }\n"
+        "  }\n"
+        "  function onScroll(){\n"
+        "    if (ticking) return;\n"
+        "    ticking = true;\n"
+        "    if (window.requestAnimationFrame) window.requestAnimationFrame(check);\n"
+        "    else setTimeout(check, 50);\n"
+        "  }\n"
+        "  window.addEventListener('scroll', onScroll, {passive:true});\n"
+        "  check();\n"
+        "})();\n"
+        "</script>"
+    )
+
+
 def _build_project_key(schema: Dict[str, Any], config_id: int, project: Optional[ProjectDB] = None) -> str:
     # Preferred naming: project-based key for readability
     # Example target: embedur_ai_web
@@ -1459,8 +1518,8 @@ def _execute_gtm_implementation_with_db_update(
             updated_triggers = 0
             for event_def in event_definitions:
                 event_name = str(event_def["event_name"])
-                trigger_event_name = _gtm_trigger_event_name(event_name)
                 trigger_name = f"AA|TRG|{project_key}|{_sanitize_key(event_name)}"
+                trigger_event_name = _gtm_trigger_event_name(event_name)
                 trigger_payload = {
                     "name": trigger_name,
                     "type": "customEvent",
@@ -1679,6 +1738,89 @@ def _execute_gtm_implementation_with_db_update(
                 result={"base_googtag_name": base_tag_name, "all_pages_trigger_id": pageview_trigger_id},
             )
             _save_gtm_progress(db, config, status="running", current_step=5, total_steps=total_steps, steps=steps, logs=logs)
+
+            scroll_event_names = [
+                str(event_def.get("event_name") or "").strip()
+                for event_def in event_definitions
+                if deploy_type != "server" and _is_gtm_scroll_event_definition(event_def)
+            ]
+            for event_name in scroll_event_names:
+                source_tag_name = (
+                    f"AA|TAG|{project_key}|{_sanitize_key(event_name)}|scroll_source"
+                )
+                source_tag_payload = {
+                    "name": source_tag_name,
+                    "type": "html",
+                    "parameter": [
+                        {
+                            "type": "template",
+                            "key": "html",
+                            "value": _gtm_scroll_source_html(event_name),
+                        },
+                        {
+                            "type": "boolean",
+                            "key": "supportDocumentWrite",
+                            "value": "false",
+                        },
+                    ],
+                    "firingTriggerId": [pageview_trigger_id] if pageview_trigger_id else [],
+                    "tagFiringOption": "oncePerPage",
+                }
+                existing_source = existing_tags_by_name.get(source_tag_name)
+                if existing_source and existing_source.get("tagId"):
+                    source_tag_id = str(existing_source.get("tagId"))
+                    source_resp = _gtm_request_with_retry(
+                        client,
+                        "PUT",
+                        f"{base}/tags/{source_tag_id}",
+                        headers=headers,
+                        json_body=source_tag_payload,
+                    )
+                    if source_resp.status_code not in [200, 201]:
+                        raise RuntimeError(
+                            f"Scroll source tag update failed for {event_name}: "
+                            f"{source_resp.status_code} {source_resp.text}"
+                        )
+                    updated_tags += 1
+                    record_updated(
+                        deploy_manifest,
+                        "tags",
+                        source_tag_id,
+                        source_tag_name,
+                        event_name=event_name,
+                    )
+                    logs.append(
+                        _gtm_log("INFO", f"Scroll source tag updated for event '{event_name}'")
+                    )
+                else:
+                    source_resp = _gtm_request_with_retry(
+                        client,
+                        "POST",
+                        f"{base}/tags",
+                        headers=headers,
+                        json_body=source_tag_payload,
+                    )
+                    if source_resp.status_code not in [200, 201]:
+                        raise RuntimeError(
+                            f"Scroll source tag creation failed for {event_name}: "
+                            f"{source_resp.status_code} {source_resp.text}"
+                        )
+                    source_tag_id = str(source_resp.json().get("tagId", "")).strip()
+                    record_created(
+                        deploy_manifest,
+                        "tags",
+                        source_tag_id,
+                        source_tag_name,
+                        event_name=event_name,
+                    )
+                    created_tags += 1
+                    existing_tags_by_name[source_tag_name] = {
+                        "name": source_tag_name,
+                        "tagId": source_tag_id,
+                    }
+                    logs.append(
+                        _gtm_log("INFO", f"Scroll source tag created for event '{event_name}'")
+                    )
 
             # Step 6: create GA4 event tags (gaawe) for all events
             steps[5] = _gtm_step("create_tag", "Create GA4 Tags", "Create GA4 event tags in GTM", "running")
