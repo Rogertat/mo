@@ -3153,7 +3153,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         gap_code?: string | null
         source_url?: string
       }>,
-      options?: { deployAllGoals?: boolean; rowKeys?: string[] }
+      options?: {
+        deployAllGoals?: boolean
+        rowKeys?: string[]
+        defineGoalsContractConfirmed?: boolean
+      }
     ) => {
       if (rowsForTypes.length === 0) {
         setHealFlowError("Select at least one issue to auto heal.")
