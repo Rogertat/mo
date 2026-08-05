@@ -118,6 +118,44 @@ const AEP_PRESENCE_SCENARIO_IDS = new Set([
 
 export type HealDeployPlatform = "adobe_launch" | "gtm" | "aep_websdk" | string
 
+const AUTO_HEAL_DEPLOY_PLATFORMS = new Set(["adobe_launch", "gtm", "aep_websdk"])
+
+/** GTM / Launch / AEP heal generates rules from blueprint + heal rows — no Define Goals gate. */
+export function isAutoHealDeployPlatform(platform: HealDeployPlatform | undefined): boolean {
+  return AUTO_HEAL_DEPLOY_PLATFORMS.has(String(platform || "").trim().toLowerCase())
+}
+
+function platformHealLabel(platform: HealDeployPlatform | undefined): string {
+  const normalized = String(platform || "adobe_launch").trim().toLowerCase()
+  if (normalized === "gtm") return "GTM"
+  if (normalized === "aep_websdk") return "AEP Web SDK"
+  return "Adobe Launch"
+}
+
+function skipDefineGoalsPrerequisiteCheck(
+  platform: HealDeployPlatform | undefined
+): AdobeHealValidationCheck {
+  const label = platformHealLabel(platform)
+  return {
+    id: "data_layer_values_missing",
+    label: "Required data layer values (Define Goals)",
+    passed: true,
+    message: `${label} Auto Heal will generate KPI contracts from industry templates, blueprint, or heal rows when you proceed — saved Define Goals are optional.`,
+  }
+}
+
+function skipInjectApprovalPrerequisiteCheck(
+  platform: HealDeployPlatform | undefined
+): AdobeHealValidationCheck {
+  const label = platformHealLabel(platform)
+  return {
+    id: "inject_event_not_approved",
+    label: "Inject event approval (Define Goals)",
+    passed: true,
+    message: `${label} Auto Heal can inject tracking for interactions with no site data-layer push.`,
+  }
+}
+
 function platformScriptPresenceConfig(platform: HealDeployPlatform | undefined): {
   scenarioIds: Set<string>
   label: string
@@ -810,14 +848,12 @@ function checkCmsCodeChangesRequired(
   formButtonCheck: AdobeHealValidationCheck,
   rows: AdobeHealValidationRow[],
   scenarioIds: string[],
-  canConfirmAutoSelectedContract: boolean
+  launchInjectPathReady: boolean
 ): AdobeHealValidationCheck {
   const siteSideReasons: string[] = []
   const requiresSiteDataLayerPush = healSelectionRequiresSiteDataLayerPush(rows, scenarioIds)
   const hasAdobeDlEvidence = healRowsHaveAdobeDataLayerEvidence(rows)
   const ga4OnlyBeacons = rowsHaveGa4OnlyBeacons(rows)
-  const launchInjectPathReady =
-    injectApprovalCheck.passed || canConfirmAutoSelectedContract
 
   if (!launchCheck.passed) {
     siteSideReasons.push("install the Adobe Launch embed snippet")
@@ -891,24 +927,33 @@ export function validateAdobeHealPrerequisites(input: {
     urls,
     input.deployPlatform
   )
-  const dataLayerCheck = checkDataLayerValuesDefined(
-    input.goalMetrics,
-    input.goalsLoaded,
-    goalsConfigured,
-    goalsAutoSelectable,
-    input.rows,
-    scenarioIds,
-    defineGoalsContractConfirmed
-  )
-  const injectApprovalCheck = checkInjectEventApproved(
-    goalsConfigured,
-    input.goalsLoaded,
-    input.goalMetrics,
-    input.rows,
-    scenarioIds,
-    defineGoalsContractConfirmed
-  )
+  const skipDefineGoalsGate = isAutoHealDeployPlatform(input.deployPlatform)
+  const dataLayerCheck = skipDefineGoalsGate
+    ? skipDefineGoalsPrerequisiteCheck(input.deployPlatform)
+    : checkDataLayerValuesDefined(
+        input.goalMetrics,
+        input.goalsLoaded,
+        goalsConfigured,
+        goalsAutoSelectable,
+        input.rows,
+        scenarioIds,
+        defineGoalsContractConfirmed
+      )
+  const injectApprovalCheck = skipDefineGoalsGate
+    ? skipInjectApprovalPrerequisiteCheck(input.deployPlatform)
+    : checkInjectEventApproved(
+        goalsConfigured,
+        input.goalsLoaded,
+        input.goalMetrics,
+        input.rows,
+        scenarioIds,
+        defineGoalsContractConfirmed
+      )
   const formButtonCheck = checkFormButtonDataOnPage(input.rows)
+  const launchInjectPathReady =
+    skipDefineGoalsGate ||
+    injectApprovalCheck.passed ||
+    canConfirmAutoSelectedContract
   const cmsCheck = checkCmsCodeChangesRequired(
     launchCheck,
     dataLayerCheck,
@@ -916,7 +961,7 @@ export function validateAdobeHealPrerequisites(input: {
     formButtonCheck,
     input.rows,
     scenarioIds,
-    canConfirmAutoSelectedContract
+    launchInjectPathReady
   )
 
   const checks = [launchCheck, dataLayerCheck, injectApprovalCheck, formButtonCheck, cmsCheck]
@@ -968,8 +1013,9 @@ export function resolveAdobeDefineGoalsContractConfirmed(input: {
   validation: AdobeHealValidationResult | null | undefined
 }): boolean {
   const platform = String(input.deployPlatform || "").trim().toLowerCase()
-  if (!["adobe_launch", "gtm", "aep_websdk"].includes(platform)) return false
+  if (!AUTO_HEAL_DEPLOY_PLATFORMS.has(platform)) return false
   if (input.pendingHealConfirmed === true) return true
   if (input.goalsConfigured) return true
-  return adobeHealLaunchPrerequisitesMet(input.validation)
+  // Blueprint / heal-row goal generation runs at deploy time — no manual gate.
+  return isAutoHealDeployPlatform(platform)
 }

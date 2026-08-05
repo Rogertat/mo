@@ -77,7 +77,12 @@ def default_heal_interaction_mapping_rows() -> List[Dict[str, Any]]:
 
     for path_root, interaction in {
         "internalcampaign": "Click",
+        "clickinteraction": "Click",
         "form": "Form",
+        "form_id": "Form",
+        "form_name": "Form",
+        "formid": "Form",
+        "formname": "Form",
         "searches": "Search",
         "search": "Search",
         "scroll": "Scroll",

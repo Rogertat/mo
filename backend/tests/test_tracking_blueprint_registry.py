@@ -82,6 +82,43 @@ def test_click_phone_blueprint_fields():
     assert phone["field_bindings"]["category"] == "literal:Click to phone"
 
 
+def test_gtm_auth_blueprint_has_click_shaped_event_name():
+    rows = {
+        (row["interaction_filter_key"], row["platform"]): row
+        for row in default_tracking_blueprint_rows()
+    }
+    login = rows[("login", PLATFORM_GTM)]
+    assert login["datalayer_event_name"] == "login"
+    assert login["event_trigger_type"] == "click"
+    assert login["dimension_mappings"][0]["data_layer_path"] == "form_id"
+
+
+def test_launch_auth_blueprint_has_click_shaped_event_name():
+    rows = {
+        (row["interaction_filter_key"], row["platform"]): row
+        for row in default_tracking_blueprint_rows()
+    }
+    login = rows[("login", PLATFORM_ADOBE_LAUNCH)]
+    assert login["datalayer_event_name"] == "clickInteraction"
+    assert login["event_trigger_type"] == "click"
+    assert login["datalayer_root"] == "clickInteraction"
+    assert login["field_bindings"]["category"] == "literal:Authentication"
+    otp = rows[("otp_verification", PLATFORM_ADOBE_LAUNCH)]
+    assert otp["datalayer_event_name"] == "clickInteraction"
+    assert otp["event_trigger_type"] == "click"
+
+
+def test_aep_auth_blueprint_has_click_shaped_link_clicks():
+    rows = {
+        (row["interaction_filter_key"], row["platform"]): row
+        for row in default_tracking_blueprint_rows()
+    }
+    login = rows[("login", PLATFORM_AEP_WEBSDK)]
+    assert login["event_trigger_type"] == "click"
+    assert login["datalayer_event_name"] == "web.webinteraction.linkClicks"
+    assert login["coarse_interaction"] == "Form"
+
+
 def test_registry_get_blueprint():
     rows = [_Row(row) for row in default_tracking_blueprint_rows()]
     registry = TrackingBlueprintRegistry.from_rows(rows)

@@ -1075,6 +1075,12 @@ _INTERACTION_FILTER_CATEGORY = {
     "card_click": "Card",
     "logo_home": "Logo",
     "popup": "Pop up",
+    "login": "Authentication",
+    "signup": "Authentication",
+    "password_toggle": "Authentication",
+    "otp_verification": "Authentication",
+    "forgot_password": "Authentication",
+    "social_login": "Authentication",
 }
 
 # Image/card/logo clicks often carry the full CTA in control_label (e.g. "Arun Mehta …")

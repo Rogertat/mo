@@ -37,6 +37,12 @@ SITE_CLICK_CATEGORY_BY_FILTER_KEY = {
     "popup": "CTA click",
     "dropdown": "Dropdown",
     "location": "Location",
+    "login": "Authentication",
+    "signup": "Authentication",
+    "password_toggle": "Authentication",
+    "otp_verification": "Authentication",
+    "forgot_password": "Authentication",
+    "social_login": "Authentication",
 }
 
 # Back-compat aliases used by older imports / docs.
