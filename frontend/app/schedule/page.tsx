@@ -27,7 +27,7 @@ import { ProjectsApi, type Project } from "@/lib/api/projects-api"
 import { buildAuditResultsPageUrl } from "@/lib/audit-multi-platform"
 import { ensureAuditInteractionFiltersLoaded } from "@/lib/audit-interaction-filter-config"
 import { getActiveFilterKeysSync } from "@/lib/audit-interaction-filter-taxonomy"
-import { ensureScanUrl } from "@/lib/audit-url-normalize"
+import { ensureScanUrl, validateScanUrlInput } from "@/lib/audit-url-normalize"
 import {
   createOrReuseScheduleProject,
   findProjectsForUrl,
@@ -264,15 +264,16 @@ export default function SchedulePage() {
   }
 
   const handleDiagnose = async (forceRescan = false) => {
-    const url = ensureScanUrl(targetUrl)
-    if (!url) {
+    const validation = validateScanUrlInput(targetUrl)
+    if (!validation.ok) {
       toast({
-        title: "URL required",
-        description: "Enter a website URL to diagnose.",
+        title: targetUrl.trim() ? "Invalid URL" : "URL required",
+        description: validation.error,
         variant: "destructive",
       })
       return
     }
+    const url = validation.url
 
     try {
       setDiagnoseStatus("preparing")

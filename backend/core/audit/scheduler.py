@@ -7,7 +7,8 @@ Two ways to fire due rows in ``AuditScheduleDB``:
 2. **API poll loop** (optional backup): ``scheduler_loop`` in ``main.py``.
 
 Both paths claim a schedule in the DB before starting work so dual timers
-cannot double-fire the same due row. Durable Page/Deep scans enqueue Celery
+cannot double-fire the same due row (atomic compare-and-swap on
+``next_run_at`` / ``is_active``). Durable Page/Deep scans enqueue Celery
 tasks directly (no asyncio event loop required).
 """
 
@@ -21,6 +22,7 @@ from datetime import datetime
 from datetime import timedelta
 from typing import Any, Dict, List, Optional
 
+from sqlalchemy import update
 from sqlmodel import Session
 
 from database import engine
@@ -310,16 +312,53 @@ def _start_scheduled_audit(session: Session, schedule: AuditScheduleDB) -> str:
     return audit_session_id
 
 
-def _claim_due_schedule(session: Session, schedule: AuditScheduleDB) -> None:
-    """Advance next_run_at / deactivate once so another timer cannot re-claim."""
+def _try_claim_due_schedule(session: Session, schedule: AuditScheduleDB) -> bool:
+    """Atomically claim a due row via compare-and-swap on ``next_run_at``.
+
+    Returns False when another worker already claimed (or the row is no longer
+    due/active). Safe under concurrent Beat + API poll sweeps without relying
+    on ``FOR UPDATE`` (portable across Postgres and SQLite).
+    """
     previous_next = schedule.next_run_at
-    schedule.last_status = "triggering"
-    schedule.updated_date = utc_now()
-    schedule.next_run_at = _compute_next_run_at(schedule, from_run_at=previous_next)
-    if schedule.schedule_type == "once":
-        schedule.is_active = False
-    session.add(schedule)
+    if previous_next is None or not schedule.is_active:
+        return False
+
+    new_next = _compute_next_run_at(schedule, from_run_at=previous_next)
+    deactivate = schedule.schedule_type == "once"
+    claimed_at = utc_now()
+
+    result = session.execute(
+        update(AuditScheduleDB)
+        .where(
+            AuditScheduleDB.id == schedule.id,
+            AuditScheduleDB.is_active == True,  # noqa: E712
+            AuditScheduleDB.next_run_at == previous_next,
+        )
+        .values(
+            last_status="triggering",
+            next_run_at=new_next,
+            is_active=False if deactivate else True,
+            updated_date=claimed_at,
+        )
+    )
     session.commit()
+    if int(result.rowcount or 0) != 1:
+        session.refresh(schedule)
+        return False
+
+    schedule.last_status = "triggering"
+    schedule.next_run_at = new_next
+    schedule.updated_date = claimed_at
+    if deactivate:
+        schedule.is_active = False
+    session.refresh(schedule)
+    return True
+
+
+# Back-compat alias used by older unit tests / callers.
+def _claim_due_schedule(session: Session, schedule: AuditScheduleDB) -> None:
+    if not _try_claim_due_schedule(session, schedule):
+        raise RuntimeError(f"Failed to claim audit schedule id={getattr(schedule, 'id', None)}")
 
 
 def process_due_schedules_once_sync() -> Dict[str, Any]:
@@ -328,6 +367,7 @@ def process_due_schedules_once_sync() -> Dict[str, Any]:
     triggered = 0
     failed = 0
     skipped_inactive = 0
+    skipped_claimed = 0
 
     with Session(engine) as session:
         from db.query.audit_queries import list_due_audit_schedules
@@ -340,9 +380,19 @@ def process_due_schedules_once_sync() -> Dict[str, Any]:
                 "triggered": 0,
                 "failed": 0,
                 "skipped_inactive": 0,
+                "skipped_claimed": 0,
             }
 
         for schedule in due_schedules:
+            # Re-load by id so we do not mutate a stale detached snapshot under race.
+            schedule = session.get(AuditScheduleDB, schedule.id)
+            if schedule is None or not schedule.is_active or schedule.next_run_at is None:
+                skipped_claimed += 1
+                continue
+            if schedule.next_run_at > now:
+                skipped_claimed += 1
+                continue
+
             project = session.get(ProjectDB, schedule.project_id)
             if not project or not project.is_active:
                 schedule.is_active = False
@@ -353,8 +403,11 @@ def process_due_schedules_once_sync() -> Dict[str, Any]:
                 skipped_inactive += 1
                 continue
 
+            if not _try_claim_due_schedule(session, schedule):
+                skipped_claimed += 1
+                continue
+
             try:
-                _claim_due_schedule(session, schedule)
                 session_id = _start_scheduled_audit(session, schedule)
                 schedule.last_run_at = utc_now()
                 schedule.last_status = "triggered"
@@ -371,10 +424,11 @@ def process_due_schedules_once_sync() -> Dict[str, Any]:
 
     return {
         "ok": True,
-        "due": triggered + failed + skipped_inactive,
+        "due": triggered + failed + skipped_inactive + skipped_claimed,
         "triggered": triggered,
         "failed": failed,
         "skipped_inactive": skipped_inactive,
+        "skipped_claimed": skipped_claimed,
     }
 
 

@@ -166,22 +166,11 @@ export function AddDevTestUrlsDialog({
 
     setIsLoading(true)
     try {
-      const updateData: any = {}
-      
-      // Only include dev/test URLs if they have values
-      if (trimmedDevUrl) {
-        updateData.devUrl = trimmedDevUrl
-      } else {
-        updateData.devUrl = undefined
-      }
-      
-      if (trimmedTestUrl) {
-        updateData.qaUrl = trimmedTestUrl
-      } else {
-        updateData.qaUrl = undefined
-      }
-      
-      await ProjectsApi.updateProject(projectId, updateData)
+      // Always send both so clearing a field persists ("" → null on backend).
+      await ProjectsApi.updateProject(projectId, {
+        devUrl: trimmedDevUrl,
+        qaUrl: trimmedTestUrl,
+      })
       
       toast({
         title: "Success",

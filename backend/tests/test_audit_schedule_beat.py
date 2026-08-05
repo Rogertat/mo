@@ -112,25 +112,62 @@ def test_try_enqueue_returns_none_when_durable_off(monkeypatch):
 
 
 def test_claim_advances_interval_next_run():
-    from core.audit.scheduler import _claim_due_schedule, _compute_next_run_at
+    from core.audit.scheduler import _try_claim_due_schedule, _compute_next_run_at
     from models import utc_now
 
     now = utc_now()
     schedule = MagicMock()
+    schedule.id = 42
     schedule.schedule_type = "interval_days"
     schedule.interval_days = 7
     schedule.next_run_at = now
     schedule.is_active = True
 
+    result = MagicMock()
+    result.rowcount = 1
     session = MagicMock()
-    _claim_due_schedule(session, schedule)
+    session.execute.return_value = result
+
+    assert _try_claim_due_schedule(session, schedule) is True
 
     assert schedule.last_status == "triggering"
-    expected = _compute_next_run_at(schedule, from_run_at=now)
-    # after claim, next_run_at was set from previous_next=now
     assert schedule.next_run_at == now + timedelta(days=7)
-    assert expected == schedule.next_run_at
+    assert _compute_next_run_at(schedule, from_run_at=now) == schedule.next_run_at
+    session.execute.assert_called_once()
     session.commit.assert_called()
+    session.refresh.assert_called()
+
+
+def test_claim_returns_false_when_already_claimed():
+    from core.audit.scheduler import _try_claim_due_schedule
+    from models import utc_now
+
+    now = utc_now()
+    schedule = MagicMock()
+    schedule.id = 7
+    schedule.schedule_type = "once"
+    schedule.next_run_at = now
+    schedule.is_active = True
+
+    result = MagicMock()
+    result.rowcount = 0
+    session = MagicMock()
+    session.execute.return_value = result
+
+    assert _try_claim_due_schedule(session, schedule) is False
+    session.commit.assert_called()
+    session.refresh.assert_called()
+
+
+def test_claim_rejects_inactive_or_undated_schedule():
+    from core.audit.scheduler import _try_claim_due_schedule
+
+    session = MagicMock()
+    inactive = MagicMock()
+    inactive.is_active = False
+    inactive.next_run_at = None
+    assert _try_claim_due_schedule(session, inactive) is False
+    session.execute.assert_not_called()
 
 
 def test_beat_schedule_registered_when_enabled(monkeypatch):
