@@ -7,8 +7,10 @@ import json
 
 # Set ENABLE_LOGS=true to emit logs to console and a per-run text file (default: false).
 # Set INTERACTION_LOG=true (with ENABLE_LOGS) to emit crawl/heal .txt run files (default: false).
+# Set ENABLE_RESPONSE_LOGS=true to dump HTTP responses under logs/responses/ (default: false).
 _ENABLE_LOGS_VALUES = frozenset({"true", "1", "yes"})
 INTERACTION_LOG_ENV = "INTERACTION_LOG"
+RESPONSE_LOG_ENV = "ENABLE_RESPONSE_LOGS"
 
 _current_run_log_path: Path | None = None
 
@@ -117,12 +119,19 @@ def get_auto_heal_logs_dir(
 
 
 def get_adobe_aep_logs_dir(base_logs_dir: Path | None = None) -> Path:
-    """Return the directory used for Adobe AEP integration run logs (logs/adobe_aep_integration/)."""
-    logs_dir = base_logs_dir or Path("logs")
-    logs_dir.mkdir(exist_ok=True)
-    adobe_dir = logs_dir / "adobe_aep_integration"
-    adobe_dir.mkdir(exist_ok=True)
-    return adobe_dir
+    """Deprecated: Adobe AEP integration no longer writes a separate log folder.
+
+    Kept for callers/tests; returns logs/main/ so nothing creates adobe_aep_integration/.
+    """
+    return get_main_logs_dir(base_logs_dir)
+
+
+def is_response_logging_enabled() -> bool:
+    """Return True when ENABLE_RESPONSE_LOGS is set (default: false).
+
+    Gates HTTP response dumps under logs/responses/.
+    """
+    return os.getenv(RESPONSE_LOG_ENV, "false").strip().lower() in _ENABLE_LOGS_VALUES
 
 
 def _generate_run_log_path(logs_dir: Path, prefix: str = "application") -> Path:
@@ -339,34 +348,15 @@ def setup_application_logging() -> None:
 
 
 def setup_response_logging():
-    """Setup enhanced logging configuration with response logging."""
-    logs_dir = Path("logs")
-    logs_dir.mkdir(exist_ok=True)
-    adobe_logs_dir = get_adobe_aep_logs_dir(logs_dir)
+    """Setup logging for the Adobe AEP FastAPI app.
 
-    responses_dir = logs_dir / "responses"
-    responses_dir.mkdir(exist_ok=True)
-
-    today = datetime.now().strftime("%Y-%m-%d")
-    today_dir = responses_dir / today
-    today_dir.mkdir(exist_ok=True)
-
-    _configure_root_logging(logs_dir=adobe_logs_dir, log_prefix="adobe_aep_integration")
-
-    if not is_logs_enabled():
+    Does not create logs/adobe_aep_integration/ or logs/responses/.
+    When already configured (e.g. main.py mounted /adobe), leave handlers alone
+    so application run logs stay under logs/main/.
+    """
+    if get_current_run_log_path() is not None:
         return
-
-    run_log_path = get_current_run_log_path()
-    logger = logging.getLogger(__name__)
-    logger.info("=" * 80)
-    logger.info("ADOBE AEP INTEGRATION SERVICE - LOGGING INITIALIZED")
-    logger.info("=" * 80)
-    logger.info("Log directory: %s", adobe_logs_dir.absolute())
-    if run_log_path:
-        logger.info("Run log file: %s", run_log_path.absolute())
-    logger.info("Response logs: %s", responses_dir.absolute())
-    logger.info("Today's response logs: %s", today_dir.absolute())
-    logger.info("=" * 80)
+    setup_application_logging()
 
 def get_performance_logger():
     """Get the performance logger instance"""

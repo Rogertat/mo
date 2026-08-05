@@ -20,26 +20,32 @@ class LogFileManager:
         self.retention_days = 30
     
     async def create_directories(self):
-        """Create all necessary log directories"""
+        """Create log directories used by this manager.
+
+        Response dumps under logs/responses/ are opt-in (ENABLE_RESPONSE_LOGS).
+        """
         try:
+            from monitoring.logging_config import is_response_logging_enabled
+
             directories = [
                 self.base_log_dir,
-                self.response_dir,
                 self.system_dir,
-                self.archive_dir
+                self.archive_dir,
             ]
-            
+            if is_response_logging_enabled():
+                directories.append(self.response_dir)
+
             for directory in directories:
                 directory.mkdir(parents=True, exist_ok=True)
                 logger.info(f"📁 Created/verified directory: {directory}")
-            
-            # Create today's response directory
-            today = datetime.now().strftime("%Y-%m-%d")
-            today_dir = self.response_dir / today
-            today_dir.mkdir(exist_ok=True)
-            
+
+            if is_response_logging_enabled():
+                today = datetime.now().strftime("%Y-%m-%d")
+                today_dir = self.response_dir / today
+                today_dir.mkdir(exist_ok=True)
+
             logger.info(" All log directories ready")
-            
+
         except Exception as e:
             logger.error(f"Failed to create directories: {str(e)}")
             raise

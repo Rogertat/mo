@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
-
-import pytest
 
 
 def test_sweep_due_schedules_task_disabled(monkeypatch):
@@ -29,7 +27,13 @@ def test_sweep_due_schedules_task_calls_sync_processor(monkeypatch):
     ):
         with patch(
             "core.audit.scheduler.process_due_schedules_once_sync",
-            return_value={"ok": True, "triggered": 2, "failed": 0, "skipped_inactive": 0, "due": 2},
+            return_value={
+                "ok": True,
+                "triggered": 2,
+                "failed": 0,
+                "skipped_inactive": 0,
+                "due": 2,
+            },
         ) as mock_sync:
             result = audit_tasks.sweep_due_schedules_task.run()
 
@@ -53,11 +57,14 @@ def test_try_enqueue_durable_page_scan(monkeypatch):
     )
     fake_result = SimpleNamespace(id="page-orch-1")
 
-    with patch("core.jobs.audit_tasks.orchestrate_page_scan_task") as mock_task:
+    with patch(
+        "core.jobs.audit_tasks.orchestrate_page_scan_task"
+    ) as mock_task:
         mock_task.delay.return_value = fake_result
         with patch.object(scheduler, "_stamp_schedule_trigger_meta"):
             with patch(
-                "core.audit.page_scan.service.PageScanService._stamp_page_scan_meta"
+                "core.audit.page_scan.service."
+                "PageScanService._stamp_page_scan_meta"
             ):
                 task_id = scheduler.try_enqueue_durable_scheduled_scan(
                     req, "audit_abc", 99, schedule_id=5
@@ -85,7 +92,9 @@ def test_try_enqueue_durable_deep_scan(monkeypatch):
     )
     fake_result = SimpleNamespace(id="deep-orch-9")
 
-    with patch("core.jobs.audit_tasks.orchestrate_deep_scan_task") as mock_task:
+    with patch(
+        "core.jobs.audit_tasks.orchestrate_deep_scan_task"
+    ) as mock_task:
         mock_task.delay.return_value = fake_result
         with patch.object(scheduler, "_stamp_schedule_trigger_meta"):
             task_id = scheduler.try_enqueue_durable_scheduled_scan(
@@ -108,7 +117,28 @@ def test_try_enqueue_returns_none_when_durable_off(monkeypatch):
         scan_type="deep_scan",
         audit_depth="entire",
     )
-    assert scheduler.try_enqueue_durable_scheduled_scan(req, "audit_x", 1) is None
+    assert (
+        scheduler.try_enqueue_durable_scheduled_scan(req, "audit_x", 1) is None
+    )
+
+
+def test_try_enqueue_returns_none_when_inprocess_schedule_enabled(monkeypatch):
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    monkeypatch.setenv("AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR", "1")
+    from core.audit import scheduler
+    from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
+
+    req = AnalyticsPresenceAuditRequest(
+        project_id=1,
+        url="https://example.com",
+        scan_type="page_scan",
+        audit_depth="single",
+        audit_type="launch",
+    )
+
+    assert (
+        scheduler.try_enqueue_durable_scheduled_scan(req, "audit_x", 1) is None
+    )
 
 
 def test_claim_advances_interval_next_run():
@@ -132,7 +162,9 @@ def test_claim_advances_interval_next_run():
 
     assert schedule.last_status == "triggering"
     assert schedule.next_run_at == now + timedelta(days=7)
-    assert _compute_next_run_at(schedule, from_run_at=now) == schedule.next_run_at
+    assert _compute_next_run_at(
+        schedule, from_run_at=now
+    ) == schedule.next_run_at
     session.execute.assert_called_once()
     session.commit.assert_called()
     session.refresh.assert_called()
@@ -170,12 +202,25 @@ def test_claim_rejects_inactive_or_undated_schedule():
     session.execute.assert_not_called()
 
 
+def test_schedule_use_inprocess_executor_helper(monkeypatch):
+    from core.jobs.audit_task_config import schedule_use_inprocess_executor
+
+    monkeypatch.setenv("AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR", "1")
+    assert schedule_use_inprocess_executor() is True
+
+    monkeypatch.setenv("AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR", "0")
+    assert schedule_use_inprocess_executor() is False
+
+
 def test_beat_schedule_registered_when_enabled(monkeypatch):
     monkeypatch.setenv("AUDIT_SCHEDULE_BEAT_ENABLED", "1")
     monkeypatch.setenv("AUDIT_SCHEDULE_BEAT_SECONDS", "45")
     # Re-import config helpers; beat schedule is built at celery app import time —
     # assert the helpers and that the live app has the entry when enabled at import.
-    from core.jobs.audit_task_config import schedule_beat_enabled, schedule_beat_interval_seconds
+    from core.jobs.audit_task_config import (
+        schedule_beat_enabled,
+        schedule_beat_interval_seconds,
+    )
     from core.jobs.audit_celery_app import audit_celery_app
 
     assert schedule_beat_enabled() is True
@@ -193,9 +238,14 @@ def test_orchestrate_page_scan_fans_out(monkeypatch):
     with patch.object(audit_tasks, "is_cancel_requested", return_value=False):
         with patch(
             "core.audit.deep_scan.orchestrator.prepare_durable_deep_scan",
-            return_value={"state": "QUEUING_PAGES", "page_ledger": {"page_count": 2}},
+            return_value={
+                "state": "QUEUING_PAGES",
+                "page_ledger": {"page_count": 2},
+            },
         ):
-            with patch.object(audit_tasks.scan_page_task, "delay") as mock_page:
+            with patch.object(
+                audit_tasks.scan_page_task, "delay"
+            ) as mock_page:
                 with patch.object(audit_tasks, "publish_progress_event"):
                     result = audit_tasks.orchestrate_page_scan_task.run(
                         "audit_p",
@@ -207,3 +257,23 @@ def test_orchestrate_page_scan_fans_out(monkeypatch):
     assert result["ok"] is True
     assert result["scan_type"] == "page_scan"
     assert mock_page.call_count == 2
+
+
+def test_to_aware_utc_for_compare_normalizes_naive_datetimes():
+    from core.audit.scheduler import _to_aware_utc_for_compare
+
+    naive = datetime(2020, 1, 1, 12, 0, 0)  # no tzinfo
+    out = _to_aware_utc_for_compare(naive)
+
+    assert out.tzinfo == timezone.utc
+    assert out == naive.replace(tzinfo=timezone.utc)
+
+
+def test_to_aware_utc_for_compare_allows_comparison():
+    from core.audit.scheduler import _to_aware_utc_for_compare
+
+    now = datetime(2020, 1, 2, 0, 0, 0, tzinfo=timezone.utc)
+    next_run_naive = datetime(2020, 1, 1, 23, 0, 0)
+
+    # Must not raise "can't compare offset-naive and offset-aware datetimes".
+    assert _to_aware_utc_for_compare(next_run_naive) < now

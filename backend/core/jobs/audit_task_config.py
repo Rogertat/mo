@@ -75,6 +75,17 @@ def durable_orchestration_enabled() -> bool:
     return _truthy("AUDIT_DEEP_DURABLE_ORCHESTRATION")
 
 
+def schedule_use_inprocess_executor() -> bool:
+    """Run scheduled scans through the same in-process path as manual audits.
+
+    This keeps Celery Beat as the timer/claimer, but the actual scheduled scan
+    is dispatched via ``ScanRouter.schedule_in_executor`` / ``_run_audit_in_thread``
+    instead of durable Celery page/deep tasks.
+    """
+
+    return _truthy("AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR", "0")
+
+
 def schedule_beat_enabled() -> bool:
     """When true, Celery Beat may run ``audit.sweep_due_schedules`` (default ON)."""
     return _truthy("AUDIT_SCHEDULE_BEAT_ENABLED", "1")
@@ -168,6 +179,49 @@ def page_ledger_key_prefix(session_id: str) -> str:
 
 def progress_snapshot_key(session_id: str) -> str:
     return f"xdr:audit:progress_snapshot:{session_id}"
+
+
+def schedule_sweep_heartbeat_key() -> str:
+    """Redis key written by ``audit.sweep_due_schedules`` (Celery Beat + worker)."""
+    return "xdr:audit:schedule_beat:last_sweep"
+
+
+def record_schedule_sweep_heartbeat() -> bool:
+    """Stamp last successful schedule sweep (used to detect a missing Beat/worker)."""
+    client = _redis_client()
+    if client is None:
+        return False
+    try:
+        from datetime import datetime, timezone
+
+        client.set(
+            schedule_sweep_heartbeat_key(),
+            datetime.now(timezone.utc).isoformat(),
+            ex=86400 * 7,
+        )
+        return True
+    except Exception:
+        return False
+
+
+def read_schedule_sweep_heartbeat_age_seconds() -> Optional[float]:
+    """Seconds since last sweep heartbeat, or ``None`` when unknown / missing."""
+    client = _redis_client()
+    if client is None:
+        return None
+    try:
+        from datetime import datetime, timezone
+
+        raw = client.get(schedule_sweep_heartbeat_key())
+        if not raw:
+            return None
+        text = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return max(0.0, (datetime.now(timezone.utc) - parsed).total_seconds())
+    except Exception:
+        return None
 
 
 def resolve_optional_redis_url() -> Optional[str]:
