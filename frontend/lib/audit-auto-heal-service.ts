@@ -12,6 +12,7 @@ import {
   ensureProjectGoalsForAdobeHeal,
   ensureProjectGoalsForGtmHeal,
 } from "@/lib/audit-heal-goals-resolver"
+import { enrichHealRowsWithExpectedContracts } from "@/lib/tracking-contract"
 import { getKpiRelationships } from "@/app/actions"
 import { KpiApi, type Kpi, type KpiCategory } from "@/lib/api/kpi-api"
 import { ProjectsApi } from "@/lib/api/projects-api"
@@ -209,6 +210,12 @@ const AEP_HEAL_INTERACTION_CATEGORY: Record<string, string> = {
   click: "Click",
   cta: "Click",
   text_link: "Click",
+  login: "Authentication",
+  signup: "Authentication",
+  password_toggle: "Authentication",
+  otp_verification: "Authentication",
+  forgot_password: "Authentication",
+  social_login: "Authentication",
 }
 
 /** Stamp interaction category + control label onto element_metadata for scoped AEP heals. */
@@ -563,10 +570,13 @@ export async function runAuditAutoHealDeploy(
   const deployPlatform = normalizeDeployAuditType(auditType)
 
   if (deployPlatform === "adobe_launch") {
-    const healRows = enrichHealRowsWithSourceUrls(
-      options?.rows || [],
-      options?.rowKeys || [],
-      options?.healUrl
+    const healRows = enrichHealRowsWithExpectedContracts(
+      enrichHealRowsWithSourceUrls(
+        options?.rows || [],
+        options?.rowKeys || [],
+        options?.healUrl
+      ),
+      "adobe_launch"
     )
     const scopedProjectData = await ensureProjectGoalsForAdobeHeal({
       projectId,
@@ -891,10 +901,13 @@ export async function runAuditAutoHealDeploy(
     const configId =
       gtmConfig?.id ??
       (await resolveGtmHealConfigId(projectId))
-    const healRows = enrichHealRowsWithSourceUrls(
-      options?.rows || [],
-      options?.rowKeys || [],
-      options?.healUrl
+    const healRows = enrichHealRowsWithExpectedContracts(
+      enrichHealRowsWithSourceUrls(
+        options?.rows || [],
+        options?.rowKeys || [],
+        options?.healUrl
+      ),
+      "gtm"
     )
     const scopedProjectData = await ensureProjectGoalsForGtmHeal({
       projectId,

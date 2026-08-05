@@ -37,14 +37,17 @@ import {
   extractContractsFromHealRows,
   generateBlueprintGoalsForUncoveredHealRows,
   generateBlueprintGoalsFromContracts,
+  generateBlueprintGoalsFromSyntheticFilterKeys,
   generateErrorPageBlueprintGoalsForHeal,
   generateInfrastructureBlueprintGoalsForHeal,
   generateObservedGoalsFromHealRows,
+  healRowsHaveDeployableFilterKeys,
   healRowsHaveObservedDataLayerPushes,
   healRowsHavePrescriptiveContracts,
   healRowsNeedingObservedGoals,
   healSelectionIncludesErrorPage,
 } from "@/lib/tracking-contract"
+import { isAutoHealDeployPlatform } from "@/lib/audit-adobe-heal-validation"
 import { getLaunchInfrastructureScenarioIds } from "@/lib/heal-interaction-config"
 
 function healSelectionIncludesInfrastructure(
@@ -345,6 +348,7 @@ export async function resolveGoalMetricsForHealValidation(input: {
   rows: HealScenarioRow[]
   scenarioIds: string[]
   deployAllGoals?: boolean
+  platform?: HealGoalsPlatform
 }): Promise<{
   metrics: GoalMetricSpec[]
   supplementedFromIndustry: boolean
@@ -354,6 +358,7 @@ export async function resolveGoalMetricsForHealValidation(input: {
   mergedAutoSelectable: boolean
 }> {
   await ensureHealInteractionMappingsLoaded()
+  const healPlatform = input.platform ?? "adobe_launch"
   const healRows =
     input.rows.length > 0 ? input.rows : healRowsFromScenarioIds(input.scenarioIds)
   const deployAllGoals = input.deployAllGoals === true
@@ -498,7 +503,8 @@ export async function resolveGoalMetricsForHealValidation(input: {
     try {
       const uncoveredGenerated = await generateBlueprintGoalsForUncoveredHealRows(
         healRows,
-        mergedMetrics
+        mergedMetrics,
+        healPlatform
       )
       if (uncoveredGenerated.metrics.length > 0) {
         supplementedFromBlueprint = true
@@ -670,6 +676,7 @@ export async function canAutoSelectGoalsForHeal(input: {
   scenarioIds: string[]
   rows: HealScenarioRow[]
   deployAllGoals?: boolean
+  platform?: HealGoalsPlatform
 }): Promise<boolean> {
   const healRows =
     input.rows.length > 0 ? input.rows : healRowsFromScenarioIds(input.scenarioIds)
@@ -681,6 +688,7 @@ export async function canAutoSelectGoalsForHeal(input: {
       rows: healRows,
       scenarioIds: input.scenarioIds,
       deployAllGoals: input.deployAllGoals === true,
+      platform: input.platform,
     })
     return resolved.mergedAutoSelectable
   } catch {
@@ -837,6 +845,18 @@ async function ensureProjectGoalsForHeal(input: {
   }
 
   if (!isFullyCovered()) {
+    try {
+      const generated = await generateBlueprintGoalsFromSyntheticFilterKeys(healRows, healPlatform)
+      appendGoals(generated.goals)
+    } catch {
+      // best-effort
+    }
+  }
+
+  if (!isFullyCovered()) {
+    if (isAutoHealDeployPlatform(healPlatform) && healRowsHaveDeployableFilterKeys(healRows)) {
+      return scopeCurrent()
+    }
     throw new Error(
       "No deployable KPI metrics match the selected audit scenarios. Map additional KPIs in Define Goals, run a prescriptive audit, or broaden the heal selection."
     )

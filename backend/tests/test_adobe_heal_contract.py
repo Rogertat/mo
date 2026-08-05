@@ -132,6 +132,26 @@ def test_ensure_heal_row_inject_prerequisites_href_fallback_for_legacy_rows():
     assert row["element_metadata"]["selector_source"] == "href_fallback"
 
 
+def test_ensure_heal_row_replaces_audit_stamp_with_production_selector():
+    row = ensure_heal_row_inject_prerequisites(
+        {
+            "interaction_filter_key": "button_click",
+            "element_metadata": {
+                "engine": "nodriver_cdp",
+                "tag": "a",
+                "href": "/articles",
+                "text": "View all articles",
+                "selector": "[data-cdp-audit-btn='button_click:18']",
+            },
+            "expected_contract": _button_contract_dict(),
+        }
+    )
+    meta = row["element_metadata"]
+    assert meta["selector"] == 'a[href="/articles"]'
+    assert meta["selector_source"] == "production_fallback"
+    assert "[data-cdp-audit-btn" not in meta["selector"]
+
+
 def test_resolve_launch_beacon_intent_phone_link():
     contract = contract_from_dict(_phone_contract_dict())
     assert contract is not None

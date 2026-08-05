@@ -5,12 +5,16 @@ from __future__ import annotations
 from typing import Any, Dict, List, Tuple
 
 from core.contract.blueprint.defaults import (
+    CLICK_INTERACTION_DIMENSIONS,
+    CLICK_INTERACTION_EVENT,
+    CLICK_INTERACTION_ROOT,
     PLATFORM_ADOBE_LAUNCH,
     PLATFORM_AEP_WEBSDK,
     PLATFORM_GTM,
     _aep_click_bindings,
     _aep_click_dimensions,
     _aep_interaction_row,
+    _click_interaction_bindings,
     _gtm_flat_click_row,
     _internal_campaign_row,
     site_click_category_literal,
@@ -162,6 +166,35 @@ def _launch_form_row(key: str, label: str, scenario_id: str, issue_types: List[s
     }
 
 
+def _launch_auth_click_row(
+    key: str,
+    label: str,
+    scenario_id: str,
+    issue_types: List[str],
+    sort_order: int,
+) -> Dict[str, Any]:
+    """Launch auth heals are Core Click inject (login submit, OTP verify, etc.)."""
+    category = site_click_category_literal(key, "Authentication")
+    return {
+        "interaction_filter_key": key,
+        "platform": PLATFORM_ADOBE_LAUNCH,
+        "label": label,
+        "coarse_interaction": "Form",
+        "datalayer_event_name": CLICK_INTERACTION_EVENT,
+        "datalayer_root": CLICK_INTERACTION_ROOT,
+        "event_trigger_type": "click",
+        "beacon_type": "link",
+        "required_fields": ["label", "category"],
+        "optional_fields": ["placement"],
+        "field_bindings": _click_interaction_bindings(category),
+        "dimension_mappings": list(CLICK_INTERACTION_DIMENSIONS),
+        "scenario_id": scenario_id,
+        "issue_types": list(issue_types),
+        "is_active": True,
+        "sort_order": sort_order,
+    }
+
+
 def _gtm_scroll_row(key: str, label: str, scenario_id: str, issue_types: List[str], sort_order: int) -> Dict[str, Any]:
     return {
         "interaction_filter_key": key,
@@ -203,6 +236,42 @@ def _gtm_form_row(key: str, label: str, scenario_id: str, issue_types: List[str]
         "dimension_mappings": [
             {"name": "Form ID", "data_layer_path": "form_id"},
             {"name": "Form Name", "data_layer_path": "form_name"},
+        ],
+        "scenario_id": scenario_id,
+        "issue_types": list(issue_types),
+        "is_active": True,
+        "sort_order": sort_order,
+    }
+
+
+def _gtm_auth_click_row(
+    key: str,
+    label: str,
+    scenario_id: str,
+    issue_types: List[str],
+    sort_order: int,
+) -> Dict[str, Any]:
+    """GTM auth heals are click-shaped inject (login submit, OTP verify, etc.)."""
+    return {
+        "interaction_filter_key": key,
+        "platform": PLATFORM_GTM,
+        "label": label,
+        "coarse_interaction": "Form",
+        "datalayer_event_name": key,
+        "datalayer_root": "",
+        "event_trigger_type": "click",
+        "beacon_type": None,
+        "required_fields": ["form_id"],
+        "optional_fields": ["form_name", "link_text"],
+        "field_bindings": {
+            "form_id": "literal:<Form Name>",
+            "form_name": "literal:<Form Name>",
+            "link_text": "element.text",
+        },
+        "dimension_mappings": [
+            {"name": "Form ID", "data_layer_path": "form_id"},
+            {"name": "Form Name", "data_layer_path": "form_name"},
+            {"name": "Link Text", "data_layer_path": "link_text"},
         ],
         "scenario_id": scenario_id,
         "issue_types": list(issue_types),
@@ -332,8 +401,16 @@ def _rows_for_subtype(
                 issue_types=issue_types,
             )
         return [
-            _launch_form_row(key, label, scenario_id, issue_types, sort_order),
-            _gtm_form_row(key, label, scenario_id, issue_types, sort_order),
+            (
+                _launch_auth_click_row(key, label, scenario_id, issue_types, sort_order)
+                if key in _AEP_CLICK_CONTRACT_FORM_KEYS
+                else _launch_form_row(key, label, scenario_id, issue_types, sort_order)
+            ),
+            (
+                _gtm_auth_click_row(key, label, scenario_id, issue_types, sort_order)
+                if key in _AEP_CLICK_CONTRACT_FORM_KEYS
+                else _gtm_form_row(key, label, scenario_id, issue_types, sort_order)
+            ),
             aep_row,
         ]
     # click / interaction default — category literals match site CLICK_SUBTYPES

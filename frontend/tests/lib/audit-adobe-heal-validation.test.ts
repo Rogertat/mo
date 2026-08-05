@@ -172,6 +172,37 @@ describe("audit-adobe-heal-validation", () => {
     expect(dataLayer?.message).toContain("No Define Goals are available")
   })
 
+  it("does not block GTM heal when Define Goals are empty (blueprint auto-generates)", () => {
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://example.com/login",
+      rows: [
+        {
+          scenario_id: "login_tracking",
+          interaction_filter_key: "login",
+          category: "Authentication Interactions",
+          status: "FAIL",
+        },
+      ],
+      scenarioIds: ["login_tracking"],
+      urlGroups: [
+        {
+          url: "https://example.com/login",
+          allCategories: [{ iterations: [{ scenario_id: "gtm_tag_presence", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [],
+      goalsLoaded: true,
+      goalsConfigured: false,
+      goalsAutoSelectable: false,
+      deployPlatform: "gtm",
+    })
+
+    expect(result.hasBlockers).toBe(false)
+    const dataLayer = result.checks.find((c) => c.id === "data_layer_values_missing")
+    expect(dataLayer?.passed).toBe(true)
+    expect(dataLayer?.message).toContain("generate KPI contracts")
+  })
+
   it("flags error page heals with a Page Load KPI hint when goals cannot be auto-selected", () => {
     const result = validateAdobeHealPrerequisites({
       healUrl: "https://example.com/missing",

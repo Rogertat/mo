@@ -13,6 +13,7 @@ export const DEFAULT_HEAL_INTERACTION_MAPPINGS_API: HealInteractionMappingsApiPa
   },
   issue_type_to_interaction: {
     Form: "Form",
+    Authentication: "Form",
     "Button / CTA": "Click",
     "Scroll depth": "Scroll",
     "Internal search": "Search",
@@ -31,8 +32,8 @@ export const DEFAULT_HEAL_INTERACTION_MAPPINGS_API: HealInteractionMappingsApiPa
     formabandon: ["click", "blur"],
   },
   path_roots_by_interaction: {
-    Click: ["internalcampaign"],
-    Form: ["form"],
+    Click: ["internalcampaign", "clickinteraction"],
+    Form: ["form", "form_id", "form_name"],
     Search: ["searches", "search"],
     Scroll: ["scroll"],
     Video: ["video"],
@@ -86,6 +87,12 @@ export const DEFAULT_HEAL_INTERACTION_MAPPINGS_API: HealInteractionMappingsApiPa
     gtm_tag_presence: ["Tag presence"],
     gtm_library_validation: ["Library validation"],
     gtm_error_detection: ["Error page"],
+    login_tracking: ["Authentication"],
+    signup_tracking: ["Authentication"],
+    password_toggle_tracking: ["Authentication"],
+    otp_verification_tracking: ["Authentication"],
+    forgot_password_tracking: ["Authentication"],
+    social_login_tracking: ["Authentication"],
   },
   launch_infrastructure_scenario_ids: [
     "adobe_page_view",

@@ -251,6 +251,7 @@ import { AuditCoverageSummary } from "@/components/audit-coverage-summary"
 import {
   validateAdobeHealPrerequisites,
   resolveAdobeDefineGoalsContractConfirmed,
+  isAutoHealDeployPlatform,
   type AdobeHealValidationResult,
   type AdobeHealValidationRow,
 } from "@/lib/audit-adobe-heal-validation"
@@ -3152,7 +3153,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         gap_code?: string | null
         source_url?: string
       }>,
-      options?: { deployAllGoals?: boolean; rowKeys?: string[] }
+      options?: {
+        deployAllGoals?: boolean
+        rowKeys?: string[]
+        defineGoalsContractConfirmed?: boolean
+      }
     ) => {
       if (rowsForTypes.length === 0) {
         setHealFlowError("Select at least one issue to auto heal.")
@@ -3184,6 +3189,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         let goalsAutoSelectable = definedSignals.goalsAutoSelectable
         let validationGoalMetrics = goalMetrics
         const goalsConfigured = goalMetrics.length > 0
+        const healGoalsPlatform: "adobe_launch" | "gtm" =
+          deployPlatform === "gtm" ? "gtm" : "adobe_launch"
         if (effectiveProjectId) {
           const resolvedGoals = await resolveGoalMetricsForHealValidation({
             projectId: effectiveProjectId,
@@ -3191,6 +3198,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             rows: validationRows,
             scenarioIds,
             deployAllGoals: options?.deployAllGoals === true,
+            platform: healGoalsPlatform,
           })
           validationGoalMetrics = resolvedGoals.metrics
           setHealGoalsSource({
@@ -3217,6 +3225,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             scenarioIds,
             rows: validationRows,
             deployAllGoals: options?.deployAllGoals === true,
+            platform: healGoalsPlatform,
           })
         }
         const validation = validateAdobeHealPrerequisites({
@@ -3244,7 +3253,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           goalsAutoSelectable,
           validation,
         })
-        if (validation.hasBlockers) {
+        if (validation.hasBlockers && !isAutoHealDeployPlatform(deployPlatform)) {
           const rowKeys =
             options?.rowKeys && options.rowKeys.length > 0
               ? options.rowKeys
@@ -3301,7 +3310,26 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           return
         }
 
-        openHealConfirmInternal(url, categories, rowsForTypes, options, validation)
+        openHealConfirmInternal(
+          url,
+          categories,
+          rowsForTypes,
+          {
+            ...options,
+            defineGoalsContractConfirmed: isAutoHealDeployPlatform(deployPlatform)
+              ? true
+              : options?.defineGoalsContractConfirmed,
+            validationInputs: {
+              goalMetrics: validationGoalMetrics,
+              goalsLoaded: definedSignals.loaded,
+              goalsConfigured,
+              goalsAutoSelectable,
+              healScopeSelectedCount: rowsForTypes.length,
+              healScopeEligibleTotal: selectableForAutoHealEntries.length,
+            },
+          },
+          validation
+        )
       } catch (err) {
         setHealFlowError(
           err instanceof Error ? err.message : "Could not prepare Auto Heal. Try again."

@@ -32,7 +32,10 @@ from core.platform.gtm.deploy_catalog import (
     build_gtm_event_definitions_from_heal_rows,
     build_gtm_event_definitions_from_project_data,
 )
-from core.platform.gtm.ga4_collect_utils import GTM_CLICK_INTERACTION_FILTER_KEYS
+from core.platform.gtm.ga4_collect_utils import (
+    GTM_AUTH_INTERACTION_FILTER_KEYS,
+    GTM_INJECT_INTERACTION_FILTER_KEYS,
+)
 from core.platform.gtm.manifest import new_deploy_manifest, record_created, record_updated
 from core.heal.manifest import set_publish_pre_snapshot
 from core.platform.gtm.rollback import append_gtm_heal_history, finalize_deploy_workspace_after_publish
@@ -487,7 +490,7 @@ def _gtm_click_filter_key_from_row(row: Dict[str, Any]) -> str:
         if key:
             return key
     scenario = str(row.get("scenario_id") or "").strip().lower()
-    for key in GTM_CLICK_INTERACTION_FILTER_KEYS:
+    for key in GTM_INJECT_INTERACTION_FILTER_KEYS:
         if key in scenario:
             return key
     return ""
@@ -506,7 +509,30 @@ def _gtm_event_name_from_heal_row(row: Dict[str, Any]) -> str:
         name = str(contract.get("datalayer_event_name") or "").strip()
         if name:
             return name
-    return str(row.get("datalayer_event_name") or "").strip()
+    direct_name = str(row.get("datalayer_event_name") or "").strip()
+    if direct_name:
+        return direct_name
+    filter_key = _gtm_click_filter_key_from_row(row)
+    if filter_key in GTM_AUTH_INTERACTION_FILTER_KEYS:
+        return filter_key
+    return ""
+
+
+def _is_gtm_auth_event_definition(event_def: Dict[str, Any]) -> bool:
+    """True when a GTM heal event is an authentication-family interaction."""
+    if not isinstance(event_def, dict):
+        return False
+    event_name = str(event_def.get("event_name") or "").strip().lower()
+    if event_name in GTM_AUTH_INTERACTION_FILTER_KEYS:
+        return True
+    params = event_def.get("parameters") if isinstance(event_def.get("parameters"), dict) else {}
+    param_paths = {str(v).strip().lower() for v in params.values() if str(v).strip()}
+    param_names = {str(k).strip().lower() for k in params.keys() if str(k).strip()}
+    if "form_id" in param_paths or "formid" in param_names:
+        return True
+    if "form_name" in param_paths or "formname" in param_names:
+        return True
+    return False
 
 
 def _is_gtm_click_event_definition(event_def: Dict[str, Any]) -> bool:
@@ -515,6 +541,8 @@ def _is_gtm_click_event_definition(event_def: Dict[str, Any]) -> bool:
         return False
     if _is_gtm_scroll_event_definition(event_def):
         return False
+    if _is_gtm_auth_event_definition(event_def):
+        return True
     event_name = str(event_def.get("event_name") or "").strip().lower()
     if not event_name:
         return False
@@ -535,7 +563,7 @@ def _is_gtm_click_event_definition(event_def: Dict[str, Any]) -> bool:
 def _ensure_gtm_click_link_parameters(
     event_definitions: List[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
-    """Ensure click events map GA4 link_text / link_url to flat dataLayer keys."""
+    """Ensure click/auth events map GA4 params to flat dataLayer keys."""
     out: List[Dict[str, Any]] = []
     for event_def in event_definitions or []:
         if not isinstance(event_def, dict):
@@ -546,9 +574,10 @@ def _ensure_gtm_click_link_parameters(
             if isinstance(ed.get("parameters"), dict)
             else {}
         )
-        if _is_gtm_click_event_definition(
-            {"event_name": ed.get("event_name"), "parameters": params}
-        ):
+        probe = {"event_name": ed.get("event_name"), "parameters": params}
+        is_auth = _is_gtm_auth_event_definition(probe)
+        is_click = _is_gtm_click_event_definition(probe)
+        if is_click:
             has_text = any(
                 str(v).strip().lower() in {"link_text", "linktext", "text", "label"}
                 or "text" in str(k).lower()
@@ -561,17 +590,34 @@ def _ensure_gtm_click_link_parameters(
                 or "href" in str(k).lower()
                 for k, v in params.items()
             )
-            if not has_text:
+            if not has_text and not is_auth:
                 params["link_text"] = "link_text"
-            if not has_url:
+            if not has_url and not is_auth:
                 params["link_url"] = "link_url"
+        if is_auth:
+            has_form_id = any(
+                str(v).strip().lower() in {"form_id", "formid"}
+                or "form_id" in str(k).lower()
+                for k, v in params.items()
+            )
+            has_form_name = any(
+                str(v).strip().lower() in {"form_name", "formname"}
+                or "form_name" in str(k).lower()
+                for k, v in params.items()
+            )
+            if not has_form_id:
+                params["form_id"] = "form_id"
+            if not has_form_name:
+                params["form_name"] = "form_name"
+            ed["parameters"] = params
+        elif is_click:
             ed["parameters"] = params
         out.append(ed)
     return out
 
 
 def _gtm_click_push_field_keys(event_def: Dict[str, Any]) -> Dict[str, str]:
-    """Resolve dataLayer keys for text/url from event parameter paths."""
+    """Resolve dataLayer keys for text/url/form fields from event parameter paths."""
     params = (
         event_def.get("parameters")
         if isinstance(event_def.get("parameters"), dict)
@@ -579,6 +625,8 @@ def _gtm_click_push_field_keys(event_def: Dict[str, Any]) -> Dict[str, str]:
     )
     text_key = "link_text"
     url_key = "link_url"
+    form_id_key = ""
+    form_name_key = ""
     for param_name, path in params.items():
         pl = str(path or "").strip().lower()
         pn = str(param_name or "").strip().lower()
@@ -589,7 +637,16 @@ def _gtm_click_push_field_keys(event_def: Dict[str, Any]) -> Dict[str, str]:
             text_key = raw_path
         if pl in {"link_url", "linkurl", "url", "href"} or "url" in pn or "href" in pn:
             url_key = raw_path
-    return {"text": text_key, "url": url_key}
+        if pl in {"form_id", "formid"} or "form_id" in pn or pn == "formid":
+            form_id_key = raw_path
+        if pl in {"form_name", "formname"} or "form_name" in pn or pn == "formname":
+            form_name_key = raw_path
+    return {
+        "text": text_key,
+        "url": url_key,
+        "form_id": form_id_key,
+        "form_name": form_name_key,
+    }
 
 
 def _collect_gtm_click_inject_specs(
@@ -629,12 +686,12 @@ def _collect_gtm_click_inject_specs(
         # Family keys keep their Launch selectors; other click rows use per-element CSS.
         resolve_key = (
             filter_key
-            if filter_key in GTM_CLICK_INTERACTION_FILTER_KEYS
+            if filter_key in GTM_INJECT_INTERACTION_FILTER_KEYS
             else "button_click"
         )
         if (
             filter_key
-            and filter_key not in GTM_CLICK_INTERACTION_FILTER_KEYS
+            and filter_key not in GTM_INJECT_INTERACTION_FILTER_KEYS
             and not str(element.get("selector") or "").strip()
         ):
             # Unknown non-family key with no CSS — skip (do not invent selectors).
@@ -654,7 +711,11 @@ def _collect_gtm_click_inject_specs(
             continue
         event_def = event_defs_by_name.get(event_name) or {
             "event_name": event_name,
-            "parameters": {"link_text": "link_text", "link_url": "link_url"},
+            "parameters": (
+                {"form_id": "form_id", "form_name": "form_name"}
+                if event_name in GTM_AUTH_INTERACTION_FILTER_KEYS
+                else {"link_text": "link_text", "link_url": "link_url"}
+            ),
         }
         fields = _gtm_click_push_field_keys(event_def)
         specs.append(
@@ -663,6 +724,8 @@ def _collect_gtm_click_inject_specs(
                 "selectors": selectors,
                 "text_key": fields["text"],
                 "url_key": fields["url"],
+                "form_id_key": fields["form_id"],
+                "form_name_key": fields["form_name"],
             }
         )
     return specs
@@ -674,13 +737,23 @@ def _gtm_click_source_html(
     *,
     text_key: str = "link_text",
     url_key: str = "link_url",
+    form_id_key: str = "",
+    form_name_key: str = "",
 ) -> str:
     """Custom HTML: CSS-selector click → dataLayer push (Launch-style inject)."""
     event_json = json.dumps(str(event_name or "cta_click").strip() or "cta_click")
     selectors_json = json.dumps([str(s).strip() for s in selectors if str(s).strip()])
     text_key_json = json.dumps(str(text_key or "link_text").strip() or "link_text")
     url_key_json = json.dumps(str(url_key or "link_url").strip() or "link_url")
+    form_id_key_json = json.dumps(str(form_id_key or "").strip())
+    form_name_key_json = json.dumps(str(form_name_key or "").strip())
     guard = re.sub(r"[^a-zA-Z0-9_]", "_", str(event_name or "cta_click"))
+    form_block = ""
+    if str(form_id_key or "").strip() or str(form_name_key or "").strip():
+        form_block = (
+            f"  var formIdKey = {form_id_key_json};\n"
+            f"  var formNameKey = {form_name_key_json};\n"
+        )
     return (
         "<script>\n"
         "(function(){\n"
@@ -691,6 +764,7 @@ def _gtm_click_source_html(
         f"  var eventName = {event_json};\n"
         f"  var textKey = {text_key_json};\n"
         f"  var urlKey = {url_key_json};\n"
+        f"{form_block}"
         "  function matchEl(target){\n"
         "    if (!target || !target.closest) return null;\n"
         "    for (var i = 0; i < selectors.length; i++) {\n"
@@ -715,7 +789,20 @@ def _gtm_click_source_html(
         "    var payload = { event: eventName };\n"
         "    payload[textKey] = text;\n"
         "    payload[urlKey] = href || (window.location && window.location.href) || '';\n"
-        "    window.dataLayer.push(payload);\n"
+        + (
+            "    var form = el.closest ? el.closest('form') : null;\n"
+            "    if (form) {\n"
+            "      if (formIdKey) {\n"
+            "        payload[formIdKey] = String(form.id || form.getAttribute('name') || '').trim();\n"
+            "      }\n"
+            "      if (formNameKey) {\n"
+            "        payload[formNameKey] = String(form.getAttribute('name') || form.id || '').trim();\n"
+            "      }\n"
+            "    }\n"
+            if form_block
+            else ""
+        )
+        + "    window.dataLayer.push(payload);\n"
         "  }, true);\n"
         "})();\n"
         "</script>"
@@ -759,11 +846,15 @@ def _merge_gtm_click_selectors(
     incoming: List[str],
 ) -> List[str]:
     """Union CSS selectors so sequential heals for the same event do not wipe prior ones."""
+    from core.heal.launch.core.launch_rule_scope import is_audit_stamp_selector
+
     merged: List[str] = []
     for group in (existing or [], incoming or []):
         for item in group:
             selector = str(item or "").strip()
-            if selector and selector not in merged:
+            if not selector or is_audit_stamp_selector(selector):
+                continue
+            if selector not in merged:
                 merged.append(selector)
     return merged
 
@@ -2236,6 +2327,8 @@ def _execute_gtm_implementation_with_db_update(
                                     selectors,
                                     text_key=str(spec.get("text_key") or "link_text"),
                                     url_key=str(spec.get("url_key") or "link_url"),
+                                    form_id_key=str(spec.get("form_id_key") or ""),
+                                    form_name_key=str(spec.get("form_name_key") or ""),
                                 ),
                             },
                             {

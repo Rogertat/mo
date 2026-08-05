@@ -292,4 +292,52 @@ describe("audit-heal-scenario-registry", () => {
     expect(allowed.size).toBe(1)
     expect(allowed.has(1)).toBe(true)
   })
+
+  it("matches GTM login auth metrics to login_tracking heal rows", () => {
+    const loginMetric: GoalMetricSpec = {
+      goalName: "Authentication",
+      kpiCategoryName: "Authentication",
+      kpiName: "Login",
+      metricId: 41,
+      metricName: "Login",
+      eventName: "login",
+      dimensions: [
+        { name: "Form ID", datalayerPaths: ["form_id"] },
+        { name: "Form Name", datalayerPaths: ["form_name"] },
+      ],
+      eventPaths: ["form_id", "form_name"],
+      hasPageloadTrigger: false,
+      triggerTypes: new Set(["click"]),
+    }
+    const row = {
+      scenario_id: "login_tracking",
+      interaction_filter_key: "login",
+      category: "Authentication Interactions",
+    }
+    expect(findMatchingGoalMetricForHeal([loginMetric], row)?.metricId).toBe(41)
+  })
+
+  it("matches Launch clickInteraction auth metrics to login_tracking heal rows", () => {
+    const launchLoginMetric: GoalMetricSpec = {
+      goalName: "Authentication",
+      kpiCategoryName: "Authentication",
+      kpiName: "Login",
+      metricId: 42,
+      metricName: "Login",
+      eventName: "clickInteraction",
+      dimensions: [
+        { name: "CTA Text", datalayerPaths: ["clickInteraction.label"] },
+        { name: "Category", datalayerPaths: ["clickInteraction.category"] },
+      ],
+      eventPaths: ["clickInteraction.label", "clickInteraction.category"],
+      hasPageloadTrigger: false,
+      triggerTypes: new Set(["click"]),
+    }
+    const row = {
+      scenario_id: "login_tracking",
+      interaction_filter_key: "login",
+      category: "Authentication Interactions",
+    }
+    expect(findMatchingGoalMetricForHeal([launchLoginMetric], row)?.metricId).toBe(42)
+  })
 })

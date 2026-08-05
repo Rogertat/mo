@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import List, Optional, Tuple
 
+from sqlalchemy import func
 from sqlmodel import Session, desc, select
 
 from models import AuditDB, AuditScheduleDB
@@ -91,6 +92,16 @@ def list_audit_schedules(
 def list_schedules_for_project_delete(db: Session, project_id: int) -> List[AuditScheduleDB]:
     statement = select(AuditScheduleDB).where(AuditScheduleDB.project_id == project_id)
     return list(db.exec(statement).all())
+
+
+def count_active_audit_schedules(db: Session) -> int:
+    """Count rows in ``audit_schedules`` with ``is_active=true``."""
+    statement = (
+        select(func.count())
+        .select_from(AuditScheduleDB)
+        .where(AuditScheduleDB.is_active == True)  # noqa: E712
+    )
+    return int(db.exec(statement).one())
 
 
 def list_due_audit_schedules(

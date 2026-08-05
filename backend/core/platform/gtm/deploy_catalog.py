@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional
 
+from core.platform.gtm.ga4_collect_utils import GTM_AUTH_INTERACTION_FILTER_KEYS
+
 
 def to_ga4_param_name(value: str) -> str:
     """
@@ -209,11 +211,13 @@ def build_gtm_event_definitions_from_heal_rows(heal_rows: List[Dict[str, Any]]) 
 
         event_name = str(contract.get("datalayer_event_name") or "").strip()
         if not event_name:
-            # Legacy GTM scroll blueprints left datalayer_event_name empty.
+            # Legacy GTM scroll/auth blueprints left datalayer_event_name empty.
             trigger = str(contract.get("event_trigger_type") or "").strip().lower()
             filter_key = str(contract.get("interaction_filter_key") or "").strip().lower()
             if trigger == "scroll" or "scroll" in filter_key:
                 event_name = "scroll"
+            elif filter_key in GTM_AUTH_INTERACTION_FILTER_KEYS:
+                event_name = filter_key
             else:
                 continue
         cell = merged.setdefault(event_name, {})
