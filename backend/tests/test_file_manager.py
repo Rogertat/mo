@@ -26,6 +26,12 @@ def file_manager(temp_log_dir):
     return LogFileManager(base_log_dir=str(temp_log_dir))
 
 
+@pytest.fixture(autouse=True)
+def enable_response_logs(monkeypatch):
+    """Response dirs are opt-in; enable for file_manager tests that expect them."""
+    monkeypatch.setenv("ENABLE_RESPONSE_LOGS", "true")
+
+
 class TestLogFileManager:
     """Test LogFileManager class"""
     
@@ -42,6 +48,17 @@ class TestLogFileManager:
         # Check today's directory was created
         today = datetime.now().strftime("%Y-%m-%d")
         assert (temp_log_dir / "responses" / today).exists()
+
+    @pytest.mark.asyncio
+    async def test_create_directories_skips_responses_when_disabled(
+        self, file_manager, temp_log_dir, monkeypatch
+    ):
+        monkeypatch.setenv("ENABLE_RESPONSE_LOGS", "false")
+        await file_manager.create_directories()
+
+        assert (temp_log_dir / "system").exists()
+        assert (temp_log_dir / "archive").exists()
+        assert not (temp_log_dir / "responses").exists()
     
     @pytest.mark.asyncio
     async def test_create_directories_exception(self, temp_log_dir):

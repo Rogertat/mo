@@ -29,6 +29,118 @@ from core.audit.page_scan.cdp_runner import (
 logger = logging.getLogger(__name__)
 
 
+def recover_stuck_scheduled_audits_sync() -> Dict[str, Any]:
+    """Best-effort recovery for stuck scheduled audits.
+
+    If a scheduled audit is still ``RUNNING`` but has ``total_scenarios=0``
+    long enough to indicate it never progressed, we cancel it and (for
+    ``schedule_type='once'``) re-activate the schedule exactly once.
+    """
+
+    import os
+    from datetime import timezone
+
+    from sqlmodel import Session, select
+
+    from database import engine
+    from models import AnalyticsPresenceAuditDB, AuditScheduleDB, utc_now
+
+    from core.jobs.audit_task_config import set_cancel_requested
+
+    threshold_s = int(os.getenv("AUDIT_SCHEDULE_STUCK_AUDIT_SECONDS", "420"))
+    max_recoveries = int(os.getenv("AUDIT_SCHEDULE_STUCK_AUDIT_MAX_RECOVERIES", "3"))
+
+    now = utc_now()
+    recovered: List[str] = []
+    skipped: List[str] = []
+
+    with Session(engine) as session:
+        stmt = (
+            select(AnalyticsPresenceAuditDB)
+            .where(
+                AnalyticsPresenceAuditDB.overall_status == "RUNNING",
+                AnalyticsPresenceAuditDB.total_scenarios == 0,
+            )
+            .order_by(AnalyticsPresenceAuditDB.created_date.asc())
+            .limit(20)
+        )
+        candidates = session.exec(stmt).all()
+
+        for audit in candidates:
+            if len(recovered) >= max_recoveries:
+                break
+
+            tech = dict(audit.technical_details or {})
+            if not tech.get("scheduled"):
+                skipped.append(audit.audit_session_id)
+                continue
+
+            schedule_id = tech.get("schedule_id")
+            if not schedule_id:
+                skipped.append(audit.audit_session_id)
+                continue
+
+            schedule = session.get(AuditScheduleDB, int(schedule_id))
+            if schedule is None:
+                skipped.append(audit.audit_session_id)
+                continue
+
+            # Prevent infinite retry loops: only allow one "stuck retry" per schedule.
+            last_status = str(getattr(schedule, "last_status", None) or "")
+            if "retry_due_to_stuck_audit" in last_status:
+                skipped.append(audit.audit_session_id)
+                continue
+
+            created = getattr(audit, "created_date", None)
+            if created is None:
+                skipped.append(audit.audit_session_id)
+                continue
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=timezone.utc)
+            else:
+                created = created.astimezone(timezone.utc)
+
+            age_s = max(0.0, (now - created).total_seconds())
+            if age_s < threshold_s:
+                # Fresh scheduled runs are RUNNING with 0 scenarios briefly — do not
+                # set cancel flags until they exceed the stuck threshold.
+                skipped.append(audit.audit_session_id)
+                continue
+
+            # Cancel/mark failed the stuck audit, then retry the schedule once.
+            try:
+                set_cancel_requested(audit.audit_session_id, ttl_seconds=3600)
+            except Exception:
+                # Cancel key is best-effort; we still mark the audit as failed below.
+                pass
+
+            tech["stuck_recovered"] = True
+            tech["stuck_age_seconds"] = int(age_s)
+            tech["stuck_recovery_reason"] = "running_zero_scenarios_timeout"
+            audit.technical_details = tech
+            audit.overall_status = "FAIL"
+
+            session.add(audit)
+
+            if schedule.schedule_type == "once" and not schedule.is_active:
+                schedule.is_active = True
+                schedule.next_run_at = now
+                schedule.last_status = "retry_due_to_stuck_audit"
+                schedule.updated_date = now
+                session.add(schedule)
+
+            session.commit()
+            recovered.append(audit.audit_session_id)
+
+    return {
+        "ok": True,
+        "threshold_s": threshold_s,
+        "recovered_count": len(recovered),
+        "recovered": recovered,
+        "skipped_count": len(skipped),
+    }
+
+
 def _is_retryable(exc: BaseException) -> bool:
     text = str(exc).lower()
     retry_tokens = ("timeout", "temporar", "connection", "websocket", "browser", "lease")
@@ -50,13 +162,22 @@ def sweep_due_schedules_task(self) -> Dict[str, Any]:
     from core.audit.scheduler import process_due_schedules_once_sync
 
     result = process_due_schedules_once_sync()
+    from core.jobs.audit_task_config import record_schedule_sweep_heartbeat
+
+    record_schedule_sweep_heartbeat()
+    stuck = recover_stuck_scheduled_audits_sync()
     logger.info(
         "audit.sweep_due_schedules triggered=%s failed=%s inactive=%s",
         result.get("triggered"),
         result.get("failed"),
         result.get("skipped_inactive"),
     )
-    return {"ok": True, "task_id": self.request.id, **result}
+    return {
+        "ok": True,
+        "task_id": self.request.id,
+        **result,
+        "stuck_recovery": stuck,
+    }
 
 
 @audit_celery_app.task(name="audit.orchestrate_page_scan", bind=True)

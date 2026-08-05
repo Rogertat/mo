@@ -336,13 +336,60 @@ def _ensure_audit_schedule_schema(db: Session, *, force: bool = False) -> None:
         _audit_schedule_schema_checked = True
 
 
-def _normalize_schedule_audit_status(overall_status: Optional[str]) -> Optional[str]:
+def _audit_looks_like_engine_crash(audit: Any) -> bool:
+    """True when FAIL means scheduler/engine abort, not audit findings."""
+    total = int(getattr(audit, "total_scenarios", 0) or 0)
+    failed = int(getattr(audit, "failed_scenarios", 0) or 0)
+    tech = getattr(audit, "technical_details", None) or {}
+    if not isinstance(tech, dict):
+        tech = {}
+
+    if tech.get("background_failure") or tech.get("stuck_recovered"):
+        return True
+    if tech.get("cancelled_during_run"):
+        return True
+
+    recommendations = getattr(audit, "recommendations", None) or []
+    if isinstance(recommendations, list):
+        for item in recommendations:
+            text = str(item or "").strip().lower()
+            if text.startswith("audit failed:") or "background audit failed" in text:
+                return True
+
+    validation = tech.get("validation_summary") if isinstance(tech.get("validation_summary"), dict) else {}
+    outcomes = tech.get("page_scan_outcomes")
+    has_outcomes = isinstance(outcomes, list) and len(outcomes) > 0
+    collected = sum(
+        int((row or {}).get("scenario_count") or 0)
+        for row in (outcomes or [])
+        if isinstance(row, dict)
+    )
+
+    # Crash / abort: no persisted scenarios and no collected page outcomes.
+    if total <= 0 and failed <= 0 and collected <= 0 and not has_outcomes:
+        reason = str(validation.get("reason") or "").strip().lower()
+        if reason in {"no_runtime_evidence", "validation_not_run", ""}:
+            return True
+        if not validation:
+            return True
+
+    return False
+
+
+def _normalize_schedule_audit_status(
+    overall_status: Optional[str],
+    audit: Any = None,
+) -> Optional[str]:
     status_value = str(overall_status or "").strip().upper()
     if not status_value:
         return None
     if status_value in {"RUNNING", "IN_PROGRESS", "IN PROGRESS", "QUEUED", "STARTED", "PENDING"}:
         return "running"
     if status_value in {"FAILED", "FAIL", "ERROR"}:
+        # Audit ran and produced a result (including findings) → completed.
+        # Only scheduler/engine crashes stay failed.
+        if audit is not None and not _audit_looks_like_engine_crash(audit):
+            return "completed"
         return "failed"
     if status_value in {"CANCELLED", "CANCELED"}:
         return "cancelled"
@@ -356,28 +403,57 @@ def _normalize_schedule_audit_status(overall_status: Optional[str]) -> Optional[
         "FAIR",
         "CRITICAL",
         "SUCCESS",
+        "ISSUES_FOUND",
     }:
         return "completed"
+    return None
+
+
+def _schedule_status_detail(status: str, audit: Any = None) -> Optional[str]:
+    """Short UI-facing explanation for schedule status badges."""
+    normalized = str(status or "").strip().lower()
+    if normalized in {"failed", "error"}:
+        if audit is not None:
+            tech = getattr(audit, "technical_details", None) or {}
+            if isinstance(tech, dict):
+                bg = tech.get("background_failure")
+                if isinstance(bg, dict) and bg.get("message"):
+                    return f"Scheduler/engine crash: {str(bg.get('message'))[:120]}"
+                if tech.get("stuck_recovered"):
+                    return "Run stalled and was recovered as failed"
+                if tech.get("cancelled_during_run"):
+                    return "Run was cancelled before finishing"
+        return "Scheduler/engine crash — no usable audit result"
     return None
 
 
 def _reconcile_schedule_statuses(
     db: Session,
     schedules: List[Any],
-) -> Dict[int, str]:
-    """Resolve Running/triggered schedules against the latest audit outcome and persist."""
+) -> Dict[int, Dict[str, Any]]:
+    """Resolve Running/triggered schedules against the latest audit outcome and persist.
+
+    Returns ``{schedule_id: {status, detail, total_scenarios, failed_scenarios}}``.
+    """
     running_like = {"triggered", "manual_triggered", "running"}
-    resolved: Dict[int, str] = {}
+    # Reclassify older plain "failed" / "issues_found" / "error" rows from the linked audit.
+    reclassify_like = {"failed", "error", "issues_found", "completed"}
+    resolved: Dict[int, Dict[str, Any]] = {}
     schedules_updated = False
 
     for schedule in schedules:
         current_status = str(getattr(schedule, "last_status", None) or "scheduled").strip().lower()
         resolved_status = current_status or "scheduled"
         session_id = str(getattr(schedule, "last_audit_session_id", None) or "").strip()
+        latest_audit = None
+        detail: Optional[str] = None
 
-        should_check = current_status in running_like or bool(session_id)
+        should_check = (
+            current_status in running_like
+            or current_status in reclassify_like
+            or bool(session_id)
+        )
         if should_check:
-            latest_audit = None
             if session_id:
                 latest_audit = db.exec(
                     select(AnalyticsPresenceAuditDB)
@@ -412,7 +488,10 @@ def _reconcile_schedule_statuses(
                 if not session_id and getattr(latest_audit, "audit_session_id", None):
                     schedule.last_audit_session_id = latest_audit.audit_session_id
                     schedules_updated = True
-                normalized = _normalize_schedule_audit_status(latest_audit.overall_status)
+                normalized = _normalize_schedule_audit_status(
+                    latest_audit.overall_status,
+                    latest_audit,
+                )
                 if normalized:
                     resolved_status = normalized
                     if current_status != normalized:
@@ -421,7 +500,21 @@ def _reconcile_schedule_statuses(
                         db.add(schedule)
                         schedules_updated = True
 
-        resolved[int(schedule.id)] = resolved_status
+        detail = _schedule_status_detail(resolved_status, latest_audit)
+        resolved[int(schedule.id)] = {
+            "status": resolved_status,
+            "detail": detail,
+            "total_scenarios": (
+                int(getattr(latest_audit, "total_scenarios", 0) or 0)
+                if latest_audit is not None
+                else None
+            ),
+            "failed_scenarios": (
+                int(getattr(latest_audit, "failed_scenarios", 0) or 0)
+                if latest_audit is not None
+                else None
+            ),
+        }
 
     if schedules_updated:
         db.commit()
@@ -3788,7 +3881,17 @@ def list_all_audit_schedules(
                 "interval_days": s.interval_days,
                 "next_run_at": s.next_run_at.isoformat() if s.next_run_at else None,
                 "last_run_at": s.last_run_at.isoformat() if s.last_run_at else None,
-                "last_status": resolved_schedule_status.get(s.id, s.last_status),
+                "last_status": (
+                    resolved_schedule_status.get(s.id, {}).get("status")
+                    or s.last_status
+                ),
+                "last_status_detail": resolved_schedule_status.get(s.id, {}).get("detail"),
+                "last_total_scenarios": resolved_schedule_status.get(s.id, {}).get(
+                    "total_scenarios"
+                ),
+                "last_failed_scenarios": resolved_schedule_status.get(s.id, {}).get(
+                    "failed_scenarios"
+                ),
                 "last_audit_session_id": getattr(s, "last_audit_session_id", None),
                 "is_active": s.is_active,
                 "created_date": s.created_date.isoformat(),
@@ -3865,7 +3968,17 @@ def list_project_audit_schedules(
                 "interval_days": s.interval_days,
                 "next_run_at": s.next_run_at.isoformat() if s.next_run_at else None,
                 "last_run_at": s.last_run_at.isoformat() if s.last_run_at else None,
-                "last_status": resolved_schedule_status.get(s.id, s.last_status),
+                "last_status": (
+                    resolved_schedule_status.get(s.id, {}).get("status")
+                    or s.last_status
+                ),
+                "last_status_detail": resolved_schedule_status.get(s.id, {}).get("detail"),
+                "last_total_scenarios": resolved_schedule_status.get(s.id, {}).get(
+                    "total_scenarios"
+                ),
+                "last_failed_scenarios": resolved_schedule_status.get(s.id, {}).get(
+                    "failed_scenarios"
+                ),
                 "last_audit_session_id": getattr(s, "last_audit_session_id", None),
                 "is_active": s.is_active,
                 "created_date": s.created_date.isoformat(),
@@ -4860,9 +4973,35 @@ async def run_audit_background(
     except Exception as e:
         logger.error(f"Background audit failed: {e}")
         try:
+            import traceback
+
+            from core.audit.logger import AuditLogger
             from database import get_db_session
             from sqlmodel import select
             from models import AnalyticsPresenceAuditDB
+
+            failure_message = f"Background audit failed: {str(e)}"
+            failure_trace = traceback.format_exc()
+            AuditLogger(
+                audit_session_id=audit_session_id,
+                project_id=request.project_id,
+            ).error(
+                failure_message,
+                data={
+                    "audit_id": audit_id,
+                    "audit_session_id": audit_session_id,
+                    "project_id": request.project_id,
+                    "url": request.url,
+                    "audit_type": getattr(request, "audit_type", None) or "launch",
+                    "interaction_scope": interaction_scope,
+                    "show_infrastructure_issues": show_infrastructure_issues,
+                    "exception_type": type(e).__name__,
+                    "exception": str(e),
+                    "traceback": failure_trace,
+                    "failure_stage": "run_audit_background",
+                },
+                url=request.url,
+            )
 
             with get_db_session() as fail_db:
                 row = fail_db.exec(
@@ -4879,6 +5018,14 @@ async def run_audit_background(
                     row.recommendations = [
                         f"Audit failed: {str(e)[:500]}",
                     ]
+                    technical = dict(row.technical_details or {})
+                    technical["background_failure"] = {
+                        "stage": "run_audit_background",
+                        "exception_type": type(e).__name__,
+                        "message": str(e)[:1000],
+                        "traceback": failure_trace[-4000:],
+                    }
+                    row.technical_details = technical
                     fail_db.add(row)
                     fail_db.commit()
 

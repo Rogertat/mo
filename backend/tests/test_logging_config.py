@@ -105,16 +105,38 @@ def test_each_startup_creates_new_log_file(temp_logs_dir, monkeypatch):
     assert second_path.name == "application_20260618_999999.log"
 
 
-def test_response_logging_writes_to_adobe_aep_container(temp_logs_dir, monkeypatch):
+def test_response_logging_uses_main_and_skips_adobe_container(temp_logs_dir, monkeypatch):
     monkeypatch.setenv("ENABLE_LOGS", "true")
     logging_config.setup_response_logging()
 
     log_path = logging_config.get_current_run_log_path()
     assert log_path is not None
-    assert log_path.parent.name == "adobe_aep_integration"
-    assert log_path.name.startswith("adobe_aep_integration_")
+    assert log_path.parent.name == "main"
+    assert log_path.name.startswith("application_")
     assert log_path.exists()
-    assert list((temp_logs_dir / "main").glob("adobe_aep_integration_*.log")) == []
+    assert not (temp_logs_dir / "adobe_aep_integration").exists()
+    assert not (temp_logs_dir / "responses").exists()
+
+
+def test_response_logging_does_not_override_existing_run_log(temp_logs_dir, monkeypatch):
+    monkeypatch.setenv("ENABLE_LOGS", "true")
+    logging_config.setup_application_logging()
+    first_path = logging_config.get_current_run_log_path()
+
+    logging_config.setup_response_logging()
+    assert logging_config.get_current_run_log_path() == first_path
+    assert not (temp_logs_dir / "adobe_aep_integration").exists()
+
+
+def test_response_logging_disabled_by_default(monkeypatch):
+    monkeypatch.delenv("ENABLE_RESPONSE_LOGS", raising=False)
+    assert logging_config.is_response_logging_enabled() is False
+
+
+@pytest.mark.parametrize("value", ["true", "1", "yes"])
+def test_response_logging_truthy_values(monkeypatch, value):
+    monkeypatch.setenv("ENABLE_RESPONSE_LOGS", value)
+    assert logging_config.is_response_logging_enabled() is True
 
 
 def test_detail_file_logging_requires_both_env_flags(monkeypatch):

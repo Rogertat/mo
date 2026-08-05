@@ -105,10 +105,12 @@ from starlette.middleware.base import BaseHTTPMiddleware
 import logging
 import uuid
 
+from monitoring.logging_config import is_response_logging_enabled
+
 logger = logging.getLogger(__name__)
 
 class ResponseLogger:
-    """Handles response logging to files"""
+    """Handles response logging to files (opt-in via ENABLE_RESPONSE_LOGS)."""
     
     def __init__(self, base_log_dir: str = "logs"):
         self.base_log_dir = Path(base_log_dir)
@@ -117,7 +119,9 @@ class ResponseLogger:
     
     async def log_response(self, request: Request, response: Response, response_data: Any, 
                           endpoint_type: str, execution_time: float = None):
-        """Log API response to file"""
+        """Log API response to file when ENABLE_RESPONSE_LOGS is true."""
+        if not is_response_logging_enabled():
+            return
         try:
             # Generate timestamp and request ID
             timestamp = datetime.now()
@@ -339,6 +343,9 @@ class ResponseMiddleware(BaseHTTPMiddleware):
     
     def _should_log_endpoint(self, path: str) -> bool:
         """Determine if endpoint should be logged"""
+        if not is_response_logging_enabled():
+            return False
+
         # Skip static files, docs, health checks
         skip_paths = ["/docs", "/redoc", "/openapi.json", "/favicon.ico", "/static/"]
         

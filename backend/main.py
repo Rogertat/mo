@@ -777,6 +777,21 @@ async def startup_scheduler_event():
                 "Audit scheduler API loop disabled (AUDIT_SCHEDULE_API_LOOP_ENABLED=0); "
                 "use Celery Beat audit.sweep_due_schedules for due schedules"
             )
+            try:
+                from core.jobs.audit_schedule_health import (
+                    log_schedule_runtime_health,
+                    schedule_runtime_monitor_loop,
+                )
+
+                await asyncio.to_thread(log_schedule_runtime_health, force=True)
+                monitor_stop = asyncio.Event()
+                app.state.audit_schedule_monitor_stop_event = monitor_stop
+                app.state.audit_schedule_monitor_task = asyncio.create_task(
+                    schedule_runtime_monitor_loop(monitor_stop)
+                )
+                logger.info("Audit schedule runtime monitor started")
+            except Exception as e:
+                logger.exception("Failed to start audit schedule runtime monitor: %s", e)
 
     if durable_orchestration_enabled():
         try:
@@ -812,6 +827,17 @@ async def shutdown_scheduler_event():
         logger.info("Audit scheduler stopped successfully")
     except Exception as e:
         logger.warning(f"Audit scheduler shutdown warning: {e}")
+
+    try:
+        monitor_stop = getattr(app.state, "audit_schedule_monitor_stop_event", None)
+        monitor_task = getattr(app.state, "audit_schedule_monitor_task", None)
+        if monitor_stop:
+            monitor_stop.set()
+        if monitor_task:
+            await monitor_task
+        logger.info("Audit schedule runtime monitor stopped successfully")
+    except Exception as e:
+        logger.warning(f"Audit schedule runtime monitor shutdown warning: {e}")
 
     try:
         bridge_stop_event = getattr(app.state, "audit_progress_bridge_stop_event", None)
