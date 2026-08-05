@@ -343,6 +343,7 @@ def _decisions_from_heal_rows(heal_rows: Optional[List[Dict[str, Any]]]) -> List
 
     from core.heal.launch.core.contract_bridge import (
         element_context_from_heal_row,
+        ensure_heal_row_inject_prerequisites,
         read_expected_contract,
     )
     from core.heal.launch.core.trigger_mode import decide_trigger_mode
@@ -351,6 +352,7 @@ def _decisions_from_heal_rows(heal_rows: Optional[List[Dict[str, Any]]]) -> List
     for row in heal_rows:
         if not isinstance(row, dict):
             continue
+        row = ensure_heal_row_inject_prerequisites(row)
         contract = read_expected_contract(row)
         if contract is None:
             continue

@@ -334,6 +334,51 @@ def build_heal_click_push_source(
     )
 
 
+def build_heal_scroll_push_source(contract: TrackingContract) -> str:
+    """
+    JavaScript for a Core Custom Code *action* that pushes scrollDepth when a
+    Core custom-code *event* fires ``trigger({ scrollPercent })`` at depth milestones.
+
+    Reads ``event.scrollPercent`` (or ``window.__aepHealScrollPercent``) so the
+    payload matches Define Goals ``scroll.percent``.
+    """
+    raw_event = str(contract.datalayer_event_name or "").strip()
+    root = str(contract.datalayer_root or "").strip() or "scroll"
+    if not raw_event:
+        return ""
+
+    provenance = contract.provenance if isinstance(contract.provenance, dict) else {}
+    from core.contract.data_layer_globals import inject_push_js, resolve_namespace
+
+    namespace = resolve_namespace(
+        observed=provenance.get("data_layer_namespace"),
+        platform=getattr(contract, "platform", None),
+    )
+
+    event_name = json.dumps(raw_event)
+    root_json = json.dumps(root)
+    correlation_line = ""
+    if not contract_prohibits_extra_payload_fields(contract):
+        correlation_line = (
+            f"payload.{HEAL_CORRELATION_FIELD} = 'xdrh-' + "
+            "Date.now().toString(36) + '-' + "
+            "Math.random().toString(36).slice(2, 8);\n"
+        )
+    return (
+        "var ev = typeof event !== 'undefined' ? event : null;\n"
+        "var pct = '';\n"
+        "if (ev && ev.scrollPercent != null && String(ev.scrollPercent).trim()) {\n"
+        "  pct = String(ev.scrollPercent).trim();\n"
+        "} else if (typeof window !== 'undefined' && window.__aepHealScrollPercent) {\n"
+        "  pct = String(window.__aepHealScrollPercent).trim();\n"
+        "}\n"
+        "if (!pct) return;\n"
+        f"var payload = {{ event: {event_name}, {root_json}: {{ percent: pct }} }};\n"
+        f"{correlation_line}"
+        f"{inject_push_js('payload', namespace=namespace)}"
+    )
+
+
 def stamp_heal_rule_scope_on_metric(
     metric: Dict[str, Any],
     contract: TrackingContract,
@@ -348,7 +393,10 @@ def stamp_heal_rule_scope_on_metric(
     filter_key = str(contract.interaction_filter_key or "").strip().lower()
     selector = resolve_element_selector_for_heal(filter_key, element)
     condition = build_datalayer_push_condition_source(contract, element)
-    from core.heal.launch.core.trigger_mode import decide_trigger_mode
+    from core.heal.launch.core.trigger_mode import (
+        decide_trigger_mode,
+        is_scroll_interaction,
+    )
 
     decision = decide_trigger_mode(heal_row, contract, element)
     meta.update(decision)
@@ -370,10 +418,12 @@ def stamp_heal_rule_scope_on_metric(
         if candidate and _looks_like_css_selector(candidate):
             meta["heal_selector_candidate"] = candidate
 
-    if selector:
+    scroll_interaction = is_scroll_interaction(filter_key, contract)
+    if selector and not scroll_interaction:
         meta["element_selector"] = selector
-    elif "element_selector" in meta and not should_stamp_scoped_element_selector(
-        filter_key, element
+    elif "element_selector" in meta and (
+        scroll_interaction
+        or not should_stamp_scoped_element_selector(filter_key, element)
     ):
         meta.pop("element_selector", None)
 
@@ -383,11 +433,12 @@ def stamp_heal_rule_scope_on_metric(
         meta["heal_condition_source"] = condition
     else:
         meta.pop("heal_condition_source", None)
-    push_source = build_heal_click_push_source(contract, element)
-    if (
-        decision["trigger_mode"] == "inject"
-        and selector
-        and push_source
+    if scroll_interaction:
+        push_source = build_heal_scroll_push_source(contract)
+    else:
+        push_source = build_heal_click_push_source(contract, element)
+    if decision["trigger_mode"] == "inject" and push_source and (
+        scroll_interaction or selector
     ):
         meta["heal_datalayer_push_source"] = push_source
     else:
@@ -450,6 +501,7 @@ __all__ = [
     "WEAK_SELECTOR_WARNING",
     "build_datalayer_push_condition_source",
     "build_heal_click_push_source",
+    "build_heal_scroll_push_source",
     "contract_prohibits_extra_payload_fields",
     "collect_heal_selector_warnings",
     "element_selector_is_weak",

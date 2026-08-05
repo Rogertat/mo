@@ -244,8 +244,8 @@ def default_tracking_blueprint_rows() -> List[Dict[str, Any]]:
             "platform": PLATFORM_ADOBE_LAUNCH,
             "label": "Scroll Depth",
             "coarse_interaction": "Scroll",
-            # "datalayer_event_name": "scrollDepth",  # site must supply
-            "datalayer_event_name": "",
+            # Default event for Launch inject Auto Heal (listen still prefers site pushes).
+            "datalayer_event_name": "scrollDepth",
             "datalayer_root": "scroll",
             "event_trigger_type": "scroll",
             "beacon_type": "link",
@@ -466,8 +466,7 @@ def _gtm_tracking_blueprint_rows() -> List[Dict[str, Any]]:
             "platform": PLATFORM_GTM,
             "label": "Scroll Depth",
             "coarse_interaction": "Scroll",
-            "datalayer_event_name": "",  # was scroll
-            # "datalayer_event_name": "scroll",
+            "datalayer_event_name": "scroll",
             "datalayer_root": "",
             "event_trigger_type": "scroll",
             "beacon_type": None,

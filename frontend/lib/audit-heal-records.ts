@@ -335,11 +335,8 @@ export function healStatusLabel(event: HealStatusEvent): string {
   }
   if (event.action === "recheck") return "Re-check · verification failed"
   if (event.verificationStatus === "verified") return "Verification passed"
-  if (
-    event.verificationStatus === "failed" ||
-    event.verificationStatus === "partial" ||
-    event.verificationStatus === "inconclusive"
-  ) {
+  if (event.verificationStatus === "inconclusive") return "Verification inconclusive"
+  if (event.verificationStatus === "failed" || event.verificationStatus === "partial") {
     return "Verification failed"
   }
   if (event.verificationStatus === "verifying" || event.verificationStatus === "pending") {
@@ -364,11 +361,8 @@ export function healStatusTone(event: HealStatusEvent): HealStatusTone {
   if (event.action === "rolled_back") return "rollback"
   if (event.action === "recheck" && event.regressionDetected) return "failed"
   if (event.verificationStatus === "verified") return "verified"
-  if (
-    event.verificationStatus === "failed" ||
-    event.verificationStatus === "inconclusive" ||
-    event.verificationStatus === "partial"
-  ) {
+  if (event.verificationStatus === "inconclusive") return "inconclusive"
+  if (event.verificationStatus === "failed" || event.verificationStatus === "partial") {
     return "failed"
   }
   if (

@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from core.platform.launch.rule_components import (
     build_desired_rule_component_manifest,
     build_rule_component_payloads,
+    collect_pageload_rules,
     components_for_deploy_manifest,
     extract_condition_source_from_components,
     extract_element_selector_from_components,
@@ -30,7 +31,23 @@ from core.heal.launch.deploy.manifest import (
 if TYPE_CHECKING:
     from core.deploy.orchestrator import AutotagService
 
+
 logger = logging.getLogger(__name__)
+
+
+def should_manage_global_page_view_for_rule_batch(
+    rules: Optional[List[Dict[str, Any]]],
+) -> bool:
+    """True when this rule batch may create/repair/sync/co-publish Global Page View.
+
+    Interaction-only heals (click/scroll/…) must leave page view completely
+    untouched. Pageload metric batches and the legacy empty-rules Autotag path
+    still may manage it.
+    """
+    rule_list = [r for r in (rules or []) if isinstance(r, dict)]
+    if not rule_list:
+        return True
+    return bool(collect_pageload_rules(rule_list))
 
 
 async def refresh_rule_components(
@@ -473,39 +490,44 @@ async def create_rules(
                 )
 
         global_event_name = resolve_global_page_event_name(rules)
-        from core.platform.launch.rule_components import collect_pageload_rules
 
         pageload_rules = collect_pageload_rules(rules)
-        batch_has_pageload = bool(pageload_rules)
+        # Pageload / infrastructure heals (or legacy Autotag with zero metric rules)
+        # may create/repair Global Page View. Interaction-only heals must not —
+        # Auto Heal for scroll/click/etc. was also healing adobe_page_view by default.
+        manage_global_page_view = should_manage_global_page_view_for_rule_batch(rules)
 
-        async def _publish_existing_page_beacon_rule() -> Optional[Dict[str, Any]]:
+        async def _include_existing_page_beacon_in_library(
+            *,
+            repair: bool,
+        ) -> Optional[Dict[str, Any]]:
             """
             Keep the property's page Send Beacon rule in the heal library.
 
-            skip_global_rule_creation=True means the rule already exists on the
-            property, but a heal library that only contains metric rules will
-            replace the development embed and drop that page beacon — Omnibug empty.
+            A heal library that only contains metric rules replaces the development
+            embed and can drop the page beacon (AppMeasurement ``s`` unset → empty
+            Omnibug). Always force-enable before publish.
 
-            Always force-enable the rule before publish — a disabled page beacon
-            in the library leaves Omnibug empty even when Send Beacon components exist.
-
-            Also ensures Set Variables pageName + merged pageload eVars/events/props
-            (adobe_page_view proof + Phase 3 carriage) via ensure_global_page_view_send_beacon.
+            When ``repair`` is True (pageload / page-view heal), also ensure Set
+            Variables pageName + merged pageload eVars via
+            ensure_global_page_view_send_beacon.
             """
-            page_rule = await service.ensure_global_page_view_send_beacon(
-                client,
-                component_url,
-                headers,
-                extension_ids,
-                property_id,
-                client_data_layer_key,
-                global_event_name,
-                access_token=access_token,
-                credentials=credentials,
-                data_elements_map=data_elements_map,
-                deploy_manifest=deploy_manifest,
-                pageload_rules=pageload_rules,
-            )
+            page_rule: Optional[Dict[str, Any]] = None
+            if repair:
+                page_rule = await service.ensure_global_page_view_send_beacon(
+                    client,
+                    component_url,
+                    headers,
+                    extension_ids,
+                    property_id,
+                    client_data_layer_key,
+                    global_event_name,
+                    access_token=access_token,
+                    credentials=credentials,
+                    data_elements_map=data_elements_map,
+                    deploy_manifest=deploy_manifest,
+                    pageload_rules=pageload_rules,
+                )
             if page_rule is None:
                 page_rule = await service.find_page_send_beacon_rule(
                     access_token,
@@ -532,8 +554,6 @@ async def create_rules(
                 )
             if deploy_manifest is not None and rule_id and rule_name:
                 # Co-publish dependency only — never surgically restore/disable on rollback.
-                # Using ``updated`` without prior_state made full Global rollbacks fail, and
-                # filtering globals out made them silently no-op (rules stayed Enabled).
                 from core.platform.launch.pageload_baseline import rule_manifest_is_global_pageload
 
                 record_adobe_required(
@@ -544,59 +564,29 @@ async def create_rules(
                     is_global=rule_manifest_is_global_pageload(rule_name),
                 )
             logger.info(
-                "Included existing page Send Beacon rule in heal publish: %s (%s) enabled=%s",
+                "Included existing page Send Beacon rule in heal publish: %s (%s) enabled=%s repair=%s",
                 rule_name,
                 rule_id,
                 rule_attrs.get("enabled"),
+                repair,
             )
             return page_rule
 
-        async def _co_publish_page_beacon_for_library() -> None:
-            """Always keep page Send Beacon in the heal library.
-
-            Interaction-only heals (dropdown/click/…) used to publish a library
-            with metric rules alone. That replaces the development embed and
-            drops the page rule, leaving AppMeasurement loaded but ``s`` unset
-            and zero ``/b/ss/`` beacons — so click Send Beacon also cannot fire.
-            """
-            page_rule = await _publish_existing_page_beacon_rule()
+        async def _co_publish_page_beacon_for_library(*, repair: bool) -> None:
+            page_rule = await _include_existing_page_beacon_in_library(repair=repair)
             if page_rule:
                 created_rules.append(page_rule)
                 return
-            if batch_has_pageload:
-                message = (
-                    "Pageload heal found no publishable Global Page View rule with "
-                    "Send Beacon (type=page). Metric rules alone do not send hits."
-                )
-                logger.error(message)
-                if fail_on_rule_error:
-                    raise ValueError(message)
-            else:
-                logger.warning(
-                    "Heal library has no page Send Beacon rule to co-publish; "
-                    "interaction-only publish may leave Omnibug empty on development."
-                )
+            message = (
+                "Pageload heal found no publishable Global Page View rule with "
+                "Send Beacon (type=page). Metric rules alone do not send hits."
+            )
+            logger.error(message)
+            if fail_on_rule_error:
+                raise ValueError(message)
 
-        if skip_global_rule_creation:
-            synced = await service.sync_global_page_view_rule_event(
-                access_token,
-                credentials,
-                property_id,
-                global_event_name,
-            )
-            if synced:
-                logger.info(
-                    "Synced existing global page-view rule to eventKey '%s'.",
-                    global_event_name,
-                )
-            await _co_publish_page_beacon_for_library()
-        else:
-            has_global = await service.property_has_global_pageload_rule(
-                access_token,
-                credentials,
-                property_id,
-            )
-            if has_global:
+        if manage_global_page_view:
+            if skip_global_rule_creation:
                 synced = await service.sync_global_page_view_rule_event(
                     access_token,
                     credentials,
@@ -608,55 +598,82 @@ async def create_rules(
                         "Synced existing global page-view rule to eventKey '%s'.",
                         global_event_name,
                     )
-                await _co_publish_page_beacon_for_library()
+                await _co_publish_page_beacon_for_library(repair=True)
             else:
-                global_rule = await service.create_global_page_view_rule(
-                    client,
-                    rule_url,
-                    component_url,
-                    headers,
-                    extension_ids,
+                has_global = await service.property_has_global_pageload_rule(
+                    access_token,
+                    credentials,
                     property_id,
-                    client_data_layer_key,
-                    global_event_name,
-                    data_elements_map=data_elements_map,
-                    deploy_manifest=deploy_manifest,
-                    pageload_rules=pageload_rules,
                 )
-                if not global_rule:
-                    global_rule = await service.ensure_global_page_view_send_beacon(
+                if has_global:
+                    synced = await service.sync_global_page_view_rule_event(
+                        access_token,
+                        credentials,
+                        property_id,
+                        global_event_name,
+                    )
+                    if synced:
+                        logger.info(
+                            "Synced existing global page-view rule to eventKey '%s'.",
+                            global_event_name,
+                        )
+                    await _co_publish_page_beacon_for_library(repair=True)
+                else:
+                    global_rule = await service.create_global_page_view_rule(
                         client,
+                        rule_url,
                         component_url,
                         headers,
                         extension_ids,
                         property_id,
                         client_data_layer_key,
                         global_event_name,
-                        access_token=access_token,
-                        credentials=credentials,
                         data_elements_map=data_elements_map,
                         deploy_manifest=deploy_manifest,
                         pageload_rules=pageload_rules,
                     )
-                    if global_rule:
-                        logger.info(
-                            "Repaired existing global page-view rule with Send Beacon "
-                            "(type=page) after create failed."
+                    if not global_rule:
+                        global_rule = await service.ensure_global_page_view_send_beacon(
+                            client,
+                            component_url,
+                            headers,
+                            extension_ids,
+                            property_id,
+                            client_data_layer_key,
+                            global_event_name,
+                            access_token=access_token,
+                            credentials=credentials,
+                            data_elements_map=data_elements_map,
+                            deploy_manifest=deploy_manifest,
+                            pageload_rules=pageload_rules,
                         )
-                if global_rule:
-                    created_rules.append(global_rule)
-                    if _record_rule is not None:
-                        _record_rule(global_rule, updated=False)
-                else:
-                    message = (
-                        "Failed to create or repair the Global Page View rule with "
-                        "Send Beacon (type=page). Pageload metric rules alone do not "
-                        "send Adobe Analytics hits — Omnibug will stay empty until "
-                        "a page beacon exists."
-                    )
-                    logger.error(message)
-                    if fail_on_rule_error:
-                        raise ValueError(message)
+                        if global_rule:
+                            logger.info(
+                                "Repaired existing global page-view rule with Send Beacon "
+                                "(type=page) after create failed."
+                            )
+                    if global_rule:
+                        created_rules.append(global_rule)
+                        if _record_rule is not None:
+                            _record_rule(global_rule, updated=False)
+                    else:
+                        message = (
+                            "Failed to create or repair the Global Page View rule with "
+                            "Send Beacon (type=page). Pageload metric rules alone do not "
+                            "send Adobe Analytics hits — Omnibug will stay empty until "
+                            "a page beacon exists."
+                        )
+                        logger.error(message)
+                        if fail_on_rule_error:
+                            raise ValueError(message)
+        else:
+            # Scroll/click/etc. must not touch Page View at all — co-publishing or
+            # force-enabling still revises the rule in Reactor and looks like a heal.
+            logger.info(
+                "Interaction-only Launch heal: leaving Global Page View untouched "
+                "(no create/repair/sync/enable/co-publish). Heal page view only when "
+                "that scenario is selected."
+            )
 
     return created_rules
 

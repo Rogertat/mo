@@ -170,6 +170,49 @@ def _is_page_load_interaction(
     return canonicalize_trigger_type(contract.event_trigger_type) == PAGELOAD_CANONICAL
 
 
+_SCROLL_FILTER_KEYS = frozenset(
+    {
+        "scroll",
+        "scroll_depth",
+        "horizontal_scroll",
+        "infinite_scroll",
+        "sticky_scroll",
+        "scroll_reveal_animation",
+        "parallax_scroll",
+    }
+)
+
+
+def _is_scroll_interaction(
+    filter_key: str,
+    contract: TrackingContract,
+) -> bool:
+    """True for page-level scroll depth heals (no Core Click CSS selector)."""
+    key = str(filter_key or "").strip().lower()
+    if key in _SCROLL_FILTER_KEYS or "scroll" in key:
+        return True
+    from core.platform.launch.trigger_types import canonicalize_trigger_type
+
+    return canonicalize_trigger_type(contract.event_trigger_type) == "scroll"
+
+
+def is_scroll_interaction(
+    filter_key: str = "",
+    contract: Optional[TrackingContract] = None,
+    *,
+    trigger_type: str = "",
+) -> bool:
+    """Public helper: page-level scroll heals (viewport / body, not Core Click)."""
+    key = str(filter_key or "").strip().lower()
+    if key in _SCROLL_FILTER_KEYS or "scroll" in key:
+        return True
+    if contract is not None:
+        return _is_scroll_interaction(key, contract)
+    from core.platform.launch.trigger_types import canonicalize_trigger_type
+
+    return canonicalize_trigger_type(trigger_type) == "scroll"
+
+
 def decide_trigger_mode(
     row: Dict[str, Any],
     contract: TrackingContract,
@@ -276,6 +319,11 @@ def decide_trigger_mode(
             "trigger_mode_inputs": inputs,
         }
 
+    # Scroll depth is page-level (viewport / body). CSS selector approval used for
+    # Core Click inject does not apply — CDP stamps ``body`` which is not a
+    # uniqueness-scoped click selector.
+    scroll_interaction = _is_scroll_interaction(filter_key, contract)
+
     if row.get("observed_pushes_ambiguous") is True:
         reason = "ambiguous_observed_pushes"
     elif gap_code not in INJECTABLE_GAP_CODES:
@@ -286,7 +334,7 @@ def decide_trigger_mode(
         reason = "data_layer_namespace_unknown"
     elif not contract.datalayer_root or not contract.required_field_paths:
         reason = "payload_contract_incomplete"
-    elif not selector_approved:
+    elif not selector_approved and not scroll_interaction:
         reason = "selector_not_approved"
     elif not duplicate_preflight_passed:
         reason = "duplicate_risk_preflight_required"
@@ -322,5 +370,6 @@ __all__ = [
     "TRIGGER_MODE_LISTEN",
     "TRIGGER_MODES",
     "decide_trigger_mode",
+    "is_scroll_interaction",
     "stamp_trigger_mode_approvals_on_heal_rows",
 ]

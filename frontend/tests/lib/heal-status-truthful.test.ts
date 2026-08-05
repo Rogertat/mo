@@ -23,7 +23,7 @@ describe("Release 1 heal status truthfulness", () => {
     expect(healStatusLabel(healed("verified"))).toBe("Verification passed")
     expect(healStatusLabel(healed("partial"))).toBe("Verification failed")
     expect(healStatusLabel(healed("failed"))).toBe("Verification failed")
-    expect(healStatusLabel(healed("inconclusive"))).toBe("Verification failed")
+    expect(healStatusLabel(healed("inconclusive"))).toBe("Verification inconclusive")
     expect(healStatusLabel({ action: "rolled_back", at: "" })).toBe("Rolled back")
   })
 
@@ -37,10 +37,10 @@ describe("Release 1 heal status truthfulness", () => {
     expect(healStatusToneClassName(healStatusTone(healed("verified")))).toBe(green)
   })
 
-  it("treats unverifiable / inconclusive as failed (red) — binary pass/fail UX", () => {
-    expect(healStatusTone(healed("inconclusive"))).toBe("failed")
-    expect(healStatusToneClassName(healStatusTone(healed("inconclusive")))).toBe("text-red-700")
-    expect(healStatusLabel(healed("inconclusive"))).toBe("Verification failed")
+  it("treats inconclusive as amber — beacon matched without heal correlation certainty", () => {
+    expect(healStatusTone(healed("inconclusive"))).toBe("inconclusive")
+    expect(healStatusToneClassName(healStatusTone(healed("inconclusive")))).toBe("text-amber-700")
+    expect(healStatusLabel(healed("inconclusive"))).toBe("Verification inconclusive")
   })
 
   it("publish success without proof is Published/Unverified (blue pending tone)", () => {
