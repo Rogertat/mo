@@ -22,6 +22,28 @@ PROOF_DRIVER_KEYS = frozenset(
     {"page_load", "click", "scroll", "search", "form", "hover", "video"}
 )
 
+# Auth family heals deploy as Core Click inject; Form proof (focus) never clicks submit.
+_AUTH_CLICK_PROOF_FILTER_KEYS = frozenset(
+    {
+        "login",
+        "signup",
+        "password_toggle",
+        "otp_verification",
+        "forgot_password",
+        "social_login",
+    }
+)
+_AUTH_CLICK_PROOF_SCENARIO_IDS = frozenset(
+    {
+        "login_tracking",
+        "signup_tracking",
+        "password_toggle_tracking",
+        "otp_verification_tracking",
+        "forgot_password_tracking",
+        "social_login_tracking",
+    }
+)
+
 _COARSE_BUCKET_TO_DRIVER_KEY: Dict[str, str] = {
     "Page Load": "page_load",
     "Click": "click",
@@ -43,12 +65,40 @@ _DRIVER_REGISTRY: Dict[str, InteractionFn] = {
 }
 
 
+def _is_auth_click_proof_row(row: Mapping[str, Any]) -> bool:
+    filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
+    if filter_key in _AUTH_CLICK_PROOF_FILTER_KEYS:
+        return True
+    scenario_id = str(row.get("scenario_id") or "").strip().lower()
+    if scenario_id in _AUTH_CLICK_PROOF_SCENARIO_IDS:
+        return True
+    if "authentication" in str(row.get("category") or "").strip().lower():
+        return True
+    if scenario_id.startswith("cdp_launch_") and any(
+        token in scenario_id
+        for token in (
+            "login",
+            "signup",
+            "password_toggle",
+            "otp",
+            "forgot_password",
+            "social_login",
+        )
+    ):
+        return True
+    return False
+
+
 def resolve_proof_driver_key(
     row: Mapping[str, Any],
     *,
     proof_driver_key: Optional[str] = None,
 ) -> str:
     """Resolve the proof driver key from row fields or coarse bucket."""
+    # Auth inject heals must click (submit/toggle), never Form focus proof.
+    if _is_auth_click_proof_row(row):
+        return "click"
+
     explicit = str(proof_driver_key or row.get("proof_driver_key") or "").strip().lower()
     if explicit in PROOF_DRIVER_KEYS:
         return explicit
@@ -64,6 +114,8 @@ def resolve_proof_driver_key(
 
 def get_proof_driver_key_for_row(row: Mapping[str, Any]) -> str:
     """Resolve proof driver key via interaction profile when possible."""
+    if _is_auth_click_proof_row(row):
+        return "click"
     try:
         profile = get_profile_for_row(row)
         return profile.proof_driver_key

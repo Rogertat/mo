@@ -418,31 +418,47 @@ export function healEventResourceSummary(event: HealStatusEvent): string | null 
 
 export function healVerificationSummary(record?: AuditHealRecord | null): string | null {
   if (!record?.implementationId || record.rolledBack) return null
-  const implId = String(record.implementationId).trim()
+  const labelSource = buildHealStatusDisplayEvent(record)
+  return labelSource ? healStatusLabel(labelSource) : null
+}
+
+/**
+ * Pick the heal history event the UI should treat as current for a row.
+ * Prefer the active implementation; fall back to newest-by-time.
+ */
+export function resolveActiveHealStatusEvent(
+  record?: AuditHealRecord | null
+): HealStatusEvent | null {
+  if (!record) return null
+  const implId = String(record.implementationId || "").trim()
   const healedEvents = [...(record.history || [])].filter(
     (event) => event.action === "healed"
   )
-  // Prefer the active implementation's heal event. Sorting all heals by `at`
-  // alone can surface a leftover PROOF_FAILED chip from an earlier impl when
-  // localStorage timestamps are newer than the backend completed_at values.
-  const forActiveImpl = healedEvents.filter(
-    (event) => String(event.implementationId || "").trim() === implId
-  )
+  const forActiveImpl = implId
+    ? healedEvents.filter(
+        (event) => String(event.implementationId || "").trim() === implId
+      )
+    : []
   const latestHeal = (forActiveImpl.length ? forActiveImpl : healedEvents).sort(
     (a, b) => new Date(b.at).getTime() - new Date(a.at).getTime()
   )[0]
+  return latestHeal || null
+}
+
+/** Event used for Heal Status / Auto Heal labels (active impl + stronger record status). */
+export function buildHealStatusDisplayEvent(
+  record?: AuditHealRecord | null
+): HealStatusEvent | null {
+  const latestHeal = resolveActiveHealStatusEvent(record)
   if (!latestHeal) return null
-  // Prefer record-level status when it is more recent / stronger than a stale
-  // event chip (deferred proof often updates completion before history events).
-  const labelSource: HealStatusEvent = {
+  return {
     ...latestHeal,
     verificationStatus:
       pickStrongerVerificationStatus(
         latestHeal.verificationStatus,
-        record.verificationStatus
+        record?.verificationStatus
       ) || latestHeal.verificationStatus,
   }
-  return healStatusLabel(labelSource)
 }
 
 /** True while deferred runtime proof may still be running for an Adobe heal row. */
@@ -818,6 +834,29 @@ export function collectBackendHealImplementationIds(
     const implementationId = String(record.implementation_id || "").trim()
     if (implementationId) ids.add(implementationId)
   }
+  // Config / completion ids can land before adobe_heal_history is rewritten —
+  // keep in-flight local heals from being pruned on that race.
+  const response = (autotagRes || {}) as { configurations?: unknown[] }
+  const configurations = Array.isArray(response.configurations)
+    ? (response.configurations as Array<Record<string, unknown>>)
+    : []
+  for (const config of configurations) {
+    const configImpl = String(config.implementation_id || "").trim()
+    if (configImpl) ids.add(configImpl)
+    const completion =
+      config.completion_details && typeof config.completion_details === "object"
+        ? (config.completion_details as Record<string, unknown>)
+        : null
+    if (!completion) continue
+    const completionImpl = String(completion.implementation_id || "").trim()
+    if (completionImpl) ids.add(completionImpl)
+    const proof =
+      completion.proof && typeof completion.proof === "object"
+        ? (completion.proof as Record<string, unknown>)
+        : null
+    const proofImpl = String(proof?.implementation_id || "").trim()
+    if (proofImpl) ids.add(proofImpl)
+  }
   return ids
 }
 
@@ -830,6 +869,14 @@ function pruneOrphanLocalHealRecords(
     const record = next[key]
     const implId = resolveHealRecordImplementationId(record)
     if (!implId || record.rolledBack) continue
+    // Keep in-flight heals only when the backend already knows the impl
+    // (config / completion / history). Pure orphans are still pruned.
+    if (
+      isHealRecordAwaitingProof(record) &&
+      backendImplementationIds.has(implId)
+    ) {
+      continue
+    }
     if (!backendImplementationIds.has(implId)) {
       delete next[key]
     }
@@ -1166,6 +1213,27 @@ export function mergeHealRecordsFromBackend(
         !rolledBack &&
         backendImplMatchesLocal &&
         backendRollbackReadyIds.has(localImplId)
+
+      // Early by-project polls can arrive before the newest history row is
+      // committed. Do not let an older history item (including rolled-back
+      // scenarios) replace a local in-flight heal for a different implementation.
+      const preserveLocalInFlightHeal =
+        !!localImplId &&
+        localImplId !== implId &&
+        prior?.rolledBack !== true &&
+        isHealRecordAwaitingProof(prior)
+
+      if (preserveLocalInFlightHeal && prior) {
+        merged[key] = normalizeHealRecord({
+          ...prior,
+          history,
+          configId: configId || prior.configId,
+          issueTypes: prior.issueTypes?.length ? prior.issueTypes : issueTypes,
+          categories: prior.categories?.length ? prior.categories : categories,
+          scenarioIds: prior.scenarioIds?.length ? prior.scenarioIds : scenarioIds,
+        })
+        continue
+      }
 
       // Never carry a previous implementation's verificationStatus onto a new
       // heal of the same storage key (stale "failed" blocked VERIFIED in the UI).

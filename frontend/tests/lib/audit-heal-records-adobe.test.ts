@@ -2,6 +2,8 @@ import {
   healScoreDeltaDetail,
   healStatusLabel,
   healVerificationSummary,
+  buildHealStatusDisplayEvent,
+  isHealRecordAwaitingProof,
   isHealRecordReadyForRollback,
   mergeAdobeHealRecordsFromBackend,
   saveHealRecordsForBatch,
@@ -178,6 +180,150 @@ describe("audit-heal-records adobe verification", () => {
 
     expect(merged[storageKey]).toBeUndefined()
     expect(readHealRecords(projectId)[storageKey]).toBeUndefined()
+  })
+
+  it("preserves local verifying heal when early by-project omits the newest history row", () => {
+    const loginKey =
+      "https://xerabank.xerago.com/login.html::Tag Presence Audit::cdp_launch_login_1::0"
+    const newImpl = "adobe_impl_151_new_verifying"
+    const oldImpl = "adobe_impl_151_old_failed"
+
+    saveHealRecordsForBatch(projectId, {
+      rowKeys: [loginKey],
+      url: "https://xerabank.xerago.com/login.html",
+      implementationId: newImpl,
+      configId: 151,
+      issueTypes: ["Dark Data"],
+      categories: ["Tag Presence Audit"],
+      scenarioIds: ["cdp_launch_login_1"],
+      platform: "adobe_launch",
+    })
+
+    const early = mergeAdobeHealRecordsFromBackend(projectId, {
+      configurations: [
+        {
+          id: 151,
+          implementation_id: newImpl,
+          completion_details: {
+            implementation_id: newImpl,
+            verification_status: "VERIFYING",
+            proof: {
+              verification_status: "VERIFYING",
+              implementation_id: newImpl,
+            },
+          },
+          auto_tag_schema_details: {
+            adobe_heal_history: [
+              {
+                implementation_id: oldImpl,
+                config_id: 151,
+                completed_at: "2026-08-05T14:00:48.000Z",
+                row_keys: [loginKey],
+                heal_manifest: {
+                  deploy_status: "completed",
+                  status: "failed",
+                  heal_context: {
+                    row_keys: [loginKey],
+                    scenario_ids: ["cdp_launch_login_1"],
+                  },
+                  verification: {
+                    verification_status: "PROOF_FAILED",
+                    row_results: [
+                      {
+                        storage_key: loginKey,
+                        scenario_id: "cdp_launch_login_1",
+                        verification_status: "failed",
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    })
+
+    expect(early[loginKey]?.implementationId).toBe(newImpl)
+    expect(early[loginKey]?.verificationStatus).toBe("verifying")
+    expect(isHealRecordAwaitingProof(early[loginKey])).toBe(true)
+
+    const verified = mergeAdobeHealRecordsFromBackend(projectId, {
+      configurations: [
+        {
+          id: 151,
+          implementation_id: newImpl,
+          completion_details: {
+            implementation_id: newImpl,
+            verification_status: "VERIFIED",
+            last_verified_at: "2026-08-05T14:24:31.000Z",
+            proof: {
+              status: "passed",
+              verification_status: "VERIFIED",
+              implementation_id: newImpl,
+            },
+          },
+          auto_tag_schema_details: {
+            adobe_heal_history: [
+              {
+                implementation_id: oldImpl,
+                config_id: 151,
+                completed_at: "2026-08-05T14:00:48.000Z",
+                row_keys: [loginKey],
+                heal_manifest: {
+                  deploy_status: "completed",
+                  status: "failed",
+                  heal_context: {
+                    row_keys: [loginKey],
+                    scenario_ids: ["cdp_launch_login_1"],
+                  },
+                  verification: {
+                    verification_status: "PROOF_FAILED",
+                    row_results: [
+                      {
+                        storage_key: loginKey,
+                        scenario_id: "cdp_launch_login_1",
+                        verification_status: "failed",
+                      },
+                    ],
+                  },
+                },
+              },
+              {
+                implementation_id: newImpl,
+                config_id: 151,
+                completed_at: "2026-08-05T14:24:18.000Z",
+                row_keys: [loginKey],
+                heal_manifest: {
+                  deploy_status: "completed",
+                  status: "verified",
+                  heal_context: {
+                    row_keys: [loginKey],
+                    scenario_ids: ["cdp_launch_login_1"],
+                  },
+                  verification: {
+                    verification_status: "VERIFIED",
+                    row_results: [
+                      {
+                        storage_key: loginKey,
+                        scenario_id: "cdp_launch_login_1",
+                        verification_status: "verified",
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    })
+
+    expect(verified[loginKey]?.verificationStatus).toBe("verified")
+    expect(healVerificationSummary(verified[loginKey])).toBe("Verification passed")
+    expect(buildHealStatusDisplayEvent(verified[loginKey])?.verificationStatus).toBe(
+      "verified"
+    )
   })
 
   it("characterization: healed event without verificationStatus is Published — verification pending", () => {
