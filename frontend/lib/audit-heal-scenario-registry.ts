@@ -174,16 +174,61 @@ export function isCtaInteractionScenarioId(scenarioId: string): boolean {
   return sid.startsWith("cta_interaction_")
 }
 
+export const AUTH_HEAL_FILTER_KEYS = new Set([
+  "login",
+  "signup",
+  "password_toggle",
+  "otp_verification",
+  "forgot_password",
+  "social_login",
+])
+
+const AUTH_HEAL_SCENARIO_IDS = new Set([
+  "login_tracking",
+  "signup_tracking",
+  "password_toggle_tracking",
+  "otp_verification_tracking",
+  "forgot_password_tracking",
+  "social_login_tracking",
+])
+
+function isAuthHealRow(row: HealScenarioRow): boolean {
+  const filterKey = String(row.interaction_filter_key || "").trim().toLowerCase()
+  if (AUTH_HEAL_FILTER_KEYS.has(filterKey)) return true
+  const scenarioId = String(row.scenario_id || "").trim().toLowerCase()
+  if (AUTH_HEAL_SCENARIO_IDS.has(scenarioId)) return true
+  return String(row.category || "").toLowerCase().includes("authentication")
+}
+
 /** Match audit heal rows to Define Goals metrics using scenario + trigger metadata. */
 export function healRowMatchesMetricSpec(metric: GoalMetricSpec, row: HealScenarioRow): boolean {
   const scenarioId = String(row.scenario_id || "").trim().toLowerCase()
   if (!scenarioId) return false
 
   if (getLaunchInfrastructureScenarioIds().has(scenarioId)) {
+    // 404 infrastructure must not bind to CTA/campaign pageload metrics.
+    if (scenarioId === "page404_error_tagging" || scenarioId === "gtm_error_detection") {
+      const roots = collectMetricDataLayerPathRoots(metric)
+      if (
+        roots.has("internalcampaign") ||
+        roots.has("clickinteraction") ||
+        roots.has("form")
+      ) {
+        return false
+      }
+    }
     return metric.hasPageloadTrigger === true || metricTriggerTypes(metric).has(PAGELOAD_CANONICAL)
   }
 
   if (scenarioId === "page404_error_tagging" || scenarioId === "gtm_error_detection") {
+    const roots = collectMetricDataLayerPathRoots(metric)
+    if (
+      roots.has("internalcampaign") ||
+      roots.has("clickinteraction") ||
+      roots.has("form")
+    ) {
+      return false
+    }
     return metric.hasPageloadTrigger === true || metricTriggerTypes(metric).has(PAGELOAD_CANONICAL)
   }
 
@@ -195,9 +240,25 @@ export function healRowMatchesMetricSpec(metric: GoalMetricSpec, row: HealScenar
 
   const rowInteraction = deriveHealInteractionType(row)
   const metricInteraction = deriveMetricInteractionType(metric)
+  const roots = collectMetricDataLayerPathRoots(metric)
+  const triggers = metricTriggerTypes(metric)
+
+  // Auth family: Authentication→Form rows must also match Launch clickInteraction (Click)
+  // and GTM form_id click metrics.
+  if (isAuthHealRow(row)) {
+    if (
+      triggers.has("click") &&
+      (metricInteraction === "Form" ||
+        metricInteraction === "Click" ||
+        pathRootsMatchInteraction(roots, "Form") ||
+        pathRootsMatchInteraction(roots, "Click"))
+    ) {
+      return true
+    }
+  }
+
   if (rowInteraction !== metricInteraction) return false
 
-  const roots = collectMetricDataLayerPathRoots(metric)
   if (roots.size > 0 && pathRootsMatchInteraction(roots, rowInteraction)) {
     return true
   }
@@ -205,7 +266,6 @@ export function healRowMatchesMetricSpec(metric: GoalMetricSpec, row: HealScenar
   const allowedTriggers = getInteractionTriggerTypesMap()[rowInteraction]
   if (!allowedTriggers || allowedTriggers.size === 0) return false
 
-  const triggers = metricTriggerTypes(metric)
   for (const trigger of allowedTriggers) {
     if (triggers.has(trigger)) return true
   }

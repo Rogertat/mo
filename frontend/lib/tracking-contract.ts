@@ -293,13 +293,13 @@ export function buildFallbackDataLayerFromFilterKey(
         link_url: href,
       }
     }
+    // Launch / Adobe: Core Click inject uses clickInteraction + Authentication category.
     return {
-      event: "internalcampaignClick",
-      internalCampaign: {
+      event: "clickInteraction",
+      clickInteraction: {
+        label,
         category: "Authentication",
-        title: label,
-        ctatext: label,
-        slot: "<Internal Campaign Slot>",
+        subtype: "Authentication",
       },
     }
   }

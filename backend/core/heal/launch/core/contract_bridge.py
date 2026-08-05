@@ -384,6 +384,12 @@ _CLICK_LIKE_FILTER_KEYS = frozenset(
         "click_whatsapp",
         "logo_home",
         "image_click",
+        "login",
+        "signup",
+        "password_toggle",
+        "otp_verification",
+        "forgot_password",
+        "social_login",
     }
 )
 

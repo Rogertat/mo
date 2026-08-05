@@ -208,19 +208,56 @@ def heal_row_matches_metric(spec: Dict[str, Any], row: Dict[str, Any]) -> bool:
             return False
         return _metric_matches_form_phase(spec, str(parsed["phase_key"]))
 
+    auth_filter_keys = {
+        "login",
+        "signup",
+        "password_toggle",
+        "otp_verification",
+        "forgot_password",
+        "social_login",
+    }
+    auth_scenario_ids = {
+        "login_tracking",
+        "signup_tracking",
+        "password_toggle_tracking",
+        "otp_verification_tracking",
+        "forgot_password_tracking",
+        "social_login_tracking",
+    }
+    filter_key = _row_filter_key(row)
+    category = str(row.get("category") or "").strip().lower()
+    is_auth = (
+        filter_key in auth_filter_keys
+        or scenario_id in auth_scenario_ids
+        or "authentication" in category
+    )
+
     interaction = derive_interaction_type(row)
     metric_interaction = derive_metric_interaction_type(spec)
+    roots = _collect_path_roots_from_spec(spec)
+    trigger_types = spec.get("trigger_types") or set()
+
+    # Auth family: Authentication→Form rows also match Launch clickInteraction (Click)
+    # and GTM form_id click metrics.
+    if is_auth and "click" in trigger_types:
+        if metric_interaction in {"Form", "Click"} or (
+            roots
+            and (
+                _path_roots_match_interaction(roots, "Form")
+                or _path_roots_match_interaction(roots, "Click")
+            )
+        ):
+            return True
+
     if interaction != metric_interaction:
         return False
 
-    roots = _collect_path_roots_from_spec(spec)
     if roots and _path_roots_match_interaction(roots, interaction):
         return True
 
     allowed_triggers = interaction_trigger_types_map().get(interaction, set())
     if not allowed_triggers:
         return False
-    trigger_types = spec.get("trigger_types") or set()
     return bool(trigger_types.intersection(allowed_triggers))
 
 

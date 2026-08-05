@@ -32,7 +32,7 @@ export const DEFAULT_HEAL_INTERACTION_MAPPINGS_API: HealInteractionMappingsApiPa
     formabandon: ["click", "blur"],
   },
   path_roots_by_interaction: {
-    Click: ["internalcampaign"],
+    Click: ["internalcampaign", "clickinteraction"],
     Form: ["form", "form_id", "form_name"],
     Search: ["searches", "search"],
     Scroll: ["scroll"],

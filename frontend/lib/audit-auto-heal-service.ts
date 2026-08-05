@@ -210,6 +210,12 @@ const AEP_HEAL_INTERACTION_CATEGORY: Record<string, string> = {
   click: "Click",
   cta: "Click",
   text_link: "Click",
+  login: "Authentication",
+  signup: "Authentication",
+  password_toggle: "Authentication",
+  otp_verification: "Authentication",
+  forgot_password: "Authentication",
+  social_login: "Authentication",
 }
 
 /** Stamp interaction category + control label onto element_metadata for scoped AEP heals. */
