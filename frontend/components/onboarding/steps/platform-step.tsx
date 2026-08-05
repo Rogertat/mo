@@ -156,19 +156,23 @@ export function OnboardingPlatformStep({ subview, onSubviewChange }: OnboardingP
 
   async function onConnectMarketing(credentials: Record<string, string | boolean>) {
     const { integrationId, name } = marketingDialog
-    if (!integrationId || marketingIsSubmitting) return
+    if (!integrationId) throw new Error("No integration selected")
+    if (marketingIsSubmitting) throw new Error("Connection already in progress")
+    setMarketingIsSubmitting(true)
     try {
-      setMarketingIsSubmitting(true)
       toast({ title: `Connecting ${name}…` })
       const out = await connectIntegration(integrationId, credentials)
-      if (out?.ok) toast({ title: out?.message || `${name} connected` })
-      else toast({ title: out?.message || "Connection failed", variant: "destructive" })
+      if (!out?.ok) {
+        throw new Error(out?.message || "Connection failed")
+      }
+      toast({ title: out?.message || `${name} connected` })
       await refreshConnectionState()
       setMarketingValues(
         (await fetchIntegrationCredentials(integrationId)) as Record<string, string | boolean>,
       )
     } catch (e) {
       toast({ title: errMessage(e, "Connection failed"), variant: "destructive" })
+      throw e
     } finally {
       setMarketingIsSubmitting(false)
     }
@@ -176,15 +180,19 @@ export function OnboardingPlatformStep({ subview, onSubviewChange }: OnboardingP
 
   async function onDisconnectMarketing() {
     const { integrationId } = marketingDialog
-    if (!integrationId) return
+    if (!integrationId) throw new Error("No integration selected")
     try {
       setMarketingIsSubmitting(true)
       const out = await disconnectIntegration(integrationId)
-      if (out?.ok) toast({ title: out?.message || "Disconnected" })
+      if (!out?.ok) {
+        throw new Error(out?.message || "Disconnect failed")
+      }
+      toast({ title: out?.message || "Disconnected" })
       await refreshConnectionState()
       setMarketingValues({})
     } catch (e) {
       toast({ title: errMessage(e, "Disconnect failed"), variant: "destructive" })
+      throw e
     } finally {
       setMarketingIsSubmitting(false)
     }

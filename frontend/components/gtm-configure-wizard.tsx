@@ -780,11 +780,14 @@ export function GtmConfigureWizard({
           : "GTM configuration is ready for Auto Heal. Deployment uses this saved config later.",
       });
     } catch (error) {
-      toast({
-        title: "Save failed",
-        description: error instanceof Error ? error.message : "Could not save configuration",
-        variant: "destructive",
-      });
+      // Parent integrations/onboarding handler already toasts on connect failure.
+      if (!integrationMode) {
+        toast({
+          title: "Save failed",
+          description: error instanceof Error ? error.message : "Could not save configuration",
+          variant: "destructive",
+        });
+      }
     } finally {
       setIsBusy(false);
     }

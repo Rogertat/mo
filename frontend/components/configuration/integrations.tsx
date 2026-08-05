@@ -188,13 +188,13 @@ export function Integrations({
       const d = MARKETING_INTEGRATION_DEFS[k]
       if (!d) continue
       const status = connectedByIntegration.get(k) || "connected"
+      const lastUpdated = connectionsMetaByIntegration.get(k)?.lastUpdated ?? null
       rows.push({
         key: k,
         ...d,
-        lastSynced: connectionsMetaByIntegration.get(k)?.lastUpdated
-          ? String(connectionsMetaByIntegration.get(k)?.lastUpdated)
-              .replace("T", " ")
-              .slice(0, 19)
+        lastUpdated,
+        lastSynced: lastUpdated
+          ? String(lastUpdated).replace("T", " ").slice(0, 19)
           : "—",
         records: "—",
         health:
@@ -202,6 +202,14 @@ export function Integrations({
         status,
       })
     }
+    rows.sort((a, b) => {
+      const aTime = a.lastUpdated ? Date.parse(String(a.lastUpdated)) : 0
+      const bTime = b.lastUpdated ? Date.parse(String(b.lastUpdated)) : 0
+      const aValid = Number.isFinite(aTime) ? aTime : 0
+      const bValid = Number.isFinite(bTime) ? bTime : 0
+      if (bValid !== aValid) return bValid - aValid
+      return a.name.localeCompare(b.name)
+    })
     return rows
   }, [connectedByIntegration, connectionsMetaByIntegration])
 
@@ -233,15 +241,20 @@ export function Integrations({
     }
   }, [])
 
-  async function onDisconnect(integration: string) {
+  async function onDisconnect(integration: string): Promise<boolean> {
     try {
       setMarketingIsSubmitting(true)
       const out = await disconnectIntegration(integration)
-      if (out?.ok) toast({ title: out?.message || "Disconnected" })
-      else toast({ title: out?.message || "Disconnect failed", variant: "destructive" })
+      if (!out?.ok) {
+        toast({ title: out?.message || "Disconnect failed", variant: "destructive" })
+        return false
+      }
+      toast({ title: out?.message || "Disconnected" })
       await refreshConnectionState()
+      return true
     } catch (e) {
       toast({ title: errMessage(e, "Disconnect failed"), variant: "destructive" })
+      return false
     } finally {
       setMarketingIsSubmitting(false)
     }
@@ -266,26 +279,29 @@ export function Integrations({
 
   async function onConnectMarketing(credentials: Record<string, string | boolean>) {
     const { integrationId, name } = marketingDialog
-    if (!integrationId || marketingIsSubmitting) return
+    if (!integrationId) throw new Error("No integration selected")
+    if (marketingIsSubmitting) throw new Error("Connection already in progress")
+    setMarketingIsSubmitting(true)
     try {
-      setMarketingIsSubmitting(true)
       toast({ title: `Connecting ${name}…` })
       const out = await connectIntegration(integrationId, credentials)
-      if (out?.ok) {
-        const provisioned = Boolean(out?.aep_provisioning?.schema_id)
-        toast({
-          title: out?.message || `${name} connected`,
-          description: provisioned
-            ? "Web Events schema, dataset, and datastream binding completed."
-            : undefined,
-        })
-      } else toast({ title: out?.message || "Connection failed", variant: "destructive" })
+      if (!out?.ok) {
+        throw new Error(out?.message || "Connection failed")
+      }
+      const provisioned = Boolean(out?.aep_provisioning?.schema_id)
+      toast({
+        title: out?.message || `${name} connected`,
+        description: provisioned
+          ? "Web Events schema, dataset, and datastream binding completed."
+          : undefined,
+      })
       await refreshConnectionState()
       setMarketingValues(
         (await fetchIntegrationCredentials(integrationId)) as Record<string, string | boolean>,
       )
     } catch (e) {
       toast({ title: errMessage(e, "Connection failed"), variant: "destructive" })
+      throw e
     } finally {
       setMarketingIsSubmitting(false)
     }
@@ -293,8 +309,9 @@ export function Integrations({
 
   async function onDisconnectMarketing() {
     const { integrationId } = marketingDialog
-    if (!integrationId) return
-    await onDisconnect(integrationId)
+    if (!integrationId) throw new Error("No integration selected")
+    const ok = await onDisconnect(integrationId)
+    if (!ok) throw new Error("Disconnect failed")
     setMarketingValues({})
   }
 
