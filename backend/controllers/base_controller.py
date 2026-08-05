@@ -6124,6 +6124,22 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonl
                     es_total = int(evidence.get("total_urls")) if evidence.get("total_urls") is not None else None
                 except (TypeError, ValueError):
                     es_total = None
+                if es_total is None or es_total <= 0:
+                    for alias in (
+                        "urls_discovered",
+                        "discovered_urls",
+                        "requested_pages",
+                        "total_pages_scanned",
+                    ):
+                        if evidence.get(alias) is None:
+                            continue
+                        try:
+                            alias_v = int(evidence.get(alias))
+                        except (TypeError, ValueError):
+                            continue
+                        if alias_v > 0:
+                            es_total = alias_v
+                            break
                 try:
                     es_completed = (
                         int(evidence.get("completed_urls"))
@@ -6141,6 +6157,38 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonl
                         if prev_completed is not None
                         else es_completed
                     )
+                activity = evidence.get("current_activity")
+                if activity and real_time_status.get("current_activity") in (
+                    None,
+                    "",
+                    "Initializing...",
+                ):
+                    real_time_status["current_activity"] = str(activity)
+
+            # Also map discovery-shaped structured log fields when evidence is still empty.
+            if real_time_status.get("total_urls") is None:
+                for log in logs or []:
+                    data = log.get("data") if isinstance(log, dict) else None
+                    if not isinstance(data, dict):
+                        continue
+                    for key in ("total_urls", "unique_urls", "discovered_urls", "urls_discovered"):
+                        if data.get(key) is None:
+                            continue
+                        try:
+                            v = int(data[key])
+                        except (TypeError, ValueError):
+                            continue
+                        if v > 0:
+                            real_time_status["total_urls"] = v
+                    if real_time_status.get("completed_urls") is None and data.get("completed_urls") is not None:
+                        try:
+                            real_time_status["completed_urls"] = int(data["completed_urls"])
+                        except (TypeError, ValueError):
+                            pass
+
+            if real_time_status.get("completed_urls") is None and real_time_status.get("total_urls"):
+                # Discovery phase: pages found but none diagnosed yet.
+                real_time_status["completed_urls"] = 0
 
         total_for_progress = real_time_status.get("total_urls")
         completed_for_progress = real_time_status.get("completed_urls")
@@ -6202,6 +6250,11 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonl
                 else:
                     # Still running - keep current progress
                     real_time_status["status"] = "RUNNING"
+                    evidence = getattr(audit, "evidence_summary", None) or {}
+                    if isinstance(evidence, dict):
+                        activity = evidence.get("current_activity")
+                        if activity:
+                            real_time_status["current_activity"] = str(activity)
                     logger.info(f"Audit {audit_session_id} still running with status: {audit.overall_status}")
         
         return real_time_status

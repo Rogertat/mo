@@ -276,8 +276,15 @@ def _scenario_rows_as_dicts(rows: Any) -> List[Dict[str, Any]]:
     return out
 
 
-def build_audit_data_from_row(audit: Any) -> Dict[str, Any]:
-    """Assemble aggregator/EV input from an AnalyticsPresenceAuditDB-like row."""
+def build_audit_data_from_row(audit: Any, session: Any = None) -> Dict[str, Any]:
+    """Assemble aggregator/EV input from an AnalyticsPresenceAuditDB-like row.
+
+    Pass ``session`` when the caller already holds a DB session. Opening a nested
+    ``get_db_session()`` while another session is open is unsafe on MySQL hosts
+    with a short ``wait_timeout`` (often 60s): the nested checkout can raise
+    ``OperationalError``, which previously was swallowed and left finish with
+    zero scenarios even though ``audit_page_collections`` rows existed.
+    """
     technical = dict(getattr(audit, "technical_details", None) or {})
     evidence = dict(getattr(audit, "evidence_summary", None) or {})
     scenarios = _scenario_rows_as_dicts(getattr(audit, "scenario_results", None) or [])
@@ -289,7 +296,6 @@ def build_audit_data_from_row(audit: Any) -> Dict[str, Any]:
 
     # Phase 12: prefer per-page collection rows; fall back to legacy JSON blob.
     try:
-        from database import get_db_session
         from core.audit.page_collections import (
             aggregate_inventory_from_rows,
             aggregate_scenarios_from_rows,
@@ -299,12 +305,22 @@ def build_audit_data_from_row(audit: Any) -> Dict[str, Any]:
 
         audit_id = getattr(audit, "id", None)
         session_id = getattr(audit, "audit_session_id", None)
-        with get_db_session() as session:
-            rows = list_page_collections(
-                session,
+
+        def _load_rows(db_session: Any) -> list:
+            return list_page_collections(
+                db_session,
                 audit_id=int(audit_id) if audit_id else None,
                 audit_session_id=str(session_id) if session_id else None,
             )
+
+        if session is not None:
+            rows = _load_rows(session)
+        else:
+            from database import get_db_session
+
+            with get_db_session() as owned_session:
+                rows = _load_rows(owned_session)
+
         if rows:
             if not scenarios:
                 scenarios = aggregate_scenarios_from_rows(rows)
@@ -314,7 +330,7 @@ def build_audit_data_from_row(audit: Any) -> Dict[str, Any]:
             if not technical.get("page_collections"):
                 technical["page_collections"] = page_collections_as_legacy_dict(rows)
     except Exception as exc:
-        logger.debug("page collection read fallback skipped: %s", exc)
+        logger.warning("page collection read fallback skipped: %s", exc)
 
     if not scenarios:
         collections = technical.get("page_collections") or {}
@@ -383,6 +399,56 @@ def merge_page_collection_into_audit_data(
     return result
 
 
+def _load_audit_for_finish(
+    session: Any,
+    *,
+    audit_id: int,
+    audit_session_id: str,
+) -> Any:
+    from sqlmodel import select
+
+    from models import AnalyticsPresenceAuditDB
+
+    audit = session.get(AnalyticsPresenceAuditDB, audit_id)
+    if audit is None:
+        audit = session.exec(
+            select(AnalyticsPresenceAuditDB).where(
+                AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+            )
+        ).first()
+    return audit
+
+
+def _prepare_finish_audit_data(
+    audit: Any,
+    audit_data: Optional[Mapping[str, Any]],
+    *,
+    session: Any = None,
+) -> Dict[str, Any]:
+    data = dict(audit_data or build_audit_data_from_row(audit, session=session))
+    if not data.get("requested_urls"):
+        technical = dict(getattr(audit, "technical_details", None) or {})
+        data["requested_urls"] = list(technical.get("requested_urls") or [])
+        data["successful_urls"] = list(technical.get("successful_urls") or [])
+        data["failed_urls"] = list(technical.get("failed_urls") or [])
+        data["technical_details"] = technical
+        data["evidence_summary"] = dict(getattr(audit, "evidence_summary", None) or {})
+        if not data.get("scenario_results"):
+            data["scenario_results"] = _scenario_rows_as_dicts(
+                getattr(audit, "scenario_results", None) or []
+            )
+
+    # Enrich URL lists from technical when durable pages only wrote page_collections.
+    technical = dict(data.get("technical_details") or {})
+    if technical.get("page_collections") and not data.get("successful_urls"):
+        data["successful_urls"] = [
+            str(k)
+            for k, v in (technical.get("page_collections") or {}).items()
+            if isinstance(v, dict)
+        ]
+    return data
+
+
 async def finish_runtime_verification(
     *,
     audit_id: int,
@@ -394,187 +460,179 @@ async def finish_runtime_verification(
     emit_websocket: bool = True,
     frontier_empty: bool = True,
 ) -> Dict[str, Any]:
-    """Run aggregator → EV → gate → persist; emit audit_completed once after gate."""
+    """Run aggregator → EV → gate → persist; emit audit_completed once after gate.
+
+    DB sessions are short-lived and never held across ExactValidation await.
+    MySQL ``wait_timeout`` on some hosts is 60s; holding a pooled connection idle
+    that long causes ``OperationalError`` on the subsequent commit and previously
+    left audits terminal with zero ``analytics_presence_scenarios`` rows.
+    """
     from sqlalchemy.orm.attributes import flag_modified
-    from sqlmodel import select
 
     from database import get_db_session
-    from models import AnalyticsPresenceAuditDB
 
+    # --- Phase A: load audit + page collections (no await while session open) ---
     with get_db_session() as session:
-        audit = session.get(AnalyticsPresenceAuditDB, audit_id)
-        if audit is None:
-            audit = session.exec(
-                select(AnalyticsPresenceAuditDB).where(
-                    AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
-                )
-            ).first()
+        audit = _load_audit_for_finish(
+            session, audit_id=audit_id, audit_session_id=audit_session_id
+        )
         if audit is None:
             return {"ok": False, "reason": "audit_not_found"}
+        data = _prepare_finish_audit_data(audit, audit_data, session=session)
+        resolved_audit_id = int(audit.id)
 
-        data = dict(audit_data or build_audit_data_from_row(audit))
-        if not data.get("requested_urls"):
-            technical = dict(getattr(audit, "technical_details", None) or {})
-            data["requested_urls"] = list(technical.get("requested_urls") or [])
-            data["successful_urls"] = list(technical.get("successful_urls") or [])
-            data["failed_urls"] = list(technical.get("failed_urls") or [])
-            data["technical_details"] = technical
-            data["evidence_summary"] = dict(getattr(audit, "evidence_summary", None) or {})
-            if not data.get("scenario_results"):
-                data["scenario_results"] = _scenario_rows_as_dicts(
-                    getattr(audit, "scenario_results", None) or []
-                )
+    ev_mapped = {
+        "validation_status": "not_run",
+        "exact_validation_run": False,
+        "exact_validation_pass": None,
+        "reason": "validation_skipped",
+    }
+    ev_raw: Dict[str, Any] = {}
+    has_evidence = bool(data.get("scenario_results") or data.get("discovered_interactions"))
 
-        # Enrich URL lists from technical when durable pages only wrote page_collections.
-        technical = dict(data.get("technical_details") or {})
-        if technical.get("page_collections") and not data.get("successful_urls"):
-            data["successful_urls"] = [
-                str(k)
-                for k, v in (technical.get("page_collections") or {}).items()
-                if isinstance(v, dict)
-            ]
+    # Phase 6: skip ExactValidation while mandatory work is non-terminal.
+    from core.audit.aggregation.audit_aggregator import mandatory_work_is_non_terminal
 
+    skip_ev_non_terminal = mandatory_work_is_non_terminal(
+        discovered_interactions=data.get("discovered_interactions") or (),
+        scenario_results=data.get("scenario_results") or (),
+        journey_results=data.get("journey_results") or (),
+    )
+    if skip_ev_non_terminal:
         ev_mapped = {
             "validation_status": "not_run",
             "exact_validation_run": False,
             "exact_validation_pass": None,
-            "reason": "validation_skipped",
+            "reason": "mandatory_work_non_terminal",
         }
-        ev_raw: Dict[str, Any] = {}
-        has_evidence = bool(data.get("scenario_results") or data.get("discovered_interactions"))
+    elif run_ev and has_evidence and int(project_id or 0) > 0:
+        try:
+            from core.audit.aggregation.exact_validation_adapter import (
+                run_exact_validation_from_runtime,
+            )
 
-        # Phase 6: skip ExactValidation while mandatory work is non-terminal.
-        from core.audit.aggregation.audit_aggregator import mandatory_work_is_non_terminal
-
-        skip_ev_non_terminal = mandatory_work_is_non_terminal(
-            discovered_interactions=data.get("discovered_interactions") or (),
-            scenario_results=data.get("scenario_results") or (),
-            journey_results=data.get("journey_results") or (),
-        )
-        if skip_ev_non_terminal:
+            # --- Phase B: ExactValidation without a held DB connection ---
+            ev_raw = await run_exact_validation_from_runtime(
+                project_id=int(project_id),
+                audit_data=data,
+            )
+            ev_mapped = map_engine_validation_to_contract(ev_raw)
+        except Exception as exc:
+            logger.warning(
+                "ExactValidation failed for session=%s: %s",
+                audit_session_id,
+                exc,
+            )
             ev_mapped = {
-                "validation_status": "not_run",
-                "exact_validation_run": False,
-                "exact_validation_pass": None,
-                "reason": "mandatory_work_non_terminal",
+                "validation_status": "failed",
+                "exact_validation_run": True,
+                "exact_validation_pass": False,
+                "reason": "validation_exception",
             }
-        elif run_ev and has_evidence and int(project_id or 0) > 0:
-            try:
-                from core.audit.aggregation.exact_validation_adapter import (
-                    run_exact_validation_from_runtime,
-                )
-
-                ev_raw = await run_exact_validation_from_runtime(
-                    project_id=int(project_id),
-                    audit_data=data,
-                )
-                ev_mapped = map_engine_validation_to_contract(ev_raw)
-            except Exception as exc:
-                logger.warning(
-                    "ExactValidation failed for session=%s: %s",
-                    audit_session_id,
-                    exc,
-                )
-                ev_mapped = {
-                    "validation_status": "failed",
-                    "exact_validation_run": True,
-                    "exact_validation_pass": False,
-                    "reason": "validation_exception",
-                }
-                ev_raw = {"status": "failed", "hard_fail": True, "error": str(exc)[:300]}
-        elif run_ev and not has_evidence:
-            ev_mapped = {
-                "validation_status": "not_run",
-                "exact_validation_run": False,
-                "exact_validation_pass": None,
-                "reason": "no_runtime_evidence",
-            }
-
-        aggregated = aggregate_runtime_audit_result(
-            data,
-            scan_type=scan_type,
-            validation_status=str(ev_mapped["validation_status"]),
-            exact_validation_run=bool(ev_mapped["exact_validation_run"]),
-            validation_summary={
-                "exact_validation_pass": ev_mapped.get("exact_validation_pass"),
-                "reason": ev_mapped.get("reason"),
-                "engine": dict(ev_raw) if ev_raw else {},
-            },
-        )
-
-        coverage = dict(
-            (aggregated.get("evidence_summary") or {}).get("coverage_summary")
-            or (aggregated.get("technical_details") or {}).get("coverage_summary")
-            or {}
-        )
-        coverage["validation_status"] = ev_mapped["validation_status"]
-        coverage["exact_validation_run"] = bool(ev_mapped["exact_validation_run"])
-        coverage["exact_validation_pass"] = ev_mapped.get("exact_validation_pass")
-        if scan_type == SCAN_TYPE_DEEP:
-            coverage["frontier_empty"] = bool(frontier_empty)
-            coverage["bfs_frontier_empty"] = bool(frontier_empty)
-
-        # Journeys completed convenience field (G-066).
-        journeys = list(data.get("journey_results") or [])
-        coverage["journeys_completed"] = sum(
-            1
-            for row in journeys
-            if isinstance(row, dict)
-            and str(row.get("state") or row.get("status") or "").lower() == "completed"
-        )
-
-        if scan_type == SCAN_TYPE_DEEP:
-            gate = evaluate_deep_scan_gate(coverage)
-        elif scan_type == SCAN_TYPE_PAGE:
-            gate = evaluate_page_scan_gate(coverage)
-        else:
-            gate = {
-                "status": "partial",
-                "reason_code": "unsupported_scan_type",
-                "user_message": "Unsupported scan type for verification gate.",
-                "technical_details": {},
-            }
-
-        completeness_status = str(gate.get("status") or coverage.get("completeness_status") or "partial")
-        coverage["completeness_status"] = completeness_status
-        coverage["completeness_gate"] = {
-            "reason_code": gate.get("reason_code"),
-            "user_message": gate.get("user_message"),
-            "technical_details": gate.get("technical_details") or {},
+            ev_raw = {"status": "failed", "hard_fail": True, "error": str(exc)[:300]}
+    elif run_ev and not has_evidence:
+        ev_mapped = {
+            "validation_status": "not_run",
+            "exact_validation_run": False,
+            "exact_validation_pass": None,
+            "reason": "no_runtime_evidence",
         }
 
-        technical_out = dict(aggregated.get("technical_details") or {})
-        technical_out["scan_type"] = scan_type
-        technical_out["coverage_summary"] = coverage
-        technical_out["validation_summary"] = dict(
-            technical_out.get("validation_summary") or {}
-        )
-        technical_out["verification_spine"] = {
-            "aggregator": True,
-            "exact_validation": bool(ev_mapped["exact_validation_run"]),
-            "gate_status": completeness_status,
-            "gate_reason": gate.get("reason_code"),
+    aggregated = aggregate_runtime_audit_result(
+        data,
+        scan_type=scan_type,
+        validation_status=str(ev_mapped["validation_status"]),
+        exact_validation_run=bool(ev_mapped["exact_validation_run"]),
+        validation_summary={
+            "exact_validation_pass": ev_mapped.get("exact_validation_pass"),
+            "reason": ev_mapped.get("reason"),
+            "engine": dict(ev_raw) if ev_raw else {},
+        },
+    )
+
+    coverage = dict(
+        (aggregated.get("evidence_summary") or {}).get("coverage_summary")
+        or (aggregated.get("technical_details") or {}).get("coverage_summary")
+        or {}
+    )
+    coverage["validation_status"] = ev_mapped["validation_status"]
+    coverage["exact_validation_run"] = bool(ev_mapped["exact_validation_run"])
+    coverage["exact_validation_pass"] = ev_mapped.get("exact_validation_pass")
+    if scan_type == SCAN_TYPE_DEEP:
+        coverage["frontier_empty"] = bool(frontier_empty)
+        coverage["bfs_frontier_empty"] = bool(frontier_empty)
+
+    # Journeys completed convenience field (G-066).
+    journeys = list(data.get("journey_results") or [])
+    coverage["journeys_completed"] = sum(
+        1
+        for row in journeys
+        if isinstance(row, dict)
+        and str(row.get("state") or row.get("status") or "").lower() == "completed"
+    )
+
+    if scan_type == SCAN_TYPE_DEEP:
+        gate = evaluate_deep_scan_gate(coverage)
+    elif scan_type == SCAN_TYPE_PAGE:
+        gate = evaluate_page_scan_gate(coverage)
+    else:
+        gate = {
+            "status": "partial",
+            "reason_code": "unsupported_scan_type",
+            "user_message": "Unsupported scan type for verification gate.",
+            "technical_details": {},
         }
 
-        evidence_out = dict(aggregated.get("evidence_summary") or {})
-        evidence_out["scan_type"] = scan_type
-        evidence_out["coverage_summary"] = coverage
-        evidence_out["completeness_status"] = completeness_status
-        evidence_out["validation_status"] = ev_mapped["validation_status"]
-        evidence_out["exact_validation_run"] = bool(ev_mapped["exact_validation_run"])
-        evidence_out["exact_validation_pass"] = ev_mapped.get("exact_validation_pass")
-        from core.audit.coverage.stamp import apply_classic_page_count_fields
+    completeness_status = str(gate.get("status") or coverage.get("completeness_status") or "partial")
+    coverage["completeness_status"] = completeness_status
+    coverage["completeness_gate"] = {
+        "reason_code": gate.get("reason_code"),
+        "user_message": gate.get("user_message"),
+        "technical_details": gate.get("technical_details") or {},
+    }
 
-        declared_pages = int(coverage.get("urls_declared") or 0) or len(
-            list(technical_out.get("requested_urls") or [])
+    technical_out = dict(aggregated.get("technical_details") or {})
+    technical_out["scan_type"] = scan_type
+    technical_out["coverage_summary"] = coverage
+    technical_out["validation_summary"] = dict(
+        technical_out.get("validation_summary") or {}
+    )
+    technical_out["verification_spine"] = {
+        "aggregator": True,
+        "exact_validation": bool(ev_mapped["exact_validation_run"]),
+        "gate_status": completeness_status,
+        "gate_reason": gate.get("reason_code"),
+    }
+
+    evidence_out = dict(aggregated.get("evidence_summary") or {})
+    evidence_out["scan_type"] = scan_type
+    evidence_out["coverage_summary"] = coverage
+    evidence_out["completeness_status"] = completeness_status
+    evidence_out["validation_status"] = ev_mapped["validation_status"]
+    evidence_out["exact_validation_run"] = bool(ev_mapped["exact_validation_run"])
+    evidence_out["exact_validation_pass"] = ev_mapped.get("exact_validation_pass")
+    from core.audit.coverage.stamp import apply_classic_page_count_fields
+
+    declared_pages = int(coverage.get("urls_declared") or 0) or len(
+        list(technical_out.get("requested_urls") or [])
+    )
+    apply_classic_page_count_fields(
+        evidence_out,
+        declared=declared_pages,
+        checked=int(coverage.get("urls_checked") or coverage.get("urls_completed") or 0),
+        failed=int(coverage.get("urls_failed") or 0),
+    )
+    evidence_out.pop("live_partial", None)
+
+    scenario_rows = list(data.get("scenario_results") or [])
+
+    # --- Phase C: persist terminal fields + scenario rows on a fresh session ---
+    with get_db_session() as session:
+        audit = _load_audit_for_finish(
+            session, audit_id=resolved_audit_id, audit_session_id=audit_session_id
         )
-        apply_classic_page_count_fields(
-            evidence_out,
-            declared=declared_pages,
-            checked=int(coverage.get("urls_checked") or coverage.get("urls_completed") or 0),
-            failed=int(coverage.get("urls_failed") or 0),
-        )
-        evidence_out.pop("live_partial", None)
+        if audit is None:
+            return {"ok": False, "reason": "audit_not_found"}
 
         # Do NOT assign dicts to audit.scenario_results — that attribute is a SQLAlchemy
         # Relationship[AnalyticsPresenceScenarioDB]. Persist durable rows via
@@ -584,7 +642,6 @@ async def finish_runtime_verification(
         audit.evidence_summary = evidence_out
         flag_modified(audit, "evidence_summary")
 
-        scenario_rows = list(data.get("scenario_results") or [])
         terminal = apply_terminal_audit_fields(
             audit,
             scenarios=scenario_rows,
@@ -616,7 +673,7 @@ async def finish_runtime_verification(
         payload = {
             "ok": True,
             "audit_session_id": audit_session_id,
-            "audit_id": audit_id,
+            "audit_id": int(audit.id),
             "scan_type": scan_type,
             "completeness_status": completeness_status,
             "validation_status": ev_mapped["validation_status"],

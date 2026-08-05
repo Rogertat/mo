@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -102,6 +103,7 @@ async def run_cdp_bfs_discovery(
     audit_session_id: Optional[str] = None,
     seed_urls: Optional[Sequence[str]] = None,
     frontier: Optional[DiscoveryFrontier] = None,
+    progress_callback: Optional[Any] = None,
 ) -> DiscoveryResult:
     """Rendered BFS discovery via nodriver with frontier dispositions."""
     from core.browser.cdp_browser_supervisor import CdpBrowserSupervisor
@@ -138,9 +140,59 @@ async def run_cdp_bfs_discovery(
     lease = await supervisor.checkout()
     tab = None
     failed_reasons: Dict[str, str] = {}
+    last_progress_count = 0
+    last_progress_mono = 0.0
     try:
         tab = await supervisor.open_tab(lease, "about:blank")
         visited = 0
+
+        async def _emit_progress(*, force: bool = False) -> None:
+            nonlocal last_progress_count, last_progress_mono
+            snap = fr.snapshot()
+            found = len(snap.discovered) or max(1, visited)
+            now = time.monotonic()
+            due_time = (now - last_progress_mono) >= 5.0
+            due_count = found - last_progress_count >= 3
+            if not force and not due_time and not due_count and visited > 0:
+                return
+            last_progress_mono = now
+            last_progress_count = found
+            activity = f"Discovering URLs… {found} found"
+            urls_sample = list(snap.discovered[: min(found, 100)]) or [seed]
+            if progress_callback is not None:
+                try:
+                    result = progress_callback(
+                        found=found,
+                        pages_crawled=visited,
+                        activity=activity,
+                        urls=urls_sample,
+                    )
+                    if asyncio.iscoroutine(result):
+                        await result
+                except Exception as prog_err:
+                    logger.debug("CDP discovery progress callback failed: %s", prog_err)
+            if audit_session_id:
+                try:
+                    from core.realtime.websocket_manager import websocket_manager
+
+                    await websocket_manager.send_audit_status_update(
+                        audit_session_id,
+                        {
+                            "status": "RUNNING",
+                            "progress_percentage": 0,
+                            "current_activity": activity,
+                            "url": entry_url,
+                            "total_urls": found,
+                            "completed_urls": 0,
+                            "discovered_urls": found,
+                            "pages_crawled": visited,
+                        },
+                    )
+                except Exception as ws_err:
+                    logger.debug("CDP discovery progress websocket failed: %s", ws_err)
+
+        await _emit_progress(force=True)
+
         while visited < limit:
             if fr.is_cancelled():
                 break
@@ -171,6 +223,7 @@ async def run_cdp_bfs_discovery(
                 )
                 fr.enqueue(eligible)
                 fr.mark_visited(current)
+                await _emit_progress()
                 if supervisor.should_recycle(lease):
                     lease = await supervisor.recycle_if_needed(lease)
                     tab = await supervisor.open_tab(lease, "about:blank")
@@ -186,6 +239,7 @@ async def run_cdp_bfs_discovery(
                     )
                 failed_reasons[current] = f"nav_timeout:{nav_timeout}"
                 fr.mark_failed(current, str(nav_timeout))
+                await _emit_progress()
                 continue
             except Exception as page_err:
                 logger.warning("CDP BFS failed on %s: %s", current, page_err)
@@ -200,10 +254,12 @@ async def run_cdp_bfs_discovery(
                     tab = await supervisor.open_tab(lease, "about:blank")
                 except Exception:
                     pass
+                await _emit_progress()
                 continue
 
         snap = fr.snapshot()
         ordered = snap.discovered[:limit] or [seed]
+        await _emit_progress(force=True)
         if audit_logger is not None:
             audit_logger.info(
                 f"CDP BFS discovery finished: {len(ordered)} URL(s) from {entry_url} "
@@ -248,6 +304,7 @@ async def discover_urls_cdp_bfs(
     audit_session_id: Optional[str] = None,
     seed_urls: Optional[Sequence[str]] = None,
     frontier: Optional[DiscoveryFrontier] = None,
+    progress_callback: Optional[Any] = None,
 ) -> list[str]:
     """Rendered BFS discovery via nodriver. Returns normalized eligible URLs.
 
@@ -263,5 +320,6 @@ async def discover_urls_cdp_bfs(
         audit_session_id=audit_session_id,
         seed_urls=seed_urls,
         frontier=frontier,
+        progress_callback=progress_callback,
     )
     return list(result.urls)

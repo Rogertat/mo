@@ -81,6 +81,136 @@ def apply_classic_page_count_fields(
     return evidence
 
 
+def stamp_live_progress_counters(
+    *,
+    audit_id: Optional[int],
+    audit_session_id: str,
+    total_urls: int,
+    completed_urls: int = 0,
+    current_activity: Optional[str] = None,
+    scan_type: Optional[str] = None,
+    discovery_in_progress: bool = False,
+    discovered_urls: Optional[list[str]] = None,
+    discovery_source: Optional[str] = None,
+) -> bool:
+    """Persist mid-run counters the status/live UI reads from the audit row.
+
+    Deep Scan discovery historically left ``evidence_summary`` empty until the
+    orchestrator seeded URLs after crawl completion — scheduled runs looked
+    frozen at 0 / "Resolving unique page count". Call this during discovery
+    (and early Page Scan start) so polls see ``total_urls`` / ``completed_urls``.
+    """
+    if not audit_session_id and not audit_id:
+        return False
+    total_n = max(0, _as_int(total_urls, 0))
+    completed_n = max(0, _as_int(completed_urls, 0))
+    if total_n <= 0 and not discovery_in_progress:
+        return False
+    # Always expose at least the seed page while discovery is starting.
+    if total_n <= 0:
+        total_n = 1
+    try:
+        from sqlalchemy.orm.attributes import flag_modified
+        from sqlmodel import select
+
+        from database import get_db_session
+        from models import AnalyticsPresenceAuditDB
+
+        with get_db_session() as session:
+            audit = None
+            if audit_id:
+                audit = session.get(AnalyticsPresenceAuditDB, int(audit_id))
+            if audit is None and audit_session_id:
+                audit = session.exec(
+                    select(AnalyticsPresenceAuditDB).where(
+                        AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                    )
+                ).first()
+            if audit is None:
+                return False
+            if str(getattr(audit, "overall_status", "") or "").upper() == "CANCELLED":
+                return False
+
+            evidence = dict(audit.evidence_summary or {})
+            # Never shrink a larger total already seeded by the orchestrator.
+            prev_total = _as_int(evidence.get("total_urls"), 0)
+            if prev_total > total_n and not discovery_in_progress:
+                total_n = prev_total
+            elif discovery_in_progress and prev_total > total_n:
+                # Discovery may still grow; keep the max seen so far.
+                total_n = max(prev_total, total_n)
+
+            prev_completed = _as_int(evidence.get("completed_urls"), 0)
+            if not discovery_in_progress:
+                completed_n = max(prev_completed, completed_n)
+            # During discovery, completed_urls stays at diagnosis progress (usually 0).
+
+            evidence["total_urls"] = total_n
+            evidence["completed_urls"] = completed_n
+            evidence["live_partial"] = True
+            evidence["urls_discovered"] = total_n
+            evidence["discovered_urls"] = total_n
+            if current_activity:
+                evidence["current_activity"] = current_activity
+            if scan_type:
+                evidence["scan_type"] = scan_type
+            if discovery_source:
+                evidence["discovery_source"] = discovery_source
+            if discovery_in_progress:
+                evidence["discovery_in_progress"] = True
+            else:
+                evidence.pop("discovery_in_progress", None)
+            apply_classic_page_count_fields(
+                evidence,
+                declared=total_n,
+                checked=completed_n if not discovery_in_progress else None,
+            )
+            audit.evidence_summary = evidence
+            flag_modified(audit, "evidence_summary")
+
+            technical = dict(audit.technical_details or {})
+            technical["live_partial"] = True
+            if scan_type:
+                technical["scan_type"] = scan_type
+            if discovery_source:
+                technical["discovery_source"] = discovery_source
+            technical["discovery_in_progress"] = bool(discovery_in_progress)
+            if discovered_urls:
+                ordered: list[str] = []
+                seen: set[str] = set()
+                for raw in discovered_urls:
+                    url = str(raw or "").strip()
+                    if not url or url in seen:
+                        continue
+                    seen.add(url)
+                    ordered.append(url)
+                    if len(ordered) >= 500:
+                        break
+                if ordered:
+                    technical["requested_urls"] = ordered
+                    technical["multi_url_analysis"] = len(ordered) > 1
+            audit.technical_details = technical
+            flag_modified(audit, "technical_details")
+
+            # Clear scheduler placeholder once real progress is flowing.
+            recs = list(getattr(audit, "recommendations", None) or [])
+            if recs == ["Scheduled audit in progress..."]:
+                audit.recommendations = [
+                    current_activity or "Discovering pages for scheduled audit..."
+                ]
+
+            session.add(audit)
+            session.commit()
+            return True
+    except Exception as exc:
+        logger.warning(
+            "Failed to stamp live progress counters for session=%s: %s",
+            audit_session_id,
+            exc,
+        )
+        return False
+
+
 def stamp_runtime_scan_metadata(
     *,
     audit_id: Optional[int],

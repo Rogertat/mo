@@ -167,6 +167,40 @@ def test_reader_fallback_for_legacy_audits():
 
 
 @pytest.mark.unit
+def test_list_page_collections_avoids_sql_order_by_on_json_blobs():
+    """MySQL 1038: ORDER BY while selecting large JSON blows sort buffer.
+
+    Production page-scan finish failed with OperationalError 1038 when reading
+    audit_page_collections (scenarios_json ~250KB) with ORDER BY id.
+    """
+    from core.audit.page_collections import list_page_collections
+
+    captured = {}
+
+    class _Result:
+        def all(self):
+            return [
+                SimpleNamespace(id=2, source_url="b"),
+                SimpleNamespace(id=1, source_url="a"),
+            ]
+
+    class _Sess:
+        def exec(self, statement):
+            captured["statement"] = statement
+            return _Result()
+
+    with patch(
+        "core.audit.page_collections.ensure_audit_page_collections_table",
+        lambda engine=None: None,
+    ):
+        rows = list_page_collections(_Sess(), audit_id=914)
+
+    sql = str(captured["statement"]).lower()
+    assert "order by" not in sql
+    assert [r.id for r in rows] == [1, 2]
+
+
+@pytest.mark.unit
 def test_legacy_dict_shape_from_rows():
     rows = [
         SimpleNamespace(

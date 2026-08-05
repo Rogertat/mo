@@ -59,6 +59,48 @@ class DeepScanService:
         inventory_seeds = list(getattr(request, "inventory_seeds", None) or [])
         journeys = list(getattr(request, "journeys", None) or [])
 
+        # Stamp counters immediately so scheduled/in-process Deep Scans do not sit
+        # at empty evidence_summary while CDP/HTTP discovery runs (UI frozen at 0).
+        from core.audit.coverage.stamp import stamp_live_progress_counters
+
+        runtime_session.stamp_request_metadata(
+            journeys=journeys,
+            inventory_seeds=inventory_seeds,
+            discovery_source="pending_discovery",
+        )
+        stamp_live_progress_counters(
+            audit_id=audit_id,
+            audit_session_id=audit_session_id,
+            total_urls=1,
+            completed_urls=0,
+            current_activity="Discovering URLs…",
+            scan_type=SCAN_TYPE_DEEP,
+            discovery_in_progress=True,
+            discovered_urls=[target_url],
+            discovery_source="pending_discovery",
+        )
+
+        async def _on_discovery_progress(**kwargs: object) -> None:
+            found = int(kwargs.get("found") or 0)  # type: ignore[arg-type]
+            activity = str(kwargs.get("activity") or f"Discovering URLs… {found} found")
+            urls = kwargs.get("urls")
+            url_list = (
+                [str(u) for u in urls if str(u or "").strip()]  # type: ignore[union-attr]
+                if isinstance(urls, (list, tuple))
+                else [target_url]
+            )
+            stamp_live_progress_counters(
+                audit_id=audit_id,
+                audit_session_id=audit_session_id,
+                total_urls=max(1, found),
+                completed_urls=0,
+                current_activity=activity,
+                scan_type=SCAN_TYPE_DEEP,
+                discovery_in_progress=True,
+                discovered_urls=url_list or [target_url],
+                discovery_source="cdp_bfs",
+            )
+
         service = AuditOrchestrator()
         audit_type_val = getattr(request, "audit_type", None) or "launch"
         discovery_mode = (
@@ -122,6 +164,7 @@ class DeepScanService:
                     audit_session_id=audit_session_id,
                     seed_urls=frontier_seeds or None,
                     requested_page_target=requested_page_target,
+                    progress_callback=_on_discovery_progress,
                 )
                 if discovery.urls:
                     reconciled = reconcile_inventory(
@@ -157,6 +200,17 @@ class DeepScanService:
                         excluded_urls=discovery.excluded,
                         discovery_source=discovery_source,
                     )
+                    stamp_live_progress_counters(
+                        audit_id=audit_id,
+                        audit_session_id=audit_session_id,
+                        total_urls=len(urls_for_audit),
+                        completed_urls=0,
+                        current_activity=f"Discovery complete — {len(urls_for_audit)} pages queued",
+                        scan_type=SCAN_TYPE_DEEP,
+                        discovery_in_progress=False,
+                        discovered_urls=list(urls_for_audit),
+                        discovery_source=discovery_source,
+                    )
                     logger.info(
                         "Deep Scan using CDP BFS discovery: %s URL(s) frontier_empty=%s",
                         len(urls_for_audit),
@@ -168,6 +222,17 @@ class DeepScanService:
                 )
                 urls_for_audit = None
                 discovery_source = "legacy_http_crawler_fallback"
+                stamp_live_progress_counters(
+                    audit_id=audit_id,
+                    audit_session_id=audit_session_id,
+                    total_urls=1,
+                    completed_urls=0,
+                    current_activity="Discovering URLs (legacy crawler)…",
+                    scan_type=SCAN_TYPE_DEEP,
+                    discovery_in_progress=True,
+                    discovered_urls=[target_url],
+                    discovery_source=discovery_source,
+                )
 
         # Phase 4: durable Celery cutover when enabled — enqueue and return.
         # Legacy in-process orchestrator remains the fallback.

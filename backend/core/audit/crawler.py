@@ -528,6 +528,8 @@ async def crawl_page(
                         "progress_percentage": 0,
                         "current_activity": activity,
                         "url": url,
+                        "total_urls": found,
+                        "completed_urls": 0,
                         "discovered_urls": found,
                         "pages_crawled": pages_crawled,
                         "discovery_truncated": discovery_truncated,

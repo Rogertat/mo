@@ -107,6 +107,13 @@ def list_page_collections(
     offset: int = 0,
     limit: Optional[int] = None,
 ) -> List[Any]:
+    """Load page-collection rows for an audit.
+
+    Do **not** ``ORDER BY`` large JSON columns on MySQL: selecting
+    ``scenarios_json`` / ``inventory_json`` with ``ORDER BY id`` forces a filesort
+    of the blob payload and raises OperationalError 1038 (out of sort memory) on
+    constrained servers. Sort ids in Python after fetch instead.
+    """
     from sqlmodel import select
 
     from models.analytics_presence import AuditPageCollectionDB
@@ -121,12 +128,12 @@ def list_page_collections(
         )
     if source_url:
         stmt = stmt.where(AuditPageCollectionDB.source_url == str(source_url).strip())
-    stmt = stmt.order_by(AuditPageCollectionDB.id)
-    if offset:
-        stmt = stmt.offset(int(offset))
-    if limit is not None:
-        stmt = stmt.limit(int(limit))
-    return list(session.exec(stmt).all())
+    rows = list(session.exec(stmt).all())
+    rows.sort(key=lambda row: int(getattr(row, "id", 0) or 0))
+    if offset or limit is not None:
+        end = None if limit is None else int(offset) + int(limit)
+        rows = rows[int(offset) : end]
+    return rows
 
 
 def aggregate_inventory_from_rows(

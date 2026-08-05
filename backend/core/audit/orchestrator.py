@@ -697,6 +697,41 @@ class ComprehensiveAuditService:
 
             from core.audit.interaction_scope import InteractionScopeRunner
 
+            async def _stamp_http_discovery_progress(**kwargs) -> None:
+                """Persist mid-crawl counters for status polling (legacy HTTP discovery)."""
+                try:
+                    from core.audit.coverage.stamp import stamp_live_progress_counters
+
+                    found = int(kwargs.get("found") or 0)
+                    activity = str(
+                        kwargs.get("activity")
+                        or f"Discovering URLs… {found} found"
+                    )
+                    stamp_live_progress_counters(
+                        audit_id=audit_id,
+                        audit_session_id=audit_session_id,
+                        total_urls=max(1, found),
+                        completed_urls=0,
+                        current_activity=activity,
+                        discovery_in_progress=True,
+                        discovered_urls=[url],
+                        discovery_source="legacy_http_crawler",
+                    )
+                    audit_logger.info(
+                        activity,
+                        {
+                            "event": "discovery_progress",
+                            "total_urls": max(1, found),
+                            "completed_urls": 0,
+                            "discovered_urls": max(1, found),
+                            "unique_urls": max(1, found),
+                            "current_activity": activity,
+                        },
+                    )
+                except Exception as stamp_err:
+                    logger.debug(
+                        "HTTP discovery progress stamp failed: %s", stamp_err
+                    )
             scope_runner = (
                 InteractionScopeRunner(interaction_scope)
                 if interaction_scope
@@ -785,6 +820,7 @@ class ComprehensiveAuditService:
                                 audit_logger=audit_logger,
                                 max_links=discovery_limit,
                                 audit_session_id=audit_session_id,
+                                progress_callback=_stamp_http_discovery_progress,
                             )
                             if getattr(discovered_urls, "discovery_truncated", False):
                                 url_selection_meta["discovery_truncated"] = True
@@ -865,6 +901,7 @@ class ComprehensiveAuditService:
                         audit_logger=audit_logger,
                         max_links=discovery_limit,
                         audit_session_id=audit_session_id,
+                        progress_callback=_stamp_http_discovery_progress,
                     )
                     if getattr(discovered_urls, "discovery_truncated", False):
                         url_selection_meta["discovery_truncated"] = True

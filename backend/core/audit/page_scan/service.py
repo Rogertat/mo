@@ -351,10 +351,31 @@ class PageScanService:
                 )
                 from core.audit.coverage.stamp import apply_classic_page_count_fields
 
+                declared = len(requested_urls) if requested_urls else 1
+                completed = 0
+                if page_outcomes is not None:
+                    completed = sum(
+                        1
+                        for outcome in page_outcomes
+                        if isinstance(outcome, dict)
+                        and not outcome.get("cancelled")
+                        and outcome.get("collection") is not None
+                    )
+                evidence["total_urls"] = declared
+                evidence["completed_urls"] = completed if finished else completed
+                evidence["live_partial"] = not finished
+                evidence["urls_discovered"] = declared
                 apply_classic_page_count_fields(
                     evidence,
-                    declared=len(requested_urls) if requested_urls else 1,
+                    declared=declared,
+                    checked=completed if finished else None,
                 )
+                if not finished:
+                    evidence["current_activity"] = (
+                        f"Checking pages… {completed} of {declared} completed"
+                        if completed
+                        else f"Checking {declared} selected page{'s' if declared != 1 else ''}…"
+                    )
                 audit.evidence_summary = evidence
                 flag_modified(audit, "evidence_summary")
                 session.add(audit)

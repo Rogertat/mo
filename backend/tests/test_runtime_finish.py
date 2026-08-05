@@ -153,6 +153,199 @@ def test_scenario_rows_as_dicts_normalizes_orm_like_rows():
     assert rows[1]["scenario_id"] == "s2"
 
 
+def test_build_audit_data_from_row_uses_caller_session_not_nested():
+    """Finish must not open a nested DB session while one is already held.
+
+    Nested checkout was failing with OperationalError on MySQL wait_timeout=60
+    hosts; the error was swallowed and finish proceeded with zero scenarios.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    page_row = MagicMock()
+    page_row.source_url = "https://example.com/"
+    page_row.scenarios_json = [
+        {
+            "scenario_id": "cta_1",
+            "scenario_title": "CTA",
+            "status": "PASS",
+            "interaction_filter_key": "button_click",
+            "source_url": "https://example.com/",
+        }
+    ]
+    page_row.inventory_json = [
+        {"discovery_id": "a", "interaction_filter_key": "button_click"}
+    ]
+    page_row.status = "completed"
+    page_row.scenario_count = 1
+    page_row.passed_count = 1
+    page_row.failed_count = 0
+
+    caller_session = MagicMock()
+    audit = MagicMock()
+    audit.id = 914
+    audit.audit_session_id = "audit_nested_guard"
+    audit.project_id = 1
+    audit.overall_status = "RUNNING"
+    audit.health_score = 0
+    audit.scenario_results = None
+    # Phase 12 storage: no legacy blob — collections live only in the table.
+    audit.technical_details = {
+        "requested_urls": ["https://example.com/"],
+        "page_collections_storage": "audit_page_collections",
+    }
+    audit.evidence_summary = {}
+
+    def _boom_nested():
+        raise OperationalError("SELECT 1", {}, Exception("MySQL server has gone away"))
+
+    with patch(
+        "core.audit.page_collections.list_page_collections",
+        return_value=[page_row],
+    ) as list_rows, patch(
+        "database.get_db_session",
+        side_effect=_boom_nested,
+    ):
+        data = build_audit_data_from_row(audit, session=caller_session)
+
+    list_rows.assert_called_once()
+    assert list_rows.call_args.args[0] is caller_session
+    assert len(data["scenario_results"]) == 1
+    assert data["scenario_results"][0]["interaction_filter_key"] == "button_click"
+    assert len(data["discovered_interactions"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_finish_runtime_verification_persists_page_collection_scenarios():
+    """Behavioral: page-scan finish must copy audit_page_collections → scenario rows.
+
+    Reproduces audit 914: collections had 138 scenarios but finish left
+    analytics_presence_scenarios empty. Root causes were (1) nested DB session
+    during finish and (2) MySQL OperationalError 1038 when SELECT … ORDER BY
+    included large scenarios_json blobs — both swallowed, yielding health_score 0.
+    """
+    from sqlalchemy.exc import OperationalError
+
+    from core.audit.aggregation import runtime_finish as mod
+
+    page_row = MagicMock()
+    page_row.source_url = "https://citibank.com.sg/"
+    page_row.scenarios_json = [
+        {
+            "scenario_id": "cdp_aep_websdk_page_load",
+            "scenario_title": "Page Load",
+            "status": "PASS",
+            "interaction_filter_key": "page_load",
+            "source_url": "https://citibank.com.sg/",
+            "details": "Page load beacon observed",
+        },
+        {
+            "scenario_id": "cdp_aep_websdk_button_click_1",
+            "scenario_title": "Button click",
+            "status": "FAIL",
+            "interaction_filter_key": "button_click",
+            "source_url": "https://citibank.com.sg/",
+            "details": "No click beacon",
+        },
+    ]
+    page_row.inventory_json = [
+        {"discovery_id": "inv-1", "interaction_filter_key": "button_click"}
+    ]
+    page_row.status = "completed"
+    page_row.scenario_count = 2
+    page_row.passed_count = 1
+    page_row.failed_count = 1
+
+    audit = MagicMock()
+    audit.id = 914
+    audit.project_id = 724
+    audit.audit_session_id = "audit_bc50a89a-nested"
+    audit.overall_status = "RUNNING"
+    audit.health_score = 0
+    audit.recommendations = ["Audit in progress..."]
+    audit.technical_details = {
+        "requested_urls": ["https://citibank.com.sg/"],
+        "successful_urls": ["https://citibank.com.sg/"],
+        "page_collections_storage": "audit_page_collections",
+    }
+    audit.evidence_summary = {}
+    audit.scenario_results = None
+
+    open_sessions = {"count": 0}
+    persisted: list = []
+
+    class _Session:
+        def get(self, *_a, **_k):
+            return audit
+
+        def exec(self, *_a, **_k):
+            return MagicMock(all=MagicMock(return_value=[]), first=MagicMock(return_value=audit))
+
+        def add(self, obj):
+            persisted.append(obj)
+
+        def delete(self, _obj):
+            return None
+
+        def commit(self):
+            return None
+
+    class _CM:
+        def __enter__(self):
+            open_sessions["count"] += 1
+            if open_sessions["count"] > 1:
+                raise OperationalError(
+                    "SELECT 1",
+                    {},
+                    Exception("MySQL server has gone away"),
+                )
+            return _Session()
+
+        def __exit__(self, *_a):
+            open_sessions["count"] = max(0, open_sessions["count"] - 1)
+            return False
+
+    async def fake_ev(**_kwargs):
+        # Prove no DB session is held across ExactValidation await.
+        assert open_sessions["count"] == 0
+        return {
+            "status": "passed",
+            "exact_validation_run": True,
+            "result": {"failed_pages": 0},
+        }
+
+    with patch("database.get_db_session", side_effect=lambda: _CM()), patch(
+        "core.audit.page_collections.list_page_collections",
+        return_value=[page_row],
+    ), patch(
+        "core.audit.aggregation.exact_validation_adapter.run_exact_validation_from_runtime",
+        new=fake_ev,
+    ), patch.object(mod, "_emit_audit_completed_once"), patch(
+        "core.audit.aggregation.runtime_finish.calculate_weighted_health_score",
+        return_value={"health_score": 55, "category_scores": {}},
+    ), patch("sqlalchemy.orm.attributes.flag_modified"):
+        result = await mod.finish_runtime_verification(
+            audit_id=914,
+            audit_session_id="audit_bc50a89a-nested",
+            scan_type="page_scan",
+            project_id=724,
+            run_ev=True,
+            emit_websocket=True,
+            frontier_empty=True,
+        )
+
+    assert result["ok"] is True
+    assert result["health_score"] == 55
+    assert audit.overall_status != "RUNNING"
+    # Scenario ORM rows must be written (not left empty like the production bug).
+    scenario_adds = [
+        row
+        for row in persisted
+        if getattr(row, "scenario_id", None)
+        in {"cdp_aep_websdk_page_load", "cdp_aep_websdk_button_click_1"}
+    ]
+    assert len(scenario_adds) == 2
+
+
 @pytest.mark.asyncio
 async def test_finish_runtime_verification_stamps_validation_and_gate(monkeypatch):
     from core.audit.aggregation import runtime_finish as mod
