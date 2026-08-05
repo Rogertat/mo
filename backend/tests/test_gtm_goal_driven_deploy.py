@@ -235,6 +235,99 @@ def test_gtm_scroll_event_definition_uses_scroll_source_datalayer_push():
     assert ensured[0]["parameters"]["percent_scrolled"] == "percent_scrolled"
 
 
+def test_gtm_click_source_inject_uses_css_selector_like_launch():
+    from core.platform.gtm.heal_executor import (
+        _collect_gtm_click_inject_specs,
+        _ensure_gtm_click_link_parameters,
+        _gtm_click_source_html,
+        _is_gtm_click_event_definition,
+    )
+
+    event_def = {
+        "event_name": "cta_click",
+        "parameters": {},
+    }
+    assert _is_gtm_click_event_definition(
+        {"event_name": "cta_click", "parameters": {"link_text": "link_text"}}
+    )
+    ensured = _ensure_gtm_click_link_parameters([event_def])
+    assert ensured[0]["parameters"]["link_text"] == "link_text"
+    assert ensured[0]["parameters"]["link_url"] == "link_url"
+
+    heal_rows = [
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": "cta_click",
+                "interaction_filter_key": "click_to_top",
+                "dimension_mappings": [
+                    {"name": "Link Text", "data_layer_path": "link_text"},
+                    {"name": "Link URL", "data_layer_path": "link_url"},
+                ],
+            },
+            "element_metadata": {},
+        }
+    ]
+    specs = _collect_gtm_click_inject_specs(heal_rows, ensured)
+    assert len(specs) == 1
+    assert specs[0]["event_name"] == "cta_click"
+    assert any(".back-to-top" in s or "scroll-to-top" in s for s in specs[0]["selectors"])
+    assert any('a[href="#"]' in s or 'a[href="#top"]' in s for s in specs[0]["selectors"])
+
+    html = _gtm_click_source_html(
+        "cta_click",
+        specs[0]["selectors"],
+        text_key="link_text",
+        url_key="link_url",
+    )
+    assert 'var eventName = "cta_click"' in html
+    assert "document.addEventListener('click'" in html
+    assert "window.dataLayer.push(payload)" in html
+    assert ".back-to-top" in html or "scroll-to-top" in html
+
+
+def test_gtm_click_source_inject_uses_element_metadata_selector():
+    from core.platform.gtm.heal_executor import _collect_gtm_click_inject_specs
+
+    heal_rows = [
+        {
+            "expected_contract": {
+                "datalayer_event_name": "cta_click",
+                "interaction_filter_key": "button_click",
+            },
+            "element_metadata": {
+                "selector": "a.hero-cta",
+                "selector_unique": True,
+            },
+        }
+    ]
+    specs = _collect_gtm_click_inject_specs(
+        heal_rows,
+        [{"event_name": "cta_click", "parameters": {"link_text": "link_text"}}],
+    )
+    assert len(specs) == 1
+    assert specs[0]["selectors"] == ["a.hero-cta"]
+
+
+def test_gtm_click_source_skips_scroll_heal_rows():
+    from core.platform.gtm.heal_executor import _collect_gtm_click_inject_specs
+
+    heal_rows = [
+        {
+            "expected_contract": {
+                "datalayer_event_name": "scroll",
+                "interaction_filter_key": "scroll",
+            },
+            "element_metadata": {"selector": ".scroll-area"},
+        }
+    ]
+    specs = _collect_gtm_click_inject_specs(
+        heal_rows,
+        [{"event_name": "scroll", "parameters": {"percent_scrolled": "percent_scrolled"}}],
+    )
+    assert specs == []
+
+
 def test_build_gtm_event_definitions_from_heal_rows_scroll_fallback_event_name():
     from core.platform.gtm.deploy_catalog import build_gtm_event_definitions_from_heal_rows
 
