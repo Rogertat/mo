@@ -1,0 +1,1377 @@
+import { test, expect, type Page, type Route } from "@playwright/test"
+import { buildTestJwt, TEST_USER } from "./fixtures/auth"
+import { mockVendorApis } from "./fixtures/vendor-api"
+
+/**
+ * Domain 04 — Audit `/audit` (sections A Dashboard + B Start wizard).
+ * Mocks backend HTTP; no live CDP / vendor calls.
+ */
+
+type AuditMockOptions = {
+  role?: "admin" | "editor" | "viewer"
+  runFail?: boolean
+  /** PUT /projects/:id returns 409 duplicate domain+tool conflict. */
+  conflictOnUpdate?: boolean
+  /**
+   * Add a dashboard-only row whose title is missing from GET /projects so
+   * Audit falls through to Project Selection.
+   */
+  orphanDashboardRow?: boolean
+  /** Progress status reports pages needing retry until retry is posted. */
+  pagesNeedingRetry?: number
+  /** After this many status/session polls, flip session(s) to PASS/COMPLETED. */
+  completeAfterPolls?: number
+  /** Seed active session restore before first navigation. */
+  activeSession?: {
+    auditSessionId: string
+    auditId?: number
+    projectId?: number
+    overall_status?: string
+    auditGroupId?: string
+    auditType?: string
+    auditDepth?: string
+    sessions?: Record<string, { sessionId: string; auditId?: number | null }>
+    activePlatform?: string
+  }
+}
+
+type ActiveSessionSeed = NonNullable<AuditMockOptions["activeSession"]>
+
+const ORPHAN_DASHBOARD_PROJECT: ProjectFixture = {
+  id: 199,
+  title: "Picker Only Site",
+  project_name: "Picker Only Site",
+  project_domain_url: "https://picker-only.example.com/",
+  project_url: "https://picker-only.example.com/",
+  project_analytics_tool: "Adobe Analytics",
+  project_detected_tools: "Adobe Analytics",
+  created_date: "2026-07-05T10:00:00+00:00",
+  audits: [],
+}
+
+const INTERACTION_FILTERS_PAYLOAD = {
+  filter_keys: [
+    {
+      key: "page_load",
+      label: "Page Load",
+      taxonomy_category_key: "navigation",
+      taxonomy_category_label: "Navigation",
+      taxonomy_category_sort_order: 1,
+      is_active: true,
+      sort_order: 1,
+    },
+    {
+      key: "click",
+      label: "Click",
+      taxonomy_category_key: "engagement",
+      taxonomy_category_label: "Engagement",
+      taxonomy_category_sort_order: 2,
+      is_active: true,
+      sort_order: 1,
+    },
+    {
+      key: "form_submit",
+      label: "Form Submit",
+      taxonomy_category_key: "forms",
+      taxonomy_category_label: "Forms",
+      taxonomy_category_sort_order: 3,
+      is_active: true,
+      sort_order: 1,
+    },
+  ],
+}
+
+type ProjectFixture = {
+  id: number
+  title: string
+  project_name: string
+  project_domain_url: string
+  project_url: string
+  project_analytics_tool: string
+  project_detected_tools: string
+  created_date: string
+  audits: Array<Record<string, unknown>>
+}
+
+const PROJECTS: ProjectFixture[] = [
+  {
+    id: 101,
+    title: "Completed Site",
+    project_name: "Completed Site",
+    project_domain_url: "https://completed.example.com/",
+    project_url: "https://completed.example.com/",
+    project_analytics_tool: "Adobe Analytics",
+    project_detected_tools: "Adobe Analytics, Google Tag Manager",
+    created_date: "2026-07-01T10:00:00+00:00",
+    audits: [
+      {
+        id: 1001,
+        audit_session_id: "sess-completed-101",
+        overall_status: "PASS",
+        status: "COMPLETED",
+        health_score: 88,
+        created_date: "2026-07-20T10:00:00+00:00",
+        technical_details: { audit_type: "launch", scan_type: "tag_scan" },
+      },
+    ],
+  },
+  {
+    id: 102,
+    title: "Yet To Start Site",
+    project_name: "Yet To Start Site",
+    project_domain_url: "https://fresh.example.com/",
+    project_url: "https://fresh.example.com/",
+    project_analytics_tool: "Adobe Analytics",
+    project_detected_tools: "Adobe Analytics",
+    created_date: "2026-07-02T10:00:00+00:00",
+    audits: [],
+  },
+  {
+    id: 103,
+    title: "Running Site",
+    project_name: "Running Site",
+    project_domain_url: "https://running.example.com/",
+    project_url: "https://running.example.com/",
+    project_analytics_tool: "Google Tag Manager",
+    project_detected_tools: "Google Tag Manager",
+    created_date: "2026-07-03T10:00:00+00:00",
+    audits: [
+      {
+        id: 1003,
+        audit_session_id: "sess-running-103",
+        overall_status: "RUNNING",
+        status: "RUNNING",
+        health_score: 0,
+        created_date: "2026-08-04T10:00:00+00:00",
+        technical_details: { audit_type: "gtm", scan_type: "page_scan" },
+      },
+    ],
+  },
+  {
+    id: 104,
+    title: "Cancelled Site",
+    project_name: "Cancelled Site",
+    project_domain_url: "https://cancelled.example.com/",
+    project_url: "https://cancelled.example.com/",
+    project_analytics_tool: "Adobe Analytics",
+    project_detected_tools: "Adobe Analytics",
+    created_date: "2026-07-04T10:00:00+00:00",
+    audits: [
+      {
+        id: 1004,
+        audit_session_id: "sess-cancelled-104",
+        overall_status: "CANCELLED",
+        status: "CANCELLED",
+        health_score: 0,
+        created_date: "2026-07-15T10:00:00+00:00",
+        technical_details: { audit_type: "launch", scan_type: "deep_scan" },
+      },
+    ],
+  },
+]
+
+function rowStatus(project: ProjectFixture): string {
+  const latest = project.audits[0]
+  if (!latest) return "Yet to start"
+  const s = String(latest.overall_status || "").toUpperCase()
+  if (s === "RUNNING" || s === "IN PROGRESS") return "In Progress"
+  if (s === "CANCELLED" || s === "CANCELED") return "Cancelled"
+  if (["PASS", "POOR", "WARN", "FAIL", "COMPLETED", "GOOD", "EXCELLENT"].includes(s)) {
+    return "Completed"
+  }
+  return "Yet to start"
+}
+
+async function seedAuth(page: Page, role: "admin" | "editor" | "viewer" = "admin") {
+  const email = role === "viewer" ? "e2e.viewer@example.com" : TEST_USER.email
+  const token = buildTestJwt({ role, email, sub: role === "viewer" ? "2" : "1" })
+  const user = {
+    ...TEST_USER,
+    id: role === "viewer" ? 2 : 1,
+    role,
+    email,
+    name: role === "viewer" ? "E2E Viewer" : TEST_USER.name,
+  }
+  await page.addInitScript(
+    ({ authToken, userData, activeSession }) => {
+      sessionStorage.setItem("authToken", authToken)
+      sessionStorage.setItem("user", JSON.stringify(userData))
+      sessionStorage.setItem("loginTime", new Date().toISOString())
+      sessionStorage.setItem(
+        "sessionExpiry",
+        new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString()
+      )
+      if (activeSession) {
+        sessionStorage.setItem(
+          "xelera:active_analytics_presence_audit",
+          JSON.stringify({
+            auditSessionId: activeSession.auditSessionId,
+            auditId: activeSession.auditId ?? 1003,
+            projectId: activeSession.projectId ?? 103,
+            auditDepth: "10",
+            auditType: "gtm",
+          })
+        )
+      }
+    },
+    {
+      authToken: token,
+      userData: user,
+      activeSession: null as AuditMockOptions["activeSession"] | null,
+    }
+  )
+}
+
+async function seedAuthWithActiveSession(
+  page: Page,
+  activeSession: ActiveSessionSeed,
+  role: "admin" | "editor" | "viewer" = "admin"
+) {
+  const email = role === "viewer" ? "e2e.viewer@example.com" : TEST_USER.email
+  const token = buildTestJwt({ role, email, sub: role === "viewer" ? "2" : "1" })
+  const user = {
+    ...TEST_USER,
+    id: role === "viewer" ? 2 : 1,
+    role,
+    email,
+    name: role === "viewer" ? "E2E Viewer" : TEST_USER.name,
+  }
+  await page.addInitScript(
+    ({ authToken, userData, session }) => {
+      sessionStorage.setItem("authToken", authToken)
+      sessionStorage.setItem("user", JSON.stringify(userData))
+      sessionStorage.setItem("loginTime", new Date().toISOString())
+      sessionStorage.setItem(
+        "sessionExpiry",
+        new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString()
+      )
+      sessionStorage.setItem(
+        "xelera:active_analytics_presence_audit",
+        JSON.stringify({
+          auditSessionId: session.auditSessionId,
+          auditId: session.auditId ?? 1003,
+          projectId: session.projectId ?? 103,
+          auditDepth: session.auditDepth ?? "10",
+          auditType: session.auditType ?? "gtm",
+          auditGroupId: session.auditGroupId,
+          sessions: session.sessions,
+          activePlatform: session.activePlatform,
+        })
+      )
+    },
+    { authToken: token, userData: user, session: activeSession }
+  )
+}
+
+async function fulfill(route: Route, body: unknown, status = 200) {
+  await route.fulfill({
+    status,
+    contentType: "application/json",
+    body: JSON.stringify(body),
+  })
+}
+
+async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
+  await mockVendorApis(page)
+
+  const state = {
+    projects: structuredClone(PROJECTS) as ProjectFixture[],
+    runCalls: 0,
+    cancelCalls: [] as string[],
+    retryCalls: [] as string[],
+    lastRunBody: null as unknown,
+    updateProjectCalls: 0,
+    dashboardCalls: 0,
+    lastDashboardQuery: "" as string,
+  }
+
+  type RuntimeSession = {
+    overall_status: string
+    pages_needing_retry: number
+    polls: number
+  }
+  const runtimeBySession: Record<string, RuntimeSession> = {}
+
+  const ensureRuntime = (sessionId: string): RuntimeSession => {
+    if (!runtimeBySession[sessionId]) {
+      runtimeBySession[sessionId] = {
+        overall_status: "RUNNING",
+        pages_needing_retry: options.pagesNeedingRetry ?? 0,
+        polls: 0,
+      }
+    }
+    return runtimeBySession[sessionId]
+  }
+
+  const advanceRuntime = (sessionId: string): RuntimeSession => {
+    const rt = ensureRuntime(sessionId)
+    rt.polls += 1
+    if (
+      options.completeAfterPolls != null &&
+      rt.polls >= options.completeAfterPolls &&
+      rt.overall_status === "RUNNING"
+    ) {
+      rt.overall_status = "PASS"
+      rt.pages_needing_retry = 0
+      for (const p of state.projects) {
+        for (const a of p.audits) {
+          if (a.audit_session_id === sessionId) {
+            a.overall_status = "PASS"
+            a.status = "COMPLETED"
+            a.health_score = 80
+          }
+        }
+      }
+    }
+    return rt
+  }
+
+  // Seed multi-platform group audits when restoring a group session.
+  if (options.activeSession?.auditGroupId && options.activeSession.sessions) {
+    const project =
+      state.projects.find((p) => p.id === (options.activeSession?.projectId ?? 101)) ||
+      state.projects[0]
+    const groupId = options.activeSession.auditGroupId
+    project.audits = Object.entries(options.activeSession.sessions).map(
+      ([platform, slot], index) => ({
+        id: slot.auditId ?? 2000 + index,
+        audit_session_id: slot.sessionId,
+        audit_group_id: groupId,
+        overall_status: "RUNNING",
+        status: "RUNNING",
+        health_score: 0,
+        created_date: new Date().toISOString(),
+        technical_details: {
+          audit_type: platform === "adobe_launch" ? "launch" : platform,
+          scan_type: "tag_scan",
+          audit_group_id: groupId,
+        },
+      })
+    )
+  }
+
+  const dashboardProjects = () => {
+    const list = [...state.projects]
+    if (options.orphanDashboardRow) list.push(ORPHAN_DASHBOARD_PROJECT)
+    return list
+  }
+
+  const sessionAudit = (sessionId: string) => {
+    const rt = ensureRuntime(sessionId)
+    for (const p of state.projects) {
+      const hit = p.audits.find((a) => a.audit_session_id === sessionId)
+      if (hit) {
+        return {
+          ...hit,
+          overall_status: rt.overall_status,
+          status: rt.overall_status === "PASS" ? "COMPLETED" : rt.overall_status,
+          project_id: p.id,
+          url: p.project_domain_url,
+          evidence_summary: {
+            total_pages_scanned: 2,
+            completed_urls: rt.overall_status === "PASS" ? 2 : 1,
+            total_urls: 2,
+            scanning_time: "1s",
+            total_issues_found: 0,
+          },
+          technical_details: hit.technical_details || { audit_type: "gtm" },
+        }
+      }
+    }
+    if (options.activeSession?.auditSessionId === sessionId) {
+      return {
+        id: options.activeSession.auditId ?? 1003,
+        audit_session_id: sessionId,
+        project_id: options.activeSession.projectId ?? 103,
+        url: "https://running.example.com/",
+        overall_status: rt.overall_status,
+        status: rt.overall_status === "PASS" ? "COMPLETED" : rt.overall_status,
+        health_score: rt.overall_status === "PASS" ? 80 : 0,
+        evidence_summary: {
+          total_pages_scanned: 2,
+          completed_urls: 1,
+          total_urls: 2,
+        },
+        technical_details: { audit_type: "gtm", scan_type: "page_scan" },
+      }
+    }
+    // Multi-platform sibling sessions from activeSession.sessions
+    const slots = options.activeSession?.sessions
+    if (slots) {
+      for (const [platform, slot] of Object.entries(slots)) {
+        if (slot.sessionId === sessionId) {
+          return {
+            id: slot.auditId ?? 2000,
+            audit_session_id: sessionId,
+            audit_group_id: options.activeSession?.auditGroupId,
+            project_id: options.activeSession?.projectId ?? 101,
+            url: "https://completed.example.com/",
+            overall_status: rt.overall_status,
+            status: rt.overall_status === "PASS" ? "COMPLETED" : rt.overall_status,
+            health_score: rt.overall_status === "PASS" ? 80 : 0,
+            technical_details: {
+              audit_type: platform === "adobe_launch" ? "launch" : platform,
+              scan_type: "tag_scan",
+              audit_group_id: options.activeSession?.auditGroupId,
+            },
+          }
+        }
+      }
+    }
+    return null
+  }
+
+  const filterProjects = (url: URL) => {
+    let list = dashboardProjects()
+    const q = (url.searchParams.get("q") || "").trim().toLowerCase()
+    const status = (url.searchParams.get("status") || "").trim().toLowerCase()
+    const actionNeeded = url.searchParams.get("action_needed") === "true"
+
+    if (q) {
+      list = list.filter(
+        (p) =>
+          p.title.toLowerCase().includes(q) ||
+          p.project_domain_url.toLowerCase().includes(q)
+      )
+    }
+    if (actionNeeded) {
+      list = list.filter((p) => rowStatus(p) === "Completed" && Number(p.audits[0]?.health_score ?? 100) < 70)
+    } else if (status && status !== "all" && status !== "all-status") {
+      if (status === "completed") list = list.filter((p) => rowStatus(p) === "Completed")
+      else if (status === "yet-to-start") list = list.filter((p) => rowStatus(p) === "Yet to start")
+      else if (status === "cancelled") list = list.filter((p) => rowStatus(p) === "Cancelled")
+    }
+    return list
+  }
+
+  const apiHandler = async (route: Route) => {
+    const req = route.request()
+    const method = req.method()
+    const url = new URL(req.url())
+    const path = url.pathname
+
+    if (path.includes(".") && !path.includes("/api/")) {
+      return route.continue()
+    }
+
+    if (path.includes("/diagnosis/capabilities") && method === "GET") {
+      return fulfill(route, {
+        supported_interaction_keys: ["page_load", "click", "form_submit"],
+      })
+    }
+
+    if (path.includes("/audit/interaction-filters") && method === "GET") {
+      return fulfill(route, INTERACTION_FILTERS_PAYLOAD)
+    }
+
+    if (path.includes("/analytics-presence-audit/dashboard") && method === "GET") {
+      state.dashboardCalls += 1
+      state.lastDashboardQuery = url.search
+      const list = filterProjects(url)
+      const allDash = dashboardProjects()
+      return fulfill(route, {
+        count: list.length,
+        total_records: list.length,
+        total_pages: 1,
+        page: 1,
+        page_size: Number(url.searchParams.get("page_size") || 10),
+        projects: list,
+        summary: {
+          completed: allDash.filter((p) => rowStatus(p) === "Completed").length,
+          completed_this_month: 1,
+          yet_to_start: allDash.filter((p) => rowStatus(p) === "Yet to start").length,
+          cancelled: allDash.filter((p) => rowStatus(p) === "Cancelled").length,
+          cancelled_this_quarter: 1,
+          action_needed: 0,
+        },
+      })
+    }
+
+    if (/\/analytics-presence-audit\/[^/]+\/cancel$/.test(path) && method === "POST") {
+      const sessionId = path.split("/").slice(-2)[0]
+      state.cancelCalls.push(sessionId)
+      const rt = ensureRuntime(sessionId)
+      rt.overall_status = "CANCELLED"
+      rt.pages_needing_retry = 0
+      for (const p of state.projects) {
+        for (const a of p.audits) {
+          if (a.audit_session_id === sessionId) {
+            a.overall_status = "CANCELLED"
+            a.status = "CANCELLED"
+          }
+        }
+      }
+      return fulfill(route, {
+        audit_session_id: sessionId,
+        status: "CANCELLED",
+        message: "cancelled",
+      })
+    }
+
+    if (/\/analytics-presence-audit\/[^/]+\/retry-failed-pages$/.test(path) && method === "POST") {
+      const sessionId = path.split("/").slice(-2)[0]
+      state.retryCalls.push(sessionId)
+      const rt = ensureRuntime(sessionId)
+      const count = Math.max(1, rt.pages_needing_retry || options.pagesNeedingRetry || 1)
+      rt.pages_needing_retry = 0
+      return fulfill(route, {
+        audit_session_id: sessionId,
+        status: "ok",
+        message: "requeued",
+        count,
+        requeued: Array.from({ length: count }, (_, i) => `https://example.com/p${i + 1}`),
+      })
+    }
+
+    if (path.includes("/analytics-presence-audit/by-group/") && method === "GET") {
+      const groupId = decodeURIComponent(path.split("/").pop() || "")
+      const platforms: Array<Record<string, unknown>> = []
+      for (const p of state.projects) {
+        for (const a of p.audits) {
+          if (String(a.audit_group_id || "") === groupId || String((a.technical_details as { audit_group_id?: string } | undefined)?.audit_group_id || "") === groupId) {
+            platforms.push({
+              audit_type: (a.technical_details as { audit_type?: string })?.audit_type || "launch",
+              audit_session_id: a.audit_session_id,
+              audit_id: a.id,
+              status: a.overall_status,
+            })
+          }
+        }
+      }
+      return fulfill(route, {
+        audit_group_id: groupId,
+        project_id: options.activeSession?.projectId ?? 101,
+        platforms,
+      })
+    }
+
+    if (/\/analytics-presence-audit\/[^/]+\/(status|logs)$/.test(path) && method === "GET") {
+      const sessionId = path.split("/").slice(-2)[0]
+      const rt = advanceRuntime(sessionId)
+      const audit = sessionAudit(sessionId)
+      if (path.endsWith("/logs")) {
+        return fulfill(route, {
+          logs: [
+            {
+              message: rt.overall_status === "PASS" ? "Audit complete" : "Scanning pages…",
+              timestamp: new Date().toISOString(),
+            },
+          ],
+        })
+      }
+      const finished = rt.overall_status === "PASS" || rt.overall_status === "CANCELLED"
+      return fulfill(route, {
+        audit_session_id: sessionId,
+        status: finished
+          ? rt.overall_status === "PASS"
+            ? "COMPLETED"
+            : "CANCELLED"
+          : "RUNNING",
+        progress_percentage: finished ? 100 : 42,
+        progress: finished ? 100 : 42,
+        current_activity: finished ? "Completed" : "Checking pages",
+        stage_label: finished ? "Completed" : "Auditing",
+        pages_needing_retry: rt.pages_needing_retry,
+        urls_failed: rt.pages_needing_retry,
+        total_urls: 3,
+        completed_urls: finished ? 3 : 1,
+        notes: "e2e progress",
+        overall_status: audit?.overall_status || rt.overall_status,
+      })
+    }
+
+    if (/\/analytics-presence-audit\/[^/]+\/scenarios$/.test(path) && method === "GET") {
+      const auditIdMatch = path.match(/\/analytics-presence-audit\/(\d+)\/scenarios/)
+      const auditId = auditIdMatch ? Number(auditIdMatch[1]) : 0
+      return fulfill(route, [
+        {
+          id: 1,
+          audit_id: auditId || 1003,
+          scenario_id: "page_load",
+          scenario_title: "Page Load",
+          category: "Interaction Tracking Audit",
+          status: "PASS",
+          url: "https://running.example.com/",
+          evidence: {},
+          recommendation: "",
+        },
+      ])
+    }
+
+    if (path.includes("/analytics-presence-audit/by-id/") && method === "GET") {
+      const id = Number(path.split("/").pop())
+      for (const p of state.projects) {
+        const hit = p.audits.find((a) => Number(a.id) === id)
+        if (hit) {
+          return fulfill(route, { ...hit, project_id: p.id, url: p.project_domain_url })
+        }
+      }
+      return fulfill(route, { detail: "not found" }, 404)
+    }
+
+    if (path.includes("/analytics-presence-audit/run") && method === "POST") {
+      state.runCalls += 1
+      state.lastRunBody = req.postDataJSON()
+      if (options.runFail) {
+        return fulfill(route, { detail: "Failed to start audit" }, 500)
+      }
+      const body = (state.lastRunBody || {}) as Record<string, unknown>
+      const projectId = Number(body.project_id || 102)
+      const auditTypes = Array.isArray(body.audit_types)
+        ? (body.audit_types as string[])
+        : body.audit_type
+          ? [String(body.audit_type)]
+          : ["launch"]
+      const project = state.projects.find((p) => p.id === projectId)
+
+      if (auditTypes.length > 1) {
+        const groupId = `group-e2e-${state.runCalls}`
+        const platforms = auditTypes.map((auditType, index) => {
+          const sessionId = `sess-new-${auditType}-${Date.now()}-${index}`
+          const auditId = 9100 + state.runCalls * 10 + index
+          return {
+            audit_type: auditType,
+            audit_session_id: sessionId,
+            audit_id: auditId,
+            status: "RUNNING",
+          }
+        })
+        if (project) {
+          project.audits = platforms.map((slot) => ({
+            id: slot.audit_id,
+            audit_session_id: slot.audit_session_id,
+            audit_group_id: groupId,
+            overall_status: "RUNNING",
+            status: "RUNNING",
+            health_score: 0,
+            created_date: new Date().toISOString(),
+            technical_details: {
+              audit_type: slot.audit_type,
+              scan_type: body.scan_type || "tag_scan",
+              audit_group_id: groupId,
+            },
+          }))
+        }
+        return fulfill(route, {
+          audit_group_id: groupId,
+          platforms,
+          message: "Multi-platform audit started",
+        })
+      }
+
+      const sessionId = `sess-new-${Date.now()}`
+      const auditId = 9000 + state.runCalls
+      if (project) {
+        project.audits = [
+          {
+            id: auditId,
+            audit_session_id: sessionId,
+            overall_status: "RUNNING",
+            status: "RUNNING",
+            health_score: 0,
+            created_date: new Date().toISOString(),
+            technical_details: {
+              audit_type: auditTypes[0] || "launch",
+              scan_type: body.scan_type || "tag_scan",
+            },
+          },
+        ]
+      }
+      return fulfill(route, {
+        audit_id: auditId,
+        audit_session_id: sessionId,
+        status: "RUNNING",
+        project_id: projectId,
+      })
+    }
+
+    if (/\/projects\/\d+\/analytics-presence-audits/.test(path) && method === "GET") {
+      const id = Number(path.match(/\/projects\/(\d+)\//)?.[1])
+      const project = state.projects.find((p) => p.id === id)
+      return fulfill(route, {
+        project_id: id,
+        project_name: project?.title || "Unknown",
+        count: project?.audits.length || 0,
+        audits: project?.audits || [],
+      })
+    }
+
+    if (/\/analytics-presence-audit\/[^/?]+$/.test(path) && method === "GET") {
+      const sessionId = path.split("/").pop() || ""
+      advanceRuntime(sessionId)
+      const audit = sessionAudit(sessionId)
+      if (!audit) return fulfill(route, { detail: "not found" }, 404)
+      return fulfill(route, audit)
+    }
+
+    if (/\/projects\/\d+$/.test(path) && method === "PUT") {
+      state.updateProjectCalls += 1
+      if (options.conflictOnUpdate) {
+        return fulfill(
+          route,
+          {
+            detail:
+              "A project with this url and analytics tool already exists (project_id=555).",
+          },
+          409
+        )
+      }
+      const id = Number(path.split("/").pop())
+      const body = req.postDataJSON() as Record<string, unknown>
+      const project = state.projects.find((p) => p.id === id)
+      if (project && (body?.project_analytics_tool || body?.analytics_tool)) {
+        project.project_analytics_tool = String(
+          body.project_analytics_tool || body.analytics_tool
+        )
+      }
+      return fulfill(route, { id, ...(project || {}), ...(body || {}) })
+    }
+
+    if (/\/projects\/\d+$/.test(path) && method === "GET") {
+      const id = Number(path.split("/").pop())
+      const project = state.projects.find((p) => p.id === id)
+      return fulfill(route, project || { id })
+    }
+
+    if ((path === "/api/projects" || path.endsWith("/projects")) && method === "GET") {
+      return fulfill(route, {
+        projects: state.projects,
+        count: state.projects.length,
+        page: 1,
+        page_size: state.projects.length,
+        total_pages: 1,
+      })
+    }
+
+    if (path.includes("/heal/interaction-mappings")) {
+      return fulfill(route, {
+        issue_type_to_interaction: {},
+        path_roots_by_interaction: {},
+      })
+    }
+
+    if (path.includes("/login") || path.includes("/me") || path.includes("/users/me")) {
+      return fulfill(route, {
+        access_token: "unused",
+        user: {
+          id: 1,
+          name: "E2E Admin",
+          email: "e2e.admin@example.com",
+          role: options.role || "admin",
+        },
+      })
+    }
+
+    return fulfill(route, { ok: true })
+  }
+
+  await page.route("http://localhost:8000/api/**", apiHandler)
+  await page.route("http://127.0.0.1:8000/api/**", apiHandler)
+  await page.route("http://localhost:8000/**", apiHandler)
+  await page.route("http://127.0.0.1:8000/**", apiHandler)
+
+  return state
+}
+
+async function openAuditDashboard(page: Page) {
+  await page.goto("/audit")
+  await expect(page.getByRole("heading", { name: "Audit Dashboard" })).toBeVisible({
+    timeout: 45_000,
+  })
+}
+
+test.describe("Audit A — Dashboard", () => {
+  test("lists projects with latest audit statuses", async ({ page }) => {
+    await seedAuth(page)
+    await installAuditMocks(page)
+    await openAuditDashboard(page)
+
+    await expect(page.getByText("Completed Site")).toBeVisible()
+    await expect(page.getByText("Yet To Start Site")).toBeVisible()
+    await expect(page.getByText("Running Site")).toBeVisible()
+    await expect(page.getByText("Cancelled Site")).toBeVisible()
+
+    await expect(page.getByText("Completed", { exact: true }).first()).toBeVisible()
+    await expect(page.getByText("Yet to start", { exact: true }).first()).toBeVisible()
+    await expect(page.getByText("In Progress", { exact: true }).first()).toBeVisible()
+    await expect(page.getByText("Cancelled", { exact: true }).first()).toBeVisible()
+  })
+
+  test("status card and search narrow the list without starting an audit", async ({ page }) => {
+    await seedAuth(page)
+    const state = await installAuditMocks(page)
+    await openAuditDashboard(page)
+
+    const runBefore = state.runCalls
+    await page.getByRole("button", { name: /Audit Completed/i }).click()
+    await expect(page.getByText("Completed Site")).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByText("Yet To Start Site")).toHaveCount(0)
+    expect(state.runCalls).toBe(runBefore)
+    expect(state.lastDashboardQuery).toMatch(/status=completed/)
+
+    await page.getByRole("button", { name: /Audit Completed/i }).click()
+    await page.getByPlaceholder("Search projects...").fill("Fresh")
+    await expect(page.getByText("Yet To Start Site")).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByText("Completed Site")).toHaveCount(0)
+    expect(state.runCalls).toBe(runBefore)
+  })
+
+  test("Audit opens Configure audit wizard for the project", async ({ page }) => {
+    await seedAuth(page)
+    await installAuditMocks(page)
+    await openAuditDashboard(page)
+
+    const row = page.getByRole("row").filter({ hasText: "Yet To Start Site" })
+    await row.getByRole("button", { name: /^Audit$/i }).click()
+
+    await expect(page.getByText("Configure audit")).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByText("Choose what to audit")).toBeVisible()
+  })
+
+  test("View latest result opens Results for completed session", async ({ page }) => {
+    await seedAuth(page)
+    await installAuditMocks(page)
+    await openAuditDashboard(page)
+
+    const row = page.getByRole("row").filter({ hasText: "Completed Site" })
+    await row.getByTitle("View Latest Audit Result").click()
+
+    await expect(page).toHaveURL(/auditSessionId=sess-completed-101/, { timeout: 20_000 })
+    await expect(page.getByRole("button", { name: /Back to (Dashboard|Progress)/i })).toBeVisible({
+      timeout: 45_000,
+    })
+    await expect(page.getByText(/Error Loading Results/i)).toHaveCount(0)
+  })
+
+  test("Cancel requires confirm, stops the run, and refreshes row", async ({ page }) => {
+    await seedAuth(page)
+    const state = await installAuditMocks(page)
+    await openAuditDashboard(page)
+
+    const row = page.getByRole("row").filter({ hasText: "Running Site" })
+    await row.getByRole("button", { name: /^Cancel$/i }).click()
+
+    await expect(page.getByRole("heading", { name: "Cancel Diagnosis" })).toBeVisible()
+    await page.getByRole("button", { name: "Cancel Diagnosis" }).click()
+
+    await expect(page.getByText("Diagnosis cancelled", { exact: true })).toBeVisible({
+      timeout: 15_000,
+    })
+    expect(state.cancelCalls).toContain("sess-running-103")
+    await expect(
+      page.getByRole("row").filter({ hasText: "Running Site" }).getByText("Cancelled", { exact: true })
+    ).toBeVisible({ timeout: 15_000 })
+  })
+
+  test("returning to /audit with active unfinished session restores Progress", async ({ page }) => {
+    await seedAuthWithActiveSession(page, {
+      auditSessionId: "sess-running-103",
+      auditId: 1003,
+      projectId: 103,
+      overall_status: "RUNNING",
+    })
+    await installAuditMocks(page, {
+      activeSession: {
+        auditSessionId: "sess-running-103",
+        auditId: 1003,
+        projectId: 103,
+        overall_status: "RUNNING",
+      },
+    })
+
+    await page.goto("/audit")
+    await expect(page).toHaveURL(/auditSessionId=sess-running-103/, { timeout: 20_000 })
+    await expect(page.getByLabel("Audit page progress")).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByRole("heading", { name: "Audit Dashboard" })).toHaveCount(0)
+  })
+
+  test("viewer cannot start or cancel audit actions", async ({ page }) => {
+    await seedAuth(page, "viewer")
+    await installAuditMocks(page, { role: "viewer" })
+    await openAuditDashboard(page)
+
+    await expect(page.getByText("Completed Site")).toBeVisible()
+    await expect(page.getByRole("button", { name: /^Audit$/i })).toHaveCount(0)
+    await expect(page.getByRole("button", { name: /^Cancel$/i })).toHaveCount(0)
+    await expect(
+      page.getByRole("row").filter({ hasText: "Completed Site" }).getByTitle("View Latest Audit Result")
+    ).toBeVisible()
+  })
+})
+
+test.describe("Audit B — Start-scan wizard", () => {
+  test("Continue stays disabled when no tool is selected", async ({ page }) => {
+    await seedAuth(page)
+    await installAuditMocks(page)
+    await openAuditDashboard(page)
+
+    await page
+      .getByRole("row")
+      .filter({ hasText: "Yet To Start Site" })
+      .getByRole("button", { name: /^Audit$/i })
+      .click()
+
+    await expect(page.getByText("Configure audit")).toBeVisible({ timeout: 20_000 })
+    const dialog = page.getByRole("dialog")
+    const continueBtn = dialog.getByRole("button", { name: /^Continue$/i })
+    const adobeTool = dialog.getByRole("button", { name: /Adobe Analytics/i })
+
+    // Detected tools may preselect; clearing selection must block Continue.
+    if (await continueBtn.isEnabled()) {
+      await adobeTool.click()
+    }
+    await expect(continueBtn).toBeDisabled()
+
+    await adobeTool.click()
+    await expect(continueBtn).toBeEnabled()
+  })
+
+  test("Tag Scan start persists tool, creates session, and enters Progress", async ({ page }) => {
+    await seedAuth(page)
+    const state = await installAuditMocks(page)
+    await openAuditDashboard(page)
+
+    await page
+      .getByRole("row")
+      .filter({ hasText: "Yet To Start Site" })
+      .getByRole("button", { name: /^Audit$/i })
+      .click()
+
+    await expect(page.getByText("Configure audit")).toBeVisible({ timeout: 20_000 })
+    const dialog = page.getByRole("dialog")
+    const continueBtn = dialog.getByRole("button", { name: /^Continue$/i })
+    if (await continueBtn.isDisabled()) {
+      await dialog.getByRole("button", { name: /Adobe Analytics/i }).click()
+    }
+    await continueBtn.click()
+
+    await expect(page.getByText("Which scan do you need?")).toBeVisible({ timeout: 15_000 })
+    await page.locator("#scan-type-tag_scan").click()
+    await page.getByRole("button", { name: /^Start audit$/i }).click()
+
+    await expect(page).toHaveURL(/auditSessionId=sess-new-/, { timeout: 30_000 })
+    await expect(page.getByLabel("Audit page progress")).toBeVisible({ timeout: 30_000 })
+    expect(state.runCalls).toBe(1)
+    expect(state.updateProjectCalls).toBeGreaterThanOrEqual(1)
+    const body = state.lastRunBody as Record<string, unknown>
+    const scanHint = JSON.stringify(body)
+    expect(scanHint.toLowerCase()).toMatch(/tag/)
+  })
+
+  test("failed start leaves user able to retry without fake in-progress", async ({ page }) => {
+    await seedAuth(page)
+    const state = await installAuditMocks(page, { runFail: true })
+    await openAuditDashboard(page)
+
+    await page
+      .getByRole("row")
+      .filter({ hasText: "Yet To Start Site" })
+      .getByRole("button", { name: /^Audit$/i })
+      .click()
+
+    await expect(page.getByText("Configure audit")).toBeVisible({ timeout: 20_000 })
+    const dialog = page.getByRole("dialog")
+    const continueBtn = dialog.getByRole("button", { name: /^Continue$/i })
+    if (await continueBtn.isDisabled()) {
+      await dialog.getByRole("button", { name: /Adobe Analytics/i }).click()
+    }
+    await continueBtn.click()
+    await expect(page.getByText("Which scan do you need?")).toBeVisible({ timeout: 15_000 })
+    await page.locator("#scan-type-tag_scan").click()
+
+    const alertPromise = page.waitForEvent("dialog")
+    await page.getByRole("button", { name: /^Start audit$/i }).click()
+    const alert = await alertPromise
+    expect(alert.message()).toMatch(/Failed to start audit/i)
+    await alert.accept()
+
+    await expect(page).not.toHaveURL(/auditSessionId=sess-new-/)
+    expect(state.runCalls).toBe(1)
+
+    // No fake in-progress row; user can re-open wizard to retry.
+    const yetRow = page.getByRole("row").filter({ hasText: "Yet To Start Site" })
+    await expect(yetRow.getByText("Yet to start", { exact: true })).toBeVisible({ timeout: 15_000 })
+    await yetRow.getByRole("button", { name: /^Audit$/i }).click()
+    await expect(page.getByText("Configure audit")).toBeVisible({ timeout: 20_000 })
+  })
+
+  test("Project Selection is required when dashboard row is not in project list", async ({
+    page,
+  }) => {
+    await seedAuth(page)
+    await installAuditMocks(page, { orphanDashboardRow: true })
+    await openAuditDashboard(page)
+
+    await page
+      .getByRole("row")
+      .filter({ hasText: "Picker Only Site" })
+      .getByRole("button", { name: /^Audit$/i })
+      .click()
+
+    await expect(page.getByRole("heading", { name: "Select Project" })).toBeVisible({
+      timeout: 15_000,
+    })
+    await expect(page.getByText("Choose a project to run the analytics audit on")).toBeVisible()
+
+    const confirm = page.getByRole("button", { name: /Continue to Audit Depth/i })
+    await expect(confirm).toBeDisabled()
+
+    await page.locator("#project-102").click()
+    await expect(confirm).toBeEnabled()
+    await confirm.click()
+
+    await expect(page.getByText("Configure audit")).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByText(/fresh\.example\.com/i).first()).toBeVisible()
+  })
+
+  test("Page Scan current page starts with page_scan scope only", async ({ page }) => {
+    await seedAuth(page)
+    const state = await installAuditMocks(page)
+    await openAuditDashboard(page)
+
+    await page
+      .getByRole("row")
+      .filter({ hasText: "Yet To Start Site" })
+      .getByRole("button", { name: /^Audit$/i })
+      .click()
+
+    const dialog = page.getByRole("dialog").filter({ hasText: "Configure audit" })
+    await expect(dialog).toBeVisible({ timeout: 20_000 })
+    const continueBtn = dialog.getByRole("button", { name: /^Continue$/i })
+    if (await continueBtn.isDisabled()) {
+      await dialog.getByRole("button", { name: /Adobe Analytics/i }).click()
+    }
+    await continueBtn.click()
+
+    await expect(page.getByText("Which scan do you need?")).toBeVisible({ timeout: 15_000 })
+    await page.locator("#scan-type-page_scan").click()
+    await page.locator("#page-scan-single").click()
+    await dialog.getByRole("button", { name: /^Continue$/i }).click()
+
+    await expect(page.getByText("Choose interactions to validate")).toBeVisible({
+      timeout: 20_000,
+    })
+    await page.getByText("Select all interactions").click()
+    await page.getByRole("button", { name: /^Run audit$/i }).click()
+
+    await expect(page).toHaveURL(/auditSessionId=sess-new-/, { timeout: 30_000 })
+    await expect(page.getByLabel("Audit page progress")).toBeVisible({ timeout: 30_000 })
+    expect(state.runCalls).toBe(1)
+    const body = state.lastRunBody as Record<string, unknown>
+    expect(String(body.scan_type)).toBe("page_scan")
+    expect(body.urls == null || (Array.isArray(body.urls) && body.urls.length === 0)).toBe(true)
+  })
+
+  test("Deep Scan starts with deep_scan and site-wide depth", async ({ page }) => {
+    await seedAuth(page)
+    const state = await installAuditMocks(page)
+    await openAuditDashboard(page)
+
+    await page
+      .getByRole("row")
+      .filter({ hasText: "Yet To Start Site" })
+      .getByRole("button", { name: /^Audit$/i })
+      .click()
+
+    const dialog = page.getByRole("dialog").filter({ hasText: "Configure audit" })
+    await expect(dialog).toBeVisible({ timeout: 20_000 })
+    const continueBtn = dialog.getByRole("button", { name: /^Continue$/i })
+    if (await continueBtn.isDisabled()) {
+      await dialog.getByRole("button", { name: /Adobe Analytics/i }).click()
+    }
+    await continueBtn.click()
+
+    await expect(page.getByText("Which scan do you need?")).toBeVisible({ timeout: 15_000 })
+    await page.locator("#scan-type-deep_scan").click()
+    await expect(
+      page.getByText(/Deep Scan includes every supported interaction/i)
+    ).toBeVisible()
+    await page.getByRole("button", { name: /^Start audit$/i }).click()
+
+    await expect(page).toHaveURL(/auditSessionId=sess-new-/, { timeout: 30_000 })
+    await expect(page.getByLabel("Audit page progress")).toBeVisible({ timeout: 30_000 })
+    const body = state.lastRunBody as Record<string, unknown>
+    expect(String(body.scan_type)).toBe("deep_scan")
+    expect(String(body.audit_depth)).toMatch(/all|entire|100/i)
+  })
+
+  test("empty manual URL list cannot start Page Scan", async ({ page }) => {
+    await seedAuth(page)
+    const state = await installAuditMocks(page)
+    await openAuditDashboard(page)
+
+    await page
+      .getByRole("row")
+      .filter({ hasText: "Yet To Start Site" })
+      .getByRole("button", { name: /^Audit$/i })
+      .click()
+
+    const dialog = page.getByRole("dialog").filter({ hasText: "Configure audit" })
+    await expect(dialog).toBeVisible({ timeout: 20_000 })
+    const continueBtn = dialog.getByRole("button", { name: /^Continue$/i })
+    if (await continueBtn.isDisabled()) {
+      await dialog.getByRole("button", { name: /Adobe Analytics/i }).click()
+    }
+    await continueBtn.click()
+
+    await expect(page.getByText("Which scan do you need?")).toBeVisible({ timeout: 15_000 })
+    await page.locator("#scan-type-page_scan").click()
+    await page.locator("#page-scan-manual").click()
+    await expect(page.getByText("Manual URL list")).toBeVisible()
+
+    await expect(dialog.getByRole("button", { name: /^Continue$/i })).toBeDisabled()
+    expect(state.runCalls).toBe(0)
+  })
+
+  test("manual URL list Page Scan sends only those URLs", async ({ page }) => {
+    await seedAuth(page)
+    const state = await installAuditMocks(page)
+    await openAuditDashboard(page)
+
+    await page
+      .getByRole("row")
+      .filter({ hasText: "Yet To Start Site" })
+      .getByRole("button", { name: /^Audit$/i })
+      .click()
+
+    const dialog = page.getByRole("dialog").filter({ hasText: "Configure audit" })
+    await expect(dialog).toBeVisible({ timeout: 20_000 })
+    const continueBtn = dialog.getByRole("button", { name: /^Continue$/i })
+    if (await continueBtn.isDisabled()) {
+      await dialog.getByRole("button", { name: /Adobe Analytics/i }).click()
+    }
+    await continueBtn.click()
+
+    await expect(page.getByText("Which scan do you need?")).toBeVisible({ timeout: 15_000 })
+    await page.locator("#scan-type-page_scan").click()
+    await page.locator("#page-scan-manual").click()
+
+    const urlInput = dialog.getByPlaceholder("https://example.com/page").first()
+    await urlInput.fill("https://fresh.example.com/about")
+    await dialog.getByRole("button", { name: /^Continue$/i }).click()
+
+    await expect(page.getByText("Choose interactions to validate")).toBeVisible({
+      timeout: 20_000,
+    })
+    await page.getByText("Select all interactions").click()
+    await page.getByRole("button", { name: /^Run audit$/i }).click()
+
+    await expect(page).toHaveURL(/auditSessionId=sess-new-/, { timeout: 30_000 })
+    expect(state.runCalls).toBe(1)
+    const body = state.lastRunBody as Record<string, unknown>
+    expect(String(body.scan_type)).toBe("page_scan")
+    expect(body.urls).toEqual(["https://fresh.example.com/about"])
+  })
+
+  test("multi-tool confirm creates group run and Progress URL", async ({ page }) => {
+    await seedAuth(page)
+    const state = await installAuditMocks(page)
+    await openAuditDashboard(page)
+
+    await page
+      .getByRole("row")
+      .filter({ hasText: "Completed Site" })
+      .getByRole("button", { name: /^Audit$/i })
+      .click()
+
+    const dialog = page.getByRole("dialog").filter({ hasText: "Configure audit" })
+    await expect(dialog).toBeVisible({ timeout: 20_000 })
+
+    // Ensure both detected tools are selected.
+    const adobe = dialog.getByRole("button", { name: /Adobe Analytics/i })
+    const gtm = dialog.getByRole("button", { name: /GTM & GA4/i })
+    const selectedBadge = dialog.getByText(/\/\d+ selected/)
+    await expect(selectedBadge).toBeVisible()
+    // If only one is selected, toggle the missing one on.
+    const badgeText = (await selectedBadge.textContent()) || ""
+    if (!badgeText.startsWith("2/")) {
+      // Click tools until both selected (toggle if needed).
+      await adobe.click()
+      await gtm.click()
+      // Re-select if we toggled off.
+      if (((await selectedBadge.textContent()) || "").startsWith("0/")) {
+        await adobe.click()
+        await gtm.click()
+      } else if (((await selectedBadge.textContent()) || "").startsWith("1/")) {
+        const stillNeedGtm = !(await gtm.getAttribute("class"))?.includes("border-[#249E5E]")
+        if (stillNeedGtm) await gtm.click()
+        else await adobe.click()
+      }
+    }
+    await expect(dialog.getByText(/^2\//)).toBeVisible({ timeout: 5_000 })
+
+    await dialog.getByRole("button", { name: /^Continue$/i }).click()
+    await expect(page.getByText("Which scan do you need?")).toBeVisible({ timeout: 15_000 })
+    await page.locator("#scan-type-tag_scan").click()
+    await page.getByRole("button", { name: /^Start audit$/i }).click()
+
+    await expect(page).toHaveURL(/auditGroupId=group-e2e-/, { timeout: 30_000 })
+    await expect(page).toHaveURL(/auditSessionId=sess-new-/)
+    await expect(page.getByLabel("Audit page progress")).toBeVisible({ timeout: 30_000 })
+    expect(state.runCalls).toBe(1)
+    const body = state.lastRunBody as Record<string, unknown>
+    expect(Array.isArray(body.audit_types)).toBe(true)
+    expect((body.audit_types as string[]).length).toBeGreaterThanOrEqual(2)
+  })
+
+  test("duplicate tool conflict shows dialog and does not start audit", async ({ page }) => {
+    await seedAuth(page)
+    const state = await installAuditMocks(page, { conflictOnUpdate: true })
+    await openAuditDashboard(page)
+
+    await page
+      .getByRole("row")
+      .filter({ hasText: "Yet To Start Site" })
+      .getByRole("button", { name: /^Audit$/i })
+      .click()
+
+    const dialog = page.getByRole("dialog").filter({ hasText: "Configure audit" })
+    await expect(dialog).toBeVisible({ timeout: 20_000 })
+    const continueBtn = dialog.getByRole("button", { name: /^Continue$/i })
+    if (await continueBtn.isDisabled()) {
+      await dialog.getByRole("button", { name: /Adobe Analytics/i }).click()
+    }
+    await continueBtn.click()
+
+    await expect(page.getByRole("heading", { name: "Project already exists" })).toBeVisible({
+      timeout: 15_000,
+    })
+    await expect(
+      page.getByText(/domain and selected analytics tool already exists/i)
+    ).toBeVisible()
+    expect(state.runCalls).toBe(0)
+    await expect(page).not.toHaveURL(/auditSessionId=sess-new-/)
+
+    await page.getByRole("button", { name: /^OK$/i }).click()
+    // Still on wizard / dashboard — not a fake in-progress run.
+    await expect(page.getByLabel("Audit page progress")).toHaveCount(0)
+  })
+})
+
+async function openProgressFromActiveSession(
+  page: Page,
+  options: AuditMockOptions = {}
+) {
+  const session: ActiveSessionSeed = options.activeSession ?? {
+    auditSessionId: "sess-running-103",
+    auditId: 1003,
+    projectId: 103,
+    overall_status: "RUNNING",
+  }
+  await seedAuthWithActiveSession(page, session)
+  const state = await installAuditMocks(page, {
+    ...options,
+    activeSession: session,
+  })
+  await page.goto("/audit")
+  await expect(page).toHaveURL(/auditSessionId=/, { timeout: 20_000 })
+  await expect(page.getByLabel("Audit page progress")).toBeVisible({ timeout: 30_000 })
+  return state
+}
+
+test.describe("Audit C — Progress", () => {
+  test("Stop Audit requires confirm, cancels, and returns to Dashboard", async ({ page }) => {
+    const state = await openProgressFromActiveSession(page)
+
+    await page.getByRole("button", { name: /^Stop Audit$/i }).click()
+    await expect(page.getByRole("heading", { name: "Stop Audit" })).toBeVisible()
+    await page.getByRole("button", { name: /^Stop Audit$/i }).last().click()
+
+    await expect(page.getByRole("heading", { name: "Audit Dashboard" })).toBeVisible({
+      timeout: 30_000,
+    })
+    expect(state.cancelCalls).toContain("sess-running-103")
+    await expect(page).toHaveURL(/\/audit\/?$/, { timeout: 15_000 })
+    await expect(
+      page.getByRole("row").filter({ hasText: "Running Site" }).getByText("Cancelled", {
+        exact: true,
+      })
+    ).toBeVisible({ timeout: 15_000 })
+  })
+
+  test("Retry failed pages appears when failures exist and requeues without wiping run", async ({
+    page,
+  }) => {
+    const state = await openProgressFromActiveSession(page, { pagesNeedingRetry: 2 })
+
+    await expect(page.getByRole("button", { name: /Retry failed pages \(2\)/i })).toBeVisible({
+      timeout: 20_000,
+    })
+    await page.getByRole("button", { name: /Retry failed pages \(2\)/i }).click()
+
+    await expect(page.getByText(/Requeued 2 failed page/i)).toBeVisible({ timeout: 15_000 })
+    expect(state.retryCalls).toContain("sess-running-103")
+    await expect(page.getByRole("button", { name: /Retry failed pages/i })).toHaveCount(0)
+    // Progress view remains — run was not cancelled or completed.
+    await expect(page.getByLabel("Audit page progress")).toBeVisible()
+    expect(state.cancelCalls).toHaveLength(0)
+  })
+
+  test("Live Result opens Results while running; Back to Progress returns", async ({ page }) => {
+    await openProgressFromActiveSession(page)
+
+    await page.getByRole("button", { name: /^Live Result$/i }).click()
+
+    await expect(page.getByRole("button", { name: /Back to Progress/i })).toBeVisible({
+      timeout: 45_000,
+    })
+    await expect(page.getByText(/Live results — audit still running/i)).toBeVisible()
+    await expect(page.getByText(/Error Loading Results/i)).toHaveCount(0)
+
+    await page.getByRole("button", { name: /Back to Progress/i }).click()
+    await expect(page.getByLabel("Audit page progress")).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByRole("button", { name: /^Live Result$/i })).toBeVisible()
+  })
+
+  test("on completion, user lands on Results for the finished audit", async ({ page }) => {
+    await openProgressFromActiveSession(page, { completeAfterPolls: 2 })
+
+    await expect(page.getByRole("button", { name: /Back to Dashboard/i })).toBeVisible({
+      timeout: 45_000,
+    })
+    await expect(page.getByLabel("Audit page progress")).toHaveCount(0)
+    await expect(page.getByText(/Live results — audit still running/i)).toHaveCount(0)
+    await expect(page.getByText(/Error Loading Results/i)).toHaveCount(0)
+    await expect(page).toHaveURL(/skipLoading=true|auditSessionId=sess-running-103/)
+  })
+
+  test("multi-platform group completes only when all member sessions finish", async ({
+    page,
+  }) => {
+    const groupSession: ActiveSessionSeed = {
+      auditSessionId: "sess-mp-launch",
+      auditId: 2001,
+      projectId: 101,
+      auditGroupId: "group-mp-e2e",
+      auditType: "adobe_launch",
+      auditDepth: "single",
+      activePlatform: "adobe_launch",
+      sessions: {
+        adobe_launch: { sessionId: "sess-mp-launch", auditId: 2001 },
+        gtm: { sessionId: "sess-mp-gtm", auditId: 2002 },
+      },
+    }
+
+    await seedAuthWithActiveSession(page, groupSession)
+    await installAuditMocks(page, {
+      activeSession: groupSession,
+      completeAfterPolls: 3,
+    })
+
+    await page.goto("/audit")
+    await expect(page).toHaveURL(/auditGroupId=group-mp-e2e/, { timeout: 20_000 })
+    await expect(page.getByLabel("Audit page progress")).toBeVisible({ timeout: 30_000 })
+
+    // Wait until group polling finishes both platforms → multi-platform Results.
+    await expect(page.getByRole("tab", { name: /Adobe Launch/i })).toBeVisible({
+      timeout: 60_000,
+    })
+    await expect(page.getByRole("tab", { name: /^GTM$/i })).toBeVisible()
+    await expect(page.getByLabel("Audit page progress")).toHaveCount(0)
+
+    await page.getByRole("tab", { name: /^GTM$/i }).click()
+    await expect(page.getByRole("button", { name: /Back to Dashboard/i })).toBeVisible({
+      timeout: 20_000,
+    })
+  })
+})
