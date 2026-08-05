@@ -196,8 +196,8 @@ export function IntegrationConnectDialog({
   isConnected?: boolean
   isSubmitting?: boolean
   initialValues?: Record<string, unknown>
-  onConnect: (payload: Record<string, string | boolean>) => void
-  onDisconnect: () => void
+  onConnect: (payload: Record<string, string | boolean>) => void | Promise<void>
+  onDisconnect: () => void | Promise<void>
   onValidationError?: (msg: string) => void
 }) {
   const defaults = useMemo(() => buildDefaultValues(formConfig), [formConfig])
@@ -227,7 +227,7 @@ export function IntegrationConnectDialog({
     setValues((prev) => ({ ...prev, [key]: next }))
   }
 
-  function handleConnect() {
+  async function handleConnect() {
     const missing = validateRequiredFields(formConfig, values)
     if (missing.length) {
       onValidationError?.(`Missing required fields: ${missing.join(", ")}`)
@@ -241,7 +241,11 @@ export function IntegrationConnectDialog({
         if (trimmed) payload[key] = trimmed
       }
     }
-    onConnect(payload)
+    try {
+      await onConnect(payload)
+    } catch {
+      // Parent handler already toasts; keep dialog open for retry.
+    }
   }
 
   if (!formConfig) return null
@@ -294,7 +298,15 @@ export function IntegrationConnectDialog({
               <Button
                 variant="destructive"
                 className="text-sm font-semibold"
-                onClick={onDisconnect}
+                onClick={() => {
+                  void (async () => {
+                    try {
+                      await onDisconnect()
+                    } catch {
+                      // Parent handler already toasts; keep dialog open.
+                    }
+                  })()
+                }}
                 disabled={isSubmitting}
                 type="button"
               >
