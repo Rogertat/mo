@@ -46,17 +46,10 @@ def cdp_deep_discovery_enabled() -> bool:
         )
 
 
-def _max_pages() -> int:
-    try:
-        from env_defaults import env_audit_deep_cdp_discovery_max_pages
+def _max_pages(*, requested_page_target: Optional[int] = None) -> int:
+    from core.audit.depth_limits import effective_discovery_max_pages
 
-        return int(env_audit_deep_cdp_discovery_max_pages())
-    except Exception:
-        raw = os.getenv("AUDIT_DEEP_CDP_DISCOVERY_MAX_PAGES", "200").strip()
-        try:
-            return max(1, int(raw))
-        except ValueError:
-            return 200
+    return int(effective_discovery_max_pages(requested_page_target=requested_page_target))
 
 
 @dataclass
@@ -69,16 +62,22 @@ class DiscoveryResult:
     failed: Dict[str, str] = field(default_factory=dict)
     excluded: Dict[str, str] = field(default_factory=dict)
     snapshot: Optional[FrontierSnapshot] = None
+    inventory_truncated: bool = False
+    discovery_max_pages: Optional[int] = None
 
     def as_metadata(self) -> Dict[str, Any]:
-        return {
+        meta = {
             "urls_discovered": len(self.urls),
             "bfs_frontier_empty": self.frontier_empty,
             "frontier_empty": self.frontier_empty,
             "visited_count": len(self.visited),
             "failed_count": len(self.failed),
             "excluded_count": len(self.excluded),
+            "inventory_truncated": bool(self.inventory_truncated),
         }
+        if self.discovery_max_pages is not None:
+            meta["discovery_max_pages"] = int(self.discovery_max_pages)
+        return meta
 
 
 async def _page_html(tab: Any) -> str:
@@ -97,6 +96,7 @@ async def run_cdp_bfs_discovery(
     entry_url: str,
     *,
     max_pages: Optional[int] = None,
+    requested_page_target: Optional[int] = None,
     policy: Optional[UrlPolicy] = None,
     audit_logger: Any = None,
     audit_session_id: Optional[str] = None,
@@ -118,7 +118,11 @@ async def run_cdp_bfs_discovery(
             )
         return DiscoveryResult(urls=[seed], frontier_empty=True)
 
-    limit = max_pages if max_pages is not None else _max_pages()
+    limit = (
+        max_pages
+        if max_pages is not None
+        else _max_pages(requested_page_target=requested_page_target)
+    )
     session_id = str(audit_session_id or "").strip() or f"cdp-bfs:{seed}"
     owned_frontier = frontier is None
     fr = frontier or create_frontier(session_id)
@@ -144,6 +148,8 @@ async def run_cdp_bfs_discovery(
             if not current:
                 break
             visited += 1
+            from core.audit.cdp_slice.waits import PageStepTimeout
+
             try:
                 await tab.get(current)
                 supervisor.record_page(lease)
@@ -168,6 +174,19 @@ async def run_cdp_bfs_discovery(
                 if supervisor.should_recycle(lease):
                     lease = await supervisor.recycle_if_needed(lease)
                     tab = await supervisor.open_tab(lease, "about:blank")
+            except PageStepTimeout as nav_timeout:
+                logger.warning(
+                    "CDP BFS nav timeout on %s: %s — recording failed and continuing",
+                    current,
+                    nav_timeout,
+                )
+                if audit_logger is not None:
+                    audit_logger.warning(
+                        f"CDP discovery nav timeout: {current}: {nav_timeout}"
+                    )
+                failed_reasons[current] = f"nav_timeout:{nav_timeout}"
+                fr.mark_failed(current, str(nav_timeout))
+                continue
             except Exception as page_err:
                 logger.warning("CDP BFS failed on %s: %s", current, page_err)
                 if audit_logger is not None:
@@ -193,13 +212,18 @@ async def run_cdp_bfs_discovery(
         failed = dict(failed_reasons)
         for url in snap.failed:
             failed.setdefault(url, "failed")
+        frontier_empty = bool(fr.is_empty())
+        # Cap hit with remaining frontier ⇒ inventory is incomplete (never claim "complete").
+        inventory_truncated = (not frontier_empty) and visited >= limit
         return DiscoveryResult(
             urls=ordered,
-            frontier_empty=fr.is_empty(),
+            frontier_empty=frontier_empty,
             visited=list(snap.visited),
             failed=failed,
             excluded={url: "excluded" for url in snap.excluded},
             snapshot=snap,
+            inventory_truncated=inventory_truncated,
+            discovery_max_pages=limit,
         )
     except Exception as exc:
         logger.exception("CDP BFS discovery failed for %s: %s", entry_url, exc)
@@ -218,6 +242,7 @@ async def discover_urls_cdp_bfs(
     entry_url: str,
     *,
     max_pages: Optional[int] = None,
+    requested_page_target: Optional[int] = None,
     policy: Optional[UrlPolicy] = None,
     audit_logger: Any = None,
     audit_session_id: Optional[str] = None,
@@ -232,6 +257,7 @@ async def discover_urls_cdp_bfs(
     result = await run_cdp_bfs_discovery(
         entry_url,
         max_pages=max_pages,
+        requested_page_target=requested_page_target,
         policy=policy,
         audit_logger=audit_logger,
         audit_session_id=audit_session_id,

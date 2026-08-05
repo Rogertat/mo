@@ -347,9 +347,10 @@ def test_search_toggle_classifies_as_search_not_button():
     )
     assert key == "search"
     assert signals.get("rule") == "search_class"
-    assert conf >= 0.9
+    # Class-token heuristics are demoted (Phase 2); typed interaction_kind stays high.
+    assert conf <= 0.6
 
-    key2, _, signals2 = classify_interaction(
+    key2, conf2, signals2 = classify_interaction(
         {
             "tag": "button",
             "class": "btn btn-primary",
@@ -358,7 +359,8 @@ def test_search_toggle_classifies_as_search_not_button():
         }
     )
     assert key2 == "search"
-    assert signals2.get("rule") == "search_class"
+    assert signals2.get("rule") in {"search_class", "explicit_interaction_kind", "interaction_kind_filter_key"}
+    assert conf2 >= 0.9
 
 
 def test_nav_dropdown_toggle_classifies_as_hover_dropdown():
@@ -381,7 +383,8 @@ def test_nav_dropdown_toggle_classifies_as_hover_dropdown():
     )
     assert key == "hover_dropdown"
     assert signals.get("rule") == "dropdown_class"
-    assert conf >= 0.9
+    # Class-token heuristics are demoted (Phase 2).
+    assert conf <= 0.6
 
     # Inner menu destination links stay text links (no dropdown class on the <a>).
     key2, _, signals2 = classify_interaction(

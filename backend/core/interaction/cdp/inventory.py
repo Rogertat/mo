@@ -77,16 +77,34 @@ def build_cdp_inventory_item(
         limitations.append("closed_shadow_root")
     if control.get("inaccessible_frame"):
         limitations.append("inaccessible_frame")
+    signals: Dict[str, Any] = {
+        "rule": "cdp_catalog_inventory",
+        "category": str(category or "").strip(),
+        "action": str(action or "").strip(),
+    }
+    for source in (
+        control.get("classification_signals"),
+        metadata.get("classification_signals"),
+    ):
+        if isinstance(source, dict) and source:
+            signals.update({k: v for k, v in source.items() if v is not None})
+    conf = classification_confidence
+    if control.get("classification_confidence") is not None:
+        try:
+            conf = float(control.get("classification_confidence"))
+        except (TypeError, ValueError):
+            pass
+    elif metadata.get("classification_confidence") is not None:
+        try:
+            conf = float(metadata.get("classification_confidence"))
+        except (TypeError, ValueError):
+            pass
     return {
         "discovery_id": discovery_id,
         "page_url": str(page_url or "").strip(),
         "interaction_filter_key": str(interaction_filter_key or "").strip().lower(),
-        "classification_confidence": float(classification_confidence or 0.0),
-        "classification_signals": {
-            "rule": "cdp_catalog_inventory",
-            "category": str(category or "").strip(),
-            "action": str(action or "").strip(),
-        },
+        "classification_confidence": float(conf or 0.0),
+        "classification_signals": signals,
         "element": control,
         "element_metadata": metadata,
         "discovery_source": discovery_source,

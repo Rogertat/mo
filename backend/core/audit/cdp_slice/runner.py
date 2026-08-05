@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
@@ -25,6 +26,7 @@ from core.audit.cdp_slice.beacon import (
     aep_verdict_for_window,
     extract_payload_summary,
     pick_evidence_beacon,
+    summarize_observed_kinds,
 )
 from core.browser.cdp_browser_supervisor import CdpBrowserSupervisor
 from core.browser.cdp_collector import CdpEvidenceCollector
@@ -147,6 +149,96 @@ def _beacon_wait_s() -> float:
         return max(1.0, float(os.getenv("AUDIT_CDP_BEACON_WAIT_SECONDS", "4")))
     except ValueError:
         return 4.0
+
+
+def _beacon_grace_s() -> float:
+    try:
+        return max(0.0, float(os.getenv("AUDIT_CDP_BEACON_GRACE_SECONDS", "0.75")))
+    except ValueError:
+        return 0.75
+
+
+def _consent_recollect_enabled() -> bool:
+    raw = str(os.getenv("AUDIT_CONSENT_RECOLLECT", "1") or "1").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
+
+
+def _page_load_verdict_with_consent(
+    *,
+    label: str,
+    page_beacon: Optional[Dict[str, Any]],
+    consent: Optional[Dict[str, Any]],
+) -> tuple[str, str, Optional[str]]:
+    """Return (status, details, blocked_reason) for page_load under consent state."""
+    if page_beacon:
+        return (
+            "PASS",
+            f"{label} page view beacon observed.",
+            None,
+        )
+    consent = consent or {}
+    if consent.get("cmp_detected") and not consent.get("accepted"):
+        vendor = str(consent.get("vendor") or "unknown CMP")
+        return (
+            "WARN",
+            (
+                f"Consent blocked analytics ({vendor}); "
+                f"expected {label} page view not observed."
+            ),
+            "consent",
+        )
+    return (
+        "FAIL",
+        f"No {label} page view beacon observed after load.",
+        None,
+    )
+
+
+def _expected_beacon_kind_for_action(action: str) -> str:
+    act = str(action or "").strip().lower()
+    if act in ("click", "click_nav", "click_to_top"):
+        return "click"
+    if act in ("scroll", "scroll_h"):
+        return "scroll"
+    return "any"
+
+
+async def _wait_for_interaction_beacon(
+    bucket: List[Dict[str, Any]],
+    platform: str,
+    *,
+    kind: str,
+    since: int,
+    audit_logger: Any = None,
+) -> Optional[Dict[str, Any]]:
+    """Kind-aware wait for interaction probes (page-load keeps platform wait)."""
+    matched = await cdp_runtime.wait_for_expected_beacon(
+        bucket,
+        platform,
+        _beacon_wait_s(),
+        kind=kind,
+        since=since,
+        grace_after_match_s=_beacon_grace_s(),
+    )
+    try:
+        from core.audit.cdp_slice.beacon import summarize_observed_kinds
+        from core.audit.detection_trace import log_beacon_wait_result
+
+        log_beacon_wait_result(
+            kind_expected=kind,
+            matched=matched is not None,
+            other_kinds=summarize_observed_kinds(bucket[since:], platform),
+            platform_id=platform,
+            timeout_s=_beacon_wait_s(),
+            audit_logger=audit_logger,
+        )
+    except Exception:
+        pass
+    return matched
+
+
+def _prefer_for_action(action: str) -> str:
+    return _expected_beacon_kind_for_action(action)
 
 
 def scoped_cdp_keys(
@@ -282,10 +374,33 @@ def _canonical_filter_key_for_control(spec_key: str, control: Dict[str, Any]) ->
     try:
         from core.interaction.discovery.classifier import classify_interaction
 
-        classified, _confidence, _signals = classify_interaction(control)
+        classified, confidence, signals = classify_interaction(control)
     except Exception:
         classified = None
+        confidence = 0.0
+        signals = {}
     resolved = str(classified or "").strip().lower()
+    if isinstance(control, dict):
+        control["classification_signals"] = dict(signals or {})
+        control["classification_confidence"] = float(confidence or 0.0)
+        control["classification_key"] = resolved or key
+    click_specs = {
+        "button_click",
+        "card_click",
+        "text_link",
+        "image_click",
+        "cta",
+    }
+    non_click = resolved and resolved not in click_specs and resolved not in {
+        "click_phone",
+        "click_whatsapp",
+        "click_to_top",
+    }
+    # Weak heuristic flips must not override an explicit click spec key.
+    if key in click_specs and non_click and float(confidence or 0.0) < 0.8:
+        if isinstance(control, dict):
+            control["classification_override_ignored"] = resolved
+        return key
     return resolved or key
 
 
@@ -410,6 +525,16 @@ def _cdp_control_metadata(
         meta["selector"] = selector
         meta["selector_unique"] = True
         meta["selector_source"] = "cdp_stamp"
+    signals = control.get("classification_signals")
+    if isinstance(signals, dict) and signals:
+        meta["classification_signals"] = dict(signals)
+    if control.get("classification_confidence") is not None:
+        try:
+            meta["classification_confidence"] = float(control.get("classification_confidence"))
+        except (TypeError, ValueError):
+            pass
+    if control.get("classification_key"):
+        meta["classification_key"] = str(control.get("classification_key") or "")
     return meta
 
 
@@ -512,8 +637,20 @@ def _runtime_override_filter_key(
     label = _norm_text(meta.get("control_label") or meta.get("text") or "")
     selector = _norm_text(meta.get("selector"))
     input_type = _norm_text(meta.get("input_type"))
+    name = _norm_text(meta.get("name"))
+    el_id = _norm_text(meta.get("id"))
+    placeholder = _norm_text(meta.get("placeholder"))
 
-    if "search" in label or "search" in selector or input_type == "search":
+    def _token_is_search(value: str) -> bool:
+        parts = [p for p in re.split(r"[\s\"'./_-]+", str(value or "").lower()) if p]
+        return "search" in parts or str(value or "").strip().lower() == "search"
+
+    if (
+        input_type == "search"
+        or _token_is_search(name)
+        or _token_is_search(el_id)
+        or _token_is_search(placeholder)
+    ):
         return "search"
     if href.startswith("tel:"):
         return "click_phone"
@@ -696,6 +833,9 @@ def _build_scenario(
     metadata: Optional[Dict[str, Any]] = None,
     evidence_window: Optional[Dict[str, Any]] = None,
     index: int = 0,
+    blocked_reason: Optional[str] = None,
+    consent_state: Optional[Dict[str, Any]] = None,
+    route_changes: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     label = PLATFORM_LABELS.get(platform_id, platform_id)
     resolved_meta = _finalize_cdp_element_metadata(metadata)
@@ -725,6 +865,9 @@ def _build_scenario(
                 "No matching control on this page."
                 if status == "INFO"
                 else (
+                    "Accept or configure consent so analytics tags can load, then re-audit."
+                    if blocked_reason == "consent"
+                    else (
                     "Finding for client: interactions are tracked with a generic event name "
                     "(e.g. adobeEvent / pev2 catch-all / GTM en=click). Map AEP "
                     "webInteraction.name, Launch pev2, or GTM link_text/event name to "
@@ -734,6 +877,7 @@ def _build_scenario(
                         and "generic placeholder" in str(details or "").lower()
                     )
                     else f"Ensure {label} fires the expected signal for this interaction."
+                    )
                 )
             )
         ),
@@ -741,6 +885,12 @@ def _build_scenario(
     }
     if evidence_window:
         row["evidence_window"] = dict(evidence_window)
+    if blocked_reason:
+        row["blocked_reason"] = str(blocked_reason)
+    if consent_state:
+        row["consent_state"] = dict(consent_state)
+    if route_changes:
+        row["route_changes"] = list(route_changes)
     if status == "INFO":
         row["gap_code"] = "interaction_not_on_page"
         row["status_label"] = "N/A"
@@ -750,6 +900,11 @@ def _build_scenario(
         row["validation_layer"] = (
             "presence" if str(filter_key or "").strip().lower() == "page_load" else "accuracy"
         )
+    elif blocked_reason == "consent":
+        row["gap_code"] = "consent_blocked"
+        row["status_label"] = "WARN"
+        row["validation_layer"] = "presence"
+        row["finding_type"] = "consent_blocked"
     elif status == "WARN" and "generic placeholder" in str(details or "").lower():
         row["gap_code"] = "generic_interaction_identity"
         row["status_label"] = "WARN"
@@ -904,11 +1059,13 @@ def _generic_platform_verdict(
         )
 
     # Preferred interaction missing. Side-effect traffic (page view / other) → Dark Data.
+    kinds = summarize_observed_kinds(window, platform)
+    kind_label = prefer.replace("_", " ") if prefer != "any" else "interaction"
     return (
         "FAIL",
-        f"No {label} {prefer.replace('_', ' ') if prefer != 'any' else 'interaction'} "
-        f"beacon observed after{target or ' interaction'}.",
-        candidates[0] if candidates else None,
+        f"No {label} {kind_label} beacon observed after{target or ' interaction'}"
+        f"; other kinds seen: {kinds}.",
+        None,
     )
 
 
@@ -945,8 +1102,8 @@ async def _run_single_horizontal_scroll_scenario(
     heading = str(control.get("heading") or "")
     ok = await _perform_action(tab, spec.action, selector, url)
     if ok:
-        await cdp_runtime.wait_for_platform_beacon(
-            bucket, platform, _beacon_wait_s(), since=before
+        await _wait_for_interaction_beacon(
+            bucket, platform, kind="scroll", since=before
         )
         await cdp_runtime.drain_hooks(tab, bucket)
     if not ok:
@@ -1016,6 +1173,8 @@ async def _run_catalog_slice(
     platform: str,
     inventory_sink: Optional[List[Dict[str, Any]]] = None,
     inventory_seen: Optional[Set[str]] = None,
+    consent_state: Optional[Dict[str, Any]] = None,
+    route_changes: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     scenarios: List[Dict[str, Any]] = []
     specs = _catalog_specs_for_platform(platform, keys)
@@ -1033,44 +1192,32 @@ async def _run_catalog_slice(
         page_beacon = pick_evidence_beacon(bucket, platform, prefer="page_view")
         if page_beacon is None:
             page_beacon = pick_evidence_beacon(bucket, platform, prefer="any")
-        if page_beacon:
-            scenarios.append(
-                _build_scenario(
+        status, details, blocked = _page_load_verdict_with_consent(
+            label=label,
+            page_beacon=page_beacon,
+            consent=consent_state,
+        )
+        scenarios.append(
+            _build_scenario(
+                platform_id=platform,
+                page_url=url,
+                filter_key="page_load",
+                title="Page View",
+                category="Page Lifecycle",
+                status=status,
+                details=details,
+                evidence=_payload_evidence(page_beacon),
+                evidence_window=build_evidence_window(
+                    bucket,
                     platform_id=platform,
-                    page_url=url,
-                    filter_key="page_load",
-                    title="Page View",
-                    category="Page Lifecycle",
-                    status="PASS",
-                    details=f"{label} page view beacon observed.",
-                    evidence=_payload_evidence(page_beacon),
-                    evidence_window=build_evidence_window(
-                        bucket,
-                        platform_id=platform,
-                        since=0,
-                        prefer="page_view",
-                    ),
-                )
+                    since=0,
+                    prefer="page_view",
+                ),
+                blocked_reason=blocked,
+                consent_state=consent_state,
+                route_changes=route_changes,
             )
-        else:
-            scenarios.append(
-                _build_scenario(
-                    platform_id=platform,
-                    page_url=url,
-                    filter_key="page_load",
-                    title="Page View",
-                    category="Page Lifecycle",
-                    status="FAIL",
-                    details=f"No {label} page view beacon observed after load.",
-                    evidence=[],
-                    evidence_window=build_evidence_window(
-                        bucket,
-                        platform_id=platform,
-                        since=0,
-                        prefer="page_view",
-                    ),
-                )
-            )
+        )
 
     for spec in specs:
         if spec.key == "page_load":
@@ -1098,8 +1245,8 @@ async def _run_catalog_slice(
                     tab, css_selector=spec.selector, prefix=spec.key, max_items=1
                 )
             await cdp_runtime.bounded_scroll(tab)
-            await cdp_runtime.wait_for_platform_beacon(
-                bucket, platform, _beacon_wait_s(), since=before
+            await _wait_for_interaction_beacon(
+                bucket, platform, kind="scroll", since=before
             )
             await cdp_runtime.drain_hooks(tab, bucket)
             if platform == PLATFORM_AEP_WEBSDK:
@@ -1262,8 +1409,11 @@ async def _run_catalog_slice(
                 continue
             ok = await _perform_action(tab, spec.action, selector, url)
             if ok:
-                await cdp_runtime.wait_for_platform_beacon(
-                    bucket, platform, _beacon_wait_s(), since=before
+                await _wait_for_interaction_beacon(
+                    bucket,
+                    platform,
+                    kind=_expected_beacon_kind_for_action(spec.action),
+                    since=before,
                 )
                 await cdp_runtime.drain_hooks(tab, bucket)
             if not ok:
@@ -1322,11 +1472,7 @@ async def _run_catalog_slice(
                 # Prefer must be set for all platforms — evidence_window always
                 # consumes it. AEP uses aep_verdict_for_window for status, but
                 # still needs prefer for the evidence envelope (was UnboundLocalError).
-                prefer = "any"
-                if spec.action in ("click", "click_nav", "click_to_top"):
-                    prefer = "click"
-                elif spec.action in ("scroll", "scroll_h"):
-                    prefer = "scroll"
+                prefer = _prefer_for_action(spec.action)
                 if platform == PLATFORM_AEP_WEBSDK:
                     status, detail, best = aep_verdict_for_window(
                         spec.key, bucket[before:], control_label=name
@@ -1441,8 +1587,11 @@ async def _run_catalog_slice(
                     continue
                 ok = await _perform_action(tab, spec.action, selector, url)
                 if ok:
-                    await cdp_runtime.wait_for_platform_beacon(
-                        bucket, platform, _beacon_wait_s(), since=before
+                    await _wait_for_interaction_beacon(
+                        bucket,
+                        platform,
+                        kind=_expected_beacon_kind_for_action(spec.action),
+                        since=before,
                     )
                     await cdp_runtime.drain_hooks(tab, bucket)
                 if not ok:
@@ -1468,11 +1617,7 @@ async def _run_catalog_slice(
                         )
                     )
                     continue
-                prefer = "any"
-                if spec.action in ("click", "click_nav", "click_to_top"):
-                    prefer = "click"
-                elif spec.action in ("scroll", "scroll_h"):
-                    prefer = "scroll"
+                prefer = _prefer_for_action(spec.action)
                 if platform == PLATFORM_AEP_WEBSDK:
                     status, detail, best = aep_verdict_for_window(
                         filter_key, bucket[before:], control_label=name
@@ -1528,6 +1673,8 @@ async def _run_base_slice(
     *,
     inventory_sink: Optional[List[Dict[str, Any]]] = None,
     inventory_seen: Optional[Set[str]] = None,
+    consent_state: Optional[Dict[str, Any]] = None,
+    route_changes: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     scenarios: List[Dict[str, Any]] = []
     label = PLATFORM_LABELS.get(platform, platform)
@@ -1536,6 +1683,11 @@ async def _run_base_slice(
         page_beacon = pick_evidence_beacon(bucket, platform, prefer="page_view")
         if page_beacon is None:
             page_beacon = pick_evidence_beacon(bucket, platform, prefer="any")
+        status, details, blocked = _page_load_verdict_with_consent(
+            label=label,
+            page_beacon=page_beacon,
+            consent=consent_state,
+        )
         scenarios.append(
             _build_scenario(
                 platform_id=platform,
@@ -1543,12 +1695,8 @@ async def _run_base_slice(
                 filter_key="page_load",
                 title="Page View",
                 category="Page Lifecycle",
-                status="PASS" if page_beacon else "FAIL",
-                details=(
-                    f"{label} page view beacon observed."
-                    if page_beacon
-                    else f"No {label} page view beacon observed after load."
-                ),
+                status=status,
+                details=details,
                 evidence=_payload_evidence(page_beacon),
                 evidence_window=build_evidence_window(
                     bucket,
@@ -1556,6 +1704,9 @@ async def _run_base_slice(
                     since=0,
                     prefer="page_view",
                 ),
+                blocked_reason=blocked,
+                consent_state=consent_state,
+                route_changes=route_changes,
             )
         )
 
@@ -1614,16 +1765,15 @@ async def _run_base_slice(
             clicked = await cdp_runtime.click_selector(tab, selector)
             name = str(button.get("text") or selector)
             if clicked:
-                await cdp_runtime.wait_for_platform_beacon(
-                    bucket, platform, _beacon_wait_s(), since=before
+                await _wait_for_interaction_beacon(
+                    bucket, platform, kind="click", since=before
                 )
                 await cdp_runtime.drain_hooks(tab, bucket)
             beacon = None
             if clicked:
                 beacon = pick_evidence_beacon(bucket[before:], platform, prefer="click")
-                if beacon is None:
-                    beacon = pick_evidence_beacon(bucket[before:], platform, prefer="any")
-            status = "PASS" if beacon else ("FAIL" if clicked else "FAIL")
+            status = "PASS" if beacon else "FAIL"
+            kinds = summarize_observed_kinds(bucket[before:], platform)
             scenarios.append(
                 _build_scenario(
                     platform_id=platform,
@@ -1638,7 +1788,10 @@ async def _run_base_slice(
                         else (
                             f"Could not click '{name}'."
                             if not clicked
-                            else f"No {label} beacon after clicking '{name}'."
+                            else (
+                                f"No {label} click beacon after clicking '{name}'"
+                                f"; other kinds seen: {kinds}."
+                            )
                         )
                     ),
                     evidence=_payload_evidence(beacon),
@@ -1670,11 +1823,12 @@ async def _run_base_slice(
         )
         before = len(bucket)
         await cdp_runtime.bounded_scroll(tab)
-        await cdp_runtime.wait_for_platform_beacon(
-            bucket, platform, _beacon_wait_s(), since=before
+        await _wait_for_interaction_beacon(
+            bucket, platform, kind="scroll", since=before
         )
         await cdp_runtime.drain_hooks(tab, bucket)
         beacon = pick_evidence_beacon(bucket[before:], platform, prefer="scroll")
+        kinds = summarize_observed_kinds(bucket[before:], platform)
         scenarios.append(
             _build_scenario(
                 platform_id=platform,
@@ -1686,7 +1840,7 @@ async def _run_base_slice(
                 details=(
                     f"{label} scroll beacon observed."
                     if beacon
-                    else f"No {label} scroll beacon while scrolling."
+                    else f"No {label} scroll beacon while scrolling; other kinds seen: {kinds}."
                 ),
                 evidence=_payload_evidence(beacon),
                 evidence_window=build_evidence_window(
@@ -1708,6 +1862,12 @@ async def run_cdp_interaction_slice(
     audit_logger: Any = None,
     inventory_sink: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
+    from core.audit.cdp_slice.waits import (
+        PageBudgetExceeded,
+        page_budget_exceeded_scenarios,
+        run_with_page_budget,
+    )
+
     platform = normalize_platform_id(platform_id)
     keys = scoped_cdp_keys(interaction_scope, platform_id=platform)
     if not keys:
@@ -1717,59 +1877,145 @@ async def run_cdp_interaction_slice(
     lease = await supervisor.checkout()
     tab = None
     try:
-        tab = await supervisor.open_tab(lease, "about:blank")
-        collector = CdpEvidenceCollector(page_id=url, scan_type="tag_scan")
-        bucket = collector.bucket
-        try:
-            await collector.attach(tab)
-        except Exception:
-            # Fall back to legacy runtime helpers if collector attach fails.
-            await cdp_runtime.attach_network(tab, bucket)
-            await cdp_runtime.install_hooks(tab)
-        await tab.get(url)
-        await asyncio.sleep(1.5)
-        await cdp_runtime.apply_consent(tab)
-        await cdp_runtime.wait_for_platform_beacon(bucket, platform, _beacon_wait_s())
-        try:
-            await collector.drain(tab)
-        except Exception:
-            await cdp_runtime.drain_hooks(tab, bucket)
-        inventory_seen: Set[str] = set()
+        async def _execute_page() -> List[Dict[str, Any]]:
+            nonlocal tab
+            tab = await supervisor.open_tab(lease, "about:blank")
+            collector = CdpEvidenceCollector(page_id=url, scan_type="tag_scan")
+            bucket = collector.bucket
+            try:
+                await collector.attach(tab)
+                # Collector hooks cover beacons; history hook is shared with runtime.
+                try:
+                    await tab.evaluate(cdp_runtime.HISTORY_HOOK)
+                except Exception:
+                    pass
+            except Exception:
+                # Fall back to legacy runtime helpers if collector attach fails.
+                await cdp_runtime.attach_network(tab, bucket)
+                await cdp_runtime.install_hooks(tab)
+            await tab.get(url)
+            await cdp_runtime.wait_for_page_readiness(tab, max_s=5.0, fallback_sleep_s=1.5)
 
-        if platform in {PLATFORM_AEP_WEBSDK, PLATFORM_LAUNCH, PLATFORM_GTM}:
-            scenarios = await _run_catalog_slice(
-                tab,
-                bucket,
-                url,
-                keys,
-                platform=platform,
-                inventory_sink=inventory_sink,
-                inventory_seen=inventory_seen,
+            pre_consent_len = len(bucket)
+            await cdp_runtime.wait_for_platform_beacon(
+                bucket, platform, _beacon_wait_s(), since=pre_consent_len
             )
-        else:
-            scenarios = await _run_base_slice(
-                tab,
-                bucket,
-                url,
-                platform,
-                keys,
-                inventory_sink=inventory_sink,
-                inventory_seen=inventory_seen,
-            )
+            consent_state = await cdp_runtime.apply_consent(tab)
+            try:
+                from core.audit.detection_trace import log_consent_state
 
+                log_consent_state(
+                    vendor=str(consent_state.get("vendor") or ""),
+                    accepted=bool(consent_state.get("accepted")),
+                    recollected=False,
+                    cmp_detected=bool(consent_state.get("cmp_detected")),
+                    reloaded=False,
+                    audit_logger=audit_logger,
+                )
+            except Exception:
+                pass
+            if (
+                consent_state.get("accepted")
+                and _consent_recollect_enabled()
+            ):
+                post_since = len(bucket)
+                got = await cdp_runtime.wait_for_platform_beacon(
+                    bucket, platform, _beacon_wait_s(), since=post_since
+                )
+                consent_state["recollected"] = True
+                if not got:
+                    # Library may load only after a post-consent navigation/reload.
+                    try:
+                        await tab.reload()
+                        await cdp_runtime.wait_for_page_readiness(
+                            tab, max_s=5.0, fallback_sleep_s=1.0
+                        )
+                        reload_since = len(bucket)
+                        await cdp_runtime.wait_for_platform_beacon(
+                            bucket, platform, _beacon_wait_s(), since=reload_since
+                        )
+                        consent_state["reloaded"] = True
+                    except Exception:
+                        consent_state["reloaded"] = False
+                try:
+                    from core.audit.detection_trace import log_consent_state
+
+                    log_consent_state(
+                        vendor=str(consent_state.get("vendor") or ""),
+                        accepted=bool(consent_state.get("accepted")),
+                        recollected=bool(consent_state.get("recollected")),
+                        cmp_detected=bool(consent_state.get("cmp_detected")),
+                        reloaded=bool(consent_state.get("reloaded")),
+                        audit_logger=audit_logger,
+                    )
+                except Exception:
+                    pass
+            try:
+                await collector.drain(tab)
+            except Exception:
+                await cdp_runtime.drain_hooks(tab, bucket)
+            try:
+                route_changes = await cdp_runtime.drain_route_changes(tab)
+            except Exception:
+                route_changes = []
+            inventory_seen: Set[str] = set()
+
+            if platform in {PLATFORM_AEP_WEBSDK, PLATFORM_LAUNCH, PLATFORM_GTM}:
+                scenarios = await _run_catalog_slice(
+                    tab,
+                    bucket,
+                    url,
+                    keys,
+                    platform=platform,
+                    inventory_sink=inventory_sink,
+                    inventory_seen=inventory_seen,
+                    consent_state=consent_state,
+                    route_changes=route_changes,
+                )
+            else:
+                scenarios = await _run_base_slice(
+                    tab,
+                    bucket,
+                    url,
+                    platform,
+                    keys,
+                    inventory_sink=inventory_sink,
+                    inventory_seen=inventory_seen,
+                    consent_state=consent_state,
+                    route_changes=route_changes,
+                )
+
+            if audit_logger is not None:
+                passed = len([s for s in scenarios if s.get("status") == "PASS"])
+                failed = len([s for s in scenarios if s.get("status") == "FAIL"])
+                info = len([s for s in scenarios if s.get("status") == "INFO"])
+                audit_logger.info(
+                    f"CDP/nodriver slice ({platform}) on {url}: "
+                    f"{len(scenarios)} scenarios ({passed} pass / {failed} fail / {info} info)"
+                )
+            if platform == PLATFORM_AEP_WEBSDK:
+                from core.heal.aep.plan import stamp_heal_supported
+
+                scenarios = stamp_heal_supported(scenarios)
+            return scenarios
+
+        return await run_with_page_budget(_execute_page(), url=url)
+    except PageBudgetExceeded as budget_exc:
+        logger.warning(
+            "CDP interaction slice hit page budget for %s (%s): %s",
+            url,
+            platform,
+            budget_exc,
+        )
         if audit_logger is not None:
-            passed = len([s for s in scenarios if s.get("status") == "PASS"])
-            failed = len([s for s in scenarios if s.get("status") == "FAIL"])
-            info = len([s for s in scenarios if s.get("status") == "INFO"])
-            audit_logger.info(
-                f"CDP/nodriver slice ({platform}) on {url}: "
-                f"{len(scenarios)} scenarios ({passed} pass / {failed} fail / {info} info)"
+            audit_logger.warning(
+                f"Page budget exceeded for {url}: {budget_exc} — continuing audit"
             )
-        if platform == PLATFORM_AEP_WEBSDK:
-            from core.heal.aep.plan import stamp_heal_supported
-
-            scenarios = stamp_heal_supported(scenarios)
-        return scenarios
+        return page_budget_exceeded_scenarios(
+            url,
+            timeout_s=budget_exc.timeout_s,
+            platform_id=platform,
+        )
     except Exception as exc:
         logger.exception("CDP interaction slice failed for %s (%s): %s", url, platform, exc)
         if audit_logger is not None:
@@ -1789,7 +2035,8 @@ async def run_cdp_interaction_slice(
     finally:
         if tab is not None:
             await asyncio.gather(tab.close(), return_exceptions=True)
-        await supervisor.checkin(lease)
+        if lease is not None:
+            await supervisor.checkin(lease)
 
 
 def merge_cdp_slice_scenarios(

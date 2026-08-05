@@ -69,7 +69,15 @@ class DeepScanService:
         # Feature-flagged default: CDP rendered BFS when enabled + nodriver.
         # Explicit AUDIT_DEEP_CDP_DISCOVERY=false keeps legacy HTTP/sitemap crawler.
         urls_for_audit = None
-        audit_depth = "all"
+        from core.audit.depth_limits import (
+            normalize_audit_depth,
+            parse_audit_depth_to_limit,
+        )
+
+        req_depth = normalize_audit_depth(getattr(request, "audit_depth", None) or "all")
+        # Deep Scan defaults to full-site ("all") when the request still says single.
+        audit_depth = "all" if req_depth == "single" else req_depth
+        requested_page_target = parse_audit_depth_to_limit(audit_depth)
         discovery_source = "legacy_http_crawler"
 
         from core.audit.deep_scan.cdp_bfs_crawler import (
@@ -113,6 +121,7 @@ class DeepScanService:
                     target_url,
                     audit_session_id=audit_session_id,
                     seed_urls=frontier_seeds or None,
+                    requested_page_target=requested_page_target,
                 )
                 if discovery.urls:
                     reconciled = reconcile_inventory(

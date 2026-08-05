@@ -111,3 +111,4 @@ backend/celerybeat-schedule.dat
 backend/celerybeat-schedule.dir
 docs/domain/*
 Dockerfile
+docs/v1/audit-results-table/*

@@ -1,0 +1,16 @@
+{
+  "id": "gtm_collect_page_view",
+  "description": "GA4 g/collect page_view on google-analytics host.",
+  "platform": "gtm",
+  "method": "POST",
+  "url": "https://www.google-analytics.com/g/collect?v=2&tid=G-DEMO123&gtm=45&_p=1&cid=111.222&ul=en-us&sr=1920x1080&en=page_view&dl=https%3A%2F%2Fexample.com%2F&dt=Home",
+  "body": "",
+  "headers": {
+    "content-type": "text/plain"
+  },
+  "expected": {
+    "is_page_view": true,
+    "is_click": false,
+    "is_scroll": false
+  }
+}

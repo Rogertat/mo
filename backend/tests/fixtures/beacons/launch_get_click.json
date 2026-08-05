@@ -1,0 +1,16 @@
+{
+  "id": "launch_get_click",
+  "description": "Adobe AppMeasurement GET click/link beacon: pe=lnk_o in query.",
+  "platform": "launch",
+  "method": "GET",
+  "url": "https://example.com/b/ss/examplersid/1/JS-2.22.0?AQB=1&ndh=1&pe=lnk_o&pev2=ClickAction&events=event12&pageName=home%3Aindex&g=https%3A%2F%2Fexample.com%2F&AQE=1",
+  "body": "",
+  "headers": {
+    "content-type": ""
+  },
+  "expected": {
+    "is_page_view": false,
+    "is_click": true,
+    "is_scroll": false
+  }
+}

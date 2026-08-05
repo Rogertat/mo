@@ -3729,6 +3729,16 @@ def create_audit_schedule(
     if payload.schedule_type == "interval_days" and (not payload.interval_days or payload.interval_days < 1):
         raise HTTPException(status_code=400, detail="interval_days must be >= 1 for interval_days schedule")
 
+    from core.audit.depth_limits import (
+        normalize_audit_depth,
+        normalize_target_url_list,
+        validate_audit_depth_value,
+    )
+
+    depth_error = validate_audit_depth_value(payload.audit_depth)
+    if depth_error:
+        raise HTTPException(status_code=422, detail=depth_error)
+
     now_utc = utc_now()
     if payload.run_at is not None:
         run_at_utc = payload.run_at.astimezone(timezone.utc) if payload.run_at.tzinfo else payload.run_at.replace(tzinfo=timezone.utc)
@@ -3740,22 +3750,26 @@ def create_audit_schedule(
         # Start recurring schedule from explicit run_at (if provided) else immediately.
         next_run_at = payload.run_at or utc_now()
 
-    normalized_target_urls = None
-    if payload.target_urls:
-        cleaned = [
-            str(u).strip()
-            for u in payload.target_urls
-            if isinstance(u, str) and str(u).strip()
-        ]
-        if cleaned:
-            normalized_target_urls = list(dict.fromkeys(cleaned))[:25]
+    normalized_target_urls = normalize_target_url_list(payload.target_urls)
+    audit_depth_value = normalize_audit_depth(payload.audit_depth or "single")
+    if normalized_target_urls and audit_depth_value not in {"single", "all"} and not str(
+        audit_depth_value
+    ).isdigit():
+        # Explicit list + tier depth is ambiguous: list is authoritative; depth only
+        # sizes crawl expansion when the list is smaller than the tier.
+        logger.warning(
+            "Schedule create: explicit target_urls (%s) with tier audit_depth=%s; "
+            "explicit list is authoritative (depth sizes expansion only)",
+            len(normalized_target_urls),
+            audit_depth_value,
+        )
 
     schedule = AuditScheduleDB(
         project_id=payload.project_id,
         target_url=payload.target_url.strip(),
         target_urls_json=normalized_target_urls,
         audit_type=payload.audit_type or "launch",
-        audit_depth=payload.audit_depth or "single",
+        audit_depth=audit_depth_value,
         scan_type=(str(payload.scan_type).strip().lower() if payload.scan_type else None),
         interaction_scope=(
             [str(k).strip() for k in (payload.interaction_scope or []) if str(k).strip()]
@@ -4008,16 +4022,32 @@ def update_audit_schedule(
     if payload.target_url is not None:
         schedule.target_url = payload.target_url.strip()
     if payload.target_urls is not None:
-        cleaned = [
-            str(u).strip()
-            for u in payload.target_urls
-            if isinstance(u, str) and str(u).strip()
-        ]
-        schedule.target_urls_json = list(dict.fromkeys(cleaned))[:25] if cleaned else []
+        from core.audit.depth_limits import normalize_target_url_list
+
+        schedule.target_urls_json = normalize_target_url_list(payload.target_urls) or []
     if payload.audit_type is not None:
         schedule.audit_type = payload.audit_type
     if payload.audit_depth is not None:
-        schedule.audit_depth = payload.audit_depth
+        from core.audit.depth_limits import (
+            normalize_audit_depth,
+            validate_audit_depth_value,
+        )
+
+        depth_error = validate_audit_depth_value(payload.audit_depth)
+        if depth_error:
+            raise HTTPException(status_code=422, detail=depth_error)
+        schedule.audit_depth = normalize_audit_depth(payload.audit_depth)
+        effective_urls = schedule.target_urls_json or []
+        if effective_urls and schedule.audit_depth not in {"single", "all"} and not str(
+            schedule.audit_depth
+        ).isdigit():
+            logger.warning(
+                "Schedule update id=%s: explicit target_urls (%s) with tier audit_depth=%s; "
+                "explicit list is authoritative",
+                schedule_id,
+                len(effective_urls),
+                schedule.audit_depth,
+            )
     if payload.scan_type is not None:
         schedule.scan_type = str(payload.scan_type).strip().lower() or None
     if payload.interaction_scope is not None:
@@ -4453,6 +4483,12 @@ async def run_analytics_presence_audit(
     project = db.get(ProjectDB, request.project_id)
     if not project:
         raise HTTPException(status_code=404, detail=f"Project with ID {request.project_id} not found")
+
+    from core.audit.depth_limits import validate_audit_depth_value
+
+    depth_error = validate_audit_depth_value(getattr(request, "audit_depth", None))
+    if depth_error:
+        raise HTTPException(status_code=422, detail=depth_error)
 
     from core.audit.issue_counting import normalize_audit_url
     from core.audit.scan_types import (

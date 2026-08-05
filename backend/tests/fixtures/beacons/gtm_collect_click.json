@@ -1,0 +1,16 @@
+{
+  "id": "gtm_collect_click",
+  "description": "GA4 g/collect cta_click on google-analytics host.",
+  "platform": "gtm",
+  "method": "POST",
+  "url": "https://www.google-analytics.com/g/collect?v=2&tid=G-DEMO123&gtm=45&cid=111.222&en=cta_click&ep.button_text=Apply%20Now&ep.link_url=https%3A%2F%2Fexample.com%2Fapply&dl=https%3A%2F%2Fexample.com%2F",
+  "body": "",
+  "headers": {
+    "content-type": "text/plain"
+  },
+  "expected": {
+    "is_page_view": false,
+    "is_click": true,
+    "is_scroll": false
+  }
+}

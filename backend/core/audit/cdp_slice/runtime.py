@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from core.audit.cdp_slice.beacon import classify_platform
 
@@ -268,20 +268,415 @@ SCROLL_JS = r"""
 
 CONSENT_SELECTORS = [
     "#onetrust-accept-btn-handler",
+    "#cmp-accept",
+    "button#cmp-accept",
     "button[data-consent=accept]",
     "button#accept-cookies",
     ".cookie-accept",
+    "#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll",
+    "#truste-consent-button",
+    "button.uc-accept-button",
+    "#didomi-notice-agree-button",
 ]
+
+# Probe script: top document + same-origin iframes.
+_DETECT_CMP_JS = r"""
+(() => {
+  const ACCEPT_SELECTORS = %ACCEPT_SELECTORS%;
+  const VENDORS = [
+    { name: "OneTrust", globals: ["OneTrust"], banners: ["#onetrust-banner-sdk", "#onetrust-consent-sdk"] },
+    { name: "Cookiebot", globals: ["Cookiebot"], banners: ["#CybotCookiebotDialog"] },
+    { name: "TrustArc", globals: ["truste", "TrustArc"], banners: ["#truste-consent-track", ".truste_box_overlay"] },
+    { name: "Didomi", globals: ["Didomi"], banners: ["#didomi-host", "#didomi-notice"] },
+    { name: "Usercentrics", globals: ["UC_UI", "usercentrics"], banners: ["#usercentrics-root", "[data-testid='uc-accept-all-button']"] }
+  ];
+
+  function findAccept(doc) {
+    for (const sel of ACCEPT_SELECTORS) {
+      try {
+        const el = doc.querySelector(sel);
+        if (el) return sel;
+      } catch (e) {}
+    }
+    return "";
+  }
+
+  function probeDoc(doc, frame) {
+    if (!doc) return null;
+    let vendor = "";
+    let banner = false;
+    for (const v of VENDORS) {
+      let globalHit = false;
+      try {
+        const win = doc.defaultView || window;
+        for (const g of v.globals) {
+          if (win && win[g]) { globalHit = true; break; }
+        }
+      } catch (e) {}
+      let bannerHit = false;
+      for (const sel of v.banners) {
+        try {
+          if (doc.querySelector(sel)) { bannerHit = true; break; }
+        } catch (e) {}
+      }
+      if (globalHit || bannerHit) {
+        vendor = v.name;
+        banner = banner || bannerHit || globalHit;
+        break;
+      }
+    }
+    const acceptSelector = findAccept(doc);
+    const genericBanner = !!(
+      doc.querySelector("#cmp-banner") ||
+      doc.querySelector("[aria-label='Cookie consent']") ||
+      doc.querySelector("[aria-label='Iframe cookie consent']")
+    );
+    if (!vendor && (acceptSelector || genericBanner)) {
+      vendor = "generic";
+      banner = true;
+    }
+    if (!vendor && !acceptSelector && !banner) return null;
+    return {
+      cmp_detected: true,
+      vendor: vendor || "generic",
+      consent_interactable: !!acceptSelector,
+      accept_selector: acceptSelector || "",
+      frame: frame,
+      banner_visible: !!(banner || acceptSelector)
+    };
+  }
+
+  const topHit = probeDoc(document, "top");
+  if (topHit && topHit.consent_interactable) return JSON.stringify(topHit);
+
+  const frames = Array.from(document.querySelectorAll("iframe"));
+  for (let i = 0; i < frames.length; i++) {
+    try {
+      const doc = frames[i].contentDocument;
+      if (!doc) continue;
+      const hit = probeDoc(doc, "iframe:" + i);
+      if (hit) {
+        if (topHit && !hit.consent_interactable) continue;
+        return JSON.stringify(hit);
+      }
+    } catch (e) {
+      // cross-origin iframe — not interactable from here
+    }
+  }
+
+  if (topHit) return JSON.stringify(topHit);
+
+  // Cross-origin CMP hint via known globals only on top window
+  for (const v of VENDORS) {
+    for (const g of v.globals) {
+      try {
+        if (window[g]) {
+          return JSON.stringify({
+            cmp_detected: true,
+            vendor: v.name,
+            consent_interactable: false,
+            accept_selector: "",
+            frame: "top",
+            banner_visible: true,
+            blocked_reason: "cross_origin_or_opaque"
+          });
+        }
+      } catch (e) {}
+    }
+  }
+  return JSON.stringify({
+    cmp_detected: false,
+    vendor: "",
+    consent_interactable: false,
+    accept_selector: "",
+    frame: "top",
+    banner_visible: false
+  });
+})()
+"""
+
+_CLICK_ACCEPT_JS = r"""
+((selector) => {
+  const tryClick = (doc) => {
+    if (!doc || !selector) return false;
+    const el = doc.querySelector(selector);
+    if (!el) return false;
+    try {
+      el.scrollIntoView({ block: "center", inline: "nearest" });
+      el.click();
+      return true;
+    } catch (e) {
+      return false;
+    }
+  };
+  if (tryClick(document)) return "top";
+  const frames = Array.from(document.querySelectorAll("iframe"));
+  for (let i = 0; i < frames.length; i++) {
+    try {
+      if (tryClick(frames[i].contentDocument)) return "iframe:" + i;
+    } catch (e) {}
+  }
+  return "";
+})(%SELECTOR%)
+"""
+
+_BANNER_GONE_JS = r"""
+((selector) => {
+  const visible = (el) => {
+    if (!el) return false;
+    if (el.hidden) return false;
+    const st = window.getComputedStyle(el);
+    if (st && (st.display === "none" || st.visibility === "hidden")) return false;
+    return true;
+  };
+  const check = (doc) => {
+    if (!doc) return false;
+    if (selector) {
+      const el = doc.querySelector(selector);
+      if (el && visible(el)) return true;
+    }
+    const banner = doc.querySelector("#cmp-banner, #onetrust-banner-sdk, #CybotCookiebotDialog");
+    return !!(banner && visible(banner));
+  };
+  if (check(document)) return true;
+  for (const f of Array.from(document.querySelectorAll("iframe"))) {
+    try {
+      if (check(f.contentDocument)) return true;
+    } catch (e) {}
+  }
+  return false;
+})(%SELECTOR%)
+"""
+
+HISTORY_HOOK = r"""
+(() => {
+  if (window.__cdpAuditHistoryPatched) return true;
+  window.__cdpAuditHistoryPatched = true;
+  window.__cdpAuditRouteChanges = window.__cdpAuditRouteChanges || [];
+  function record(type) {
+    try {
+      window.__cdpAuditRouteChanges.push({
+        type: String(type || ""),
+        path: String((location && (location.pathname + (location.search || ""))) || ""),
+        href: String((location && location.href) || ""),
+        t: Date.now()
+      });
+    } catch (e) {}
+  }
+  try {
+    var _push = history.pushState.bind(history);
+    history.pushState = function() {
+      var ret = _push.apply(history, arguments);
+      record("pushState");
+      return ret;
+    };
+  } catch (e) {}
+  try {
+    var _replace = history.replaceState.bind(history);
+    history.replaceState = function() {
+      var ret = _replace.apply(history, arguments);
+      record("replaceState");
+      return ret;
+    };
+  } catch (e) {}
+  try {
+    window.addEventListener("popstate", function() { record("popstate"); });
+  } catch (e) {}
+  return true;
+})();
+"""
+
+_READINESS_PROBE_JS = r"""
+(() => {
+  return JSON.stringify({
+    readyState: String(document.readyState || ""),
+    satellite: !!(window._satellite),
+    dataLayer: Array.isArray(window.dataLayer),
+    alloy: (typeof window.alloy === "function") || !!window.alloy
+  });
+})()
+"""
+
+
+def empty_consent_result() -> Dict[str, Any]:
+    return {
+        "cmp_detected": False,
+        "accepted": False,
+        "vendor": "",
+        "consent_interactable": False,
+        "accept_selector": "",
+        "frame": "top",
+        "recollected": False,
+        "reloaded": False,
+    }
+
+
+async def detect_cmp(tab: Any) -> Dict[str, Any]:
+    """Probe known CMP globals/containers in top document and same-origin iframes."""
+    script = _DETECT_CMP_JS.replace(
+        "%ACCEPT_SELECTORS%",
+        json.dumps(CONSENT_SELECTORS),
+    )
+    try:
+        raw = await tab.evaluate(script)
+    except Exception:
+        return empty_consent_result()
+    if isinstance(raw, dict):
+        data = raw
+    else:
+        try:
+            data = json.loads(str(raw or "{}"))
+        except json.JSONDecodeError:
+            return empty_consent_result()
+    if not isinstance(data, dict):
+        return empty_consent_result()
+    result = empty_consent_result()
+    result.update(
+        {
+            "cmp_detected": bool(data.get("cmp_detected")),
+            "vendor": str(data.get("vendor") or ""),
+            "consent_interactable": bool(data.get("consent_interactable")),
+            "accept_selector": str(data.get("accept_selector") or ""),
+            "frame": str(data.get("frame") or "top"),
+            "banner_visible": bool(data.get("banner_visible")),
+        }
+    )
+    if data.get("blocked_reason"):
+        result["blocked_reason"] = str(data.get("blocked_reason"))
+    return result
+
+
+async def apply_consent(
+    tab: Any,
+    *,
+    skip_accept: bool = False,
+    dismiss_timeout_s: float = 3.0,
+) -> Dict[str, Any]:
+    """Detect CMP and click accept when interactable. Returns structured consent state."""
+    info = await detect_cmp(tab)
+    result = empty_consent_result()
+    result.update(
+        {
+            "cmp_detected": bool(info.get("cmp_detected")),
+            "vendor": str(info.get("vendor") or ""),
+            "consent_interactable": bool(info.get("consent_interactable")),
+            "accept_selector": str(info.get("accept_selector") or ""),
+            "frame": str(info.get("frame") or "top"),
+        }
+    )
+    if skip_accept or not result["cmp_detected"]:
+        return result
+    if not result["consent_interactable"] or not result["accept_selector"]:
+        result["accepted"] = False
+        result["blocked_reason"] = str(
+            info.get("blocked_reason") or "consent_not_interactable"
+        )
+        return result
+
+    selector = result["accept_selector"]
+    click_js = _CLICK_ACCEPT_JS.replace("%SELECTOR%", json.dumps(selector))
+    try:
+        clicked = await tab.evaluate(click_js)
+    except Exception:
+        clicked = ""
+    if not clicked:
+        # Fallback: try each known selector from top/iframes.
+        for sel in CONSENT_SELECTORS:
+            click_js = _CLICK_ACCEPT_JS.replace("%SELECTOR%", json.dumps(sel))
+            try:
+                clicked = await tab.evaluate(click_js)
+            except Exception:
+                clicked = ""
+            if clicked:
+                selector = sel
+                result["accept_selector"] = sel
+                break
+
+    if not clicked:
+        result["accepted"] = False
+        result["blocked_reason"] = "accept_click_failed"
+        return result
+
+    result["accepted"] = True
+    result["accepted_frame"] = str(clicked)
+    # Bounded wait for banner dismissal (≤ dismiss_timeout_s).
+    deadline = time.time() + max(0.2, float(dismiss_timeout_s))
+    gone_js = _BANNER_GONE_JS.replace("%SELECTOR%", json.dumps(selector))
+    while time.time() < deadline:
+        try:
+            still_visible = await tab.evaluate(gone_js)
+        except Exception:
+            break
+        if not still_visible:
+            break
+        await asyncio.sleep(0.1)
+    return result
+
+
+async def wait_for_page_readiness(
+    tab: Any,
+    *,
+    max_s: float = 5.0,
+    fallback_sleep_s: float = 1.5,
+) -> Dict[str, Any]:
+    """Bounded readiness: readyState complete AND (platform lib OR elapsed quiet)."""
+    started = time.time()
+    deadline = started + max(0.5, float(max_s))
+    last_probe: Dict[str, Any] = {}
+    try:
+        while time.time() < deadline:
+            raw = await tab.evaluate(_READINESS_PROBE_JS)
+            if isinstance(raw, dict):
+                probe = raw
+            else:
+                try:
+                    probe = json.loads(str(raw or "{}"))
+                except json.JSONDecodeError:
+                    probe = {}
+            last_probe = probe if isinstance(probe, dict) else {}
+            ready = str(last_probe.get("readyState") or "").lower() == "complete"
+            has_lib = bool(
+                last_probe.get("satellite")
+                or last_probe.get("dataLayer")
+                or last_probe.get("alloy")
+            )
+            elapsed = time.time() - started
+            # Network-quiet stand-in: after 0.5s with complete document, accept;
+            # or platform library present.
+            if ready and (has_lib or elapsed >= 0.5):
+                return {
+                    "ready": True,
+                    "elapsed_s": elapsed,
+                    "fallback": False,
+                    **last_probe,
+                }
+            await asyncio.sleep(0.1)
+        return {
+            "ready": bool(str(last_probe.get("readyState") or "").lower() == "complete"),
+            "elapsed_s": time.time() - started,
+            "fallback": False,
+            **last_probe,
+        }
+    except Exception:
+        await asyncio.sleep(max(0.0, float(fallback_sleep_s)))
+        return {
+            "ready": False,
+            "elapsed_s": time.time() - started,
+            "fallback": True,
+            **last_probe,
+        }
 
 
 async def install_hooks(tab: Any) -> None:
     from nodriver import cdp
 
+    bundle = SENDBEACON_HOOK + "\n" + FETCH_HOOK + "\n" + HISTORY_HOOK
     await tab.send(
-        cdp.page.add_script_to_evaluate_on_new_document(source=SENDBEACON_HOOK + "\n" + FETCH_HOOK)
+        cdp.page.add_script_to_evaluate_on_new_document(source=bundle)
     )
     await tab.evaluate(SENDBEACON_HOOK)
     await tab.evaluate(FETCH_HOOK)
+    await tab.evaluate(HISTORY_HOOK)
 
 
 async def attach_network(tab: Any, bucket: List[Dict[str, Any]]) -> None:
@@ -334,6 +729,41 @@ async def drain_hooks(tab: Any, bucket: List[Dict[str, Any]]) -> None:
     await tab.evaluate("window.__cdpAuditBeaconCapture = []; true;")
 
 
+async def drain_route_changes(tab: Any) -> List[Dict[str, Any]]:
+    """Drain SPA history transitions recorded by HISTORY_HOOK."""
+    try:
+        raw = await tab.evaluate(
+            "JSON.stringify(window.__cdpAuditRouteChanges || [])"
+        )
+    except Exception:
+        return []
+    if isinstance(raw, list):
+        items = raw
+    else:
+        try:
+            items = json.loads(str(raw or "[]"))
+        except json.JSONDecodeError:
+            return []
+    if not isinstance(items, list):
+        return []
+    out: List[Dict[str, Any]] = []
+    for item in items:
+        if isinstance(item, dict):
+            out.append(
+                {
+                    "type": str(item.get("type") or ""),
+                    "path": str(item.get("path") or ""),
+                    "href": str(item.get("href") or ""),
+                    "t": item.get("t"),
+                }
+            )
+    try:
+        await tab.evaluate("window.__cdpAuditRouteChanges = []; true;")
+    except Exception:
+        pass
+    return out
+
+
 async def wait_for_platform_beacon(
     bucket: List[Dict[str, Any]],
     platform_id: str,
@@ -341,22 +771,78 @@ async def wait_for_platform_beacon(
     *,
     since: int = 0,
 ) -> bool:
+    """Wait for any platform beacon (page-load / unconstrained collection)."""
     deadline = time.time() + max(0.2, timeout_s)
     while time.time() < deadline:
         for item in bucket[since:]:
-            if item.get("platform") == platform_id:
+            if item.get("platform") == platform_id and not item.get("is_duplicate"):
                 return True
         await asyncio.sleep(0.05)
     return False
 
 
-async def apply_consent(tab: Any) -> None:
-    for selector in CONSENT_SELECTORS:
-        exists = await tab.evaluate(f"!!document.querySelector({json.dumps(selector)})")
-        if exists:
-            await click_selector(tab, selector)
-            await asyncio.sleep(0.4)
-            return
+def _beacon_matches_kind(
+    platform_id: str,
+    item: Dict[str, Any],
+    kind: str,
+) -> bool:
+    from core.audit.cdp_slice.beacon import (
+        is_click_beacon,
+        is_page_view_beacon,
+        is_scroll_beacon,
+    )
+
+    if item.get("platform") != platform_id:
+        return False
+    if item.get("is_duplicate"):
+        return False
+    if kind in ("", "any"):
+        return True
+    url = str(item.get("url") or "")
+    body = str(item.get("body") or "")
+    if kind == "click":
+        return is_click_beacon(platform_id, url, body)
+    if kind == "page_view":
+        return is_page_view_beacon(platform_id, url, body)
+    if kind == "scroll":
+        return is_scroll_beacon(platform_id, url, body)
+    return True
+
+
+async def wait_for_expected_beacon(
+    bucket: List[Dict[str, Any]],
+    platform_id: str,
+    timeout_s: float,
+    *,
+    kind: str = "any",
+    since: int = 0,
+    grace_after_match_s: float = 0.75,
+) -> Optional[Dict[str, Any]]:
+    """Wait for a platform beacon of the expected kind, then grace-collect companions.
+
+    Returns the first matching beacon, or None when only wrong-kind / no traffic
+    arrived before timeout. Callers should record observed other kinds in evidence.
+    """
+    deadline = time.time() + max(0.2, float(timeout_s))
+    matched: Optional[Dict[str, Any]] = None
+    while time.time() < deadline:
+        for item in bucket[since:]:
+            if _beacon_matches_kind(platform_id, item, kind):
+                matched = item
+                break
+        if matched is not None:
+            break
+        await asyncio.sleep(0.05)
+
+    if matched is None:
+        return None
+
+    grace = max(0.0, float(grace_after_match_s))
+    if grace > 0:
+        grace_deadline = time.time() + grace
+        while time.time() < grace_deadline:
+            await asyncio.sleep(0.05)
+    return matched
 
 
 async def click_selector(tab: Any, selector: str) -> bool:

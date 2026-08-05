@@ -1444,6 +1444,8 @@ async function installAuditResultsMocks(page: Page, options: ResultsMockOptions 
       url: "https://results.example.com/about",
       evidence: {},
       recommendation: "",
+      // Additive Phase 6/7 field — UI must keep rendering WARN rows.
+      blocked_reason: "consent",
     },
   ]
 

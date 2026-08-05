@@ -365,15 +365,15 @@ class TestMapLaunchParseToXdr:
         result = map_launch_parse_to_xdr(SAMPLE_PARSE, [expectation])
         assert result.items[0].classification == "missing"
 
-    def test_scroll_custom_code_is_ambiguous(self):
+    def test_scroll_custom_code_without_tokens_is_missing(self):
         expectation = {
             "xdr_item": "event50",
             "event_name": "event50",
             "event_trigger_type": "Scroll",
         }
         result = map_launch_parse_to_xdr(SAMPLE_PARSE, [expectation])
-        assert result.items[0].classification == "ambiguous"
-        assert result.items[0].matched_rule_id == "RL-scroll"
+        # Empty custom-code source must not wildcard-match scroll.
+        assert result.items[0].classification == "missing"
 
 
 class TestCoverageAndCompleteness:

@@ -3196,26 +3196,55 @@ class AdvancedAnalyticsAuditEngine:
             inv_meta = (inv_item or {}).get("element_metadata") or {} if isinstance(inv_item, dict) else {}
             link_kind = str(inv_meta.get("link_kind") or "").strip().lower()
             interaction_kind = str(inv_meta.get("interaction_kind") or "").strip().lower()
+            # Single classification authority — no inline dropdown-toggle / aria heuristics.
+            classify_meta = {
+                "tag": tag,
+                "class": class_lower or inv_class,
+                "class_name": class_lower or inv_class,
+                "link_kind": link_kind,
+                "interaction_kind": interaction_kind,
+                "href": href or inv_meta.get("href"),
+                "placement_id": inv_meta.get("placement_id") or "",
+                "parent_container": inv_meta.get("parent_container") or "",
+                "aria_haspopup": aria_haspopup or inv_meta.get("aria_haspopup") or "",
+                "aria_label": inv_meta.get("aria_label") or "",
+                "nav_role": inv_meta.get("nav_role") or "",
+                "role": role,
+                "text": action_label or button_text,
+                "selector": inv_meta.get("selector") or "",
+            }
+            classify_signals: Dict[str, Any] = {}
+            classify_conf = 0.0
             # Segregation overrides beat stale discovery keys (e.g. team-card stored as button_click).
             # Do NOT force modal openers to card_click — those are skipped above.
             if "team-card" in inv_class or "team-card" in class_lower:
                 interaction_filter_key = "card_click"
-            elif (
-                interaction_kind in {"hover_dropdown", "dropdown"}
-                or aria_haspopup in {"true", "menu", "listbox"}
-                or "nav-dropdown-toggle" in class_lower
-                or "dropdown-toggle" in class_lower
-                or "menu-toggle" in class_lower
-            ):
-                interaction_filter_key = "hover_dropdown"
-            elif link_kind == "text_link" or interaction_kind == "text_link":
-                interaction_filter_key = "text_link"
-            elif (
-                tag == "a"
-                and (in_nav or in_footer)
-                and interaction_filter_key in {"button_click", "cta", ""}
-            ):
-                interaction_filter_key = "text_link"
+                classify_signals = {"rule": "team_card"}
+                classify_conf = 0.9
+            else:
+                try:
+                    from core.interaction.discovery.classifier import classify_interaction
+
+                    classified_key, classify_conf, classify_signals = classify_interaction(classify_meta)
+                    if classified_key:
+                        interaction_filter_key = classified_key
+                except Exception:
+                    classify_signals = {}
+                    classify_conf = 0.0
+                    if interaction_kind in {"hover_dropdown", "dropdown"}:
+                        interaction_filter_key = "hover_dropdown"
+                        classify_signals = {
+                            "rule": "explicit_interaction_kind",
+                            "positive_hover_signal": True,
+                        }
+                    elif link_kind == "text_link" or interaction_kind == "text_link":
+                        interaction_filter_key = "text_link"
+                    elif (
+                        tag == "a"
+                        and (in_nav or in_footer)
+                        and interaction_filter_key in {"button_click", "cta", ""}
+                    ):
+                        interaction_filter_key = "text_link"
             scoped_allow = (
                 in_nav
                 and (not is_first_page)
@@ -3230,8 +3259,36 @@ class AdvancedAnalyticsAuditEngine:
             if allowed_cta_keys and interaction_filter_key not in allowed_cta_keys:
                 skipped_out_of_scope += 1
                 continue
-            if interaction_filter_key in {"hover_dropdown", "dropdown"}:
+            try:
+                from core.interaction.discovery.classifier import should_skip_hover_in_cta_prober
+            except Exception:
+                def should_skip_hover_in_cta_prober(k, s):  # type: ignore
+                    return k in {"hover_dropdown", "dropdown"}
+
+            if should_skip_hover_in_cta_prober(interaction_filter_key, classify_signals):
                 skipped_out_of_scope += 1
+                try:
+                    from core.audit.detection_trace import log_element_excluded_from_scope
+
+                    log_element_excluded_from_scope(
+                        element=str(action_label or button_text or ""),
+                        key=str(interaction_filter_key or ""),
+                        rule=(
+                            classify_signals.get("rule")
+                            if isinstance(classify_signals, dict)
+                            else None
+                        ),
+                        confidence=classify_conf,
+                        audit_logger=audit_log,
+                    )
+                except Exception:
+                    audit_log.info(
+                        "element_excluded_from_scope element=%r key=%s rule=%s confidence=%s",
+                        action_label or button_text,
+                        interaction_filter_key,
+                        classify_signals.get("rule") if isinstance(classify_signals, dict) else None,
+                        classify_conf,
+                    )
                 continue
             placement = await read_cta_placement(button)
             resolved_href = ""

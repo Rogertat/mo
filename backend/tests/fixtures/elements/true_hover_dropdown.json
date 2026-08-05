@@ -1,0 +1,17 @@
+{
+  "id": "true_hover_dropdown",
+  "description": "Nav item that opens submenu on mouseover — should stay hover_dropdown.",
+  "tag": "a",
+  "class": "nav-link nav-dropdown-toggle",
+  "class_name": "nav-link nav-dropdown-toggle",
+  "text": "Products",
+  "link_kind": "",
+  "href": "#products",
+  "selector": "nav.header-nav a.nav-dropdown-toggle",
+  "placement_id": "header_nav",
+  "parent_container": "header",
+  "aria_haspopup": "true",
+  "aria_label": "Products menu",
+  "interaction_kind": "hover_dropdown",
+  "nav_role": "nav_item"
+}

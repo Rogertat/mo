@@ -32,14 +32,20 @@ async def collect_page_via_cdp(
         }
 
     from core.audit.cdp_slice.runner import run_cdp_interaction_slice
+    from core.audit.cdp_slice.waits import PageBudgetExceeded, page_budget_exceeded_scenarios
 
     inventory: List[Dict[str, Any]] = []
-    scenarios = await run_cdp_interaction_slice(
-        url,
-        platform,
-        interaction_scope=interaction_scope,
-        inventory_sink=inventory,
-    )
+    try:
+        scenarios = await run_cdp_interaction_slice(
+            url,
+            platform,
+            interaction_scope=interaction_scope,
+            inventory_sink=inventory,
+        )
+    except PageBudgetExceeded as budget_exc:
+        scenarios = page_budget_exceeded_scenarios(
+            url, timeout_s=budget_exc.timeout_s, platform_id=platform
+        )
     # Collection success ≠ interaction accuracy. Scenario FAILs are accuracy gaps and
     # must not mark the URL as a failed page (that collapsed presence with accuracy and
     # tripped completeness "too_many_failed_urls" when any click mismatched).
@@ -55,6 +61,11 @@ async def collect_page_via_cdp(
     warn = [
         s for s in (scenarios or []) if str(s.get("status") or "").upper() == "WARN"
     ]
+    budget_hit = any(
+        str(s.get("blocked_reason") or "") == "page_budget_exceeded"
+        or str(s.get("scenario_id") or "") == "page_budget_exceeded"
+        for s in (scenarios or [])
+    )
     return {
         "ok": True,
         "mode": "cdp_slice",
@@ -66,6 +77,7 @@ async def collect_page_via_cdp(
         "warn_count": len(warn),
         "scenarios": list(scenarios or []),
         "inventory": list(inventory),
+        "blocked_reason": "page_budget_exceeded" if budget_hit else None,
     }
 
 

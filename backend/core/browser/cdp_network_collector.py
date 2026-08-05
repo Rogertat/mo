@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import re
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from core.audit.cdp_slice.beacon import classify_platform
@@ -13,6 +15,21 @@ _REDACT_KEY_RE = re.compile(
     r"(?:password|passwd|secret|token|authorization|cookie|email|phone|ssn|"
     r"credit.?card|account.?number|api[_-]?key|access[_-]?key)",
     re.IGNORECASE,
+)
+
+_CACHEBUSTER_KEYS = frozenset(
+    {
+        "_",
+        "_ts",
+        "z",
+        "cb",
+        "rand",
+        "random",
+        "cachebust",
+        "cachebuster",
+        "timestamp",
+        "nocache",
+    }
 )
 
 SENDBEACON_AND_FETCH_HOOK = r"""
@@ -126,6 +143,25 @@ def redact_body(body: str) -> str:
     return text[:4000]
 
 
+def normalize_url_for_dedupe(url: str) -> str:
+    """Strip cache-buster query keys so CDP + hook twins collapse."""
+    try:
+        parsed = urlparse(str(url or ""))
+        pairs = [
+            (k, v)
+            for k, v in parse_qsl(parsed.query, keep_blank_values=True)
+            if k.lower() not in _CACHEBUSTER_KEYS
+        ]
+        pairs.sort()
+        return urlunparse(parsed._replace(query=urlencode(pairs, doseq=True), fragment=""))
+    except Exception:
+        return str(url or "")
+
+
+def _body_hash(body: str) -> str:
+    return hashlib.sha256(str(body or "").encode("utf-8", errors="replace")).hexdigest()[:16]
+
+
 def _headers_dict(headers: Any) -> Dict[str, str]:
     if headers is None:
         return {}
@@ -145,6 +181,14 @@ def _headers_dict(headers: Any) -> Dict[str, str]:
     return redact_mapping(out)  # type: ignore[arg-type]
 
 
+def _event_has_post_data(request: Any) -> bool:
+    for attr in ("has_post_data", "hasPostData"):
+        val = getattr(request, attr, None)
+        if val is True:
+            return True
+    return False
+
+
 class CdpNetworkCollector:
     """Captures Network.requestWillBeSent + in-page beacon/fetch hooks."""
 
@@ -159,11 +203,15 @@ class CdpNetworkCollector:
         self.interaction_id = str(interaction_id or "")
         self.requests: List[Dict[str, Any]] = bucket if bucket is not None else []
         self._attached = False
+        self._pending_post_data: List[Dict[str, Any]] = []
 
     def _stamp(self, entry: Dict[str, Any]) -> Dict[str, Any]:
         entry["page_id"] = self.page_id
         entry["interaction_id"] = self.interaction_id
         return entry
+
+    def _dedupe_key(self, url: str, body: str, t: float) -> Tuple[str, str, int]:
+        return (normalize_url_for_dedupe(url), _body_hash(body), int(t))
 
     def record_request(
         self,
@@ -178,15 +226,19 @@ class CdpNetworkCollector:
         timing: Any = None,
         source: str = "cdp",
         request_id: str = "",
+        has_post_data: bool = False,
     ) -> Dict[str, Any]:
         platform = classify_platform(url)
+        redacted_body = redact_body(post_data)
+        now = time.time()
+        body_unavailable = bool(has_post_data and not str(post_data or "").strip())
         entry = self._stamp(
             {
                 "url": redact_url(url),
                 "method": str(method or "GET").upper(),
                 "headers": headers or {},
-                "body": redact_body(post_data),
-                "post_data": redact_body(post_data),
+                "body": redacted_body,
+                "post_data": redacted_body,
                 "initiator": str(initiator or ""),
                 "frame_id": str(frame_id or ""),
                 "redirect_status": redirect_status,
@@ -194,12 +246,95 @@ class CdpNetworkCollector:
                 "platform": platform,
                 "source": source,
                 "request_id": str(request_id or ""),
-                "t": time.time(),
-                "ts_ms": int(time.time() * 1000),
+                "t": now,
+                "ts_ms": int(now * 1000),
+                "body_unavailable": body_unavailable,
             }
         )
+        # Dedupe on the pre-redaction body content so hook/CDP twins match.
+        key = self._dedupe_key(url, str(post_data or ""), now)
+        entry["_dedupe_key"] = key
+
+        for idx, existing in enumerate(self.requests):
+            if existing.get("is_duplicate"):
+                continue
+            if existing.get("_dedupe_key") != key:
+                continue
+            existing_source = str(existing.get("source") or "")
+            new_is_cdp = str(source) == "cdp"
+            existing_is_cdp = existing_source == "cdp"
+            if new_is_cdp and not existing_is_cdp:
+                # Prefer CDP (has requestId); replace the hook row in-place.
+                entry["supersedes"] = existing.get("request_id") or existing_source or "hook"
+                self.requests[idx] = entry
+                if body_unavailable:
+                    self._pending_post_data.append(entry)
+                return entry
+            # Hook (or second CDP) after an existing record → do not append.
+            entry["is_duplicate"] = True
+            entry["duplicate_of"] = (
+                existing.get("request_id") or existing_source or existing.get("url") or "prior"
+            )
+            return entry
+
         self.requests.append(entry)
+        if body_unavailable and str(request_id or ""):
+            self._pending_post_data.append(entry)
         return entry
+
+    async def resolve_pending_post_data(self, tab: Any, timeout_s: float = 2.0) -> int:
+        """Fetch missing POST bodies via Network.getRequestPostData (bounded)."""
+        if not self._pending_post_data:
+            return 0
+        filled = 0
+        pending = list(self._pending_post_data)
+        self._pending_post_data.clear()
+        for entry in pending:
+            request_id = str(entry.get("request_id") or "")
+            if not request_id:
+                entry["body_unavailable"] = True
+                continue
+            try:
+                from nodriver import cdp
+
+                result = await asyncio.wait_for(
+                    tab.send(cdp.network.get_request_post_data(request_id=request_id)),
+                    timeout=timeout_s,
+                )
+            except Exception:
+                try:
+                    # Fallback for mocks / alternate CDP bindings
+                    result = await asyncio.wait_for(
+                        tab.send({"method": "Network.getRequestPostData", "params": {"requestId": request_id}}),
+                        timeout=timeout_s,
+                    )
+                except Exception:
+                    entry["body_unavailable"] = True
+                    continue
+            post_data = ""
+            if isinstance(result, dict):
+                post_data = str(result.get("postData") or result.get("post_data") or "")
+            else:
+                post_data = str(
+                    getattr(result, "post_data", None)
+                    or getattr(result, "postData", None)
+                    or ""
+                )
+            if not post_data.strip():
+                entry["body_unavailable"] = True
+                continue
+            redacted = redact_body(post_data)
+            entry["body"] = redacted
+            entry["post_data"] = redacted
+            entry["body_unavailable"] = False
+            # Refresh dedupe key with real body (same 1s bucket).
+            entry["_dedupe_key"] = self._dedupe_key(
+                str(entry.get("url") or ""),
+                post_data,
+                float(entry.get("t") or time.time()),
+            )
+            filled += 1
+        return filled
 
     async def install_hooks(self, tab: Any) -> None:
         from nodriver import cdp
@@ -218,14 +353,15 @@ class CdpNetworkCollector:
             request = getattr(event, "request", None)
             url = str(getattr(request, "url", "") or "")
             method = str(getattr(request, "method", "") or "GET")
-            body = str(getattr(request, "post_data", "") or "")
+            body = str(getattr(request, "post_data", None) or getattr(request, "postData", None) or "")
+            has_post = _event_has_post_data(request) if request is not None else False
             headers = _headers_dict(getattr(request, "headers", None))
             initiator = getattr(event, "initiator", None)
             initiator_type = getattr(initiator, "type", initiator) if initiator is not None else ""
             frame_id = str(getattr(event, "frame_id", "") or "")
             redirect = getattr(event, "redirect_response", None)
             redirect_status = getattr(redirect, "status", None) if redirect is not None else None
-            request_id = str(getattr(event, "request_id", "") or "")
+            request_id = str(getattr(event, "request_id", "") or getattr(event, "requestId", "") or "")
             self.record_request(
                 url=url,
                 method=method,
@@ -236,6 +372,7 @@ class CdpNetworkCollector:
                 redirect_status=redirect_status,
                 source="cdp",
                 request_id=request_id,
+                has_post_data=has_post,
             )
 
         tab.add_handler(cdp.network.RequestWillBeSent, on_request)
@@ -243,6 +380,9 @@ class CdpNetworkCollector:
 
     async def drain_hooks(self, tab: Any) -> int:
         import json
+
+        # Resolve any CDP bodies Chrome omitted inline before merging hook drains.
+        await self.resolve_pending_post_data(tab, timeout_s=2.0)
 
         raw = await tab.evaluate("JSON.stringify(window.__cdpCollectorBeaconCapture || [])")
         if not isinstance(raw, str):
@@ -265,13 +405,15 @@ class CdpNetworkCollector:
             platform = classify_platform(url)
             if not platform and not url:
                 continue
-            self.record_request(
+            before = len(self.requests)
+            entry = self.record_request(
                 url=url,
                 method="POST",
                 post_data=body,
                 source=str(item.get("source") or "hook"),
             )
-            added += 1
+            if not entry.get("is_duplicate") and len(self.requests) > before:
+                added += 1
         await tab.evaluate(
             "window.__cdpCollectorBeaconCapture = []; "
             "window.__cdpAuditBeaconCapture = []; true;"
@@ -279,7 +421,11 @@ class CdpNetworkCollector:
         return added
 
     def qualifying_beacons(self) -> List[Dict[str, Any]]:
-        return [row for row in self.requests if row.get("platform")]
+        return [
+            row
+            for row in self.requests
+            if row.get("platform") and not row.get("is_duplicate")
+        ]
 
     def summary(self) -> Dict[str, Any]:
         beacons = self.qualifying_beacons()

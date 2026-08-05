@@ -184,6 +184,8 @@ def collect_heal_issue_types(heal_context: Dict[str, Any]) -> List[str]:
 
 def derive_interaction_type(row: Dict[str, Any]) -> str:
     """Classify heal row interaction from scenario registry and category (no metric-name patterns)."""
+    from core.interaction.derivation import derive_coarse_interaction
+
     scenario_id = str(row.get("scenario_id") or "").strip().lower()
     category = str(row.get("category") or "").strip().lower()
     issue_map = issue_type_to_interaction_map()
@@ -196,23 +198,14 @@ def derive_interaction_type(row: Dict[str, Any]) -> str:
     if is_form_tracking_scenario_id(scenario_id):
         return "Form"
 
-    if "form" in category:
-        return "Form"
-    if "scroll" in category:
-        return "Scroll"
-    if "search" in category:
-        return "Search"
-    if "video" in category:
-        return "Video"
-    if "hover" in category:
-        return "Hover"
-    if "interaction" in category or "cta" in category or "button" in category:
-        return "Click"
-
     if scenario_id in launch_infrastructure_scenario_ids():
         return "Page Load"
 
-    return "Page Load"
+    return derive_coarse_interaction(
+        category=category,
+        scenario_id=scenario_id,
+        filter_key=str(row.get("interaction_filter_key") or ""),
+    )
 
 
 def heal_rows_from_context(heal_context: Dict[str, Any]) -> List[Dict[str, Any]]:

@@ -160,8 +160,11 @@ class TestComprehensiveAuditService:
         assert service._convert_audit_depth_to_limit("50") == 50
         assert service._convert_audit_depth_to_limit("100") == 100
         assert service._convert_audit_depth_to_limit("all") == 100000
-        # Unknown values fall back to single-page.
-        assert service._convert_audit_depth_to_limit("bogus") == 1
+        assert service._convert_audit_depth_to_limit("1500") == 1500
+        # Unknown values fall back to safety cap (not single-page).
+        from core.audit.depth_limits import env_audit_max_pages_per_run
+
+        assert service._convert_audit_depth_to_limit("bogus") == env_audit_max_pages_per_run()
         assert service._convert_audit_depth_to_limit(None) == 1
 
     @pytest.mark.unit

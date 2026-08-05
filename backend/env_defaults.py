@@ -295,8 +295,17 @@ def _env_positive_int(name: str, default: int) -> int:
 
 
 def env_audit_deep_cdp_discovery_max_pages() -> int:
-    """BFS inventory cap for Deep Scan CDP discovery (default 200)."""
+    """BFS inventory floor for Deep Scan CDP discovery (default 200).
+
+    Effective discovery limit is ``max(this, requested_page_target)`` — see
+    ``core.audit.depth_limits.effective_discovery_max_pages``.
+    """
     return _env_positive_int("AUDIT_DEEP_CDP_DISCOVERY_MAX_PAGES", 200)
+
+
+def env_audit_max_pages_per_run() -> int:
+    """Hard safety cap for pages in one audit run (default 20,000)."""
+    return _env_positive_int("AUDIT_MAX_PAGES_PER_RUN", 20000)
 
 
 def env_audit_deep_sitemap_seed_limit() -> int:
@@ -317,6 +326,41 @@ def env_audit_max_concurrent_pages() -> int:
 def env_audit_batch_timeout_seconds() -> int:
     """In-process URL batch wait timeout in seconds (default 2400)."""
     return _env_positive_int("AUDIT_BATCH_TIMEOUT_SECONDS", 2400)
+
+
+def env_audit_page_nav_timeout_s() -> int:
+    """Timeout for tab.get / navigation (default 30s)."""
+    return _env_positive_int("AUDIT_PAGE_NAV_TIMEOUT_S", 30)
+
+
+def env_audit_cdp_eval_timeout_s() -> int:
+    """Timeout for CDP evaluate / snapshot calls (default 10s)."""
+    return _env_positive_int("AUDIT_CDP_EVAL_TIMEOUT_S", 10)
+
+
+def env_audit_page_total_budget_s() -> int:
+    """Hard deadline for one page's full audit execution (default 180s)."""
+    return _env_positive_int("AUDIT_PAGE_TOTAL_BUDGET_S", 180)
+
+
+def env_audit_browser_checkout_timeout_s() -> int:
+    """Max wait for a nodriver browser pool slot (default 120s)."""
+    return _env_positive_int("AUDIT_BROWSER_CHECKOUT_TIMEOUT_S", 120)
+
+
+def env_audit_browser_teardown_timeout_s() -> int:
+    """Max wait for browser.aclose before force-kill (default 10s)."""
+    return _env_positive_int("AUDIT_BROWSER_TEARDOWN_TIMEOUT_S", 10)
+
+
+def env_audit_discovery_budget_s() -> int:
+    """Max wall time for HTTP/sitemap URL discovery crawl (default 900s)."""
+    return _env_positive_int("AUDIT_DISCOVERY_BUDGET_S", 900)
+
+
+def env_audit_reachability_budget_s() -> int:
+    """Max wall time for discovery reachability probing (default 300s)."""
+    return _env_positive_int("AUDIT_REACHABILITY_BUDGET_S", 300)
 
 
 def env_audit_deep_frontier_redis_enabled() -> bool:

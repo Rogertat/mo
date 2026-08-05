@@ -910,21 +910,10 @@ class ComprehensiveAuditService:
         return scenario_results
     
     def _convert_audit_depth_to_limit(self, audit_depth: str) -> int:
-        """Centralized conversion of audit_depth string to numeric limit"""
-        if audit_depth == "single":
-            return 1
-        elif audit_depth == "10":
-            return 10
-        elif audit_depth == "25":
-            return 25
-        elif audit_depth == "50":
-            return 50
-        elif audit_depth == "100":
-            return 100
-        elif audit_depth in ("all", "entire"):
-            return 1000  # Large number for "all"
-        else:
-            return 1  # Default fallback
+        """Convert audit_depth string to numeric page limit."""
+        from core.audit.depth_limits import parse_audit_depth_to_limit
+
+        return parse_audit_depth_to_limit(audit_depth, unknown_fallback="safety_cap")
     
     def _should_crawl_urls(self, audit_depth: str) -> bool:
         """Determine if we should crawl URLs or process single URL"""

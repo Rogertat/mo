@@ -6,7 +6,7 @@ import logging
 import re
 import sys
 import time
-from typing import Optional, Tuple
+from typing import Any, Awaitable, Callable, List, Optional, Tuple
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 from urllib.parse import urljoin, urlparse
@@ -29,6 +29,34 @@ except ImportError as import_error:
     CRAWL4AI_IMPORT_ERROR = str(import_error)
 
 logger = logging.getLogger(__name__)
+
+ProgressCallback = Callable[..., Awaitable[None]]
+
+
+class CrawlResult(list):
+    """URL list plus discovery truncation / cancel metadata (Phase 11)."""
+
+    def __init__(
+        self,
+        urls: Optional[List[str]] = None,
+        *,
+        discovery_truncated: bool = False,
+        cancelled: bool = False,
+    ):
+        super().__init__(urls or [])
+        self.discovery_truncated = bool(discovery_truncated)
+        self.cancelled = bool(cancelled)
+
+
+def _discovery_budget_s(explicit: Optional[float] = None) -> float:
+    if explicit is not None:
+        return max(1.0, float(explicit))
+    try:
+        from env_defaults import env_audit_discovery_budget_s
+
+        return float(env_audit_discovery_budget_s())
+    except Exception:
+        return 900.0
 
 
 def normalize_host(host: str) -> str:
@@ -413,32 +441,100 @@ async def _discover_sitemap_urls(base_url: str, input_host: str, max_links: int,
         )
     return discovered
 
-async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
+async def crawl_page(
+    url,
+    audit_logger=None,
+    *,
+    max_links: int = 500,
+    deadline: Optional[float] = None,
+    discovery_budget_s: Optional[float] = None,
+    audit_session_id: Optional[str] = None,
+    progress_callback: Optional[ProgressCallback] = None,
+):
     """
-    Crawls a single page and extracts all same-domain URLs.
-    
-    Args:
-        url: The URL to crawl
-        
-    Returns:
-        List of unique URLs found on the page
+    Crawls pages and extracts same-domain URLs (BFS).
+
+    Stops when ``max_links`` is reached, the discovery budget expires, or the
+    audit is cancelled. Returns a ``CrawlResult`` (list subclass) with
+    ``discovery_truncated`` / ``cancelled`` flags.
     """
     start = time.time()
-    # Parse the input URL to get the domain
+    budget_s = _discovery_budget_s(discovery_budget_s)
+    effective_deadline = (
+        float(deadline)
+        if deadline is not None
+        else (time.monotonic() + budget_s)
+    )
+    discovery_truncated = False
+    cancelled = False
+    last_progress_mono = time.monotonic()
+    last_progress_count = 0
+    PROGRESS_INTERVAL_S = 15.0
+    PROGRESS_EVERY_N = 25
+
     parsed_input = urlparse(url)
     input_host = normalize_host(parsed_input.netloc)
     input_scheme = parsed_input.scheme or "https"
-    
+
     unique_urls = set()
     pages_crawled = 0
 
-    # Counters must be defined outside try so failures still log safely
     non_http = 0
     other_domain = 0
     non_analyzable = 0
     tracking_stripped = 0
     navigation_failures = 0
     retry_attempts_used = 0
+
+    def _is_cancelled() -> bool:
+        if not audit_session_id:
+            return False
+        try:
+            from core.audit.orchestrator import ComprehensiveAuditService
+
+            return bool(ComprehensiveAuditService.is_audit_cancelled(audit_session_id))
+        except Exception:
+            return False
+
+    async def _emit_progress(*, force: bool = False) -> None:
+        nonlocal last_progress_mono, last_progress_count
+        found = len(unique_urls)
+        now = time.monotonic()
+        due_time = (now - last_progress_mono) >= PROGRESS_INTERVAL_S
+        due_count = found - last_progress_count >= PROGRESS_EVERY_N
+        if not force and not due_time and not due_count:
+            return
+        last_progress_mono = now
+        last_progress_count = found
+        activity = f"Discovering URLs… {found} found"
+        if progress_callback is not None:
+            try:
+                await progress_callback(
+                    found=found,
+                    pages_crawled=pages_crawled,
+                    truncated=discovery_truncated,
+                    activity=activity,
+                )
+            except Exception as prog_err:
+                logger.debug("Discovery progress callback failed: %s", prog_err)
+        if audit_session_id:
+            try:
+                from core.realtime.websocket_manager import websocket_manager
+
+                await websocket_manager.send_audit_status_update(
+                    audit_session_id,
+                    {
+                        "status": "RUNNING",
+                        "progress_percentage": 0,
+                        "current_activity": activity,
+                        "url": url,
+                        "discovered_urls": found,
+                        "pages_crawled": pages_crawled,
+                        "discovery_truncated": discovery_truncated,
+                    },
+                )
+            except Exception as ws_err:
+                logger.debug("Discovery progress websocket failed: %s", ws_err)
 
     if audit_logger:
         audit_logger.info(
@@ -447,10 +543,10 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
                 "event": "crawler_start",
                 "crawl_url": url,
                 "host": input_host,
+                "discovery_budget_s": budget_s,
             },
         )
 
-    # Attempt to load cached URLs for this host (backend/.cache/url_discovery)
     from core.audit.crawler_cache import load_cached_urls
 
     cached_urls = load_cached_urls(input_host)
@@ -479,7 +575,9 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
                 normalized_url = normalize_url(clean_url)
                 parsed_cand = urlparse(normalized_url)
                 cand_host = normalize_host(parsed_cand.netloc)
-                if host_matches_scope(cand_host, input_host) and is_analyzable_url(normalized_url):
+                if host_matches_scope(cand_host, input_host) and is_analyzable_url(
+                    normalized_url
+                ):
                     imported_urls.add(normalized_url)
 
             if imported_urls:
@@ -518,14 +616,16 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
                             "cache_hit": True,
                         },
                     )
-                return url_list
+                return CrawlResult(url_list)
         except Exception as cache_err:
             logger.warning(
                 "Crawler: failed to use URL discovery cache: %s. Falling back to live crawl.",
                 cache_err,
             )
 
-    sitemap_urls = await _discover_sitemap_urls(url, input_host, max_links, audit_logger=audit_logger)
+    sitemap_urls = await _discover_sitemap_urls(
+        url, input_host, max_links, audit_logger=audit_logger
+    )
     unique_urls.update(sitemap_urls)
 
     queue = deque([url])
@@ -538,11 +638,9 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
             break
 
     try:
-        # High performance limits
         CONCURRENCY = 15
         sem = asyncio.Semaphore(CONCURRENCY)
-        
-        # Internal URLs and cleaning logic
+
         def is_internal_url(candidate_url: str) -> bool:
             try:
                 parsed = urlparse(candidate_url)
@@ -551,22 +649,29 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
             except Exception:
                 return False
 
-        async def fetch_and_extract_links(session: aiohttp.ClientSession, target_url: str) -> Tuple[str, list]:
+        async def fetch_and_extract_links(
+            session: aiohttp.ClientSession, target_url: str
+        ) -> Tuple[str, list]:
             nonlocal navigation_failures
             headers = {
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                )
             }
             async with sem:
                 nav_start = time.time()
                 try:
-                    async with session.get(target_url, headers=headers, timeout=12, allow_redirects=True) as response:
+                    async with session.get(
+                        target_url, headers=headers, timeout=12, allow_redirects=True
+                    ) as response:
                         status_code = response.status
                         nav_ms = int((time.time() - nav_start) * 1000)
-                        
+
                         if status_code != 200:
                             navigation_failures += 1
                             return target_url, []
-                        
+
                         if audit_logger:
                             audit_logger.info(
                                 "Crawler: page loaded",
@@ -579,23 +684,54 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
                                 },
                             )
 
-                        # Read content safely
                         html = await response.text(errors="ignore")
                         soup = BeautifulSoup(html, "html.parser")
-                        
+
                         extracted = []
                         for a in soup.find_all("a", href=True):
                             extracted.append(a["href"])
                         return target_url, extracted
                 except Exception as ex:
                     navigation_failures += 1
-                    logger.warning("Crawler: parallel fetch failed target_url=%s error=%s", target_url, ex)
+                    logger.warning(
+                        "Crawler: parallel fetch failed target_url=%s error=%s",
+                        target_url,
+                        ex,
+                    )
                     return target_url, []
 
         connector = aiohttp.TCPConnector(limit=CONCURRENCY, ssl=False)
         async with aiohttp.ClientSession(connector=connector) as session:
             while queue and len(unique_urls) < max_links:
-                # Take a batch of URLs from the queue
+                if _is_cancelled():
+                    cancelled = True
+                    discovery_truncated = True
+                    logger.info(
+                        "Crawler: cancelled mid-discovery crawl_url=%s found=%s",
+                        url,
+                        len(unique_urls),
+                    )
+                    break
+                if time.monotonic() >= effective_deadline:
+                    discovery_truncated = True
+                    logger.warning(
+                        "Crawler: discovery budget expired crawl_url=%s found=%s budget_s=%s",
+                        url,
+                        len(unique_urls),
+                        budget_s,
+                    )
+                    if audit_logger:
+                        audit_logger.warning(
+                            "Crawler: discovery budget expired; returning partial URL set",
+                            {
+                                "event": "crawler_budget_expired",
+                                "crawl_url": url,
+                                "unique_urls": len(unique_urls),
+                                "discovery_budget_s": budget_s,
+                            },
+                        )
+                    break
+
                 current_batch = []
                 while queue and len(current_batch) < CONCURRENCY:
                     u = queue.popleft()
@@ -608,7 +744,6 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
 
                 pages_crawled += len(current_batch)
 
-                # Fetch batch concurrently
                 tasks = [fetch_and_extract_links(session, u) for u in current_batch]
                 results = await asyncio.gather(*tasks)
 
@@ -631,17 +766,21 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
                         clean_url = remove_tracking_params(resolved)
                         if clean_url != resolved:
                             tracking_stripped += 1
-                        
+
                         normalized_url = normalize_url(clean_url)
                         if normalized_url not in unique_urls:
                             unique_urls.add(normalized_url)
-                        if normalized_url not in seen_pages and len(seen_pages) < max_links:
+                        if (
+                            normalized_url not in seen_pages
+                            and len(seen_pages) < max_links
+                        ):
                             seen_pages.add(normalized_url)
                             queue.append(normalized_url)
 
-                # Fire real-time progress update to audit logger
                 if audit_logger:
-                    percentage = int((len(unique_urls) / max_links) * 100) if max_links > 0 else 0
+                    percentage = (
+                        int((len(unique_urls) / max_links) * 100) if max_links > 0 else 0
+                    )
                     if percentage > 100:
                         percentage = 100
                     audit_logger.info(
@@ -654,11 +793,10 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
                             "unique_urls": len(unique_urls),
                             "retry_attempts_used": retry_attempts_used,
                             "navigation_failures": navigation_failures,
-                            "percentage": percentage
+                            "percentage": percentage,
                         },
                     )
-
-                # Avoid overwhelming the host server
+                await _emit_progress()
                 await asyncio.sleep(0.05)
 
     except Exception as e:
@@ -678,19 +816,21 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
                     "error_type": type(e).__name__,
                 },
             )
-    
-    # Convert set to sorted list
+
     url_list = sorted(list(unique_urls))
 
     elapsed_ms = int((time.time() - start) * 1000)
     logger.info(
-        "Crawler: URL discovery completed crawl_url=%s unique_urls=%s pages_crawled=%s elapsed_ms=%s "
-        "filtered_non_http=%s filtered_other_domain=%s filtered_non_analyzable=%s tracking_params_stripped=%s "
-        "retry_attempts_used=%s navigation_failures=%s",
+        "Crawler: URL discovery completed crawl_url=%s unique_urls=%s pages_crawled=%s "
+        "elapsed_ms=%s discovery_truncated=%s cancelled=%s "
+        "filtered_non_http=%s filtered_other_domain=%s filtered_non_analyzable=%s "
+        "tracking_params_stripped=%s retry_attempts_used=%s navigation_failures=%s",
         url,
         len(url_list),
         pages_crawled,
         elapsed_ms,
+        discovery_truncated,
+        cancelled,
         non_http,
         other_domain,
         non_analyzable,
@@ -707,6 +847,8 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
                 "unique_urls": len(url_list),
                 "discovered_urls": len(url_list),
                 "pages_crawled": pages_crawled,
+                "discovery_truncated": discovery_truncated,
+                "cancelled": cancelled,
                 "filtered": {
                     "non_http": non_http,
                     "other_domain": other_domain,
@@ -716,38 +858,38 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
                     "retry_attempts_used": retry_attempts_used,
                 },
                 "elapsed_ms": elapsed_ms,
-                # Don't send full list (can be huge); sample first few
                 "sample_urls": url_list[:10],
             },
         )
+
+    await _emit_progress(force=True)
 
     from core.audit.crawler_cache import save_cached_urls
 
     save_cached_urls(input_host, url, url_list)
 
-    return url_list
+    return CrawlResult(
+        url_list,
+        discovery_truncated=discovery_truncated,
+        cancelled=cancelled,
+    )
+
 
 def main():
-    # Get URL from command line or prompt user
     if len(sys.argv) > 1:
         target_url = sys.argv[1]
     else:
         target_url = input("Enter the URL to crawl: ").strip()
-    
-    # Validate URL
-    if not target_url.startswith(('http://', 'https://')):
+
+    if not target_url.startswith(("http://", "https://")):
         print("Error: URL must start with http:// or https://")
         sys.exit(1)
-    
-    # Run the crawler
+
     url_list = asyncio.run(crawl_page(target_url))
-    
-    # Store as JSON in memory (list only)
-    urls_json = json.dumps(url_list, indent=2, ensure_ascii=False)
-    
-    # Print the JSON list
+    urls_json = json.dumps(list(url_list), indent=2, ensure_ascii=False)
     print("\n" + urls_json)
     print(f"\nSuccessfully crawled {len(url_list)} unique URLs")
+
 
 if __name__ == "__main__":
     main()

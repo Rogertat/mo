@@ -21,6 +21,7 @@ def build_evidence_window(
         extract_payload_summary,
         filter_platform_beacons,
         pick_evidence_beacon,
+        summarize_observed_kinds,
     )
 
     since = max(0, int(since or 0))
@@ -41,12 +42,27 @@ def build_evidence_window(
             str(best.get("url") or ""),
             str(best.get("body") or ""),
         )
+    prefer_key = str(prefer or "any")
+    if best is not None:
+        not_observed = ""
+        observed = "matched_platform_beacon"
+    elif not platform_beacons:
+        not_observed = "no_qualifying_beacon"
+        observed = ""
+    else:
+        kinds = summarize_observed_kinds(window, platform_id)
+        not_observed = (
+            f"no_{prefer_key}_beacon; other kinds seen: {kinds}"
+            if prefer_key != "any"
+            else f"no_qualifying_beacon; other kinds seen: {kinds}"
+        )
+        observed = ""
     return {
         "start_index": since,
         "end_index": len(beacons),
         "window_count": len(window),
         "platform_beacon_count": len(platform_beacons),
-        "prefer": str(prefer or "any"),
+        "prefer": prefer_key,
         "action_id": str(action_id or ""),
         "frame_id": str(frame_id or ""),
         "started_at_ms": started_at_ms,
@@ -56,8 +72,8 @@ def build_evidence_window(
         "best_beacon_summary": summary,
         "best_beacon_index": (since + window.index(best)) if best in window else -1,
         "correlated_beacon_ids": _beacon_ids(platform_beacons),
-        "observed_reason": "matched_platform_beacon" if best is not None else "",
-        "not_observed_reason": "" if best is not None else "no_qualifying_beacon",
+        "observed_reason": observed,
+        "not_observed_reason": not_observed,
     }
 
 
