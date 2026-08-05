@@ -257,7 +257,7 @@ describe("audit-heal-records adobe verification", () => {
     ).toBe("Verification failed")
     expect(
       healStatusLabel({ action: "healed", at: "", verificationStatus: "inconclusive" })
-    ).toBe("Verification failed")
+    ).toBe("Verification inconclusive")
     expect(healStatusLabel({ action: "rolled_back", at: "" })).toBe("Rolled back")
   })
 
@@ -495,7 +495,7 @@ describe("audit-heal-records adobe verification", () => {
     const record = merged[pageViewKey]
     expect(record.implementationId).toBe("adobe_impl_114_new_verified")
     expect(record.verificationStatus).toBe("verified")
-    expect(healVerificationSummary(record)).toBe("Healed ✓ Verified")
+    expect(healVerificationSummary(record)).toBe("Verification passed")
   })
 
   it("clears stale rolledBack when a newer heal is active again", () => {
@@ -584,7 +584,77 @@ describe("audit-heal-records adobe verification", () => {
     expect(record.implementationId).toBe("adobe_impl_114_1784796616")
     expect(record.verificationStatus).toBe("verified")
     expect(isHealRecordReadyForRollback(record, "adobe_launch")).toBe(true)
-    expect(healVerificationSummary(record)).toBe("Healed ✓ Verified")
+    expect(healVerificationSummary(record)).toBe("Verification passed")
+  })
+
+  it("preserves optimistic local rollback when backend heal timestamp is still older", () => {
+    const pageViewKey =
+      "https://xerabank.xerago.com/::Tag Presence Audit::adobe_page_view::0"
+
+    writeHealRecords(projectId, {
+      [pageViewKey]: {
+        rowKey: "Tag Presence Audit::adobe_page_view::0",
+        url: "https://xerabank.xerago.com/",
+        implementationId: "adobe_impl_optimistic",
+        configId: 42,
+        healedAt: "2026-07-23T07:00:00.000Z",
+        issueTypes: ["Tag presence"],
+        categories: ["Tag Presence Audit"],
+        scenarioIds: ["adobe_page_view"],
+        platform: "adobe_launch",
+        rolledBack: true,
+        rolledBackAt: "2026-07-23T09:00:00.000Z",
+        verificationStatus: "verified",
+        history: [
+          {
+            action: "healed",
+            at: "2026-07-23T07:00:00.000Z",
+            implementationId: "adobe_impl_optimistic",
+            verificationStatus: "verified",
+          },
+          {
+            action: "rolled_back",
+            at: "2026-07-23T09:00:00.000Z",
+            implementationId: "adobe_impl_optimistic",
+          },
+        ],
+      },
+    })
+
+    const merged = mergeAdobeHealRecordsFromBackend(projectId, {
+      configurations: [
+        {
+          id: 42,
+          implementation_id: "adobe_impl_optimistic",
+          auto_tag_schema_details: {
+            adobe_heal_history: [
+              {
+                implementation_id: "adobe_impl_optimistic",
+                config_id: 42,
+                // Backend still has the pre-rollback heal timestamp.
+                completed_at: "2026-07-23T07:00:00.000Z",
+                row_keys: [pageViewKey],
+                heal_manifest: {
+                  deploy_status: "completed",
+                  rolled_back: false,
+                  heal_context: {
+                    row_keys: [pageViewKey],
+                    scenario_ids: ["adobe_page_view"],
+                  },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    })
+
+    expect(merged[pageViewKey].rolledBack).toBe(true)
+    expect(merged[pageViewKey].implementationId).toBeUndefined()
+    expect(isHealRecordReadyForRollback(merged[pageViewKey], "adobe_launch")).toBe(false)
+    expect(
+      merged[pageViewKey].history?.some((event) => event.action === "rolled_back")
+    ).toBe(true)
   })
 
   it("keeps per-row inconclusive when impl-wide completion is VERIFIED", () => {
@@ -653,7 +723,7 @@ describe("audit-heal-records adobe verification", () => {
     expect(merged[passKey].verificationStatus).toBe("verified")
     expect(merged[lowKey].verificationStatus).toBe("inconclusive")
     expect(healStatusLabel(merged[lowKey].history?.[0] || { action: "healed", at: "" })).toBe(
-      "Verification failed"
+      "Verification inconclusive"
     )
   })
 })

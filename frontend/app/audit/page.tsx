@@ -12,6 +12,7 @@ import { auditWebSocket } from "@/services/audit-websocket"
 import {
   AuditApiService,
   resolveDiscoveryModeForApi,
+  type AuditDashboardProject,
   type AuditType,
 } from "@/lib/audit-api"
 import {
@@ -30,6 +31,7 @@ import {
   type AuditSessionMap,
 } from "@/lib/audit-multi-platform"
 import { buildAuditDashboardRows } from "@/lib/audit-dashboard-rows"
+import { ProjectsApi } from "@/lib/api/projects-api"
 import {
   collectInProgressAuditSessionIds,
   isAuditLivePartial,
@@ -185,17 +187,14 @@ export default function AuditPage() {
         persistedAuditTypeBySession = {}
       }
 
-      // This call is ONLY for the project-selector dropdown (which project to audit).
-      // The table data is fetched and paged inside AuditDashboard itself.
-      // Use per_project_limit=1 + latestOnly so we get one row per project quickly.
-      const dashboard = await AuditApiService.getAuditDashboard({
-        per_project_limit: 1,
+      // Dropdown only needs project fields — use /api/projects, not the heavy audit dashboard.
+      const list = await ProjectsApi.getProjects({
         sort: "newest",
-        // No page/page_size → returns all projects (needed for the dropdown)
+        require_domain_url: true,
+        require_analytics_tool: true,
       })
-      const list = Array.isArray(dashboard?.projects) ? dashboard.projects : []
       const sortedRows = buildAuditDashboardRows(
-        list,
+        (Array.isArray(list) ? list : []) as unknown as AuditDashboardProject[],
         normalizeAuditType,
         persistedAuditTypeBySession,
         { latestOnly: true }
@@ -1059,8 +1058,8 @@ export default function AuditPage() {
   }, [currentAuditId, handleCompletionNavigation, loadProjects])
 
   return (
-    <div className="flex min-h-full">
-      <main className="flex-1 overflow-x-hidden">
+    <div className="flex min-h-full min-w-0">
+      <main className="min-w-0 max-w-full flex-1 overflow-x-hidden">
                {view === "dashboard" && (
                  <AuditDashboard 
                    onStartAudit={handleStartAudit} 
@@ -1084,7 +1083,10 @@ export default function AuditPage() {
             depth={auditDepth}
             auditSessionId={currentAuditSessionId || undefined}
             auditId={currentAuditId || undefined}
+            auditType={chosenAuditType || activePlatform || undefined}
+            interactionScope={diagnosisInteractionScope}
             onViewLiveResults={currentAuditSessionId ? handleViewLiveResults : undefined}
+            onBack={handleBackToDashboard}
           />
         )}
         {view === "results" && isMultiPlatformView ? (

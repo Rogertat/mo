@@ -5,7 +5,6 @@ import { useNavigate } from "react-router-dom"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Input } from "@/components/ui/input"
 import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, X, Eye, Filter, ArrowDownWideNarrow, FileSearch } from "lucide-react"
 import {
@@ -82,6 +81,61 @@ interface AuditDashboardProps {
   readonly onProjectRefresh?: () => void
 }
 
+const AUDIT_DASHBOARD_PAGINATION_KEY = "audit_dashboard_pagination"
+const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const
+
+/** Share identical in-flight dashboard GETs (React StrictMode double-mount). */
+const inflightDashboardByKey = new Map<string, Promise<unknown>>()
+
+function readStoredPagination(): { page: number; pageSize: number } {
+  try {
+    if (typeof window === "undefined") return { page: 1, pageSize: 10 }
+    const raw = sessionStorage.getItem(AUDIT_DASHBOARD_PAGINATION_KEY)
+    if (!raw) return { page: 1, pageSize: 10 }
+    const parsed = JSON.parse(raw) as { page?: unknown; pageSize?: unknown }
+    const page = Number(parsed?.page)
+    const pageSize = Number(parsed?.pageSize)
+    return {
+      page: Number.isFinite(page) && page >= 1 ? Math.floor(page) : 1,
+      pageSize: PAGE_SIZE_OPTIONS.includes(pageSize as (typeof PAGE_SIZE_OPTIONS)[number])
+        ? pageSize
+        : 10,
+    }
+  } catch {
+    return { page: 1, pageSize: 10 }
+  }
+}
+
+function writeStoredPagination(page: number, pageSize: number) {
+  try {
+    if (typeof window === "undefined") return
+    sessionStorage.setItem(
+      AUDIT_DASHBOARD_PAGINATION_KEY,
+      JSON.stringify({ page, pageSize })
+    )
+  } catch {
+    // Ignore quota / private-mode failures.
+  }
+}
+
+async function getDashboardDeduped<T>(
+  key: string,
+  fetcher: () => Promise<T>,
+  force = false
+): Promise<T> {
+  if (!force) {
+    const existing = inflightDashboardByKey.get(key)
+    if (existing) return existing as Promise<T>
+  }
+  const pending = fetcher().finally(() => {
+    if (inflightDashboardByKey.get(key) === pending) {
+      inflightDashboardByKey.delete(key)
+    }
+  })
+  inflightDashboardByKey.set(key, pending)
+  return pending
+}
+
 // Removed hardcoded auditProjects - now using real data from API
 
 export function AuditDashboard({ onStartAudit, projectId, projectName, projects = [], isLoading = false, onProjectRefresh }: AuditDashboardProps) {
@@ -121,9 +175,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const [showDevTestUrlsDialog, setShowDevTestUrlsDialog] = useState<boolean>(false)
   const [projectForUrls, setProjectForUrls] = useState<AuditProjectItem | null>(null)
   const [expandedProjects, setExpandedProjects] = useState<Set<number>>(new Set())
-  const [currentPage, setCurrentPage] = useState<number>(1)
-  const [pageSize, setPageSize] = useState<number>(10)
+  const initialPagination = useRef(readStoredPagination()).current
+  const [currentPage, setCurrentPage] = useState<number>(initialPagination.page)
+  const [pageSize, setPageSize] = useState<number>(initialPagination.pageSize)
+  const [totalPages, setTotalPages] = useState<number>(1)
   const refreshTokenRef = useRef(0)
+  const skipNextPageResetRef = useRef(true)
   const [detectedAuditTypesByProject, setDetectedAuditTypesByProject] = useState<Record<string, string[]>>({})
 
   // Commented out - summary feature not currently used (referenced in commented-out UI sections)
@@ -250,7 +307,17 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     return () => window.clearTimeout(timer)
   }, [searchTerm])
 
+  // Persist page so remount after audit / navigation restores the same page.
   useEffect(() => {
+    writeStoredPagination(currentPage, pageSize)
+  }, [currentPage, pageSize])
+
+  // Reset to page 1 only when filters change — not on initial mount (would wipe restored page).
+  useEffect(() => {
+    if (skipNextPageResetRef.current) {
+      skipNextPageResetRef.current = false
+      return
+    }
     setCurrentPage(1)
   }, [debouncedSearch, platformFilter, analyticsToolFilter, statusFilter, actionNeededFilter, healthSort, sortOrder, pageSize])
 
@@ -258,8 +325,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     return normalizeAuditTypeValue(value) as AuditType | ""
   }, [])
 
-  const loadDashboardPage = useCallback(async () => {
+  const loadDashboardPage = useCallback(async (options?: { force?: boolean }) => {
     const token = ++refreshTokenRef.current
+    const force = Boolean(options?.force)
     setIsTableLoading(true)
     try {
       let persistedAuditTypeBySession: Record<string, string> = {}
@@ -277,44 +345,72 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       else if (sortOrder === "oldest") sort = "oldest"
       else if (sortOrder === "newest") sort = "newest"
 
-      const dashboard = await AuditApiService.getAuditDashboard({
-        // Backend expands projects into audit-run rows, then applies page/page_size
-        // on those rows (so Show: 10 means 10 table rows, not 10 projects).
-        per_project_limit: 30,
+      const requestKey = JSON.stringify({
         page: currentPage,
-        page_size: pageSize,
-        q: debouncedSearch || undefined,
-        platform: platformFilter !== "all" ? platformFilter : undefined,
-        analytics_tool: analyticsToolFilter || undefined,
-        status: actionNeededFilter ? undefined : statusFilter,
-        action_needed: actionNeededFilter || undefined,
+        pageSize,
+        q: debouncedSearch || "",
+        platform: platformFilter,
+        analytics_tool: analyticsToolFilter || "",
+        status: actionNeededFilter ? "" : statusFilter,
+        action_needed: actionNeededFilter,
         sort,
       })
+
+      const dashboard = await getDashboardDeduped(
+        requestKey,
+        () =>
+          AuditApiService.getAuditDashboard({
+            // One row per project (matches buildAuditDashboardRows latestOnly).
+            // Backend loads LIMIT 1 audits for filter/summary, then full page audits only.
+            per_project_limit: 1,
+            page: currentPage,
+            page_size: pageSize,
+            q: debouncedSearch || undefined,
+            platform: platformFilter !== "all" ? platformFilter : undefined,
+            analytics_tool: analyticsToolFilter || undefined,
+            status: actionNeededFilter ? undefined : statusFilter,
+            action_needed: actionNeededFilter || undefined,
+            sort,
+          }),
+        force
+      )
       if (token !== refreshTokenRef.current) return
 
       const list = Array.isArray(dashboard?.projects) ? dashboard.projects : []
-      // The backend already expanded projects into one-item-per-audit-run rows
-      // (via _expand_dashboard_audit_runs). Use latestOnly:true so buildAuditDashboardRows
-      // picks exactly the single audit attached to each item — no further multiplication.
+      // The backend already returns one project per table row when paginated.
+      // Use latestOnly:true so buildAuditDashboardRows picks the attached audit.
       const rows = buildAuditDashboardRows(list, normalizeAuditType, persistedAuditTypeBySession, {
         latestOnly: true,
       })
       setTableRows(rows as AuditProjectItem[])
-      setTotalCount(Number(dashboard?.count ?? rows.length) || 0)
+      const serverCount = Number(dashboard?.total_records ?? dashboard?.count ?? rows.length) || 0
+      setTotalCount(serverCount)
+      const serverPages =
+        Number(dashboard?.total_pages) ||
+        Math.max(1, Math.ceil(serverCount / pageSize) || 1)
+      setTotalPages(serverPages)
+      // Clamped if stored page is past the end after data changes.
+      if (currentPage > serverPages) {
+        setCurrentPage(serverPages)
+      }
       const summary = dashboard?.summary || {}
-      setServerSummary({
-        completed: Number(summary.completed ?? 0),
-        completedThisMonth: Number(summary.completed_this_month ?? 0),
-        yetToStart: Number(summary.yet_to_start ?? 0),
-        cancelled: Number(summary.cancelled ?? 0),
-        cancelledThisQuarter: Number(summary.cancelled_this_quarter ?? 0),
-        actionNeeded: Number(summary.action_needed ?? 0),
-      })
+      // Page > 1 may defer summary cards; keep previously loaded totals.
+      if (!(summary as { summary_deferred?: boolean }).summary_deferred) {
+        setServerSummary({
+          completed: Number(summary.completed ?? 0),
+          completedThisMonth: Number(summary.completed_this_month ?? 0),
+          yetToStart: Number(summary.yet_to_start ?? 0),
+          cancelled: Number(summary.cancelled ?? 0),
+          cancelledThisQuarter: Number(summary.cancelled_this_quarter ?? 0),
+          actionNeeded: Number(summary.action_needed ?? 0),
+        })
+      }
     } catch (err) {
       if (token !== refreshTokenRef.current) return
       console.error("Error loading audit dashboard page:", err)
       setTableRows([])
       setTotalCount(0)
+      setTotalPages(1)
     } finally {
       if (token === refreshTokenRef.current) {
         setIsTableLoading(false)
@@ -338,7 +434,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   }, [loadDashboardPage])
 
   const refreshDashboard = useCallback(() => {
-    void loadDashboardPage()
+    void loadDashboardPage({ force: true })
     if (onProjectRefresh) onProjectRefresh()
   }, [loadDashboardPage, onProjectRefresh])
 
@@ -371,16 +467,16 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const dashboardStats = useMemo(() => serverSummary, [serverSummary])
 
   const tableLoading = isLoading || isTableLoading
-  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize) || 1)
 
   const auditActionButtonClass =
     "border-primary/30 text-primary hover:bg-primary/5 hover:text-primary disabled:opacity-50"
 
-  // Reset to first page when filters change
-  useEffect(() => {
-    setCurrentPage(1)
-  }, [platformFilter, analyticsToolFilter, statusFilter, actionNeededFilter, healthSort, sortOrder, searchTerm])
-  
+  /** Shared cell chrome for the audit projects table (fits container, no horizontal scroll). */
+  const auditTableHeadClass =
+    "dashboard-table-head overflow-hidden text-ellipsis whitespace-nowrap px-3 py-3.5 text-left align-middle font-semibold"
+  const auditTableCellClass = "overflow-hidden px-3 py-3.5 align-middle"
+  const auditTableEllipsisClass = "overflow-hidden text-ellipsis whitespace-nowrap"
+
   // Reset health sort when general sort is applied and vice versa
   useEffect(() => {
     if (sortOrder && healthSort !== "none") {
@@ -632,7 +728,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       if (onProjectRefresh) {
         onProjectRefresh()
       }
-      void loadDashboardPage()
+      void loadDashboardPage({ force: true })
     } catch (error: unknown) {
       const errorMessage =
         error instanceof Error ? error.message : "Failed to cancel diagnosis"
@@ -847,37 +943,44 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     const label = urlType === 'dev' ? 'Dev:' : 'Test:'
 
     const noAnalytics = isNoAnalyticsProject(project)
+    const detectedTools = getDetectedToolsLabel(project)
+    const selectedTool = getSelectedToolLabel(project)
     return (
-      <TableRow 
+      <tr
         key={`${project.id}-${urlType}`}
-        className={`group ${bgColor}`}
+        className={`group h-12 ${bgColor}`}
       >
-        <TableCell className="font-medium max-w-[200px] pl-8">
-          <div className="flex items-center gap-1.5">
-            <span className={`text-xs ${labelColor} font-semibold`}>{label}</span>
-            <span className="truncate text-sm">{url}</span>
+        <td className={cn(auditTableCellClass, "pl-8 font-medium")}>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className={`shrink-0 text-xs font-semibold ${labelColor}`}>{label}</span>
+            <span className={cn("min-w-0 text-sm", auditTableEllipsisClass)} title={url}>
+              {url}
+            </span>
           </div>
-        </TableCell>
-        <TableCell className="text-center break-words">
-          {getDetectedToolsLabel(project)}
-        </TableCell>
-        <TableCell className="text-center break-words">
-          {getSelectedToolLabel(project)}
-        </TableCell>
-        <TableCell className="text-center">{project.project_platform || 'Web'}</TableCell>
-        <TableCell className="text-center">--</TableCell>
-        <TableCell className="text-center">--</TableCell>
-        <TableCell className="text-center">
+        </td>
+        <td className={cn(auditTableCellClass, auditTableEllipsisClass)} title={detectedTools}>
+          {detectedTools}
+        </td>
+        <td className={cn(auditTableCellClass, auditTableEllipsisClass)} title={selectedTool}>
+          {selectedTool}
+        </td>
+        {/* Temporarily hidden: Platform column
+        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>{project.project_platform || 'Web'}</td>
+        */}
+        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>--</td>
+        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>--</td>
+        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>--</td>
+        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>
           <Badge variant="secondary" className="bg-gray-100 text-gray-700">Yet to start</Badge>
-        </TableCell>
-        <TableCell className="text-center">
+        </td>
+        <td className={cn(auditTableCellClass, "text-center")}>
           <span className="text-sm text-muted-foreground">--</span>
-        </TableCell>
-        <TableCell className="text-center sticky right-0 bg-inherit z-10">
-          <div className="flex gap-2 justify-center">
-            <Button 
-              size="sm" 
-              variant="outline" 
+        </td>
+        <td className={cn(auditTableCellClass, "text-center")}>
+          <div className="flex justify-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
               className="w-[95px] justify-center"
               onClick={(e) => {
                 e.stopPropagation()
@@ -895,12 +998,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                     : `Start audit for ${label} URL`
               }
             >
-              <RefreshCw className="h-4 w-4 mr-1" />
+              <RefreshCw className="mr-1 h-4 w-4" />
               Audit
             </Button>
           </div>
-        </TableCell>
-      </TableRow>
+        </td>
+      </tr>
     )
   }
 
@@ -911,42 +1014,65 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     const projectStatus = getResolvedProjectStatus(project)
     const showCancel =
       projectStatus === "In Progress" || isRunningDbStatus(project.latest_status)
+    const websiteName = project.title || project.project_name || ""
+    const detectedTools = getDetectedToolsLabel(project)
+    const selectedTool = getSelectedToolLabel(project)
+    const scanTypeLabel = project.latest_scan_type_label || "—"
     return (
-      <TableRow 
+      <tr
         key={project.audit_row_id || `${project.id || "project"}-${project.latest_audit_session_id || project.created_date || project.title}`}
-        className="group border-b border-[#E8ECEF] hover:bg-[#F8F9FA]"
+        className="group h-12 hover:bg-[#F8F9FA]"
       >
-        <TableCell className="max-w-[200px] px-5 py-3.5 font-medium text-[#202124]">
-          <div className="flex items-center gap-1.5">
-            <span className="truncate flex-1">{project.title || project.project_name}</span>
-          </div>
-        </TableCell>
-        <TableCell className="break-words px-5 py-3.5 text-left text-[13px] text-[#5F6368]">
-          {getDetectedToolsLabel(project)}
-        </TableCell>
-        <TableCell className="break-words px-5 py-3.5 text-left text-[13px] text-[#5F6368]">
-          {getSelectedToolLabel(project)}
-        </TableCell>
-        <TableCell className="px-5 py-3.5 text-left text-[13px] text-[#5F6368]">{project.project_platform || 'Web'}</TableCell>
-        <TableCell className="px-5 py-3.5 text-left text-[13px] text-[#5F6368]">{project.created_date ? new Date(project.created_date).toLocaleDateString() : 'N/A'}</TableCell>
-        <TableCell className="px-5 py-3.5 text-left">
+        <td
+          className={cn(auditTableCellClass, "font-medium text-[#202124]", auditTableEllipsisClass)}
+          title={websiteName}
+        >
+          {websiteName}
+        </td>
+        <td
+          className={cn(auditTableCellClass, "text-[13px] text-[#5F6368]", auditTableEllipsisClass)}
+          title={detectedTools}
+        >
+          {detectedTools}
+        </td>
+        <td
+          className={cn(auditTableCellClass, "text-[13px] text-[#5F6368]", auditTableEllipsisClass)}
+          title={selectedTool}
+        >
+          {selectedTool}
+        </td>
+        {/* Temporarily hidden: Platform column
+        <td className={cn(auditTableCellClass, "text-[13px] text-[#5F6368]", auditTableEllipsisClass)}>
+          {project.project_platform || 'Web'}
+        </td>
+        */}
+        <td
+          className={cn(auditTableCellClass, "text-[13px] text-[#5F6368]", auditTableEllipsisClass)}
+          title={scanTypeLabel}
+        >
+          {scanTypeLabel}
+        </td>
+        <td className={cn(auditTableCellClass, "text-[13px] text-[#5F6368]", auditTableEllipsisClass)}>
+          {project.created_date ? new Date(project.created_date).toLocaleDateString() : "N/A"}
+        </td>
+        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>
           {renderHealthScoreCell(project)}
-        </TableCell>
-        <TableCell className="px-5 py-3.5 text-left">
+        </td>
+        <td className={cn(auditTableCellClass, auditTableEllipsisClass)}>
           <Badge className={`${getStatusColor(projectStatus)} whitespace-nowrap`} variant="secondary">
             {projectStatus}
           </Badge>
-        </TableCell>
-        <TableCell className="px-5 py-3.5 text-center">
+        </td>
+        <td className={cn(auditTableCellClass, "text-center")}>
           {renderAuditResultButton(project)}
-        </TableCell>
-        <TableCell className="sticky right-0 z-10 overflow-visible bg-inherit px-5 py-3.5 text-center">
+        </td>
+        <td className={cn(auditTableCellClass, "text-center")}>
           {isViewerUser ? (
             <span className="block text-center text-gray-400">—</span>
           ) : (
           <div
             className={cn(
-              "mx-auto inline-flex w-max flex-nowrap items-center justify-center",
+              "mx-auto inline-flex w-max max-w-full flex-nowrap items-center justify-center",
               showCancel ? "gap-1" : "gap-1.5"
             )}
           >
@@ -981,7 +1107,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               <Button
                 size="xsmall"
                 variant="destructive"
-                className="shrink-0 justify-center gap-1 px-2.5 whitespace-nowrap"
+                className="shrink-0 justify-center gap-1 whitespace-nowrap px-2.5"
                 onClick={(e) => handleCancelAuditClick(project, e)}
                 disabled={cancellingAudit === `project:${project.id}`}
                 title="Cancel diagnosis"
@@ -996,8 +1122,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             )}
           </div>
           )}
-        </TableCell>
-      </TableRow>
+        </td>
+      </tr>
     )
   }
 
@@ -1348,62 +1474,76 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             </DropdownMenu>
           </div>
         </div>
-        <div className="overflow-x-auto rounded-lg border border-[#D1D5DB] bg-white">
-          <Table className="table-fixed">
-            <TableHeader>
-              <TableRow className="border-b border-[#D1D5DB] hover:bg-transparent">
-                <TableHead className="dashboard-table-head w-[12%] px-5 py-3.5 text-left font-semibold">Website Name</TableHead>
-                <TableHead className="dashboard-table-head w-[11%] px-5 py-3.5 text-left font-semibold">Detected Tools</TableHead>
-                <TableHead className="dashboard-table-head w-[11%] px-5 py-3.5 text-left font-semibold">Selected Tool</TableHead>
-                <TableHead className="dashboard-table-head w-[8%] px-5 py-3.5 text-left font-semibold">Platform</TableHead>
-                <TableHead className="dashboard-table-head w-[9%] px-5 py-3.5 text-left font-semibold">Audited On</TableHead>
-                <TableHead className="dashboard-table-head w-[9%] px-5 py-3.5 text-left font-semibold">
+        <div className="w-full overflow-hidden rounded-lg border border-[#D1D5DB] bg-white">
+          <table className="w-full table-fixed border-collapse">
+            <colgroup>
+              <col className="w-[13%]" />
+              <col className="w-[22%]" />
+              <col className="w-[11%]" />
+              <col className="w-[9%]" />
+              <col className="w-[8%]" />
+              <col className="w-[9%]" />
+              <col className="w-[10%]" />
+              <col className="w-[6%]" />
+              <col className="w-[12%]" />
+            </colgroup>
+            <thead>
+              <tr className="bg-gray-50">
+                <th className={auditTableHeadClass}>Website Name</th>
+                <th className={auditTableHeadClass}>Detected Tools</th>
+                <th className={auditTableHeadClass}>Selected Tool</th>
+                {/* Temporarily hidden: Platform column
+                <th className={auditTableHeadClass}>Platform</th>
+                */}
+                <th className={auditTableHeadClass}>Scan Type</th>
+                <th className={auditTableHeadClass}>Audited On</th>
+                <th className={auditTableHeadClass}>
                   <button
                     type="button"
-                    className="inline-flex items-center gap-1"
+                    className="inline-flex max-w-full items-center gap-1 overflow-hidden text-ellipsis"
                     onClick={() => setHealthSort(prev => prev === 'none' ? 'desc' : prev === 'desc' ? 'asc' : 'none')}
                     title="Sort by Overall Score"
                   >
                     Overall Score
                     {healthSort === 'none' && (
-                      <ArrowUpDown className="ml-1 h-4 w-4 text-gray-400" />
+                      <ArrowUpDown className="ml-1 h-4 w-4 shrink-0 text-gray-400" />
                     )}
                     {healthSort === 'asc' && (
-                      <ArrowUp className="ml-1 h-4 w-4 text-gray-600" />
+                      <ArrowUp className="ml-1 h-4 w-4 shrink-0 text-gray-600" />
                     )}
                     {healthSort === 'desc' && (
-                      <ArrowDown className="ml-1 h-4 w-4 text-gray-600" />
+                      <ArrowDown className="ml-1 h-4 w-4 shrink-0 text-gray-600" />
                     )}
                   </button>
-                </TableHead>
-                <TableHead className="dashboard-table-head w-[9%] px-5 py-3.5 text-left font-semibold">Audit Status</TableHead>
-                <TableHead className="dashboard-table-head w-[7%] px-5 py-3.5 text-center font-semibold">Result</TableHead>
-                <TableHead className="dashboard-table-head sticky right-0 z-20 w-[24%] bg-white px-5 py-3.5 text-center font-semibold">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
+                </th>
+                <th className={auditTableHeadClass}>Audit Status</th>
+                <th className={cn(auditTableHeadClass, "text-center")}>Result</th>
+                <th className={cn(auditTableHeadClass, "text-center")}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
               {(() => {
                 const filteredProjects = getFilteredProjects()
                 const paginatedProjects = getPaginatedProjects()
                 if (tableLoading) {
                   return (
-                    <TableRow>
-                      <TableCell colSpan={9} className="text-center py-8 text-muted-foreground">
+                    <tr>
+                      <td colSpan={9} className="py-8 text-center align-middle text-muted-foreground">
                         Loading projects...
-                      </TableCell>
-                    </TableRow>
+                      </td>
+                    </tr>
                   )
                 }
                 if (filteredProjects.length === 0) {
                   return (
-                    <TableRow>
-                      <TableCell colSpan={9} className="text-center py-8">
+                    <tr>
+                      <td colSpan={9} className="py-8 text-center align-middle">
                         <div className="flex flex-col items-center gap-2">
                           <Search className="h-8 w-8 text-gray-400" />
                           <p className="text-gray-500">No projects found</p>
                         </div>
-                      </TableCell>
-                    </TableRow>
+                      </td>
+                    </tr>
                   )
                 }
                 return paginatedProjects.flatMap((project: any) => {
@@ -1420,8 +1560,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                     return rows
                   })
               })()}
-            </TableBody>
-          </Table>
+            </tbody>
+          </table>
         </div>
         {/* Pagination Controls */}
         {(() => {
@@ -1433,6 +1573,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               totalPages={totalPages}
               totalCount={totalCount}
               pageSize={pageSize}
+              pageSizeOptions={[10, 25, 50, 100]}
               onPageChange={setCurrentPage}
               onPageSizeChange={(newSize) => {
                 setPageSize(newSize)

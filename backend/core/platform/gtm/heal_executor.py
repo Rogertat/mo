@@ -32,6 +32,7 @@ from core.platform.gtm.deploy_catalog import (
     build_gtm_event_definitions_from_heal_rows,
     build_gtm_event_definitions_from_project_data,
 )
+from core.platform.gtm.ga4_collect_utils import GTM_CLICK_INTERACTION_FILTER_KEYS
 from core.platform.gtm.manifest import new_deploy_manifest, record_created, record_updated
 from core.heal.manifest import set_publish_pre_snapshot
 from core.platform.gtm.rollback import append_gtm_heal_history, finalize_deploy_workspace_after_publish
@@ -40,6 +41,22 @@ from models import AutotagConfigureDB, ProjectCompleteDetailsDB, ProjectDB
 
 logger = logging.getLogger(__name__)
 GTM_WEB_PUBLIC_ID_RE = re.compile(r"^GTM-[A-Za-z0-9]+$")
+_GTM_NON_CLICK_FILTER_KEYS = frozenset(
+    {
+        "scroll",
+        "page_view",
+        "pageview",
+        "page_load",
+        "pageload",
+        "form_submit",
+        "form_start",
+        "form_complete",
+        "video",
+        "video_start",
+        "video_complete",
+        "video_progress",
+    }
+)
 
 
 def _gtm_step(step_id: str, name: str, description: str, status: str = "pending", result: Optional[Dict[str, Any]] = None, error: Optional[str] = None) -> Dict[str, Any]:
@@ -348,6 +365,407 @@ def _gtm_trigger_event_name(value: str) -> str:
         # "abandonment" is already canonical in lower-case.
     }
     return mapping.get(lower, raw)
+
+
+def _is_gtm_scroll_event_definition(event_def: Dict[str, Any]) -> bool:
+    """True when a GTM heal event should fire from native Scroll Depth milestones."""
+    if not isinstance(event_def, dict):
+        return False
+    event_name = str(event_def.get("event_name") or "").strip().lower()
+    params = event_def.get("parameters") if isinstance(event_def.get("parameters"), dict) else {}
+    param_paths = {str(v).strip().lower() for v in params.values() if str(v).strip()}
+    return (
+        "scroll" in event_name
+        or "percent_scrolled" in param_paths
+        or "scroll.percent" in param_paths
+    )
+
+
+def _ensure_gtm_scroll_percent_parameters(
+    event_definitions: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Force GA4 ``percent_scrolled`` onto scroll events so depth is on the collect hit.
+
+    Scroll source HTML pushes ``percent_scrolled`` into dataLayer. If Define Goals /
+    heal contracts omit that dimension, the GA4 Event tag still fires ``en=scroll``
+    with no ``ep.percent_scrolled`` / ``epn.percent_scrolled``.
+    """
+    alias_keys = frozenset(
+        {
+            "percentscrolled",
+            "scrollpercent",
+            "scroll_percent",
+            "percentage_scrolled",
+            "percentagescrolled",
+        }
+    )
+    out: List[Dict[str, Any]] = []
+    for event_def in event_definitions or []:
+        if not isinstance(event_def, dict):
+            continue
+        ed = dict(event_def)
+        params = (
+            dict(ed.get("parameters") or {})
+            if isinstance(ed.get("parameters"), dict)
+            else {}
+        )
+        if _is_gtm_scroll_event_definition(
+            {"event_name": ed.get("event_name"), "parameters": params}
+        ):
+            for key in list(params.keys()):
+                key_norm = re.sub(r"[^a-z0-9]", "", str(key).lower())
+                path_norm = re.sub(
+                    r"[^a-z0-9]", "", str(params.get(key) or "").lower()
+                )
+                if key_norm in alias_keys or path_norm in {
+                    "percentscrolled",
+                    "scrollpercent",
+                }:
+                    params.pop(key, None)
+            # GA4 recommended event parameter name; matches scroll_source dataLayer key.
+            params["percent_scrolled"] = "percent_scrolled"
+            ed["parameters"] = params
+        out.append(ed)
+    return out
+
+
+def _gtm_scroll_source_html(event_name: str) -> str:
+    """Custom HTML tag body that pushes scroll milestones into ``dataLayer``."""
+    event_json = json.dumps(str(event_name or "scroll").strip() or "scroll")
+    return (
+        "<script>\n"
+        "(function(){\n"
+        "  if (window.__aaScrollHealInstalled) return;\n"
+        "  window.__aaScrollHealInstalled = true;\n"
+        "  window.dataLayer = window.dataLayer || [];\n"
+        "  var fired = {};\n"
+        "  var milestones = [25, 50, 75, 100];\n"
+        "  var ticking = false;\n"
+        "  function depthPct(){\n"
+        "    var doc = document.documentElement || {};\n"
+        "    var body = document.body || {};\n"
+        "    var scrollTop = window.pageYOffset || doc.scrollTop || body.scrollTop || 0;\n"
+        "    var view = window.innerHeight || doc.clientHeight || 0;\n"
+        "    var height = Math.max(doc.scrollHeight || 0, body.scrollHeight || 0) - view;\n"
+        "    if (height <= 0) return 100;\n"
+        "    return Math.min(100, Math.round((scrollTop / height) * 100));\n"
+        "  }\n"
+        "  function pushMilestone(value){\n"
+        "    window.dataLayer.push({event: " + event_json + ", percent_scrolled: String(value)});\n"
+        "  }\n"
+        "  function check(){\n"
+        "    ticking = false;\n"
+        "    var pct = depthPct();\n"
+        "    for (var i = 0; i < milestones.length; i++) {\n"
+        "      var m = milestones[i];\n"
+        "      if (pct >= m && !fired[m]) { fired[m] = true; pushMilestone(m); }\n"
+        "    }\n"
+        "  }\n"
+        "  function onScroll(){\n"
+        "    if (ticking) return;\n"
+        "    ticking = true;\n"
+        "    if (window.requestAnimationFrame) window.requestAnimationFrame(check);\n"
+        "    else setTimeout(check, 50);\n"
+        "  }\n"
+        "  window.addEventListener('scroll', onScroll, {passive:true});\n"
+        "  check();\n"
+        "})();\n"
+        "</script>"
+    )
+
+
+def _gtm_click_filter_key_from_row(row: Dict[str, Any]) -> str:
+    """Best-effort interaction_filter_key for a heal row."""
+    if not isinstance(row, dict):
+        return ""
+    direct = str(row.get("interaction_filter_key") or "").strip().lower()
+    if direct:
+        return direct
+    contract = row.get("expected_contract")
+    if isinstance(contract, dict):
+        key = str(contract.get("interaction_filter_key") or "").strip().lower()
+        if key:
+            return key
+    scenario = str(row.get("scenario_id") or "").strip().lower()
+    for key in GTM_CLICK_INTERACTION_FILTER_KEYS:
+        if key in scenario:
+            return key
+    return ""
+
+
+def _gtm_element_metadata_from_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    meta = row.get("element_metadata") if isinstance(row, dict) else None
+    return dict(meta) if isinstance(meta, dict) else {}
+
+
+def _gtm_event_name_from_heal_row(row: Dict[str, Any]) -> str:
+    if not isinstance(row, dict):
+        return ""
+    contract = row.get("expected_contract")
+    if isinstance(contract, dict):
+        name = str(contract.get("datalayer_event_name") or "").strip()
+        if name:
+            return name
+    return str(row.get("datalayer_event_name") or "").strip()
+
+
+def _is_gtm_click_event_definition(event_def: Dict[str, Any]) -> bool:
+    """True when a GTM heal event is a click/CTA interaction (not scroll/page)."""
+    if not isinstance(event_def, dict):
+        return False
+    if _is_gtm_scroll_event_definition(event_def):
+        return False
+    event_name = str(event_def.get("event_name") or "").strip().lower()
+    if not event_name:
+        return False
+    if event_name in {"page_view", "pageview", "page_load", "pageload"}:
+        return False
+    params = event_def.get("parameters") if isinstance(event_def.get("parameters"), dict) else {}
+    param_paths = {str(v).strip().lower() for v in params.values() if str(v).strip()}
+    param_names = {str(k).strip().lower() for k in params.keys() if str(k).strip()}
+    if "link_text" in param_paths or "link_url" in param_paths:
+        return True
+    if "linktext" in param_names or "linkurl" in param_names:
+        return True
+    if "click" in event_name or event_name in {"cta_click", "custom_link", "internal_link"}:
+        return True
+    return False
+
+
+def _ensure_gtm_click_link_parameters(
+    event_definitions: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Ensure click events map GA4 link_text / link_url to flat dataLayer keys."""
+    out: List[Dict[str, Any]] = []
+    for event_def in event_definitions or []:
+        if not isinstance(event_def, dict):
+            continue
+        ed = dict(event_def)
+        params = (
+            dict(ed.get("parameters") or {})
+            if isinstance(ed.get("parameters"), dict)
+            else {}
+        )
+        if _is_gtm_click_event_definition(
+            {"event_name": ed.get("event_name"), "parameters": params}
+        ):
+            has_text = any(
+                str(v).strip().lower() in {"link_text", "linktext", "text", "label"}
+                or "text" in str(k).lower()
+                or "label" in str(k).lower()
+                for k, v in params.items()
+            )
+            has_url = any(
+                str(v).strip().lower() in {"link_url", "linkurl", "url", "href"}
+                or "url" in str(k).lower()
+                or "href" in str(k).lower()
+                for k, v in params.items()
+            )
+            if not has_text:
+                params["link_text"] = "link_text"
+            if not has_url:
+                params["link_url"] = "link_url"
+            ed["parameters"] = params
+        out.append(ed)
+    return out
+
+
+def _gtm_click_push_field_keys(event_def: Dict[str, Any]) -> Dict[str, str]:
+    """Resolve dataLayer keys for text/url from event parameter paths."""
+    params = (
+        event_def.get("parameters")
+        if isinstance(event_def.get("parameters"), dict)
+        else {}
+    )
+    text_key = "link_text"
+    url_key = "link_url"
+    for param_name, path in params.items():
+        pl = str(path or "").strip().lower()
+        pn = str(param_name or "").strip().lower()
+        raw_path = str(path or "").strip()
+        if not raw_path:
+            continue
+        if pl in {"link_text", "linktext", "text", "label"} or "text" in pn or "label" in pn:
+            text_key = raw_path
+        if pl in {"link_url", "linkurl", "url", "href"} or "url" in pn or "href" in pn:
+            url_key = raw_path
+    return {"text": text_key, "url": url_key}
+
+
+def _collect_gtm_click_inject_specs(
+    heal_rows: List[Dict[str, Any]],
+    event_definitions: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """
+    Group CSS selectors by dataLayer event name for GTM click_source tags.
+
+    Uses Launch-aligned family selectors (phone / WhatsApp / back-to-top) and
+    per-element ``element_metadata.selector`` when unique enough.
+    """
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+
+    event_defs_by_name = {
+        str(ed.get("event_name") or "").strip(): ed
+        for ed in (event_definitions or [])
+        if isinstance(ed, dict) and str(ed.get("event_name") or "").strip()
+    }
+    selectors_by_event: Dict[str, List[str]] = {}
+
+    for row in heal_rows or []:
+        if not isinstance(row, dict):
+            continue
+        filter_key = _gtm_click_filter_key_from_row(row)
+        if filter_key in _GTM_NON_CLICK_FILTER_KEYS:
+            continue
+        event_name = _gtm_event_name_from_heal_row(row)
+        if not event_name:
+            for name, ed in event_defs_by_name.items():
+                if _is_gtm_click_event_definition(ed):
+                    event_name = name
+                    break
+        if not event_name:
+            continue
+        element = _gtm_element_metadata_from_row(row)
+        # Family keys keep their Launch selectors; other click rows use per-element CSS.
+        resolve_key = (
+            filter_key
+            if filter_key in GTM_CLICK_INTERACTION_FILTER_KEYS
+            else "button_click"
+        )
+        if (
+            filter_key
+            and filter_key not in GTM_CLICK_INTERACTION_FILTER_KEYS
+            and not str(element.get("selector") or "").strip()
+        ):
+            # Unknown non-family key with no CSS — skip (do not invent selectors).
+            continue
+        selector = resolve_element_selector_for_heal(resolve_key, element)
+        if not selector:
+            continue
+        bucket = selectors_by_event.setdefault(event_name, [])
+        for part in [p.strip() for p in selector.split(",") if p.strip()]:
+            if part not in bucket:
+                bucket.append(part)
+
+    # Heal rows drive inject; never invent selectors from event defs alone.
+    specs: List[Dict[str, Any]] = []
+    for event_name, selectors in selectors_by_event.items():
+        if not selectors:
+            continue
+        event_def = event_defs_by_name.get(event_name) or {
+            "event_name": event_name,
+            "parameters": {"link_text": "link_text", "link_url": "link_url"},
+        }
+        fields = _gtm_click_push_field_keys(event_def)
+        specs.append(
+            {
+                "event_name": event_name,
+                "selectors": selectors,
+                "text_key": fields["text"],
+                "url_key": fields["url"],
+            }
+        )
+    return specs
+
+
+def _gtm_click_source_html(
+    event_name: str,
+    selectors: List[str],
+    *,
+    text_key: str = "link_text",
+    url_key: str = "link_url",
+) -> str:
+    """Custom HTML: CSS-selector click → dataLayer push (Launch-style inject)."""
+    event_json = json.dumps(str(event_name or "cta_click").strip() or "cta_click")
+    selectors_json = json.dumps([str(s).strip() for s in selectors if str(s).strip()])
+    text_key_json = json.dumps(str(text_key or "link_text").strip() or "link_text")
+    url_key_json = json.dumps(str(url_key or "link_url").strip() or "link_url")
+    guard = re.sub(r"[^a-zA-Z0-9_]", "_", str(event_name or "cta_click"))
+    return (
+        "<script>\n"
+        "(function(){\n"
+        f"  if (window.__aaClickHealInstalled_{guard}) return;\n"
+        f"  window.__aaClickHealInstalled_{guard} = true;\n"
+        "  window.dataLayer = window.dataLayer || [];\n"
+        f"  var selectors = {selectors_json};\n"
+        f"  var eventName = {event_json};\n"
+        f"  var textKey = {text_key_json};\n"
+        f"  var urlKey = {url_key_json};\n"
+        "  function matchEl(target){\n"
+        "    if (!target || !target.closest) return null;\n"
+        "    for (var i = 0; i < selectors.length; i++) {\n"
+        "      try {\n"
+        "        var hit = target.closest(selectors[i]);\n"
+        "        if (hit) return hit;\n"
+        "      } catch (e) {}\n"
+        "    }\n"
+        "    return null;\n"
+        "  }\n"
+        "  document.addEventListener('click', function(ev){\n"
+        "    var el = matchEl(ev && ev.target);\n"
+        "    if (!el) return;\n"
+        "    var text = String(\n"
+        "      el.getAttribute('aria-label') || el.getAttribute('title') ||\n"
+        "      el.textContent || el.innerText || ''\n"
+        "    ).replace(/\\s+/g, ' ').trim();\n"
+        "    var href = '';\n"
+        "    try {\n"
+        "      href = String(el.href || el.getAttribute('href') || '').trim();\n"
+        "    } catch (e) {}\n"
+        "    var payload = { event: eventName };\n"
+        "    payload[textKey] = text;\n"
+        "    payload[urlKey] = href || (window.location && window.location.href) || '';\n"
+        "    window.dataLayer.push(payload);\n"
+        "  }, true);\n"
+        "})();\n"
+        "</script>"
+    )
+
+
+def _html_parameter_from_gtm_tag(tag: Optional[Dict[str, Any]]) -> str:
+    """Return the Custom HTML ``html`` parameter value from a GTM tag resource."""
+    if not isinstance(tag, dict):
+        return ""
+    for param in tag.get("parameter") or []:
+        if not isinstance(param, dict):
+            continue
+        if str(param.get("key") or "").strip() == "html":
+            return str(param.get("value") or "")
+    return ""
+
+
+def _extract_selectors_from_click_source_html(html: str) -> List[str]:
+    """Parse ``var selectors = [...]`` from a previously deployed click_source tag."""
+    text = str(html or "")
+    match = re.search(r"var\s+selectors\s*=\s*", text)
+    if not match:
+        return []
+    try:
+        parsed, _ = json.JSONDecoder().raw_decode(text[match.end() :])
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return []
+    if not isinstance(parsed, list):
+        return []
+    out: List[str] = []
+    for item in parsed:
+        selector = str(item or "").strip()
+        if selector and selector not in out:
+            out.append(selector)
+    return out
+
+
+def _merge_gtm_click_selectors(
+    existing: List[str],
+    incoming: List[str],
+) -> List[str]:
+    """Union CSS selectors so sequential heals for the same event do not wipe prior ones."""
+    merged: List[str] = []
+    for group in (existing or [], incoming or []):
+        for item in group:
+            selector = str(item or "").strip()
+            if selector and selector not in merged:
+                merged.append(selector)
+    return merged
 
 
 def _build_project_key(schema: Dict[str, Any], config_id: int, project: Optional[ProjectDB] = None) -> str:
@@ -713,6 +1131,8 @@ def _execute_gtm_implementation_with_db_update(
                     event_definitions = build_gtm_event_definitions_from_heal_rows(
                         list((heal_context or {}).get("heal_rows") or [])
                     )
+                event_definitions = _ensure_gtm_scroll_percent_parameters(event_definitions)
+                event_definitions = _ensure_gtm_click_link_parameters(event_definitions)
                 if not event_definitions:
                     raise RuntimeError(
                         "No deployable GTM events found from Define Goals. "
@@ -1459,8 +1879,8 @@ def _execute_gtm_implementation_with_db_update(
             updated_triggers = 0
             for event_def in event_definitions:
                 event_name = str(event_def["event_name"])
-                trigger_event_name = _gtm_trigger_event_name(event_name)
                 trigger_name = f"AA|TRG|{project_key}|{_sanitize_key(event_name)}"
+                trigger_event_name = _gtm_trigger_event_name(event_name)
                 trigger_payload = {
                     "name": trigger_name,
                     "type": "customEvent",
@@ -1679,6 +2099,228 @@ def _execute_gtm_implementation_with_db_update(
                 result={"base_googtag_name": base_tag_name, "all_pages_trigger_id": pageview_trigger_id},
             )
             _save_gtm_progress(db, config, status="running", current_step=5, total_steps=total_steps, steps=steps, logs=logs)
+
+            scroll_event_names = [
+                str(event_def.get("event_name") or "").strip()
+                for event_def in event_definitions
+                if deploy_type != "server" and _is_gtm_scroll_event_definition(event_def)
+            ]
+            for event_name in scroll_event_names:
+                source_tag_name = (
+                    f"AA|TAG|{project_key}|{_sanitize_key(event_name)}|scroll_source"
+                )
+                source_tag_payload = {
+                    "name": source_tag_name,
+                    "type": "html",
+                    "parameter": [
+                        {
+                            "type": "template",
+                            "key": "html",
+                            "value": _gtm_scroll_source_html(event_name),
+                        },
+                        {
+                            "type": "boolean",
+                            "key": "supportDocumentWrite",
+                            "value": "false",
+                        },
+                    ],
+                    "firingTriggerId": [pageview_trigger_id] if pageview_trigger_id else [],
+                    # GTM UI "Once per Page" maps to API enum oncePerLoad (not oncePerPage).
+                    "tagFiringOption": "oncePerLoad",
+                }
+                existing_source = existing_tags_by_name.get(source_tag_name)
+                if existing_source and existing_source.get("tagId"):
+                    source_tag_id = str(existing_source.get("tagId"))
+                    source_resp = _gtm_request_with_retry(
+                        client,
+                        "PUT",
+                        f"{base}/tags/{source_tag_id}",
+                        headers=headers,
+                        json_body=source_tag_payload,
+                    )
+                    if source_resp.status_code not in [200, 201]:
+                        raise RuntimeError(
+                            f"Scroll source tag update failed for {event_name}: "
+                            f"{source_resp.status_code} {source_resp.text}"
+                        )
+                    updated_tags += 1
+                    record_updated(
+                        deploy_manifest,
+                        "tags",
+                        source_tag_id,
+                        source_tag_name,
+                        event_name=event_name,
+                    )
+                    logs.append(
+                        _gtm_log("INFO", f"Scroll source tag updated for event '{event_name}'")
+                    )
+                else:
+                    source_resp = _gtm_request_with_retry(
+                        client,
+                        "POST",
+                        f"{base}/tags",
+                        headers=headers,
+                        json_body=source_tag_payload,
+                    )
+                    if source_resp.status_code not in [200, 201]:
+                        raise RuntimeError(
+                            f"Scroll source tag creation failed for {event_name}: "
+                            f"{source_resp.status_code} {source_resp.text}"
+                        )
+                    source_tag_id = str(source_resp.json().get("tagId", "")).strip()
+                    record_created(
+                        deploy_manifest,
+                        "tags",
+                        source_tag_id,
+                        source_tag_name,
+                        event_name=event_name,
+                    )
+                    created_tags += 1
+                    existing_tags_by_name[source_tag_name] = {
+                        "name": source_tag_name,
+                        "tagId": source_tag_id,
+                    }
+                    logs.append(
+                        _gtm_log("INFO", f"Scroll source tag created for event '{event_name}'")
+                    )
+
+            # Click inject: Custom HTML on All Pages → CSS selector → dataLayer.push
+            # (Launch/AEP-style; does not require site codebase dataLayer scripts).
+            # Selectors are merged with any existing click_source tag so healing one
+            # CTA (e.g. Back to top) does not wipe another (e.g. Apply Now).
+            if deploy_type != "server":
+                click_heal_rows = list((heal_ctx or {}).get("heal_rows") or [])
+                click_specs = _collect_gtm_click_inject_specs(
+                    click_heal_rows, event_definitions
+                )
+                for spec in click_specs:
+                    event_name = str(spec.get("event_name") or "").strip()
+                    selectors = list(spec.get("selectors") or [])
+                    if not event_name or not selectors:
+                        continue
+                    source_tag_name = (
+                        f"AA|TAG|{project_key}|{_sanitize_key(event_name)}|click_source"
+                    )
+                    existing_source = existing_tags_by_name.get(source_tag_name)
+                    prior_html = _html_parameter_from_gtm_tag(existing_source)
+                    if (
+                        existing_source
+                        and existing_source.get("tagId")
+                        and not prior_html
+                    ):
+                        # List payload sometimes omits parameter; fetch full tag.
+                        source_tag_id = str(existing_source.get("tagId"))
+                        fetch_resp = _gtm_request_with_retry(
+                            client,
+                            "GET",
+                            f"{base}/tags/{source_tag_id}",
+                            headers=headers,
+                        )
+                        if fetch_resp.status_code in [200, 201]:
+                            fetched = fetch_resp.json()
+                            if isinstance(fetched, dict):
+                                existing_tags_by_name[source_tag_name] = fetched
+                                existing_source = fetched
+                                prior_html = _html_parameter_from_gtm_tag(fetched)
+                    prior_selectors = _extract_selectors_from_click_source_html(prior_html)
+                    selectors = _merge_gtm_click_selectors(prior_selectors, selectors)
+                    source_tag_payload = {
+                        "name": source_tag_name,
+                        "type": "html",
+                        "parameter": [
+                            {
+                                "type": "template",
+                                "key": "html",
+                                "value": _gtm_click_source_html(
+                                    event_name,
+                                    selectors,
+                                    text_key=str(spec.get("text_key") or "link_text"),
+                                    url_key=str(spec.get("url_key") or "link_url"),
+                                ),
+                            },
+                            {
+                                "type": "boolean",
+                                "key": "supportDocumentWrite",
+                                "value": "false",
+                            },
+                        ],
+                        "firingTriggerId": [pageview_trigger_id] if pageview_trigger_id else [],
+                        "tagFiringOption": "oncePerLoad",
+                    }
+                    if existing_source and existing_source.get("tagId"):
+                        source_tag_id = str(existing_source.get("tagId"))
+                        source_resp = _gtm_request_with_retry(
+                            client,
+                            "PUT",
+                            f"{base}/tags/{source_tag_id}",
+                            headers=headers,
+                            json_body=source_tag_payload,
+                        )
+                        if source_resp.status_code not in [200, 201]:
+                            raise RuntimeError(
+                                f"Click source tag update failed for {event_name}: "
+                                f"{source_resp.status_code} {source_resp.text}"
+                            )
+                        updated_tags += 1
+                        existing_tags_by_name[source_tag_name] = {
+                            **dict(existing_source),
+                            "name": source_tag_name,
+                            "tagId": source_tag_id,
+                            "parameter": source_tag_payload["parameter"],
+                        }
+                        record_updated(
+                            deploy_manifest,
+                            "tags",
+                            source_tag_id,
+                            source_tag_name,
+                            event_name=event_name,
+                        )
+                        merge_note = (
+                            f", merged +{len(prior_selectors)} prior"
+                            if prior_selectors
+                            else ""
+                        )
+                        logs.append(
+                            _gtm_log(
+                                "INFO",
+                                f"Click source tag updated for event '{event_name}' "
+                                f"({len(selectors)} selector(s){merge_note})",
+                            )
+                        )
+                    else:
+                        source_resp = _gtm_request_with_retry(
+                            client,
+                            "POST",
+                            f"{base}/tags",
+                            headers=headers,
+                            json_body=source_tag_payload,
+                        )
+                        if source_resp.status_code not in [200, 201]:
+                            raise RuntimeError(
+                                f"Click source tag creation failed for {event_name}: "
+                                f"{source_resp.status_code} {source_resp.text}"
+                            )
+                        source_tag_id = str(source_resp.json().get("tagId", "")).strip()
+                        record_created(
+                            deploy_manifest,
+                            "tags",
+                            source_tag_id,
+                            source_tag_name,
+                            event_name=event_name,
+                        )
+                        created_tags += 1
+                        existing_tags_by_name[source_tag_name] = {
+                            "name": source_tag_name,
+                            "tagId": source_tag_id,
+                            "parameter": source_tag_payload["parameter"],
+                        }
+                        logs.append(
+                            _gtm_log(
+                                "INFO",
+                                f"Click source tag created for event '{event_name}' "
+                                f"({len(selectors)} selector(s))",
+                            )
+                        )
 
             # Step 6: create GA4 event tags (gaawe) for all events
             steps[5] = _gtm_step("create_tag", "Create GA4 Tags", "Create GA4 event tags in GTM", "running")

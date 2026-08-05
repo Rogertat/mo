@@ -322,13 +322,32 @@ export default function EnvironmentDetailsPage() {
         return
       }
 
-      await Promise.allSettled(
+      const results = await Promise.allSettled(
         sessionIds.map((id: string) => AuditApiService.cancelAudit(id))
       )
-      toast({
-        title: "Diagnosis cancelled",
-        description: "The running diagnosis has been stopped.",
-      })
+      const failedCount = results.filter((r) => r.status === "rejected").length
+
+      if (failedCount === results.length) {
+        toast({
+          title: "Failed to cancel diagnosis",
+          description: "Could not stop the running diagnosis. Please try again.",
+          variant: "destructive",
+        })
+        return
+      }
+
+      if (failedCount > 0) {
+        toast({
+          title: "Diagnosis cancel incomplete",
+          description: `${failedCount} of ${results.length} session(s) could not be cancelled.`,
+          variant: "destructive",
+        })
+      } else {
+        toast({
+          title: "Diagnosis cancelled",
+          description: "The running diagnosis has been stopped.",
+        })
+      }
       await loadEnvironmentsData()
     } catch (error) {
       toast({

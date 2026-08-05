@@ -482,7 +482,7 @@ export default function ApprovalsPage() {
                         type="button"
                         size="sm"
                         variant="outline"
-                        disabled={recheckBusyId === request.id}
+                        disabled={recheckBusyId != null}
                         onClick={() => void handleRecheck(request)}
                       >
                         {recheckBusyId === request.id ? "Re-checking…" : "Re-check heal"}

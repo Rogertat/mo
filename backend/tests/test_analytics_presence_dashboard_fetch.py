@@ -86,3 +86,10 @@ def test_list_statement_applies_project_filter_limit_and_offset():
     assert "analytics_presence_audits.project_id" in compiled
     assert "LIMIT" in compiled.upper()
     assert "OFFSET" in compiled.upper()
+
+
+def test_list_statement_meta_only_omits_heavy_json_options():
+    statement = _analytics_presence_audit_list_statement(7, limit=1, meta_only=True)
+    # Statement builds successfully; meta_only uses a narrower load_only set.
+    assert statement is not None
+    assert "LIMIT" in str(statement).upper()

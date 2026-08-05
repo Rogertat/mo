@@ -628,15 +628,32 @@ def _analytics_presence_audit_list_options():
     )
 
 
+def _analytics_presence_audit_meta_options():
+    """Minimal columns for dashboard filter/summary/sort — skips large JSON blobs."""
+    return load_only(
+        AnalyticsPresenceAuditDB.id,
+        AnalyticsPresenceAuditDB.project_id,
+        AnalyticsPresenceAuditDB.audit_session_id,
+        AnalyticsPresenceAuditDB.overall_status,
+        AnalyticsPresenceAuditDB.health_score,
+        AnalyticsPresenceAuditDB.created_date,
+    )
+
+
 def _analytics_presence_audit_list_statement(
     project_id: int,
     *,
     limit: int,
     offset: int = 0,
+    meta_only: bool = False,
 ):
     statement = (
         select(AnalyticsPresenceAuditDB)
-        .options(_analytics_presence_audit_list_options())
+        .options(
+            _analytics_presence_audit_meta_options()
+            if meta_only
+            else _analytics_presence_audit_list_options()
+        )
         .where(AnalyticsPresenceAuditDB.project_id == project_id)
         .order_by(
             desc(AnalyticsPresenceAuditDB.created_date),
@@ -658,6 +675,8 @@ def _fetch_analytics_presence_audits_for_projects(
     db: Session,
     project_ids: List[int],
     per_project_limit: int,
+    *,
+    meta_only: bool = False,
 ) -> Dict[int, List[AnalyticsPresenceAuditDB]]:
     if not project_ids or per_project_limit <= 0:
         return {}
@@ -673,7 +692,9 @@ def _fetch_analytics_presence_audits_for_projects(
         if not project_id_batch:
             return []
         statements = [
-            _analytics_presence_audit_list_statement(project_id, limit=per_project_limit)
+            _analytics_presence_audit_list_statement(
+                project_id, limit=per_project_limit, meta_only=meta_only
+            )
             for project_id in project_id_batch
         ]
         if len(statements) == 1:
@@ -698,7 +719,9 @@ def _fetch_analytics_presence_audits_for_projects(
         audits_by_project = {}
         for project_id in unique_ids:
             rows = db.exec(
-                _analytics_presence_audit_list_statement(project_id, limit=per_project_limit)
+                _analytics_presence_audit_list_statement(
+                    project_id, limit=per_project_limit, meta_only=meta_only
+                )
             ).all()
             if rows:
                 audits_by_project[project_id] = list(rows)
@@ -1966,11 +1989,17 @@ def submit_signup_form(payload: Dict[str, Any] = Body(...), db: Session = Depend
         raise HTTPException(status_code=400, detail="An active account already exists for this email")
 
     _signup_otp_store.pop(email, None)
-    auto_password = _generate_temp_password()
+    password_raw = str(data.get("password") or "").strip()
+    if password_raw:
+        if len(password_raw) < 8:
+            raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+        chosen_password = password_raw
+    else:
+        chosen_password = _generate_temp_password()
     if existing_user:
         existing_user.name = name
         existing_user.allowed_domain = domain_name
-        existing_user.hashed_password = get_password_hash(auto_password)
+        existing_user.hashed_password = get_password_hash(chosen_password)
         existing_user.is_active = True
         if not str(getattr(existing_user, "role", "") or "").strip():
             existing_user.role = "viewer"
@@ -1984,7 +2013,7 @@ def submit_signup_form(payload: Dict[str, Any] = Body(...), db: Session = Depend
             UserCreate(
                 name=name,
                 email=email,
-                password=auto_password,
+                password=chosen_password,
                 role="viewer",
             ),
         )
@@ -4314,6 +4343,7 @@ async def run_analytics_presence_audit(
 
     from core.audit.issue_counting import normalize_audit_url
     from core.audit.scan_types import (
+        assert_scan_type_routing_allowed,
         resolve_effective_audit_depth,
         resolve_scan_type,
         resolve_target_url,
@@ -4321,6 +4351,7 @@ async def run_analytics_presence_audit(
 
     if resolve_scan_type(request) is not None:
         try:
+            assert_scan_type_routing_allowed(resolve_scan_type(request))
             normalized_url = resolve_target_url(request)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -4957,21 +4988,9 @@ def get_analytics_presence_audit_summary(db: Session = Depends(get_db)):
 
 def _clean_audit_dashboard_status(overall_status: Optional[str]) -> str:
     """Map DB overall_status to dashboard UI labels (mirrors frontend getCleanStatus)."""
-    if not overall_status:
-        return "Yet to start"
-    status = str(overall_status).upper().replace("-", "_")
-    if status in {"COMPLETED", "UNKNOWN", "FAIL", "WARN", "PASS", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL"}:
-        return "Completed"
-    if status in {"CANCELLED", "CANCELED"}:
-        return "Cancelled"
-    if status == "FAILED":
-        return "Failed"
-    if status in {"RUNNING", "IN_PROGRESS", "IN PROGRESS"}:
-        return "In Progress"
-    spaced = str(overall_status).upper().replace("-", " ")
-    if spaced in {"IN PROGRESS"}:
-        return "In Progress"
-    return "Yet to start"
+    from db.query.analytics_presence_queries import clean_audit_dashboard_status
+
+    return clean_audit_dashboard_status(overall_status)
 
 
 def _audit_group_key(audit: AnalyticsPresenceAuditDB) -> Optional[str]:
@@ -5091,11 +5110,37 @@ def get_analytics_presence_audit_dashboard(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
-    """Return dashboard rows (one per audit run) with optional server-side pagination."""
-    from db.query.project_queries import build_project_filter_statement
+    """Return dashboard rows (one per project) with DB LIMIT/OFFSET when paginated."""
+    import time
+
+    from db.query.analytics_presence_queries import (
+        compute_analytics_presence_dashboard_summary,
+    )
+    from db.query.project_queries import (
+        build_project_filter_statement,
+        count_projects_matching,
+    )
     from util.pagination import normalize_page_params, pagination_meta
 
+    started = time.perf_counter()
     effective_owner = _get_effective_owner_filter(owner, current_user)
+    sort_norm = (sort or "newest").strip().lower()
+    status_norm = (status or "all-status").strip().lower()
+    paginate = page is not None or page_size is not None
+    needs_audit_status_filter = bool(action_needed) or status_norm not in {
+        "",
+        "all",
+        "all-status",
+    }
+    needs_health_sort = sort_norm in {"health_asc", "health_desc"}
+    # Fast path: page projects in SQL; only load audits for the current page.
+    can_sql_page = (
+        paginate
+        and not needs_audit_status_filter
+        and not needs_health_sort
+        and sort_norm in {"newest", "oldest", ""}
+    )
+
     statement = build_project_filter_statement(
         owner=effective_owner,
         project_type=project_type,
@@ -5107,23 +5152,14 @@ def get_analytics_presence_audit_dashboard(
         q=q,
         require_domain_url=require_domain_url,
         require_analytics_tool=require_analytics_tool,
-        sort="oldest" if (sort or "").lower() == "oldest" else "newest",
-    )
-    projects = list(db.exec(statement).all())
-    project_ids = [project.id for project in projects if project.id is not None]
-
-    # Need audits for ALL matching projects before row expansion + row pagination.
-    audits_by_project = _fetch_analytics_presence_audits_for_projects(
-        db,
-        project_ids,
-        per_project_limit,
+        sort="oldest" if sort_norm == "oldest" else "newest",
     )
 
-    # Lightweight latest status (for project-level status filter / summary cards).
-    enriched_projects: List[Dict[str, Any]] = []
-    for project in projects:
-        project_audits = audits_by_project.get(project.id, [])
-        latest = project_audits[0] if project_audits else None
+    def _enrich_latest(
+        project: ProjectDB,
+        latest: Optional[AnalyticsPresenceAuditDB],
+        audits: Optional[List[AnalyticsPresenceAuditDB]] = None,
+    ) -> Dict[str, Any]:
         clean_status = (
             _clean_audit_dashboard_status(latest.overall_status if latest else None)
             if latest
@@ -5134,50 +5170,40 @@ def get_analytics_presence_audit_dashboard(
             if raw and _clean_audit_dashboard_status(raw) == "Yet to start":
                 clean_status = "Completed"
         health_score = latest.health_score if latest else None
-        enriched_projects.append(
-            {
-                "project": project,
-                "latest_status": clean_status,
-                "latest_health_score": health_score,
-                "audits": project_audits,
-            }
+        run_ts = (
+            _audit_run_timestamp(latest)
+            if latest
+            else (getattr(project, "created_date", None) or datetime.min)
         )
+        return {
+            "project": project,
+            "latest_status": clean_status,
+            "latest_health_score": health_score,
+            "run_timestamp": run_ts,
+            "audits": list(audits) if audits is not None else ([latest] if latest else []),
+        }
 
-    status_norm = (status or "all-status").strip().lower()
-    filtered_projects: List[Dict[str, Any]] = []
-    for row in enriched_projects:
+    def _passes_status_filter(row: Dict[str, Any]) -> bool:
         clean_status = row["latest_status"]
         health_score = row["latest_health_score"]
         if action_needed:
-            if not (
+            return (
                 clean_status == "Completed"
                 and health_score is not None
                 and float(health_score) < 60
-            ):
-                continue
-        elif status_norm not in {"", "all", "all-status"}:
-            wanted = {
-                "completed": "Completed",
-                "yet-to-start": "Yet to start",
-                "in-progress": "In Progress",
-                "cancelled": "Cancelled",
-                "failed": "Failed",
-            }.get(status_norm)
-            if wanted and clean_status != wanted:
-                continue
-        filtered_projects.append(row)
+            )
+        if status_norm in {"", "all", "all-status"}:
+            return True
+        wanted = {
+            "completed": "Completed",
+            "yet-to-start": "Yet to start",
+            "in-progress": "In Progress",
+            "cancelled": "Cancelled",
+            "failed": "Failed",
+        }.get(status_norm)
+        return not wanted or clean_status == wanted
 
-    sort_norm = (sort or "newest").strip().lower()
-    paginate = page is not None or page_size is not None
-
-    if paginate:
-        page_n, size_n, offset = normalize_page_params(page, page_size)
-        keep_n = offset + size_n
-    else:
-        page_n, size_n, offset = 1, None, 0
-        keep_n = None
-
-    def health_key(item: Dict[str, Any]):
+    def _health_key(item: Dict[str, Any]):
         has_audit = item["latest_status"] and item["latest_status"] != "Yet to start"
         if not has_audit:
             return (1, -1)
@@ -5187,114 +5213,163 @@ def get_analytics_presence_audit_dashboard(
         except (TypeError, ValueError):
             return (0, -1)
 
-    def run_timestamp_key_value(item: Dict[str, Any]) -> float:
-        dt = item.get("run_timestamp") or datetime.min
-        if dt == datetime.min:
-            return float("-inf")
-        try:
-            return float(dt.timestamp())
-        except (OverflowError, OSError):
-            # Fallback for unusual datetime ranges.
-            return float(dt.toordinal())
+    def _sort_rows(rows: List[Dict[str, Any]]) -> None:
+        if sort_norm in {"health_asc", "health_desc"}:
+            rows.sort(key=_health_key, reverse=(sort_norm == "health_desc"))
+        elif sort_norm == "oldest":
+            rows.sort(key=lambda r: r.get("run_timestamp") or datetime.min)
+        else:
+            rows.sort(
+                key=lambda r: r.get("run_timestamp") or datetime.min,
+                reverse=True,
+            )
 
-    total_count = 0
+    def _build_summary(rows: List[Dict[str, Any]], *, row_count: int) -> Dict[str, Any]:
+        now = datetime.utcnow()
+        month_start = datetime(now.year, now.month, 1)
+        quarter_month = ((now.month - 1) // 3) * 3 + 1
+        quarter_start = datetime(now.year, quarter_month, 1)
+        completed_rows = [r for r in rows if r["latest_status"] == "Completed"]
+        yet_to_start_rows = [r for r in rows if r["latest_status"] == "Yet to start"]
+        cancelled_rows = [r for r in rows if r["latest_status"] == "Cancelled"]
+        action_needed_rows = [
+            r
+            for r in completed_rows
+            if r["latest_health_score"] is not None and float(r["latest_health_score"]) < 60
+        ]
+
+        def _created_in(subset: List[Dict[str, Any]], since: datetime) -> int:
+            n = 0
+            for r in subset:
+                created = getattr(r["project"], "created_date", None)
+                if created and created.replace(tzinfo=None) >= since:
+                    n += 1
+            return n
+
+        return {
+            "completed": len(completed_rows),
+            "completed_this_month": _created_in(completed_rows, month_start),
+            "yet_to_start": len(yet_to_start_rows),
+            "cancelled": len(cancelled_rows),
+            "cancelled_this_quarter": _created_in(cancelled_rows, quarter_start),
+            "action_needed": len(action_needed_rows),
+            "project_count": len(rows),
+            "row_count": row_count,
+        }
+
+    filtered_for_summary: List[Dict[str, Any]] = []
     page_rows: List[Dict[str, Any]] = []
+    total_count = 0
+    page_n, size_n = 1, 10
+    scanned_projects = 0
+    sql_summary: Optional[Dict[str, Any]] = None
 
-    if paginate:
-        # Avoid building/sorting the entire `all_rows` list.
-        # Keep only the top (offset + page_size) rows by the requested ordering.
-        import heapq
+    if can_sql_page:
+        page_n, size_n, offset = normalize_page_params(page, page_size)
+        total_count = count_projects_matching(db, statement)
+        page_projects = list(db.exec(statement.offset(offset).limit(size_n)).all())
+        scanned_projects = len(page_projects)
+        page_ids = [p.id for p in page_projects if p.id is not None]
+        page_audits_map = _fetch_analytics_presence_audits_for_projects(
+            db, page_ids, max(1, per_project_limit), meta_only=False
+        )
+        page_rows = [
+            _enrich_latest(
+                project,
+                (page_audits_map.get(project.id) or [None])[0]
+                if project.id is not None
+                else None,
+                page_audits_map.get(project.id, []),
+            )
+            for project in page_projects
+        ]
 
-        # Python sorts "oldest" ascending, and everything else descending.
-        want_largest = sort_norm not in {"health_asc", "oldest"}
-        row_heap: List[tuple] = []
-        seq = 0  # insertion order for stable tie-breaking
-
-        for row in filtered_projects:
-            runs = _expand_dashboard_audit_runs(row["project"], row["audits"])
-            total_count += len(runs)
-
-            for run in runs:
-                seq += 1
-
-                if sort_norm in {"health_asc", "health_desc"}:
-                    key = health_key(run)
-                    # For the "keep smallest" case, invert the key so heap pops the worst.
-                    heap_primary = key if want_largest else tuple(-v for v in key)
-                else:
-                    key = run_timestamp_key_value(run)
-                    heap_primary = key if want_largest else -key
-
-                # heap tie-breaker: keep earlier `seq` and discard later ones when keys match.
-                # heap entry = (primary_for_heap, -seq_for_heap, seq, run)
-                heapq.heappush(row_heap, (heap_primary, -seq, seq, run))
-                if len(row_heap) > keep_n:
-                    heapq.heappop(row_heap)
-
-        # Extract heap candidates and sort only that small subset.
-        candidates: List[tuple] = [(entry[2], entry[3]) for entry in row_heap]
-        candidates.sort(key=lambda t: t[0])  # seq asc
-
-        if sort_norm in {"health_asc", "health_desc"}:
-            reverse = sort_norm == "health_desc"
-            candidates.sort(key=lambda t: health_key(t[1]), reverse=reverse)
-        elif sort_norm == "oldest":
-            candidates.sort(key=lambda t: t[1].get("run_timestamp") or datetime.min, reverse=False)
-        else:
-            candidates.sort(key=lambda t: t[1].get("run_timestamp") or datetime.min, reverse=True)
-
-        page_rows = [run for _seq, run in candidates[offset : offset + size_n]]
+        # Summary cards: one SQL join for latest-audit meta (no full Project ORM load).
+        if page_n == 1:
+            sql_summary = compute_analytics_presence_dashboard_summary(
+                db, statement, row_count=total_count
+            )
+        filtered_for_summary = []
+    elif paginate:
+        # Status / health sort: need lite meta for all, then page; full audits for page only.
+        page_n, size_n, offset = normalize_page_params(page, page_size)
+        all_projects = list(db.exec(statement).all())
+        all_ids = [p.id for p in all_projects if p.id is not None]
+        latest_meta = _fetch_analytics_presence_audits_for_projects(
+            db, all_ids, 1, meta_only=True
+        )
+        enriched = [
+            _enrich_latest(
+                project,
+                (latest_meta.get(project.id) or [None])[0]
+                if project.id is not None
+                else None,
+            )
+            for project in all_projects
+        ]
+        filtered = [row for row in enriched if _passes_status_filter(row)]
+        _sort_rows(filtered)
+        filtered_for_summary = filtered
+        total_count = len(filtered)
+        page_rows = filtered[offset : offset + size_n]
+        scanned_projects = len(page_rows)
+        page_ids = [
+            row["project"].id
+            for row in page_rows
+            if row["project"].id is not None
+        ]
+        page_audits_map = _fetch_analytics_presence_audits_for_projects(
+            db, page_ids, max(1, per_project_limit), meta_only=False
+        )
+        for row in page_rows:
+            pid = row["project"].id
+            if pid is not None and pid in page_audits_map:
+                row["audits"] = page_audits_map[pid]
     else:
-        # No pagination requested: keep existing behavior.
-        all_rows: List[Dict[str, Any]] = []
-        for row in filtered_projects:
-            all_rows.extend(_expand_dashboard_audit_runs(row["project"], row["audits"]))
-
-        if sort_norm in {"health_asc", "health_desc"}:
-            reverse = sort_norm == "health_desc"
-            all_rows.sort(key=health_key, reverse=reverse)
-        elif sort_norm == "oldest":
-            all_rows.sort(key=lambda r: r.get("run_timestamp") or datetime.min)
-        else:
-            all_rows.sort(key=lambda r: r.get("run_timestamp") or datetime.min, reverse=True)
-
-        total_count = len(all_rows)
+        # Legacy unpaged (dropdown): prefer meta-only when limit is 1.
+        all_projects = list(db.exec(statement).all())
+        all_ids = [p.id for p in all_projects if p.id is not None]
+        audits_by_project = _fetch_analytics_presence_audits_for_projects(
+            db,
+            all_ids,
+            per_project_limit,
+            meta_only=(per_project_limit <= 1),
+        )
+        enriched = [
+            _enrich_latest(
+                project,
+                (audits_by_project.get(project.id) or [None])[0]
+                if project.id is not None
+                else None,
+                audits_by_project.get(project.id, []),
+            )
+            for project in all_projects
+        ]
+        filtered = [row for row in enriched if _passes_status_filter(row)]
+        _sort_rows(filtered)
+        filtered_for_summary = filtered
+        total_count = len(filtered)
         page_n, size_n = 1, max(total_count, 1)
-        page_rows = all_rows
+        page_rows = filtered
+        scanned_projects = len(page_rows)
 
-    # Summary over matching projects (not expanded rows).
-    now = datetime.utcnow()
-    month_start = datetime(now.year, now.month, 1)
-    quarter_month = ((now.month - 1) // 3) * 3 + 1
-    quarter_start = datetime(now.year, quarter_month, 1)
-
-    completed_rows = [r for r in filtered_projects if r["latest_status"] == "Completed"]
-    yet_to_start_rows = [r for r in filtered_projects if r["latest_status"] == "Yet to start"]
-    cancelled_rows = [r for r in filtered_projects if r["latest_status"] == "Cancelled"]
-    action_needed_rows = [
-        r
-        for r in completed_rows
-        if r["latest_health_score"] is not None and float(r["latest_health_score"]) < 60
-    ]
-
-    def _created_in(rows: List[Dict[str, Any]], since: datetime) -> int:
-        count = 0
-        for r in rows:
-            created = getattr(r["project"], "created_date", None)
-            if created and created.replace(tzinfo=None) >= since:
-                count += 1
-        return count
-
-    summary = {
-        "completed": len(completed_rows),
-        "completed_this_month": _created_in(completed_rows, month_start),
-        "yet_to_start": len(yet_to_start_rows),
-        "cancelled": len(cancelled_rows),
-        "cancelled_this_quarter": _created_in(cancelled_rows, quarter_start),
-        "action_needed": len(action_needed_rows),
-        "project_count": len(filtered_projects),
-        "row_count": total_count,
-    }
+    if can_sql_page and page_n > 1:
+        # Keep total for pagination; card totals are filled on page 1 only.
+        summary = {
+            "completed": None,
+            "completed_this_month": None,
+            "yet_to_start": None,
+            "cancelled": None,
+            "cancelled_this_quarter": None,
+            "action_needed": None,
+            "project_count": total_count,
+            "row_count": total_count,
+            "summary_deferred": True,
+        }
+    elif sql_summary is not None:
+        summary = sql_summary
+    else:
+        summary = _build_summary(filtered_for_summary, row_count=total_count)
 
     page_audits = [audit for item in page_rows for audit in item["audits"]]
     scenarios_by_audit_id = _scenario_rows_by_audit_id_for_scoped_audits(db, page_audits)
@@ -5317,7 +5392,7 @@ def get_analytics_presence_audit_dashboard(
             for audit in project_audits
         ]
         project_dict["audit_count"] = len(project_audits)
-        # Helpful for FE uniqueness when the same project appears on multiple rows.
+        project_dict["latest_status"] = item["latest_status"]
         if project_audits:
             primary = project_audits[0]
             project_dict["dashboard_row_key"] = (
@@ -5334,13 +5409,16 @@ def get_analytics_presence_audit_dashboard(
     }
     if paginate:
         payload.update(pagination_meta(total_count=total_count, page=page_n, page_size=size_n))
+    duration_ms = (time.perf_counter() - started) * 1000
     logger.info(
-        "AUDIT_DASHBOARD_OK projects=%s rows=%s returned=%s page=%s page_size=%s",
-        len(filtered_projects),
+        "AUDIT_DASHBOARD_OK projects=%s rows=%s returned=%s page=%s page_size=%s sql_page=%s duration_ms=%.1f",
+        scanned_projects,
         total_count,
         len(result_projects),
         page_n if paginate else None,
         size_n if paginate else None,
+        can_sql_page,
+        duration_ms,
     )
     return payload
 
@@ -5963,5 +6041,75 @@ def cancel_audit(
     except Exception as e:
         logger.error(f"Error cancelling audit {audit_session_id}: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to cancel audit: {str(e)}")
+
+
+@router.post(
+    "/api/analytics-presence-audit/{audit_session_id}/retry-failed-pages",
+    tags=["AnalyticsPresenceAudit"],
+)
+def retry_failed_pages(
+    audit_session_id: str,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Requeue durable Deep Scan pages that failed so workers can retry them (Phase 7)."""
+    deny_viewer_write(current_user)
+    try:
+        from sqlmodel import select
+
+        from core.audit.deep_scan.page_ledger import get_page_ledger
+        from core.jobs.audit_tasks import scan_page_task
+        from core.jobs.audit_task_config import durable_orchestration_enabled
+
+        statement = select(AnalyticsPresenceAuditDB).where(
+            AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+        )
+        audit = db.exec(statement).first()
+        if not audit:
+            raise HTTPException(status_code=404, detail="Audit not found")
+
+        if not durable_orchestration_enabled():
+            return {
+                "audit_session_id": audit_session_id,
+                "status": "unavailable",
+                "message": "Retry is available when durable Deep Scan orchestration is enabled.",
+                "requeued": [],
+            }
+
+        ledger = get_page_ledger(audit_session_id)
+        requeued = ledger.requeue_failed_pages()
+        for url in requeued:
+            try:
+                scan_page_task.delay(
+                    audit_session_id,
+                    int(audit.id or 0),
+                    "",
+                    url,
+                )
+            except Exception as enqueue_err:
+                logger.warning(
+                    "Retry enqueue failed for %s session=%s: %s",
+                    url,
+                    audit_session_id,
+                    enqueue_err,
+                )
+
+        return {
+            "audit_session_id": audit_session_id,
+            "status": "requeued" if requeued else "nothing_to_retry",
+            "message": (
+                f"Requeued {len(requeued)} failed page(s) for retry."
+                if requeued
+                else "No failed pages were available to retry."
+            ),
+            "requeued": requeued,
+            "count": len(requeued),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error retrying failed pages for {audit_session_id}: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to retry pages: {str(e)}")
+
 
 # WebSocket endpoint moved to websocket_routes.py to avoid duplication

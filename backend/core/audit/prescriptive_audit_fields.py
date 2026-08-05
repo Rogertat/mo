@@ -11,6 +11,10 @@ PRESCRIPTIVE_METADATA_KEYS = (
     "contract_provenance",
     "prescriptive_mode",
     "gap_details",
+    "detected_interaction_filter_key",
+    "runtime_interaction_filter_key",
+    "final_interaction_filter_key",
+    "classification_source",
 )
 
 

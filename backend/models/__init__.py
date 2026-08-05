@@ -32,6 +32,13 @@ from models.audit import AuditDB, AuditScheduleDB, AuditLogDB, AuditSessionLogDB
 from models.analytics_presence import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB
 from models.heal_interaction import HealInteractionMappingDB
 from models.audit_interaction_filter import AuditInteractionFilterKeyDB, AuditInteractionFilterMappingDB
+from models.interaction_management import InteractionManagementEntryDB, InteractionManagementDomainDB
+from models.scan_execution import (
+    AuditScanAttemptDB,
+    AuditScanInteractionDB,
+    AuditScanJourneyDB,
+    AuditScanPageDB,
+)
 from models.tracking_blueprint import TrackingBlueprintDB
 from models.app_integration import AppIntegrationConnectionDB, AppIntegrationLogDB
 from models.white_label import WhiteLabelConfigDB
@@ -224,6 +231,12 @@ __all__ = [
     "HealInteractionMappingDB",
     "AuditInteractionFilterKeyDB",
     "AuditInteractionFilterMappingDB",
+    "InteractionManagementEntryDB",
+    "InteractionManagementDomainDB",
+    "AuditScanPageDB",
+    "AuditScanInteractionDB",
+    "AuditScanJourneyDB",
+    "AuditScanAttemptDB",
     "TrackingBlueprintDB",
     "AppIntegrationConnectionDB",
     "AppIntegrationLogDB",

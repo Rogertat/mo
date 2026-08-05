@@ -47,7 +47,49 @@ def test_mistracked_button_click_gets_expected_contract_for_launch():
     assert str(contract.get("datalayer_event_name") or "")
 
 
-def test_page_load_and_scroll_skip_technical_fix_contract():
+def test_fail_card_click_stamps_selector_and_gap_code():
+    row = _build_scenario(
+        platform_id=PLATFORM_LAUNCH,
+        page_url="https://example.com",
+        filter_key="card_click",
+        title="Card click - Apply Now",
+        category="Click Interactions",
+        status="FAIL",
+        details="No Launch beacon after clicking 'Apply Now'.",
+        evidence=[],
+        metadata={
+            "control_label": "Apply Now",
+            "text": "Apply Now",
+            "tag": "a",
+            "href": "/apply",
+            "selector": "main .card-list a:nth-of-type(2)",
+        },
+    )
+    meta = row.get("element_metadata") or {}
+    assert meta.get("selector") == "main .card-list a:nth-of-type(2)"
+    assert meta.get("selector_unique") is True
+    assert meta.get("selector_source") == "cdp_stamp"
+    assert row.get("gap_code") == "missing_datalayer"
+    assert isinstance(row.get("expected_contract"), dict)
+
+
+def test_fail_button_click_without_selector_gets_missing_tracking_gap():
+    row = _build_scenario(
+        platform_id=PLATFORM_LAUNCH,
+        page_url="https://example.com",
+        filter_key="button_click",
+        title="Button click - Subscribe",
+        category="Click Interactions",
+        status="FAIL",
+        details="No beacon.",
+        evidence=[],
+        metadata={"control_label": "Subscribe", "text": "Subscribe", "tag": "button"},
+    )
+    assert row.get("gap_code") == "missing_datalayer"
+    assert "selector" not in (row.get("element_metadata") or {})
+
+
+def test_page_load_and_scroll_get_technical_fix_contract():
     page = _build_scenario(
         platform_id=PLATFORM_AEP_WEBSDK,
         page_url="https://example.com",
@@ -68,8 +110,16 @@ def test_page_load_and_scroll_skip_technical_fix_contract():
         details="No AEP Edge beacon observed after interaction.",
         evidence=[],
     )
-    assert "expected_contract" not in page
-    assert "expected_contract" not in scroll
+    page_contract = page.get("expected_contract") or {}
+    scroll_contract = scroll.get("expected_contract") or {}
+    assert isinstance(page_contract, dict)
+    assert page_contract.get("interaction_filter_key") == "page_load"
+    assert str(page_contract.get("datalayer_event_name") or "")
+    assert isinstance(scroll_contract, dict)
+    assert scroll_contract.get("interaction_filter_key") == "scroll"
+    assert str(scroll_contract.get("datalayer_event_name") or "")
+    assert page.get("prescriptive_mode") is True
+    assert scroll.get("prescriptive_mode") is True
 
 
 def test_accurate_and_not_present_skip_technical_fix_contract():

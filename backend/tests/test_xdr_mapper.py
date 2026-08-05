@@ -272,6 +272,74 @@ class TestObservedInventoryWithoutXdr:
         )
         assert status == "awaiting_blueprint"
 
+    def test_observed_inventory_scores_as_full_pass(self):
+        from core.audit.tag_scan.xdr_mapper import calculate_tag_scan_health_score
+
+        mapping = map_launch_parse_to_xdr(SAMPLE_PARSE, [])
+        score = calculate_tag_scan_health_score(mapping)
+        assert score["passed_scenarios"] == len(mapping.items)
+        assert score["failed_scenarios"] == 0
+        assert score["health_score"] == 100
+
+    def test_mixed_mapping_uses_prd_weighted_points(self):
+        from core.audit.tag_scan.schemas import XdrMappingItem, XdrMappingResult
+        from core.audit.tag_scan.xdr_mapper import (
+            calculate_tag_scan_health_score,
+            tag_scan_classification_to_status,
+        )
+
+        assert tag_scan_classification_to_status("mapped") == "PASS"
+        assert tag_scan_classification_to_status("observed") == "PASS"
+        assert tag_scan_classification_to_status("missing") == "FAIL"
+        assert tag_scan_classification_to_status("ambiguous") == "WARN"
+
+        mapping = XdrMappingResult(
+            platform="launch",
+            items=[
+                XdrMappingItem(
+                    item_id="1",
+                    interaction_type="pageload",
+                    tracking_event="a",
+                    classification="mapped",
+                ),
+                XdrMappingItem(
+                    item_id="2",
+                    interaction_type="click",
+                    tracking_event="b",
+                    classification="missing",
+                ),
+                XdrMappingItem(
+                    item_id="3",
+                    interaction_type="scroll",
+                    tracking_event="c",
+                    classification="observed",
+                ),
+                XdrMappingItem(
+                    item_id="4",
+                    interaction_type="form",
+                    tracking_event="d",
+                    classification="ambiguous",
+                ),
+            ],
+            counts={
+                "mapped": 1,
+                "missing": 1,
+                "ambiguous": 1,
+                "unsupported": 0,
+                "not_applicable": 0,
+                "observed": 1,
+            },
+        )
+        score = calculate_tag_scan_health_score(mapping)
+        assert score["passed_scenarios"] == 2
+        assert score["failed_scenarios"] == 1
+        assert score["warning_scenarios"] == 1
+        # PRD: PASS=1, WARN=0.5, FAIL=0 across weighted categories — not flat 50%.
+        assert score["health_score"] > 0
+        assert score["health_score"] != 50
+        assert "category_scores" in score
+        assert score["category_scores"]
+
 
 class TestMapLaunchParseToXdr:
     def test_maps_pageload_datalayer_event(self):

@@ -94,3 +94,19 @@ launch_tag_scan_poc/*
 tag_scan_poc/*
 gtm_tag_scan_poc/*
 
+image.png
+backend/venv1/Lib/site-packages/_black_version.pyi
+backend/experiments/gtm_tag_scan_poc/*
+
+backend/experiments/launch_tag_scan_poc/*
+
+backend/experiments/poc/aep_poc/*
+
+backend/experiments/poc/*
+
+backend/experiments/tag_scan_poc/*
+dump.rdb
+backend/celerybeat-schedule.bak
+backend/celerybeat-schedule.dat
+backend/celerybeat-schedule.dir
+docs/domain/*

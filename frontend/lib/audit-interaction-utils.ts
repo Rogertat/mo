@@ -44,6 +44,9 @@ export type AuditRowContext = {
   recommendation?: string
   source_url?: string
   interaction_filter_key?: string | null
+  detected_interaction_filter_key?: string | null
+  runtime_interaction_filter_key?: string | null
+  final_interaction_filter_key?: string | null
   element_metadata?: Record<string, unknown> | null
   expected_contract?: Record<string, unknown> | null
   observed_contract?: Record<string, unknown> | null
@@ -341,15 +344,26 @@ function parseFormLabelFromScenarioTitle(scenarioTitle?: string): string | undef
 function formatLabelWithSection(
   label: string,
   section: string,
-  kind: "control" | "form" | "tab" = "control"
+  kind: "control" | "form" | "tab" = "control",
+  placement: string = ""
 ): string {
   const cleanLabel = String(label || "").trim()
   const cleanSection = String(section || "").trim()
-  if (!cleanLabel && !cleanSection) return ""
+  const cleanPlacement = String(placement || "").trim()
+  if (!cleanLabel && !cleanSection && !cleanPlacement) return ""
   const prefix =
     kind === "form" ? "form is" : kind === "tab" ? "tab is" : "cta is"
-  if (cleanSection) {
-    return `${prefix} ${cleanLabel || "Unknown"} section is ${cleanSection}`
+  const around =
+    cleanSection ||
+    (cleanPlacement && cleanPlacement.toLowerCase() !== cleanLabel.toLowerCase()
+      ? cleanPlacement
+      : "")
+  if (around && cleanPlacement && cleanSection &&
+      cleanPlacement.toLowerCase() !== cleanSection.toLowerCase()) {
+    return `${prefix} ${cleanLabel || "Unknown"} section is ${cleanSection} placement is ${cleanPlacement}`
+  }
+  if (around) {
+    return `${prefix} ${cleanLabel || "Unknown"} section is ${around}`
   }
   return `${prefix} ${cleanLabel}`
 }
@@ -530,7 +544,7 @@ function resolveFormMetadataLabel(row: AuditRowContext): string {
       ? row.element_metadata
       : {}
   return (
-    String(meta.control_label || meta.form_name || "").trim() ||
+    String(meta.form_name || meta.control_label || "").trim() ||
     parseFormLabelFromScenarioTitle(row.scenario_title) ||
     ""
   )
@@ -538,9 +552,16 @@ function resolveFormMetadataLabel(row: AuditRowContext): string {
 
 function resolveMetadataSection(row: AuditRowContext, meta: Record<string, unknown>): string {
   const fromMeta = String(
-    meta.section_heading || meta.nearest_heading || meta.form_heading || ""
+    meta.section_heading ||
+      meta.nearest_heading ||
+      meta.card_context ||
+      meta.form_heading ||
+      meta.surrounding_text ||
+      meta.nearby_text ||
+      meta.context ||
+      ""
   ).trim()
-  if (fromMeta) return fromMeta
+  if (fromMeta) return toPlainDisplayLabel(fromMeta).slice(0, 160)
   return (
     parseSectionHeading(
       row.details || "",
@@ -550,11 +571,76 @@ function resolveMetadataSection(row: AuditRowContext, meta: Record<string, unkno
   )
 }
 
-/** AEP/GTM metadata: label + section heading for button, form, phone, WhatsApp, and dropdown rows. */
+function resolveMetadataPlacement(meta: Record<string, unknown>): string {
+  return formatPlacementId(String(meta.placement_id || meta.placement || "").trim())
+}
+
+/** Resolve page URL for page-view / scroll metadata (non-click interactions). */
+export function resolvePageUrlForMetadata(
+  row: AuditRowContext,
+  pageUrl?: string
+): string {
+  const meta =
+    row.element_metadata && typeof row.element_metadata === "object"
+      ? (row.element_metadata as Record<string, unknown>)
+      : null
+  const metaHost = String(meta?.page_host || "").trim()
+  const metaPath = String(meta?.page_path || "").trim()
+  if (metaHost) {
+    return `${metaHost}${metaPath || "/"}`
+  }
+  const page = String(pageUrl || row.source_url || "").trim()
+  if (!page) return ""
+  try {
+    const u = new URL(page)
+    return `${u.origin}${u.pathname || "/"}${u.search || ""}`
+  } catch {
+    return page.slice(0, 200)
+  }
+}
+
+export function formatPageUrlMetadata(row: AuditRowContext, pageUrl?: string): string {
+  const url = resolvePageUrlForMetadata(row, pageUrl)
+  return url ? `page is ${url}` : "Not Applicable"
+}
+
+/** Page view + scroll (and scroll subtypes): metadata shows the page URL. */
+export function isUrlMetadataInteraction(
+  row: AuditRowContext,
+  interactionType?: string
+): boolean {
+  const filterKey = resolveRowInteractionFilterKey(row).toLowerCase()
+  if (filterKey === "page_load" || filterKey === "scroll" || filterKey.includes("scroll")) {
+    return true
+  }
+  if (isScrollInteractionRow(row)) return true
+  const type = String(interactionType || "").trim().toLowerCase()
+  if (
+    type === "page load" ||
+    type === "page view" ||
+    type.includes("scroll")
+  ) {
+    return true
+  }
+  const scenarioId = String(row.scenario_id || "").toLowerCase()
+  return (
+    scenarioId.includes("page_view") ||
+    scenarioId.includes("page_load") ||
+    scenarioId === "adobe_page_view" ||
+    scenarioId.includes("scroll")
+  )
+}
+
+/** AEP/GTM/Launch metadata: CTA/form/tab + surrounding section, or page URL for page/scroll. */
 export function buildScopedInteractionMetadataSummary(
   row: AuditRowContext,
-  interactionType: string
+  interactionType: string,
+  pageUrl?: string
 ): string {
+  if (isUrlMetadataInteraction(row, interactionType)) {
+    return formatPageUrlMetadata(row, pageUrl)
+  }
+
   const rule = resolveScopedMetadataRule(row, interactionType)
   if (!rule) return "Not Applicable"
 
@@ -563,6 +649,7 @@ export function buildScopedInteractionMetadataSummary(
       ? (row.element_metadata as Record<string, unknown>)
       : {}
   const section = resolveMetadataSection(row, meta)
+  const placement = resolveMetadataPlacement(meta)
 
   const label =
     rule.labelKind === "form"
@@ -573,7 +660,8 @@ export function buildScopedInteractionMetadataSummary(
   const formatted = formatLabelWithSection(
     label,
     section,
-    rule.labelKind === "form" ? "form" : rule.labelKind === "tab" ? "tab" : "control"
+    rule.labelKind === "form" ? "form" : rule.labelKind === "tab" ? "tab" : "control",
+    placement
   )
   return formatted || "Not Applicable"
 }
@@ -581,9 +669,10 @@ export function buildScopedInteractionMetadataSummary(
 /** @deprecated Use buildScopedInteractionMetadataSummary */
 export function buildAepMetadataSummary(
   row: AuditRowContext,
-  interactionType: string
+  interactionType: string,
+  pageUrl?: string
 ): string {
-  return buildScopedInteractionMetadataSummary(row, interactionType)
+  return buildScopedInteractionMetadataSummary(row, interactionType, pageUrl)
 }
 
 function usesScopedInteractionMetadata(auditType: string): boolean {
@@ -1718,9 +1807,14 @@ export function buildInfrastructureMetadata(row: AuditRowContext, pageUrl?: stri
 
 export function buildMetadataSummary(
   row: AuditRowContext,
-  _pageUrl?: string
+  pageUrl?: string
 ): string {
-  // Adobe Launch Metadata: button / form / search / dropdown tag context only (never scroll dumps).
+  // Page view / scroll: show the page URL instead of control metadata.
+  if (isUrlMetadataInteraction(row)) {
+    return formatPageUrlMetadata(row, pageUrl)
+  }
+
+  // Adobe Launch Metadata: button / form / search / dropdown tag context only.
   if (!isLaunchTagMetadataAllowed(row)) {
     return "Not Applicable"
   }
@@ -2193,14 +2287,52 @@ export function shouldShowTechnicalFix(rawStatus: string | undefined): boolean {
   return u === "FAIL" || u === "WARN" || u === "ORPHAN"
 }
 
+export function resolveRowInteractionFilterKey(row: AuditRowContext): string {
+  const meta =
+    row.element_metadata && typeof row.element_metadata === "object"
+      ? (row.element_metadata as Record<string, unknown>)
+      : null
+  const finalKey = String(
+    row.final_interaction_filter_key ||
+      row.runtime_interaction_filter_key ||
+      meta?.final_interaction_filter_key ||
+      meta?.runtime_interaction_filter_key ||
+      ""
+  ).trim()
+  if (finalKey) return finalKey
+  const storedKey = String(row.interaction_filter_key || "").trim()
+  if (storedKey) return storedKey
+  return (
+    resolveInteractionFilterKeySync(row.scenario_id, row.element_metadata) || ""
+  ).trim()
+}
+
 /** Single source of truth for resolving the Interaction Type label for a row. */
 export function resolveInteractionTypeForRow(row: AuditRowContext): string {
-  const storedKey = String(row.interaction_filter_key || "").trim()
-  const resolvedKey =
-    storedKey ||
-    resolveInteractionFilterKeySync(row.scenario_id, row.element_metadata) ||
-    ""
+  const resolvedKey = resolveRowInteractionFilterKey(row)
   return resolvedKey ? getFilterKeyLabelSync(resolvedKey) : "Unclassified"
+}
+
+function appendRuntimeClassificationNote(
+  metadata: string,
+  row: AuditRowContext,
+  finalFilterKey: string
+): string {
+  const meta =
+    row.element_metadata && typeof row.element_metadata === "object"
+      ? (row.element_metadata as Record<string, unknown>)
+      : null
+  const detectedKey = String(
+    row.detected_interaction_filter_key || meta?.detected_interaction_filter_key || ""
+  ).trim()
+  const source = String(meta?.classification_source || "").trim().toLowerCase()
+  if (!finalFilterKey || !detectedKey || finalFilterKey === detectedKey) return metadata
+  if (source !== "runtime_beacon_override") return metadata
+  const finalLabel = getFilterKeyLabelSync(finalFilterKey) || finalFilterKey
+  const detectedLabel = getFilterKeyLabelSync(detectedKey) || detectedKey
+  const note = `Runtime classification: ${finalLabel} (detected as ${detectedLabel})`
+  if (!metadata || metadata === "Not Applicable") return note
+  return `${metadata} | ${note}`
 }
 
 export function enrichAuditRow(
@@ -2210,7 +2342,8 @@ export function enrichAuditRow(
   auditType: string,
   issueTypeLabel: string
 ): EnrichedAuditRow {
-  const interactionType = resolveInteractionTypeForRow(row)
+  const filterKey = resolveRowInteractionFilterKey(row)
+  const interactionType = filterKey ? getFilterKeyLabelSync(filterKey) : "Unclassified"
   let interaction: string
   if (usesScopedInteractionMetadata(auditType)) {
     interaction = resolveExpectedEventNameForRow(row, auditType)
@@ -2230,8 +2363,13 @@ export function enrichAuditRow(
     }
   }
   const metadata = usesScopedInteractionMetadata(auditType)
-    ? buildScopedInteractionMetadataSummary(row, interactionType)
+    ? buildScopedInteractionMetadataSummary(row, interactionType, pageUrl)
     : buildMetadataSummary(row, pageUrl)
+  const metadataWithClassification = appendRuntimeClassificationNote(
+    metadata,
+    row,
+    filterKey
+  )
   let technicalFix = ""
   let technicalFixAvailable = false
   if (shouldShowTechnicalFix(row.status)) {
@@ -2240,13 +2378,29 @@ export function enrichAuditRow(
       const platform = resolveAuditDeployPlatform(auditType, expectedContract)
       technicalFix = contractToTechnicalFix(expectedContract, platform)
       technicalFixAvailable = Boolean(technicalFix.trim())
+    } else if (filterKey) {
+      // Include page_load / scroll — Technical Fix applies to all interactions.
+      const platform = resolveAuditDeployPlatform(auditType)
+      const fallback = buildFilterKeyFallbackTechnicalFix(filterKey, {
+        isGtm: platform === "gtm",
+        interactionLabel: interaction,
+        scenarioId: row.scenario_id,
+        pageUrl,
+        details: row.details,
+        recommendation: row.recommendation,
+        evidence: row.evidence,
+      })
+      if (fallback?.available) {
+        technicalFix = fallback.snippet
+        technicalFixAvailable = true
+      }
     }
   }
 
   return {
     interactionType,
     interaction,
-    metadata,
+    metadata: metadataWithClassification,
     issueType: issueTypeLabel,
     technicalFix,
     technicalFixAvailable,

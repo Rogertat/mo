@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useState } from "react"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
 import { ensureAuditInteractionFiltersLoaded } from "@/lib/audit-interaction-filter-config"
 import type { AuditInteractionFilterKeySpec } from "@/lib/audit-interaction-filter-config"
@@ -11,10 +10,6 @@ import {
   fetchDiagnosisCapabilities,
   type DiagnosisCapabilitiesResponse,
 } from "@/lib/diagnosis-capabilities"
-import {
-  groupIncludesInfrastructureInteraction,
-  scopeIncludesInfrastructureInteraction,
-} from "@/lib/audit-validation-scope"
 
 interface InteractionScopePickerProps {
   readonly value: string[]
@@ -24,9 +19,6 @@ interface InteractionScopePickerProps {
   readonly showActions?: boolean
   /** When set, preloads platform capabilities for the selected audit type. */
   readonly auditType?: string
-  /** When Page Load is selected — show infrastructure rows in audit results. */
-  readonly showInfrastructureIssues?: boolean
-  readonly onShowInfrastructureIssuesChange?: (show: boolean) => void
 }
 
 export function InteractionScopePicker({
@@ -36,8 +28,6 @@ export function InteractionScopePicker({
   label = "Interaction types to diagnose",
   showActions = true,
   auditType,
-  showInfrastructureIssues = false,
-  onShowInfrastructureIssuesChange,
 }: InteractionScopePickerProps) {
   const normalizeScopeKeys = (scope: string[]): string[] => {
     const mapped = scope.map((key) => {
@@ -115,19 +105,8 @@ export function InteractionScopePicker({
     return entry.supported
   }
 
-  const syncInfrastructureToggle = (nextScope: string[], prevScope: string[]) => {
-    if (!onShowInfrastructureIssuesChange) return
-    const hadInfra = scopeIncludesInfrastructureInteraction(prevScope, filterOptions)
-    const hasInfra = scopeIncludesInfrastructureInteraction(nextScope, filterOptions)
-    if (!hasInfra && hadInfra) {
-      onShowInfrastructureIssuesChange(false)
-    }
-  }
-
   const applyScope = (nextScope: string[]) => {
-    const normalized = normalizeScopeKeys(nextScope)
-    syncInfrastructureToggle(normalized, value)
-    onChange(normalized)
+    onChange(normalizeScopeKeys(nextScope))
   }
 
   const toggleInteraction = (key: string) => {
@@ -145,8 +124,6 @@ export function InteractionScopePicker({
     const merged = new Set([...value, ...supportedKeys])
     applyScope([...merged])
   }
-
-  const infrastructureSelected = scopeIncludesInfrastructureInteraction(value, filterOptions)
 
   const taxonomyGroups = groupFilterKeysByCategory(filterOptions)
 
@@ -168,10 +145,7 @@ export function InteractionScopePicker({
               variant="ghost"
               size="sm"
               className="h-7 text-xs"
-              onClick={() => {
-                onShowInfrastructureIssuesChange?.(false)
-                onChange([])
-              }}
+              onClick={() => onChange([])}
             >
               Clear
             </Button>
@@ -229,30 +203,6 @@ export function InteractionScopePicker({
                   )
                 })}
               </div>
-              {groupIncludesInfrastructureInteraction(group.interactions) &&
-              infrastructureSelected &&
-              onShowInfrastructureIssuesChange ? (
-                <label className="mt-2 flex items-start gap-2 rounded-md border border-gray-200 bg-gray-50 p-2.5 text-xs text-gray-700">
-                  <Checkbox
-                    id="show-page-load-infrastructure"
-                    className="mt-0.5"
-                    checked={showInfrastructureIssues}
-                    onCheckedChange={(checked) =>
-                      onShowInfrastructureIssuesChange(checked === true)
-                    }
-                  />
-                  <span>
-                    <span className="font-medium text-gray-900">
-                      Show infrastructure / Page Load issues in results
-                    </span>
-                    <span className="mt-0.5 block text-gray-600">
-                      Runs platform checks (tag presence, library, RSID, page-view beacons, etc.) on
-                      each page at the selected depth. Uncheck to run Page Load checks but hide those
-                      rows in results.
-                    </span>
-                  </span>
-                </label>
-              ) : null}
             </div>
           ))}
         </div>

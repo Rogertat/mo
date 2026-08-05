@@ -3264,7 +3264,13 @@ class AepWebSdkAuditEngine:
             "Tag Firing Behavior": 1.3,
             "Tracking Stability": 1.1,
         }
-        STATUS_POINTS = {"PASS": 1.0, "WARN": 0.5, "INFO": 0.0, "FAIL": 0.0}
+        STATUS_POINTS = {
+            "PASS": 1.0,
+            "WARN": 0.5,
+            "INFO": 0.0,
+            "FAIL": 0.0,
+            "ORPHAN": 0.0,
+        }
 
         category_scenarios = {}
         for scenario in scenario_results:
@@ -3283,16 +3289,20 @@ class AepWebSdkAuditEngine:
         for category, scenarios in category_scenarios.items():
             weight = CATEGORY_WEIGHTS.get(category, 1.0)
             total_scenarios = len(scenarios)
-            # INFO rows are NEUTRAL: an "N/A on this site" finding (e.g. no internal search box,
-            # not an e-commerce site, no form submitted during the audit) emits INFO and must NOT
-            # lower the health score. Exclude INFO from BOTH the numerator and the denominator.
-            # A category that is ENTIRELY INFO is dropped from the weighted average altogether
-            # (it neither adds weight nor sum) so a neutral category can't drag the score to 0.
-            # Bug fix 2026-06-30: previously INFO sat in the denominator (pts/len(scenarios)) and
-            # silently penalised the score (e.g. coca-cola 61 -> 80 once neutralised).
-            scored = [s for s in scenarios if s.get("status") != "INFO"]
+            # INFO rows are NEUTRAL for AEP (and aligned with GTM/Launch): an "N/A on this
+            # site" finding must NOT lower the health score. Exclude INFO from BOTH the
+            # numerator and the denominator. All-INFO categories are dropped from the
+            # weighted average. Bug fix 2026-06-30: INFO previously sat in the denominator.
+            scored = [
+                s
+                for s in scenarios
+                if str(s.get("status") or "").strip().upper() != "INFO"
+            ]
             scored_n = len(scored)
-            pts = sum(STATUS_POINTS.get(s.get("status", "FAIL"), 0) for s in scored)
+            pts = sum(
+                STATUS_POINTS.get(str(s.get("status") or "FAIL").strip().upper(), 0)
+                for s in scored
+            )
             if scored_n:
                 cat_score = pts / scored_n
                 total_weight += weight
@@ -3310,11 +3320,31 @@ class AepWebSdkAuditEngine:
                 "score": cat_score,
                 "score_percentage": round(cat_score * 100, 2),
                 "total": total_scenarios,
-                "passed": sum(1 for s in scenarios if s.get("status") == "PASS"),
-                "warned": sum(1 for s in scenarios if s.get("status") == "WARN"),
-                "failed": sum(1 for s in scenarios if s.get("status") == "FAIL"),
-                "orphaned": sum(1 for s in scenarios if s.get("status") == "ORPHAN"),
-                "info": sum(1 for s in scenarios if s.get("status") == "INFO"),
+                "passed": sum(
+                    1
+                    for s in scenarios
+                    if str(s.get("status") or "").strip().upper() == "PASS"
+                ),
+                "warned": sum(
+                    1
+                    for s in scenarios
+                    if str(s.get("status") or "").strip().upper() == "WARN"
+                ),
+                "failed": sum(
+                    1
+                    for s in scenarios
+                    if str(s.get("status") or "").strip().upper() == "FAIL"
+                ),
+                "orphaned": sum(
+                    1
+                    for s in scenarios
+                    if str(s.get("status") or "").strip().upper() == "ORPHAN"
+                ),
+                "info": sum(
+                    1
+                    for s in scenarios
+                    if str(s.get("status") or "").strip().upper() == "INFO"
+                ),
                 "scored": scored_n,
                 "counts_toward_score": counts_toward_score,
                 "weight": weight,

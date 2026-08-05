@@ -1,5 +1,6 @@
 "use client"
 
+import * as React from "react"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -10,6 +11,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import { Checkbox } from "@/components/ui/checkbox"
 import { AlertTriangle, CheckCircle2, XCircle } from "lucide-react"
 import type {
   AdobeHealValidationCheck,
@@ -20,7 +22,16 @@ type AuditAdobeHealBlockersDialogProps = {
   open: boolean
   validation: AdobeHealValidationResult | null
   onOpenChange: (open: boolean) => void
-  onProceed: () => void
+  onProceed: (defineGoalsContractConfirmed: boolean) => void
+  /** Used for platform-specific copy (Launch / GTM / AEP). */
+  deployPlatform?: string
+}
+
+function platformHealLabel(platform?: string): string {
+  const normalized = String(platform || "").trim().toLowerCase()
+  if (normalized === "gtm") return "GTM"
+  if (normalized === "aep_websdk") return "AEP Web SDK"
+  return "Adobe Launch"
 }
 
 function BlockerSection({
@@ -79,15 +90,26 @@ export function AuditAdobeHealBlockersDialog({
   validation,
   onOpenChange,
   onProceed,
+  deployPlatform,
 }: AuditAdobeHealBlockersDialogProps) {
+  const [contractConfirmed, setContractConfirmed] = React.useState(false)
+  const platformLabel = platformHealLabel(deployPlatform)
   const siteBlockers = validation?.siteBlockers || []
   const launchBlockers = validation?.launchBlockers || []
   const failedSite = siteBlockers.filter((check) => !check.passed)
   const failedLaunch = launchBlockers.filter((check) => !check.passed)
   const healScope = validation?.healScope
-  // Launch blockers (missing Define Goals / inject approval) must not proceed —
-  // backend will 409, and publishing a Click rule without inject is worse.
-  const canProceedWithLaunch = failedLaunch.length === 0
+  const canConfirmAutoSelectedContract =
+    validation?.canConfirmAutoSelectedContract === true
+  const canProceedWithLaunch =
+    failedLaunch.length === 0 ||
+    (canConfirmAutoSelectedContract && contractConfirmed)
+
+  React.useEffect(() => {
+    if (!open) {
+      setContractConfirmed(false)
+    }
+  }, [open])
 
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
@@ -101,7 +123,7 @@ export function AuditAdobeHealBlockersDialog({
             <div className="space-y-4 text-sm text-muted-foreground">
               <p>
                 Some selected issues need website or CMS changes; others can be
-                addressed with Adobe Launch rules. Review both sections before
+                addressed with {platformLabel} rules. Review both sections before
                 proceeding.
               </p>
 
@@ -119,22 +141,41 @@ export function AuditAdobeHealBlockersDialog({
 
               <BlockerSection
                 title="Website / CMS changes"
-                description="The site must expose markup or push data layer values. Auto Heal cannot fix these from Launch alone."
+                description={`The site must expose markup or push data layer values. Auto Heal cannot fix these from ${platformLabel} alone.`}
                 checks={failedSite}
                 emptyMessage="No CMS or site-code blockers for this selection."
               />
 
               <BlockerSection
-                title="Adobe Launch / Define Goals"
-                description="Configure metrics in Define Goals or use observed audit evidence so Launch rules can be generated."
+                title={`${platformLabel} / Define Goals`}
+                description={`Configure metrics in Define Goals or use observed audit evidence so ${platformLabel} rules can be generated.`}
                 checks={failedLaunch}
-                emptyMessage="Define Goals and Launch deploy prerequisites are satisfied for this selection."
+                emptyMessage={`Define Goals and ${platformLabel} deploy prerequisites are satisfied for this selection.`}
               />
+
+              {canConfirmAutoSelectedContract ? (
+                <label className="flex cursor-pointer items-start gap-3 rounded-md border border-amber-200 bg-amber-50/60 px-3 py-3 text-sm text-amber-950">
+                  <Checkbox
+                    checked={contractConfirmed}
+                    onCheckedChange={(checked) =>
+                      setContractConfirmed(checked === true)
+                    }
+                    className="mt-0.5"
+                  />
+                  <span>
+                    I confirm the auto-selected KPI contracts (including{" "}
+                    <code className="text-xs">datalayer_event_name</code>) for
+                    click interactions with no site data-layer push. Auto Heal may
+                    inject tracking via {platformLabel} rules.
+                  </span>
+                </label>
+              ) : null}
 
               {!canProceedWithLaunch ? (
                 <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-950">
-                  Resolve the Adobe Launch / Define Goals blockers above before
-                  deploying. Auto Heal will not publish incomplete click rules.
+                  {canConfirmAutoSelectedContract
+                    ? "Confirm the auto-selected KPI contracts above, or save Define Goals with datalayer_event_name before deploying."
+                    : `Resolve the ${platformLabel} / Define Goals blockers above before deploying. Auto Heal will not publish incomplete click rules.`}
                 </div>
               ) : null}
             </div>
@@ -147,14 +188,13 @@ export function AuditAdobeHealBlockersDialog({
             onClick={(e) => {
               e.preventDefault()
               if (!canProceedWithLaunch) return
-              onProceed()
+              onProceed(canConfirmAutoSelectedContract && contractConfirmed)
             }}
           >
-            Proceed with Adobe Launch deploy
+            Proceed with {platformLabel} deploy
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
   )
 }
-

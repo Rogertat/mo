@@ -53,6 +53,11 @@ export type AdobeHealValidationResult = {
    * (or used position fallback). Auto Heal can still run.
    */
   selectorWarnings?: string[]
+  /**
+   * Auto-selected industry/blueprint KPIs cover click inject heals but Define Goals
+   * are not saved. User must confirm the contract before deploy (P2-REQ-002).
+   */
+  canConfirmAutoSelectedContract?: boolean
 }
 
 const SITE_BLOCKER_IDS = new Set<AdobeHealBlockerId>([
@@ -104,6 +109,76 @@ type UrlGroupLike = {
 }
 
 const LAUNCH_PRESENCE_SCENARIO_IDS = new Set(["adobe_launch", "aep_alloy_launch"])
+const GTM_PRESENCE_SCENARIO_IDS = new Set(["gtm_tag_presence", "gtm_library_validation"])
+const AEP_PRESENCE_SCENARIO_IDS = new Set([
+  "aep_websdk_loaded",
+  "aep_alloy_launch",
+  "aep_websdk_ee_detected",
+])
+
+export type HealDeployPlatform = "adobe_launch" | "gtm" | "aep_websdk" | string
+
+function platformScriptPresenceConfig(platform: HealDeployPlatform | undefined): {
+  scenarioIds: Set<string>
+  label: string
+  okMessage: string
+  failMessage: string
+} {
+  const normalized = String(platform || "adobe_launch").trim().toLowerCase()
+  if (normalized === "gtm") {
+    return {
+      scenarioIds: GTM_PRESENCE_SCENARIO_IDS,
+      label: "Google Tag Manager script on website",
+      okMessage: "GTM container script is detected on the audited page(s).",
+      failMessage:
+        "Google Tag Manager is not installed on the website (or did not load during audit). Add the GTM container snippet to your site template before tracking can fire.",
+    }
+  }
+  if (normalized === "aep_websdk") {
+    return {
+      scenarioIds: AEP_PRESENCE_SCENARIO_IDS,
+      label: "Adobe Experience Platform Web SDK on website",
+      okMessage: "AEP Web SDK (alloy) is detected on the audited page(s).",
+      failMessage:
+        "AEP Web SDK is not installed on the website (or did not load during audit). Add the Web SDK / Launch embed before tracking can fire.",
+    }
+  }
+  return {
+    scenarioIds: LAUNCH_PRESENCE_SCENARIO_IDS,
+    label: "Adobe Launch script on website",
+    okMessage: "Adobe Launch (or alloy via Launch) is detected on the audited page(s).",
+    failMessage:
+      "Adobe Launch is not installed on the website (or did not load during audit). Add the Launch embed snippet to your site template before tracking can fire.",
+  }
+}
+
+function checkPlatformScriptInstalled(
+  urlGroups: ReadonlyArray<UrlGroupLike>,
+  urls: string[],
+  platform?: HealDeployPlatform
+): AdobeHealValidationCheck {
+  const config = platformScriptPresenceConfig(platform)
+  const presenceRows = findScenarioOnUrls(urlGroups, urls, config.scenarioIds)
+  const failing = presenceRows.filter((r) => r.status === "FAIL" || r.status === "WARN")
+
+  if (failing.length === 0) {
+    return {
+      id: "launch_script_missing",
+      label: config.label,
+      passed: true,
+      message: config.okMessage,
+    }
+  }
+
+  const failingUrls = Array.from(new Set(failing.map((r) => r.url)))
+  return {
+    id: "launch_script_missing",
+    label: config.label,
+    passed: false,
+    message: config.failMessage,
+    urls: failingUrls,
+  }
+}
 
 const FAMILY_SELECTOR_FILTER_KEYS = new Set([
   "click_phone",
@@ -112,7 +187,7 @@ const FAMILY_SELECTOR_FILTER_KEYS = new Set([
 ])
 
 export const WEAK_SELECTOR_WARNING =
-  "Auto Heal can update Launch rules for this interaction, but the CSS selector could not be verified unique. Prefer a unique id or data-adobe-id / data-analytics-id / data-track attribute on the element so the Launch rule targets only that interaction."
+  "Auto Heal can update tracking rules for this interaction, but the CSS selector could not be verified unique. Prefer a unique id or data-adobe-id / data-analytics-id / data-track attribute on the element so the rule targets only that interaction."
 
 function readRowElementMeta(row: AdobeHealValidationRow): Record<string, unknown> {
   const record = row as Record<string, unknown>
@@ -266,33 +341,6 @@ function findScenarioOnUrls(
   return matches
 }
 
-function checkLaunchScriptInstalled(
-  urlGroups: ReadonlyArray<UrlGroupLike>,
-  urls: string[]
-): AdobeHealValidationCheck {
-  const launchRows = findScenarioOnUrls(urlGroups, urls, LAUNCH_PRESENCE_SCENARIO_IDS)
-  const failing = launchRows.filter((r) => r.status === "FAIL" || r.status === "WARN")
-
-  if (failing.length === 0) {
-    return {
-      id: "launch_script_missing",
-      label: "Adobe Launch script on website",
-      passed: true,
-      message: "Adobe Launch (or alloy via Launch) is detected on the audited page(s).",
-    }
-  }
-
-  const failingUrls = Array.from(new Set(failing.map((r) => r.url)))
-  return {
-    id: "launch_script_missing",
-    label: "Adobe Launch script on website",
-    passed: false,
-    message:
-      "Adobe Launch is not installed on the website (or did not load during audit). Add the Launch embed snippet to your site template before tracking can fire.",
-    urls: failingUrls,
-  }
-}
-
 function listDeployReadyMetricsForHeal(
   goalMetrics: GoalMetricSpec[],
   rows: AdobeHealValidationRow[],
@@ -313,6 +361,33 @@ function metricMeetsHealContract(
     return metricHasAdobeDeployContract(metric)
   }
   return metricHasHealableDataLayerContract(metric)
+}
+
+export function autoSelectedContractReadyForInject(
+  goalMetrics: GoalMetricSpec[],
+  goalsConfigured: boolean,
+  rows: AdobeHealValidationRow[],
+  scenarioIds: string[]
+): boolean {
+  if (goalsConfigured) return false
+  const requiresSiteDataLayerPush = healSelectionRequiresSiteDataLayerPush(rows, scenarioIds)
+  if (!requiresSiteDataLayerPush || healRowsHaveAdobeDataLayerEvidence(rows)) {
+    return false
+  }
+  const deployReadyMetrics = listDeployReadyMetricsForHeal(goalMetrics, rows, scenarioIds)
+  const healRows: AdobeHealValidationRow[] =
+    rows.length > 0 ? rows : scenarioIds.map((scenario_id) => ({ scenario_id }))
+  const mergedMetricsCoverSelection =
+    healRows.length > 0 &&
+    healRows.every(
+      (row) => findMatchingGoalMetricForHeal(deployReadyMetrics, row) !== null
+    )
+  if (!mergedMetricsCoverSelection) return false
+  const metricsToCheck = scopeMetricsForHealSelection(deployReadyMetrics, rows, scenarioIds)
+  return (
+    metricsToCheck.length > 0 &&
+    metricsToCheck.every((metric) => metricHasAdobeDeployContract(metric))
+  )
 }
 
 function scopeMetricsForHealSelection(
@@ -342,7 +417,8 @@ function checkDataLayerValuesDefined(
   goalsConfigured: boolean,
   goalsAutoSelectable: boolean,
   rows: AdobeHealValidationRow[],
-  scenarioIds: string[]
+  scenarioIds: string[],
+  defineGoalsContractConfirmed: boolean
 ): AdobeHealValidationCheck {
   const requiresDataLayer = healSelectionRequiresDataLayerContract(rows, scenarioIds)
   const requiresSiteDataLayerPush = healSelectionRequiresSiteDataLayerPush(rows, scenarioIds)
@@ -392,14 +468,23 @@ function checkDataLayerValuesDefined(
 
   if (!goalsConfigured && mergedMetricsCoverSelection) {
     // Click/form heals with no site push need inject. Blueprint auto-select
-    // alone cannot approve inject (P2-REQ-002) — require saved Define Goals.
+    // alone cannot approve inject (P2-REQ-002) — require explicit confirmation.
     if (requiresSiteDataLayerPush && !healRowsHaveAdobeDataLayerEvidence(rows)) {
+      if (defineGoalsContractConfirmed) {
+        return {
+          id: "data_layer_values_missing",
+          label: "Required data layer values (Define Goals)",
+          passed: true,
+          message:
+            "Auto-selected KPI contracts are confirmed. Auto Heal will authorize inject tracking for clicks with no site data-layer event.",
+        }
+      }
       return {
         id: "data_layer_values_missing",
         label: "Required data layer values (Define Goals)",
         passed: false,
         message:
-          "Selected clicks have no site data-layer event. Save Define Goals with a datalayer_event_name (for example clickInteraction) so Auto Heal can inject tracking. Blueprint auto-select alone cannot approve inject.",
+          "Selected clicks have no site data-layer event. Confirm the auto-selected KPI contracts below, or save Define Goals with a datalayer_event_name (for example clickInteraction) so Auto Heal can inject tracking.",
       }
     }
     return {
@@ -422,14 +507,23 @@ function checkDataLayerValuesDefined(
   }
 
   if (!goalsConfigured && goalsAutoSelectable && requiresSiteDataLayerPush) {
-    // Missing site pushes require inject → saved Define Goals event approval.
+    // Missing site pushes require inject → saved or confirmed Define Goals event approval.
     if (!healRowsHaveAdobeDataLayerEvidence(rows)) {
+      if (defineGoalsContractConfirmed && mergedMetricsCoverSelection) {
+        return {
+          id: "data_layer_values_missing",
+          label: "Required data layer values (Define Goals)",
+          passed: true,
+          message:
+            "Auto-selected KPI contracts are confirmed. Auto Heal will authorize inject tracking for interactions with no site data-layer event.",
+        }
+      }
       return {
         id: "data_layer_values_missing",
         label: "Required data layer values (Define Goals)",
         passed: false,
         message:
-          "Selected interactions have no site data-layer event. Save Define Goals with datalayer_event_name and data layer paths, then retry Auto Heal so inject can be approved.",
+          "Selected interactions have no site data-layer event. Confirm the auto-selected KPI contracts below, or save Define Goals with datalayer_event_name and data layer paths.",
       }
     }
     const metricsToCheck = scopeMetricsForHealSelection(deployReadyMetrics, rows, scenarioIds)
@@ -584,8 +678,10 @@ function checkDataLayerValuesDefined(
 function checkInjectEventApproved(
   goalsConfigured: boolean,
   goalsLoaded: boolean,
+  goalMetrics: GoalMetricSpec[],
   rows: AdobeHealValidationRow[],
-  scenarioIds: string[]
+  scenarioIds: string[],
+  defineGoalsContractConfirmed: boolean
 ): AdobeHealValidationCheck {
   const requiresSiteDataLayerPush = healSelectionRequiresSiteDataLayerPush(rows, scenarioIds)
   const hasSitePush = healRowsHaveAdobeDataLayerEvidence(rows)
@@ -612,12 +708,24 @@ function checkInjectEventApproved(
   }
 
   if (!goalsConfigured) {
+    if (
+      defineGoalsContractConfirmed &&
+      autoSelectedContractReadyForInject(goalMetrics, goalsConfigured, rows, scenarioIds)
+    ) {
+      return {
+        id: "inject_event_not_approved",
+        label: "Inject event approval (Define Goals)",
+        passed: true,
+        message:
+          "Auto-selected KPI contracts are confirmed. Auto Heal can approve inject for interactions that have no site data-layer push.",
+      }
+    }
     return {
       id: "inject_event_not_approved",
       label: "Inject event approval (Define Goals)",
       passed: false,
       message:
-        "Inject blocked: selected clicks have no site data-layer event. Save Define Goals with a datalayer_event_name (for example clickInteraction) and confirm the contract so Auto Heal can inject tracking. Blueprint auto-select alone cannot approve inject.",
+        "Inject blocked: selected clicks have no site data-layer event. Confirm the auto-selected KPI contracts below, or save Define Goals with a datalayer_event_name (for example clickInteraction) so Auto Heal can inject tracking.",
     }
   }
 
@@ -698,19 +806,28 @@ function checkFormButtonDataOnPage(rows: AdobeHealValidationRow[]): AdobeHealVal
 function checkCmsCodeChangesRequired(
   launchCheck: AdobeHealValidationCheck,
   dataLayerCheck: AdobeHealValidationCheck,
+  injectApprovalCheck: AdobeHealValidationCheck,
   formButtonCheck: AdobeHealValidationCheck,
   rows: AdobeHealValidationRow[],
-  scenarioIds: string[]
+  scenarioIds: string[],
+  canConfirmAutoSelectedContract: boolean
 ): AdobeHealValidationCheck {
   const siteSideReasons: string[] = []
   const requiresSiteDataLayerPush = healSelectionRequiresSiteDataLayerPush(rows, scenarioIds)
   const hasAdobeDlEvidence = healRowsHaveAdobeDataLayerEvidence(rows)
   const ga4OnlyBeacons = rowsHaveGa4OnlyBeacons(rows)
+  const launchInjectPathReady =
+    injectApprovalCheck.passed || canConfirmAutoSelectedContract
 
   if (!launchCheck.passed) {
     siteSideReasons.push("install the Adobe Launch embed snippet")
   }
-  if (!dataLayerCheck.passed && requiresSiteDataLayerPush && !hasAdobeDlEvidence) {
+  if (
+    !dataLayerCheck.passed &&
+    requiresSiteDataLayerPush &&
+    !hasAdobeDlEvidence &&
+    !launchInjectPathReady
+  ) {
     siteSideReasons.push("define and push required data layer values from site code")
   }
   if (!formButtonCheck.passed) {
@@ -749,36 +866,57 @@ export function validateAdobeHealPrerequisites(input: {
   goalsLoaded: boolean
   goalsConfigured?: boolean
   goalsAutoSelectable?: boolean
+  defineGoalsContractConfirmed?: boolean
   healScopeSelectedCount?: number
   healScopeEligibleTotal?: number
+  /** Platform for script-presence labeling (Launch / GTM / AEP). */
+  deployPlatform?: HealDeployPlatform
 }): AdobeHealValidationResult {
   const urls = collectUrlsForHeal(input.healUrl, input.rows, input.urlGroups)
   const scenarioIds = input.scenarioIds || []
   const goalsConfigured = input.goalsConfigured === true
   const goalsAutoSelectable = input.goalsAutoSelectable === true
+  const defineGoalsContractConfirmed = input.defineGoalsContractConfirmed === true
+  const canConfirmAutoSelectedContract =
+    !defineGoalsContractConfirmed &&
+    autoSelectedContractReadyForInject(
+      input.goalMetrics,
+      goalsConfigured,
+      input.rows,
+      scenarioIds
+    )
 
-  const launchCheck = checkLaunchScriptInstalled(input.urlGroups, urls)
+  const launchCheck = checkPlatformScriptInstalled(
+    input.urlGroups,
+    urls,
+    input.deployPlatform
+  )
   const dataLayerCheck = checkDataLayerValuesDefined(
     input.goalMetrics,
     input.goalsLoaded,
     goalsConfigured,
     goalsAutoSelectable,
     input.rows,
-    scenarioIds
+    scenarioIds,
+    defineGoalsContractConfirmed
   )
   const injectApprovalCheck = checkInjectEventApproved(
     goalsConfigured,
     input.goalsLoaded,
+    input.goalMetrics,
     input.rows,
-    scenarioIds
+    scenarioIds,
+    defineGoalsContractConfirmed
   )
   const formButtonCheck = checkFormButtonDataOnPage(input.rows)
   const cmsCheck = checkCmsCodeChangesRequired(
     launchCheck,
     dataLayerCheck,
+    injectApprovalCheck,
     formButtonCheck,
     input.rows,
-    scenarioIds
+    scenarioIds,
+    canConfirmAutoSelectedContract
   )
 
   const checks = [launchCheck, dataLayerCheck, injectApprovalCheck, formButtonCheck, cmsCheck]
@@ -810,5 +948,28 @@ export function validateAdobeHealPrerequisites(input: {
         }
       : undefined,
     selectorWarnings: collectWeakSelectorWarnings(input.rows),
+    canConfirmAutoSelectedContract,
   }
+}
+
+/** True when Adobe Launch prerequisite checks that gate deploy are satisfied. */
+export function adobeHealLaunchPrerequisitesMet(
+  validation: AdobeHealValidationResult | null | undefined
+): boolean {
+  if (!validation) return false
+  if (validation.launchBlockers.length === 0) return true
+  return validation.launchBlockers.every((blocker) => blocker.passed)
+}
+
+export function resolveAdobeDefineGoalsContractConfirmed(input: {
+  deployPlatform: string
+  goalsConfigured: boolean
+  pendingHealConfirmed?: boolean
+  validation: AdobeHealValidationResult | null | undefined
+}): boolean {
+  const platform = String(input.deployPlatform || "").trim().toLowerCase()
+  if (!["adobe_launch", "gtm", "aep_websdk"].includes(platform)) return false
+  if (input.pendingHealConfirmed === true) return true
+  if (input.goalsConfigured) return true
+  return adobeHealLaunchPrerequisitesMet(input.validation)
 }

@@ -59,6 +59,47 @@ describe("audit-adobe-heal-validation", () => {
     expect(result.hasBlockers).toBe(true)
   })
 
+  it("labels script presence for GTM and AEP platforms", () => {
+    const rows: AdobeHealValidationRow[] = [
+      { scenario_id: "gtm_cta_tracking", status: "FAIL" },
+    ]
+    const gtm = validateAdobeHealPrerequisites({
+      healUrl: "https://example.com/",
+      rows,
+      scenarioIds: ["gtm_cta_tracking"],
+      urlGroups: [
+        {
+          url: "https://example.com/",
+          allCategories: [{ iterations: [{ scenario_id: "gtm_tag_presence", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [baseMetric],
+      goalsLoaded: true,
+      goalsConfigured: true,
+      deployPlatform: "gtm",
+    })
+    expect(gtm.checks.find((c) => c.id === "launch_script_missing")?.label).toMatch(/Google Tag Manager/i)
+    expect(gtm.checks.find((c) => c.id === "launch_script_missing")?.passed).toBe(true)
+
+    const aep = validateAdobeHealPrerequisites({
+      healUrl: "https://example.com/",
+      rows: [{ scenario_id: "aep_button_click_tracking", status: "FAIL" }],
+      scenarioIds: ["aep_button_click_tracking"],
+      urlGroups: [
+        {
+          url: "https://example.com/",
+          allCategories: [{ iterations: [{ scenario_id: "aep_websdk_loaded", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [baseMetric],
+      goalsLoaded: true,
+      goalsConfigured: true,
+      deployPlatform: "aep_websdk",
+    })
+    expect(aep.checks.find((c) => c.id === "launch_script_missing")?.label).toMatch(/Web SDK/i)
+    expect(aep.checks.find((c) => c.id === "launch_script_missing")?.passed).toBe(true)
+  })
+
   it("flags missing data layer paths in Define Goals for interaction heals", () => {
     const result = validateAdobeHealPrerequisites({
       healUrl: "https://example.com/contact",
@@ -527,7 +568,7 @@ describe("audit-adobe-heal-validation", () => {
     ).toBe(false)
   })
 
-  it("blocks inject when click heal has no site push and Define Goals are not saved", () => {
+  it("blocks inject when click heal has no site push and contract is not confirmed", () => {
     const result = validateAdobeHealPrerequisites({
       healUrl: "https://xerabank.xerago.com/contact.html",
       rows: [
@@ -568,8 +609,57 @@ describe("audit-adobe-heal-validation", () => {
     const inject = result.checks.find((c) => c.id === "inject_event_not_approved")
     expect(inject?.passed).toBe(false)
     expect(inject?.message).toContain("Inject blocked")
+    expect(result.canConfirmAutoSelectedContract).toBe(true)
     expect(result.launchBlockers.some((b) => b.id === "inject_event_not_approved")).toBe(true)
+    expect(result.blockers.some((b) => b.id === "cms_code_changes_required")).toBe(false)
     expect(result.hasBlockers).toBe(true)
+  })
+
+  it("passes inject approval when auto-selected click contract is confirmed", () => {
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://xerabank.xerago.com/contact.html",
+      rows: [
+        {
+          scenario_id: "cta_interaction_2b6c06205cbcc839",
+          category: "Button Click Tracking",
+          status: "FAIL",
+          gap_code: "missing_datalayer",
+          interaction_filter_key: "button_click",
+        } as AdobeHealValidationRow,
+      ],
+      scenarioIds: ["cta_interaction_2b6c06205cbcc839"],
+      urlGroups: [
+        {
+          url: "https://xerabank.xerago.com/contact.html",
+          allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [
+        {
+          ...baseMetric,
+          metricId: 11,
+          metricName: "Button Click",
+          eventName: "clickInteraction",
+          eventPaths: ["clickInteraction.label"],
+          dimensions: [
+            { name: "CTA Text", datalayerPaths: ["clickInteraction.label"] },
+          ],
+          triggerTypes: new Set(["click"]),
+        },
+      ],
+      goalsLoaded: true,
+      goalsConfigured: false,
+      goalsAutoSelectable: true,
+      defineGoalsContractConfirmed: true,
+    })
+
+    const inject = result.checks.find((c) => c.id === "inject_event_not_approved")
+    const dataLayer = result.checks.find((c) => c.id === "data_layer_values_missing")
+    expect(inject?.passed).toBe(true)
+    expect(dataLayer?.passed).toBe(true)
+    expect(result.canConfirmAutoSelectedContract).toBe(false)
+    expect(result.launchBlockers.length).toBe(0)
+    expect(result.blockers.some((b) => b.id === "cms_code_changes_required")).toBe(false)
   })
 
   it("passes inject approval when Define Goals are saved for a missing-datalayer click", () => {
@@ -612,5 +702,84 @@ describe("audit-adobe-heal-validation", () => {
     const inject = result.checks.find((c) => c.id === "inject_event_not_approved")
     expect(inject?.passed).toBe(true)
     expect(result.launchBlockers.some((b) => b.id === "inject_event_not_approved")).toBe(false)
+  })
+
+  it("passes Define Goals check for CDP vertical scroll when a scrollDepth metric exists", () => {
+    const scrollMetric: GoalMetricSpec = {
+      goalName: "Engagement",
+      kpiCategoryName: "Scroll",
+      kpiName: "Scroll Depth",
+      metricId: 42,
+      metricName: "Scroll Depth",
+      eventName: "scrollDepth",
+      dimensions: [{ name: "Scroll Percent", datalayerPaths: ["scroll.percent"] }],
+      eventPaths: ["scroll.percent"],
+      triggerTypes: new Set(["scroll"]),
+    }
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://xerabank.xerago.com/index.html",
+      rows: [
+        {
+          scenario_id: "cdp_launch_scroll",
+          scenario_title: "Adobe Analytics Scroll Depth Tracking",
+          category: "Scroll Interactions",
+          interaction_filter_key: "scroll",
+          status: "FAIL",
+        },
+      ],
+      scenarioIds: ["cdp_launch_scroll"],
+      urlGroups: [
+        {
+          url: "https://xerabank.xerago.com/index.html",
+          allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [scrollMetric],
+      goalsLoaded: true,
+      goalsConfigured: true,
+      goalsAutoSelectable: false,
+    })
+
+    const dataLayer = result.checks.find((c) => c.id === "data_layer_values_missing")
+    expect(dataLayer?.passed).toBe(true)
+  })
+
+  it("blocks vertical scroll heal when saved goals have no Scroll metric", () => {
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://xerabank.xerago.com/index.html",
+      rows: [
+        {
+          scenario_id: "cdp_launch_scroll",
+          category: "Scroll Interactions",
+          interaction_filter_key: "scroll",
+          status: "FAIL",
+        },
+      ],
+      scenarioIds: ["cdp_launch_scroll"],
+      urlGroups: [
+        {
+          url: "https://xerabank.xerago.com/index.html",
+          allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [
+        {
+          ...baseMetric,
+          metricId: 11,
+          metricName: "Button Click",
+          eventName: "clickInteraction",
+          eventPaths: ["clickInteraction.label"],
+          dimensions: [{ name: "CTA Text", datalayerPaths: ["clickInteraction.label"] }],
+          triggerTypes: new Set(["click"]),
+        },
+      ],
+      goalsLoaded: true,
+      goalsConfigured: true,
+      goalsAutoSelectable: false,
+    })
+
+    const dataLayer = result.checks.find((c) => c.id === "data_layer_values_missing")
+    expect(dataLayer?.passed).toBe(false)
+    expect(dataLayer?.message).toContain("No heal-ready Define Goals metrics match")
   })
 })

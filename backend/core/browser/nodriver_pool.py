@@ -88,10 +88,24 @@ class NodriverBrowserPool:
 
         headless = _headless_enabled()
         browser = await uc.start(headless=headless)
-        logger.info(
-            "Nodriver audit pool: launched dedicated Chromium (headless=%s)",
-            headless,
-        )
+        version = ""
+        for attr in ("browser_version", "version", "product"):
+            value = getattr(browser, attr, None)
+            if value:
+                version = str(value).strip()
+                break
+        if version:
+            logger.info(
+                "Nodriver audit pool: CDP engine active — launched Chromium "
+                "(headless=%s, version=%s)",
+                headless,
+                version,
+            )
+        else:
+            logger.info(
+                "Nodriver audit pool: CDP engine active — launched Chromium (headless=%s)",
+                headless,
+            )
         return browser
 
     async def _teardown_browser(self, browser: Any) -> None:

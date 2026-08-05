@@ -152,7 +152,16 @@ def format_project_dict(project: ProjectDB, industry_name: Optional[str] = None)
 
 
 def update_project_fields(db_project: ProjectDB, project_update: ProjectUpdate) -> None:
-    """Update project fields based on provided data."""
+    """Update project fields based on provided data.
+
+    Uses exclude_unset semantics: omitted fields stay unchanged. URL fields that
+    are explicitly set to null/empty are cleared (normalized to None).
+    """
+    try:
+        payload = project_update.model_dump(exclude_unset=True)
+    except Exception:
+        payload = project_update.dict(exclude_unset=True)
+
     field_mappings = [
         ("title", "title"),
         ("owner", "owner"),
@@ -177,9 +186,10 @@ def update_project_fields(db_project: ProjectDB, project_update: ProjectUpdate) 
     url_fields = {"project_domain_url", "project_dev_url", "project_qa_url"}
 
     for update_field, db_field in field_mappings:
-        update_value = getattr(project_update, update_field)
-        if update_value is not None:
-            if db_field in url_fields:
-                setattr(db_project, db_field, normalize_project_url(update_value))
-            else:
-                setattr(db_project, db_field, update_value)
+        if update_field not in payload:
+            continue
+        update_value = payload[update_field]
+        if db_field in url_fields:
+            setattr(db_project, db_field, normalize_project_url(update_value))
+        elif update_value is not None:
+            setattr(db_project, db_field, update_value)

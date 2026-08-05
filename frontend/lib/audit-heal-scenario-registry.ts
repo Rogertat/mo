@@ -67,11 +67,28 @@ export function parseFormTrackingScenario(scenarioId: string): {
 export function deriveHealInteractionType(row: HealScenarioRow): string {
   const scenarioId = String(row.scenario_id || "").trim().toLowerCase()
   const category = String(row.category || "").trim().toLowerCase()
+  const filterKey = String(row.interaction_filter_key || "").trim().toLowerCase()
   const issueTypeToInteraction = getIssueTypeToInteractionMap()
 
   for (const issueType of scenarioToIssueTypes(scenarioId)) {
     const interaction = issueTypeToInteraction[issueType]
     if (interaction) return interaction
+  }
+
+  // CDP rows (e.g. cdp_launch_scroll) carry filter_key even when scenario_id is unmapped.
+  if (filterKey.includes("scroll")) return "Scroll"
+  if (filterKey.includes("hover")) return "Hover"
+  if (filterKey.includes("search")) return "Search"
+  if (filterKey.includes("video")) return "Video"
+  if (
+    filterKey.includes("click") ||
+    filterKey.includes("button") ||
+    filterKey.includes("cta") ||
+    filterKey.includes("card") ||
+    filterKey.includes("dropdown") ||
+    filterKey.includes("location")
+  ) {
+    return "Click"
   }
 
   if (isFormTrackingScenarioId(scenarioId)) return "Form"

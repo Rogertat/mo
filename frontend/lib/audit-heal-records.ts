@@ -335,11 +335,8 @@ export function healStatusLabel(event: HealStatusEvent): string {
   }
   if (event.action === "recheck") return "Re-check · verification failed"
   if (event.verificationStatus === "verified") return "Verification passed"
-  if (
-    event.verificationStatus === "failed" ||
-    event.verificationStatus === "partial" ||
-    event.verificationStatus === "inconclusive"
-  ) {
+  if (event.verificationStatus === "inconclusive") return "Verification inconclusive"
+  if (event.verificationStatus === "failed" || event.verificationStatus === "partial") {
     return "Verification failed"
   }
   if (event.verificationStatus === "verifying" || event.verificationStatus === "pending") {
@@ -364,11 +361,8 @@ export function healStatusTone(event: HealStatusEvent): HealStatusTone {
   if (event.action === "rolled_back") return "rollback"
   if (event.action === "recheck" && event.regressionDetected) return "failed"
   if (event.verificationStatus === "verified") return "verified"
-  if (
-    event.verificationStatus === "failed" ||
-    event.verificationStatus === "inconclusive" ||
-    event.verificationStatus === "partial"
-  ) {
+  if (event.verificationStatus === "inconclusive") return "inconclusive"
+  if (event.verificationStatus === "failed" || event.verificationStatus === "partial") {
     return "failed"
   }
   if (
@@ -718,6 +712,24 @@ export function updateHealRecordVerification(
 }
 
 /** Keep history but clear active heal so Auto Heal Now is shown again. */
+/**
+ * Keep a just-applied local rollback when the backend still reports the same
+ * heal as active (common until the next refetch). Clear it when backend heal
+ * activity is newer than the local rollback (re-heal / corrected server state).
+ */
+export function shouldPreserveOptimisticRollback(
+  prior: AuditHealRecord | undefined,
+  backendRolledBack: boolean,
+  backendHealedAt?: string
+): boolean {
+  if (backendRolledBack || !prior?.rolledBack) return false
+  const localRolledAt = Date.parse(String(prior.rolledBackAt || ""))
+  if (!Number.isFinite(localRolledAt)) return true
+  const backendAt = Date.parse(String(backendHealedAt || ""))
+  if (!Number.isFinite(backendAt)) return true
+  return localRolledAt >= backendAt
+}
+
 export function recordHealRollback(
   projectId: number,
   storageKeyValue: string,
@@ -728,23 +740,23 @@ export function recordHealRollback(
   if (!record) return
   const actorFields = healActorEventFields()
   const implId = implementationId || record.implementationId
+  const rolledBackAt = new Date().toISOString()
   const history = consolidateHealHistory([
     ...(record.history || []),
     {
       action: "rolled_back",
-      at: new Date().toISOString(),
+      at: rolledBackAt,
       ...actorFields,
       implementationId: implId,
     },
   ])
+  // Keep platform/config/scenario fields so status cells and later merges stay coherent.
   existing[storageKeyValue] = {
-    rowKey: record.rowKey,
-    url: record.url,
-    issueTypes: record.issueTypes,
-    categories: record.categories,
+    ...record,
     history,
     rolledBack: true,
-    rolledBackAt: new Date().toISOString(),
+    rolledBackAt,
+    implementationId: undefined,
   }
   writeHealRecords(projectId, existing)
 }
@@ -1163,6 +1175,10 @@ export function mergeHealRecordsFromBackend(
       const inheritedPriorStatus =
         backendImplMatchesLocal ? prior?.verificationStatus : undefined
 
+      const effectiveRolledBack =
+        Boolean(rolledBack) ||
+        shouldPreserveOptimisticRollback(prior, Boolean(rolledBack), healedAt)
+
       merged[key] = {
         rowKey: prior?.rowKey || rowKey,
         url: prior?.url || url,
@@ -1213,14 +1229,17 @@ export function mergeHealRecordsFromBackend(
             : prior?.verificationAuditId,
         implementationId: preserveLocalActiveHeal
           ? prior?.implementationId
-          : rolledBack
+          : effectiveRolledBack
             ? undefined
             : implId || prior?.implementationId,
-        // A new successful heal must clear a leftover local rolledBack=true;
-        // previously both ternary branches kept prior.rolledBack forever, so
-        // Auto Heal Now stayed visible after re-heal + VERIFIED.
-        rolledBack: Boolean(rolledBack),
-        rolledBackAt: rolledBack ? rolledBackAt : undefined,
+        // Prefer backend rolled_back; keep optimistic local rollback only while
+        // backend heal timestamps are still older than the local rollback.
+        rolledBack: effectiveRolledBack,
+        rolledBackAt: effectiveRolledBack
+          ? rolledBack
+            ? rolledBackAt
+            : prior?.rolledBackAt
+          : undefined,
       }
     }
   }
@@ -1443,6 +1462,10 @@ export function mergeAepHealRecordsFromBackend(
         })
       }
 
+      const effectiveRolledBack =
+        Boolean(isRolledBack) ||
+        shouldPreserveOptimisticRollback(prior, Boolean(isRolledBack), healedAt)
+
       merged[key] = {
         rowKey: prior?.rowKey || rowKey,
         url: prior?.url || url,
@@ -1462,11 +1485,17 @@ export function mergeAepHealRecordsFromBackend(
         afterCategoryScore: prior?.afterCategoryScore,
         categoryScoreDelta: prior?.categoryScoreDelta,
         verificationAuditId: prior?.verificationAuditId,
-        implementationId: isRolledBack ? undefined : implId || prior?.implementationId,
-        rolledBack: isRolledBack,
-        rolledBackAt: isRolledBack ? rolledBackAt : undefined,
+        implementationId: effectiveRolledBack ? undefined : implId || prior?.implementationId,
+        rolledBack: effectiveRolledBack,
+        rolledBackAt: effectiveRolledBack
+          ? isRolledBack
+            ? rolledBackAt
+            : prior?.rolledBackAt
+          : undefined,
       }
-      merged[key] = applyCompletionProofState(merged[key], completion)
+      if (!effectiveRolledBack) {
+        merged[key] = applyCompletionProofState(merged[key], completion)
+      }
     }
   }
 

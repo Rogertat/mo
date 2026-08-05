@@ -1,0 +1,26 @@
+{
+  "schema_version": "1.0",
+  "status": "synthetic_fixture",
+  "captured_with": "cdp_deep_scan_runtime",
+  "workload_label": "cdp-deep-scan-800",
+  "shape": {
+    "scan_type": "deep_scan",
+    "page_count": 800,
+    "url_count": 800,
+    "workload_label": "cdp-deep-scan-800"
+  },
+  "capture_mode": "synthetic_fixture",
+  "runs": [],
+  "acceptance_thresholds": {
+    "beacon_recall_min": 0.995,
+    "page_failure_rate_max": 0.05,
+    "stale_lease_recovery_required": true,
+    "sla_minutes_target": 40,
+    "sla_note": "Provisional until Phase 0 ADR revises concurrency or duration."
+  },
+  "limitations": [
+    "Synthetic Phase 7 template — 800-page target remains unproven until measured.",
+    "Replace with measured runs (or ADR-revised SLA) before production canary.",
+    "Do not store credentials, cookies, or customer-specific URLs."
+  ]
+}

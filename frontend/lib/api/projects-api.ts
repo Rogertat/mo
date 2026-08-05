@@ -66,6 +66,8 @@ export interface ProjectListParams {
   page?: number
   page_size?: number
   is_active?: boolean
+  require_domain_url?: boolean
+  require_analytics_tool?: boolean
 }
 
 export interface PaginatedProjects {
@@ -199,14 +201,16 @@ export class ProjectsApi {
       formattedData.project_platform = projectData.platform
       formattedData.project_type = projectData.platform
     }
+    // Empty string clears optional URL fields (backend normalizes "" → null).
+    // Omitted / undefined leaves the existing value unchanged.
     if (projectData.prodUrl !== undefined) {
-      formattedData.project_domain_url = projectData.prodUrl
+      formattedData.project_domain_url = projectData.prodUrl.trim()
     }
     if (projectData.devUrl !== undefined) {
-      formattedData.project_dev_url = projectData.devUrl
+      formattedData.project_dev_url = projectData.devUrl.trim()
     }
     if (projectData.qaUrl !== undefined) {
-      formattedData.project_qa_url = projectData.qaUrl
+      formattedData.project_qa_url = projectData.qaUrl.trim()
     }
     if (projectData.analyticsTool !== undefined) {
       formattedData.project_analytics_tool = projectData.analyticsTool

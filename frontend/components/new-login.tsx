@@ -189,6 +189,8 @@ const NewLogin = () => {
   }>>([]);
   const ssoSectionRef = useRef<HTMLDivElement>(null);
   const hasLoadedSSO = useRef(false);
+  /** Prevents Strict Mode / stale searchParams from re-running SSO verify for the same token. */
+  const ssoHandledTokenRef = useRef<string | null>(null);
 
   const persistAuthSessionForLogin = useCallback((authResponse: any) => {
     persistAuthSession(authResponse, { rememberMe });
@@ -220,9 +222,7 @@ const NewLogin = () => {
           sessionStorage.removeItem('session_token');
           setSubmitError('SSO login did not return an access token. The server must issue a JWT for API calls.');
           setIsProcessingSSO(false);
-          const url = new URL(window.location.href);
-          url.searchParams.delete('session_token');
-          window.history.replaceState({}, '', url.pathname);
+          navigate('/login', { replace: true });
           return;
         }
         persistAuthSession({
@@ -243,17 +243,13 @@ const NewLogin = () => {
         sessionStorage.removeItem('session_token');
         setSubmitError('SSO authentication failed. Please try again.');
         setIsProcessingSSO(false);
-        const url = new URL(window.location.href);
-        url.searchParams.delete('session_token');
-        window.history.replaceState({}, '', url.pathname);
+        navigate('/login', { replace: true });
       }
     } catch (error) {
       sessionStorage.removeItem('session_token');
       setSubmitError('SSO authentication error. Please try again.');
       setIsProcessingSSO(false);
-      const url = new URL(window.location.href);
-      url.searchParams.delete('session_token');
-      window.history.replaceState({}, '', url.pathname);
+      navigate('/login', { replace: true });
     }
   }, [navigate]);
 
@@ -349,16 +345,19 @@ const NewLogin = () => {
     if (ssoError && !isProcessingSSO) {
       setSubmitError('SSO authentication failed. Please try logging in again.');
       setIsProcessingSSO(false);
-      const url = new URL(window.location.href);
-      url.searchParams.delete('sso_error');
-      window.history.replaceState({}, '', url.pathname);
+      navigate('/login', { replace: true });
       return;
     }
     
-    if (sessionToken && !isProcessingSSO) {
+    if (
+      sessionToken &&
+      !isProcessingSSO &&
+      ssoHandledTokenRef.current !== sessionToken
+    ) {
+      ssoHandledTokenRef.current = sessionToken;
       handleSSOLogin(sessionToken);
     }
-  }, [searchParams, isProcessingSSO, handleSSOLogin]);
+  }, [searchParams, isProcessingSSO, handleSSOLogin, navigate]);
 
   const handleSSOButtonClick = useCallback((provider: typeof ssoProviders[0]) => {
     const url = (provider.protocol === 'SAML') ? getSSOUrlInline() : (provider.login_url || getSSOUrlInline());
@@ -887,7 +886,7 @@ const NewLogin = () => {
                   <button
                     type="button"
                     onClick={() => {
-                      window.location.href = '/signup';
+                      window.location.href = '/onboarding';
                     }}
                     style={{
                       fontFamily: 'Inter, sans-serif',

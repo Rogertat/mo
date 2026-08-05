@@ -25,6 +25,7 @@ DELEGATE_SEND_BEACON = "adobe-analytics::actions::send-beacon"
 DELEGATE_CLEAR_VARIABLES = "adobe-analytics::actions::clear-variables"
 DELEGATE_APPEND_TO_LIST = "common-analytics-plugins::actions::initialize-apl"
 DELEGATE_CORE_CLICK = "core::events::click"
+DELEGATE_CORE_CUSTOM_CODE_EVENT = "core::events::custom-code"
 DELEGATE_CUSTOM_CODE_ACTION = "core::actions::custom-code"
 
 # Multiple Launch rules commonly share these ACDL event keys. Listen rules for
@@ -80,8 +81,22 @@ def lookup_data_element_name(
 
 
 def heal_uses_click_trigger(rule: Dict[str, Any]) -> bool:
-    """True only when the persisted decision explicitly authorizes injection."""
-    return str(rule.get("trigger_mode") or "").strip().lower() == "inject"
+    """True when inject mode uses Core Click + CSS selector (CTA / link heals)."""
+    if str(rule.get("trigger_mode") or "").strip().lower() != "inject":
+        return False
+    return not heal_uses_scroll_inject_trigger(rule)
+
+
+def heal_uses_scroll_inject_trigger(rule: Dict[str, Any]) -> bool:
+    """True when inject mode uses Core custom-code scroll milestones (no CSS selector)."""
+    if str(rule.get("trigger_mode") or "").strip().lower() != "inject":
+        return False
+    from core.heal.launch.core.trigger_mode import is_scroll_interaction
+
+    return is_scroll_interaction(
+        str(rule.get("interaction_filter_key") or ""),
+        trigger_type=str(rule.get("trigger_type") or ""),
+    )
 
 
 def validate_trigger_mode_intent(rule: Dict[str, Any]) -> Optional[str]:
@@ -129,7 +144,8 @@ def validate_trigger_mode_intent(rule: Dict[str, Any]) -> Optional[str]:
     if mode == "inject":
         if is_pageload_trigger(rule.get("trigger_type")):
             return f"Rule '{name}' cannot use inject mode for a page-load trigger."
-        if not selector:
+        scroll_inject = heal_uses_scroll_inject_trigger(rule)
+        if not scroll_inject and not selector:
             return f"Rule '{name}' inject mode requires element_selector."
         if not push_source:
             return f"Rule '{name}' inject mode requires approved push source."
@@ -185,6 +201,7 @@ def classify_rule_components_trigger_mode(
     """
     has_listen_event = False
     has_click_event = False
+    has_scroll_event = False
     has_push_action = False
     event_key = ""
     element_selector = ""
@@ -202,17 +219,23 @@ def classify_rule_components_trigger_mode(
             element_selector = (
                 str(settings.get("elementSelector") or "").strip() or element_selector
             )
+        elif delegate_id == DELEGATE_CORE_CUSTOM_CODE_EVENT:
+            source = str(settings.get("source") or "")
+            if "milestones" in source or "scrollPercent" in source:
+                has_scroll_event = True
         elif delegate_id == DELEGATE_CUSTOM_CODE_ACTION:
             source = str(settings.get("source") or "")
             if _DATALAYER_PUSH_SOURCE_RE.search(source):
                 has_push_action = True
 
-    if has_listen_event and (has_click_event or has_push_action):
+    if has_listen_event and (has_click_event or has_scroll_event or has_push_action):
         mode, reason = "blocked", "mixed_event_sources"
     elif has_listen_event:
         mode, reason = "listen", "legacy_client_data_layer_event"
     elif has_click_event and has_push_action:
         mode, reason = "inject", "legacy_core_click_push"
+    elif has_scroll_event and has_push_action:
+        mode, reason = "inject", "legacy_core_scroll_push"
     else:
         mode, reason = "blocked", "unrecognized_component_chain"
 
@@ -753,9 +776,51 @@ def build_rule_component_payloads(
 
     core_id = extension_ids.get(EXTENSION_CORE)
     use_click_trigger = heal_uses_click_trigger(rule)
+    use_scroll_inject = heal_uses_scroll_inject_trigger(rule)
     payloads: List[Dict[str, Any]] = []
 
-    if use_click_trigger:
+    if use_scroll_inject:
+        if not core_id:
+            raise ValueError(
+                f"Cannot build scroll-inject heal rule for '{rule.get('name')}': "
+                f"missing '{EXTENSION_CORE}' extension."
+            )
+        from core.platform.aep_websdk.rules import (
+            horizontal_scroll_depth_event_source,
+            scroll_depth_event_source,
+        )
+
+        filter_key = str(rule.get("interaction_filter_key") or "").strip().lower()
+        event_source = (
+            horizontal_scroll_depth_event_source()
+            if filter_key == "horizontal_scroll"
+            else scroll_depth_event_source()
+        )
+        payloads.append(
+            {
+                "delegate_descriptor_id": DELEGATE_CORE_CUSTOM_CODE_EVENT,
+                "name": f"Scroll depth — {metric_name}",
+                "order": None,
+                "settings": {"source": event_source},
+                "extension_id": core_id,
+            }
+        )
+        payloads.append(
+            {
+                "delegate_descriptor_id": DELEGATE_CUSTOM_CODE_ACTION,
+                "name": "Push data layer",
+                "order": 0,
+                "settings": {
+                    "language": "javascript",
+                    "source": str(rule.get("heal_datalayer_push_source") or "").strip(),
+                },
+                "extension_id": core_id,
+            }
+        )
+        set_variables_order = 1
+        send_beacon_order = 2
+        clear_variables_order = 3
+    elif use_click_trigger:
         if not core_id:
             raise ValueError(
                 f"Cannot build click-trigger heal rule for '{rule.get('name')}': "
@@ -808,12 +873,12 @@ def build_rule_component_payloads(
         clear_variables_order = 2
 
     condition_source = str(rule.get("condition_source") or "").strip()
-    if not condition_source and not use_click_trigger:
+    if not condition_source and not use_click_trigger and not use_scroll_inject:
         # Recover family/subtype gates when observed merges dropped stamp metadata.
         condition_source = _synthesize_listen_condition_source(rule)
         if condition_source:
             rule = {**rule, "condition_source": condition_source}
-    if condition_source and core_id and not use_click_trigger:
+    if condition_source and core_id and not use_click_trigger and not use_scroll_inject:
         payloads.append(
             {
                 "delegate_descriptor_id": "core::conditions::custom-code",
@@ -1321,7 +1386,16 @@ def validate_rule_components_have_send_beacon(
         return None
 
     delegate_ids = {_component_delegate_id(component) for component in components}
-    if heal_uses_click_trigger(rule):
+    if heal_uses_scroll_inject_trigger(rule):
+        # Scroll heals: Core custom-code milestones → push adobeDataLayer → Set → Beacon → Clear.
+        required = {
+            DELEGATE_CORE_CUSTOM_CODE_EVENT,
+            DELEGATE_CUSTOM_CODE_ACTION,
+            DELEGATE_SET_VARIABLES,
+            DELEGATE_SEND_BEACON,
+            DELEGATE_CLEAR_VARIABLES,
+        }
+    elif heal_uses_click_trigger(rule):
         # Click heals: Core Click → push adobeDataLayer → Set Variables → Beacon → Clear.
         # Scoping is the elementSelector on the click event (no custom-code condition).
         required = {

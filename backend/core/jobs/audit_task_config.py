@@ -1,0 +1,263 @@
+"""Audit Celery / durable Deep Scan task configuration (Phase 4 / E4-S1).
+
+Default is OFF. Enable with ``AUDIT_DEEP_DURABLE_ORCHESTRATION=1``.
+Does not collide with deploy-recheck Celery in ``core.deploy.recheck_tasks``.
+
+Loads ``backend/.env`` on import so Celery worker/beat pick up ``REDIS_URL``
+without requiring the operator to export variables in the shell.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+_BACKEND_ROOT = Path(__file__).resolve().parents[2]
+_ENV_LOADED = False
+
+
+def load_backend_dotenv(*, override: bool = False) -> Path:
+    """Load ``backend/.env`` into ``os.environ`` (idempotent).
+
+    ``override=False`` keeps explicitly exported shell vars winning over .env.
+    """
+    global _ENV_LOADED
+    env_path = _BACKEND_ROOT / ".env"
+    try:
+        from dotenv import load_dotenv
+
+        if env_path.is_file():
+            load_dotenv(dotenv_path=env_path, override=override)
+        else:
+            load_dotenv(override=override)
+    except Exception:
+        pass
+    _ENV_LOADED = True
+    return env_path
+
+
+# Ensure Celery app / health / tasks see REDIS_URL and durable flags from .env.
+load_backend_dotenv()
+
+
+QUEUE_ORCHESTRATOR = "audit-orchestrator"
+QUEUE_DISCOVERY = "audit-discovery"
+QUEUE_PAGE = "audit-page"
+QUEUE_AGGREGATE = "audit-aggregate"
+
+AUDIT_QUEUES = (
+    QUEUE_ORCHESTRATOR,
+    QUEUE_DISCOVERY,
+    QUEUE_PAGE,
+    QUEUE_AGGREGATE,
+)
+
+
+def _truthy(name: str, default: str = "") -> bool:
+    return os.getenv(name, default).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _int_env(name: str, default: int) -> int:
+    raw = (os.getenv(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return default
+
+
+def durable_orchestration_enabled() -> bool:
+    """Feature flag — safe default keeps in-process Deep Scan."""
+    return _truthy("AUDIT_DEEP_DURABLE_ORCHESTRATION")
+
+
+def schedule_beat_enabled() -> bool:
+    """When true, Celery Beat may run ``audit.sweep_due_schedules`` (default ON)."""
+    return _truthy("AUDIT_SCHEDULE_BEAT_ENABLED", "1")
+
+
+def schedule_api_loop_enabled() -> bool:
+    """FastAPI in-process schedule poller.
+
+    Default ON for backward compatibility. Set ``AUDIT_SCHEDULE_API_LOOP_ENABLED=0``
+    when Celery Beat is the sole timer (recommended with durable workers).
+    """
+    return _truthy("AUDIT_SCHEDULE_API_LOOP_ENABLED", "1")
+
+
+def schedule_beat_interval_seconds() -> int:
+    """How often Beat enqueues a due-schedule sweep (default 30s)."""
+    return _int_env("AUDIT_SCHEDULE_BEAT_SECONDS", 30)
+
+
+def audit_broker_url() -> str:
+    return (
+        (os.getenv("AUDIT_CELERY_BROKER_URL") or "").strip()
+        or (os.getenv("CELERY_BROKER_URL") or "").strip()
+        or (os.getenv("REDIS_URL") or "").strip()
+        or "redis://localhost:6379/1"
+    )
+
+
+def audit_result_backend() -> str:
+    return (
+        (os.getenv("AUDIT_CELERY_RESULT_BACKEND") or "").strip()
+        or audit_broker_url()
+    )
+
+
+@dataclass(frozen=True)
+class AuditTaskLimits:
+    orchestrator_soft: int = 3300
+    orchestrator_hard: int = 3600
+    discovery_soft: int = 2400
+    discovery_hard: int = 2700
+    page_soft: int = 105
+    page_hard: int = 120
+    aggregate_soft: int = 300
+    aggregate_hard: int = 360
+    visibility_timeout: int = 180
+    worker_prefetch: int = 1
+    page_max_retries: int = 1
+    per_domain_concurrency: int = 2
+
+
+def load_audit_task_limits() -> AuditTaskLimits:
+    return AuditTaskLimits(
+        orchestrator_soft=_int_env("AUDIT_TASK_ORCHESTRATOR_SOFT", 3300),
+        orchestrator_hard=_int_env("AUDIT_TASK_ORCHESTRATOR_HARD", 3600),
+        discovery_soft=_int_env("AUDIT_TASK_DISCOVERY_SOFT", 2400),
+        discovery_hard=_int_env("AUDIT_TASK_DISCOVERY_HARD", 2700),
+        page_soft=_int_env("AUDIT_TASK_PAGE_SOFT", 105),
+        page_hard=_int_env("AUDIT_TASK_PAGE_HARD", 120),
+        aggregate_soft=_int_env("AUDIT_TASK_AGGREGATE_SOFT", 300),
+        aggregate_hard=_int_env("AUDIT_TASK_AGGREGATE_HARD", 360),
+        visibility_timeout=_int_env("AUDIT_TASK_VISIBILITY_TIMEOUT", 180),
+        worker_prefetch=_int_env("AUDIT_TASK_WORKER_PREFETCH", 1),
+        page_max_retries=_int_env("AUDIT_TASK_PAGE_MAX_RETRIES", 1),
+        per_domain_concurrency=_int_env("AUDIT_TASK_PER_DOMAIN_CONCURRENCY", 2),
+    )
+
+
+def celery_eager_mode() -> bool:
+    """Use Celery eager mode for unit tests / local without workers."""
+    return _truthy("AUDIT_CELERY_TASK_ALWAYS_EAGER", "0") or _truthy(
+        "CELERY_TASK_ALWAYS_EAGER", "0"
+    )
+
+
+def progress_channel(session_id: str) -> str:
+    return f"xdr:audit:progress:{session_id}"
+
+
+def cancel_key(session_id: str) -> str:
+    return f"xdr:audit:cancel:{session_id}"
+
+
+def frontier_key_prefix(session_id: str) -> str:
+    return f"xdr:deep_frontier:{session_id}"
+
+
+def page_ledger_key_prefix(session_id: str) -> str:
+    return f"xdr:deep_page_ledger:{session_id}"
+
+
+def progress_snapshot_key(session_id: str) -> str:
+    return f"xdr:audit:progress_snapshot:{session_id}"
+
+
+def resolve_optional_redis_url() -> Optional[str]:
+    for var in (
+        "AUDIT_CELERY_BROKER_URL",
+        "REDIS_URL",
+        "CELERY_BROKER_URL",
+        "BROKER_URL",
+    ):
+        value = (os.getenv(var) or "").strip()
+        if value.startswith("redis://"):
+            return value
+    return None
+
+
+def make_redis_client(
+    url: Optional[str] = None,
+    *,
+    decode_responses: bool = True,
+    socket_connect_timeout: float = 2.0,
+):
+    """Create a Redis client.
+
+    Forces RESP2 (``protocol=2``) so redis-py 5+/8 can talk to older Windows
+    Redis builds (e.g. 3.0.x) that reject the HELLO handshake.
+    """
+    resolved = (url or resolve_optional_redis_url() or "").strip()
+    if not resolved:
+        return None
+    import redis
+
+    return redis.from_url(
+        resolved,
+        decode_responses=decode_responses,
+        socket_connect_timeout=socket_connect_timeout,
+        protocol=2,
+    )
+
+
+def _redis_client():
+    return make_redis_client()
+
+
+def set_cancel_requested(session_id: str, *, ttl_seconds: int = 86400) -> bool:
+    client = _redis_client()
+    if client is None:
+        return False
+    try:
+        client.set(cancel_key(session_id), "1", ex=max(60, int(ttl_seconds)))
+        return True
+    except Exception:
+        return False
+
+
+def clear_cancel_requested(session_id: str) -> bool:
+    client = _redis_client()
+    if client is None:
+        return False
+    try:
+        client.delete(cancel_key(session_id))
+        return True
+    except Exception:
+        return False
+
+
+def is_cancel_requested(session_id: str) -> bool:
+    client = _redis_client()
+    if client is None:
+        return False
+    try:
+        return bool(client.exists(cancel_key(session_id)))
+    except Exception:
+        return False
+
+
+def persist_progress_snapshot(
+    session_id: str,
+    event: Dict[str, Any],
+    *,
+    ttl_seconds: int = 86400,
+) -> bool:
+    client = _redis_client()
+    if client is None:
+        return False
+    try:
+        client.set(
+            progress_snapshot_key(session_id),
+            json.dumps(event),
+            ex=max(60, int(ttl_seconds)),
+        )
+        return True
+    except Exception:
+        return False

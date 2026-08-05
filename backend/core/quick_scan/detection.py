@@ -288,6 +288,8 @@ def compile_results(
     js_check: Dict[str, Any],
 ) -> Dict[str, Any]:
     """Build the scan result dict from detection state and JS globals."""
+    if not isinstance(js_check, dict):
+        js_check = {}
     _merge_js_rsids(state, js_check)
     # window.alloy is the default instance; window.__alloyNS is alloy's instance-name registry (set by
     # the base snippet even for custom instance names) — either reliably proves the Web SDK is on the

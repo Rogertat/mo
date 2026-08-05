@@ -20,6 +20,11 @@ import uuid
 import time
 from core.audit.logger import AuditLogger
 from core.realtime.websocket_manager import websocket_manager
+from core.jobs.audit_task_config import (
+    clear_cancel_requested,
+    is_cancel_requested,
+    set_cancel_requested,
+)
 from database import get_db_session, DatabaseSessionManager, engine
 from middleware.decorators import instrument
 # Platform audit engines: LaunchAuditEngine, GtmAuditEngine, AepWebSdkAuditEngine
@@ -254,10 +259,38 @@ async def shutdown_audit_playwright_resources() -> None:
 class ComprehensiveAuditService:
     """Service for managing comprehensive audit data based on real audit results"""
     
-    # Configuration for parallel processing
-    MAX_CONCURRENT_AUDITS = 6  # Max parallel URL audits
-    MAX_CONCURRENT_PAGES = 8  # Max pages per browser instance (semaphore limit)
-    BATCH_TIMEOUT_SECONDS = 2400  # Max time per URL batch (40 min to accommodate uncapped CTA clicking)
+    # Configuration for parallel processing (env-overridable; see env_defaults).
+    # Prefer AUDIT_DEEP_DURABLE_ORCHESTRATION for 1k–10k+ page runs.
+    MAX_CONCURRENT_AUDITS = 6  # Max parallel URL audits (AUDIT_MAX_CONCURRENT_URLS)
+    MAX_CONCURRENT_PAGES = 8  # Max pages per browser instance (AUDIT_MAX_CONCURRENT_PAGES)
+    BATCH_TIMEOUT_SECONDS = 2400  # Max time per URL batch (AUDIT_BATCH_TIMEOUT_SECONDS)
+
+    @classmethod
+    def _max_concurrent_audits(cls) -> int:
+        try:
+            from env_defaults import env_audit_max_concurrent_urls
+
+            return int(env_audit_max_concurrent_urls())
+        except Exception:
+            return int(cls.MAX_CONCURRENT_AUDITS)
+
+    @classmethod
+    def _max_concurrent_pages(cls) -> int:
+        try:
+            from env_defaults import env_audit_max_concurrent_pages
+
+            return int(env_audit_max_concurrent_pages())
+        except Exception:
+            return int(cls.MAX_CONCURRENT_PAGES)
+
+    @classmethod
+    def _batch_timeout_seconds(cls) -> int:
+        try:
+            from env_defaults import env_audit_batch_timeout_seconds
+
+            return int(env_audit_batch_timeout_seconds())
+        except Exception:
+            return int(cls.BATCH_TIMEOUT_SECONDS)
     
     # Class-level dictionary to track cancellation flags
     _cancellation_flags = {}
@@ -273,6 +306,13 @@ class ComprehensiveAuditService:
         """Set cancellation flag for an audit session"""
         cls._cancellation_flags[audit_session_id] = True
         cls._cancellation_db_cache[audit_session_id] = (True, time.monotonic())
+        set_cancel_requested(audit_session_id)
+        try:
+            from core.audit.deep_scan.orchestrator import cancel_durable_scan
+
+            cancel_durable_scan(audit_session_id, reason="api_cancel")
+        except Exception:
+            pass
         logger.info(f"Cancellation flag set for audit session: {audit_session_id}")
     
     @classmethod
@@ -280,10 +320,14 @@ class ComprehensiveAuditService:
         """Check if an audit session has been cancelled (in-memory flag, then DB)."""
         if not audit_session_id:
             return False
+        now = time.monotonic()
         if cls._cancellation_flags.get(audit_session_id, False):
             return True
+        if is_cancel_requested(audit_session_id):
+            cls._cancellation_flags[audit_session_id] = True
+            cls._cancellation_db_cache[audit_session_id] = (True, now)
+            return True
 
-        now = time.monotonic()
         cached = cls._cancellation_db_cache.get(audit_session_id)
         if cached is not None:
             cached_value, cached_at = cached
@@ -380,6 +424,7 @@ class ComprehensiveAuditService:
         """Clear cancellation flag for an audit session"""
         cls._cancellation_flags.pop(audit_session_id, None)
         cls._cancellation_db_cache.pop(audit_session_id, None)
+        clear_cancel_requested(audit_session_id)
         logger.info(f"Cancellation flag cleared for audit session: {audit_session_id}")
     
     def _create_cancelled_result(self, url: str) -> Dict[str, Any]:
@@ -882,9 +927,10 @@ class ComprehensiveAuditService:
                         )
 
                         # Create semaphore to limit concurrent pages (3-5 max)
-                        semaphore = asyncio.Semaphore(self.MAX_CONCURRENT_PAGES)
+                        page_slots = self._max_concurrent_pages()
+                        semaphore = asyncio.Semaphore(page_slots)
                         audit_logger.info(
-                            f"Using semaphore limit of {self.MAX_CONCURRENT_PAGES} concurrent pages"
+                            f"Using semaphore limit of {page_slots} concurrent pages"
                         )
 
                     except Exception as browser_error:
@@ -913,10 +959,19 @@ class ComprehensiveAuditService:
                     audit_type=audit_type_normalized,
                 )
                 
-                for batch_start in range(0, total_urls, self.MAX_CONCURRENT_AUDITS):
+                batch_size = self._max_concurrent_audits()
+                batch_timeout = self._batch_timeout_seconds()
+                audit_logger.info(
+                    "In-process batch config: size=%s timeout_s=%s "
+                    "(prefer AUDIT_DEEP_DURABLE_ORCHESTRATION for large scans)",
+                    batch_size,
+                    batch_timeout,
+                )
+
+                for batch_start in range(0, total_urls, batch_size):
                     # Check for cancellation before processing each batch
                     if self.is_audit_cancelled(audit_session_id):
-                        audit_logger.info(f"Audit cancelled by user. Stopping at batch {batch_start//self.MAX_CONCURRENT_AUDITS + 1}")
+                        audit_logger.info(f"Audit cancelled by user. Stopping at batch {batch_start//batch_size + 1}")
                         # Validate progress calculation for cancellation
                         if total_urls > 0 and len(completed_urls) >= 0 and len(completed_urls) <= total_urls:
                             progress = int((len(completed_urls) / total_urls) * 100)
@@ -941,10 +996,10 @@ class ComprehensiveAuditService:
                             "total_urls": total_urls
                         }
                     
-                    batch_end = min(batch_start + self.MAX_CONCURRENT_AUDITS, total_urls)
+                    batch_end = min(batch_start + batch_size, total_urls)
                     batch_urls = urls_to_process[batch_start:batch_end]
                     
-                    audit_logger.info(f"Starting batch {batch_start//self.MAX_CONCURRENT_AUDITS + 1}: processing {len(batch_urls)} URLs")
+                    audit_logger.info(f"Starting batch {batch_start//batch_size + 1}: processing {len(batch_urls)} URLs")
                     
                     # Create tasks for this batch - pass shared browser, semaphore, and audit_type
                     tasks = [
@@ -974,13 +1029,13 @@ class ComprehensiveAuditService:
                     # Run batch in parallel
                     done_tasks, pending_tasks = await asyncio.wait(
                         tasks,
-                        timeout=self.BATCH_TIMEOUT_SECONDS,
+                        timeout=batch_timeout,
                     )
                     if pending_tasks:
                         audit_logger.error(
                             "Batch %s timed out after %s seconds; cancelling %s pending URL tasks",
-                            batch_start // self.MAX_CONCURRENT_AUDITS + 1,
-                            self.BATCH_TIMEOUT_SECONDS,
+                            batch_start // batch_size + 1,
+                            batch_timeout,
                             len(pending_tasks),
                         )
                         for pending_task in pending_tasks:
@@ -1001,7 +1056,7 @@ class ComprehensiveAuditService:
                         else:
                             batch_results.append({
                                 "success": False,
-                                "error": f"Batch timeout after {self.BATCH_TIMEOUT_SECONDS} seconds",
+                                "error": f"Batch timeout after {batch_timeout} seconds",
                                 "error_type": "BatchTimeoutError",
                             })
                     
@@ -2097,10 +2152,12 @@ class ComprehensiveAuditService:
                 audit_logger.info(
                     f"AUDIT_BROWSER_ENGINE=nodriver -> running nodriver-only audit for single URL {url}"
                 )
+                discovered_interactions: List[Dict[str, Any]] = []
                 cdp_scenarios = await run_cdp_interaction_slice(
                     normalized_base_url,
                     "launch",
                     audit_logger=audit_logger,
+                    inventory_sink=discovered_interactions,
                 )
                 weighted_score_result = calculate_weighted_health_score(cdp_scenarios)
                 health_score = int(weighted_score_result.get("health_score", 0))
@@ -2119,15 +2176,44 @@ class ComprehensiveAuditService:
                                 {str(s.get("interaction_filter_key") or "").strip().lower() for s in cdp_scenarios}
                             ),
                             "scenario_count": len(cdp_scenarios),
+                            "inventory_count": len(discovered_interactions),
                             "mode": "nodriver_only",
                         },
+                        "interaction_inventory_count": len(discovered_interactions),
                     },
-                    "discovered_interactions": [],
+                    "discovered_interactions": discovered_interactions,
                 }
+                from core.audit.aggregation.audit_aggregator import (
+                    aggregate_runtime_audit_result,
+                )
+
+                audit_data = aggregate_runtime_audit_result(
+                    audit_data,
+                    scan_type="page_scan",
+                    validation_status="not_run",
+                    exact_validation_run=False,
+                )
             else:
                 audit_data = await engine.run_comprehensive_audit(
                     url, audit_logger, audit_session_id=audit_session_id, base_url=normalized_base_url
                 )
+                # Phase 2 shadow mode: compare CDP evidence without mutating user-visible results.
+                try:
+                    from core.browser.cdp_shadow_compare import shadow_mode_enabled
+                    from core.browser.cdp_shadow_runtime import (
+                        annotate_audit_with_shadow,
+                        collect_cdp_shadow_evidence,
+                    )
+
+                    if shadow_mode_enabled():
+                        cdp_evidence = await collect_cdp_shadow_evidence(normalized_base_url)
+                        audit_data = annotate_audit_with_shadow(
+                            audit_data,
+                            cdp_evidence=cdp_evidence,
+                            url=normalized_base_url,
+                        )
+                except Exception as shadow_exc:
+                    audit_logger.warning(f"CDP shadow compare skipped: {shadow_exc}")
 
             audit_logger.info(f"Audit engine completed for URL {url_index}/{total_urls}")
             audit_logger.info(f"Results for URL {url_index}/{total_urls}:")
@@ -2284,13 +2370,16 @@ class ComprehensiveAuditService:
                             f"Running nodriver-only CDP audit for {normalized_url} "
                             f"(platform={audit_type_val}, keys={len(cdp_keys)})"
                         )
+                        discovered_interactions: List[Dict[str, Any]] = []
                         cdp_scenarios = await run_cdp_interaction_slice(
                             normalized_url,
                             audit_type_val,
                             interaction_scope=scope_list,
                             audit_logger=audit_logger,
+                            inventory_sink=discovered_interactions,
                         )
                     else:
+                        discovered_interactions = []
                         cdp_scenarios = []
                     weighted_score_result = calculate_weighted_health_score(cdp_scenarios)
                     health_score = int(weighted_score_result.get("health_score", 0))
@@ -2307,11 +2396,23 @@ class ComprehensiveAuditService:
                                 "platform": audit_type_val,
                                 "keys": sorted(cdp_keys),
                                 "scenario_count": len(cdp_scenarios),
+                                "inventory_count": len(discovered_interactions),
                                 "mode": "nodriver_only",
                             },
+                            "interaction_inventory_count": len(discovered_interactions),
                         },
-                        "discovered_interactions": [],
+                        "discovered_interactions": discovered_interactions,
                     }
+                    from core.audit.aggregation.audit_aggregator import (
+                        aggregate_runtime_audit_result,
+                    )
+
+                    audit_data = aggregate_runtime_audit_result(
+                        audit_data,
+                        scan_type="deep_scan",
+                        validation_status="not_run",
+                        exact_validation_run=False,
+                    )
                 else:
                     audit_data = await engine.run_comprehensive_audit(
                         normalized_url, audit_logger, audit_session_id=audit_session_id, base_url=base_url

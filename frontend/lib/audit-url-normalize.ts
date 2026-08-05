@@ -33,6 +33,74 @@ export function ensureScanUrl(raw: string): string {
   return `${isLocalhostHost(value) ? "http" : "https"}://${value}`
 }
 
+export type ScanUrlValidation =
+  | { ok: true; url: string }
+  | { ok: false; error: string }
+
+/**
+ * Client-side gate for Diagnose / Quick Scan: reject empty and clearly invalid hosts
+ * before creating a project or calling the scan API.
+ */
+export function validateScanUrlInput(raw: string): ScanUrlValidation {
+  const trimmed = String(raw ?? "").trim()
+  if (!trimmed) {
+    return { ok: false, error: "Please enter a domain URL" }
+  }
+  if (/\s/.test(trimmed)) {
+    return {
+      ok: false,
+      error: "URL cannot contain spaces. Enter a valid domain like example.com.",
+    }
+  }
+
+  const withScheme = ensureScanUrl(trimmed)
+  let parsed: URL
+  try {
+    parsed = new URL(withScheme)
+  } catch {
+    return {
+      ok: false,
+      error: "Please enter a valid domain URL (e.g. example.com)",
+    }
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return { ok: false, error: "URL must use http or https" }
+  }
+
+  const host = parsed.hostname.toLowerCase()
+  if (!host) {
+    return {
+      ok: false,
+      error: "Please enter a valid domain URL (e.g. example.com)",
+    }
+  }
+
+  if (isLocalhostHost(host)) {
+    return { ok: true, url: withScheme }
+  }
+
+  const isIpv4 = /^\d{1,3}(\.\d{1,3}){3}$/.test(host)
+  if (isIpv4) {
+    return { ok: true, url: withScheme }
+  }
+
+  if (
+    !host.includes(".") ||
+    host.startsWith(".") ||
+    host.endsWith(".") ||
+    host.includes("..") ||
+    !/^[a-z0-9.-]+$/i.test(host)
+  ) {
+    return {
+      ok: false,
+      error: "Please enter a valid domain URL (e.g. example.com)",
+    }
+  }
+
+  return { ok: true, url: withScheme }
+}
+
 export function normalizeAuditUrl(raw?: string): string {
   try {
     let u = String(raw ?? "").trim()

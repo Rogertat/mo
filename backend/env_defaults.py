@@ -272,6 +272,105 @@ def env_aep_live_correction_enabled() -> bool:
     return _env_truthy("AEP_LIVE_CORRECTION_ENABLED", "false")
 
 
+def env_audit_deep_durable_orchestration_enabled() -> bool:
+    """Phase 4 durable Deep Scan orchestration (Celery/Redis). Default OFF."""
+    return _env_truthy("AUDIT_DEEP_DURABLE_ORCHESTRATION", "false")
+
+
+def env_audit_deep_cdp_discovery_enabled() -> bool:
+    """Phase 3 CDP rendered BFS discovery — feature-flagged default ON.
+
+    Explicit ``AUDIT_DEEP_CDP_DISCOVERY=false`` forces the legacy HTTP crawler.
+    Actual CDP execution still requires ``AUDIT_BROWSER_ENGINE=nodriver|cdp``.
+    """
+    return _env_truthy("AUDIT_DEEP_CDP_DISCOVERY", "true")
+
+
+def _env_positive_int(name: str, default: int) -> int:
+    raw = _first_non_blank(os.getenv(name), str(default))
+    try:
+        return max(1, int(str(raw).strip()))
+    except ValueError:
+        return max(1, int(default))
+
+
+def env_audit_deep_cdp_discovery_max_pages() -> int:
+    """BFS inventory cap for Deep Scan CDP discovery (default 200)."""
+    return _env_positive_int("AUDIT_DEEP_CDP_DISCOVERY_MAX_PAGES", 200)
+
+
+def env_audit_deep_sitemap_seed_limit() -> int:
+    """Sitemap / seed inventory cap feeding Deep Scan reconciliation (default 200)."""
+    return _env_positive_int("AUDIT_DEEP_SITEMAP_SEED_LIMIT", 200)
+
+
+def env_audit_max_concurrent_urls() -> int:
+    """In-process Deep/comprehensive audit batch size (default 6)."""
+    return _env_positive_int("AUDIT_MAX_CONCURRENT_URLS", 6)
+
+
+def env_audit_max_concurrent_pages() -> int:
+    """In-process shared-browser page semaphore (default 8)."""
+    return _env_positive_int("AUDIT_MAX_CONCURRENT_PAGES", 8)
+
+
+def env_audit_batch_timeout_seconds() -> int:
+    """In-process URL batch wait timeout in seconds (default 2400)."""
+    return _env_positive_int("AUDIT_BATCH_TIMEOUT_SECONDS", 2400)
+
+
+def env_audit_deep_frontier_redis_enabled() -> bool:
+    """Redis-backed discovery frontier. Explicit flag wins; else follows durable ORCH."""
+    explicit = os.getenv("AUDIT_DEEP_FRONTIER_REDIS")
+    if explicit is not None and str(explicit).strip():
+        return _env_truthy("AUDIT_DEEP_FRONTIER_REDIS", "false")
+    return env_audit_deep_durable_orchestration_enabled()
+
+
+def env_cdp_enabled() -> bool:
+    return _env_truthy("CDP_ENABLED", "false")
+
+
+def env_cdp_shadow_mode() -> bool:
+    return _env_truthy("CDP_SHADOW_MODE", "false")
+
+
+def env_cdp_scan_types_enabled() -> bool:
+    """Gate Deep/Page scan routing behind operator opt-in. Tag Scan always routes."""
+    return _env_truthy("CDP_SCAN_TYPES_ENABLED", "true")
+
+
+def env_cdp_browser_canary_percent() -> int:
+    """Phase 10 prep: sticky CDP browser canary percentage (0–100). Default 0.
+
+    No production behaviour changes while this returns 0. Operators raise to
+    10 → 50 → 100 during cutover; see docs/v2/CDP_PHASE10_CUTOVER_CHECKLIST.md.
+    """
+    raw = _first_non_blank(os.getenv("CDP_BROWSER_CANARY_PERCENT"), "0")
+    try:
+        value = int(str(raw).strip())
+    except ValueError:
+        return 0
+    return max(0, min(100, value))
+
+
+def project_in_cdp_browser_canary(project_id: int | str | None) -> bool:
+    """Sticky hash canary: True when project falls under ``env_cdp_browser_canary_percent``.
+
+    Default percent is 0 → always False (no engine switch).
+    """
+    percent = env_cdp_browser_canary_percent()
+    if percent <= 0:
+        return False
+    if percent >= 100:
+        return True
+    import hashlib
+
+    digest = hashlib.sha256(str(project_id or "").encode("utf-8")).hexdigest()
+    bucket = int(digest[:8], 16) % 100
+    return bucket < percent
+
+
 def env_smtp_settings() -> dict[str, str | int]:
     host = _first_non_blank(os.getenv("SMTP_HOST"), _DEFAULT_SMTP_HOST)
     port_raw = _first_non_blank(os.getenv("SMTP_PORT"), str(_DEFAULT_SMTP_PORT))

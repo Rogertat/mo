@@ -344,3 +344,92 @@ class TestAepParserHybrid:
         joined = " ".join(result.limitations).lower()
         assert "configuration assessment" in joined
         assert "does not prove" in joined
+
+
+class TestAepParserEmptyRulesXdmDataElements:
+    def test_complete_from_alloy_xdm_data_elements_when_rules_empty(self):
+        """Launch-hosted AEP may publish rules:[] with XDM payloads in dataElements."""
+        from core.audit.tag_scan.schemas import (
+            LaunchDataElement,
+            LaunchFinding,
+            LaunchParseResult,
+        )
+
+        launch_parse = LaunchParseResult(
+            artifact_url=LAUNCH_URL,
+            parse_status="complete",
+            extensions=[
+                LaunchFinding(
+                    kind="extension",
+                    value="adobe-alloy (Adobe Experience Platform Web SDK)",
+                )
+            ],
+            org_ids=[
+                LaunchFinding(
+                    kind="org_id",
+                    value="65B229AE5ED637A00A495E96@AdobeOrg",
+                )
+            ],
+            data_element_details=[
+                LaunchDataElement(
+                    name="AEP Heal - Page View XDM",
+                    module_path="adobe-alloy/dist/lib/dataElements/xdmObject/index.js",
+                    settings_summary={"eventType": "web.webpagedetails.pageViews"},
+                ),
+                LaunchDataElement(
+                    name="AEP Heal - Link Clicks XDM",
+                    module_path="adobe-alloy/dist/lib/dataElements/xdmObject/index.js",
+                    settings_summary={"eventType": "web.webinteraction.linkClicks"},
+                ),
+            ],
+        )
+        discovery = DiscoveryResult(
+            source_page_url="https://example.com",
+            discovery_method="static_html",
+            platforms_detected=["adobe_launch"],
+            artifacts=[
+                DiscoveredArtifact(
+                    platform="adobe_launch",
+                    deployment_pattern="launch_hosted",
+                    artifact_url=LAUNCH_URL,
+                    source_page_url="https://example.com",
+                    discovery_method="static_html",
+                )
+            ],
+        )
+        launch_body = (
+            'extensions:{"adobe-alloy":{displayName:"Adobe Experience Platform Web SDK"}},'
+            'dataElements:{"AEP Heal - Page View XDM":{modulePath:'
+            '"adobe-alloy/dist/lib/dataElements/xdmObject/index.js",'
+            'settings:{data:{eventType:"web.webpagedetails.pageViews"}}}},'
+            'rules:[],'
+            'buildInfo:{buildDate:"2026-01-01"},'
+            'edgeDomain:"aeppsemea.data.adobedc.net",'
+            'edgeConfigId:"9991b595-d9cf-4a61-ae2c-d8423c3318e7",'
+            'orgId:"65B229AE5ED637A00A495E96@AdobeOrg"'
+        )
+        fetch_result = FetchResult(
+            artifacts=[
+                FetchedArtifact(
+                    url=LAUNCH_URL,
+                    status="fetched",
+                    platform="adobe_launch",
+                    body=launch_body,
+                )
+            ]
+        )
+
+        result = parse_aep_deployment(
+            discovery=discovery,
+            fetch_result=fetch_result,
+            launch_parse=launch_parse,
+        )
+
+        assert result.deployment_pattern == "launch_hosted"
+        assert result.parse_status == "complete"
+        assert result.datastream_id == "9991b595-d9cf-4a61-ae2c-d8423c3318e7"
+        assert result.org_id == "65B229AE5ED637A00A495E96@AdobeOrg"
+        assert result.edge_domain == "aeppsemea.data.adobedc.net"
+        assert len(result.event_markers) >= 2
+        assert all(m.source == "launch_data_element" for m in result.event_markers)
+        assert not result.warnings

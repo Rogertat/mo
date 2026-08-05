@@ -1,0 +1,209 @@
+"""Tests for Beat-driven audit schedule sweep (no FastAPI required)."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+
+def test_sweep_due_schedules_task_disabled(monkeypatch):
+    monkeypatch.setenv("AUDIT_SCHEDULE_BEAT_ENABLED", "0")
+    from core.jobs.audit_tasks import sweep_due_schedules_task
+
+    result = sweep_due_schedules_task.run()
+    assert result["ok"] is False
+    assert result["reason"] == "schedule_beat_disabled"
+
+
+def test_sweep_due_schedules_task_calls_sync_processor(monkeypatch):
+    monkeypatch.setenv("AUDIT_SCHEDULE_BEAT_ENABLED", "1")
+    from core.jobs import audit_tasks
+
+    with patch.object(
+        audit_tasks,
+        "process_due_schedules_once_sync",
+        create=True,
+    ):
+        with patch(
+            "core.audit.scheduler.process_due_schedules_once_sync",
+            return_value={"ok": True, "triggered": 2, "failed": 0, "skipped_inactive": 0, "due": 2},
+        ) as mock_sync:
+            result = audit_tasks.sweep_due_schedules_task.run()
+
+    assert result["ok"] is True
+    assert result["triggered"] == 2
+    mock_sync.assert_called_once()
+
+
+def test_try_enqueue_durable_page_scan(monkeypatch):
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    from core.audit import scheduler
+    from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
+
+    req = AnalyticsPresenceAuditRequest(
+        project_id=1,
+        url="https://example.com",
+        urls=["https://example.com", "https://example.com/a"],
+        audit_depth="single",
+        audit_type="launch",
+        scan_type="page_scan",
+    )
+    fake_result = SimpleNamespace(id="page-orch-1")
+
+    with patch("core.jobs.audit_tasks.orchestrate_page_scan_task") as mock_task:
+        mock_task.delay.return_value = fake_result
+        with patch.object(scheduler, "_stamp_schedule_trigger_meta"):
+            with patch(
+                "core.audit.page_scan.service.PageScanService._stamp_page_scan_meta"
+            ):
+                task_id = scheduler.try_enqueue_durable_scheduled_scan(
+                    req, "audit_abc", 99, schedule_id=5
+                )
+
+    assert task_id == "page-orch-1"
+    mock_task.delay.assert_called_once()
+    args, kwargs = mock_task.delay.call_args
+    assert args[0] == "audit_abc"
+    assert args[1] == 99
+    assert len(args[2]) == 2
+
+
+def test_try_enqueue_durable_deep_scan(monkeypatch):
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    from core.audit import scheduler
+    from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
+
+    req = AnalyticsPresenceAuditRequest(
+        project_id=1,
+        url="https://example.com",
+        audit_depth="entire",
+        audit_type="aep_websdk",
+        scan_type="deep_scan",
+    )
+    fake_result = SimpleNamespace(id="deep-orch-9")
+
+    with patch("core.jobs.audit_tasks.orchestrate_deep_scan_task") as mock_task:
+        mock_task.delay.return_value = fake_result
+        with patch.object(scheduler, "_stamp_schedule_trigger_meta"):
+            task_id = scheduler.try_enqueue_durable_scheduled_scan(
+                req, "audit_deep", 11, schedule_id=2
+            )
+
+    assert task_id == "deep-orch-9"
+    mock_task.delay.assert_called_once()
+
+
+def test_try_enqueue_returns_none_when_durable_off(monkeypatch):
+    monkeypatch.delenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", raising=False)
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "0")
+    from core.audit import scheduler
+    from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
+
+    req = AnalyticsPresenceAuditRequest(
+        project_id=1,
+        url="https://example.com",
+        scan_type="deep_scan",
+        audit_depth="entire",
+    )
+    assert scheduler.try_enqueue_durable_scheduled_scan(req, "audit_x", 1) is None
+
+
+def test_claim_advances_interval_next_run():
+    from core.audit.scheduler import _try_claim_due_schedule, _compute_next_run_at
+    from models import utc_now
+
+    now = utc_now()
+    schedule = MagicMock()
+    schedule.id = 42
+    schedule.schedule_type = "interval_days"
+    schedule.interval_days = 7
+    schedule.next_run_at = now
+    schedule.is_active = True
+
+    result = MagicMock()
+    result.rowcount = 1
+    session = MagicMock()
+    session.execute.return_value = result
+
+    assert _try_claim_due_schedule(session, schedule) is True
+
+    assert schedule.last_status == "triggering"
+    assert schedule.next_run_at == now + timedelta(days=7)
+    assert _compute_next_run_at(schedule, from_run_at=now) == schedule.next_run_at
+    session.execute.assert_called_once()
+    session.commit.assert_called()
+    session.refresh.assert_called()
+
+
+def test_claim_returns_false_when_already_claimed():
+    from core.audit.scheduler import _try_claim_due_schedule
+    from models import utc_now
+
+    now = utc_now()
+    schedule = MagicMock()
+    schedule.id = 7
+    schedule.schedule_type = "once"
+    schedule.next_run_at = now
+    schedule.is_active = True
+
+    result = MagicMock()
+    result.rowcount = 0
+    session = MagicMock()
+    session.execute.return_value = result
+
+    assert _try_claim_due_schedule(session, schedule) is False
+    session.commit.assert_called()
+    session.refresh.assert_called()
+
+
+def test_claim_rejects_inactive_or_undated_schedule():
+    from core.audit.scheduler import _try_claim_due_schedule
+
+    session = MagicMock()
+    inactive = MagicMock()
+    inactive.is_active = False
+    inactive.next_run_at = None
+    assert _try_claim_due_schedule(session, inactive) is False
+    session.execute.assert_not_called()
+
+
+def test_beat_schedule_registered_when_enabled(monkeypatch):
+    monkeypatch.setenv("AUDIT_SCHEDULE_BEAT_ENABLED", "1")
+    monkeypatch.setenv("AUDIT_SCHEDULE_BEAT_SECONDS", "45")
+    # Re-import config helpers; beat schedule is built at celery app import time —
+    # assert the helpers and that the live app has the entry when enabled at import.
+    from core.jobs.audit_task_config import schedule_beat_enabled, schedule_beat_interval_seconds
+    from core.jobs.audit_celery_app import audit_celery_app
+
+    assert schedule_beat_enabled() is True
+    assert schedule_beat_interval_seconds() == 45
+    # App may have been imported earlier; still must route the sweep task.
+    routes = audit_celery_app.conf.task_routes or {}
+    assert "audit.sweep_due_schedules" in routes
+    assert "audit.orchestrate_page_scan" in routes
+
+
+def test_orchestrate_page_scan_fans_out(monkeypatch):
+    monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    from core.jobs import audit_tasks
+
+    with patch.object(audit_tasks, "is_cancel_requested", return_value=False):
+        with patch(
+            "core.audit.deep_scan.orchestrator.prepare_durable_deep_scan",
+            return_value={"state": "QUEUING_PAGES", "page_ledger": {"page_count": 2}},
+        ):
+            with patch.object(audit_tasks.scan_page_task, "delay") as mock_page:
+                with patch.object(audit_tasks, "publish_progress_event"):
+                    result = audit_tasks.orchestrate_page_scan_task.run(
+                        "audit_p",
+                        5,
+                        ["https://example.com/", "https://example.com/a"],
+                        platforms=["launch"],
+                    )
+
+    assert result["ok"] is True
+    assert result["scan_type"] == "page_scan"
+    assert mock_page.call_count == 2

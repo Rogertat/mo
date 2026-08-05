@@ -743,11 +743,14 @@ export function AepConfigureWizard({
         });
       }
     } catch (error) {
-      toast({
-        title: "Save failed",
-        description: error instanceof Error ? error.message : "Could not save configuration",
-        variant: "destructive",
-      });
+      // Parent integrations/onboarding handler already toasts on connect failure.
+      if (saveMode !== "integration") {
+        toast({
+          title: "Save failed",
+          description: error instanceof Error ? error.message : "Could not save configuration",
+          variant: "destructive",
+        });
+      }
     } finally {
       setIsBusy(false);
     }

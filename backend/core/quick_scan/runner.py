@@ -31,7 +31,7 @@ class _QuickScanWorker:
         self._futures: set[concurrent.futures.Future[Dict[str, Any]]] = set()
         self._thread = threading.Thread(
             target=self._run,
-            name="quick-scan-playwright",
+            name="quick-scan-browser",
             daemon=True,
         )
         self._thread.start()

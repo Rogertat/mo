@@ -57,6 +57,13 @@ def filter_db_scenario_rows_for_interaction_scope(
 def calculate_weighted_health_score(
     scenario_results: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
+    """Shared PRD weighted health for GTM, Launch, and AEP page/deep finish paths.
+
+    INFO / not-on-page rows are excluded from numerator and denominator (score-neutral).
+    GTM uses ``GtmAuditEngine`` → Launch ``_calculate_weighted_score``; AEP engine audits
+    use ``_calculate_aep_weighted_score`` with the same INFO rule; CDP finish uses this
+    helper + ``calculate_layered_validation_scores`` for all three platforms.
+    """
     from core.audit.engines.launch import AdvancedAnalyticsAuditEngine
 
     engine = AdvancedAnalyticsAuditEngine(None)
@@ -115,6 +122,102 @@ def count_scenario_statuses(
             1 for s in scenarios if s.get("status") in ("FAIL", "ORPHAN")
         ),
         "warning": sum(1 for s in scenarios if s.get("status") == "WARN"),
+        "info": sum(1 for s in scenarios if s.get("status") == "INFO"),
+    }
+
+
+def _is_page_load_scenario(scenario: Dict[str, Any]) -> bool:
+    key = str(scenario.get("interaction_filter_key") or "").strip().lower()
+    if key == "page_load":
+        return True
+    sid = str(scenario.get("scenario_id") or "").strip().lower()
+    title = str(scenario.get("scenario_title") or "").strip().lower()
+    return "page_load" in sid or "page view" in title or "pageview" in title.replace(" ", "")
+
+
+def calculate_layered_validation_scores(
+    scenarios: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Presence / Accuracy / Coverage scores (0–100) separate from weighted health.
+
+    INFO / not-on-page rows are never treated as bugs and are excluded from every
+    layer (presence, accuracy, coverage) and from the combined page_score.
+
+    - Presence: page-load / install proof among applicable page_load rows (PASS rate).
+      Falls back to any PASS among applicable rows if no page_load rows exist.
+    - Accuracy: among executed rows (PASS/WARN/FAIL/ORPHAN), weighted points
+      PASS=1, WARN=0.5, FAIL/ORPHAN=0.
+    - Coverage: among applicable (non-INFO) rows, share that were executed.
+      Because INFO is excluded, this is 100 whenever anything was on-page/executed.
+    - Overall page score: 0.2*presence + 0.5*accuracy + 0.3*coverage.
+    """
+    rows = [s for s in (scenarios or []) if isinstance(s, dict)]
+    if not rows:
+        return {
+            "presence_score": 0,
+            "accuracy_score": 0,
+            "coverage_score": 0,
+            "page_score": 0,
+            "executed": 0,
+            "not_applicable": 0,
+            "passed": 0,
+            "failed": 0,
+            "warning": 0,
+        }
+
+    def _status(s: Dict[str, Any]) -> str:
+        return str(s.get("status") or "").upper()
+
+    na_rows = [s for s in rows if _status(s) == "INFO"]
+    applicable = [s for s in rows if _status(s) != "INFO"]
+    executed = [
+        s
+        for s in applicable
+        if _status(s) in {"PASS", "WARN", "FAIL", "ORPHAN"}
+    ]
+
+    page_load_rows = [
+        s for s in applicable if _is_page_load_scenario(s)
+    ]
+    if page_load_rows:
+        presence_pass = sum(1 for s in page_load_rows if _status(s) == "PASS")
+        presence_score = int(round(100.0 * presence_pass / len(page_load_rows)))
+    elif applicable:
+        any_pass = any(_status(s) == "PASS" for s in applicable)
+        presence_score = 100 if any_pass else 0
+    else:
+        # Only INFO / not-on-page rows — neutral, not a presence failure.
+        presence_score = 100
+
+    points = 0.0
+    for s in executed:
+        status = _status(s)
+        if status == "PASS":
+            points += 1.0
+        elif status == "WARN":
+            points += 0.5
+    accuracy_score = int(round(100.0 * points / len(executed))) if executed else (
+        100 if not applicable else 0
+    )
+    # Applicable-only: INFO must not reduce coverage.
+    coverage_score = (
+        int(round(100.0 * len(executed) / len(applicable))) if applicable else 100
+    )
+    page_score = int(
+        round(0.2 * presence_score + 0.5 * accuracy_score + 0.3 * coverage_score)
+    )
+    return {
+        "presence_score": presence_score,
+        "accuracy_score": accuracy_score,
+        "coverage_score": coverage_score,
+        "page_score": page_score,
+        "executed": len(executed),
+        "not_applicable": len(na_rows),
+        "passed": sum(1 for s in executed if _status(s) == "PASS"),
+        "failed": sum(
+            1 for s in executed if _status(s) in {"FAIL", "ORPHAN"}
+        ),
+        "warning": sum(1 for s in executed if _status(s) == "WARN"),
     }
 
 
@@ -133,6 +236,36 @@ def is_audit_run_in_progress(audit: Any) -> bool:
     return False
 
 
+def _tag_scan_score_from_audit(audit: Any) -> Optional[Dict[str, Any]]:
+    """Derive Tag Scan health from persisted mapping when scenario rows are absent."""
+    evidence_summary = getattr(audit, "evidence_summary", None) or {}
+    technical_details = getattr(audit, "technical_details", None) or {}
+    scan_type = ""
+    if isinstance(evidence_summary, dict):
+        scan_type = str(evidence_summary.get("scan_type") or "").strip().lower()
+    if not scan_type and isinstance(technical_details, dict):
+        scan_type = str(technical_details.get("scan_type") or "").strip().lower()
+    if scan_type != "tag_scan" or not isinstance(technical_details, dict):
+        return None
+
+    tag_scan = technical_details.get("tag_scan")
+    if not isinstance(tag_scan, dict):
+        return None
+    mapping_raw = tag_scan.get("mapping")
+    if not isinstance(mapping_raw, dict):
+        return None
+
+    try:
+        from core.audit.tag_scan.schemas import XdrMappingResult
+        from core.audit.tag_scan.xdr_mapper import calculate_tag_scan_health_score
+
+        mapping = XdrMappingResult.model_validate(mapping_raw)
+    except Exception:
+        return None
+
+    return calculate_tag_scan_health_score(mapping)
+
+
 def build_weighted_audit_snapshot(
     audit: Any,
     scenario_rows: List[Any],
@@ -148,6 +281,34 @@ def build_weighted_audit_snapshot(
     overall_status = getattr(audit, "overall_status", "UNKNOWN")
 
     if not scenario_rows:
+        tag_score = _tag_scan_score_from_audit(audit)
+        if tag_score is not None:
+            health_score = int(tag_score.get("health_score", 0) or 0)
+            evidence_summary["coverage_rate"] = health_score
+            evidence_summary["data_quality"] = health_score
+            category_scores = tag_score.get("category_scores") or {}
+            if isinstance(category_scores, dict) and category_scores:
+                evidence_summary["category_scores"] = category_scores
+            else:
+                evidence_summary.setdefault(
+                    "category_scores",
+                    {"Tag Presence Audit": health_score},
+                )
+            category_breakdown = tag_score.get("category_breakdown")
+            if isinstance(category_breakdown, dict) and category_breakdown:
+                technical_details["category_breakdown"] = category_breakdown
+            if str(overall_status).upper() != "CANCELLED":
+                overall_status = overall_status_from_weighted_score(health_score)
+            return {
+                "health_score": health_score,
+                "overall_status": overall_status,
+                "evidence_summary": evidence_summary,
+                "technical_details": technical_details,
+                "total_scenarios": int(tag_score.get("total_scenarios", 0) or 0),
+                "passed_scenarios": int(tag_score.get("passed_scenarios", 0) or 0),
+                "failed_scenarios": int(tag_score.get("failed_scenarios", 0) or 0),
+                "warning_scenarios": int(tag_score.get("warning_scenarios", 0) or 0),
+            }
         return {
             "health_score": int(getattr(audit, "health_score", 0) or 0),
             "overall_status": overall_status,

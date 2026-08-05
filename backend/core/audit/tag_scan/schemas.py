@@ -6,6 +6,14 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
+from core.audit.tag_scan.verification_contract import (
+    TagScanCompletenessStatus,
+    TagScanGateResult,
+    TagScanLedgerSnapshot,
+    TagScanValidationResult,
+    TagScanValidationStatus,
+)
+
 
 class DiscoveredArtifact(BaseModel):
     platform: str = Field(
@@ -345,14 +353,26 @@ class TagScanResultPayload(TagScanDiscoveryPayload):
         description="Platform-keyed normalized parser output (e.g. adobe_launch)",
     )
     mapping: Optional[XdrMappingResult] = None
-    coverage_summary: Dict[str, Any] = Field(default_factory=dict)
-    completeness_status: str = Field(
-        default="pending",
-        description="complete | partial | failed | pending | awaiting_blueprint",
+    coverage_summary: Dict[str, Any] = Field(
+        default_factory=dict,
+        description=(
+            "Tag Scan coverage projection; see TagScanCoverageSummary and "
+            "docs/v2/cdp-scan-contract.md"
+        ),
     )
-    validation_status: str = Field(
+    completeness_status: TagScanCompletenessStatus = Field(
         default="pending",
-        description="valid | invalid | pending",
+        description=(
+            "complete | partial | failed | pending | awaiting_blueprint — "
+            "see docs/v2/cdp-scan-contract.md §3"
+        ),
+    )
+    validation_status: TagScanValidationStatus = Field(
+        default="pending",
+        description=(
+            "no_issues | issues_found | not_run | failed | pending — "
+            "see docs/v2/cdp-scan-contract.md §4"
+        ),
     )
     draft_blueprint: Optional[Dict[str, Any]] = Field(
         default=None,
@@ -360,4 +380,16 @@ class TagScanResultPayload(TagScanDiscoveryPayload):
             "Optional Define Goals draft generated from observed container inventory "
             "when no XDR blueprint exists. Review before saving."
         ),
+    )
+    ledger: Optional[TagScanLedgerSnapshot] = Field(
+        default=None,
+        description="Coverage ledger snapshot (technical_details.tag_scan.ledger)",
+    )
+    completeness_gate: Optional[TagScanGateResult] = Field(
+        default=None,
+        description="Completeness gate evaluation (technical_details.tag_scan.completeness_gate)",
+    )
+    validation: Optional[TagScanValidationResult] = Field(
+        default=None,
+        description="Exact validation result (technical_details.tag_scan.validation)",
     )

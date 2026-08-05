@@ -210,3 +210,174 @@ def test_build_gtm_event_definitions_from_heal_rows_ignores_non_gtm():
     defs = build_gtm_event_definitions_from_heal_rows(heal_rows)
     assert defs == []
 
+
+def test_gtm_scroll_event_definition_uses_scroll_source_datalayer_push():
+    from core.platform.gtm.heal_executor import (
+        _ensure_gtm_scroll_percent_parameters,
+        _gtm_scroll_source_html,
+        _is_gtm_scroll_event_definition,
+    )
+
+    event_def = {
+        "event_name": "scroll",
+        "parameters": {"percentScrolled": "percent_scrolled"},
+    }
+    assert _is_gtm_scroll_event_definition(event_def) is True
+
+    html = _gtm_scroll_source_html("scroll")
+    assert "window.dataLayer.push({event: \"scroll\", percent_scrolled: String(value)})" in html
+    assert "var milestones = [25, 50, 75, 100];" in html
+    assert "window.addEventListener('scroll', onScroll, {passive:true});" in html
+
+    ensured = _ensure_gtm_scroll_percent_parameters(
+        [{"event_name": "scroll", "parameters": {}}]
+    )
+    assert ensured[0]["parameters"]["percent_scrolled"] == "percent_scrolled"
+
+
+def test_gtm_click_source_inject_uses_css_selector_like_launch():
+    from core.platform.gtm.heal_executor import (
+        _collect_gtm_click_inject_specs,
+        _ensure_gtm_click_link_parameters,
+        _gtm_click_source_html,
+        _is_gtm_click_event_definition,
+    )
+
+    event_def = {
+        "event_name": "cta_click",
+        "parameters": {},
+    }
+    assert _is_gtm_click_event_definition(
+        {"event_name": "cta_click", "parameters": {"link_text": "link_text"}}
+    )
+    ensured = _ensure_gtm_click_link_parameters([event_def])
+    assert ensured[0]["parameters"]["link_text"] == "link_text"
+    assert ensured[0]["parameters"]["link_url"] == "link_url"
+
+    heal_rows = [
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": "cta_click",
+                "interaction_filter_key": "click_to_top",
+                "dimension_mappings": [
+                    {"name": "Link Text", "data_layer_path": "link_text"},
+                    {"name": "Link URL", "data_layer_path": "link_url"},
+                ],
+            },
+            "element_metadata": {},
+        }
+    ]
+    specs = _collect_gtm_click_inject_specs(heal_rows, ensured)
+    assert len(specs) == 1
+    assert specs[0]["event_name"] == "cta_click"
+    assert any(".back-to-top" in s or "scroll-to-top" in s for s in specs[0]["selectors"])
+    assert any('a[href="#"]' in s or 'a[href="#top"]' in s for s in specs[0]["selectors"])
+
+    html = _gtm_click_source_html(
+        "cta_click",
+        specs[0]["selectors"],
+        text_key="link_text",
+        url_key="link_url",
+    )
+    assert 'var eventName = "cta_click"' in html
+    assert "document.addEventListener('click'" in html
+    assert "window.dataLayer.push(payload)" in html
+    assert ".back-to-top" in html or "scroll-to-top" in html
+
+
+def test_gtm_click_source_inject_uses_element_metadata_selector():
+    from core.platform.gtm.heal_executor import _collect_gtm_click_inject_specs
+
+    heal_rows = [
+        {
+            "expected_contract": {
+                "datalayer_event_name": "cta_click",
+                "interaction_filter_key": "button_click",
+            },
+            "element_metadata": {
+                "selector": "a.hero-cta",
+                "selector_unique": True,
+            },
+        }
+    ]
+    specs = _collect_gtm_click_inject_specs(
+        heal_rows,
+        [{"event_name": "cta_click", "parameters": {"link_text": "link_text"}}],
+    )
+    assert len(specs) == 1
+    assert specs[0]["selectors"] == ["a.hero-cta"]
+
+
+def test_gtm_click_source_skips_scroll_heal_rows():
+    from core.platform.gtm.heal_executor import _collect_gtm_click_inject_specs
+
+    heal_rows = [
+        {
+            "expected_contract": {
+                "datalayer_event_name": "scroll",
+                "interaction_filter_key": "scroll",
+            },
+            "element_metadata": {"selector": ".scroll-area"},
+        }
+    ]
+    specs = _collect_gtm_click_inject_specs(
+        heal_rows,
+        [{"event_name": "scroll", "parameters": {"percent_scrolled": "percent_scrolled"}}],
+    )
+    assert specs == []
+
+
+def test_gtm_click_source_merges_prior_selectors_across_heals():
+    from core.platform.gtm.heal_executor import (
+        _extract_selectors_from_click_source_html,
+        _gtm_click_source_html,
+        _html_parameter_from_gtm_tag,
+        _merge_gtm_click_selectors,
+    )
+
+    first_html = _gtm_click_source_html("cta_click", ['a.hero-cta', 'a[href="#apply"]'])
+    second_incoming = [".back-to-top", 'a[href="#"]']
+    prior = _extract_selectors_from_click_source_html(first_html)
+    assert prior == ["a.hero-cta", 'a[href="#apply"]']
+
+    merged = _merge_gtm_click_selectors(prior, second_incoming)
+    assert merged == ["a.hero-cta", 'a[href="#apply"]', ".back-to-top", 'a[href="#"]']
+
+    # Re-merge is idempotent (no duplicates).
+    assert _merge_gtm_click_selectors(merged, ["a.hero-cta", ".back-to-top"]) == merged
+
+    tag = {
+        "name": "AA|TAG|demo|cta_click|click_source",
+        "parameter": [{"type": "template", "key": "html", "value": first_html}],
+    }
+    assert _html_parameter_from_gtm_tag(tag) == first_html
+    assert _extract_selectors_from_click_source_html(_html_parameter_from_gtm_tag(tag)) == [
+        "a.hero-cta",
+        'a[href="#apply"]',
+    ]
+
+
+def test_build_gtm_event_definitions_from_heal_rows_scroll_fallback_event_name():
+    from core.platform.gtm.deploy_catalog import build_gtm_event_definitions_from_heal_rows
+
+    heal_rows = [
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": "",
+                "event_trigger_type": "scroll",
+                "interaction_filter_key": "scroll",
+                "dimension_mappings": [
+                    {"name": "Scroll Percent", "data_layer_path": "percent_scrolled"},
+                ],
+                "required_field_paths": ["percent_scrolled"],
+            }
+        }
+    ]
+
+    defs = build_gtm_event_definitions_from_heal_rows(heal_rows)
+    assert len(defs) == 1
+    assert defs[0]["event_name"] == "scroll"
+    assert defs[0]["parameters"]["percent_scrolled"] == "percent_scrolled"
+

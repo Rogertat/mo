@@ -57,6 +57,7 @@ const router = createBrowserRouter([
       { index: true, lazy: lazyPage(() => import("@/app/page")) },
       { path: "login", lazy: lazyPage(() => import("@/app/login/page")) },
       { path: "signup", lazy: lazyPage(() => import("@/app/signup/page")) },
+      { path: "onboarding", lazy: lazyPage(() => import("@/app/onboarding/page")) },
       { path: "audit", lazy: lazyPage(() => import("@/app/audit/page")) },
       { path: "audit/environments", lazy: lazyPage(() => import("@/app/audit/environments/page")) },
       { path: "audit/controller", element: <Navigate to="/schedule" replace /> },
@@ -114,6 +115,10 @@ const router = createBrowserRouter([
         lazy: lazyPage(() => import("@/app/configuration/integrations/page")),
       },
       { path: "settings", lazy: lazyPage(() => import("@/app/settings/page")) },
+      {
+        path: "settings/interactions",
+        lazy: lazyPage(() => import("@/app/settings/interactions/page")),
+      },
       {
         path: "settings/white-labeling",
         lazy: lazyPage(() => import("@/app/settings/white-labeling/page")),

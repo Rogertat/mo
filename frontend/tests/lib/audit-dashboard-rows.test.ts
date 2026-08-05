@@ -117,6 +117,59 @@ describe("buildAuditDashboardRows", () => {
     expect(rows[1].latest_health_score).toBe(88)
   })
 
+  it("resolves tag scan type from technical_details.scan_type", () => {
+    const rows = buildAuditDashboardRows(
+      [
+        {
+          id: 659,
+          title: "Xerabank",
+          created_date: "July 30, 2026",
+          audits: [
+            {
+              id: 764,
+              audit_session_id: "sess-tag",
+              overall_status: "COMPLETED",
+              health_score: 100,
+              created_date: "2026-07-30T10:00:00Z",
+              technical_details: { audit_type: "launch", scan_type: "tag_scan" },
+            },
+          ],
+        },
+      ] as unknown as AuditDashboardProject[],
+      normalizeAuditType
+    )
+
+    expect(rows).toHaveLength(1)
+    expect(rows[0].latest_scan_type).toBe("tag_scan")
+    expect(rows[0].latest_scan_type_label).toBe("Tag Scan")
+  })
+
+  it("defaults legacy runtime audits without scan_type to Page Scan", () => {
+    const rows = buildAuditDashboardRows(
+      [
+        {
+          id: 7,
+          title: "Demo",
+          created_date: "January 1, 2026",
+          audits: [
+            {
+              id: 10,
+              audit_session_id: "sess-done",
+              overall_status: "PASS",
+              health_score: 88,
+              created_date: "2026-06-11T10:00:00Z",
+              technical_details: { audit_type: "launch" },
+            },
+          ],
+        },
+      ] as unknown as AuditDashboardProject[],
+      normalizeAuditType
+    )
+
+    expect(rows[0].latest_scan_type).toBe("page_scan")
+    expect(rows[0].latest_scan_type_label).toBe("Page Scan")
+  })
+
   it("merges audits with the same audit_group_id into one dashboard row", () => {
     const rows = buildAuditDashboardRows(
       [

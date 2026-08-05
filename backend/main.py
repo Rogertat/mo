@@ -138,6 +138,7 @@ adobe_aep_routes = _import_controller("adobe_aep_controller")
 app_integration_routes = _import_controller("app_integration_controller")
 white_label_routes = _import_controller("white_label_controller")
 audit_interaction_filter_routes = _import_controller("audit_interaction_filter_controller")
+interaction_management_routes = _import_controller("interaction_management_controller")
 autotag_routes = _import_controller("autotag_controller")
 base_routes = _import_controller("base_controller")
 deploy_credentials_routes = _import_controller("deploy_credentials_controller")
@@ -710,6 +711,8 @@ register_exception_handlers(app)
 @app.on_event("startup")
 async def startup_scheduler_event():
     """Start server-side audit scheduler loop."""
+    from core.jobs.audit_task_config import durable_orchestration_enabled
+    from core.realtime.audit_progress_bridge import AuditProgressBridge
     from core.realtime.websocket_manager import websocket_manager
 
     websocket_manager.register_main_loop(asyncio.get_running_loop())
@@ -723,6 +726,11 @@ async def startup_scheduler_event():
             )
 
             ensure_deploy_request_governance_columns(engine)
+            from db.migration.ensure_interaction_management_columns import (
+                ensure_interaction_management_entry_columns,
+            )
+
+            ensure_interaction_management_entry_columns(engine)
             from core.governance.deploy_run_reconciliation import (
                 run_startup_deploy_reconciliation,
             )
@@ -740,6 +748,11 @@ async def startup_scheduler_event():
             filter_inserted = bootstrap_audit_interaction_filters()
             if filter_inserted:
                 logger.info("Seeded %s audit interaction filter rows", filter_inserted)
+            from core.interaction_management import bootstrap_interaction_management
+
+            management_inserted = bootstrap_interaction_management()
+            if management_inserted:
+                logger.info("Seeded %s interaction management rows", management_inserted)
             blueprint_inserted = bootstrap_tracking_blueprint_registry()
             if blueprint_inserted:
                 logger.info("Seeded %s tracking blueprint rows", blueprint_inserted)
@@ -747,15 +760,43 @@ async def startup_scheduler_event():
             logger.exception(f"Database bootstrap failed during startup: {e}")
 
     if not audit_scheduler_available:
-        logger.warning("Audit scheduler is unavailable; scheduled audits will not run.")
-        return
-    try:
-        stop_event = asyncio.Event()
-        app.state.audit_scheduler_stop_event = stop_event
-        app.state.audit_scheduler_task = asyncio.create_task(scheduler_loop(stop_event))
-        logger.info("Audit scheduler started successfully")
-    except Exception as e:
-        logger.exception(f"Failed to start audit scheduler: {e}")
+        logger.warning("Audit scheduler is unavailable; scheduled audits will not run via API loop.")
+    else:
+        from core.jobs.audit_task_config import schedule_api_loop_enabled
+
+        if schedule_api_loop_enabled():
+            try:
+                stop_event = asyncio.Event()
+                app.state.audit_scheduler_stop_event = stop_event
+                app.state.audit_scheduler_task = asyncio.create_task(scheduler_loop(stop_event))
+                logger.info("Audit scheduler API loop started successfully")
+            except Exception as e:
+                logger.exception(f"Failed to start audit scheduler: {e}")
+        else:
+            logger.info(
+                "Audit scheduler API loop disabled (AUDIT_SCHEDULE_API_LOOP_ENABLED=0); "
+                "use Celery Beat audit.sweep_due_schedules for due schedules"
+            )
+
+    if durable_orchestration_enabled():
+        try:
+            bridge = AuditProgressBridge()
+            if bridge.start():
+                bridge_stop_event = asyncio.Event()
+                app.state.audit_progress_bridge = bridge
+                app.state.audit_progress_bridge_stop_event = bridge_stop_event
+                app.state.audit_progress_bridge_task = asyncio.create_task(
+                    bridge.run_forever(
+                        bridge_stop_event,
+                        on_message_async=lambda msg: websocket_manager.broadcast(
+                            str(msg.get("audit_session_id") or ""),
+                            msg,
+                        ),
+                    )
+                )
+                logger.info("Audit progress bridge started successfully")
+        except Exception as e:
+            logger.warning(f"Audit progress bridge startup warning: {e}")
 
 
 @app.on_event("shutdown")
@@ -771,6 +812,20 @@ async def shutdown_scheduler_event():
         logger.info("Audit scheduler stopped successfully")
     except Exception as e:
         logger.warning(f"Audit scheduler shutdown warning: {e}")
+
+    try:
+        bridge_stop_event = getattr(app.state, "audit_progress_bridge_stop_event", None)
+        bridge_task = getattr(app.state, "audit_progress_bridge_task", None)
+        bridge = getattr(app.state, "audit_progress_bridge", None)
+        if bridge_stop_event:
+            bridge_stop_event.set()
+        if bridge_task:
+            await bridge_task
+        if bridge:
+            bridge.stop()
+        logger.info("Audit progress bridge stopped successfully")
+    except Exception as e:
+        logger.warning(f"Audit progress bridge shutdown warning: {e}")
 
     try:
         from core.quick_scan.runner import shutdown_quick_scan_worker
@@ -946,6 +1001,7 @@ if routers_available:
         autotag_routes,
         heal_interaction_routes,
         audit_interaction_filter_routes,
+        interaction_management_routes,
         tracking_blueprint_routes,
         diagnosis_routes,
         deploy_credentials_routes,

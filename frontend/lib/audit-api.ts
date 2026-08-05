@@ -226,6 +226,9 @@ export interface AnalyticsPresenceScenario {
   category?: string
   ui_details?: string
   interaction_filter_key?: string | null
+  detected_interaction_filter_key?: string | null
+  runtime_interaction_filter_key?: string | null
+  final_interaction_filter_key?: string | null
   element_metadata?: Record<string, unknown>
   gap_code?: string | null
   expected_contract?: Record<string, unknown> | null
@@ -370,6 +373,9 @@ export interface AuditDashboardResponse {
   page?: number
   page_size?: number
   total_pages?: number
+  total_records?: number
+  has_next?: boolean
+  has_previous?: boolean
   summary?: {
     completed?: number
     completed_this_month?: number
@@ -610,6 +616,19 @@ export class AuditApiService {
     const endpoint = `/analytics-presence-audit/${auditSessionId}/cancel`
     console.log('🛑 Cancel audit endpoint:', endpoint)
     return ApiClient.post<any>(endpoint)
+  }
+
+  /** Requeue durable Deep Scan failed pages for another attempt. */
+  static async retryFailedPages(auditSessionId: string): Promise<{
+    audit_session_id: string
+    status: string
+    message: string
+    requeued?: string[]
+    count?: number
+  }> {
+    return ApiClient.post<any>(
+      `/analytics-presence-audit/${auditSessionId}/retry-failed-pages`
+    )
   }
 
   static async createAuditSchedule(payload: CreateAuditScheduleRequest): Promise<AuditSchedule> {

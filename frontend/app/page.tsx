@@ -37,7 +37,7 @@ import { getStoredUserFirstName } from "@/lib/dashboard-ui";
 import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog";
 import { UrlListAuditDialog } from "@/components/url-list-audit-dialog";
 import { AuditApiService, resolveDiscoveryModeForApi, type AuditType } from "@/lib/audit-api";
-import { ensureScanUrl } from "@/lib/audit-url-normalize";
+import { ensureScanUrl, validateScanUrlInput } from "@/lib/audit-url-normalize";
 import {
   buildMultiPlatformAuditPageUrl,
   startAnalyticsPresenceAudit,
@@ -192,6 +192,8 @@ export default function Dashboard() {
   const scanPollCancelledRef = useRef(false);
   const scanPollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeScanSessionIdRef = useRef<string | null>(null);
+  /** Set when user hits Stop during create/scan so late create does not keep going. */
+  const diagnoseStopRequestedRef = useRef(false);
   const [isStoppingScan, setIsStoppingScan] = useState(false);
   const [showAuditDepthDialog, setShowAuditDepthDialog] = useState(false);
   const [showUrlListAuditDialog, setShowUrlListAuditDialog] = useState(false);
@@ -398,11 +400,35 @@ export default function Dashboard() {
     }
   };
 
+  /** Tear down an in-flight diagnose and delete the orphan project when still uncommitted. */
+  const abortDiagnoseScan = useCallback(
+    async (opts?: { clearDomain?: boolean }) => {
+      diagnoseStopRequestedRef.current = true;
+      clearScanPoll();
+      activeScanSessionIdRef.current = null;
+      setIsScanning(false);
+      setIsCreatingProject(false);
+      setIsStoppingScan(false);
+      setScanProgress(0);
+      setCurrentActivity("");
+      setScanResults(null);
+      if (opts?.clearDomain) {
+        setDomainUrl("");
+      }
+      const rolledBack = await rollbackDiagnoseProject();
+      if (!rolledBack) {
+        clearDiagnoseFlow();
+        setCreatedProject(null);
+      }
+    },
+    [clearScanPoll, rollbackDiagnoseProject, clearDiagnoseFlow]
+  );
+
   // Handle Start Smart Scan button click (Step 1 -> Step 2, auto-creates project)
   const handleStopQuickScan = async () => {
     if (!isScanning && !isCreatingProject) return;
     setIsStoppingScan(true);
-    clearScanPoll();
+    diagnoseStopRequestedRef.current = true;
     const sessionId = activeScanSessionIdRef.current;
     try {
       if (sessionId) {
@@ -412,18 +438,7 @@ export default function Dashboard() {
     } catch (error) {
       console.warn("Failed to cancel quick scan on server:", error);
     } finally {
-      activeScanSessionIdRef.current = null;
-      setIsScanning(false);
-      setIsCreatingProject(false);
-      setScanProgress(0);
-      setCurrentActivity("");
-      setScanResults(null);
-      // Remove the orphan project created for this cancelled diagnose attempt.
-      const rolledBack = await rollbackDiagnoseProject();
-      if (!rolledBack) {
-        clearDiagnoseFlow();
-        setCreatedProject(null);
-      }
+      await abortDiagnoseScan();
       setIsStoppingScan(false);
       toast({
         title: "Quick Scan stopped",
@@ -433,17 +448,19 @@ export default function Dashboard() {
   };
 
   const handleStartSmartScan = async () => {
-    const url = domainUrl.trim();
-    if (!url) {
+    const validation = validateScanUrlInput(domainUrl);
+    if (!validation.ok) {
       toast({
-        title: "Error",
-        description: "Please enter a domain URL",
+        title: domainUrl.trim() ? "Invalid URL" : "Error",
+        description: validation.error,
         variant: "destructive",
       });
       return;
     }
+    const url = validation.url;
 
     // Clear previous scan results when starting a new scan
+    diagnoseStopRequestedRef.current = false;
     setScanResults(null);
     setIsCreatingProject(true);
     console.info("[diagnose] Starting smart scan for URL:", url);
@@ -470,6 +487,11 @@ export default function Dashboard() {
         return;
       }
 
+      if (diagnoseStopRequestedRef.current) {
+        setIsCreatingProject(false);
+        return;
+      }
+
       const project = await ProjectsApi.createProject({
         projectName: suggestedName,
         platform: "Web",
@@ -482,6 +504,14 @@ export default function Dashboard() {
         domain: project.project_domain_url || url,
       });
 
+      beginDiagnoseFlow(project.id);
+
+      // Stop was pressed while create was in flight — roll back orphan and exit.
+      if (diagnoseStopRequestedRef.current) {
+        await abortDiagnoseScan();
+        return;
+      }
+
       setCreatedProject({
         id: project.id,
         name: project.name ?? project.project_name ?? suggestedName,
@@ -491,7 +521,6 @@ export default function Dashboard() {
         analyticsTool: project.project_analytics_tool,
         detectedTools: project.project_detected_tools,
       });
-      beginDiagnoseFlow(project.id);
 
       // Refresh list in background — do not block diagnose on slow remote DB
       void refreshProjectsList().catch(() => {});
@@ -687,9 +716,6 @@ export default function Dashboard() {
           if (status.status === "FAILED") {
             if (scanPollCancelledRef.current) return;
 
-            setIsScanning(false);
-            setIsCreatingProject(false);
-            
             // Check if it's a DNS/domain error (user input issue, not system error)
             const errorMessage = status.error || "Scan failed";
             const isDnsError = (
@@ -698,22 +724,19 @@ export default function Dashboard() {
               errorMessage.toLowerCase().includes('domain') && errorMessage.toLowerCase().includes('could not be found') ||
               errorMessage.toLowerCase().includes('dns')
             );
-            
+
             if (isDnsError) {
-              // Handle DNS errors gracefully - show user-friendly message and reset form
               toast({
                 title: "Domain Not Found",
-                description: errorMessage.includes("Domain") 
-                  ? errorMessage 
+                description: errorMessage.includes("Domain")
+                  ? errorMessage
                   : `The domain could not be found. Please check that the domain name is correct and exists.`,
                 variant: "default",
               });
-              setDomainUrl("");
-              setCreatedProject(null);
-              setScanResults(null);
+              await abortDiagnoseScan({ clearDomain: true });
               return;
             }
-            
+
             // For other errors, throw normally
             throw new Error(errorMessage);
           }
@@ -724,19 +747,13 @@ export default function Dashboard() {
             }
           } else {
             if (scanPollCancelledRef.current) return;
-
-            setIsScanning(false);
-            setIsCreatingProject(false);
             throw new Error("Scan timeout");
           }
         } catch (error: any) {
           if (scanPollCancelledRef.current) return;
 
-          setIsScanning(false);
-          setIsCreatingProject(false);
-          
           const errorMessage = error?.message || "Failed to complete scan";
-          
+
           // Handle "Scan session not found" error with a short warm-up window
           if (
             error instanceof ApiError &&
@@ -769,13 +786,10 @@ export default function Dashboard() {
                 "The scan session is no longer available. Please try starting a new scan.",
               variant: "default",
             });
-            // Reset so user can start a new scan
-            setDomainUrl("");
-            setCreatedProject(null);
-            setScanResults(null);
+            await abortDiagnoseScan({ clearDomain: true });
             return;
           }
-          
+
           // Handle DNS/domain errors gracefully
           const isDnsError = (
             errorMessage.toLowerCase().includes('name not resolved') ||
@@ -783,23 +797,21 @@ export default function Dashboard() {
             errorMessage.toLowerCase().includes('domain') && errorMessage.toLowerCase().includes('could not be found') ||
             errorMessage.toLowerCase().includes('dns')
           );
-          
+
           if (isDnsError) {
             toast({
               title: "Domain Not Found",
-              description: errorMessage.includes("Domain") 
-                ? errorMessage 
+              description: errorMessage.includes("Domain")
+                ? errorMessage
                 : "The domain could not be found. Please check that the domain name is correct and exists.",
               variant: "default",
             });
-            // Reset so user can enter a correct domain
-            setDomainUrl("");
-            setCreatedProject(null);
-            setScanResults(null);
+            await abortDiagnoseScan({ clearDomain: true });
             return;
           }
-          
+
           console.error("Scan error:", error);
+          await abortDiagnoseScan();
           toast({
             title: "Scan Error",
             description: errorMessage,
@@ -810,9 +822,6 @@ export default function Dashboard() {
 
       poll();
     } catch (error: unknown) {
-      setIsScanning(false);
-      setIsCreatingProject(false);
-      activeScanSessionIdRef.current = null;
       console.error("Failed to start scan:", error);
 
       const status = error instanceof ApiError ? error.status : 0;
@@ -821,12 +830,7 @@ export default function Dashboard() {
           ? error.message
           : "Failed to start scan. Please try again.";
 
-      // Always roll back the orphan diagnose project when the scan never starts.
-      const rolledBack = await rollbackDiagnoseProject();
-      if (!rolledBack) {
-        clearDiagnoseFlow();
-        setCreatedProject(null);
-      }
+      await abortDiagnoseScan();
 
       if (status === 429) {
         toast({
