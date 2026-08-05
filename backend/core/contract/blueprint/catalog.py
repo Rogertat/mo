@@ -211,6 +211,42 @@ def _gtm_form_row(key: str, label: str, scenario_id: str, issue_types: List[str]
     }
 
 
+def _gtm_auth_click_row(
+    key: str,
+    label: str,
+    scenario_id: str,
+    issue_types: List[str],
+    sort_order: int,
+) -> Dict[str, Any]:
+    """GTM auth heals are click-shaped inject (login submit, OTP verify, etc.)."""
+    return {
+        "interaction_filter_key": key,
+        "platform": PLATFORM_GTM,
+        "label": label,
+        "coarse_interaction": "Form",
+        "datalayer_event_name": key,
+        "datalayer_root": "",
+        "event_trigger_type": "click",
+        "beacon_type": None,
+        "required_fields": ["form_id"],
+        "optional_fields": ["form_name", "link_text"],
+        "field_bindings": {
+            "form_id": "literal:<Form Name>",
+            "form_name": "literal:<Form Name>",
+            "link_text": "element.text",
+        },
+        "dimension_mappings": [
+            {"name": "Form ID", "data_layer_path": "form_id"},
+            {"name": "Form Name", "data_layer_path": "form_name"},
+            {"name": "Link Text", "data_layer_path": "link_text"},
+        ],
+        "scenario_id": scenario_id,
+        "issue_types": list(issue_types),
+        "is_active": True,
+        "sort_order": sort_order,
+    }
+
+
 # Ground truth 2026-07-12 (docs/aep-interaction-call-log/): real auth tracking arrives as
 # web.webinteraction.linkClicks on the submit/toggle CLICK (Luma login: name='SIGN IN',
 # linkClicks.value=1); web.webinteraction.formStart never occurs in the wild, so a formStart
@@ -333,7 +369,11 @@ def _rows_for_subtype(
             )
         return [
             _launch_form_row(key, label, scenario_id, issue_types, sort_order),
-            _gtm_form_row(key, label, scenario_id, issue_types, sort_order),
+            (
+                _gtm_auth_click_row(key, label, scenario_id, issue_types, sort_order)
+                if key in _AEP_CLICK_CONTRACT_FORM_KEYS
+                else _gtm_form_row(key, label, scenario_id, issue_types, sort_order)
+            ),
             aep_row,
         ]
     # click / interaction default — category literals match site CLICK_SUBTYPES

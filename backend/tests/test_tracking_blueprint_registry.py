@@ -82,6 +82,17 @@ def test_click_phone_blueprint_fields():
     assert phone["field_bindings"]["category"] == "literal:Click to phone"
 
 
+def test_gtm_auth_blueprint_has_click_shaped_event_name():
+    rows = {
+        (row["interaction_filter_key"], row["platform"]): row
+        for row in default_tracking_blueprint_rows()
+    }
+    login = rows[("login", PLATFORM_GTM)]
+    assert login["datalayer_event_name"] == "login"
+    assert login["event_trigger_type"] == "click"
+    assert login["dimension_mappings"][0]["data_layer_path"] == "form_id"
+
+
 def test_registry_get_blueprint():
     rows = [_Row(row) for row in default_tracking_blueprint_rows()]
     registry = TrackingBlueprintRegistry.from_rows(rows)

@@ -209,6 +209,16 @@ const CLICK_FILTER_KEYS = new Set([
   "location",
 ])
 
+/** GTM auth inject keys — click on submit/toggle, not form_start focus. */
+export const GTM_AUTH_FILTER_KEYS = new Set([
+  "login",
+  "signup",
+  "password_toggle",
+  "otp_verification",
+  "forgot_password",
+  "social_login",
+])
+
 const LAUNCH_CLICK_CATEGORY: Record<string, string> = {
   button_click: "Internal Campaign",
   text_link: "Text Link",
@@ -266,6 +276,27 @@ export function buildFallbackDataLayerFromFilterKey(
       event: "internalcampaignClick",
       internalCampaign: {
         category: LAUNCH_CLICK_CATEGORY[key] || "<Internal Campaign Category>",
+        title: label,
+        ctatext: label,
+        slot: "<Internal Campaign Slot>",
+      },
+    }
+  }
+
+  if (GTM_AUTH_FILTER_KEYS.has(key)) {
+    if (isGtm) {
+      return {
+        event: key,
+        form_id: "<Form Name>",
+        form_name: "<Form Name>",
+        link_text: label,
+        link_url: href,
+      }
+    }
+    return {
+      event: "internalcampaignClick",
+      internalCampaign: {
+        category: "Authentication",
         title: label,
         ctatext: label,
         slot: "<Internal Campaign Slot>",
@@ -507,6 +538,12 @@ const SCENARIO_BLUEPRINT_FILTER_KEY: Readonly<Record<string, string>> = {
   click_to_phone_tracking: "click_phone",
   click_to_whatsapp_tracking: "click_whatsapp",
   click_to_top_tracking: "click_to_top",
+  login_tracking: "login",
+  signup_tracking: "signup",
+  password_toggle_tracking: "password_toggle",
+  otp_verification_tracking: "otp_verification",
+  forgot_password_tracking: "forgot_password",
+  social_login_tracking: "social_login",
   dropdown_menu_tracking: "dropdown",
   image_click_tracking: "image_click",
   menu_navigation_tracking: "menu_navigation",
@@ -523,7 +560,70 @@ const SCENARIO_BLUEPRINT_FILTER_KEY: Readonly<Record<string, string>> = {
   internal_search_tracking: "search",
 }
 
-function resolveBlueprintFilterKeyForRow(row: HealScenarioRow): string | null {
+function inferSyntheticEventTriggerType(filterKey: string): string {
+  const key = String(filterKey || "").trim().toLowerCase()
+  if (key === "page_load") return "pageload"
+  if (key.includes("scroll")) return "scroll"
+  if (GTM_AUTH_FILTER_KEYS.has(key) || CLICK_FILTER_KEYS.has(key)) return "click"
+  if (key === "form") return "focus"
+  if (key.includes("hover")) return "mouseover"
+  if (key === "search") return "submit"
+  return "click"
+}
+
+function rowContextForSyntheticContract(row?: HealScenarioRow): {
+  label: string
+  href: string
+  scenarioId?: string
+  pageUrl?: string
+} {
+  const elementContext =
+    row?.element_context && typeof row.element_context === "object" && !Array.isArray(row.element_context)
+      ? (row.element_context as Record<string, unknown>)
+      : {}
+  const label =
+    String(elementContext.link_text || row?.scenario_title || "<Label>").trim() || "<Label>"
+  const href =
+    String(elementContext.href || row?.source_url || "<URL>").trim() || "<URL>"
+  return {
+    label,
+    href,
+    scenarioId: row?.scenario_id,
+    pageUrl: row?.source_url,
+  }
+}
+
+/** Client-side tracking contract when blueprint preview API is unavailable or stale. */
+export function buildSyntheticTrackingContractFromFilterKey(
+  filterKey: string,
+  platform: "adobe_launch" | "gtm",
+  row?: HealScenarioRow
+): TrackingContract | null {
+  const key = String(filterKey || "").trim()
+  if (!key) return null
+  const isGtm = platform === "gtm"
+  const push = buildFallbackDataLayerFromFilterKey(key, isGtm, rowContextForSyntheticContract(row))
+  if (!push) return null
+  const eventName = String(push.event || "").trim()
+  if (!eventName) return null
+
+  const paths = Object.keys(push).filter((path) => path !== "event")
+  return {
+    interaction_filter_key: key,
+    platform: isGtm ? "gtm" : "adobe_launch",
+    datalayer_event_name: eventName,
+    event_trigger_type: inferSyntheticEventTriggerType(key),
+    expected_datalayer_push: push,
+    required_field_paths: paths,
+    dimension_mappings: paths.map((path) => ({
+      name: path,
+      data_layer_path: path,
+    })),
+    scenario_id: row?.scenario_id ?? null,
+  }
+}
+
+export function resolveBlueprintFilterKeyForRow(row: HealScenarioRow): string | null {
   const fromRow = String(row.interaction_filter_key || "").trim()
   if (fromRow) return fromRow
 
@@ -607,10 +707,19 @@ export async function generateBlueprintGoalsForUncoveredHealRows(
   for (const filterKey of filterKeys) {
     try {
       const contract = await previewBlueprintContract(filterKey, platform)
-      if (contract) contracts.push(contract)
+      if (contract) {
+        contracts.push(contract)
+        continue
+      }
     } catch {
       // best-effort per interaction subtype
     }
+    const synthetic = buildSyntheticTrackingContractFromFilterKey(
+      filterKey,
+      platform,
+      uncoveredRows.find((row) => resolveBlueprintFilterKeyForRow(row) === filterKey)
+    )
+    if (synthetic) contracts.push(synthetic)
   }
 
   if (contracts.length === 0) {
@@ -618,6 +727,68 @@ export async function generateBlueprintGoalsForUncoveredHealRows(
   }
 
   return generateBlueprintGoalsFromContracts(contracts)
+}
+
+/** Generate Define Goals from filter keys without requiring blueprint preview API. */
+export async function generateBlueprintGoalsFromSyntheticFilterKeys(
+  healRows: HealScenarioRow[],
+  platform: "adobe_launch" | "gtm" = "adobe_launch"
+): Promise<{
+  metrics: GoalMetricSpec[]
+  goals: unknown[]
+  metricCount: number
+}> {
+  if (healRows.length === 0) {
+    return { metrics: [], goals: [], metricCount: 0 }
+  }
+
+  await ensureAuditInteractionFiltersLoaded()
+  const filterKeys = new Set<string>()
+  for (const row of healRows) {
+    const filterKey = resolveBlueprintFilterKeyForRow(row)
+    if (filterKey) filterKeys.add(filterKey)
+  }
+  if (filterKeys.size === 0) {
+    return { metrics: [], goals: [], metricCount: 0 }
+  }
+
+  const contracts: TrackingContract[] = []
+  for (const filterKey of filterKeys) {
+    const row = healRows.find((candidate) => resolveBlueprintFilterKeyForRow(candidate) === filterKey)
+    const contract = buildSyntheticTrackingContractFromFilterKey(filterKey, platform, row)
+    if (contract) contracts.push(contract)
+  }
+  if (contracts.length === 0) {
+    return { metrics: [], goals: [], metricCount: 0 }
+  }
+  return generateBlueprintGoalsFromContracts(contracts)
+}
+
+/** Attach expected_contract from filter keys when audit rows lack prescriptive contracts. */
+export function enrichHealRowsWithExpectedContracts(
+  rows: HealRowWithContract[],
+  platform: "adobe_launch" | "gtm"
+): HealRowWithContract[] {
+  return rows.map((row) => {
+    if (readExpectedContract(row)) return row
+    const filterKey = resolveBlueprintFilterKeyForRow(row)
+    if (!filterKey) return row
+    const contract = buildSyntheticTrackingContractFromFilterKey(filterKey, platform, row)
+    if (!contract) return row
+    return {
+      ...row,
+      interaction_filter_key: String(row.interaction_filter_key || filterKey),
+      expected_contract: contract,
+    }
+  })
+}
+
+export function healRowsHaveDeployableFilterKeys(rows: HealScenarioRow[]): boolean {
+  for (const row of rows) {
+    if (readExpectedContract(row)) return true
+    if (resolveBlueprintFilterKeyForRow(row)) return true
+  }
+  return false
 }
 
 export function healRowsHavePrescriptiveContracts(rows: HealRowWithContract[]): boolean {
