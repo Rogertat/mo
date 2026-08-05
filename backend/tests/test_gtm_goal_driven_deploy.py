@@ -328,31 +328,6 @@ def test_gtm_click_source_skips_scroll_heal_rows():
     assert specs == []
 
 
-def test_deploy_needs_gtm_googtag_base_only_for_page_view():
-    from core.platform.gtm.heal_executor import (
-        _deploy_needs_gtm_googtag_base,
-        _is_gtm_page_view_event_definition,
-    )
-
-    assert _is_gtm_page_view_event_definition({"event_name": "page_view"}) is True
-    assert _is_gtm_page_view_event_definition({"event_name": "cta_click"}) is False
-    assert _deploy_needs_gtm_googtag_base(
-        [{"event_name": "cta_click", "parameters": {"link_text": "link_text"}}]
-    ) is False
-    assert _deploy_needs_gtm_googtag_base(
-        [{"event_name": "scroll", "parameters": {"percent_scrolled": "percent_scrolled"}}]
-    ) is False
-    assert _deploy_needs_gtm_googtag_base(
-        [{"event_name": "page_view", "parameters": {}}]
-    ) is True
-    assert _deploy_needs_gtm_googtag_base(
-        [
-            {"event_name": "cta_click", "parameters": {}},
-            {"event_name": "page_view", "parameters": {}},
-        ]
-    ) is True
-
-
 def test_build_gtm_event_definitions_from_heal_rows_scroll_fallback_event_name():
     from core.platform.gtm.deploy_catalog import build_gtm_event_definitions_from_heal_rows
 

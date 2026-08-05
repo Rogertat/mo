@@ -381,19 +381,6 @@ def _is_gtm_scroll_event_definition(event_def: Dict[str, Any]) -> bool:
     )
 
 
-def _is_gtm_page_view_event_definition(event_def: Dict[str, Any]) -> bool:
-    """True when a GTM heal event is a page_view (drives Google Tag / googtag base)."""
-    if not isinstance(event_def, dict):
-        return False
-    event_name = str(event_def.get("event_name") or "").strip().lower()
-    return event_name in {"page_view", "pageview", "page_load", "pageload"}
-
-
-def _deploy_needs_gtm_googtag_base(event_definitions: List[Dict[str, Any]]) -> bool:
-    """Google Tag (googtag) base is only created when healing page_view."""
-    return any(_is_gtm_page_view_event_definition(ed) for ed in (event_definitions or []))
-
-
 def _ensure_gtm_scroll_percent_parameters(
     event_definitions: List[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
@@ -1973,9 +1960,7 @@ def _execute_gtm_implementation_with_db_update(
             )
             _save_gtm_progress(db, config, status="running", current_step=4, total_steps=total_steps, steps=steps, logs=logs)
 
-            # Step 5: Google Tag (googtag) base — only when this heal includes page_view.
-            # Click/scroll/form heals reuse an existing base (or rely on site container) and
-            # only create event tags + optional *_source Custom HTML tags.
+            # Step 5: Google Tag (googtag) base on All Pages — same shape as Postman "Create Base Tag (Google Tag) for GA4 in Client GTM".
             steps[4] = _gtm_step(
                 "create_base_googtag",
                 "Create Base Google Tag",
@@ -1983,6 +1968,10 @@ def _execute_gtm_implementation_with_db_update(
                 "running",
             )
             _save_gtm_progress(db, config, status="running", current_step=5, total_steps=total_steps, steps=steps, logs=logs)
+            if not re.match(r"^G-[A-Za-z0-9]+$", measurement_id):
+                raise RuntimeError(
+                    "Measurement ID is required and must be G-XXXXX format for client GTM Google Tag base"
+                )
 
             existing_tags_by_name: Dict[str, Dict[str, Any]] = {}
             tags_list_resp = _gtm_request_with_retry(
@@ -1997,101 +1986,72 @@ def _execute_gtm_implementation_with_db_update(
                     if name:
                         existing_tags_by_name[name] = item
 
+            base_tag_name = f"AA|TAG|{project_key}|google_tag_ga4"
+            googtag_payload: Dict[str, Any] = {
+                "name": base_tag_name,
+                "type": "googtag",
+                "parameter": _client_googtag_base_parameters(measurement_id),
+                "firingTriggerId": [pageview_trigger_id],
+            }
             created_tags = 0
             updated_tags = 0
-            base_tag_name = f"AA|TAG|{project_key}|google_tag_ga4"
-            needs_googtag_base = _deploy_needs_gtm_googtag_base(event_definitions)
-
-            if needs_googtag_base:
-                if not re.match(r"^G-[A-Za-z0-9]+$", measurement_id):
+            existing_base = existing_tags_by_name.get(base_tag_name)
+            if existing_base and existing_base.get("tagId"):
+                base_tag_id = str(existing_base.get("tagId"))
+                base_resp = _gtm_request_with_retry(
+                    client,
+                    "PUT",
+                    f"{base}/tags/{base_tag_id}",
+                    headers=headers,
+                    json_body=googtag_payload,
+                )
+                if base_resp.status_code not in [200, 201]:
                     raise RuntimeError(
-                        "Measurement ID is required and must be G-XXXXX format for client GTM Google Tag base"
+                        f"Google Tag base update failed: {base_resp.status_code} {base_resp.text}"
                     )
-                googtag_payload: Dict[str, Any] = {
-                    "name": base_tag_name,
-                    "type": "googtag",
-                    "parameter": _client_googtag_base_parameters(measurement_id),
-                    "firingTriggerId": [pageview_trigger_id],
-                }
-                existing_base = existing_tags_by_name.get(base_tag_name)
-                if existing_base and existing_base.get("tagId"):
-                    base_tag_id = str(existing_base.get("tagId"))
-                    base_resp = _gtm_request_with_retry(
-                        client,
-                        "PUT",
-                        f"{base}/tags/{base_tag_id}",
-                        headers=headers,
-                        json_body=googtag_payload,
-                    )
-                    if base_resp.status_code not in [200, 201]:
-                        raise RuntimeError(
-                            f"Google Tag base update failed: {base_resp.status_code} {base_resp.text}"
-                        )
-                    updated_tags += 1
-                    record_updated(
-                        deploy_manifest,
-                        "tags",
-                        base_tag_id,
-                        base_tag_name,
-                        is_base=True,
-                    )
-                    logs.append(_gtm_log("INFO", f"Google Tag (googtag) base updated: {base_tag_name}"))
-                else:
-                    base_resp = _gtm_request_with_retry(
-                        client,
-                        "POST",
-                        f"{base}/tags",
-                        headers=headers,
-                        json_body=googtag_payload,
-                    )
-                    if base_resp.status_code not in [200, 201]:
-                        raise RuntimeError(
-                            f"Google Tag base creation failed: {base_resp.status_code} {base_resp.text}"
-                        )
-                    new_base_id = str(base_resp.json().get("tagId", "")).strip()
-                    if not new_base_id:
-                        raise RuntimeError("Google Tag base created but tagId missing in GTM response")
-                    record_created(
-                        deploy_manifest,
-                        "tags",
-                        new_base_id,
-                        base_tag_name,
-                        is_base=True,
-                    )
-                    created_tags += 1
-                    existing_tags_by_name[base_tag_name] = {"name": base_tag_name, "tagId": new_base_id}
-                    logs.append(_gtm_log("INFO", f"Google Tag (googtag) base created: {base_tag_name}"))
-
-                logs.append(_gtm_log("SUCCESS", "Google Tag (googtag) base synced for GA4"))
-                steps[4] = _gtm_step(
-                    "create_base_googtag",
-                    "Create Base Google Tag",
-                    "Create Google Tag (googtag) for GA4 with All Pages trigger",
-                    "completed",
-                    result={
-                        "base_googtag_name": base_tag_name,
-                        "all_pages_trigger_id": pageview_trigger_id,
-                        "skipped": False,
-                    },
+                updated_tags += 1
+                record_updated(
+                    deploy_manifest,
+                    "tags",
+                    base_tag_id,
+                    base_tag_name,
+                    is_base=True,
                 )
+                logs.append(_gtm_log("INFO", f"Google Tag (googtag) base updated: {base_tag_name}"))
             else:
-                logs.append(
-                    _gtm_log(
-                        "INFO",
-                        "Skipped Google Tag (googtag) base — only created when healing page_view",
+                base_resp = _gtm_request_with_retry(
+                    client,
+                    "POST",
+                    f"{base}/tags",
+                    headers=headers,
+                    json_body=googtag_payload,
+                )
+                if base_resp.status_code not in [200, 201]:
+                    raise RuntimeError(
+                        f"Google Tag base creation failed: {base_resp.status_code} {base_resp.text}"
                     )
+                new_base_id = str(base_resp.json().get("tagId", "")).strip()
+                if not new_base_id:
+                    raise RuntimeError("Google Tag base created but tagId missing in GTM response")
+                record_created(
+                    deploy_manifest,
+                    "tags",
+                    new_base_id,
+                    base_tag_name,
+                    is_base=True,
                 )
-                steps[4] = _gtm_step(
-                    "create_base_googtag",
-                    "Create Base Google Tag",
-                    "Create Google Tag (googtag) for GA4 with All Pages trigger",
-                    "completed",
-                    result={
-                        "skipped": True,
-                        "reason": "googtag_base_only_for_page_view",
-                        "all_pages_trigger_id": pageview_trigger_id,
-                    },
-                )
+                created_tags += 1
+                existing_tags_by_name[base_tag_name] = {"name": base_tag_name, "tagId": new_base_id}
+                logs.append(_gtm_log("INFO", f"Google Tag (googtag) base created: {base_tag_name}"))
+
+            logs.append(_gtm_log("SUCCESS", "Google Tag (googtag) base synced for GA4"))
+            steps[4] = _gtm_step(
+                "create_base_googtag",
+                "Create Base Google Tag",
+                "Create Google Tag (googtag) for GA4 with All Pages trigger",
+                "completed",
+                result={"base_googtag_name": base_tag_name, "all_pages_trigger_id": pageview_trigger_id},
+            )
             _save_gtm_progress(db, config, status="running", current_step=5, total_steps=total_steps, steps=steps, logs=logs)
 
             scroll_event_names = [
@@ -2283,11 +2243,6 @@ def _execute_gtm_implementation_with_db_update(
             # Step 6: create GA4 event tags (gaawe) for all events
             steps[5] = _gtm_step("create_tag", "Create GA4 Tags", "Create GA4 event tags in GTM", "running")
             _save_gtm_progress(db, config, status="running", current_step=6, total_steps=total_steps, steps=steps, logs=logs)
-            if deploy_type != "server" and event_definitions:
-                if not re.match(r"^G-[A-Za-z0-9]+$", measurement_id):
-                    raise RuntimeError(
-                        "Measurement ID is required and must be G-XXXXX format for client GTM GA4 event tags"
-                    )
             for event_def in event_definitions:
                 event_name = str(event_def["event_name"])
                 tag_event_name = _gtm_trigger_event_name(event_name)
