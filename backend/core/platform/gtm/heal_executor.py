@@ -722,6 +722,52 @@ def _gtm_click_source_html(
     )
 
 
+def _html_parameter_from_gtm_tag(tag: Optional[Dict[str, Any]]) -> str:
+    """Return the Custom HTML ``html`` parameter value from a GTM tag resource."""
+    if not isinstance(tag, dict):
+        return ""
+    for param in tag.get("parameter") or []:
+        if not isinstance(param, dict):
+            continue
+        if str(param.get("key") or "").strip() == "html":
+            return str(param.get("value") or "")
+    return ""
+
+
+def _extract_selectors_from_click_source_html(html: str) -> List[str]:
+    """Parse ``var selectors = [...]`` from a previously deployed click_source tag."""
+    text = str(html or "")
+    match = re.search(r"var\s+selectors\s*=\s*", text)
+    if not match:
+        return []
+    try:
+        parsed, _ = json.JSONDecoder().raw_decode(text[match.end() :])
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return []
+    if not isinstance(parsed, list):
+        return []
+    out: List[str] = []
+    for item in parsed:
+        selector = str(item or "").strip()
+        if selector and selector not in out:
+            out.append(selector)
+    return out
+
+
+def _merge_gtm_click_selectors(
+    existing: List[str],
+    incoming: List[str],
+) -> List[str]:
+    """Union CSS selectors so sequential heals for the same event do not wipe prior ones."""
+    merged: List[str] = []
+    for group in (existing or [], incoming or []):
+        for item in group:
+            selector = str(item or "").strip()
+            if selector and selector not in merged:
+                merged.append(selector)
+    return merged
+
+
 def _build_project_key(schema: Dict[str, Any], config_id: int, project: Optional[ProjectDB] = None) -> str:
     # Preferred naming: project-based key for readability
     # Example target: embedur_ai_web
@@ -2140,6 +2186,8 @@ def _execute_gtm_implementation_with_db_update(
 
             # Click inject: Custom HTML on All Pages → CSS selector → dataLayer.push
             # (Launch/AEP-style; does not require site codebase dataLayer scripts).
+            # Selectors are merged with any existing click_source tag so healing one
+            # CTA (e.g. Back to top) does not wipe another (e.g. Apply Now).
             if deploy_type != "server":
                 click_heal_rows = list((heal_ctx or {}).get("heal_rows") or [])
                 click_specs = _collect_gtm_click_inject_specs(
@@ -2153,6 +2201,29 @@ def _execute_gtm_implementation_with_db_update(
                     source_tag_name = (
                         f"AA|TAG|{project_key}|{_sanitize_key(event_name)}|click_source"
                     )
+                    existing_source = existing_tags_by_name.get(source_tag_name)
+                    prior_html = _html_parameter_from_gtm_tag(existing_source)
+                    if (
+                        existing_source
+                        and existing_source.get("tagId")
+                        and not prior_html
+                    ):
+                        # List payload sometimes omits parameter; fetch full tag.
+                        source_tag_id = str(existing_source.get("tagId"))
+                        fetch_resp = _gtm_request_with_retry(
+                            client,
+                            "GET",
+                            f"{base}/tags/{source_tag_id}",
+                            headers=headers,
+                        )
+                        if fetch_resp.status_code in [200, 201]:
+                            fetched = fetch_resp.json()
+                            if isinstance(fetched, dict):
+                                existing_tags_by_name[source_tag_name] = fetched
+                                existing_source = fetched
+                                prior_html = _html_parameter_from_gtm_tag(fetched)
+                    prior_selectors = _extract_selectors_from_click_source_html(prior_html)
+                    selectors = _merge_gtm_click_selectors(prior_selectors, selectors)
                     source_tag_payload = {
                         "name": source_tag_name,
                         "type": "html",
@@ -2176,7 +2247,6 @@ def _execute_gtm_implementation_with_db_update(
                         "firingTriggerId": [pageview_trigger_id] if pageview_trigger_id else [],
                         "tagFiringOption": "oncePerLoad",
                     }
-                    existing_source = existing_tags_by_name.get(source_tag_name)
                     if existing_source and existing_source.get("tagId"):
                         source_tag_id = str(existing_source.get("tagId"))
                         source_resp = _gtm_request_with_retry(
@@ -2192,6 +2262,12 @@ def _execute_gtm_implementation_with_db_update(
                                 f"{source_resp.status_code} {source_resp.text}"
                             )
                         updated_tags += 1
+                        existing_tags_by_name[source_tag_name] = {
+                            **dict(existing_source),
+                            "name": source_tag_name,
+                            "tagId": source_tag_id,
+                            "parameter": source_tag_payload["parameter"],
+                        }
                         record_updated(
                             deploy_manifest,
                             "tags",
@@ -2199,11 +2275,16 @@ def _execute_gtm_implementation_with_db_update(
                             source_tag_name,
                             event_name=event_name,
                         )
+                        merge_note = (
+                            f", merged +{len(prior_selectors)} prior"
+                            if prior_selectors
+                            else ""
+                        )
                         logs.append(
                             _gtm_log(
                                 "INFO",
                                 f"Click source tag updated for event '{event_name}' "
-                                f"({len(selectors)} selector(s))",
+                                f"({len(selectors)} selector(s){merge_note})",
                             )
                         )
                     else:
@@ -2231,6 +2312,7 @@ def _execute_gtm_implementation_with_db_update(
                         existing_tags_by_name[source_tag_name] = {
                             "name": source_tag_name,
                             "tagId": source_tag_id,
+                            "parameter": source_tag_payload["parameter"],
                         }
                         logs.append(
                             _gtm_log(
