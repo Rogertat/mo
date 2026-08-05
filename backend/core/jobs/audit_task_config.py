@@ -134,6 +134,7 @@ class AuditTaskLimits:
     visibility_timeout: int = 180
     worker_prefetch: int = 1
     page_max_retries: int = 1
+    # Size to page-worker count for single-domain audits (Phase 13.2/13.3).
     per_domain_concurrency: int = 2
 
 
@@ -152,6 +153,46 @@ def load_audit_task_limits() -> AuditTaskLimits:
         page_max_retries=_int_env("AUDIT_TASK_PAGE_MAX_RETRIES", 1),
         per_domain_concurrency=_int_env("AUDIT_TASK_PER_DOMAIN_CONCURRENCY", 2),
     )
+
+
+def audit_page_workers() -> int:
+    """Parallel page-worker processes / prefork concurrency (Phase 13.3)."""
+    return _int_env("AUDIT_PAGE_WORKERS", 2)
+
+
+def audit_watchdog_interval_seconds() -> int:
+    """Celery Beat interval for ``audit.watchdog`` (default 60s)."""
+    return _int_env("AUDIT_WATCHDOG_INTERVAL_S", 60)
+
+
+def audit_run_deadline_seconds(*, page_count: int = 0) -> int:
+    """Whole-run deadline for durable audits (Phase 13.1).
+
+    Explicit ``AUDIT_RUN_DEADLINE_S`` wins. Otherwise scales with page count
+    using page hard limit (min 1h).
+    """
+    explicit = (os.getenv("AUDIT_RUN_DEADLINE_S") or "").strip()
+    if explicit:
+        try:
+            return max(60, int(explicit))
+        except ValueError:
+            pass
+    limits = load_audit_task_limits()
+    pages = max(1, int(page_count or 0))
+    return max(3600, int(pages * limits.page_hard * 1.5))
+
+
+def audit_orphan_reaper_stale_seconds() -> int:
+    """RUNNING audits older than this without heartbeat are reaped (Phase 13.5)."""
+    return _int_env("AUDIT_ORPHAN_REAPER_STALE_S", 900)
+
+
+def domain_busy_retry_countdown_seconds() -> float:
+    """Jittered backoff for domain-concurrency Celery retries."""
+    import random
+
+    base = float(_int_env("AUDIT_DOMAIN_BUSY_RETRY_BASE_S", 3))
+    return round(base + random.uniform(0.0, base), 2)
 
 
 def celery_eager_mode() -> bool:

@@ -1188,23 +1188,70 @@ class ComprehensiveAuditService:
                                 'error': str(result),
                             }
                         elif result.get('success', False):
-                            # Collect successful results
-                            url_scenarios = result.get('scenario_results', [])
-                            all_scenario_results.extend(url_scenarios)
+                            # Collect successful results (Phase 12.3: do not retain full
+                            # scenario/inventory lists in RAM across the whole run).
+                            url_scenarios = result.get('scenario_results', []) or []
                             discovered_for_url = result.get("discovered_interactions") or []
-                            if discovered_for_url:
-                                all_discovered_interactions.extend(discovered_for_url)
+                            try:
+                                from core.audit.page_scan.cdp_runner import (
+                                    persist_page_collection_to_audit,
+                                )
+                                from core.audit.scoring import LIVE_PERSIST_FAILURE_LIMIT
+
+                                if audit_id and (url_scenarios or discovered_for_url):
+                                    persist_page_collection_to_audit(
+                                        audit_id=audit_id,
+                                        audit_session_id=audit_session_id,
+                                        url=target_url,
+                                        scenarios=url_scenarios,
+                                        inventory=list(discovered_for_url),
+                                        ok=True,
+                                    )
+                                live_state = self._get_live_run_state(audit_session_id)
+                                live_state.consecutive_persist_failures = 0
+                            except Exception as page_persist_err:
+                                audit_logger.error(
+                                    "Page collection persist failed for %s: %s",
+                                    target_url,
+                                    page_persist_err,
+                                )
+                                live_state = self._get_live_run_state(audit_session_id)
+                                live_state.consecutive_persist_failures += 1
+                                failures = live_state.consecutive_persist_failures
+                                if failures >= LIVE_PERSIST_FAILURE_LIMIT:
+                                    persistence_fatal = True
+                                    audit_logger.error(
+                                        "Stopping audit after page-collection "
+                                        "persist failures (%s/%s): %s",
+                                        failures,
+                                        LIVE_PERSIST_FAILURE_LIMIT,
+                                        page_persist_err,
+                                    )
+                                    failed_urls.append({
+                                        "url": target_url,
+                                        "url_index": url_index,
+                                        "error": str(page_persist_err),
+                                        "error_type": "LivePersistenceFatalError",
+                                    })
+                                    break
+                                # Soft-fail this page's collection; continue audit.
+                                failed_urls.append({
+                                    "url": target_url,
+                                    "url_index": url_index,
+                                    "error": f"page_collection_persist_failed: {page_persist_err}",
+                                    "error_type": "PageCollectionPersistError",
+                                })
+                                continue
                             all_technical_details.append({
                                 'url': target_url,
-                                'details': result.get("technical_details", {})
+                                'scenario_count': len(url_scenarios),
+                                'inventory_count': len(discovered_for_url),
+                                'ok': True,
                             })
-                            if discovered_for_url:
-                                all_technical_details[-1]["discovered_interactions"] = discovered_for_url
 
                             # Collect recommendations from engine results if available
                             engine_recommendations = result.get('recommendations', [])
                             if engine_recommendations and isinstance(engine_recommendations, list):
-                                # Store engine recommendations in technical details for later aggregation
                                 all_technical_details[-1]['engine_recommendations'] = engine_recommendations
 
                             # Send WebSocket updates for scenarios
@@ -1309,8 +1356,8 @@ class ComprehensiveAuditService:
                         "error_type": "LivePersistenceFatalError",
                     }
                 
-                # If batch aggregation lost scenario rows (race/exception), recover from live DB writes.
-                if not all_scenario_results and audit_id:
+                # Phase 12.3: assemble final scenarios from DB (bounded), not in-RAM run lists.
+                if audit_id:
                     try:
                         from sqlmodel import select
                         from core.audit.scoring import scenarios_dicts_from_db_rows
@@ -1323,13 +1370,13 @@ class ComprehensiveAuditService:
                             ).all()
                             if persisted:
                                 all_scenario_results = scenarios_dicts_from_db_rows(persisted)
-                                audit_logger.warning(
-                                    "Recovered %s scenario row(s) from live persistence for final save",
+                                audit_logger.info(
+                                    "Final save loaded %s scenario row(s) from DB",
                                     len(all_scenario_results),
                                 )
                     except Exception as recovery_err:
                         audit_logger.warning(
-                            "Failed to recover live-persisted scenarios for final save: %s",
+                            "Failed to load persisted scenarios for final save: %s",
                             recovery_err,
                         )
 
@@ -1440,17 +1487,50 @@ class ComprehensiveAuditService:
                 }
                 if url_selection_meta:
                     technical_details_calc["url_selection"] = dict(url_selection_meta)
-                if all_discovered_interactions:
+                # Phase 12: inventory from page-collection rows (not in-RAM concatenation).
+                try:
+                    from core.audit.page_collections import (
+                        aggregate_inventory_from_rows,
+                        list_page_collections,
+                    )
                     from core.interaction.discovery.discovery_engine import summarize_discoveries
 
-                    technical_details_calc["discovered_interactions"] = all_discovered_interactions
-                    technical_details_calc["discovered_summary"] = summarize_discoveries(
-                        all_discovered_interactions
+                    with get_db_session() as inv_db:
+                        page_rows = list_page_collections(
+                            inv_db,
+                            audit_id=audit_id,
+                            audit_session_id=audit_session_id,
+                        )
+                    discovered = aggregate_inventory_from_rows(page_rows)
+                    technical_details_calc["page_collections_storage"] = (
+                        "audit_page_collections"
                     )
-                    technical_details_calc["discovery_graph"] = (
-                        technical_details_calc["discovered_summary"].get("discovery_graph")
-                        or {}
+                    if discovered:
+                        # Summary only — full inventory lives in audit_page_collections.
+                        technical_details_calc["discovered_summary"] = summarize_discoveries(
+                            discovered
+                        )
+                        technical_details_calc["discovery_graph"] = (
+                            technical_details_calc["discovered_summary"].get("discovery_graph")
+                            or {}
+                        )
+                        technical_details_calc.pop("discovered_interactions", None)
+                except Exception as inv_err:
+                    audit_logger.warning(
+                        "Failed to load page-collection inventory for final save: %s",
+                        inv_err,
                     )
+                    if all_discovered_interactions:
+                        from core.interaction.discovery.discovery_engine import (
+                            summarize_discoveries,
+                        )
+
+                        technical_details_calc["discovered_interactions"] = (
+                            all_discovered_interactions
+                        )
+                        technical_details_calc["discovered_summary"] = summarize_discoveries(
+                            all_discovered_interactions
+                        )
                 if scope_runner is not None:
                     technical_details_calc.update(scope_runner.to_metadata())
                 technical_details_calc["show_infrastructure_issues"] = show_infrastructure_issues
@@ -2137,6 +2217,13 @@ class ComprehensiveAuditService:
             if str(audit.overall_status or "").upper() == "FAILED":
                 return
 
+            try:
+                from models.base import utc_now
+
+                if hasattr(audit, "last_progress_at"):
+                    audit.last_progress_at = utc_now()
+            except Exception:
+                pass
             # Idempotency: replace any prior live rows for THIS url before re-inserting.
             if source_url:
                 delete_urls = self._url_delete_variants(source_url)

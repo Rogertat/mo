@@ -64,6 +64,8 @@ def test_merge_page_collection_into_audit_data_is_idempotent():
 
 def test_build_audit_data_from_row_reads_page_collections():
     audit = MagicMock()
+    audit.id = None
+    audit.audit_session_id = "legacy-sess"
     audit.technical_details = {
         "requested_urls": ["https://example.com/"],
         "page_collections": {
@@ -76,7 +78,9 @@ def test_build_audit_data_from_row_reads_page_collections():
     }
     audit.evidence_summary = {}
     audit.scenario_results = None
-    data = build_audit_data_from_row(audit)
+    # No page-collection rows → legacy technical_details.page_collections fallback.
+    with patch("database.get_db_session", side_effect=RuntimeError("no db")):
+        data = build_audit_data_from_row(audit)
     assert len(data["scenario_results"]) == 1
     assert len(data["discovered_interactions"]) == 1
     assert data["journey_results"][0]["state"] == "completed"

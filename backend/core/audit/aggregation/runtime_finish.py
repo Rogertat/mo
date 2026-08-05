@@ -281,18 +281,47 @@ def build_audit_data_from_row(audit: Any) -> Dict[str, Any]:
     technical = dict(getattr(audit, "technical_details", None) or {})
     evidence = dict(getattr(audit, "evidence_summary", None) or {})
     scenarios = _scenario_rows_as_dicts(getattr(audit, "scenario_results", None) or [])
-    if not scenarios:
-        # Durable page tasks may stash collections under technical_details.
-        collections = technical.get("page_collections") or {}
-        if isinstance(collections, dict):
-            for entry in collections.values():
-                if isinstance(entry, dict):
-                    scenarios.extend(list(entry.get("scenarios") or []))
     discovered = list(
         technical.get("discovered_interactions")
         or evidence.get("discovered_interactions")
         or []
     )
+
+    # Phase 12: prefer per-page collection rows; fall back to legacy JSON blob.
+    try:
+        from database import get_db_session
+        from core.audit.page_collections import (
+            aggregate_inventory_from_rows,
+            aggregate_scenarios_from_rows,
+            list_page_collections,
+            page_collections_as_legacy_dict,
+        )
+
+        audit_id = getattr(audit, "id", None)
+        session_id = getattr(audit, "audit_session_id", None)
+        with get_db_session() as session:
+            rows = list_page_collections(
+                session,
+                audit_id=int(audit_id) if audit_id else None,
+                audit_session_id=str(session_id) if session_id else None,
+            )
+        if rows:
+            if not scenarios:
+                scenarios = aggregate_scenarios_from_rows(rows)
+            if not discovered:
+                discovered = aggregate_inventory_from_rows(rows)
+            # Expose legacy-shaped view for callers that still read page_collections.
+            if not technical.get("page_collections"):
+                technical["page_collections"] = page_collections_as_legacy_dict(rows)
+    except Exception as exc:
+        logger.debug("page collection read fallback skipped: %s", exc)
+
+    if not scenarios:
+        collections = technical.get("page_collections") or {}
+        if isinstance(collections, dict):
+            for entry in collections.values():
+                if isinstance(entry, dict):
+                    scenarios.extend(list(entry.get("scenarios") or []))
     if not discovered and isinstance(technical.get("page_collections"), dict):
         for entry in (technical.get("page_collections") or {}).values():
             if isinstance(entry, dict):

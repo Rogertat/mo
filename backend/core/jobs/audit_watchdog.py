@@ -1,0 +1,336 @@
+"""Phase 13 durable watchdog helpers — redispatch, aggregate, run deadline."""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Sequence
+
+logger = logging.getLogger(__name__)
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _as_aware(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def is_durable_audit_row(audit: Any) -> bool:
+    technical = getattr(audit, "technical_details", None) or {}
+    if not isinstance(technical, dict):
+        return False
+    if technical.get("durable_orchestration") in (True, 1, "1", "true"):
+        return True
+    durable = technical.get("durable_orchestration")
+    if isinstance(durable, dict) and durable.get("durable_orchestration"):
+        return True
+    if technical.get("durable_progress"):
+        return True
+    evidence = getattr(audit, "evidence_summary", None) or {}
+    if isinstance(evidence, dict) and evidence.get("durable_orchestration"):
+        return True
+    return False
+
+
+def _platforms_from_audit(audit: Any) -> List[str]:
+    technical = getattr(audit, "technical_details", None) or {}
+    if not isinstance(technical, dict):
+        return []
+    platforms = technical.get("platforms") or technical.get("audit_type")
+    if isinstance(platforms, list):
+        return [str(p) for p in platforms if str(p).strip()]
+    if isinstance(platforms, str) and platforms.strip():
+        return [platforms.strip()]
+    progress = technical.get("durable_progress") or {}
+    payload = progress.get("payload") if isinstance(progress, dict) else {}
+    if isinstance(payload, dict):
+        plat = payload.get("platforms")
+        if isinstance(plat, list):
+            return [str(p) for p in plat if str(p).strip()]
+    return []
+
+
+def _interaction_scope_from_audit(audit: Any) -> Optional[List[str]]:
+    scope = getattr(audit, "interaction_scope", None)
+    if isinstance(scope, list) and scope:
+        return [str(s) for s in scope]
+    technical = getattr(audit, "technical_details", None) or {}
+    if isinstance(technical, dict):
+        scope2 = technical.get("interaction_scope")
+        if isinstance(scope2, list) and scope2:
+            return [str(s) for s in scope2]
+    return None
+
+
+def list_running_durable_audits(session) -> List[Any]:
+    from sqlmodel import select
+
+    from models import AnalyticsPresenceAuditDB
+
+    rows = list(
+        session.exec(
+            select(AnalyticsPresenceAuditDB).where(
+                AnalyticsPresenceAuditDB.overall_status == "RUNNING"
+            )
+        ).all()
+    )
+    return [r for r in rows if is_durable_audit_row(r)]
+
+
+def abort_durable_run(
+    *,
+    audit_session_id: str,
+    audit_id: Optional[int] = None,
+    reason: str,
+) -> Dict[str, Any]:
+    """Mark a durable audit FAILED and finish the state machine."""
+    from sqlalchemy.orm.attributes import flag_modified
+    from sqlmodel import select
+
+    from core.audit.deep_scan.orchestrator import mark_durable_scan_finished
+    from core.jobs.audit_dead_letter import record_dead_letter
+    from database import get_db_session
+    from models import AnalyticsPresenceAuditDB
+    from models.base import utc_now
+
+    finished = mark_durable_scan_finished(
+        audit_session_id=audit_session_id,
+        success=False,
+        reason=reason,
+    )
+    try:
+        from core.audit.deep_scan.page_ledger import get_page_ledger
+
+        ledger = get_page_ledger(audit_session_id, require_redis=False)
+        snap = ledger.snapshot()
+        for page in snap.pages:
+            if page.status in {"queued", "leased"}:
+                try:
+                    record_dead_letter(
+                        audit_session_id=audit_session_id,
+                        audit_id=int(audit_id or 0),
+                        page_id=page.page_id,
+                        url=page.url,
+                        attempt=page.attempt,
+                        reason=reason,
+                        error=reason,
+                    )
+                except Exception:
+                    pass
+    except Exception as dlq_err:
+        logger.warning("watchdog DLQ remaining pages failed: %s", dlq_err)
+
+    with get_db_session() as db:
+        audit = None
+        if audit_id:
+            audit = db.get(AnalyticsPresenceAuditDB, int(audit_id))
+        if audit is None:
+            audit = db.exec(
+                select(AnalyticsPresenceAuditDB).where(
+                    AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                )
+            ).first()
+        if audit is not None and str(audit.overall_status or "").upper() not in {
+            "COMPLETED",
+            "CANCELLED",
+            "FAIL",
+            "FAILED",
+        }:
+            technical = dict(audit.technical_details or {})
+            technical["failure_reason"] = reason
+            technical["durable_aborted"] = True
+            audit.technical_details = technical
+            flag_modified(audit, "technical_details")
+            audit.overall_status = "FAILED"
+            if hasattr(audit, "last_progress_at"):
+                audit.last_progress_at = utc_now()
+            db.add(audit)
+            db.commit()
+
+    return {"ok": True, "reason": reason, "state": finished}
+
+
+def redispatch_queued_pages(
+    *,
+    audit_session_id: str,
+    audit_id: int,
+    platforms: Optional[Sequence[str]] = None,
+    interaction_scope: Optional[Sequence[str]] = None,
+    cooldown_s: float = 0.0,
+    dispatch_fn=None,
+) -> Dict[str, Any]:
+    """Dispatch ``scan_page`` for queued pages missing an in-flight task."""
+    from core.audit.deep_scan.page_ledger import get_page_ledger
+
+    ledger = get_page_ledger(audit_session_id)
+    recovered = ledger.reconcile_stale_leases()
+    pending = ledger.queued_for_redispatch(cooldown_s=cooldown_s)
+    if dispatch_fn is None:
+        from core.jobs.audit_tasks import scan_page_task
+
+        def dispatch_fn(page):
+            async_result = scan_page_task.delay(
+                audit_session_id,
+                audit_id,
+                page.page_id,
+                page.url,
+                platforms=list(platforms or []),
+                interaction_scope=list(interaction_scope or [])
+                if interaction_scope is not None
+                else None,
+            )
+            return getattr(async_result, "id", "") or ""
+
+    dispatched = 0
+    for page in pending:
+        try:
+            task_id = dispatch_fn(page)
+            ledger.record_dispatched_task(
+                page.page_id, str(task_id or ""), url=page.url
+            )
+            dispatched += 1
+        except Exception as exc:
+            logger.error(
+                "watchdog redispatch failed session=%s url=%s: %s",
+                audit_session_id,
+                page.url,
+                exc,
+            )
+    return {
+        "recovered_leases": recovered,
+        "dispatched": dispatched,
+        "queued_considered": len(pending),
+    }
+
+
+def maybe_dispatch_aggregate(
+    *,
+    audit_session_id: str,
+    audit_id: int,
+    dispatch_fn=None,
+) -> Dict[str, Any]:
+    from core.audit.deep_scan.page_ledger import get_page_ledger
+
+    ledger = get_page_ledger(audit_session_id)
+    if not ledger.is_drain_complete():
+        return {"dispatched": False, "reason": "not_drained"}
+    if getattr(ledger, "is_aggregate_dispatched", lambda: False)():
+        return {"dispatched": False, "reason": "already_dispatched"}
+    if dispatch_fn is None:
+        from core.jobs.audit_tasks import aggregate_scan_task
+
+        def dispatch_fn():
+            return aggregate_scan_task.delay(audit_session_id, audit_id)
+
+    dispatch_fn()
+    if hasattr(ledger, "mark_aggregate_dispatched"):
+        ledger.mark_aggregate_dispatched()
+    return {"dispatched": True}
+
+
+def enforce_run_deadline(
+    *,
+    audit: Any,
+    now: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    from core.jobs.audit_task_config import audit_run_deadline_seconds
+
+    created = _as_aware(getattr(audit, "created_date", None))
+    if created is None:
+        return {"enforced": False, "reason": "no_created_date"}
+    page_count = 0
+    try:
+        from core.audit.deep_scan.page_ledger import get_page_ledger
+
+        page_count = get_page_ledger(audit.audit_session_id).snapshot().page_count
+    except Exception:
+        technical = getattr(audit, "technical_details", None) or {}
+        if isinstance(technical, dict):
+            page_count = int(
+                technical.get("total_urls_analyzed")
+                or len(technical.get("requested_urls") or [])
+                or 0
+            )
+    deadline_s = audit_run_deadline_seconds(page_count=page_count)
+    current = now or _utcnow()
+    age_s = (current - created).total_seconds()
+    if age_s <= deadline_s:
+        return {
+            "enforced": False,
+            "age_s": age_s,
+            "deadline_s": deadline_s,
+            "page_count": page_count,
+        }
+    abort_durable_run(
+        audit_session_id=str(audit.audit_session_id),
+        audit_id=getattr(audit, "id", None),
+        reason="run_deadline_exceeded",
+    )
+    return {
+        "enforced": True,
+        "age_s": age_s,
+        "deadline_s": deadline_s,
+        "page_count": page_count,
+        "reason": "run_deadline_exceeded",
+    }
+
+
+def run_watchdog_once(*, cooldown_s: float = 0.0) -> Dict[str, Any]:
+    """Process all RUNNING durable audits once (Celery Beat entrypoint)."""
+    from database import get_db_session
+
+    summary: Dict[str, Any] = {
+        "audits": 0,
+        "redispatched": 0,
+        "aggregates": 0,
+        "deadlines": 0,
+        "errors": [],
+    }
+    with get_db_session() as session:
+        audits = list_running_durable_audits(session)
+    summary["audits"] = len(audits)
+    for audit in audits:
+        session_id = str(audit.audit_session_id or "")
+        audit_id = int(audit.id or 0)
+        try:
+            deadline = enforce_run_deadline(audit=audit)
+            if deadline.get("enforced"):
+                summary["deadlines"] += 1
+                continue
+            platforms = _platforms_from_audit(audit)
+            scope = _interaction_scope_from_audit(audit)
+            redispatched = redispatch_queued_pages(
+                audit_session_id=session_id,
+                audit_id=audit_id,
+                platforms=platforms,
+                interaction_scope=scope,
+                cooldown_s=cooldown_s,
+            )
+            summary["redispatched"] += int(redispatched.get("dispatched") or 0)
+            agg = maybe_dispatch_aggregate(
+                audit_session_id=session_id,
+                audit_id=audit_id,
+            )
+            if agg.get("dispatched"):
+                summary["aggregates"] += 1
+        except Exception as exc:
+            logger.error("watchdog failed for %s: %s", session_id, exc)
+            summary["errors"].append({"audit_session_id": session_id, "error": str(exc)})
+            try:
+                from core.audit.deep_scan.page_ledger import DurableRedisUnavailable
+
+                if isinstance(exc, DurableRedisUnavailable):
+                    abort_durable_run(
+                        audit_session_id=session_id,
+                        audit_id=audit_id,
+                        reason="redis_unavailable",
+                    )
+            except Exception:
+                pass
+    return summary

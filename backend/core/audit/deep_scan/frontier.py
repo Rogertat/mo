@@ -431,21 +431,45 @@ def create_frontier(
     *,
     client: Any = None,
     redis_url: Optional[str] = None,
+    require_redis: Optional[bool] = None,
 ) -> DiscoveryFrontier:
     """Create the best available frontier for a discovery session.
 
     Prefer Redis (or an injectable client) when frontier Redis is enabled so
-    discovery state survives API/worker restarts. Fall back to process memory.
+    discovery state survives API/worker restarts. Durable runs fail loud when
+    Redis is required but unavailable (Phase 13.4).
     """
+    from core.audit.deep_scan.page_ledger import DurableRedisUnavailable
+    from core.jobs.audit_task_config import durable_orchestration_enabled
+
+    must_redis = (
+        bool(require_redis)
+        if require_redis is not None
+        else (bool(durable_orchestration_enabled()) and frontier_redis_enabled())
+    )
     if client is not None:
         return RedisDiscoveryFrontier(session_id, client=client)
     if frontier_redis_enabled():
         url = redis_url or _redis_url()
-        if url:
+        if not url:
+            if must_redis:
+                raise DurableRedisUnavailable(
+                    f"durable frontier requires REDIS_URL (session={session_id})"
+                )
+        else:
             try:
                 return RedisDiscoveryFrontier(session_id, url)
             except Exception as exc:
+                if must_redis:
+                    raise DurableRedisUnavailable(
+                        f"durable frontier Redis unavailable "
+                        f"(session={session_id}): {exc}"
+                    ) from exc
                 logger.warning(
                     "Redis frontier unavailable (%s); using in-memory frontier", exc
                 )
+    elif must_redis:
+        raise DurableRedisUnavailable(
+            f"durable frontier requires Redis (session={session_id})"
+        )
     return get_memory_frontier(session_id)

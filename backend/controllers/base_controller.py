@@ -588,10 +588,20 @@ def _ensure_analytics_presence_indexes(db: Session, *, force: bool = False) -> N
     """
     Best-effort index check for dashboard audit listing performance.
     Prevents MySQL sort-buffer errors on large analytics_presence_audits tables.
+    Also ensures Phase 12 ``audit_page_collections`` exists (additive).
     """
     global _analytics_presence_index_checked
     if _analytics_presence_index_checked and not force:
         return
+    try:
+        from core.audit.page_collections import ensure_audit_page_collections_table
+
+        ensure_audit_page_collections_table(engine=db.get_bind())
+    except Exception as ensure_err:
+        logger.warning(
+            "[analytics-presence] audit_page_collections ensure failed: %s",
+            ensure_err,
+        )
     try:
         from sqlalchemy import inspect
 
@@ -4836,10 +4846,12 @@ async def run_analytics_presence_audit(
 def read_discovered_interactions(
     audit_session_id: str,
     url: Optional[str] = None,
+    offset: int = Query(0, ge=0),
+    limit: Optional[int] = Query(None, ge=1, le=5000),
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Return interaction discovery inventory stored on the audit technical_details."""
+    """Return interaction discovery inventory (page-collection rows, legacy fallback)."""
     from sqlmodel import select
 
     from models import AnalyticsPresenceAuditDB
@@ -4854,16 +4866,38 @@ def read_discovered_interactions(
         raise HTTPException(status_code=404, detail=f"Audit session {audit_session_id} not found")
 
     technical_details = audit.technical_details if isinstance(audit.technical_details, dict) else {}
-    items = list(technical_details.get("discovered_interactions") or [])
+    items: List[Any] = []
+    storage = "legacy_technical_details"
+    try:
+        from core.audit.page_collections import load_discovered_interactions_for_audit
 
-    if url:
-        normalized = url.strip().rstrip("/")
-        filtered = []
-        for item in items:
-            item_url = str(item.get("page_url") or "").strip().rstrip("/")
-            if item_url == normalized:
-                filtered.append(item)
-        items = filtered
+        items, _page_count = load_discovered_interactions_for_audit(
+            db,
+            audit_id=audit.id,
+            audit_session_id=audit_session_id,
+            page_url=url,
+            offset=offset,
+            limit=limit,
+        )
+        if items or technical_details.get("page_collections_storage") == "audit_page_collections":
+            storage = "audit_page_collections"
+    except Exception as exc:
+        logger.debug("discovered-interactions page-collection read failed: %s", exc)
+        items = []
+
+    if not items and storage == "legacy_technical_details":
+        items = list(technical_details.get("discovered_interactions") or [])
+        if url:
+            normalized = url.strip().rstrip("/")
+            filtered = []
+            for item in items:
+                item_url = str(item.get("page_url") or "").strip().rstrip("/")
+                if item_url == normalized:
+                    filtered.append(item)
+            items = filtered
+        if offset or limit is not None:
+            end = None if limit is None else offset + int(limit)
+            items = items[offset:end]
 
     from core.interaction.discovery.discovery_engine import (
         DEFAULT_DISCOVERY_MODE,
@@ -4882,6 +4916,9 @@ def read_discovered_interactions(
         ),
         "items": items,
         "summary": summary,
+        "storage": storage,
+        "offset": offset,
+        "limit": limit,
     }
 
 

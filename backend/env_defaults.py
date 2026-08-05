@@ -277,6 +277,25 @@ def env_audit_deep_durable_orchestration_enabled() -> bool:
     return _env_truthy("AUDIT_DEEP_DURABLE_ORCHESTRATION", "false")
 
 
+def env_audit_run_deadline_s() -> int:
+    """Explicit whole-run deadline seconds (0 = auto-scale in audit_task_config)."""
+    raw = _first_non_blank(os.getenv("AUDIT_RUN_DEADLINE_S"), "0")
+    try:
+        return max(0, int(str(raw).strip()))
+    except ValueError:
+        return 0
+
+
+def env_audit_page_workers() -> int:
+    """Page worker processes / prefork concurrency for durable scans."""
+    return _env_positive_int("AUDIT_PAGE_WORKERS", 2)
+
+
+def env_audit_orphan_reaper_stale_s() -> int:
+    """Stale RUNNING heartbeat threshold for startup reaper."""
+    return _env_positive_int("AUDIT_ORPHAN_REAPER_STALE_S", 900)
+
+
 def env_audit_deep_cdp_discovery_enabled() -> bool:
     """Phase 3 CDP rendered BFS discovery — feature-flagged default ON.
 

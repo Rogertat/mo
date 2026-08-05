@@ -1,5 +1,5 @@
 from sqlmodel import SQLModel, Field, Relationship, Column, JSON
-from sqlalchemy import Text, UniqueConstraint
+from sqlalchemy import Text, UniqueConstraint, Index
 from typing import Optional, List, Dict
 from datetime import datetime, timezone
 import pytz
@@ -27,6 +27,8 @@ class AnalyticsPresenceAuditDB(SQLModel, table=True):
     show_infrastructure_issues: bool = Field(default=False)
     performance_metrics: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
     audit_group_id: Optional[str] = Field(default=None, max_length=64, index=True)
+    # Phase 13.5 — heartbeat for orphan reaper / durable guardianship.
+    last_progress_at: Optional[datetime] = Field(default=None, index=True)
     created_date: datetime = Field(default_factory=utc_now)
     
     # Relationships
@@ -72,4 +74,34 @@ class AnalyticsPresenceScenarioDB(SQLModel, table=True):
     
     def __str__(self):
         return f"Scenario {self.scenario_id} - {self.status}"
+
+
+class AuditPageCollectionDB(SQLModel, table=True):
+    """Per-page scenarios/inventory for scalable durable audits (Phase 12).
+
+    Replaces the growing ``technical_details.page_collections`` JSON blob.
+    Unique on ``(audit_id, source_url)`` for idempotent upserts.
+    """
+
+    __tablename__ = "audit_page_collections"
+    __table_args__ = (
+        UniqueConstraint("audit_id", "source_url", name="uq_audit_page_collection_url"),
+        Index("ix_audit_page_collections_session", "audit_session_id"),
+    )
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    audit_id: int = Field(foreign_key="analytics_presence_audits.id", index=True)
+    audit_session_id: str = Field(max_length=255, index=True)
+    source_url: str = Field(max_length=500)
+    scenarios_json: Optional[List] = Field(default=None, sa_column=Column(JSON))
+    inventory_json: Optional[List] = Field(default=None, sa_column=Column(JSON))
+    status: str = Field(default="completed", max_length=32)  # completed | failed
+    scenario_count: int = Field(default=0)
+    passed_count: int = Field(default=0)
+    failed_count: int = Field(default=0)
+    created_date: datetime = Field(default_factory=utc_now)
+    updated_date: datetime = Field(default_factory=utc_now)
+
+    class Config:
+        from_attributes = True
 

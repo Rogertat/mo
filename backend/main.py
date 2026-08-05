@@ -726,6 +726,11 @@ async def startup_scheduler_event():
             )
 
             ensure_deploy_request_governance_columns(engine)
+            from db.migration.add_audit_last_progress_at import (
+                ensure_audit_last_progress_at_column,
+            )
+
+            ensure_audit_last_progress_at_column(engine)
             from db.migration.ensure_interaction_management_columns import (
                 ensure_interaction_management_entry_columns,
             )
@@ -738,6 +743,17 @@ async def startup_scheduler_event():
             # A fresh process has no live background heals: anything still
             # 'implementing'/'running' is dead and must surface as failed (P4).
             run_startup_deploy_reconciliation()
+            try:
+                from core.jobs.audit_reaper import reap_orphaned_running_audits
+
+                reaper_result = reap_orphaned_running_audits()
+                logger.info(
+                    "Audit orphan reaper: failed=%s handed=%s",
+                    len(reaper_result.get("failed") or []),
+                    len(reaper_result.get("handed_to_watchdog") or []),
+                )
+            except Exception as reaper_err:
+                logger.warning("Audit orphan reaper skipped: %s", reaper_err)
             from core.heal.interaction_config import bootstrap_heal_interaction_mappings
             from core.audit.interaction_filter_service import bootstrap_audit_interaction_filters
             from core.contract.blueprint.registry import bootstrap_tracking_blueprint_registry
