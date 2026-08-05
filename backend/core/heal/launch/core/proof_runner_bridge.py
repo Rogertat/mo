@@ -105,7 +105,15 @@ class ProfileProofDriver:
         context = {
             "source_url": url,
             "scenario_id": row.get("scenario_id"),
-            "element_context": row.get("element_context") or {},
+            "element_context": row.get("element_context")
+            or row.get("element_metadata")
+            or {},
+            "element_selector": (
+                (row.get("element_metadata") or {}).get("element_selector")
+                if isinstance(row.get("element_metadata"), dict)
+                else None
+            )
+            or row.get("element_selector"),
             "interaction_filter_key": row.get("interaction_filter_key"),
             "datalayer_event_name": datalayer_event_name,
         }

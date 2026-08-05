@@ -61,19 +61,44 @@ async def click_interaction(page, context: Dict[str, Any]) -> None:
     scenario_id = str(context.get("scenario_id") or "").strip().lower()
     filter_key = str(context.get("interaction_filter_key") or "").strip().lower()
     element = context.get("element_context") or {}
-    selector = str(element.get("placement_id") or element.get("selector") or "").strip()
+    if not isinstance(element, dict):
+        element = {}
+
+    # Prefer heal-scoped CSS (auth/phone family selectors). Never treat placement_id
+    # tokens like "card_listing" as querySelector targets.
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+
+    element_for_selector = {
+        **element,
+        "selector": str(
+            context.get("element_selector")
+            or element.get("selector")
+            or element.get("element_selector")
+            or ""
+        ).strip(),
+    }
+    selector = resolve_element_selector_for_heal(filter_key, element_for_selector)
+
     if selector:
-        await page.evaluate(
+        clicked = await page.evaluate(
             """
             (sel) => {
-              const el = document.querySelector(sel);
-              if (!el) return;
-              el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+              const all = Array.from(document.querySelectorAll(sel));
+              const target = all.find((node) => {
+                const r = node.getBoundingClientRect();
+                return r.width > 0 && r.height > 0;
+              }) || all[0];
+              if (!target) return false;
+              target.dispatchEvent(
+                new MouseEvent('click', { bubbles: true, cancelable: true, view: window })
+              );
+              return true;
             }
             """,
             selector,
         )
-        return
+        if clicked:
+            return
 
     if scenario_id == "click_to_phone_tracking" or filter_key == "click_phone":
         clicked = await page.evaluate(_CLICK_PHONE_SCRIPT)
