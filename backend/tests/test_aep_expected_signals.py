@@ -140,6 +140,128 @@ def test_gtm_generic_en_is_warn_finding():
     assert "Finding:" in detail
 
 
+def test_runtime_click_beacon_overrides_detected_hover_classification():
+    from core.audit.cdp_slice.runner import (
+        _build_scenario,
+        _metadata_with_runtime_classification,
+    )
+    from core.platform.ids import PLATFORM_AEP_WEBSDK
+
+    beacon = {
+        "url": EDGE,
+        "body": json.dumps(
+            {
+                "events": [
+                    {
+                        "xdm": {
+                            "eventType": "web.webinteraction.linkClicks",
+                            "web": {
+                                "webInteraction": {
+                                    "name": "Learn more",
+                                    "linkClicks": {"value": 1},
+                                }
+                            },
+                        }
+                    }
+                ]
+            }
+        ),
+    }
+    metadata = _metadata_with_runtime_classification(
+        {"tag": "button", "control_label": "Learn more"},
+        detected_key="hover",
+        platform_id=PLATFORM_AEP_WEBSDK,
+        prefer="click",
+        beacon=beacon,
+        status="WARN",
+    )
+    row = _build_scenario(
+        platform_id=PLATFORM_AEP_WEBSDK,
+        page_url="https://example.com/",
+        filter_key="hover",
+        title="Hover - Learn more",
+        category="Interaction Tracking Audit",
+        status="WARN",
+        details="Generic placeholder found.",
+        evidence=[],
+        metadata=metadata,
+    )
+    assert row["interaction_filter_key"] == "button_click"
+    assert row["element_metadata"]["detected_interaction_filter_key"] == "hover"
+    assert row["element_metadata"]["runtime_interaction_filter_key"] == "button_click"
+    assert row["element_metadata"]["final_interaction_filter_key"] == "button_click"
+
+
+def test_runtime_scroll_beacon_overrides_detected_hover_classification():
+    from core.audit.cdp_slice.runner import (
+        _build_scenario,
+        _metadata_with_runtime_classification,
+    )
+    from core.platform.ids import PLATFORM_LAUNCH
+
+    beacon = {
+        "platform": PLATFORM_LAUNCH,
+        "url": "https://example.com/b/ss/rsid/1?pe=lnk_o&pev2=scroll%20percentage&events=event12",
+        "body": "",
+    }
+    metadata = _metadata_with_runtime_classification(
+        {"tag": "div", "control_label": "Sticky panel"},
+        detected_key="hover",
+        platform_id=PLATFORM_LAUNCH,
+        prefer="any",
+        beacon=beacon,
+        status="WARN",
+    )
+    row = _build_scenario(
+        platform_id=PLATFORM_LAUNCH,
+        page_url="https://example.com/",
+        filter_key="hover",
+        title="Hover - Sticky panel",
+        category="Interaction Tracking Audit",
+        status="WARN",
+        details="Generic placeholder found.",
+        evidence=[],
+        metadata=metadata,
+    )
+    assert row["interaction_filter_key"] == "scroll"
+    assert row["element_metadata"]["runtime_interaction_filter_key"] == "scroll"
+
+
+def test_runtime_search_beacon_overrides_detected_text_input_classification():
+    from core.audit.cdp_slice.runner import (
+        _build_scenario,
+        _metadata_with_runtime_classification,
+    )
+    from core.platform.ids import PLATFORM_GTM
+
+    beacon = {
+        "platform": PLATFORM_GTM,
+        "url": "https://www.google-analytics.com/g/collect?v=2&tid=G-X&en=search&ep.search_term=cards",
+        "body": "",
+    }
+    metadata = _metadata_with_runtime_classification(
+        {"tag": "input", "input_type": "search", "control_label": "Search"},
+        detected_key="text_input",
+        platform_id=PLATFORM_GTM,
+        prefer="any",
+        beacon=beacon,
+        status="PASS",
+    )
+    row = _build_scenario(
+        platform_id=PLATFORM_GTM,
+        page_url="https://example.com/",
+        filter_key="text_input",
+        title="Text Input - Search",
+        category="Interaction Tracking Audit",
+        status="PASS",
+        details="GTM beacon observed.",
+        evidence=[],
+        metadata=metadata,
+    )
+    assert row["interaction_filter_key"] == "search"
+    assert row["element_metadata"]["runtime_interaction_filter_key"] == "search"
+
+
 def test_launch_matching_pev2_passes():
     from core.audit.cdp_slice.runner import _generic_platform_verdict
     from core.platform.ids import PLATFORM_LAUNCH

@@ -5403,12 +5403,16 @@ class AdvancedAnalyticsAuditEngine:
             total_scenarios = len(scenarios)
 
             # INFO = N/A / not on page — neutral: exclude from numerator AND denominator
-            # (match AEP engine). All-INFO categories get display credit but no weight.
-            scored = [s for s in scenarios if s.get('status') != 'INFO']
+            # (GTM + Launch + AEP). All-INFO categories get display credit but no weight.
+            scored = [
+                s
+                for s in scenarios
+                if str(s.get("status") or "").strip().upper() != "INFO"
+            ]
             scored_n = len(scored)
             category_points = 0.0
             for scenario in scored:
-                status = scenario.get('status', 'FAIL')
+                status = str(scenario.get("status") or "FAIL").strip().upper()
                 category_points += STATUS_POINTS.get(status, 0.0)
 
             if scored_n:
@@ -5420,11 +5424,31 @@ class AdvancedAnalyticsAuditEngine:
                 category_score = 1.0
                 counts_toward_score = False
 
-            passed = sum(1 for s in scenarios if s.get('status') == 'PASS')
-            warned = sum(1 for s in scenarios if s.get('status') == 'WARN')
-            failed = sum(1 for s in scenarios if s.get('status') == 'FAIL')
-            orphaned = sum(1 for s in scenarios if s.get('status') == 'ORPHAN')
-            info = sum(1 for s in scenarios if s.get('status') == 'INFO')
+            passed = sum(
+                1
+                for s in scenarios
+                if str(s.get("status") or "").strip().upper() == "PASS"
+            )
+            warned = sum(
+                1
+                for s in scenarios
+                if str(s.get("status") or "").strip().upper() == "WARN"
+            )
+            failed = sum(
+                1
+                for s in scenarios
+                if str(s.get("status") or "").strip().upper() == "FAIL"
+            )
+            orphaned = sum(
+                1
+                for s in scenarios
+                if str(s.get("status") or "").strip().upper() == "ORPHAN"
+            )
+            info = sum(
+                1
+                for s in scenarios
+                if str(s.get("status") or "").strip().upper() == "INFO"
+            )
 
             category_scores[category] = {
                 'score': category_score,

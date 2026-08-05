@@ -2,6 +2,9 @@
 
 Default is OFF. Enable with ``AUDIT_DEEP_DURABLE_ORCHESTRATION=1``.
 Does not collide with deploy-recheck Celery in ``core.deploy.recheck_tasks``.
+
+Loads ``backend/.env`` on import so Celery worker/beat pick up ``REDIS_URL``
+without requiring the operator to export variables in the shell.
 """
 
 from __future__ import annotations
@@ -9,7 +12,35 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Dict, Optional
+
+_BACKEND_ROOT = Path(__file__).resolve().parents[2]
+_ENV_LOADED = False
+
+
+def load_backend_dotenv(*, override: bool = False) -> Path:
+    """Load ``backend/.env`` into ``os.environ`` (idempotent).
+
+    ``override=False`` keeps explicitly exported shell vars winning over .env.
+    """
+    global _ENV_LOADED
+    env_path = _BACKEND_ROOT / ".env"
+    try:
+        from dotenv import load_dotenv
+
+        if env_path.is_file():
+            load_dotenv(dotenv_path=env_path, override=override)
+        else:
+            load_dotenv(override=override)
+    except Exception:
+        pass
+    _ENV_LOADED = True
+    return env_path
+
+
+# Ensure Celery app / health / tasks see REDIS_URL and durable flags from .env.
+load_backend_dotenv()
 
 
 QUEUE_ORCHESTRATOR = "audit-orchestrator"
@@ -42,6 +73,25 @@ def _int_env(name: str, default: int) -> int:
 def durable_orchestration_enabled() -> bool:
     """Feature flag — safe default keeps in-process Deep Scan."""
     return _truthy("AUDIT_DEEP_DURABLE_ORCHESTRATION")
+
+
+def schedule_beat_enabled() -> bool:
+    """When true, Celery Beat may run ``audit.sweep_due_schedules`` (default ON)."""
+    return _truthy("AUDIT_SCHEDULE_BEAT_ENABLED", "1")
+
+
+def schedule_api_loop_enabled() -> bool:
+    """FastAPI in-process schedule poller.
+
+    Default ON for backward compatibility. Set ``AUDIT_SCHEDULE_API_LOOP_ENABLED=0``
+    when Celery Beat is the sole timer (recommended with durable workers).
+    """
+    return _truthy("AUDIT_SCHEDULE_API_LOOP_ENABLED", "1")
+
+
+def schedule_beat_interval_seconds() -> int:
+    """How often Beat enqueues a due-schedule sweep (default 30s)."""
+    return _int_env("AUDIT_SCHEDULE_BEAT_SECONDS", 30)
 
 
 def audit_broker_url() -> str:

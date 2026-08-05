@@ -760,15 +760,23 @@ async def startup_scheduler_event():
             logger.exception(f"Database bootstrap failed during startup: {e}")
 
     if not audit_scheduler_available:
-        logger.warning("Audit scheduler is unavailable; scheduled audits will not run.")
-        return
-    try:
-        stop_event = asyncio.Event()
-        app.state.audit_scheduler_stop_event = stop_event
-        app.state.audit_scheduler_task = asyncio.create_task(scheduler_loop(stop_event))
-        logger.info("Audit scheduler started successfully")
-    except Exception as e:
-        logger.exception(f"Failed to start audit scheduler: {e}")
+        logger.warning("Audit scheduler is unavailable; scheduled audits will not run via API loop.")
+    else:
+        from core.jobs.audit_task_config import schedule_api_loop_enabled
+
+        if schedule_api_loop_enabled():
+            try:
+                stop_event = asyncio.Event()
+                app.state.audit_scheduler_stop_event = stop_event
+                app.state.audit_scheduler_task = asyncio.create_task(scheduler_loop(stop_event))
+                logger.info("Audit scheduler API loop started successfully")
+            except Exception as e:
+                logger.exception(f"Failed to start audit scheduler: {e}")
+        else:
+            logger.info(
+                "Audit scheduler API loop disabled (AUDIT_SCHEDULE_API_LOOP_ENABLED=0); "
+                "use Celery Beat audit.sweep_due_schedules for due schedules"
+            )
 
     if durable_orchestration_enabled():
         try:

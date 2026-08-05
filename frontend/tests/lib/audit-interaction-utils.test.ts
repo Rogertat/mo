@@ -17,6 +17,7 @@ import {
   formatTechnicalFixWithDeploymentGuidance,
   findMatchingGoalMetric,
   readGapDetails,
+  resolveRowInteractionFilterKey,
   type GoalMetricSpec,
 } from "../../lib/audit-interaction-utils"
 import { setAuditInteractionFilters } from "../../lib/audit-interaction-filter-config"
@@ -1178,6 +1179,103 @@ describe("audit-interaction-utils", () => {
       "Mistracked"
     )
     expect(enriched.interactionType).toBe("Scroll Depth")
+  })
+
+  it("prefers runtime final interaction filter key over detected hover key", () => {
+    setAuditInteractionFilters({
+      filterKeys: [
+        {
+          key: "button_click",
+          label: "Button click",
+          is_active: true,
+          sort_order: 0,
+        },
+        {
+          key: "hover",
+          label: "Hover",
+          is_active: true,
+          sort_order: 1,
+        },
+      ],
+      scenarioFilterKey: {},
+      scenarioFilterKeyPrefix: {},
+      linkKindFilterKey: {},
+      placementFilterKey: {},
+      interactionKindFilterKey: {},
+      logoHomeRule: {},
+      defaultClickFilterKey: null,
+      filterKeyToIssueTypes: {},
+    })
+
+    const row = {
+      scenario_id: "cdp_aep_websdk_hover_1",
+      category: "Interaction Tracking Audit",
+      status: "WARN",
+      interaction_filter_key: "hover",
+      element_metadata: {
+        detected_interaction_filter_key: "hover",
+        runtime_interaction_filter_key: "button_click",
+        final_interaction_filter_key: "button_click",
+        classification_source: "runtime_beacon_override",
+      },
+    }
+
+    expect(resolveRowInteractionFilterKey(row)).toBe("button_click")
+    expect(
+      enrichAuditRow(row, "https://example.com/page", [], "aep_websdk", "Mistracked")
+        .interactionType
+    ).toBe("Button click")
+  })
+
+  it("adds runtime classification note when beacon overrides hover", () => {
+    setAuditInteractionFilters({
+      filterKeys: [
+        {
+          key: "button_click",
+          label: "Button click",
+          is_active: true,
+          sort_order: 0,
+        },
+        {
+          key: "hover",
+          label: "Hover",
+          is_active: true,
+          sort_order: 1,
+        },
+      ],
+      scenarioFilterKey: {},
+      scenarioFilterKeyPrefix: {},
+      linkKindFilterKey: {},
+      placementFilterKey: {},
+      interactionKindFilterKey: {},
+      logoHomeRule: {},
+      defaultClickFilterKey: null,
+      filterKeyToIssueTypes: {},
+    })
+
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "cdp_aep_websdk_hover_1",
+        scenario_title: "Hover - Learn more",
+        category: "Interaction Tracking Audit",
+        status: "WARN",
+        interaction_filter_key: "hover",
+        element_metadata: {
+          control_label: "Learn more",
+          detected_interaction_filter_key: "hover",
+          runtime_interaction_filter_key: "button_click",
+          final_interaction_filter_key: "button_click",
+          classification_source: "runtime_beacon_override",
+        },
+      },
+      "https://example.com/page",
+      [],
+      "aep_websdk",
+      "Mistracked"
+    )
+
+    expect(enriched.metadata).toContain("Runtime classification: Button click")
+    expect(enriched.metadata).toContain("detected as Hover")
   })
 
   it("enriches audit row with interaction columns", () => {

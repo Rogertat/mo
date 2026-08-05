@@ -106,3 +106,7 @@ backend/experiments/poc/*
 
 backend/experiments/tag_scan_poc/*
 dump.rdb
+backend/celerybeat-schedule.bak
+backend/celerybeat-schedule.dat
+backend/celerybeat-schedule.dir
+docs/domain/*

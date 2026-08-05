@@ -239,7 +239,8 @@ export default function AuditTrendsPage() {
         } catch {
           if (!cancelled) setProjectWebsite("")
         }
-        const res = await AuditApiService.getProjectAudits(selectedProjectId)
+        // Backend default is 50; trends need full history (API max 500).
+        const res = await AuditApiService.getProjectAudits(selectedProjectId, { limit: 500 })
         if (cancelled) return
         setProjectName(res.project_name || `Project ${selectedProjectId}`)
         setAllAudits(Array.isArray(res.audits) ? res.audits : [])
@@ -276,8 +277,13 @@ export default function AuditTrendsPage() {
     const sRaw = toDate(customStart) ?? subMonths(now, 3)
     const eRaw = toDate(customEnd) ?? now
     // Include the full days the user selected (otherwise end date excludes audits later that same day).
-    const s = startOfDay(sRaw)
-    const e = endOfDay(eRaw)
+    let s = startOfDay(sRaw)
+    let e = endOfDay(eRaw)
+    // Inverted custom window → swap so charts never use a nonsense range.
+    if (s.getTime() > e.getTime()) {
+      s = startOfDay(eRaw)
+      e = endOfDay(sRaw)
+    }
     return { start: s, end: e }
   }, [preset, customStart, customEnd])
 
@@ -380,6 +386,18 @@ export default function AuditTrendsPage() {
   }, [johariTrendRows])
 
   const hasProject = selectedProjectId != null
+  const projectOptions = React.useMemo(() => {
+    const opts = uniqueProjectOptions(projects)
+    if (selectedProjectId == null) return opts
+    if (opts.some((o) => o.id === selectedProjectId)) return opts
+    // Deep-linked id may have been collapsed by name+domain dedupe — keep it selectable.
+    const fromList = projects.find((p) => Number(p.id) === selectedProjectId)
+    const label =
+      (fromList && (fromList.title || fromList.project_name)) ||
+      projectName ||
+      `Project ${selectedProjectId}`
+    return [{ id: selectedProjectId, label: String(label) }, ...opts]
+  }, [projects, selectedProjectId, projectName])
 
   const metricCardClass =
     "h-[106px] w-[213px] shrink-0 overflow-hidden rounded-lg border border-gray-200 bg-white p-0 shadow-md hover:translate-y-0 hover:border-gray-200 hover:shadow-md"
@@ -387,12 +405,12 @@ export default function AuditTrendsPage() {
   return (
     <div className="flex min-h-0 flex-col p-4 md:p-8">
       <div className="shrink-0 space-y-4">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => navigate(-1)}>
             <ArrowLeft className="mr-2 h-4 w-4" />
             Back
           </Button>
-          <div>
+          <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-xl md:text-2xl font-bold tracking-tight flex items-center gap-2">
                 <FileBarChart className="h-6 w-6 shrink-0 text-muted-foreground" aria-hidden />
@@ -401,7 +419,7 @@ export default function AuditTrendsPage() {
             </div>
             <p className="text-sm text-gray-600">
               {!hasProject
-                ? "Open Periodic Analysis from a project's Audit Results page."
+                ? "Select a project to view trends, or open Periodic Analysis from Audit Results."
                 : loading
                   ? "Loading periodic analysis…"
                   : projectWebsite
@@ -416,8 +434,26 @@ export default function AuditTrendsPage() {
                           {projectWebsite}
                         </a>
                       )
-                    : "—"}
+                    : projectName || "—"}
             </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <label htmlFor="audit-trends-project" className="sr-only">
+              Project
+            </label>
+            <select
+              id="audit-trends-project"
+              className="h-9 max-w-[min(100vw-2rem,22rem)] rounded-md border border-gray-200 bg-white px-3 text-sm"
+              value={selectedProjectId != null ? String(selectedProjectId) : "__none__"}
+              onChange={(e) => handleProjectSelect(e.target.value)}
+            >
+              <option value="__none__">Select a project…</option>
+              {projectOptions.map((o) => (
+                <option key={o.id} value={String(o.id)}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
 
@@ -469,7 +505,7 @@ export default function AuditTrendsPage() {
         {!hasProject ? (
           <div className="flex min-h-[12rem] items-center justify-center rounded-lg border border-dashed border-gray-200 bg-muted/20 px-4 py-10">
             <p className="text-center text-sm text-gray-500">
-              Periodic Analysis is available per project. Open a project's Audit Results and click “Periodic Analysis”.
+              Choose a project above, or open a project’s Audit Results and click “Periodic Analysis”.
             </p>
           </div>
         ) : null}

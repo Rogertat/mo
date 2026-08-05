@@ -3,6 +3,7 @@
 > **Audience:** Product, architecture, backend, frontend, QA  
 > **Scope:** Tag Scan, Page Scan, and Deep Scan  
 > **Sources:** Merged from [`TAG_SCAN_SYSTEM_ANALYSIS.md`](./TAG_SCAN_SYSTEM_ANALYSIS.md) and [`DEEP_AND_PAGE_SCAN_FLOW.md`](./DEEP_AND_PAGE_SCAN_FLOW.md); also [`cdp-scan-contract.md`](./cdp-scan-contract.md), `backend/core/audit/tag_scan/`  
+> **Scheduled runs + Celery/Redis:** [`AUDIT_SCHEDULER_CELERY_REDIS.md`](./AUDIT_SCHEDULER_CELERY_REDIS.md)  
 > **Status:** Design + implementation aligned (Tag Scan TS-0 → TS-7 shipped; Page/Deep share CDP page executor)
 
 ---

@@ -268,8 +268,13 @@ flowchart LR
 
 1. User or operator defines schedule entries (one-time or interval).
 2. Due schedules trigger audit execution when scheduler integration is
-   active.
+   active (`backend/core/audit/scheduler.py` polls `AuditScheduleDB`
+   every 30s in the API process).
 3. `last_run_at`, `next_run_at`, and run status persist for operations.
+4. Durable Deep/Page work (when `AUDIT_DEEP_DURABLE_ORCHESTRATION` is on)
+   is executed by Celery workers via Redis after `ScanRouter` admission —
+   not by Celery Beat. See
+   [AUDIT_SCHEDULER_CELERY_REDIS.md](../v2/AUDIT_SCHEDULER_CELERY_REDIS.md).
 
 ---
 
