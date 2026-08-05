@@ -759,11 +759,15 @@ def _merge_gtm_click_selectors(
     incoming: List[str],
 ) -> List[str]:
     """Union CSS selectors so sequential heals for the same event do not wipe prior ones."""
+    from core.heal.launch.core.launch_rule_scope import is_audit_stamp_selector
+
     merged: List[str] = []
     for group in (existing or [], incoming or []):
         for item in group:
             selector = str(item or "").strip()
-            if selector and selector not in merged:
+            if not selector or is_audit_stamp_selector(selector):
+                continue
+            if selector not in merged:
                 merged.append(selector)
     return merged
 

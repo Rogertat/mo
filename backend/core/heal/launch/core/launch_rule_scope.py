@@ -39,6 +39,130 @@ def element_selector_is_weak(element: Optional[Dict[str, Any]] = None) -> bool:
     return source == "position"
 
 
+_AUDIT_STAMP_ATTR = "data-cdp-audit-btn"
+_DYNAMIC_CLASS_TOKENS = frozenset(
+    {
+        "visible",
+        "animate-on-scroll",
+        "active",
+        "show",
+        "hidden",
+        "open",
+        "closed",
+        "collapsed",
+        "expanded",
+    }
+)
+
+_PLACEMENT_TOKENS = frozenset(
+    {
+        "header_nav",
+        "footer",
+        "body",
+        "hero_banner",
+        "card_listing",
+        "sidebar",
+        "sticky_bar",
+        "carousel",
+        "header",
+        "nav",
+        "main",
+    }
+)
+
+
+def _looks_like_css_selector(value: str) -> bool:
+    text = str(value or "").strip()
+    if not text or text.lower() in _PLACEMENT_TOKENS:
+        return False
+    return any(ch in text for ch in ".#[:> ") or text.lower().startswith(
+        ("a[", "button", "input", "div", "span", "li")
+    )
+
+
+def is_audit_stamp_selector(selector: str) -> bool:
+    """True when selector targets a temporary CDP audit stamp (not live DOM)."""
+    text = str(selector or "").strip().lower()
+    return _AUDIT_STAMP_ATTR in text
+
+
+def _css_attr_value(value: str) -> str:
+    return str(value or "").replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _stable_class_tokens(element: Dict[str, Any]) -> List[str]:
+    raw = str(element.get("class_name") or element.get("class") or "").strip()
+    if not raw:
+        return []
+    tokens: List[str] = []
+    for part in raw.split():
+        token = str(part or "").strip()
+        if not token or token in _DYNAMIC_CLASS_TOKENS:
+            continue
+        if token not in tokens:
+            tokens.append(token)
+        if len(tokens) >= 3:
+            break
+    return tokens
+
+
+def resolve_production_selectors_from_element(
+    element: Optional[Dict[str, Any]] = None,
+) -> List[str]:
+    """
+    Build CSS selectors that exist on the live site from audit ``element_metadata``.
+
+    Used when the stored selector is an audit-only ``data-cdp-audit-btn`` stamp.
+    """
+    element = element or {}
+    selectors: List[str] = []
+    tag = str(element.get("tag") or element.get("tag_name") or "a").strip().lower()
+    if not tag:
+        tag = "a"
+
+    href = str(element.get("href") or "").strip()
+    if tag == "a" and href and href not in {"#", "#top"}:
+        href_sel = f'a[href="{_css_attr_value(href)}"]'
+        if href_sel not in selectors:
+            selectors.append(href_sel)
+
+    for label_key in ("aria_label", "title", "control_label", "text"):
+        label = str(element.get(label_key) or "").strip()
+        if not label or len(label) > 120:
+            continue
+        for attr in ("aria-label", "title"):
+            attr_sel = f'{tag}[{attr}="{_css_attr_value(label)}"]'
+            if attr_sel not in selectors:
+                selectors.append(attr_sel)
+        break
+
+    classes = _stable_class_tokens(element)
+    if classes:
+        class_sel = tag + "." + ".".join(classes)
+        if class_sel not in selectors:
+            selectors.append(class_sel)
+        parent = str(element.get("parent_container") or "").strip().lower()
+        placement = str(element.get("placement_id") or "").strip().lower()
+        landmark = parent
+        if not landmark or landmark in {"body", "div", "span"}:
+            landmark = placement if placement not in _PLACEMENT_TOKENS else ""
+        if landmark and classes:
+            scoped = f"{landmark} {tag}.{classes[0]}"
+            if scoped not in selectors:
+                selectors.append(scoped)
+
+    stored = str(element.get("selector") or "").strip()
+    if (
+        stored
+        and _looks_like_css_selector(stored)
+        and not is_audit_stamp_selector(stored)
+    ):
+        if stored not in selectors:
+            selectors.insert(0, stored)
+
+    return selectors
+
+
 def should_stamp_scoped_element_selector(
     interaction_filter_key: str,
     element: Optional[Dict[str, Any]] = None,
@@ -84,39 +208,22 @@ def resolve_element_selector_for_heal(
 
     selector = str(element.get("selector") or "").strip()
     if selector and _looks_like_css_selector(selector):
-        return selector
+        if not is_audit_stamp_selector(selector):
+            return selector
+        production = resolve_production_selectors_from_element(element)
+        if production:
+            return ", ".join(production)
+        return ""
+
+    production = resolve_production_selectors_from_element(element)
+    if production:
+        return ", ".join(production)
 
     # Legacy callers sometimes stuffed a CSS selector into placement_id.
     placement = str(element.get("placement_id") or "").strip()
     if placement and _looks_like_css_selector(placement):
         return placement
     return ""
-
-
-_PLACEMENT_TOKENS = frozenset(
-    {
-        "header_nav",
-        "footer",
-        "body",
-        "hero_banner",
-        "card_listing",
-        "sidebar",
-        "sticky_bar",
-        "carousel",
-        "header",
-        "nav",
-        "main",
-    }
-)
-
-
-def _looks_like_css_selector(value: str) -> bool:
-    text = str(value or "").strip()
-    if not text or text.lower() in _PLACEMENT_TOKENS:
-        return False
-    return any(ch in text for ch in ".#[:> ") or text.lower().startswith(
-        ("a[", "button", "input", "div", "span", "li")
-    )
 
 
 def _site_category_fields_from_expected(
@@ -505,8 +612,10 @@ __all__ = [
     "contract_prohibits_extra_payload_fields",
     "collect_heal_selector_warnings",
     "element_selector_is_weak",
+    "is_audit_stamp_selector",
     "is_family_scoped_filter_key",
     "resolve_element_selector_for_heal",
+    "resolve_production_selectors_from_element",
     "rule_deploy_action_summary",
     "should_stamp_scoped_element_selector",
     "stamp_heal_rule_scope_on_metric",

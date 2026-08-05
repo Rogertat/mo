@@ -344,6 +344,18 @@ def test_gtm_click_source_merges_prior_selectors_across_heals():
     merged = _merge_gtm_click_selectors(prior, second_incoming)
     assert merged == ["a.hero-cta", 'a[href="#apply"]', ".back-to-top", 'a[href="#"]']
 
+    # Audit-only stamps from older deploys are dropped during merge.
+    stamped_html = _gtm_click_source_html(
+        "cta_click",
+        ['[data-cdp-audit-btn="button_click:18"]', ".back-to-top"],
+    )
+    stamped_prior = _extract_selectors_from_click_source_html(stamped_html)
+    merged_clean = _merge_gtm_click_selectors(
+        stamped_prior,
+        ['a[href="/articles"]'],
+    )
+    assert merged_clean == [".back-to-top", 'a[href="/articles"]']
+
     # Re-merge is idempotent (no duplicates).
     assert _merge_gtm_click_selectors(merged, ["a.hero-cta", ".back-to-top"]) == merged
 
@@ -356,6 +368,33 @@ def test_gtm_click_source_merges_prior_selectors_across_heals():
         "a.hero-cta",
         'a[href="#apply"]',
     ]
+
+
+def test_gtm_click_source_replaces_cdp_audit_stamp_with_stable_selector():
+    from core.platform.gtm.heal_executor import _collect_gtm_click_inject_specs
+
+    heal_rows = [
+        {
+            "expected_contract": {
+                "datalayer_event_name": "cta_click",
+                "interaction_filter_key": "button_click",
+            },
+            "element_metadata": {
+                "tag": "a",
+                "href": "/articles",
+                "text": "View all articles",
+                "selector": "[data-cdp-audit-btn='button_click:18']",
+                "selector_source": "cdp_stamp",
+            },
+        }
+    ]
+    specs = _collect_gtm_click_inject_specs(
+        heal_rows,
+        [{"event_name": "cta_click", "parameters": {"link_text": "link_text"}}],
+    )
+    assert len(specs) == 1
+    assert "[data-cdp-audit-btn" not in " ".join(specs[0]["selectors"])
+    assert 'a[href="/articles"]' in specs[0]["selectors"]
 
 
 def test_build_gtm_event_definitions_from_heal_rows_scroll_fallback_event_name():

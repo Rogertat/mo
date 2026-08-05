@@ -437,12 +437,32 @@ def _default_heal_gap_code_for_row(row: Dict[str, Any]) -> Optional[str]:
 
 def _ensure_cdp_selector_metadata(row: Dict[str, Any]) -> Dict[str, Any]:
     """Backfill heal CSS selector metadata for CDP audit rows."""
+    from core.heal.launch.core.launch_rule_scope import (
+        is_audit_stamp_selector,
+        resolve_production_selectors_from_element,
+    )
+
     meta = row.get("element_metadata")
     if not isinstance(meta, dict):
         return row
     enriched = dict(row)
     element = dict(meta)
     selector = str(element.get("selector") or "").strip()
+    if selector and is_audit_stamp_selector(selector):
+        production = resolve_production_selectors_from_element(element)
+        if production:
+            element["selector"] = production[0]
+            element["selector_unique"] = len(production) == 1
+            element["selector_source"] = "production_fallback"
+            if len(production) > 1:
+                element["selector_candidates"] = production
+            enriched["element_metadata"] = element
+            return enriched
+        element.pop("selector", None)
+        element.pop("selector_unique", None)
+        enriched["element_metadata"] = element
+        selector = ""
+
     if selector:
         if element.get("selector_unique") is None and str(
             element.get("engine") or ""

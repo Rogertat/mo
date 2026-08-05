@@ -143,3 +143,39 @@ def test_extract_condition_source_from_components():
         }
     ]
     assert extract_condition_source_from_components(components) == "return true;"
+
+
+def test_resolve_element_selector_uses_href_when_audit_stamp_present():
+    element = {
+        "tag": "a",
+        "href": "/articles",
+        "text": "View all articles",
+        "selector": "[data-cdp-audit-btn='button_click:18']",
+    }
+    resolved = resolve_element_selector_for_heal("button_click", element)
+    assert "[data-cdp-audit-btn" not in resolved
+    assert 'a[href="/articles"]' in resolved
+
+
+def test_resolve_production_selectors_from_button_metadata():
+    from core.heal.launch.core.launch_rule_scope import (
+        is_audit_stamp_selector,
+        resolve_production_selectors_from_element,
+    )
+
+    assert is_audit_stamp_selector("[data-cdp-audit-btn='card_click:2']")
+    assert not is_audit_stamp_selector("a.hero-cta")
+
+    selectors = resolve_production_selectors_from_element(
+        {
+            "tag": "button",
+            "text": "View all articles",
+            "class_name": "btn view-all visible",
+            "placement_id": "card_listing",
+        }
+    )
+    assert 'button[aria-label="View all articles"]' in selectors
+    assert "button.btn.view-all" in selectors
+    # placement_id tokens (e.g. card_listing) are semantic, not live CSS — no landmark scope.
+    assert not any("card_listing" in s for s in selectors)
+
