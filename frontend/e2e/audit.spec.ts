@@ -1375,3 +1375,501 @@ test.describe("Audit C — Progress", () => {
     })
   })
 })
+
+/* -------------------------------------------------------------------------- */
+/* Audit D — Results (single platform)                                        */
+/* -------------------------------------------------------------------------- */
+
+type ResultsMockMode = "completed" | "live" | "tag_draft" | "page_partial"
+
+type ResultsMockOptions = {
+  mode?: ResultsMockMode
+  /** When false, platform-status reports disconnected (Connect before Heal). */
+  deployConnected?: boolean
+}
+
+async function installAuditResultsMocks(page: Page, options: ResultsMockOptions = {}) {
+  await mockVendorApis(page)
+  const mode = options.mode ?? "completed"
+  const deployConnected = options.deployConnected ?? true
+
+  const state = {
+    scenarioPolls: 0,
+    draftSaveCalls: 0,
+    lastDraftBody: null as unknown,
+  }
+
+  const projectId = 101
+  const auditId =
+    mode === "tag_draft" ? 91 : mode === "page_partial" ? 88 : mode === "live" ? 1003 : 1001
+  const sessionId =
+    mode === "tag_draft"
+      ? "sess-tag-draft-91"
+      : mode === "page_partial"
+        ? "sess-page-partial-88"
+        : mode === "live"
+          ? "sess-running-103"
+          : "sess-results-1001"
+
+  const baseScenarios = [
+    {
+      id: 1,
+      audit_id: auditId,
+      scenario_id: "page_load",
+      scenario_title: "Page Load Tracking",
+      category: "Interaction Tracking Audit",
+      status: "PASS",
+      url: "https://results.example.com/",
+      evidence: {},
+      recommendation: "",
+    },
+    {
+      id: 2,
+      audit_id: auditId,
+      scenario_id: "click_fail",
+      scenario_title: "Click Tracking Missing",
+      category: "Interaction Tracking Audit",
+      status: "FAIL",
+      url: "https://results.example.com/",
+      evidence: {},
+      recommendation: "Add click tracking",
+    },
+    {
+      id: 3,
+      audit_id: auditId,
+      scenario_id: "form_warn",
+      scenario_title: "Form Submit Mistracked",
+      category: "Interaction Tracking Audit",
+      status: "WARN",
+      url: "https://results.example.com/about",
+      evidence: {},
+      recommendation: "",
+    },
+  ]
+
+  const buildAudit = () => {
+    const finished = mode !== "live"
+    const polls = state.scenarioPolls
+    const completedUrls = mode === "live" ? (polls >= 2 ? 2 : 1) : 2
+    const overall =
+      mode === "live" ? "RUNNING" : mode === "tag_draft" || mode === "page_partial" ? "COMPLETED" : "PASS"
+
+    const technical: Record<string, unknown> = {
+      audit_type: mode === "tag_draft" ? "launch" : "gtm",
+      scan_type:
+        mode === "tag_draft" ? "tag_scan" : mode === "page_partial" ? "page_scan" : "page_scan",
+    }
+
+    if (mode === "tag_draft") {
+      technical.tag_scan = {
+        mapping: { platform: "launch", items: [] },
+        draft_blueprint: {
+          project_title: "Completed Site",
+          goals: [{ goal_id: -1, goal_name: "Draft from Tag Scan", metrics: [{ name: "pageView" }] }],
+          draft_meta: { metric_count: 2 },
+        },
+      }
+    }
+
+    if (mode === "page_partial") {
+      technical.requested_urls = [
+        "https://results.example.com/",
+        "https://results.example.com/about",
+      ]
+      technical.successful_urls = ["https://results.example.com/"]
+      technical.failed_urls = ["https://results.example.com/about"]
+    }
+
+    return {
+      id: auditId,
+      audit_session_id: sessionId,
+      project_id: projectId,
+      url: "https://results.example.com/",
+      overall_status: overall,
+      status: finished ? "COMPLETED" : "RUNNING",
+      health_score: 72,
+      total_scenarios: baseScenarios.length,
+      passed_scenarios: 1,
+      failed_scenarios: 1,
+      warning_scenarios: 1,
+      created_date: "2026-08-05T10:00:00+00:00",
+      recommendations: [],
+      evidence_summary: {
+        scan_type: technical.scan_type,
+        completeness_status: mode === "page_partial" || mode === "tag_draft" ? "partial" : "complete",
+        validation_status: mode === "tag_draft" ? "issues_found" : "not_run",
+        validation_issue_count: mode === "tag_draft" ? 1 : 0,
+        completed_urls: completedUrls,
+        total_urls: 2,
+        total_pages_scanned: completedUrls,
+        scanning_time: "2s",
+        total_issues_found: 2,
+        category_scores: { "Interaction Tracking Audit": 72 },
+        tag_scan_disclaimer:
+          mode === "tag_draft"
+            ? "Configuration assessment only — does not prove tags fired on live pages."
+            : undefined,
+        page_scan_disclaimer:
+          mode === "page_partial"
+            ? "Runtime browser assessment of the pages you selected only."
+            : undefined,
+        coverage_summary:
+          mode === "tag_draft"
+            ? {
+                scan_type: "tag_scan",
+                completeness_status: "partial",
+                draft_metric_count: 2,
+              }
+            : mode === "page_partial"
+              ? {
+                  scan_type: "page_scan",
+                  completeness_status: "partial",
+                  urls_declared: 2,
+                  urls_checked: 1,
+                  urls_failed: 1,
+                }
+              : undefined,
+      },
+      technical_details: technical,
+    }
+  }
+
+  const scenariosForPoll = () => {
+    state.scenarioPolls += 1
+    if (mode === "live" && state.scenarioPolls < 2) {
+      return [baseScenarios[0]]
+    }
+    if (mode === "page_partial") {
+      return [baseScenarios[0]]
+    }
+    if (mode === "tag_draft") {
+      return [
+        {
+          ...baseScenarios[0],
+          category: "Tag Scan",
+          scenario_id: "tag_mapped",
+          scenario_title: "Mapped XDR item",
+        },
+        {
+          ...baseScenarios[1],
+          category: "Tag Scan",
+          scenario_id: "tag_missing",
+          scenario_title: "Missing XDR item",
+          status: "FAIL",
+        },
+      ]
+    }
+    return baseScenarios
+  }
+
+  const apiHandler = async (route: Route) => {
+    const req = route.request()
+    const method = req.method()
+    const url = new URL(req.url())
+    const path = url.pathname
+
+    if (path.includes(".") && !path.includes("/api/")) {
+      return route.continue()
+    }
+
+    if (path.includes("/audit/interaction-filters") && method === "GET") {
+      return fulfill(route, INTERACTION_FILTERS_PAYLOAD)
+    }
+
+    if (path.includes("/configuration/integrations/platform-status") && method === "GET") {
+      return fulfill(route, {
+        platforms: {
+          gtm: {
+            integration: "gtm",
+            connected: deployConnected,
+            status: deployConnected ? "connected" : "disconnected",
+          },
+          adobe_launch: {
+            integration: "adobe_launch",
+            connected: deployConnected,
+            status: deployConnected ? "connected" : "disconnected",
+          },
+          adobe_experience_platform: {
+            integration: "adobe_experience_platform",
+            connected: false,
+            status: "disconnected",
+          },
+        },
+      })
+    }
+
+    if (path.includes("/autotag/by-project/") && method === "GET") {
+      if (!deployConnected) {
+        return fulfill(route, { detail: "not found" }, 404)
+      }
+      return fulfill(route, {
+        project_id: projectId,
+        configurations: [
+          {
+            id: 9,
+            implementation_id: "gtm_impl_e2e",
+            auto_tag_schema_details: { gtm_account_id: "1", gtm_container_id: "GTM-E2E" },
+          },
+        ],
+      })
+    }
+
+    if (path.includes("/complete-details/from-tag-scan-draft") && method === "POST") {
+      state.draftSaveCalls += 1
+      state.lastDraftBody = req.postDataJSON()
+      return fulfill(route, {
+        message: "Tag Scan draft blueprint saved as project complete details",
+        project_id: projectId,
+        goals_count: 1,
+        metrics_count: 2,
+        xdr_status_updated: true,
+        source: "tag_scan_draft",
+      })
+    }
+
+    if (path.includes("/analytics-presence-audit/dashboard") && method === "GET") {
+      return fulfill(route, {
+        count: 1,
+        total_records: 1,
+        total_pages: 1,
+        page: 1,
+        page_size: 10,
+        projects: [
+          {
+            id: projectId,
+            title: "Completed Site",
+            project_name: "Completed Site",
+            project_domain_url: "https://results.example.com/",
+            project_analytics_tool: "Google Tag Manager",
+            project_detected_tools: "Google Tag Manager",
+            created_date: "2026-07-01T10:00:00+00:00",
+            audits: [buildAudit()],
+          },
+        ],
+        summary: {
+          completed: 1,
+          completed_this_month: 1,
+          yet_to_start: 0,
+          cancelled: 0,
+          cancelled_this_quarter: 0,
+          action_needed: 0,
+        },
+      })
+    }
+
+    if ((path === "/api/projects" || path.endsWith("/projects")) && method === "GET") {
+      return fulfill(route, {
+        projects: [
+          {
+            id: projectId,
+            title: "Completed Site",
+            project_name: "Completed Site",
+            project_domain_url: "https://results.example.com/",
+            project_analytics_tool: "Google Tag Manager",
+            project_detected_tools: "Google Tag Manager",
+            created_date: "2026-07-01T10:00:00+00:00",
+            audits: [],
+          },
+        ],
+        count: 1,
+      })
+    }
+
+    if (/\/projects\/\d+$/.test(path) && method === "GET") {
+      return fulfill(route, {
+        id: projectId,
+        title: "Completed Site",
+        project_domain_url: "https://results.example.com/",
+      })
+    }
+
+    if (path.includes("/analytics-presence-audit/by-id/") && method === "GET") {
+      return fulfill(route, buildAudit())
+    }
+
+    if (/\/analytics-presence-audit\/[^/]+\/scenarios$/.test(path) && method === "GET") {
+      return fulfill(route, scenariosForPoll())
+    }
+
+    if (/\/analytics-presence-audit\/[^/]+\/(status|logs)$/.test(path) && method === "GET") {
+      if (path.endsWith("/logs")) {
+        return fulfill(route, { logs: [{ message: "live", timestamp: new Date().toISOString() }] })
+      }
+      return fulfill(route, {
+        status: mode === "live" ? "RUNNING" : "COMPLETED",
+        progress_percentage: mode === "live" ? 50 : 100,
+        current_activity: mode === "live" ? "Auditing" : "Completed",
+      })
+    }
+
+    if (/\/analytics-presence-audit\/[^/?]+$/.test(path) && method === "GET") {
+      return fulfill(route, buildAudit())
+    }
+
+    if (path.includes("/heal/interaction-mappings")) {
+      return fulfill(route, {
+        issue_type_to_interaction: {},
+        path_roots_by_interaction: {},
+      })
+    }
+
+    return fulfill(route, { ok: true })
+  }
+
+  await page.route("http://localhost:8000/api/**", apiHandler)
+  await page.route("http://127.0.0.1:8000/api/**", apiHandler)
+  await page.route("http://localhost:8000/**", apiHandler)
+  await page.route("http://127.0.0.1:8000/**", apiHandler)
+
+  return { state, projectId, auditId, sessionId }
+}
+
+async function openCompletedResults(
+  page: Page,
+  options: ResultsMockOptions = {}
+) {
+  await seedAuth(page)
+  const ctx = await installAuditResultsMocks(page, { mode: "completed", ...options })
+  await page.goto(
+    `/audit?projectId=${ctx.projectId}&auditId=${ctx.auditId}&auditSessionId=${ctx.sessionId}&skipLoading=true`
+  )
+  await expect(page.getByRole("button", { name: /Back to Dashboard/i })).toBeVisible({
+    timeout: 45_000,
+  })
+  await expect(page.getByText(/Error Loading Results/i)).toHaveCount(0)
+  return ctx
+}
+
+test.describe("Audit D — Results", () => {
+  test("live Results refreshes new scenarios without full page reload", async ({ page }) => {
+    await seedAuthWithActiveSession(page, {
+      auditSessionId: "sess-running-103",
+      auditId: 1003,
+      projectId: 101,
+      overall_status: "RUNNING",
+      auditType: "gtm",
+    })
+    await installAuditResultsMocks(page, { mode: "live" })
+
+    await page.goto("/audit")
+    await expect(page.getByLabel("Audit page progress")).toBeVisible({ timeout: 30_000 })
+    await page.getByRole("button", { name: /^Live Result$/i }).click()
+
+    await expect(page.getByText(/Live results — audit still running/i)).toBeVisible({
+      timeout: 30_000,
+    })
+
+    // First poll(s) expose a single scenario; later polls add FAIL/WARN rows.
+    await expect(page.getByText(/\d+ scenario\(s\)/i).first()).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByRole("row").filter({ hasText: "Dark Data" })).toBeVisible({
+      timeout: 25_000,
+    })
+    await expect(page.getByRole("row").filter({ hasText: "Mistracked" })).toBeVisible()
+    await expect(page.getByText(/\d+ of \d+ pages completed/i)).toBeVisible()
+    await expect(page).not.toHaveURL(/skipLoading=true/)
+  })
+
+  test("filter panel AND filters and Clear resets the visible set", async ({ page }) => {
+    await openCompletedResults(page)
+
+    await expect(page.getByText("Filter Results")).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByRole("row").filter({ hasText: "Accurate" })).toBeVisible()
+    await expect(page.getByRole("row").filter({ hasText: "Dark Data" })).toBeVisible()
+    await expect(page.getByRole("row").filter({ hasText: "Mistracked" })).toBeVisible()
+
+    await page.getByRole("combobox").filter({ hasText: "All issue types" }).click()
+    await page.getByRole("option", { name: /^Dark Data$/i }).click()
+
+    await expect(page.getByRole("row").filter({ hasText: "Dark Data" })).toBeVisible()
+    await expect(page.getByRole("row").filter({ hasText: "Accurate" })).toHaveCount(0)
+    await expect(page.getByRole("row").filter({ hasText: "Mistracked" })).toHaveCount(0)
+
+    await page.getByRole("button", { name: /Clear filters/i }).click()
+    await expect(page.getByRole("row").filter({ hasText: "Accurate" })).toBeVisible()
+    await expect(page.getByRole("row").filter({ hasText: "Dark Data" })).toBeVisible()
+    await expect(page.getByRole("row").filter({ hasText: "Mistracked" })).toBeVisible()
+  })
+
+  test("Select All applies to filtered healable rows only", async ({ page }) => {
+    await openCompletedResults(page, { deployConnected: true })
+
+    await page.getByRole("combobox").filter({ hasText: "All issue types" }).click()
+    await page.getByRole("option", { name: /^Dark Data$/i }).click()
+    await expect(page.getByRole("row").filter({ hasText: "Dark Data" })).toBeVisible()
+    await expect(page.getByRole("row").filter({ hasText: "Accurate" })).toHaveCount(0)
+
+    const selectAll = page.getByRole("button", { name: /^Select All$/i })
+    await expect(selectAll).toBeVisible({ timeout: 15_000 })
+    await selectAll.click()
+    await expect(page.getByRole("button", { name: /^Deselect All$/i })).toBeVisible()
+
+    // Filtered Dark Data row can heal once selected.
+    const darkRow = page.getByRole("row").filter({ hasText: "Dark Data" })
+    await expect(darkRow.getByRole("button", { name: /^Heal Now$/i })).toBeEnabled()
+  })
+
+  test("Save draft blueprint persists Tag Scan draft and confirms success", async ({ page }) => {
+    await seedAuth(page)
+    const ctx = await installAuditResultsMocks(page, { mode: "tag_draft" })
+    await page.goto(
+      `/audit?projectId=${ctx.projectId}&auditId=${ctx.auditId}&auditSessionId=${ctx.sessionId}&skipLoading=true`
+    )
+
+    await expect(page.getByRole("button", { name: /Save draft blueprint/i })).toBeVisible({
+      timeout: 45_000,
+    })
+    await page.getByRole("button", { name: /Save draft blueprint/i }).click()
+
+    await expect(page.getByText(/Draft blueprint saved/i)).toBeVisible({ timeout: 15_000 })
+    expect(ctx.state.draftSaveCalls).toBe(1)
+    const body = ctx.state.lastDraftBody as Record<string, unknown>
+    expect(body.audit_id).toBe(ctx.auditId)
+    expect(body.draft_blueprint).toBeTruthy()
+  })
+
+  test("partial download exports currently loaded results only", async ({ page }) => {
+    await seedAuth(page)
+    const ctx = await installAuditResultsMocks(page, { mode: "page_partial" })
+    await page.goto(
+      `/audit?projectId=${ctx.projectId}&auditId=${ctx.auditId}&auditSessionId=${ctx.sessionId}&skipLoading=true`
+    )
+
+    await expect(page.getByRole("button", { name: /Download partial results/i })).toBeVisible({
+      timeout: 45_000,
+    })
+    const downloadPromise = page.waitForEvent("download", { timeout: 20_000 })
+    await page.getByRole("button", { name: /Download partial results/i }).click()
+    const download = await downloadPromise
+    expect(download.suggestedFilename()).toMatch(/partial\.csv$/i)
+  })
+
+  test("Connect is offered before Heal when platform credentials are missing", async ({
+    page,
+  }) => {
+    await openCompletedResults(page, { deployConnected: false })
+
+    await expect(
+      page.getByText(/Connect .+ under Configuration → App Integrations to enable Auto Heal/i)
+    ).toBeVisible({ timeout: 30_000 })
+    await expect(
+      page.getByRole("button", { name: /Connect .+ in App Integrations/i })
+    ).toBeVisible()
+
+    // Bulk Select All carries the connect gate title when credentials are missing.
+    await expect(page.getByRole("button", { name: /^Select All$/i })).toHaveAttribute(
+      "title",
+      /Connect .+ to enable Auto Heal/i
+    )
+  })
+
+  test("Back to Dashboard clears live mode and shows refreshed dashboard", async ({ page }) => {
+    await openCompletedResults(page)
+
+    await page.getByRole("button", { name: /Back to Dashboard/i }).click()
+    await expect(page).toHaveURL(/\/audit\/?$/, { timeout: 15_000 })
+    await expect(page.getByRole("heading", { name: "Audit Dashboard" })).toBeVisible({
+      timeout: 30_000,
+    })
+    await expect(page.getByText(/Live results — audit still running/i)).toHaveCount(0)
+  })
+})
