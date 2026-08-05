@@ -22,8 +22,7 @@ export function LayoutWrapper({ children }: LayoutWrapperProps) {
   const [passwordSaving, setPasswordSaving] = useState(false)
   const [passwordSuccessOpen, setPasswordSuccessOpen] = useState(false)
 
-  // Prevent back navigation to login page for authenticated users
-  // Hook is called unconditionally (React rules), but only active on non-login pages
+  // Block Browser Back onto login/signup while authenticated; allow normal in-app history
   usePreventBackNavigation('/')
 
   useEffect(() => {
