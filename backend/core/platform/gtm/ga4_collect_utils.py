@@ -39,6 +39,22 @@ GTM_CLICK_INTERACTION_FILTER_KEYS = frozenset(
     }
 )
 
+# Authentication family: click-shaped heals (login submit, OTP verify, etc.).
+GTM_AUTH_INTERACTION_FILTER_KEYS = frozenset(
+    {
+        "login",
+        "signup",
+        "password_toggle",
+        "otp_verification",
+        "forgot_password",
+        "social_login",
+    }
+)
+
+GTM_INJECT_INTERACTION_FILTER_KEYS = (
+    GTM_CLICK_INTERACTION_FILTER_KEYS | GTM_AUTH_INTERACTION_FILTER_KEYS
+)
+
 GA4_CTA_LINK_PROOF_EVENT_NAMES = frozenset(
     {
         "custom_link",
@@ -205,6 +221,14 @@ def gtm_click_proofs_are_outbound_exit_only(pushes: List[Dict[str, Any]]) -> boo
 
 def is_gtm_click_interaction_filter_key(filter_key: str) -> bool:
     return str(filter_key or "").strip().lower() in GTM_CLICK_INTERACTION_FILTER_KEYS
+
+
+def is_gtm_auth_interaction_filter_key(filter_key: str) -> bool:
+    return str(filter_key or "").strip().lower() in GTM_AUTH_INTERACTION_FILTER_KEYS
+
+
+def is_gtm_inject_interaction_filter_key(filter_key: str) -> bool:
+    return str(filter_key or "").strip().lower() in GTM_INJECT_INTERACTION_FILTER_KEYS
 
 
 def is_ga4_collect_url(url: str) -> bool:

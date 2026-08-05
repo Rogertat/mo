@@ -17,8 +17,51 @@ WEAK_SELECTOR_WARNING = (
     "targets only that interaction."
 )
 
-# Phone / WhatsApp / back-to-top always use href/class family selectors.
-_FAMILY_FILTER_KEYS = frozenset({"click_phone", "click_whatsapp", "click_to_top"})
+# Phone / WhatsApp / back-to-top / auth always use family CSS patterns (not one audit stamp).
+_AUTH_FAMILY_FILTER_KEYS = frozenset(
+    {
+        "login",
+        "signup",
+        "password_toggle",
+        "otp_verification",
+        "forgot_password",
+        "social_login",
+    }
+)
+_FAMILY_FILTER_KEYS = frozenset(
+    {"click_phone", "click_whatsapp", "click_to_top"}
+) | _AUTH_FAMILY_FILTER_KEYS
+
+# Launch/AEP-aligned auth selectors (valid CSS only — no Playwright :has-text()).
+_AUTH_FAMILY_SELECTORS: Dict[str, str] = {
+    "login": (
+        'form[id*="login" i] [type="submit"], form[class*="login" i] [type="submit"], '
+        'form[action*="login" i] [type="submit"], form[name*="login" i] [type="submit"], '
+        'button[id*="login" i]'
+    ),
+    "signup": (
+        'form[id*="signup" i] [type="submit"], form[class*="signup" i] [type="submit"], '
+        'form[id*="register" i] [type="submit"], form[class*="register" i] [type="submit"], '
+        'form[action*="register" i] [type="submit"], button[id*="signup" i]'
+    ),
+    "forgot_password": (
+        'a[id*="forgot" i], a[class*="forgot" i], a[href*="forgot" i], '
+        'button[id*="forgot" i], form[id*="forgot" i] [type="submit"], '
+        'a[href*="reset-password" i]'
+    ),
+    "social_login": (
+        '[data-provider], button[class*="social" i], a[class*="social" i], '
+        'a[href*="oauth" i], a[href*="/auth/" i]'
+    ),
+    "password_toggle": (
+        'button[aria-label*="password" i], [class*="password-toggle" i], '
+        '[class*="show-password" i], [class*="hide-password" i]'
+    ),
+    "otp_verification": (
+        'button[id*="verify" i], button[class*="verify" i], button[id*="otp" i], '
+        '[class*="otp" i] button, form[id*="otp" i] [type="submit"]'
+    ),
+}
 
 
 def is_family_scoped_filter_key(interaction_filter_key: str) -> bool:
@@ -202,6 +245,10 @@ def resolve_element_selector_for_heal(
             'a[href="#"], a[href="#top"], .scroll-to-top, .back-to-top, '
             'button.scroll-top, [aria-label*="top" i], [title*="top" i]'
         )
+
+    auth_selector = _AUTH_FAMILY_SELECTORS.get(key)
+    if auth_selector:
+        return auth_selector
 
     if not should_stamp_scoped_element_selector(key, element):
         return ""

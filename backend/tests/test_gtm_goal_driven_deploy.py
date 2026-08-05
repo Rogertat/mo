@@ -420,3 +420,90 @@ def test_build_gtm_event_definitions_from_heal_rows_scroll_fallback_event_name()
     assert defs[0]["event_name"] == "scroll"
     assert defs[0]["parameters"]["percent_scrolled"] == "percent_scrolled"
 
+
+def test_build_gtm_event_definitions_auth_fallback_event_name():
+    from core.platform.gtm.deploy_catalog import build_gtm_event_definitions_from_heal_rows
+
+    heal_rows = [
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": "",
+                "event_trigger_type": "focus",
+                "interaction_filter_key": "login",
+                "dimension_mappings": [
+                    {"name": "Form ID", "data_layer_path": "form_id"},
+                    {"name": "Form Name", "data_layer_path": "form_name"},
+                ],
+                "required_field_paths": ["form_id"],
+            }
+        }
+    ]
+
+    defs = build_gtm_event_definitions_from_heal_rows(heal_rows)
+    assert len(defs) == 1
+    assert defs[0]["event_name"] == "login"
+    assert defs[0]["parameters"]["formId"] == "form_id"
+    assert defs[0]["parameters"]["formName"] == "form_name"
+
+
+def test_gtm_auth_click_source_inject_uses_family_selectors():
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+    from core.platform.gtm.heal_executor import (
+        _collect_gtm_click_inject_specs,
+        _ensure_gtm_click_link_parameters,
+        _gtm_click_source_html,
+        _is_gtm_auth_event_definition,
+    )
+
+    login_selector = resolve_element_selector_for_heal("login", {})
+    assert 'form[id*="login" i]' in login_selector
+    assert '[type="submit"]' in login_selector
+
+    otp_selector = resolve_element_selector_for_heal("otp_verification", {})
+    assert 'form[id*="otp" i]' in otp_selector or 'button[id*="verify" i]' in otp_selector
+
+    event_def = {"event_name": "login", "parameters": {}}
+    assert _is_gtm_auth_event_definition(event_def)
+    ensured = _ensure_gtm_click_link_parameters([event_def])
+    assert ensured[0]["parameters"]["form_id"] == "form_id"
+    assert ensured[0]["parameters"]["form_name"] == "form_name"
+
+    heal_rows = [
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": "",
+                "interaction_filter_key": "login",
+                "dimension_mappings": [
+                    {"name": "Form ID", "data_layer_path": "form_id"},
+                    {"name": "Form Name", "data_layer_path": "form_name"},
+                ],
+            },
+            "element_metadata": {},
+        },
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": "",
+                "interaction_filter_key": "otp_verification",
+            },
+            "element_metadata": {},
+        },
+    ]
+    specs = _collect_gtm_click_inject_specs(heal_rows, ensured)
+    by_event = {spec["event_name"]: spec for spec in specs}
+    assert "login" in by_event
+    assert "otp_verification" in by_event
+    assert any('form[id*="login" i]' in s for s in by_event["login"]["selectors"])
+
+    html = _gtm_click_source_html(
+        "login",
+        by_event["login"]["selectors"],
+        form_id_key="form_id",
+        form_name_key="form_name",
+    )
+    assert 'var eventName = "login"' in html
+    assert "el.closest('form')" in html
+    assert "payload[formIdKey]" in html
+
