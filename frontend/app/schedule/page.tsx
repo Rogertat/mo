@@ -101,10 +101,51 @@ function statusLabel(schedule: AuditSchedule): string {
   }
   if (["running", "triggered", "manual_triggered"].includes(normalized)) return "Running"
   if (normalized === "completed") return "Completed"
-  if (normalized === "failed") return "Failed"
+  // Completed audit that found tracking/validation issues (not an engine crash).
+  if (normalized === "issues_found") return "Issues found"
+  // Scheduler/engine abort — no usable scan result.
+  if (normalized === "error" || normalized === "failed") return "Run failed"
   if (normalized === "cancelled" || normalized === "canceled") return "Cancelled"
   if (!normalized) return "Scheduled"
   return normalized.charAt(0).toUpperCase() + normalized.slice(1)
+}
+
+function statusBadgeClass(schedule: AuditSchedule): string {
+  const normalized = String(schedule.last_status || "scheduled").trim().toLowerCase()
+  if (["running", "triggered", "manual_triggered"].includes(normalized)) {
+    return "bg-sky-100 text-sky-800 border-sky-200"
+  }
+  if (normalized === "completed") {
+    return "bg-emerald-100 text-emerald-800 border-emerald-200"
+  }
+  if (normalized === "issues_found") {
+    return "bg-amber-100 text-amber-900 border-amber-200"
+  }
+  if (normalized === "error" || normalized === "failed") {
+    return "bg-red-100 text-red-800 border-red-200"
+  }
+  if (normalized === "cancelled" || normalized === "canceled") {
+    return "bg-slate-100 text-slate-700 border-slate-200"
+  }
+  return ""
+}
+
+function statusDetailText(schedule: AuditSchedule): string | null {
+  const detail = String(schedule.last_status_detail || "").trim()
+  if (detail) return detail
+  const normalized = String(schedule.last_status || "").trim().toLowerCase()
+  if (normalized === "issues_found") {
+    const total = schedule.last_total_scenarios
+    const failed = schedule.last_failed_scenarios
+    if (typeof total === "number" && total > 0) {
+      return `Audit finished with findings (${failed ?? 0}/${total} failed)`
+    }
+    return "Audit finished with findings"
+  }
+  if (normalized === "error" || normalized === "failed") {
+    return "Scheduler/engine crash — no usable audit result"
+  }
+  return null
 }
 
 function resolveAllInteractionKeys(): string[] {
@@ -873,12 +914,30 @@ export default function SchedulePage() {
                         )}
                       </TableCell>
                       <TableCell>
-                        <Badge variant="secondary">{statusLabel(schedule)}</Badge>
-                        {schedule.last_run_at && (
-                          <div className="text-[11px] text-muted-foreground mt-1">
-                            Last run: {formatDateTime(schedule.last_run_at)}
-                          </div>
-                        )}
+                        {(() => {
+                          const detail = statusDetailText(schedule)
+                          return (
+                            <>
+                              <Badge
+                                variant="outline"
+                                className={cn(statusBadgeClass(schedule))}
+                                title={detail || undefined}
+                              >
+                                {statusLabel(schedule)}
+                              </Badge>
+                              {detail && (
+                                <div className="text-[11px] text-muted-foreground mt-1 max-w-[220px]">
+                                  {detail}
+                                </div>
+                              )}
+                              {schedule.last_run_at && (
+                                <div className="text-[11px] text-muted-foreground mt-1">
+                                  Last run: {formatDateTime(schedule.last_run_at)}
+                                </div>
+                              )}
+                            </>
+                          )
+                        })()}
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="inline-flex items-center gap-2">

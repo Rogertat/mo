@@ -261,6 +261,10 @@ export interface AuditSchedule {
   next_run_at?: string | null
   last_run_at?: string | null
   last_status?: string | null
+  /** Human-readable explanation for failure-like statuses. */
+  last_status_detail?: string | null
+  last_total_scenarios?: number | null
+  last_failed_scenarios?: number | null
   last_audit_session_id?: string | null
   is_active: boolean
   created_date: string
