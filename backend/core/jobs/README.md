@@ -13,24 +13,32 @@ AUDIT_DEEP_CDP_DISCOVERY_MAX_PAGES=12000
 AUDIT_DEEP_SITEMAP_SEED_LIMIT=12000
 AUDIT_DEEP_FRONTIER_REDIS=1
 AUDIT_DEEP_PAGE_LEDGER_REDIS=1
+
+# Always-on schedules (Celery Beat) — FastAPI not required for firing
+AUDIT_SCHEDULE_BEAT_ENABLED=1
+AUDIT_SCHEDULE_BEAT_SECONDS=30
+# Optional: disable API poller when Beat is the sole timer
+# AUDIT_SCHEDULE_API_LOOP_ENABLED=0
 ```
 
-Keep the API process and audit Celery workers running together. The scheduler only
-triggers Deep Scan; durable workers own page completion for 1k–10k+ URLs.
-
-## Start worker (Windows)
+## Start worker + Beat (Windows)
 
 From repo root:
 
 ```bat
 run-audit-worker.bat
+run-audit-beat.bat
 ```
 
 Or manually from `backend/`:
 
 ```bat
 celery -A core.jobs.audit_celery_app.audit_celery_app worker -Q audit-orchestrator,audit-discovery,audit-page,audit-aggregate -l info -c 1 --prefetch-multiplier=1
+celery -A core.jobs.audit_celery_app.audit_celery_app beat -l info
 ```
+
+Schedules fire via ``audit.sweep_due_schedules`` even if the API is down.
+See ``docs/v2/AUDIT_SCHEDULER_CELERY_REDIS.md``.
 
 ## Health check
 
@@ -42,7 +50,7 @@ py -m core.jobs.audit_worker_health
 
 | Queue | Task |
 |-------|------|
-| `audit-orchestrator` | `audit.orchestrate_deep_scan` |
+| `audit-orchestrator` | `audit.sweep_due_schedules`, `audit.orchestrate_page_scan`, `audit.orchestrate_deep_scan` |
 | `audit-discovery` | `audit.discover_urls` |
 | `audit-page` | `audit.scan_page` |
 | `audit-aggregate` | `audit.aggregate_scan` |
@@ -72,6 +80,9 @@ inspectable; requeue is an operator/tooling concern (not automatic).
 
 ## Notes
 
-- Keep API (`run-backend.bat`) and audit workers as separate processes.
+- Keep Beat + audit workers as separate processes for always-on schedules.
+- API (`run-backend.bat`) is optional for firing; still needed for UI and WebSocket progress.
+- Worker/beat load ``backend/.env`` automatically (``REDIS_URL``, durable flags). Confirm
+  health print shows your Redis host, not ``localhost:6379/1``.
 - Cancel sets Redis key `xdr:audit:cancel:{session}` so workers stop new leases.
 - Progress events publish to `xdr:audit:progress:{session}` and are bridged to WebSockets when durable mode is on.

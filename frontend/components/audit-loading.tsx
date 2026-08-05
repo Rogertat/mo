@@ -1446,21 +1446,6 @@ export function AuditLoading({
             pagesCrawled={pagesCrawled}
             isCancelled={isCancelled}
           />
-          {(progressStage || pagesNeedingRetry > 0) && !isCancelled ? (
-            <div className="mt-3 space-y-1 text-xs text-gray-600">
-              {progressStage ? (
-                <p>
-                  <span className="font-semibold text-gray-800">Stage:</span> {progressStage}
-                </p>
-              ) : null}
-              <p>
-                Pages found: {Math.max(1, totalUrls)} · checked: {completedSafe}
-                {pagesNeedingRetry > 0
-                  ? ` · needing retry: ${pagesNeedingRetry}`
-                  : ""}
-              </p>
-            </div>
-          ) : null}
         </div>
 
         <div className="space-y-2 mb-6">

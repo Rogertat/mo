@@ -257,7 +257,7 @@ describe("audit-heal-records adobe verification", () => {
     ).toBe("Verification failed")
     expect(
       healStatusLabel({ action: "healed", at: "", verificationStatus: "inconclusive" })
-    ).toBe("Verification failed")
+    ).toBe("Verification inconclusive")
     expect(healStatusLabel({ action: "rolled_back", at: "" })).toBe("Rolled back")
   })
 
@@ -723,7 +723,7 @@ describe("audit-heal-records adobe verification", () => {
     expect(merged[passKey].verificationStatus).toBe("verified")
     expect(merged[lowKey].verificationStatus).toBe("inconclusive")
     expect(healStatusLabel(merged[lowKey].history?.[0] || { action: "healed", at: "" })).toBe(
-      "Verification failed"
+      "Verification inconclusive"
     )
   })
 })

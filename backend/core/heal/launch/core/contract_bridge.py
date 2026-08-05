@@ -388,6 +388,19 @@ _CLICK_LIKE_FILTER_KEYS = frozenset(
 )
 
 
+_SCROLL_LIKE_FILTER_KEYS = frozenset(
+    {
+        "scroll",
+        "scroll_depth",
+        "horizontal_scroll",
+        "infinite_scroll",
+        "sticky_scroll",
+        "scroll_reveal_animation",
+        "parallax_scroll",
+    }
+)
+
+
 def _default_heal_gap_code_for_row(row: Dict[str, Any]) -> Optional[str]:
     """Infer inject-oriented gap_code when audit rows omitted it."""
     contract = read_expected_contract(row)
@@ -402,13 +415,22 @@ def _default_heal_gap_code_for_row(row: Dict[str, Any]) -> Optional[str]:
     has_dl_event = bool(
         str((contract.datalayer_event_name if contract else "") or "").strip()
     )
-    if has_dl_event and (filter_key in _CLICK_LIKE_FILTER_KEYS or trigger == "click"):
+    scroll_like = (
+        filter_key in _SCROLL_LIKE_FILTER_KEYS
+        or "scroll" in filter_key
+        or trigger == "scroll"
+    )
+    if has_dl_event and (
+        filter_key in _CLICK_LIKE_FILTER_KEYS or trigger == "click" or scroll_like
+    ):
         return "missing_datalayer"
     if filter_key in _CLICK_LIKE_FILTER_KEYS or trigger in {
         "click",
         "mouseover",
         "focus",
     }:
+        return "missing_tracking"
+    if scroll_like:
         return "missing_tracking"
     return None
 

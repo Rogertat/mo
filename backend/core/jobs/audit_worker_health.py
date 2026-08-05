@@ -9,28 +9,36 @@ from core.jobs.audit_task_config import (
     audit_broker_url,
     durable_orchestration_enabled,
     load_audit_task_limits,
+    load_backend_dotenv,
     resolve_optional_redis_url,
+    schedule_beat_enabled,
 )
 
 
 def audit_worker_health() -> Dict[str, Any]:
     """Return a health snapshot operators can print from the worker process."""
+    load_backend_dotenv()
     limits = load_audit_task_limits()
     redis_url = resolve_optional_redis_url()
+    broker = audit_broker_url()
     broker_ok = False
     broker_error = ""
-    if redis_url:
+    if redis_url or broker:
         try:
             import redis
 
-            client = redis.from_url(redis_url, socket_connect_timeout=2)
+            client = redis.from_url(
+                redis_url or broker, socket_connect_timeout=2, protocol=2
+            )
             broker_ok = bool(client.ping())
         except Exception as exc:
             broker_error = str(exc)
     return {
         "app": "audit_deep_scan",
         "durable_orchestration_enabled": durable_orchestration_enabled(),
-        "broker_url_configured": bool(audit_broker_url()),
+        "schedule_beat_enabled": schedule_beat_enabled(),
+        "broker_url": broker,
+        "broker_url_configured": bool(broker),
         "broker_reachable": broker_ok,
         "broker_error": broker_error,
         "queues": list(AUDIT_QUEUES),

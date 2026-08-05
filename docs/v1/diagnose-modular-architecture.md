@@ -1680,24 +1680,43 @@ POST /api/analytics-presence-audit/{audit_session_id}/cancel
 
 Schedule recurring diagnosis runs from Audit Controller with stored platform, depth, and interaction scope.
 
+**Full Celery / Redis implementation guide:**  
+[`docs/v2/AUDIT_SCHEDULER_CELERY_REDIS.md`](../v2/AUDIT_SCHEDULER_CELERY_REDIS.md)
+
 ### Configuration table: `audit_schedules`
 
 | Column | Purpose |
 |--------|---------|
 | `project_id`, `target_url`, `target_urls_json` | What to diagnose |
 | `audit_type`, `audit_depth` | Module 4 equivalents |
+| `scan_type` | `page_scan` \| `tag_scan` \| `deep_scan` (routed via `ScanRouter`) |
 | `interaction_scope` | JSON list of filter keys |
 | `schedule_type`, `run_at`, `interval_days`, `next_run_at` | Timing |
-| `is_active`, `last_status` | Operational state |
+| `is_active`, `last_status`, `last_audit_session_id` | Operational state |
 
-### API
+### Runtime (how schedules execute)
 
-| Method | Endpoint |
-|--------|----------|
-| POST | `/api/audit-schedules` |
-| GET | `/api/projects/{project_id}/audit-schedules` |
-| PUT | `/api/audit-schedules/{id}` |
-| POST | `/api/audit-schedules/{id}/run-now` |
+| Piece | Implementation |
+|-------|----------------|
+| Preferred timer | Celery Beat → `audit.sweep_due_schedules` (`run-audit-beat.bat`) |
+| Optional backup | FastAPI `scheduler_loop` if `AUDIT_SCHEDULE_API_LOOP_ENABLED=1` |
+| Due query / claim | `process_due_schedules_once_sync` — advances `next_run_at` before start |
+| Durable Page/Deep | `try_enqueue_durable_scheduled_scan` → Celery (no FastAPI) |
+| Tag / non-durable | Background thread via `ScanRouter._run_in_thread` |
+| Progress | Redis pub/sub → `AuditProgressBridge` → WebSocket |
+
+**Browser and FastAPI are not required for schedules to fire** when Beat + worker + Redis + DB are up. See [`docs/v2/AUDIT_SCHEDULER_CELERY_REDIS.md`](../v2/AUDIT_SCHEDULER_CELERY_REDIS.md).
+
+### Ops (durable + Beat schedules)
+
+```env
+REDIS_URL=redis://<host>:6379/0
+AUDIT_DEEP_DURABLE_ORCHESTRATION=true
+AUDIT_SCHEDULE_BEAT_ENABLED=1
+AUDIT_SCHEDULE_API_LOOP_ENABLED=0
+```
+
+Start: `run-audit-worker.bat` and `run-audit-beat.bat`.
 
 ---
 

@@ -13,6 +13,9 @@ from core.heal.launch.core.runtime_proof import (
 
 _CORRELATION_EVAR_HINTS = ("heal_correlation", "_heal_correlation")
 _PAGE_VIEW_AUDIT_SCENARIOS = frozenset({"adobe_page_view"})
+# Launch inject stamps this on the data-layer push only (never mapped to an AA eVar).
+_DEFAULT_HEAL_CORRELATION_FIELD = "healCorrelationId"
+_HEAL_CORRELATION_VALUE_RE = re.compile(r"^xdrh-", re.IGNORECASE)
 
 
 def row_uses_page_view_audit_proof(row: Dict[str, Any]) -> bool:
@@ -47,6 +50,52 @@ def beacon_carries_correlation_id(beacon_url: str, correlation_id: str) -> bool:
                     return True
             elif cid in str(values):
                 return True
+    return False
+
+
+def _payload_correlation_value(payload: Any, field: str) -> Optional[str]:
+    """Return a non-empty correlation value from a data-layer push payload."""
+    if not isinstance(payload, dict):
+        return None
+    field_name = str(field or "").strip() or _DEFAULT_HEAL_CORRELATION_FIELD
+    direct = payload.get(field_name)
+    if direct is not None and str(direct).strip():
+        return str(direct).strip()
+    # Nested payloads sometimes wrap the push under a root object.
+    for value in payload.values():
+        if isinstance(value, dict):
+            nested = value.get(field_name)
+            if nested is not None and str(nested).strip():
+                return str(nested).strip()
+    return None
+
+
+def data_layer_carries_heal_correlation(
+    pushes: Iterable[Any],
+    *,
+    heal_correlation_field: str = "",
+    correlation_id: str = "",
+) -> bool:
+    """True when a captured data-layer push carries the Launch heal correlation marker.
+
+    Inject heals stamp ``healCorrelationId`` on the push (P2-REQ-005) and intentionally
+    never map it to an Analytics eVar. Proof must therefore accept DL correlation —
+    looking only at /b/ss/ would permanently classify successful inject heals as
+    LOW_CONFIDENCE.
+    """
+    field = str(heal_correlation_field or "").strip() or _DEFAULT_HEAL_CORRELATION_FIELD
+    cid = str(correlation_id or "").strip()
+    for push in pushes or []:
+        value = _payload_correlation_value(push, field)
+        if not value:
+            continue
+        if cid and cid in value:
+            return True
+        if _HEAL_CORRELATION_VALUE_RE.match(value):
+            return True
+        # Any non-empty field value is enough when the field itself is the heal marker.
+        if field.lower() in {"healcorrelationid", "heal_correlation_id"}:
+            return True
     return False
 
 
@@ -134,11 +183,15 @@ def evaluate_proof_driver_evidence(
     correlation_id: str,
     datalayer_event_name: str = "",
     event_id: Any = None,
+    data_layer_pushes: Optional[Iterable[Any]] = None,
+    heal_correlation_field: str = "",
 ) -> Dict[str, Any]:
     """
-    Build RuntimeProofRunner evidence from captured beacon URLs.
+    Build RuntimeProofRunner evidence from captured beacon URLs (and optional DL pushes).
 
     Returns dict with beacon_count, matched_event_name, has_correlation_id, samples.
+    ``has_correlation_id`` is true when either an Analytics eVar carries the deploy
+    correlation id, or a data-layer push carries the Launch inject heal marker.
     """
     ss_urls = filter_ss_beacon_urls(beacon_urls)
     matched_urls: List[str] = []
@@ -154,9 +207,14 @@ def evaluate_proof_driver_evidence(
         if beacon_carries_correlation_id(url, correlation_id):
             correlation_urls.append(url)
 
-    has_correlation = bool(correlation_urls)
+    dl_correlation = data_layer_carries_heal_correlation(
+        data_layer_pushes or [],
+        heal_correlation_field=heal_correlation_field,
+        correlation_id=correlation_id,
+    )
+    has_correlation = bool(correlation_urls) or dl_correlation
     matched_event = bool(matched_urls)
-    # Correlation-bearing beacons are the strongest proof signal.
+    # Correlation-bearing beacons / heal DL pushes are the strongest proof signal.
     if has_correlation:
         matched_event = True
 
@@ -167,6 +225,7 @@ def evaluate_proof_driver_evidence(
         "has_correlation_id": has_correlation,
         "samples": samples,
         "control_fired": False,
+        "data_layer_correlation": dl_correlation,
     }
 
 
@@ -199,6 +258,7 @@ __all__ = [
     "beacon_carries_correlation_id",
     "beacon_matches_expected_event",
     "beacon_satisfies_adobe_page_view_audit",
+    "data_layer_carries_heal_correlation",
     "evaluate_adobe_page_view_proof_evidence",
     "evaluate_negative_control_evidence",
     "evaluate_proof_driver_evidence",

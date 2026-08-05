@@ -332,7 +332,15 @@ def _allowed_triggers_for_heal_selection(
             allowed_triggers.add("mouseover")
         elif filter_key in {"form", "form_tracking"} or filter_key.startswith("form"):
             allowed_triggers.update({"focus", "submit", "blur", "change"})
-        elif filter_key in {"scroll", "scroll_depth"}:
+        elif filter_key in {
+            "scroll",
+            "scroll_depth",
+            "horizontal_scroll",
+            "infinite_scroll",
+            "sticky_scroll",
+            "scroll_reveal_animation",
+            "parallax_scroll",
+        } or "scroll" in filter_key:
             allowed_triggers.add("scroll")
 
         interaction = derive_interaction_type(row)

@@ -199,9 +199,9 @@ export default function DebugPage() {
         <CardContent className="space-y-4">
           <div className="grid grid-cols-2 gap-4 text-sm">
             <div>
-              <strong>Environment:</strong>
-              <Badge variant={debugInfo.nodeEnv === 'development' ? 'default' : 'secondary'}>
-                {debugInfo.nodeEnv}
+              <strong>Mode:</strong>
+              <Badge variant={debugInfo.mode === 'development' ? 'default' : 'secondary'}>
+                {debugInfo.mode || '—'}
               </Badge>
             </div>
             
@@ -255,7 +255,7 @@ export default function DebugPage() {
             <div className="col-span-2">
               <strong>VITE_API_URL:</strong>
               <code className="ml-2 px-2 py-1 bg-gray-100 rounded text-xs">
-                {debugInfo.nextPublicApiUrl || 'Not set'}
+                {debugInfo.viteApiUrl || 'Not set'}
               </code>
             </div>
           </div>

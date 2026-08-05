@@ -355,6 +355,18 @@ _CLICK_LIKE_FILTER_KEYS = frozenset(
     }
 )
 
+_SCROLL_LIKE_FILTER_KEYS = frozenset(
+    {
+        "scroll",
+        "scroll_depth",
+        "horizontal_scroll",
+        "infinite_scroll",
+        "sticky_scroll",
+        "scroll_reveal_animation",
+        "parallax_scroll",
+    }
+)
+
 
 def _cdp_control_metadata(
     control: Dict[str, Any],
@@ -593,7 +605,10 @@ def _default_cdp_heal_gap_code(
     contract = contract if isinstance(contract, dict) else {}
     trigger = str(contract.get("event_trigger_type") or "").strip().lower()
     has_dl_event = bool(str(contract.get("datalayer_event_name") or "").strip())
-    if has_dl_event and (key in _CLICK_LIKE_FILTER_KEYS or trigger == "click"):
+    scroll_like = key in _SCROLL_LIKE_FILTER_KEYS or "scroll" in key or trigger == "scroll"
+    if has_dl_event and (
+        key in _CLICK_LIKE_FILTER_KEYS or trigger == "click" or scroll_like
+    ):
         # Prefer a more specific identity finding when the row already says so.
         details = str(row.get("details") or "").lower()
         if "generic placeholder" in details or "cta-level" in details:
@@ -603,6 +618,8 @@ def _default_cdp_heal_gap_code(
         details = str(row.get("details") or "").lower()
         if "generic placeholder" in details or "cta-level" in details:
             return "generic_interaction_identity"
+        return "missing_tracking"
+    if scroll_like:
         return "missing_tracking"
     return None
 
