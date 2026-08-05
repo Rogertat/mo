@@ -386,10 +386,11 @@ def _normalize_schedule_audit_status(
     if status_value in {"RUNNING", "IN_PROGRESS", "IN PROGRESS", "QUEUED", "STARTED", "PENDING"}:
         return "running"
     if status_value in {"FAILED", "FAIL", "ERROR"}:
-        # Distinguish completed audits that found issues from engine/scheduler crashes.
+        # Audit ran and produced a result (including findings) → completed.
+        # Only scheduler/engine crashes stay failed.
         if audit is not None and not _audit_looks_like_engine_crash(audit):
-            return "issues_found"
-        return "error"
+            return "completed"
+        return "failed"
     if status_value in {"CANCELLED", "CANCELED"}:
         return "cancelled"
     if status_value in {
@@ -402,6 +403,7 @@ def _normalize_schedule_audit_status(
         "FAIR",
         "CRITICAL",
         "SUCCESS",
+        "ISSUES_FOUND",
     }:
         return "completed"
     return None
@@ -410,19 +412,13 @@ def _normalize_schedule_audit_status(
 def _schedule_status_detail(status: str, audit: Any = None) -> Optional[str]:
     """Short UI-facing explanation for schedule status badges."""
     normalized = str(status or "").strip().lower()
-    if normalized == "issues_found":
-        total = int(getattr(audit, "total_scenarios", 0) or 0) if audit is not None else 0
-        failed = int(getattr(audit, "failed_scenarios", 0) or 0) if audit is not None else 0
-        if total > 0:
-            return f"Audit finished with findings ({failed}/{total} failed)"
-        return "Audit finished with findings"
-    if normalized in {"error", "failed"}:
+    if normalized in {"failed", "error"}:
         if audit is not None:
             tech = getattr(audit, "technical_details", None) or {}
             if isinstance(tech, dict):
                 bg = tech.get("background_failure")
                 if isinstance(bg, dict) and bg.get("message"):
-                    return f"Run crashed: {str(bg.get('message'))[:120]}"
+                    return f"Scheduler/engine crash: {str(bg.get('message'))[:120]}"
                 if tech.get("stuck_recovered"):
                     return "Run stalled and was recovered as failed"
                 if tech.get("cancelled_during_run"):
@@ -440,8 +436,8 @@ def _reconcile_schedule_statuses(
     Returns ``{schedule_id: {status, detail, total_scenarios, failed_scenarios}}``.
     """
     running_like = {"triggered", "manual_triggered", "running"}
-    # Persist refined failure labels when older rows still say plain "failed".
-    reclassify_like = {"failed", "error", "issues_found"}
+    # Reclassify older plain "failed" / "issues_found" / "error" rows from the linked audit.
+    reclassify_like = {"failed", "error", "issues_found", "completed"}
     resolved: Dict[int, Dict[str, Any]] = {}
     schedules_updated = False
 

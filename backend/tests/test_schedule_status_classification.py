@@ -1,4 +1,4 @@
-"""Tests for schedule FAIL classification: issues found vs engine crash."""
+"""Tests for schedule FAIL classification: completed vs scheduler failed."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from controllers.base_controller import (
 )
 
 
-def test_fail_with_scenarios_is_issues_found():
+def test_fail_with_scenarios_is_completed():
     audit = SimpleNamespace(
         overall_status="FAIL",
         total_scenarios=119,
@@ -33,13 +33,11 @@ def test_fail_with_scenarios_is_issues_found():
         },
     )
     assert _audit_looks_like_engine_crash(audit) is False
-    assert _normalize_schedule_audit_status("FAIL", audit) == "issues_found"
-    detail = _schedule_status_detail("issues_found", audit)
-    assert detail is not None
-    assert "findings" in detail.lower()
+    assert _normalize_schedule_audit_status("FAIL", audit) == "completed"
+    assert _schedule_status_detail("completed", audit) is None
 
 
-def test_fail_with_zero_scenarios_is_engine_error():
+def test_fail_with_zero_scenarios_is_failed():
     audit = SimpleNamespace(
         overall_status="FAIL",
         total_scenarios=0,
@@ -55,13 +53,13 @@ def test_fail_with_zero_scenarios_is_engine_error():
         },
     )
     assert _audit_looks_like_engine_crash(audit) is True
-    assert _normalize_schedule_audit_status("FAIL", audit) == "error"
-    detail = _schedule_status_detail("error", audit)
+    assert _normalize_schedule_audit_status("FAIL", audit) == "failed"
+    detail = _schedule_status_detail("failed", audit)
     assert detail is not None
     assert "crash" in detail.lower() or "engine" in detail.lower()
 
 
-def test_background_failure_is_engine_error():
+def test_background_failure_is_failed():
     audit = SimpleNamespace(
         overall_status="FAILED",
         total_scenarios=0,
@@ -75,12 +73,12 @@ def test_background_failure_is_engine_error():
         },
     )
     assert _audit_looks_like_engine_crash(audit) is True
-    assert _normalize_schedule_audit_status("FAILED", audit) == "error"
-    detail = _schedule_status_detail("error", audit)
+    assert _normalize_schedule_audit_status("FAILED", audit) == "failed"
+    detail = _schedule_status_detail("failed", audit)
     assert detail is not None
     assert "boom" in detail
 
 
-def test_completed_status_unchanged():
+def test_completed_and_running_unchanged():
     assert _normalize_schedule_audit_status("COMPLETED") == "completed"
     assert _normalize_schedule_audit_status("RUNNING") == "running"
