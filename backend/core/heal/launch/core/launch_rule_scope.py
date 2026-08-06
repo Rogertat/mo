@@ -107,8 +107,11 @@ def element_selector_is_weak(element: Optional[Dict[str, Any]] = None) -> bool:
 
     ``selector_source="landmark"`` (e.g. ``footer a.logo-link``) is intentionally
     not weak: it is uniqueness-verified and stable enough for inject heal.
+    An HTML ``id`` is unique in the document, so id-backed scopes are never weak.
     """
     element = element or {}
+    if element_id_selector(element):
+        return False
     if element.get("selector_unique") is False:
         return True
     source = str(element.get("selector_source") or "").strip().lower()
@@ -166,6 +169,27 @@ def _css_attr_value(value: str) -> str:
     return str(value or "").replace("\\", "\\\\").replace('"', '\\"')
 
 
+def _is_safe_css_id(value: str) -> bool:
+    """True when ``value`` can be used unescaped as a CSS ``#id`` selector."""
+    text = str(value or "").strip()
+    if not text or any(ch.isspace() for ch in text):
+        return False
+    # Keep to common HTML id / CSS ident shapes used on production sites.
+    first = text[0]
+    if not (first.isalpha() or first in {"_", "-"}):
+        return False
+    return all(ch.isalnum() or ch in {"_", "-", ":"} for ch in text)
+
+
+def element_id_selector(element: Optional[Dict[str, Any]] = None) -> str:
+    """Return ``#id`` when element metadata carries a safe HTML id."""
+    element = element or {}
+    element_id = str(element.get("id") or "").strip()
+    if element_id and _is_safe_css_id(element_id):
+        return f"#{element_id}"
+    return ""
+
+
 def _stable_class_tokens(element: Dict[str, Any]) -> List[str]:
     raw = str(element.get("class_name") or element.get("class") or "").strip()
     if not raw:
@@ -191,6 +215,13 @@ def resolve_production_selectors_from_element(
     Used when the stored selector is an audit-only ``data-cdp-audit-btn`` stamp.
     """
     element = element or {}
+    # Prefer HTML id exclusively — it is unique in the document and avoids weak
+    # aria-label/title fallbacks (observed: contact forms blocked as selector_not_approved
+    # while ``id="contactForm"`` was present on the row).
+    id_sel = element_id_selector(element)
+    if id_sel:
+        return [id_sel]
+
     selectors: List[str] = []
     tag = str(element.get("tag") or element.get("tag_name") or "a").strip().lower()
     if not tag:
@@ -286,6 +317,12 @@ def resolve_element_selector_for_heal(
     input_selector = _INPUT_FAMILY_SELECTORS.get(key)
     if input_selector:
         return input_selector
+
+    # Stable HTML id wins over weak aria-label/title production fallbacks and over
+    # selector_unique=False stamps that would otherwise block inject entirely.
+    id_sel = element_id_selector(element)
+    if id_sel:
+        return id_sel
 
     if not should_stamp_scoped_element_selector(key, element):
         return ""
@@ -751,6 +788,7 @@ __all__ = [
     "build_heal_scroll_push_source",
     "contract_prohibits_extra_payload_fields",
     "collect_heal_selector_warnings",
+    "element_id_selector",
     "element_selector_is_weak",
     "is_audit_stamp_selector",
     "is_family_scoped_filter_key",
