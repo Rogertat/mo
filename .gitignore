@@ -112,3 +112,4 @@ backend/celerybeat-schedule.dir
 docs/domain/*
 Dockerfile
 docs/v1/audit-results-table/*
+docs/v1/audit-results-table.zip

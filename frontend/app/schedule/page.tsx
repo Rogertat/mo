@@ -94,12 +94,17 @@ function isPastDateTimeInput(value: string): boolean {
   return new Date(value).getTime() < Date.now()
 }
 
+function isScheduleRunning(schedule: AuditSchedule): boolean {
+  const normalized = String(schedule.last_status || "").trim().toLowerCase()
+  return ["running", "triggered", "manual_triggered"].includes(normalized)
+}
+
 function statusLabel(schedule: AuditSchedule): string {
   const normalized = String(schedule.last_status || "scheduled").trim().toLowerCase()
   if (!schedule.is_active && !schedule.last_run_at && normalized === "scheduled") {
     return "Cancelled"
   }
-  if (["running", "triggered", "manual_triggered"].includes(normalized)) return "Running"
+  if (isScheduleRunning(schedule)) return "Running"
   // Finished scan (including audits that found tracking issues) → Completed.
   if (normalized === "completed" || normalized === "issues_found") return "Completed"
   // Scheduler/engine crash only.
@@ -154,6 +159,7 @@ export default function SchedulePage() {
   const [projects, setProjects] = useState<Project[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
+  const [stoppingScheduleId, setStoppingScheduleId] = useState<number | null>(null)
   const [showCreate, setShowCreate] = useState(false)
 
   const [targetUrl, setTargetUrl] = useState("")
@@ -260,10 +266,7 @@ export default function SchedulePage() {
   }, [])
 
   useEffect(() => {
-    const hasRunning = schedules.some((s) => {
-      const st = String(s.last_status || "").toLowerCase()
-      return ["running", "triggered", "manual_triggered"].includes(st)
-    })
+    const hasRunning = schedules.some((s) => isScheduleRunning(s))
     if (!hasRunning) return
     const timer = window.setInterval(() => {
       void loadData()
@@ -530,13 +533,24 @@ export default function SchedulePage() {
   }
 
   const handleStop = async (schedule: AuditSchedule) => {
+    if (stoppingScheduleId === schedule.id) return
+    const wasRunning = isScheduleRunning(schedule)
+    setStoppingScheduleId(schedule.id)
     try {
+      // Deactivate schedule and cancel any in-flight audit (backend uses last_audit_session_id).
       await AuditApiService.updateAuditSchedule(schedule.id, { is_active: false })
-      toast({ title: "Schedule stopped" })
+      toast({
+        title: wasRunning ? "Scan stopped" : "Schedule stopped",
+        description: wasRunning
+          ? "The running scan was cancelled."
+          : "Future runs for this schedule are disabled.",
+      })
       await loadData()
     } catch (error) {
       console.error("Failed to stop schedule:", error)
       toast({ title: "Failed to stop schedule", variant: "destructive" })
+    } finally {
+      setStoppingScheduleId(null)
     }
   }
 
@@ -943,13 +957,24 @@ export default function SchedulePage() {
                             <Eye className="h-4 w-4 mr-1" />
                             Result
                           </Button>
-                          {!isViewerUser && schedule.is_active && (
+                          {!isViewerUser &&
+                            (isScheduleRunning(schedule) || schedule.is_active) && (
                             <Button
                               size="sm"
                               variant="destructive"
+                              disabled={stoppingScheduleId === schedule.id}
                               onClick={() => handleStop(schedule)}
+                              title={
+                                isScheduleRunning(schedule)
+                                  ? "Stop the running scan"
+                                  : "Deactivate this schedule"
+                              }
                             >
-                              <StopCircle className="h-4 w-4 mr-1" />
+                              {stoppingScheduleId === schedule.id ? (
+                                <Loader2 className="h-4 w-4 mr-1 animate-spin" />
+                              ) : (
+                                <StopCircle className="h-4 w-4 mr-1" />
+                              )}
                               Stop
                             </Button>
                           )}

@@ -177,6 +177,105 @@ def _dispatch_scan_page(
     return task_id
 
 
+def _top_up_page_dispatches(
+    audit_session_id: str,
+    audit_id: int,
+    *,
+    platforms: Optional[List[str]] = None,
+    interaction_scope: Optional[List[str]] = None,
+    max_new_tasks: Optional[int] = None,
+    cooldown_s: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Dispatch queued page tasks up to a per-audit in-flight cap.
+
+    This prevents one large Deep Scan from flooding the shared `audit-page`
+    queue with hundreds of tasks at once.
+    """
+    import time
+
+    from core.audit.deep_scan.page_ledger import (
+        PAGE_QUEUED,
+        REDISPATCH_COOLDOWN_S,
+        get_page_ledger,
+    )
+
+    limits = load_audit_task_limits()
+    max_inflight = int(limits.max_inflight_pages_per_audit)
+    cooldown = float(REDISPATCH_COOLDOWN_S if cooldown_s is None else cooldown_s)
+
+    if max_inflight <= 0:
+        return {"dispatched": 0, "reason": "max_inflight<=0"}
+
+    if is_cancel_requested(audit_session_id):
+        return {"dispatched": 0, "reason": "audit_cancelled"}
+
+    ledger = get_page_ledger(audit_session_id)
+    snap = ledger.snapshot()
+    now = time.time()
+
+    # Count currently-leased pages + queued-but-already-dispatched pages
+    # within the redispatch cooldown window.
+    leased_count = int(snap.leased_count)
+    dispatched_recent = sum(
+        1
+        for p in snap.pages
+        if p.status == PAGE_QUEUED
+        and bool(getattr(p, "celery_task_id", "") or "")
+        and getattr(p, "last_dispatch_at", 0.0)
+        and (now - float(getattr(p, "last_dispatch_at", 0.0))) < cooldown
+    )
+    inflight = leased_count + dispatched_recent
+    available = max(0, max_inflight - inflight)
+
+    if max_new_tasks is not None:
+        available = min(available, max(0, int(max_new_tasks)))
+
+    if available <= 0:
+        return {
+            "dispatched": 0,
+            "reason": "cap_reached",
+            "inflight": inflight,
+            "max_inflight": max_inflight,
+        }
+
+    # Candidate pages are queued entries that either:
+    # - were never dispatched (no celery_task_id), or
+    # - their last dispatch is older than the cooldown (eligible for redispatch).
+    candidates = []
+    for p in snap.pages:
+        if p.status != PAGE_QUEUED:
+            continue
+        if (
+            bool(getattr(p, "celery_task_id", "") or "")
+            and getattr(p, "last_dispatch_at", 0.0)
+            and (now - float(getattr(p, "last_dispatch_at", 0.0))) < cooldown
+        ):
+            continue
+        candidates.append(p)
+
+    to_dispatch = candidates[:available]
+    dispatched = 0
+    for entry in to_dispatch:
+        if is_cancel_requested(audit_session_id):
+            break
+        _dispatch_scan_page(
+            audit_session_id,
+            audit_id,
+            entry.url,
+            page_id=entry.page_id,
+            platforms=platforms,
+            interaction_scope=interaction_scope,
+        )
+        dispatched += 1
+
+    return {
+        "dispatched": dispatched,
+        "requested": len(to_dispatch),
+        "inflight": inflight,
+        "max_inflight": max_inflight,
+    }
+
+
 @audit_celery_app.task(name="audit.watchdog", bind=True)
 def watchdog_durable_audits_task(self) -> Dict[str, Any]:
     """Celery Beat guardian: redispatch queued pages, aggregate, enforce deadline."""
@@ -259,14 +358,13 @@ def orchestrate_page_scan_task(
         audit_session_id=audit_session_id,
         urls=page_urls,
     )
-    for page in page_urls:
-        _dispatch_scan_page(
-            audit_session_id,
-            audit_id,
-            page,
-            platforms=platforms,
-            interaction_scope=interaction_scope,
-        )
+    _top_up_page_dispatches(
+        audit_session_id,
+        audit_id,
+        platforms=platforms,
+        interaction_scope=interaction_scope,
+        max_new_tasks=len(page_urls),
+    )
     publish_progress_event(
         audit_session_id,
         durable_progress_event(
@@ -316,14 +414,13 @@ def orchestrate_deep_scan_task(
         urls=urls or ([entry_url] if entry_url else None),
     )
     if urls:
-        for page in urls:
-            _dispatch_scan_page(
-                audit_session_id,
-                audit_id,
-                page,
-                platforms=platforms,
-                interaction_scope=interaction_scope,
-            )
+        _top_up_page_dispatches(
+            audit_session_id,
+            audit_id,
+            platforms=platforms,
+            interaction_scope=interaction_scope,
+            max_new_tasks=len(urls),
+        )
     else:
         discover_urls_task.delay(
             audit_session_id,
@@ -443,19 +540,16 @@ def discover_urls_task(
         machine.transition(
             SCANNING_PAGES,
             fencing_token=machine.fencing_token,
-            reason="page_tasks_enqueued",
+            reason="page_tasks_seeded",
         )
     )
-    for url in reconciled.urls:
-        if is_cancel_requested(audit_session_id):
-            break
-        _dispatch_scan_page(
-            audit_session_id,
-            audit_id,
-            url,
-            platforms=platforms,
-            interaction_scope=interaction_scope,
-        )
+    _top_up_page_dispatches(
+        audit_session_id,
+        audit_id,
+        platforms=platforms,
+        interaction_scope=interaction_scope,
+        max_new_tasks=len(reconciled.urls),
+    )
     publish_progress_event(
         audit_session_id,
         durable_progress_event(

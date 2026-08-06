@@ -13,9 +13,11 @@ from core.audit.deep_scan.page_ledger import (
     get_page_ledger,
 )
 from core.jobs.audit_watchdog import (
+    _snapshot_audit_for_watchdog,
     enforce_run_deadline,
     maybe_dispatch_aggregate,
     redispatch_queued_pages,
+    run_watchdog_once,
 )
 
 
@@ -83,6 +85,71 @@ def test_watchdog_triggers_aggregate_on_drain():
     )
     assert out2["dispatched"] is False
     assert "agg2" not in calls
+
+
+@pytest.mark.unit
+def test_snapshot_audit_survives_session_close():
+    """Regression: watchdog must not keep bound ORM rows after get_db_session exits."""
+    bound = SimpleNamespace(
+        id=42,
+        audit_session_id="wd-snap",
+        created_date=datetime.now(timezone.utc),
+        overall_status="RUNNING",
+        technical_details={"durable_orchestration": True, "platforms": ["ga4"]},
+        evidence_summary={"durable_orchestration": True},
+        interaction_scope=["click"],
+    )
+    snap = _snapshot_audit_for_watchdog(bound)
+    bound.technical_details["platforms"] = ["mutated"]
+    assert snap.audit_session_id == "wd-snap"
+    assert snap.id == 42
+    assert snap.technical_details["platforms"] == ["ga4"]
+    assert snap.interaction_scope == ["click"]
+
+
+@pytest.mark.unit
+def test_run_watchdog_once_uses_detached_snapshots():
+    """Ensure run_watchdog_once does not touch ORM after the DB session closes."""
+    audit_row = SimpleNamespace(
+        id=7,
+        audit_session_id="wd-sess",
+        created_date=datetime.now(timezone.utc),
+        overall_status="RUNNING",
+        technical_details={"durable_orchestration": True, "platforms": ["adobe"]},
+        evidence_summary={},
+        interaction_scope=None,
+    )
+
+    class _FakeSessionCM:
+        def __enter__(self):
+            return object()
+
+        def __exit__(self, *args):
+            return False
+
+    with patch(
+        "database.get_db_session",
+        return_value=_FakeSessionCM(),
+    ), patch(
+        "core.jobs.audit_watchdog.list_running_durable_audits",
+        return_value=[audit_row],
+    ), patch(
+        "core.jobs.audit_watchdog.enforce_run_deadline",
+        return_value={"enforced": False},
+    ) as enforce, patch(
+        "core.jobs.audit_watchdog.redispatch_queued_pages",
+        return_value={"dispatched": 0},
+    ), patch(
+        "core.jobs.audit_watchdog.maybe_dispatch_aggregate",
+        return_value={"dispatched": False},
+    ):
+        summary = run_watchdog_once()
+
+    assert summary["audits"] == 1
+    passed = enforce.call_args.kwargs["audit"]
+    assert passed.audit_session_id == "wd-sess"
+    assert passed is not audit_row
+    assert passed.technical_details["platforms"] == ["adobe"]
 
 
 @pytest.mark.unit

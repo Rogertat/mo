@@ -136,6 +136,9 @@ class AuditTaskLimits:
     page_max_retries: int = 1
     # Size to page-worker count for single-domain audits (Phase 13.2/13.3).
     per_domain_concurrency: int = 2
+    # Cap number of page scan tasks that may be "in flight" per audit session.
+    # This prevents one large audit from flooding the global `audit-page` queue.
+    max_inflight_pages_per_audit: int = 5
 
 
 def load_audit_task_limits() -> AuditTaskLimits:
@@ -152,6 +155,9 @@ def load_audit_task_limits() -> AuditTaskLimits:
         worker_prefetch=_int_env("AUDIT_TASK_WORKER_PREFETCH", 1),
         page_max_retries=_int_env("AUDIT_TASK_PAGE_MAX_RETRIES", 1),
         per_domain_concurrency=_int_env("AUDIT_TASK_PER_DOMAIN_CONCURRENCY", 2),
+        max_inflight_pages_per_audit=_int_env(
+            "AUDIT_TASK_MAX_INFLIGHT_PAGES_PER_AUDIT", 5
+        ),
     )
 
 

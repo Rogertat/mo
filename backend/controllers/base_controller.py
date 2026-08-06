@@ -4092,17 +4092,41 @@ def update_audit_schedule(
         schedule.next_run_at = schedule.run_at or schedule.next_run_at or utc_now()
 
     if stopping_schedule:
-        running_audit_statuses = ["RUNNING", "IN_PROGRESS", "IN PROGRESS", "QUEUED", "STARTED", "PENDING"]
-        running_audit = db.exec(
-            select(AnalyticsPresenceAuditDB)
-            .where(
-                AnalyticsPresenceAuditDB.project_id == schedule.project_id,
-                AnalyticsPresenceAuditDB.url == schedule.target_url,
-                AnalyticsPresenceAuditDB.overall_status.in_(running_audit_statuses),
-            )
-            .order_by(desc(AnalyticsPresenceAuditDB.created_date))
-            .limit(1)
-        ).first()
+        running_audit_statuses = [
+            "RUNNING",
+            "IN_PROGRESS",
+            "IN PROGRESS",
+            "QUEUED",
+            "STARTED",
+            "PENDING",
+        ]
+        running_audit = None
+
+        # Prefer the session this schedule actually launched (one-time runs
+        # deactivate is_active on claim, so Stop must still find that run).
+        linked_session_id = str(getattr(schedule, "last_audit_session_id", None) or "").strip()
+        if linked_session_id:
+            linked_audit = db.exec(
+                select(AnalyticsPresenceAuditDB).where(
+                    AnalyticsPresenceAuditDB.audit_session_id == linked_session_id
+                )
+            ).first()
+            if linked_audit is not None:
+                linked_status = str(linked_audit.overall_status or "").strip().upper()
+                if linked_status in {s.upper() for s in running_audit_statuses}:
+                    running_audit = linked_audit
+
+        if running_audit is None:
+            running_audit = db.exec(
+                select(AnalyticsPresenceAuditDB)
+                .where(
+                    AnalyticsPresenceAuditDB.project_id == schedule.project_id,
+                    AnalyticsPresenceAuditDB.url == schedule.target_url,
+                    AnalyticsPresenceAuditDB.overall_status.in_(running_audit_statuses),
+                )
+                .order_by(desc(AnalyticsPresenceAuditDB.created_date))
+                .limit(1)
+            ).first()
 
         # Fallback when URL normalization differs between schedule target and audit url.
         if running_audit is None:
@@ -6262,6 +6286,58 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonl
     except Exception as e:
         logger.error(f"Error retrieving audit status: {e}")
         raise HTTPException(status_code=500, detail="Failed to retrieve audit status")
+
+
+@router.get(
+    "/api/analytics-presence-audit/{audit_session_id}/pages",
+    tags=["AnalyticsPresenceAudit"],
+)
+def get_audit_pages(
+    audit_session_id: str,
+    db: Session = Depends(get_db_readonly),
+):
+    """Get durable Deep Scan page ledger details for UI inspection."""
+    try:
+        from sqlmodel import select
+
+        from core.audit.deep_scan.page_ledger import get_page_ledger
+        from core.jobs.audit_task_config import durable_orchestration_enabled
+
+        statement = select(AnalyticsPresenceAuditDB).where(
+            AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+        )
+        audit = db.exec(statement).first()
+        if not audit:
+            raise HTTPException(status_code=404, detail="Audit not found")
+
+        if not durable_orchestration_enabled():
+            return {
+                "audit_session_id": audit_session_id,
+                "status": "unavailable",
+                "message": (
+                    "Page ledger is available when durable Deep Scan orchestration is enabled."
+                ),
+                "page_count": 0,
+                "queued": 0,
+                "leased": 0,
+                "completed": 0,
+                "failed": 0,
+                "pages": [],
+            }
+
+        snapshot = get_page_ledger(audit_session_id).snapshot().as_dict()
+        return {
+            "audit_session_id": audit_session_id,
+            "status": "ok",
+            "overall_status": getattr(audit, "overall_status", None),
+            **snapshot,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error retrieving audit pages for {audit_session_id}: {e}")
+        raise HTTPException(status_code=500, detail="Failed to retrieve audit pages")
+
 
 @router.post("/api/analytics-presence-audit/{audit_session_id}/cancel", tags=["AnalyticsPresenceAudit"])
 def cancel_audit(

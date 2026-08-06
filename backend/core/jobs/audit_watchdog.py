@@ -83,6 +83,28 @@ def list_running_durable_audits(session) -> List[Any]:
     return [r for r in rows if is_durable_audit_row(r)]
 
 
+def _snapshot_audit_for_watchdog(audit: Any) -> Any:
+    """Copy session-bound audit fields into a detached plain object.
+
+    ``run_watchdog_once`` closes the DB session before Redis/Celery work; accessing
+    ORM attributes after close raises DetachedInstanceError under expire-on-close.
+    """
+    from types import SimpleNamespace
+
+    technical = getattr(audit, "technical_details", None)
+    evidence = getattr(audit, "evidence_summary", None)
+    scope = getattr(audit, "interaction_scope", None)
+    return SimpleNamespace(
+        id=getattr(audit, "id", None),
+        audit_session_id=getattr(audit, "audit_session_id", None),
+        created_date=getattr(audit, "created_date", None),
+        overall_status=getattr(audit, "overall_status", None),
+        technical_details=dict(technical) if isinstance(technical, dict) else technical,
+        evidence_summary=dict(evidence) if isinstance(evidence, dict) else evidence,
+        interaction_scope=list(scope) if isinstance(scope, list) else scope,
+    )
+
+
 def abort_durable_run(
     *,
     audit_session_id: str,
@@ -162,15 +184,27 @@ def redispatch_queued_pages(
     audit_id: int,
     platforms: Optional[Sequence[str]] = None,
     interaction_scope: Optional[Sequence[str]] = None,
-    cooldown_s: float = 0.0,
+    cooldown_s: Optional[float] = None,
     dispatch_fn=None,
 ) -> Dict[str, Any]:
     """Dispatch ``scan_page`` for queued pages missing an in-flight task."""
     from core.audit.deep_scan.page_ledger import get_page_ledger
 
     ledger = get_page_ledger(audit_session_id)
+    from core.audit.deep_scan.page_ledger import (
+        PAGE_QUEUED,
+        REDISPATCH_COOLDOWN_S,
+    )
+    from core.jobs.audit_task_config import is_cancel_requested, load_audit_task_limits
+
+    if is_cancel_requested(audit_session_id):
+        return {"recovered_leases": 0, "dispatched": 0, "queued_considered": 0}
+
+    cooldown = float(REDISPATCH_COOLDOWN_S if cooldown_s is None else cooldown_s)
+    limits = load_audit_task_limits()
+    max_inflight = int(limits.max_inflight_pages_per_audit)
     recovered = ledger.reconcile_stale_leases()
-    pending = ledger.queued_for_redispatch(cooldown_s=cooldown_s)
+    pending = ledger.queued_for_redispatch(cooldown_s=cooldown)
     if dispatch_fn is None:
         from core.jobs.audit_tasks import scan_page_task
 
@@ -187,8 +221,34 @@ def redispatch_queued_pages(
             )
             return getattr(async_result, "id", "") or ""
 
+    # Bound dispatch per audit session so a single audit cannot monopolize
+    # the global `audit-page` FIFO queue.
+    import time
+
+    now = time.time()
+    snap = ledger.snapshot()
+    leased_count = int(snap.leased_count)
+    dispatched_recent = sum(
+        1
+        for p in snap.pages
+        if p.status == PAGE_QUEUED
+        and bool(getattr(p, "celery_task_id", "") or "")
+        and getattr(p, "last_dispatch_at", 0.0)
+        and (now - float(getattr(p, "last_dispatch_at", 0.0))) < cooldown
+    )
+    inflight = leased_count + dispatched_recent
+    available = max(0, max_inflight - inflight)
+    pending_considered = len(pending)
+
+    if available <= 0 or max_inflight <= 0:
+        return {
+            "recovered_leases": recovered,
+            "dispatched": 0,
+            "queued_considered": pending_considered,
+        }
+
     dispatched = 0
-    for page in pending:
+    for page in pending[:available]:
         try:
             task_id = dispatch_fn(page)
             ledger.record_dispatched_task(
@@ -205,7 +265,7 @@ def redispatch_queued_pages(
     return {
         "recovered_leases": recovered,
         "dispatched": dispatched,
-        "queued_considered": len(pending),
+        "queued_considered": pending_considered,
     }
 
 
@@ -281,7 +341,7 @@ def enforce_run_deadline(
     }
 
 
-def run_watchdog_once(*, cooldown_s: float = 0.0) -> Dict[str, Any]:
+def run_watchdog_once(*, cooldown_s: Optional[float] = None) -> Dict[str, Any]:
     """Process all RUNNING durable audits once (Celery Beat entrypoint)."""
     from database import get_db_session
 
@@ -293,7 +353,11 @@ def run_watchdog_once(*, cooldown_s: float = 0.0) -> Dict[str, Any]:
         "errors": [],
     }
     with get_db_session() as session:
-        audits = list_running_durable_audits(session)
+        # Snapshot before session close — do not retain bound ORM instances.
+        audits = [
+            _snapshot_audit_for_watchdog(row)
+            for row in list_running_durable_audits(session)
+        ]
     summary["audits"] = len(audits)
     for audit in audits:
         session_id = str(audit.audit_session_id or "")
