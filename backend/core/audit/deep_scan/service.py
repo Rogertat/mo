@@ -422,8 +422,14 @@ class DeepScanService:
                     technical["cdp_discovered_url_count"] = discovered_count
                 if reconciliation_meta:
                     technical["inventory_reconciliation"] = reconciliation_meta
-                if durable_meta:
-                    technical["durable_orchestration"] = durable_meta
+                if durable_meta and durable_meta.get("durable_orchestration"):
+                    technical["durable_orchestration"] = True
+                    task_id = durable_meta.get("celery_task_id")
+                    if task_id:
+                        technical["celery_task_id"] = task_id
+                    mode = durable_meta.get("mode")
+                    if mode:
+                        technical["mode"] = mode
                 if discovery_ledger_meta:
                     technical["discovery_ledger"] = discovery_ledger_meta
                 audit.technical_details = technical

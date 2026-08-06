@@ -124,12 +124,17 @@ def _stamp_schedule_trigger_meta(
             if celery_task_id:
                 technical["celery_task_id"] = celery_task_id
                 technical["durable_orchestration"] = True
+                technical["mode"] = mode
+                evidence = dict(audit.evidence_summary or {})
+                evidence["durable_orchestration"] = True
+                audit.evidence_summary = evidence
+                flag_modified(audit, "evidence_summary")
             audit.technical_details = technical
             flag_modified(audit, "technical_details")
             session.add(audit)
             session.commit()
     except Exception as exc:
-        logger.debug("Failed to stamp schedule trigger meta: %s", exc)
+        logger.warning("Failed to stamp schedule trigger meta: %s", exc)
 
 
 def try_enqueue_durable_scheduled_scan(

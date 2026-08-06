@@ -600,5 +600,5 @@ def clear_page_ledger(session_id: str) -> None:
         prefix = f"xdr:deep_page_ledger:{key}"
         for name in ("order", "pages", "by_url", "meta"):
             client.delete(f"{prefix}:{name}")
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Redis clear_page_ledger failed session=%s: %s", key, exc)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict
 
 from core.jobs.audit_task_config import (
@@ -13,6 +14,8 @@ from core.jobs.audit_task_config import (
     resolve_optional_redis_url,
     schedule_beat_enabled,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def audit_worker_health() -> Dict[str, Any]:
@@ -33,6 +36,7 @@ def audit_worker_health() -> Dict[str, Any]:
             broker_ok = bool(client.ping())
         except Exception as exc:
             broker_error = str(exc)
+            logger.warning("Redis/Celery broker ping failed: %s", exc)
     return {
         "app": "audit_deep_scan",
         "durable_orchestration_enabled": durable_orchestration_enabled(),

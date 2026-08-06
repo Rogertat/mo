@@ -71,6 +71,25 @@ async def test_wait_timeout_returns_none_with_wrong_kind_present():
 
 
 @pytest.mark.asyncio
+async def test_miss_timeout_exits_early_when_no_platform_traffic():
+    """Dead probes should not burn the full wait when miss_timeout_s is set."""
+    bucket: list[dict] = []
+    started = time.monotonic()
+    matched = await wait_for_expected_beacon(
+        bucket,
+        PLATFORM_LAUNCH,
+        2.0,
+        kind="click",
+        since=0,
+        grace_after_match_s=0.0,
+        miss_timeout_s=0.25,
+    )
+    elapsed = time.monotonic() - started
+    assert matched is None
+    assert elapsed < 1.0, f"expected early miss exit, took {elapsed:.2f}s"
+
+
+@pytest.mark.asyncio
 async def test_grace_window_captures_companion_beacon():
     """After the expected kind arrives, grace keeps collecting companions."""
     bucket: list[dict] = []

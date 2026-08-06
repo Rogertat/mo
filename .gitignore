@@ -113,3 +113,4 @@ docs/domain/*
 Dockerfile
 docs/v1/audit-results-table/*
 docs/v1/audit-results-table.zip
+docs/v2/audit-issues-tickets/*

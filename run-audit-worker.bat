@@ -1,5 +1,7 @@
 @echo off
 REM Durable Deep Scan Celery workers (Phase 13 topology).
+REM Not required for FastAPI-only audits — see OPERATOR_FASTAPI_ONLY_AUDITS.md
+REM and run-backend-fastapi-only.bat (durable off, API loop on, Beat off).
 REM Windows: solo pool cannot parallelize inside one process — start N page
 REM workers so one hung page does not freeze the whole audit.
 REM Loads backend/.env (REDIS_URL, AUDIT_DEEP_DURABLE_ORCHESTRATION, AUDIT_PAGE_WORKERS).

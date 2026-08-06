@@ -309,7 +309,12 @@ def enforce_run_deadline(
         from core.audit.deep_scan.page_ledger import get_page_ledger
 
         page_count = get_page_ledger(audit.audit_session_id).snapshot().page_count
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "watchdog deadline ledger read failed session=%s: %s",
+            getattr(audit, "audit_session_id", None),
+            exc,
+        )
         technical = getattr(audit, "technical_details", None) or {}
         if isinstance(technical, dict):
             page_count = int(
@@ -395,6 +400,10 @@ def run_watchdog_once(*, cooldown_s: Optional[float] = None) -> Dict[str, Any]:
                         audit_id=audit_id,
                         reason="redis_unavailable",
                     )
-            except Exception:
-                pass
+            except Exception as abort_exc:
+                logger.warning(
+                    "watchdog redis abort failed session=%s: %s",
+                    session_id,
+                    abort_exc,
+                )
     return summary

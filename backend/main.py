@@ -786,6 +786,12 @@ async def startup_scheduler_event():
                 app.state.audit_scheduler_stop_event = stop_event
                 app.state.audit_scheduler_task = asyncio.create_task(scheduler_loop(stop_event))
                 logger.info("Audit scheduler API loop started successfully")
+                try:
+                    from core.jobs.audit_schedule_health import log_schedule_runtime_health
+
+                    await asyncio.to_thread(log_schedule_runtime_health, force=True)
+                except Exception as health_exc:
+                    logger.warning("Audit schedule runtime health probe failed: %s", health_exc)
             except Exception as e:
                 logger.exception(f"Failed to start audit scheduler: {e}")
         else:

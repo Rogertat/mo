@@ -550,9 +550,16 @@ async def apply_consent(
     tab: Any,
     *,
     skip_accept: bool = False,
-    dismiss_timeout_s: float = 3.0,
+    dismiss_timeout_s: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Detect CMP and click accept when interactable. Returns structured consent state."""
+    if dismiss_timeout_s is None:
+        try:
+            from env_defaults import env_audit_consent_dismiss_timeout_s
+
+            dismiss_timeout_s = float(env_audit_consent_dismiss_timeout_s())
+        except Exception:
+            dismiss_timeout_s = 3.0
     info = await detect_cmp(tab)
     result = empty_consent_result()
     result.update(
@@ -616,10 +623,17 @@ async def apply_consent(
 async def wait_for_page_readiness(
     tab: Any,
     *,
-    max_s: float = 5.0,
+    max_s: Optional[float] = None,
     fallback_sleep_s: float = 1.5,
 ) -> Dict[str, Any]:
     """Bounded readiness: readyState complete AND (platform lib OR elapsed quiet)."""
+    if max_s is None:
+        try:
+            from env_defaults import env_audit_page_readiness_max_s
+
+            max_s = float(env_audit_page_readiness_max_s())
+        except Exception:
+            max_s = 5.0
     started = time.time()
     deadline = started + max(0.5, float(max_s))
     last_probe: Dict[str, Any] = {}
@@ -817,21 +831,46 @@ async def wait_for_expected_beacon(
     kind: str = "any",
     since: int = 0,
     grace_after_match_s: float = 0.75,
+    miss_timeout_s: Optional[float] = None,
 ) -> Optional[Dict[str, Any]]:
     """Wait for a platform beacon of the expected kind, then grace-collect companions.
 
     Returns the first matching beacon, or None when only wrong-kind / no traffic
     arrived before timeout. Callers should record observed other kinds in evidence.
+
+    When ``miss_timeout_s`` is set and *no* platform traffic appears by that
+    deadline, exit early (dead interaction probes). If any platform beacon
+    arrives (even wrong kind), keep waiting until ``timeout_s``.
     """
-    deadline = time.time() + max(0.2, float(timeout_s))
+    if miss_timeout_s is None:
+        try:
+            from env_defaults import env_audit_cdp_beacon_miss_seconds
+
+            miss_timeout_s = float(env_audit_cdp_beacon_miss_seconds())
+        except Exception:
+            miss_timeout_s = 0.0
+    full_timeout = max(0.2, float(timeout_s))
+    deadline = time.time() + full_timeout
+    miss_deadline: Optional[float] = None
+    if miss_timeout_s and float(miss_timeout_s) > 0:
+        miss_deadline = time.time() + min(float(miss_timeout_s), full_timeout)
     matched: Optional[Dict[str, Any]] = None
     while time.time() < deadline:
+        saw_platform = False
         for item in bucket[since:]:
+            if item.get("platform") == platform_id and not item.get("is_duplicate"):
+                saw_platform = True
             if _beacon_matches_kind(platform_id, item, kind):
                 matched = item
                 break
         if matched is not None:
             break
+        if (
+            miss_deadline is not None
+            and time.time() >= miss_deadline
+            and not saw_platform
+        ):
+            return None
         await asyncio.sleep(0.05)
 
     if matched is None:

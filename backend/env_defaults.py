@@ -382,6 +382,69 @@ def env_audit_reachability_budget_s() -> int:
     return _env_positive_int("AUDIT_REACHABILITY_BUDGET_S", 300)
 
 
+def _env_positive_float(name: str, default: float, *, minimum: float = 0.1) -> float:
+    raw = _first_non_blank(os.getenv(name), str(default))
+    try:
+        return max(float(minimum), float(str(raw).strip()))
+    except ValueError:
+        return max(float(minimum), float(default))
+
+
+def env_audit_cdp_beacon_wait_seconds() -> float:
+    """Bounded wait for platform beacons after load/consent (default 4s).
+
+    For ~1 minute Page Scan canaries, operators often set ``1`` (with
+    ``AUDIT_CDP_MAX_PER_KEY=1`` and ``AUDIT_PAGE_TOTAL_BUDGET_S=55``).
+    """
+    return _env_positive_float("AUDIT_CDP_BEACON_WAIT_SECONDS", 4.0, minimum=0.5)
+
+
+def env_audit_cdp_beacon_miss_seconds() -> float:
+    """Early exit when an interaction produces *no* platform traffic.
+
+    Default ``0`` = disabled (wait the full beacon wait). Set e.g. ``0.6`` so
+    dead probes do not burn the full ``AUDIT_CDP_BEACON_WAIT_SECONDS``.
+    When wrong-kind platform traffic is present, the full wait still applies.
+    """
+    raw = _first_non_blank(os.getenv("AUDIT_CDP_BEACON_MISS_SECONDS"), "0")
+    try:
+        return max(0.0, float(str(raw).strip()))
+    except ValueError:
+        return 0.0
+
+
+def env_audit_cdp_beacon_grace_seconds() -> float:
+    """Post-action grace before draining delayed beacons (default 0.75s)."""
+    raw = _first_non_blank(os.getenv("AUDIT_CDP_BEACON_GRACE_SECONDS"), "0.75")
+    try:
+        return max(0.0, float(str(raw).strip()))
+    except ValueError:
+        return 0.75
+
+
+def env_audit_consent_recollect() -> bool:
+    """After CMP accept, re-wait (and optionally reload) for page-load beacons."""
+    return _env_truthy("AUDIT_CONSENT_RECOLLECT", "true")
+
+
+def env_audit_page_readiness_max_s() -> float:
+    """Bounded SPA/page readiness wait after navigation (default 5s)."""
+    return _env_positive_float("AUDIT_PAGE_READINESS_MAX_S", 5.0, minimum=0.5)
+
+
+def env_audit_consent_dismiss_timeout_s() -> float:
+    """Bounded wait for CMP banner dismissal after accept click (default 3s)."""
+    return _env_positive_float("AUDIT_CONSENT_DISMISS_TIMEOUT_S", 3.0, minimum=0.2)
+
+
+def env_audit_discovery_readiness_max_s() -> float:
+    """BFS discovery SPA readiness before link extraction (default 5s).
+
+    Replaces a fixed short sleep so client-routed links can appear before enqueue.
+    """
+    return _env_positive_float("AUDIT_DISCOVERY_READINESS_MAX_S", 5.0, minimum=0.5)
+
+
 def env_audit_deep_frontier_redis_enabled() -> bool:
     """Redis-backed discovery frontier. Explicit flag wins; else follows durable ORCH."""
     explicit = os.getenv("AUDIT_DEEP_FRONTIER_REDIS")

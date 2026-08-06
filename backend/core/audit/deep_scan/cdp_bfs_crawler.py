@@ -47,6 +47,25 @@ def cdp_deep_discovery_enabled() -> bool:
         )
 
 
+def _discovery_readiness_max_s() -> float:
+    """Bounded SPA readiness before BFS link extraction (config-driven)."""
+    try:
+        from env_defaults import env_audit_discovery_readiness_max_s
+
+        return float(env_audit_discovery_readiness_max_s())
+    except Exception:
+        return 5.0
+
+
+def _consent_dismiss_timeout_s() -> float:
+    try:
+        from env_defaults import env_audit_consent_dismiss_timeout_s
+
+        return float(env_audit_consent_dismiss_timeout_s())
+    except Exception:
+        return 3.0
+
+
 def _max_pages(*, requested_page_target: Optional[int] = None) -> int:
     from core.audit.depth_limits import effective_discovery_max_pages
 
@@ -205,11 +224,20 @@ async def run_cdp_bfs_discovery(
             try:
                 await tab.get(current)
                 supervisor.record_page(lease)
-                await asyncio.sleep(0.8)
                 try:
                     from core.audit.cdp_slice import runtime as cdp_runtime
 
-                    await cdp_runtime.apply_consent(tab)
+                    # Wait for SPA/client render before extracting links so
+                    # router routes are present (config: AUDIT_DISCOVERY_READINESS_MAX_S).
+                    await cdp_runtime.wait_for_page_readiness(
+                        tab,
+                        max_s=_discovery_readiness_max_s(),
+                        fallback_sleep_s=0.8,
+                    )
+                    await cdp_runtime.apply_consent(
+                        tab,
+                        dismiss_timeout_s=_consent_dismiss_timeout_s(),
+                    )
                     await cdp_runtime.bounded_scroll(tab, steps=2)
                 except Exception:
                     pass

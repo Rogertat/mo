@@ -1,5 +1,9 @@
 # Durable Deep Scan workers (Phase 4 + Phase 13)
 
+> **FastAPI-only (no Celery/Beat/Redis queue):** see repo-root
+> [`OPERATOR_FASTAPI_ONLY_AUDITS.md`](../../OPERATOR_FASTAPI_ONLY_AUDITS.md) and
+> `run-backend-fastapi-only.bat`. This README is the **durable Celery** path.
+
 ## Enable
 
 ```bash

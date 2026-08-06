@@ -146,21 +146,54 @@ def _discover_cap() -> int:
 
 def _beacon_wait_s() -> float:
     try:
-        return max(1.0, float(os.getenv("AUDIT_CDP_BEACON_WAIT_SECONDS", "4")))
-    except ValueError:
-        return 4.0
+        from env_defaults import env_audit_cdp_beacon_wait_seconds
+
+        return float(env_audit_cdp_beacon_wait_seconds())
+    except Exception:
+        try:
+            return max(0.5, float(os.getenv("AUDIT_CDP_BEACON_WAIT_SECONDS", "4")))
+        except ValueError:
+            return 4.0
 
 
 def _beacon_grace_s() -> float:
     try:
-        return max(0.0, float(os.getenv("AUDIT_CDP_BEACON_GRACE_SECONDS", "0.75")))
-    except ValueError:
-        return 0.75
+        from env_defaults import env_audit_cdp_beacon_grace_seconds
+
+        return float(env_audit_cdp_beacon_grace_seconds())
+    except Exception:
+        try:
+            return max(0.0, float(os.getenv("AUDIT_CDP_BEACON_GRACE_SECONDS", "0.75")))
+        except ValueError:
+            return 0.75
 
 
 def _consent_recollect_enabled() -> bool:
-    raw = str(os.getenv("AUDIT_CONSENT_RECOLLECT", "1") or "1").strip().lower()
-    return raw not in {"0", "false", "no", "off"}
+    try:
+        from env_defaults import env_audit_consent_recollect
+
+        return bool(env_audit_consent_recollect())
+    except Exception:
+        raw = str(os.getenv("AUDIT_CONSENT_RECOLLECT", "1") or "1").strip().lower()
+        return raw not in {"0", "false", "no", "off"}
+
+
+def _page_readiness_max_s() -> float:
+    try:
+        from env_defaults import env_audit_page_readiness_max_s
+
+        return float(env_audit_page_readiness_max_s())
+    except Exception:
+        return 5.0
+
+
+def _consent_dismiss_timeout_s() -> float:
+    try:
+        from env_defaults import env_audit_consent_dismiss_timeout_s
+
+        return float(env_audit_consent_dismiss_timeout_s())
+    except Exception:
+        return 3.0
 
 
 def _page_load_verdict_with_consent(
@@ -1894,13 +1927,20 @@ async def run_cdp_interaction_slice(
                 await cdp_runtime.attach_network(tab, bucket)
                 await cdp_runtime.install_hooks(tab)
             await tab.get(url)
-            await cdp_runtime.wait_for_page_readiness(tab, max_s=5.0, fallback_sleep_s=1.5)
+            await cdp_runtime.wait_for_page_readiness(
+                tab,
+                max_s=_page_readiness_max_s(),
+                fallback_sleep_s=1.5,
+            )
 
             pre_consent_len = len(bucket)
             await cdp_runtime.wait_for_platform_beacon(
                 bucket, platform, _beacon_wait_s(), since=pre_consent_len
             )
-            consent_state = await cdp_runtime.apply_consent(tab)
+            consent_state = await cdp_runtime.apply_consent(
+                tab,
+                dismiss_timeout_s=_consent_dismiss_timeout_s(),
+            )
             try:
                 from core.audit.detection_trace import log_consent_state
 
@@ -1928,7 +1968,9 @@ async def run_cdp_interaction_slice(
                     try:
                         await tab.reload()
                         await cdp_runtime.wait_for_page_readiness(
-                            tab, max_s=5.0, fallback_sleep_s=1.0
+                            tab,
+                            max_s=_page_readiness_max_s(),
+                            fallback_sleep_s=1.0,
                         )
                         reload_since = len(bucket)
                         await cdp_runtime.wait_for_platform_beacon(

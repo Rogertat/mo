@@ -10,10 +10,13 @@ without requiring the operator to export variables in the shell.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Optional
+
+logger = logging.getLogger(__name__)
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[2]
 _ENV_LOADED = False
@@ -78,24 +81,30 @@ def durable_orchestration_enabled() -> bool:
 def schedule_use_inprocess_executor() -> bool:
     """Run scheduled scans through the same in-process path as manual audits.
 
-    This keeps Celery Beat as the timer/claimer, but the actual scheduled scan
-    is dispatched via ``ScanRouter.schedule_in_executor`` / ``_run_audit_in_thread``
-    instead of durable Celery page/deep tasks.
+    FastAPI-only recipe sets this to ``1`` (see ``OPERATOR_FASTAPI_ONLY_AUDITS.md``).
+    Celery Beat may still be the timer/claimer; the scan itself uses
+    ``ScanRouter.schedule_in_executor`` / ``_run_audit_in_thread`` instead of
+    durable Celery page/deep tasks.
     """
 
     return _truthy("AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR", "0")
 
 
 def schedule_beat_enabled() -> bool:
-    """When true, Celery Beat may run ``audit.sweep_due_schedules`` (default ON)."""
+    """When true, Celery Beat may run ``audit.sweep_due_schedules`` (default ON).
+
+    FastAPI-only recipe sets this to ``0`` and relies on the API loop instead.
+    """
     return _truthy("AUDIT_SCHEDULE_BEAT_ENABLED", "1")
 
 
 def schedule_api_loop_enabled() -> bool:
     """FastAPI in-process schedule poller.
 
-    Default ON for backward compatibility. Set ``AUDIT_SCHEDULE_API_LOOP_ENABLED=0``
-    when Celery Beat is the sole timer (recommended with durable workers).
+    Default ON for backward compatibility / FastAPI-only recipe.
+    Set ``AUDIT_SCHEDULE_API_LOOP_ENABLED=0`` when Celery Beat is the sole timer
+    (recommended with durable workers). Both this and Beat off fails loud
+    (``no_schedule_timer``).
     """
     return _truthy("AUDIT_SCHEDULE_API_LOOP_ENABLED", "1")
 
@@ -247,7 +256,8 @@ def record_schedule_sweep_heartbeat() -> bool:
             ex=86400 * 7,
         )
         return True
-    except Exception:
+    except Exception as exc:
+        logger.warning("Redis schedule sweep heartbeat write failed: %s", exc)
         return False
 
 
@@ -267,7 +277,8 @@ def read_schedule_sweep_heartbeat_age_seconds() -> Optional[float]:
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
         return max(0.0, (datetime.now(timezone.utc) - parsed).total_seconds())
-    except Exception:
+    except Exception as exc:
+        logger.warning("Redis schedule sweep heartbeat read failed: %s", exc)
         return None
 
 
@@ -319,7 +330,8 @@ def set_cancel_requested(session_id: str, *, ttl_seconds: int = 86400) -> bool:
     try:
         client.set(cancel_key(session_id), "1", ex=max(60, int(ttl_seconds)))
         return True
-    except Exception:
+    except Exception as exc:
+        logger.warning("Redis set_cancel_requested failed session=%s: %s", session_id, exc)
         return False
 
 
@@ -330,7 +342,8 @@ def clear_cancel_requested(session_id: str) -> bool:
     try:
         client.delete(cancel_key(session_id))
         return True
-    except Exception:
+    except Exception as exc:
+        logger.warning("Redis clear_cancel_requested failed session=%s: %s", session_id, exc)
         return False
 
 
@@ -340,7 +353,8 @@ def is_cancel_requested(session_id: str) -> bool:
         return False
     try:
         return bool(client.exists(cancel_key(session_id)))
-    except Exception:
+    except Exception as exc:
+        logger.warning("Redis is_cancel_requested failed session=%s: %s", session_id, exc)
         return False
 
 
@@ -360,5 +374,6 @@ def persist_progress_snapshot(
             ex=max(60, int(ttl_seconds)),
         )
         return True
-    except Exception:
+    except Exception as exc:
+        logger.warning("Redis persist_progress_snapshot failed session=%s: %s", session_id, exc)
         return False

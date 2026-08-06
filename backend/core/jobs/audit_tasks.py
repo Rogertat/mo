@@ -110,9 +110,12 @@ def recover_stuck_scheduled_audits_sync() -> Dict[str, Any]:
             # Cancel/mark failed the stuck audit, then retry the schedule once.
             try:
                 set_cancel_requested(audit.audit_session_id, ttl_seconds=3600)
-            except Exception:
-                # Cancel key is best-effort; we still mark the audit as failed below.
-                pass
+            except Exception as cancel_exc:
+                logger.warning(
+                    "stuck recovery cancel key failed session=%s: %s",
+                    audit.audit_session_id,
+                    cancel_exc,
+                )
 
             tech["stuck_recovered"] = True
             tech["stuck_age_seconds"] = int(age_s)
@@ -172,8 +175,13 @@ def _dispatch_scan_page(
         get_page_ledger(audit_session_id).record_dispatched_task(
             page_id, task_id, url=url
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning(
+            "ledger record_dispatched_task failed session=%s page=%s: %s",
+            audit_session_id,
+            page_id,
+            exc,
+        )
     return task_id
 
 

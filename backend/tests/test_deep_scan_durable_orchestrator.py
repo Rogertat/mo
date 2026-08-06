@@ -91,5 +91,71 @@ async def test_deep_scan_service_enqueues_celery_when_durable(monkeypatch):
     mock_task.delay.assert_called_once()
     mock_audit.assert_not_called()
     mock_stamp.assert_called_once()
-    assert mock_stamp.call_args.kwargs["durable_meta"]["enqueued"] is True
-    mock_session.finish.assert_called_once()
+    durable_meta = mock_stamp.call_args.kwargs["durable_meta"]
+    assert durable_meta["enqueued"] is True
+    assert durable_meta["durable_orchestration"] is True
+    assert durable_meta["celery_task_id"] == "task-abc"
+    assert durable_meta["mode"] == "celery_cutover"
+    mock_session.finish.assert_not_called()
+
+
+def test_stamp_discovery_source_writes_flat_durable_markers():
+    service = DeepScanService()
+    audit = MagicMock()
+    audit.technical_details = {}
+    audit.evidence_summary = {}
+    session = MagicMock()
+    session.get.return_value = audit
+    session_cm = MagicMock()
+    session_cm.__enter__.return_value = session
+    session_cm.__exit__.return_value = False
+
+    with patch("database.get_db_session", return_value=session_cm):
+        with patch("sqlalchemy.orm.attributes.flag_modified"):
+            service._stamp_discovery_source(
+                audit_id=1,
+                audit_session_id="sess-1",
+                discovery_source="cdp_bfs",
+                discovered_count=2,
+                durable_meta={
+                    "durable_orchestration": True,
+                    "celery_task_id": "task-xyz",
+                    "mode": "celery_cutover",
+                },
+            )
+
+    technical = audit.technical_details
+    assert technical["durable_orchestration"] is True
+    assert technical["celery_task_id"] == "task-xyz"
+    assert technical["mode"] == "celery_cutover"
+    assert audit.evidence_summary["durable_orchestration"] is True
+
+
+def test_stamp_discovery_source_skips_durable_when_false():
+    service = DeepScanService()
+    audit = MagicMock()
+    audit.technical_details = {}
+    audit.evidence_summary = {}
+    session = MagicMock()
+    session.get.return_value = audit
+    session_cm = MagicMock()
+    session_cm.__enter__.return_value = session
+    session_cm.__exit__.return_value = False
+
+    with patch("database.get_db_session", return_value=session_cm):
+        with patch("sqlalchemy.orm.attributes.flag_modified"):
+            service._stamp_discovery_source(
+                audit_id=1,
+                audit_session_id="sess-2",
+                discovery_source="legacy",
+                discovered_count=1,
+                durable_meta={
+                    "durable_orchestration": False,
+                    "fallback": "in_process_orchestrator",
+                },
+            )
+
+    assert "durable_orchestration" not in audit.technical_details
+    assert "celery_task_id" not in audit.technical_details
+    assert "mode" not in audit.technical_details
+    assert "durable_orchestration" not in audit.evidence_summary

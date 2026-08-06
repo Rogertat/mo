@@ -25,6 +25,29 @@ Optional:
 # Set only when intentionally capping discovery for debugging.
 # AUDIT_CDP_MAX_PER_KEY=0
 AUDIT_CDP_BEACON_WAIT_SECONDS=4
+# Early exit when an interaction produces no platform traffic (0 = off).
+# AUDIT_CDP_BEACON_MISS_SECONDS=0.6
+# Extra settle after interactions before draining delayed beacons.
+# AUDIT_CDP_BEACON_GRACE_SECONDS=0.75
+# SPA/page readiness after navigation (readyState + platform lib / quiet).
+# AUDIT_PAGE_READINESS_MAX_S=5
+# After CMP accept: re-wait (and optionally reload) for page-load beacons.
+# AUDIT_CONSENT_RECOLLECT=true
+# AUDIT_CONSENT_DISMISS_TIMEOUT_S=3
+# Deep Scan BFS: SPA readiness before link extraction (enqueues real routes).
+# AUDIT_DISCOVERY_READINESS_MAX_S=5
+# Cap discovered controls per interaction key (0/unset = unlimited).
+# AUDIT_CDP_MAX_PER_KEY=1
+# Hard page deadline (seconds); partial results on exceed.
+# AUDIT_PAGE_TOTAL_BUDGET_S=55
+#
+# ~1 minute Page Scan canary profile:
+#   AUDIT_CDP_BEACON_WAIT_SECONDS=1
+#   AUDIT_CDP_BEACON_MISS_SECONDS=0.6
+#   AUDIT_CDP_BEACON_GRACE_SECONDS=0.2
+#   AUDIT_CDP_MAX_PER_KEY=1
+#   AUDIT_PAGE_TOTAL_BUDGET_S=55
+#   AUDIT_PAGE_READINESS_MAX_S=2
 AUDIT_NODRIVER_HEADLESS=true
 # Max concurrent dedicated Chromium processes (one CDP WebSocket each).
 # Parallel URL audits each get their own browser; default matches MAX_CONCURRENT_AUDITS.
@@ -32,6 +55,14 @@ AUDIT_NODRIVER_HEADLESS=true
 ```
 
 Restart the API after changing `.env`.
+
+## Consent / SPA timing (T06)
+
+Page/Deep CDP evidence is **runtime- and SPA-aware**. Results can differ from Tag Scan
+(artifact) and across site stacks (SPA vs WordPress) by design. For SPA canaries,
+raise `AUDIT_PAGE_READINESS_MAX_S` / `AUDIT_CDP_BEACON_WAIT_SECONDS` and keep
+`AUDIT_CONSENT_RECOLLECT=true` so `page_load` and key interactions stay stable.
+See `docs/v2/THREE_SCAN_SYSTEM_COMPREHENSIVE.md` § expected runtime variance.
 
 ## Modules
 
