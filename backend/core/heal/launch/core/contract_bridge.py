@@ -434,6 +434,7 @@ def _default_heal_gap_code_for_row(row: Dict[str, Any]) -> Optional[str]:
         "click",
         "mouseover",
         "focus",
+        "change",
     }:
         return "missing_tracking"
     if scroll_like:

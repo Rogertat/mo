@@ -200,6 +200,34 @@ function isAuthHealRow(row: HealScenarioRow): boolean {
   return String(row.category || "").toLowerCase().includes("authentication")
 }
 
+export const INPUT_HEAL_FILTER_KEYS = new Set([
+  "text_input",
+  "checkbox_selection",
+  "radio_button_selection",
+  "date_picker",
+  "file_upload",
+  "otp_input",
+])
+
+const INPUT_HEAL_SCENARIO_IDS = new Set([
+  "text_input_tracking",
+  "checkbox_selection_tracking",
+  "radio_button_selection_tracking",
+  "date_picker_tracking",
+  "file_upload_tracking",
+  "otp_input_tracking",
+  "input_tracking",
+])
+
+function isInputHealRow(row: HealScenarioRow): boolean {
+  const filterKey = String(row.interaction_filter_key || "").trim().toLowerCase()
+  if (INPUT_HEAL_FILTER_KEYS.has(filterKey)) return true
+  const scenarioId = String(row.scenario_id || "").trim().toLowerCase()
+  if (INPUT_HEAL_SCENARIO_IDS.has(scenarioId)) return true
+  const category = String(row.category || "").toLowerCase()
+  return category.includes("input interaction") || category === "input"
+}
+
 /** Match audit heal rows to Define Goals metrics using scenario + trigger metadata. */
 export function healRowMatchesMetricSpec(metric: GoalMetricSpec, row: HealScenarioRow): boolean {
   const scenarioId = String(row.scenario_id || "").trim().toLowerCase()
@@ -252,6 +280,19 @@ export function healRowMatchesMetricSpec(metric: GoalMetricSpec, row: HealScenar
         metricInteraction === "Click" ||
         pathRootsMatchInteraction(roots, "Form") ||
         pathRootsMatchInteraction(roots, "Click"))
+    ) {
+      return true
+    }
+  }
+
+  // Input family: Input→Form rows match Form metrics with change/focus.
+  if (isInputHealRow(row)) {
+    if (
+      (triggers.has("change") ||
+        triggers.has("focus") ||
+        triggers.has("blur") ||
+        triggers.has("submit")) &&
+      (metricInteraction === "Form" || pathRootsMatchInteraction(roots, "Form"))
     ) {
       return true
     }

@@ -950,8 +950,13 @@ def stamp_heal_supported(scenarios: List[Dict[str, Any]]) -> List[Dict[str, Any]
         )
         meta = scenario.get("element_metadata") if isinstance(scenario.get("element_metadata"), dict) else {}
         if healable and recipe_id == "aep_internal_search_classified":
-            from core.interaction.probes.internal_search_probe import search_metadata_is_heal_ready
+            from core.interaction.probes.internal_search_probe import (
+                enrich_search_metadata_for_heal,
+                search_metadata_is_heal_ready,
+            )
 
+            meta = enrich_search_metadata_for_heal(meta)
+            scenario["element_metadata"] = meta
             healable = search_metadata_is_heal_ready(meta)
         elif healable and recipe_id and str(AEP_HEAL_RECIPES[recipe_id].get("trigger") or "") in _SCOPED_CLICK_METADATA_TRIGGERS:
             # Per-element click rows from audit carry selector + labels; grouped heals
@@ -1081,11 +1086,19 @@ _INTERACTION_FILTER_CATEGORY = {
     "otp_verification": "Authentication",
     "forgot_password": "Authentication",
     "social_login": "Authentication",
+    "text_input": "Input",
+    "checkbox_selection": "Input",
+    "radio_button_selection": "Input",
+    "date_picker": "Input",
+    "file_upload": "Input",
+    "otp_input": "Input",
 }
 
 # Image/card/logo clicks often carry the full CTA in control_label (e.g. "Arun Mehta …")
 # without a separate nearest heading — still enough to deploy a scoped rule.
-_SCOPED_CLICK_LABEL_ONLY_KEYS = frozenset({"image_click", "card_click", "logo_home"})
+_SCOPED_CLICK_LABEL_ONLY_KEYS = frozenset(
+    {"image_click", "card_click", "logo_home", "search"}
+)
 
 
 def _selector_hash(selector: str) -> str:
@@ -1137,6 +1150,10 @@ def enrich_scoped_heal_element_metadata(
     label = str(enriched.get("control_label") or enriched.get("text") or "").strip()
     if label:
         enriched["control_label"] = label
+    if key == "search" or str(enriched.get("interaction_kind") or "").strip().lower() == "search":
+        from core.interaction.probes.internal_search_probe import enrich_search_metadata_for_heal
+
+        enriched = enrich_search_metadata_for_heal(enriched)
     return enriched
 
 
@@ -1146,15 +1163,21 @@ def enrich_heal_row_element_metadata(row: Dict[str, Any]) -> Dict[str, Any]:
         return row
     enriched_row = dict(row)
     meta = enriched_row.get("element_metadata") if isinstance(enriched_row.get("element_metadata"), dict) else {}
-    filter_key = str(enriched_row.get("interaction_filter_key") or "").strip().lower()
     sid = str(enriched_row.get("scenario_id") or "").strip()
-    recipe_id = resolve_aep_recipe(sid) if sid else None
+    filter_key = str(enriched_row.get("interaction_filter_key") or "").strip().lower()
+    if not filter_key:
+        filter_key = _filter_key_from_cdp_scenario_id(sid)
+    recipe_id = resolve_aep_recipe(sid, interaction_filter_key=filter_key or None) if sid else None
     trigger = str(AEP_HEAL_RECIPES[recipe_id].get("trigger") or "") if recipe_id else ""
+    if recipe_id == "aep_internal_search_classified" and not filter_key:
+        filter_key = "search"
     enriched_row["element_metadata"] = enrich_scoped_heal_element_metadata(
         meta,
         filter_key=filter_key,
         trigger=trigger,
     )
+    if filter_key and not str(enriched_row.get("interaction_filter_key") or "").strip():
+        enriched_row["interaction_filter_key"] = filter_key
     return enriched_row
 
 
@@ -1291,6 +1314,8 @@ def build_aep_heal_plan(
     seen_selectors = set()
     for sid, row in work_items:
         filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
+        if not filter_key:
+            filter_key = _filter_key_from_cdp_scenario_id(sid)
         recipe_id = resolve_aep_recipe(sid, interaction_filter_key=filter_key or None)
         if recipe_id is None:
             skipped.append(sid)
@@ -1299,15 +1324,25 @@ def build_aep_heal_plan(
 
         meta_raw = row.get("element_metadata") if isinstance(row.get("element_metadata"), dict) else {}
         trigger = str(recipe.get("trigger") or "")
+        if recipe_id == "aep_internal_search_classified" and not filter_key:
+            filter_key = "search"
         meta = enrich_scoped_heal_element_metadata(meta_raw, filter_key=filter_key, trigger=trigger)
         selector = str((meta or {}).get("selector") or "").strip()
 
+        search_ready = False
         if recipe_id == "aep_internal_search_classified":
-            from core.interaction.probes.internal_search_probe import search_metadata_is_heal_ready
+            from core.interaction.probes.internal_search_probe import (
+                enrich_search_metadata_for_heal,
+                search_metadata_is_heal_ready,
+            )
 
-            if not search_metadata_is_heal_ready(meta or {}):
+            meta = enrich_search_metadata_for_heal(meta or {})
+            search_ready = search_metadata_is_heal_ready(meta or {})
+            if not search_ready:
                 skipped.append(sid)
                 continue
+            # Prefer the resolved search input/form selector after enrichment.
+            selector = str((meta or {}).get("selector") or selector).strip()
         elif trigger in _SCOPED_CLICK_METADATA_TRIGGERS and selector:
             if not scoped_click_metadata_is_heal_ready(meta or {}, filter_key=filter_key):
                 skipped.append(sid)
@@ -1321,11 +1356,16 @@ def build_aep_heal_plan(
         )
         if not scoped_kind:
             scoped_kind = _SCOPED_TRIGGER_KIND.get(trigger)
+        allow_scoped = (
+            search_ready
+            if recipe_id == "aep_internal_search_classified"
+            else scoped_click_metadata_is_heal_ready(meta or {}, filter_key=filter_key)
+        )
         if (
             selector
             and scoped_kind
             and recipe.get("fix_type") != "correct_firing"
-            and scoped_click_metadata_is_heal_ready(meta or {}, filter_key=filter_key)
+            and allow_scoped
         ):
             # Dedup per (recipe, element): two rows pointing the SAME recipe at the SAME
             # physical element share one switch. The recipe is part of the key — healing
@@ -1345,7 +1385,7 @@ def build_aep_heal_plan(
                 or ""
             ).strip()
             context = section or product.replace("-", " ").replace("_", " ").title()
-            # Image/card rows without a heading: keep a short unique context from the label
+            # Image/card/search rows without a heading: keep a short unique context from the label
             # so multi-card grids (Arun / Priya / Rajiv / Sunita) do not collide on name.
             if not context and filter_key in _SCOPED_CLICK_LABEL_ONLY_KEYS:
                 context = _clean_rule_label(str(label)).split("|")[0].strip()[:48]
@@ -1378,6 +1418,11 @@ def build_aep_heal_plan(
                     selector,
                 )
             fixes.append(fix_payload)
+            continue
+
+        # Never deploy an unscoped "all forms submit" search rule — require element context.
+        if recipe_id == "aep_internal_search_classified":
+            skipped.append(sid)
             continue
 
         # Grouped fallback: one rule per recipe (pre-Phase-3 behavior).

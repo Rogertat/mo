@@ -224,12 +224,34 @@ def heal_row_matches_metric(spec: Dict[str, Any], row: Dict[str, Any]) -> bool:
         "forgot_password_tracking",
         "social_login_tracking",
     }
+    input_filter_keys = {
+        "text_input",
+        "checkbox_selection",
+        "radio_button_selection",
+        "date_picker",
+        "file_upload",
+        "otp_input",
+    }
+    input_scenario_ids = {
+        "text_input_tracking",
+        "checkbox_selection_tracking",
+        "radio_button_selection_tracking",
+        "date_picker_tracking",
+        "file_upload_tracking",
+        "otp_input_tracking",
+        "input_tracking",
+    }
     filter_key = _row_filter_key(row)
     category = str(row.get("category") or "").strip().lower()
     is_auth = (
         filter_key in auth_filter_keys
         or scenario_id in auth_scenario_ids
         or "authentication" in category
+    )
+    is_input = (
+        filter_key in input_filter_keys
+        or scenario_id in input_scenario_ids
+        or category in {"input", "input interactions"}
     )
 
     interaction = derive_interaction_type(row)
@@ -246,6 +268,13 @@ def heal_row_matches_metric(spec: Dict[str, Any], row: Dict[str, Any]) -> bool:
                 _path_roots_match_interaction(roots, "Form")
                 or _path_roots_match_interaction(roots, "Click")
             )
+        ):
+            return True
+
+    # Input family: Input→Form rows match Form metrics with change/focus triggers.
+    if is_input and trigger_types.intersection({"change", "focus", "blur", "submit"}):
+        if metric_interaction == "Form" or (
+            roots and _path_roots_match_interaction(roots, "Form")
         ):
             return True
 

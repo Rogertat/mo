@@ -34,6 +34,7 @@ from core.platform.gtm.deploy_catalog import (
 )
 from core.platform.gtm.ga4_collect_utils import (
     GTM_AUTH_INTERACTION_FILTER_KEYS,
+    GTM_INPUT_INTERACTION_FILTER_KEYS,
     GTM_INJECT_INTERACTION_FILTER_KEYS,
 )
 from core.platform.gtm.manifest import new_deploy_manifest, record_created, record_updated
@@ -515,7 +516,17 @@ def _gtm_event_name_from_heal_row(row: Dict[str, Any]) -> str:
     filter_key = _gtm_click_filter_key_from_row(row)
     if filter_key in GTM_AUTH_INTERACTION_FILTER_KEYS:
         return filter_key
+    if filter_key in GTM_INPUT_INTERACTION_FILTER_KEYS:
+        return filter_key
     return ""
+
+
+def _is_gtm_input_event_definition(event_def: Dict[str, Any]) -> bool:
+    """True when a GTM heal event is an Input Interactions field change."""
+    if not isinstance(event_def, dict):
+        return False
+    event_name = str(event_def.get("event_name") or "").strip().lower()
+    return event_name in GTM_INPUT_INTERACTION_FILTER_KEYS
 
 
 def _is_gtm_auth_event_definition(event_def: Dict[str, Any]) -> bool:
@@ -540,6 +551,8 @@ def _is_gtm_click_event_definition(event_def: Dict[str, Any]) -> bool:
     if not isinstance(event_def, dict):
         return False
     if _is_gtm_scroll_event_definition(event_def):
+        return False
+    if _is_gtm_input_event_definition(event_def):
         return False
     if _is_gtm_auth_event_definition(event_def):
         return True
@@ -576,6 +589,7 @@ def _ensure_gtm_click_link_parameters(
         )
         probe = {"event_name": ed.get("event_name"), "parameters": params}
         is_auth = _is_gtm_auth_event_definition(probe)
+        is_input = _is_gtm_input_event_definition(probe)
         is_click = _is_gtm_click_event_definition(probe)
         if is_click:
             has_text = any(
@@ -594,7 +608,7 @@ def _ensure_gtm_click_link_parameters(
                 params["link_text"] = "link_text"
             if not has_url and not is_auth:
                 params["link_url"] = "link_url"
-        if is_auth:
+        if is_auth or is_input:
             has_form_id = any(
                 str(v).strip().lower() in {"form_id", "formid"}
                 or "form_id" in str(k).lower()
@@ -609,6 +623,11 @@ def _ensure_gtm_click_link_parameters(
                 params["form_id"] = "form_id"
             if not has_form_name:
                 params["form_name"] = "form_name"
+            if is_input and not any(
+                "field_name" in str(k).lower() or str(v).strip().lower() == "field_name"
+                for k, v in params.items()
+            ):
+                params["field_name"] = "field_name"
             ed["parameters"] = params
         elif is_click:
             ed["parameters"] = params
@@ -674,6 +693,9 @@ def _collect_gtm_click_inject_specs(
         filter_key = _gtm_click_filter_key_from_row(row)
         if filter_key in _GTM_NON_CLICK_FILTER_KEYS:
             continue
+        if filter_key in GTM_INPUT_INTERACTION_FILTER_KEYS:
+            # Input family uses change inject, not click.
+            continue
         event_name = _gtm_event_name_from_heal_row(row)
         if not event_name:
             for name, ed in event_defs_by_name.items():
@@ -729,6 +751,122 @@ def _collect_gtm_click_inject_specs(
             }
         )
     return specs
+
+
+def _collect_gtm_change_inject_specs(
+    heal_rows: List[Dict[str, Any]],
+    event_definitions: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Group CSS selectors by dataLayer event for GTM Input change_source tags."""
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+
+    event_defs_by_name = {
+        str(ed.get("event_name") or "").strip(): ed
+        for ed in (event_definitions or [])
+        if isinstance(ed, dict) and str(ed.get("event_name") or "").strip()
+    }
+    selectors_by_event: Dict[str, List[str]] = {}
+
+    for row in heal_rows or []:
+        if not isinstance(row, dict):
+            continue
+        filter_key = _gtm_click_filter_key_from_row(row)
+        if filter_key not in GTM_INPUT_INTERACTION_FILTER_KEYS:
+            continue
+        event_name = _gtm_event_name_from_heal_row(row) or filter_key
+        if not event_name:
+            continue
+        element = _gtm_element_metadata_from_row(row)
+        selector = resolve_element_selector_for_heal(filter_key, element)
+        if not selector:
+            continue
+        bucket = selectors_by_event.setdefault(event_name, [])
+        for part in [p.strip() for p in selector.split(",") if p.strip()]:
+            if part not in bucket:
+                bucket.append(part)
+
+    specs: List[Dict[str, Any]] = []
+    for event_name, selectors in selectors_by_event.items():
+        if not selectors:
+            continue
+        event_def = event_defs_by_name.get(event_name) or {
+            "event_name": event_name,
+            "parameters": {
+                "form_id": "form_id",
+                "form_name": "form_name",
+                "field_name": "field_name",
+            },
+        }
+        fields = _gtm_click_push_field_keys(event_def)
+        specs.append(
+            {
+                "event_name": event_name,
+                "selectors": selectors,
+                "form_id_key": fields["form_id"] or "form_id",
+                "form_name_key": fields["form_name"] or "form_name",
+                "field_name_key": "field_name",
+            }
+        )
+    return specs
+
+
+def _gtm_change_source_html(
+    event_name: str,
+    selectors: List[str],
+    *,
+    form_id_key: str = "form_id",
+    form_name_key: str = "form_name",
+    field_name_key: str = "field_name",
+) -> str:
+    """Custom HTML: CSS-selector change → dataLayer push (field name/id only — never value)."""
+    event_json = json.dumps(str(event_name or "field_change").strip() or "field_change")
+    selectors_json = json.dumps([str(s).strip() for s in selectors if str(s).strip()])
+    form_id_key_json = json.dumps(str(form_id_key or "form_id").strip() or "form_id")
+    form_name_key_json = json.dumps(str(form_name_key or "form_name").strip() or "form_name")
+    field_name_key_json = json.dumps(
+        str(field_name_key or "field_name").strip() or "field_name"
+    )
+    guard = re.sub(r"[^a-zA-Z0-9_]", "_", str(event_name or "field_change"))
+    return (
+        "<script>\n"
+        "(function(){\n"
+        f"  if (window.__aaChangeHealInstalled_{guard}) return;\n"
+        f"  window.__aaChangeHealInstalled_{guard} = true;\n"
+        "  window.dataLayer = window.dataLayer || [];\n"
+        f"  var selectors = {selectors_json};\n"
+        f"  var eventName = {event_json};\n"
+        f"  var formIdKey = {form_id_key_json};\n"
+        f"  var formNameKey = {form_name_key_json};\n"
+        f"  var fieldNameKey = {field_name_key_json};\n"
+        "  function matchEl(target){\n"
+        "    if (!target || !target.closest) return null;\n"
+        "    for (var i = 0; i < selectors.length; i++) {\n"
+        "      try {\n"
+        "        var hit = target.closest(selectors[i]);\n"
+        "        if (hit) return hit;\n"
+        "      } catch (e) {}\n"
+        "    }\n"
+        "    return null;\n"
+        "  }\n"
+        "  function fieldIdentity(el){\n"
+        "    if (!el) return '';\n"
+        "    return String(\n"
+        "      el.getAttribute('name') || el.id || el.getAttribute('aria-label') || ''\n"
+        "    ).trim();\n"
+        "  }\n"
+        "  document.addEventListener('change', function(ev){\n"
+        "    var el = matchEl(ev && ev.target);\n"
+        "    if (!el) return;\n"
+        "    var name = fieldIdentity(el) || 'field';\n"
+        "    var payload = { event: eventName };\n"
+        "    payload[formIdKey] = name;\n"
+        "    payload[formNameKey] = name;\n"
+        "    payload[fieldNameKey] = name;\n"
+        "    window.dataLayer.push(payload);\n"
+        "  }, true);\n"
+        "})();\n"
+        "</script>"
+    )
 
 
 def _gtm_click_source_html(
@@ -2411,6 +2549,139 @@ def _execute_gtm_implementation_with_db_update(
                             _gtm_log(
                                 "INFO",
                                 f"Click source tag created for event '{event_name}' "
+                                f"({len(selectors)} selector(s))",
+                            )
+                        )
+
+                # Input change inject: Custom HTML on All Pages → change → dataLayer.push
+                # (field name/id only — never typed values / OTP / filenames).
+                change_specs = _collect_gtm_change_inject_specs(
+                    click_heal_rows, event_definitions
+                )
+                for spec in change_specs:
+                    event_name = str(spec.get("event_name") or "").strip()
+                    selectors = list(spec.get("selectors") or [])
+                    if not event_name or not selectors:
+                        continue
+                    source_tag_name = (
+                        f"AA|TAG|{project_key}|{_sanitize_key(event_name)}|change_source"
+                    )
+                    existing_source = existing_tags_by_name.get(source_tag_name)
+                    prior_html = _html_parameter_from_gtm_tag(existing_source)
+                    if (
+                        existing_source
+                        and existing_source.get("tagId")
+                        and not prior_html
+                    ):
+                        source_tag_id = str(existing_source.get("tagId"))
+                        fetch_resp = _gtm_request_with_retry(
+                            client,
+                            "GET",
+                            f"{base}/tags/{source_tag_id}",
+                            headers=headers,
+                        )
+                        if fetch_resp.status_code in [200, 201]:
+                            fetched = fetch_resp.json()
+                            if isinstance(fetched, dict):
+                                existing_tags_by_name[source_tag_name] = fetched
+                                existing_source = fetched
+                                prior_html = _html_parameter_from_gtm_tag(fetched)
+                    prior_selectors = _extract_selectors_from_click_source_html(prior_html)
+                    selectors = _merge_gtm_click_selectors(prior_selectors, selectors)
+                    source_tag_payload = {
+                        "name": source_tag_name,
+                        "type": "html",
+                        "parameter": [
+                            {
+                                "type": "template",
+                                "key": "html",
+                                "value": _gtm_change_source_html(
+                                    event_name,
+                                    selectors,
+                                    form_id_key=str(spec.get("form_id_key") or "form_id"),
+                                    form_name_key=str(
+                                        spec.get("form_name_key") or "form_name"
+                                    ),
+                                    field_name_key=str(
+                                        spec.get("field_name_key") or "field_name"
+                                    ),
+                                ),
+                            },
+                            {
+                                "type": "boolean",
+                                "key": "supportDocumentWrite",
+                                "value": "false",
+                            },
+                        ],
+                        "firingTriggerId": [pageview_trigger_id] if pageview_trigger_id else [],
+                        "tagFiringOption": "oncePerLoad",
+                    }
+                    if existing_source and existing_source.get("tagId"):
+                        source_tag_id = str(existing_source.get("tagId"))
+                        source_resp = _gtm_request_with_retry(
+                            client,
+                            "PUT",
+                            f"{base}/tags/{source_tag_id}",
+                            headers=headers,
+                            json_body=source_tag_payload,
+                        )
+                        if source_resp.status_code not in [200, 201]:
+                            raise RuntimeError(
+                                f"Change source tag update failed for {event_name}: "
+                                f"{source_resp.status_code} {source_resp.text}"
+                            )
+                        updated_tags += 1
+                        existing_tags_by_name[source_tag_name] = {
+                            **dict(existing_source),
+                            "name": source_tag_name,
+                            "tagId": source_tag_id,
+                            "parameter": source_tag_payload["parameter"],
+                        }
+                        record_updated(
+                            deploy_manifest,
+                            "tags",
+                            source_tag_id,
+                            source_tag_name,
+                            event_name=event_name,
+                        )
+                        logs.append(
+                            _gtm_log(
+                                "INFO",
+                                f"Change source tag updated for event '{event_name}' "
+                                f"({len(selectors)} selector(s))",
+                            )
+                        )
+                    else:
+                        source_resp = _gtm_request_with_retry(
+                            client,
+                            "POST",
+                            f"{base}/tags",
+                            headers=headers,
+                            json_body=source_tag_payload,
+                        )
+                        if source_resp.status_code not in [200, 201]:
+                            raise RuntimeError(
+                                f"Change source tag creation failed for {event_name}: "
+                                f"{source_resp.status_code} {source_resp.text}"
+                            )
+                        source_tag_id = str(source_resp.json().get("tagId", "")).strip()
+                        record_created(
+                            deploy_manifest,
+                            "tags",
+                            source_tag_id,
+                            source_tag_name,
+                            event_name=event_name,
+                        )
+                        created_tags += 1
+                        existing_tags_by_name[source_tag_name] = {
+                            "name": source_tag_name,
+                            "tagId": source_tag_id,
+                            "parameter": source_tag_payload["parameter"],
+                        }
+                        logs.append(
+                            _gtm_log(
+                                "INFO",
+                                f"Change source tag created for event '{event_name}' "
                                 f"({len(selectors)} selector(s))",
                             )
                         )

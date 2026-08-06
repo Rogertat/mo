@@ -312,6 +312,53 @@ def search_metadata_is_heal_ready(meta: Dict[str, Any]) -> bool:
     return True
 
 
+def enrich_search_metadata_for_heal(meta: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Backfill ``search_trigger`` / ``input_selector`` for CDP rows that only stamped a selector.
+
+    Playwright probes capture full search metadata via ``capture_search_control_metadata``.
+    Nodriver CDP search rows typically carry ``selector`` + label only — without this
+    enrichment Auto Heal skips them as "missing element context" even though the control
+    was audited. Prefer Enter-key (``searchsubmit``) on input-like controls; form-shaped
+    selectors keep the dedicated-form ``submit`` path.
+    """
+    enriched: Dict[str, Any] = dict(meta or {})
+    if search_metadata_is_heal_ready(enriched):
+        return enriched
+
+    selector = str(enriched.get("selector") or "").strip()
+    if not selector or selector_looks_like_newsletter(selector):
+        return enriched
+
+    trigger = str(enriched.get("search_trigger") or "").strip().lower()
+    input_selector = str(enriched.get("input_selector") or "").strip()
+    submit_selector = str(enriched.get("submit_selector") or "").strip()
+    tag = str(enriched.get("tag") or "").strip().lower()
+    selector_low = selector.lower()
+
+    if trigger == "searchsubmit":
+        if not input_selector:
+            enriched["input_selector"] = selector
+        return enriched
+    if trigger == "submit":
+        if not submit_selector:
+            enriched["submit_selector"] = selector
+        return enriched
+
+    # Dedicated search <form> (probe path) → form submit. CDP catalog usually stamps the
+    # input itself → Enter-key custom-code event (searchsubmit).
+    looks_like_form = tag == "form" or (
+        "form" in selector_low and "input" not in selector_low
+    )
+    if looks_like_form:
+        enriched["search_trigger"] = "submit"
+        enriched["submit_selector"] = submit_selector or selector
+    else:
+        enriched["search_trigger"] = "searchsubmit"
+        enriched["input_selector"] = input_selector or selector
+        enriched["selector"] = selector
+    return enriched
+
+
 async def find_and_try_internal_search(
     page,
     *,

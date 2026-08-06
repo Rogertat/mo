@@ -507,3 +507,66 @@ def test_gtm_auth_click_source_inject_uses_family_selectors():
     assert "el.closest('form')" in html
     assert "payload[formIdKey]" in html
 
+
+def test_gtm_input_change_source_inject_uses_family_selectors():
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+    from core.platform.gtm.heal_executor import (
+        _collect_gtm_change_inject_specs,
+        _collect_gtm_click_inject_specs,
+        _ensure_gtm_click_link_parameters,
+        _gtm_change_source_html,
+        _is_gtm_input_event_definition,
+    )
+
+    text_sel = resolve_element_selector_for_heal("text_input", {})
+    assert 'input[type="text"]' in text_sel
+    assert "textarea" in text_sel
+
+    otp_sel = resolve_element_selector_for_heal("otp_input", {})
+    assert "one-time-code" in otp_sel or 'name*="otp"' in otp_sel
+
+    event_def = {"event_name": "text_input", "parameters": {}}
+    assert _is_gtm_input_event_definition(event_def)
+    ensured = _ensure_gtm_click_link_parameters([event_def])
+    assert ensured[0]["parameters"]["form_id"] == "form_id"
+    assert ensured[0]["parameters"]["field_name"] == "field_name"
+
+    heal_rows = [
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": "text_input",
+                "interaction_filter_key": "text_input",
+            },
+            "element_metadata": {},
+        },
+        {
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": "date_picker",
+                "interaction_filter_key": "date_picker",
+            },
+            "element_metadata": {},
+        },
+    ]
+    # Input rows must not land in click inject.
+    assert _collect_gtm_click_inject_specs(heal_rows, ensured) == []
+
+    specs = _collect_gtm_change_inject_specs(heal_rows, ensured)
+    by_event = {spec["event_name"]: spec for spec in specs}
+    assert "text_input" in by_event
+    assert "date_picker" in by_event
+    assert any('input[type="text"]' in s for s in by_event["text_input"]["selectors"])
+
+    html = _gtm_change_source_html(
+        "text_input",
+        by_event["text_input"]["selectors"],
+        form_id_key="form_id",
+        form_name_key="form_name",
+        field_name_key="field_name",
+    )
+    assert 'var eventName = "text_input"' in html
+    assert "addEventListener('change'" in html
+    assert "el.value" not in html
+    assert "payload[fieldNameKey]" in html
+

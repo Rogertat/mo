@@ -110,6 +110,43 @@ def test_search_metadata_is_heal_ready_for_overlay_input_enter():
     )
 
 
+def test_enrich_search_metadata_backfills_cdp_input_selector_only():
+    from core.interaction.probes.internal_search_probe import (
+        enrich_search_metadata_for_heal,
+        search_metadata_is_heal_ready,
+    )
+
+    meta = enrich_search_metadata_for_heal(
+        {
+            "selector": "input[placeholder*='Search' i]",
+            "tag": "input",
+            "control_label": "Search",
+            "engine": "nodriver_cdp",
+        }
+    )
+    assert meta["search_trigger"] == "searchsubmit"
+    assert meta["input_selector"] == "input[placeholder*='Search' i]"
+    assert search_metadata_is_heal_ready(meta)
+
+
+def test_enrich_search_metadata_backfills_form_submit_path():
+    from core.interaction.probes.internal_search_probe import (
+        enrich_search_metadata_for_heal,
+        search_metadata_is_heal_ready,
+    )
+
+    meta = enrich_search_metadata_for_heal(
+        {
+            "selector": "#siteSearchForm",
+            "tag": "form",
+            "control_label": "Site search",
+        }
+    )
+    assert meta["search_trigger"] == "submit"
+    assert meta["submit_selector"] == "#siteSearchForm"
+    assert search_metadata_is_heal_ready(meta)
+
+
 def test_search_metadata_rejects_newsletter_scope():
     from core.interaction.probes.internal_search_probe import search_metadata_is_heal_ready
 

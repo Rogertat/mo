@@ -216,6 +216,13 @@ const AEP_HEAL_INTERACTION_CATEGORY: Record<string, string> = {
   otp_verification: "Authentication",
   forgot_password: "Authentication",
   social_login: "Authentication",
+  text_input: "Input",
+  checkbox_selection: "Input",
+  radio_button_selection: "Input",
+  date_picker: "Input",
+  file_upload: "Input",
+  otp_input: "Input",
+  search: "Search",
 }
 
 /** Stamp interaction category + control label onto element_metadata for scoped AEP heals. */

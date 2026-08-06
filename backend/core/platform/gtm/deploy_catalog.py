@@ -3,7 +3,10 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional
 
-from core.platform.gtm.ga4_collect_utils import GTM_AUTH_INTERACTION_FILTER_KEYS
+from core.platform.gtm.ga4_collect_utils import (
+    GTM_AUTH_INTERACTION_FILTER_KEYS,
+    GTM_INPUT_INTERACTION_FILTER_KEYS,
+)
 
 
 def to_ga4_param_name(value: str) -> str:
@@ -217,6 +220,8 @@ def build_gtm_event_definitions_from_heal_rows(heal_rows: List[Dict[str, Any]]) 
             if trigger == "scroll" or "scroll" in filter_key:
                 event_name = "scroll"
             elif filter_key in GTM_AUTH_INTERACTION_FILTER_KEYS:
+                event_name = filter_key
+            elif filter_key in GTM_INPUT_INTERACTION_FILTER_KEYS:
                 event_name = filter_key
             else:
                 continue

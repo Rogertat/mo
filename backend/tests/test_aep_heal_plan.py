@@ -440,6 +440,37 @@ def test_search_heal_fans_out_scoped_enter_key_rule_without_form():
     assert fix["rule_name"].startswith("AEP Heal - Search: Search loans [")
 
 
+def test_cdp_search_row_with_selector_only_is_deployable():
+    """Nodriver CDP stamps selector+label without search_trigger — must still heal."""
+    plan = build_aep_heal_plan(
+        {},
+        {
+            "scenario_ids": ["cdp_aep_websdk_search_1"],
+            "heal_rows": [
+                {
+                    "scenario_id": "cdp_aep_websdk_search_1",
+                    "interaction_filter_key": "search",
+                    "scenario_title": "AEP Web SDK Search - Search",
+                    "element_metadata": {
+                        "selector": "input[type='search']",
+                        "tag": "input",
+                        "control_label": "Search",
+                        "engine": "nodriver_cdp",
+                        "selector_source": "cdp_stamp",
+                    },
+                }
+            ],
+        },
+    )
+    assert plan["skipped_scenarios"] == []
+    assert len(plan["fixes"]) == 1
+    fix = plan["fixes"][0]
+    assert fix["recipe_id"] == "aep_internal_search_classified"
+    assert fix["trigger"] == "searchsubmit"
+    assert fix["element_selector"] == "input[type='search']"
+    assert "AEP Heal - Search:" in fix["rule_name"]
+
+
 def test_search_heal_never_deploys_grouped_all_forms_fallback():
     plan = build_aep_heal_plan({}, {"scenario_ids": ["internal_search_tracking"]})
     assert plan["fixes"] == []

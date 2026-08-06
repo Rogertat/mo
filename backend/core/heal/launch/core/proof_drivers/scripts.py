@@ -131,8 +131,63 @@ async def scroll_interaction(page, context: Dict[str, Any]) -> None:
 
 async def form_interaction(page, context: Dict[str, Any]) -> None:
     scenario_id = str(context.get("scenario_id") or "")
+    filter_key = str(context.get("interaction_filter_key") or "").strip().lower()
+    element_selector = str(context.get("element_selector") or "").strip()
     parsed = parse_form_tracking_scenario(scenario_id) or {}
     phase = str(parsed.get("phase_key") or parsed.get("phase") or "formstart").lower()
+
+    # Input Interactions: prefer family/element CSS and fire change (not form focus).
+    input_keys = {
+        "text_input",
+        "checkbox_selection",
+        "radio_button_selection",
+        "date_picker",
+        "file_upload",
+        "otp_input",
+    }
+    if (
+        filter_key in input_keys
+        or any(tok in scenario_id for tok in input_keys)
+        or "input" in str(context.get("category") or "").lower()
+    ):
+        from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+
+        meta = context.get("element_metadata")
+        meta = meta if isinstance(meta, dict) else {}
+        selector = element_selector or resolve_element_selector_for_heal(filter_key, meta)
+        await page.evaluate(
+            """
+            (sel) => {
+              const pick = () => {
+                if (sel) {
+                  try {
+                    const hit = document.querySelector(sel);
+                    if (hit) return hit;
+                  } catch (e) {}
+                }
+                return document.querySelector(
+                  'input:not([type="hidden"]):not([type="submit"]):not([type="button"]),textarea,select'
+                );
+              };
+              const el = pick();
+              if (!el) return;
+              if (el.type === 'checkbox' || el.type === 'radio') {
+                el.checked = true;
+              } else if (el.type === 'file') {
+                // Do not set files (PII / browser security); still fire change for listeners.
+              } else if (el.tagName === 'SELECT') {
+                if (el.options && el.options.length > 1) el.selectedIndex = 1;
+              } else if (!el.value) {
+                el.value = el.type === 'email' ? 'test@example.com' : 'test';
+              }
+              el.dispatchEvent(new Event('input', { bubbles: true }));
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            """,
+            selector,
+        )
+        return
+
     if phase in {"formsubmit", "submit"}:
         await page.evaluate(
             """

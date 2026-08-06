@@ -108,6 +108,30 @@ def test_launch_auth_blueprint_has_click_shaped_event_name():
     assert otp["event_trigger_type"] == "click"
 
 
+def test_input_field_blueprints_use_change_inject_contracts():
+    rows = {
+        (row["interaction_filter_key"], row["platform"]): row
+        for row in default_tracking_blueprint_rows()
+    }
+    launch = rows[("text_input", PLATFORM_ADOBE_LAUNCH)]
+    assert launch["datalayer_event_name"] == "fieldChange"
+    assert launch["event_trigger_type"] == "change"
+    assert launch["datalayer_root"] == "form"
+    assert launch["scenario_id"] == "text_input_tracking"
+    assert launch["issue_types"] == ["Input"]
+    assert launch["field_bindings"]["category"] == "literal:Input"
+
+    gtm = rows[("checkbox_selection", PLATFORM_GTM)]
+    assert gtm["datalayer_event_name"] == "checkbox_selection"
+    assert gtm["event_trigger_type"] == "change"
+    assert gtm["scenario_id"] == "checkbox_selection_tracking"
+
+    aep = rows[("file_upload", PLATFORM_AEP_WEBSDK)]
+    assert aep["event_trigger_type"] == "change"
+    assert aep["datalayer_event_name"] == "web.webinteraction.fileUpload"
+    assert aep["scenario_id"] == "file_upload_tracking"
+
+
 def test_aep_auth_blueprint_has_click_shaped_link_clicks():
     rows = {
         (row["interaction_filter_key"], row["platform"]): row
