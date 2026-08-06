@@ -44,6 +44,25 @@ def test_get_proof_driver_key_for_row(scenario_id, expected_key):
     assert resolve_proof_driver_key({"proof_driver_key": expected_key}) == expected_key
 
 
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"interaction_filter_key": "login", "scenario_id": "cdp_launch_login_1"},
+        {"interaction_filter_key": "password_toggle", "proof_driver_key": "form"},
+        {
+            "scenario_id": "login_tracking",
+            "category": "Authentication Interactions",
+            "proof_driver_key": "form",
+        },
+        {"scenario_id": "cdp_launch_password_toggle_1", "proof_driver_key": "form"},
+    ],
+)
+def test_auth_heal_rows_use_click_proof_driver(row):
+    """Auth inject heals must click submit/toggle — Form focus proof misses the AA beacon."""
+    assert get_proof_driver_key_for_row(row) == "click"
+    assert resolve_proof_driver_key(row) == "click"
+
+
 def test_beacon_carries_correlation_id_in_evar():
     url = (
         "https://metrics.example.com/b/ss/rsid/?events=event5"

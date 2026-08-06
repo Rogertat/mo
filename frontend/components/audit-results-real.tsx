@@ -166,6 +166,7 @@ import {
   healRecordStorageKey,
   healScoreDeltaSummary,
   healVerificationSummary,
+  buildHealStatusDisplayEvent,
   isAlreadyRolledBackMessage,
   isHealRecordAwaitingProof,
   isHealRecordReadyForRollback,
@@ -6668,7 +6669,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                       </span>
                                     ) : (
                                     <AuditHealStatusCell
-                                      events={healRecords[healRecordStorageKey(ug.url, rowKey)]?.history || []}
+                                      events={
+                                        healRecords[healStorageKeyForGate]?.history || []
+                                      }
+                                      displayEvent={buildHealStatusDisplayEvent(
+                                        healRecords[healStorageKeyForGate]
+                                      )}
                                     />
                                     )}
                                   </td>

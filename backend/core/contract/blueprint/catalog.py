@@ -74,13 +74,25 @@ _CLICK_SUBTYPES: Tuple[Tuple[str, str, List[str]], ...] = (
     ("confirmation_dialogs", "feedback_tracking", ["Feedback"]),
 )
 
+# Input Interactions field subtypes (change inject) — scenario IDs match input_probe.
+_INPUT_FIELD_FILTER_KEYS = frozenset(
+    {
+        "text_input",
+        "checkbox_selection",
+        "radio_button_selection",
+        "date_picker",
+        "file_upload",
+        "otp_input",
+    }
+)
+
 _FORM_SUBTYPES: Tuple[Tuple[str, str, List[str]], ...] = (
-    ("text_input", "input_tracking", ["Form"]),
-    ("checkbox_selection", "input_tracking", ["Form"]),
-    ("radio_button_selection", "input_tracking", ["Form"]),
-    ("date_picker", "input_tracking", ["Form"]),
-    ("file_upload", "input_tracking", ["Form"]),
-    ("otp_input", "input_tracking", ["Form"]),
+    ("text_input", "text_input_tracking", ["Input"]),
+    ("checkbox_selection", "checkbox_selection_tracking", ["Input"]),
+    ("radio_button_selection", "radio_button_selection_tracking", ["Input"]),
+    ("date_picker", "date_picker_tracking", ["Input"]),
+    ("file_upload", "file_upload_tracking", ["Input"]),
+    ("otp_input", "otp_input_tracking", ["Input"]),
     ("login", "auth_tracking", ["Authentication"]),
     ("signup", "auth_tracking", ["Authentication"]),
     ("password_toggle", "auth_tracking", ["Authentication"]),
@@ -166,6 +178,40 @@ def _launch_form_row(key: str, label: str, scenario_id: str, issue_types: List[s
     }
 
 
+def _launch_input_change_row(
+    key: str,
+    label: str,
+    scenario_id: str,
+    issue_types: List[str],
+    sort_order: int,
+) -> Dict[str, Any]:
+    """Launch input-field heals: Core Change inject → fieldChange / form.name (never value)."""
+    return {
+        "interaction_filter_key": key,
+        "platform": PLATFORM_ADOBE_LAUNCH,
+        "label": label,
+        "coarse_interaction": "Form",
+        "datalayer_event_name": "fieldChange",
+        "datalayer_root": "form",
+        "event_trigger_type": "change",
+        "beacon_type": "link",
+        "required_fields": ["name"],
+        "optional_fields": ["category"],
+        "field_bindings": {
+            "name": "element.name",
+            "category": "literal:Input",
+        },
+        "dimension_mappings": [
+            {"name": "Form Name", "data_layer_path": "form.name"},
+            {"name": "Form Category", "data_layer_path": "form.category"},
+        ],
+        "scenario_id": scenario_id,
+        "issue_types": list(issue_types),
+        "is_active": True,
+        "sort_order": sort_order,
+    }
+
+
 def _launch_auth_click_row(
     key: str,
     label: str,
@@ -236,6 +282,42 @@ def _gtm_form_row(key: str, label: str, scenario_id: str, issue_types: List[str]
         "dimension_mappings": [
             {"name": "Form ID", "data_layer_path": "form_id"},
             {"name": "Form Name", "data_layer_path": "form_name"},
+        ],
+        "scenario_id": scenario_id,
+        "issue_types": list(issue_types),
+        "is_active": True,
+        "sort_order": sort_order,
+    }
+
+
+def _gtm_input_change_row(
+    key: str,
+    label: str,
+    scenario_id: str,
+    issue_types: List[str],
+    sort_order: int,
+) -> Dict[str, Any]:
+    """GTM input-field heals: change listener inject (field name/id only — never value)."""
+    return {
+        "interaction_filter_key": key,
+        "platform": PLATFORM_GTM,
+        "label": label,
+        "coarse_interaction": "Form",
+        "datalayer_event_name": key,
+        "datalayer_root": "",
+        "event_trigger_type": "change",
+        "beacon_type": None,
+        "required_fields": ["form_id"],
+        "optional_fields": ["form_name", "field_name"],
+        "field_bindings": {
+            "form_id": "element.name",
+            "form_name": "element.name",
+            "field_name": "element.name",
+        },
+        "dimension_mappings": [
+            {"name": "Form ID", "data_layer_path": "form_id"},
+            {"name": "Form Name", "data_layer_path": "form_name"},
+            {"name": "Field Name", "data_layer_path": "field_name"},
         ],
         "scenario_id": scenario_id,
         "issue_types": list(issue_types),
@@ -400,19 +482,18 @@ def _rows_for_subtype(
                 event_trigger_type="change",
                 issue_types=issue_types,
             )
-        return [
-            (
-                _launch_auth_click_row(key, label, scenario_id, issue_types, sort_order)
-                if key in _AEP_CLICK_CONTRACT_FORM_KEYS
-                else _launch_form_row(key, label, scenario_id, issue_types, sort_order)
-            ),
-            (
-                _gtm_auth_click_row(key, label, scenario_id, issue_types, sort_order)
-                if key in _AEP_CLICK_CONTRACT_FORM_KEYS
-                else _gtm_form_row(key, label, scenario_id, issue_types, sort_order)
-            ),
-            aep_row,
-        ]
+        if key in _AEP_CLICK_CONTRACT_FORM_KEYS:
+            launch_row = _launch_auth_click_row(key, label, scenario_id, issue_types, sort_order)
+            gtm_row = _gtm_auth_click_row(key, label, scenario_id, issue_types, sort_order)
+        elif key in _INPUT_FIELD_FILTER_KEYS:
+            launch_row = _launch_input_change_row(
+                key, label, scenario_id, issue_types, sort_order
+            )
+            gtm_row = _gtm_input_change_row(key, label, scenario_id, issue_types, sort_order)
+        else:
+            launch_row = _launch_form_row(key, label, scenario_id, issue_types, sort_order)
+            gtm_row = _gtm_form_row(key, label, scenario_id, issue_types, sort_order)
+        return [launch_row, gtm_row, aep_row]
     # click / interaction default — category literals match site CLICK_SUBTYPES
     category = site_click_category_literal(key, label)
     rows = [

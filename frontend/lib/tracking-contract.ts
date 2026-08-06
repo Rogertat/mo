@@ -219,6 +219,16 @@ export const GTM_AUTH_FILTER_KEYS = new Set([
   "social_login",
 ])
 
+/** GTM / Launch input field inject keys — change listener (name/id only, never value). */
+export const GTM_INPUT_FILTER_KEYS = new Set([
+  "text_input",
+  "checkbox_selection",
+  "radio_button_selection",
+  "date_picker",
+  "file_upload",
+  "otp_input",
+])
+
 const LAUNCH_CLICK_CATEGORY: Record<string, string> = {
   button_click: "Internal Campaign",
   text_link: "Text Link",
@@ -301,6 +311,21 @@ export function buildFallbackDataLayerFromFilterKey(
         category: "Authentication",
         subtype: "Authentication",
       },
+    }
+  }
+
+  if (GTM_INPUT_FILTER_KEYS.has(key)) {
+    if (isGtm) {
+      return {
+        event: key,
+        form_id: "<Field Name>",
+        form_name: "<Field Name>",
+        field_name: "<Field Name>",
+      }
+    }
+    return {
+      event: "fieldChange",
+      form: { name: "<Field Name>", category: "Input" },
     }
   }
 
@@ -544,6 +569,13 @@ const SCENARIO_BLUEPRINT_FILTER_KEY: Readonly<Record<string, string>> = {
   otp_verification_tracking: "otp_verification",
   forgot_password_tracking: "forgot_password",
   social_login_tracking: "social_login",
+  text_input_tracking: "text_input",
+  checkbox_selection_tracking: "checkbox_selection",
+  radio_button_selection_tracking: "radio_button_selection",
+  date_picker_tracking: "date_picker",
+  file_upload_tracking: "file_upload",
+  otp_input_tracking: "otp_input",
+  input_tracking: "text_input",
   dropdown_menu_tracking: "dropdown",
   image_click_tracking: "image_click",
   menu_navigation_tracking: "menu_navigation",
@@ -565,6 +597,7 @@ function inferSyntheticEventTriggerType(filterKey: string): string {
   if (key === "page_load") return "pageload"
   if (key.includes("scroll")) return "scroll"
   if (GTM_AUTH_FILTER_KEYS.has(key) || CLICK_FILTER_KEYS.has(key)) return "click"
+  if (GTM_INPUT_FILTER_KEYS.has(key)) return "change"
   if (key === "form") return "focus"
   if (key.includes("hover")) return "mouseover"
   if (key === "search") return "submit"

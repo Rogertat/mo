@@ -397,6 +397,13 @@ def _cdp_control_metadata(
         "tag": str(control.get("tag") or ""),
         "href": str(control.get("href") or ""),
     }
+    for key in ("id", "name", "title", "placeholder", "aria_label", "class_name"):
+        value = str(control.get(key) or "").strip()
+        if value:
+            meta[key] = value
+    input_type = str(control.get("input_type") or "").strip()
+    if input_type:
+        meta["input_type"] = input_type
     card_context = str(control.get("card_context") or "").strip()
     if card_context and card_context != section_heading:
         meta["card_context"] = card_context
@@ -705,6 +712,10 @@ def _build_scenario(
         or filter_key
         or ""
     ).strip()
+    if str(final_filter_key or filter_key or "").strip().lower() == "search":
+        from core.interaction.probes.internal_search_probe import enrich_search_metadata_for_heal
+
+        resolved_meta = enrich_search_metadata_for_heal(resolved_meta)
     sid = f"cdp_{platform_id}_{filter_key}"
     if index:
         sid = f"{sid}_{index}"

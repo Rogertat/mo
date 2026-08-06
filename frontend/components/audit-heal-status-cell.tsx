@@ -17,6 +17,8 @@ import {
 
 type AuditHealStatusCellProps = {
   events: HealStatusEvent[]
+  /** Prefer this event for the summary chip (active impl + record-level status). */
+  displayEvent?: HealStatusEvent | null
 }
 
 type HealHistoryContextValue = {
@@ -174,7 +176,10 @@ function useHealHistoryPanel() {
   return context
 }
 
-export function AuditHealStatusCell({ events }: AuditHealStatusCellProps) {
+export function AuditHealStatusCell({
+  events,
+  displayEvent,
+}: AuditHealStatusCellProps) {
   const { openHistory } = useHealHistoryPanel()
 
   if (!events.length) {
@@ -184,7 +189,7 @@ export function AuditHealStatusCell({ events }: AuditHealStatusCellProps) {
   const sorted = [...events].sort(
     (a, b) => new Date(b.at).getTime() - new Date(a.at).getTime()
   )
-  const latest = sorted[0]
+  const latest = displayEvent || sorted[0]
   const olderCount = sorted.length - 1
   const latestScoreDetail = healScoreDeltaDetail(latest)
   const latestTone = healStatusTone(latest)

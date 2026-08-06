@@ -61,19 +61,44 @@ async def click_interaction(page, context: Dict[str, Any]) -> None:
     scenario_id = str(context.get("scenario_id") or "").strip().lower()
     filter_key = str(context.get("interaction_filter_key") or "").strip().lower()
     element = context.get("element_context") or {}
-    selector = str(element.get("placement_id") or element.get("selector") or "").strip()
+    if not isinstance(element, dict):
+        element = {}
+
+    # Prefer heal-scoped CSS (auth/phone family selectors). Never treat placement_id
+    # tokens like "card_listing" as querySelector targets.
+    from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+
+    element_for_selector = {
+        **element,
+        "selector": str(
+            context.get("element_selector")
+            or element.get("selector")
+            or element.get("element_selector")
+            or ""
+        ).strip(),
+    }
+    selector = resolve_element_selector_for_heal(filter_key, element_for_selector)
+
     if selector:
-        await page.evaluate(
+        clicked = await page.evaluate(
             """
             (sel) => {
-              const el = document.querySelector(sel);
-              if (!el) return;
-              el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+              const all = Array.from(document.querySelectorAll(sel));
+              const target = all.find((node) => {
+                const r = node.getBoundingClientRect();
+                return r.width > 0 && r.height > 0;
+              }) || all[0];
+              if (!target) return false;
+              target.dispatchEvent(
+                new MouseEvent('click', { bubbles: true, cancelable: true, view: window })
+              );
+              return true;
             }
             """,
             selector,
         )
-        return
+        if clicked:
+            return
 
     if scenario_id == "click_to_phone_tracking" or filter_key == "click_phone":
         clicked = await page.evaluate(_CLICK_PHONE_SCRIPT)
@@ -106,8 +131,63 @@ async def scroll_interaction(page, context: Dict[str, Any]) -> None:
 
 async def form_interaction(page, context: Dict[str, Any]) -> None:
     scenario_id = str(context.get("scenario_id") or "")
+    filter_key = str(context.get("interaction_filter_key") or "").strip().lower()
+    element_selector = str(context.get("element_selector") or "").strip()
     parsed = parse_form_tracking_scenario(scenario_id) or {}
     phase = str(parsed.get("phase_key") or parsed.get("phase") or "formstart").lower()
+
+    # Input Interactions: prefer family/element CSS and fire change (not form focus).
+    input_keys = {
+        "text_input",
+        "checkbox_selection",
+        "radio_button_selection",
+        "date_picker",
+        "file_upload",
+        "otp_input",
+    }
+    if (
+        filter_key in input_keys
+        or any(tok in scenario_id for tok in input_keys)
+        or "input" in str(context.get("category") or "").lower()
+    ):
+        from core.heal.launch.core.launch_rule_scope import resolve_element_selector_for_heal
+
+        meta = context.get("element_metadata")
+        meta = meta if isinstance(meta, dict) else {}
+        selector = element_selector or resolve_element_selector_for_heal(filter_key, meta)
+        await page.evaluate(
+            """
+            (sel) => {
+              const pick = () => {
+                if (sel) {
+                  try {
+                    const hit = document.querySelector(sel);
+                    if (hit) return hit;
+                  } catch (e) {}
+                }
+                return document.querySelector(
+                  'input:not([type="hidden"]):not([type="submit"]):not([type="button"]),textarea,select'
+                );
+              };
+              const el = pick();
+              if (!el) return;
+              if (el.type === 'checkbox' || el.type === 'radio') {
+                el.checked = true;
+              } else if (el.type === 'file') {
+                // Do not set files (PII / browser security); still fire change for listeners.
+              } else if (el.tagName === 'SELECT') {
+                if (el.options && el.options.length > 1) el.selectedIndex = 1;
+              } else if (!el.value) {
+                el.value = el.type === 'email' ? 'test@example.com' : 'test';
+              }
+              el.dispatchEvent(new Event('input', { bubbles: true }));
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            """,
+            selector,
+        )
+        return
+
     if phase in {"formsubmit", "submit"}:
         await page.evaluate(
             """

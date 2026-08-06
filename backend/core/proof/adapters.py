@@ -179,8 +179,8 @@ def _stamp_proof_driver_metadata(
         from core.heal.launch.core.proof_drivers.registry import get_proof_driver_key_for_row
         from core.heal.launch.core.proof_runner_bridge import proof_wait_ms_for_row
 
-        if not str(enriched.get("proof_driver_key") or "").strip():
-            enriched["proof_driver_key"] = get_proof_driver_key_for_row(merged)
+        # Always resolve via helper so auth rows override a stale Form stamp.
+        enriched["proof_driver_key"] = get_proof_driver_key_for_row(merged)
         if enriched.get("proof_wait_ms") is None:
             enriched["proof_wait_ms"] = proof_wait_ms_for_row(merged)
     except Exception:  # noqa: BLE001
