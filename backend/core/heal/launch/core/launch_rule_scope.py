@@ -17,7 +17,7 @@ WEAK_SELECTOR_WARNING = (
     "targets only that interaction."
 )
 
-# Phone / WhatsApp / back-to-top / auth always use family CSS patterns (not one audit stamp).
+# Phone / WhatsApp / back-to-top / auth / input always use family CSS patterns (not one audit stamp).
 _AUTH_FAMILY_FILTER_KEYS = frozenset(
     {
         "login",
@@ -28,9 +28,19 @@ _AUTH_FAMILY_FILTER_KEYS = frozenset(
         "social_login",
     }
 )
+_INPUT_FAMILY_FILTER_KEYS = frozenset(
+    {
+        "text_input",
+        "checkbox_selection",
+        "radio_button_selection",
+        "date_picker",
+        "file_upload",
+        "otp_input",
+    }
+)
 _FAMILY_FILTER_KEYS = frozenset(
     {"click_phone", "click_whatsapp", "click_to_top"}
-) | _AUTH_FAMILY_FILTER_KEYS
+) | _AUTH_FAMILY_FILTER_KEYS | _INPUT_FAMILY_FILTER_KEYS
 
 # Launch/AEP-aligned auth selectors (valid CSS only — no Playwright :has-text()).
 _AUTH_FAMILY_SELECTORS: Dict[str, str] = {
@@ -60,6 +70,29 @@ _AUTH_FAMILY_SELECTORS: Dict[str, str] = {
     "otp_verification": (
         'button[id*="verify" i], button[class*="verify" i], button[id*="otp" i], '
         '[class*="otp" i] button, form[id*="otp" i] [type="submit"]'
+    ),
+}
+
+# Input Interactions — AEP / input_probe aligned (pairwise disjoint where possible).
+_INPUT_FAMILY_SELECTORS: Dict[str, str] = {
+    "text_input": (
+        'input[type="text"]:not([role="searchbox"])'
+        ':not([name*="otp" i]):not([id*="otp" i])'
+        ':not([inputmode="numeric"][maxlength="1"]), '
+        "textarea"
+    ),
+    "checkbox_selection": 'input[type="checkbox"]',
+    "radio_button_selection": 'input[type="radio"]',
+    "date_picker": (
+        'input[type="date"], input[type="datetime-local"], '
+        '.datepicker, [class*="datepicker" i]'
+    ),
+    "file_upload": 'input[type="file"]',
+    "otp_input": (
+        'input[autocomplete="one-time-code"], '
+        'input[inputmode="numeric"][maxlength="1"], '
+        'input[name*="otp" i], input[id*="otp" i], '
+        'input[aria-label*="otp" i]'
     ),
 }
 
@@ -249,6 +282,10 @@ def resolve_element_selector_for_heal(
     auth_selector = _AUTH_FAMILY_SELECTORS.get(key)
     if auth_selector:
         return auth_selector
+
+    input_selector = _INPUT_FAMILY_SELECTORS.get(key)
+    if input_selector:
+        return input_selector
 
     if not should_stamp_scoped_element_selector(key, element):
         return ""
@@ -488,6 +525,53 @@ def build_heal_click_push_source(
     )
 
 
+def build_heal_form_push_source(contract: TrackingContract) -> str:
+    """
+    JavaScript for Core Custom Code that pushes form/fieldChange on focus/change.
+
+    Field **name/id only** — never typed values, OTP digits, or filenames (PII).
+    """
+    raw_event = str(contract.datalayer_event_name or "").strip()
+    root = str(contract.datalayer_root or "").strip() or "form"
+    if not raw_event:
+        return ""
+
+    provenance = contract.provenance if isinstance(contract.provenance, dict) else {}
+    from core.contract.data_layer_globals import inject_push_js, resolve_namespace
+
+    namespace = resolve_namespace(
+        observed=provenance.get("data_layer_namespace"),
+        platform=getattr(contract, "platform", None),
+    )
+
+    filter_key = str(contract.interaction_filter_key or "").strip().lower()
+    category = "Input" if filter_key in _INPUT_FAMILY_FILTER_KEYS else "Form"
+    event_name = json.dumps(raw_event)
+    root_json = json.dumps(root)
+    category_json = json.dumps(category)
+    correlation_line = ""
+    if not contract_prohibits_extra_payload_fields(contract):
+        correlation_line = (
+            f"payload.{HEAL_CORRELATION_FIELD} = 'xdrh-' + "
+            "Date.now().toString(36) + '-' + "
+            "Math.random().toString(36).slice(2, 8);\n"
+        )
+    return (
+        "var el = event && event.element;\n"
+        "var name = '';\n"
+        "if (el) {\n"
+        "  name = String(\n"
+        "    el.getAttribute('name') || el.id || el.getAttribute('aria-label') || ''\n"
+        "  ).trim();\n"
+        "}\n"
+        "if (!name) name = 'field';\n"
+        f"var payload = {{ event: {event_name}, {root_json}: "
+        f"{{ name: name, category: {category_json} }} }};\n"
+        f"{correlation_line}"
+        f"{inject_push_js('payload', namespace=namespace)}"
+    )
+
+
 def build_heal_scroll_push_source(contract: TrackingContract) -> str:
     """
     JavaScript for a Core Custom Code *action* that pushes scrollDepth when a
@@ -573,6 +657,12 @@ def stamp_heal_rule_scope_on_metric(
             meta["heal_selector_candidate"] = candidate
 
     scroll_interaction = is_scroll_interaction(filter_key, contract)
+    form_like = (
+        filter_key in _INPUT_FAMILY_FILTER_KEYS
+        or str(contract.datalayer_root or "").strip().lower() == "form"
+        or str(contract.event_trigger_type or "").strip().lower()
+        in {"focus", "change", "blur", "submit"}
+    )
     if selector and not scroll_interaction:
         meta["element_selector"] = selector
     elif "element_selector" in meta and (
@@ -589,6 +679,8 @@ def stamp_heal_rule_scope_on_metric(
         meta.pop("heal_condition_source", None)
     if scroll_interaction:
         push_source = build_heal_scroll_push_source(contract)
+    elif form_like and filter_key not in _AUTH_FAMILY_FILTER_KEYS:
+        push_source = build_heal_form_push_source(contract)
     else:
         push_source = build_heal_click_push_source(contract, element)
     if decision["trigger_mode"] == "inject" and push_source and (
@@ -655,6 +747,7 @@ __all__ = [
     "WEAK_SELECTOR_WARNING",
     "build_datalayer_push_condition_source",
     "build_heal_click_push_source",
+    "build_heal_form_push_source",
     "build_heal_scroll_push_source",
     "contract_prohibits_extra_payload_fields",
     "collect_heal_selector_warnings",

@@ -51,8 +51,22 @@ GTM_AUTH_INTERACTION_FILTER_KEYS = frozenset(
     }
 )
 
+# Input Interactions: change-shaped heals (field name/id only — never values).
+GTM_INPUT_INTERACTION_FILTER_KEYS = frozenset(
+    {
+        "text_input",
+        "checkbox_selection",
+        "radio_button_selection",
+        "date_picker",
+        "file_upload",
+        "otp_input",
+    }
+)
+
 GTM_INJECT_INTERACTION_FILTER_KEYS = (
-    GTM_CLICK_INTERACTION_FILTER_KEYS | GTM_AUTH_INTERACTION_FILTER_KEYS
+    GTM_CLICK_INTERACTION_FILTER_KEYS
+    | GTM_AUTH_INTERACTION_FILTER_KEYS
+    | GTM_INPUT_INTERACTION_FILTER_KEYS
 )
 
 GA4_CTA_LINK_PROOF_EVENT_NAMES = frozenset(
@@ -225,6 +239,10 @@ def is_gtm_click_interaction_filter_key(filter_key: str) -> bool:
 
 def is_gtm_auth_interaction_filter_key(filter_key: str) -> bool:
     return str(filter_key or "").strip().lower() in GTM_AUTH_INTERACTION_FILTER_KEYS
+
+
+def is_gtm_input_interaction_filter_key(filter_key: str) -> bool:
+    return str(filter_key or "").strip().lower() in GTM_INPUT_INTERACTION_FILTER_KEYS
 
 
 def is_gtm_inject_interaction_filter_key(filter_key: str) -> bool:

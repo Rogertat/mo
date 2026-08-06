@@ -37,14 +37,24 @@ _AUTH_CLICK_FILTER_KEYS = frozenset(
         "social_login",
     }
 )
+_INPUT_CHANGE_FILTER_KEYS = frozenset(
+    {
+        "text_input",
+        "checkbox_selection",
+        "radio_button_selection",
+        "date_picker",
+        "file_upload",
+        "otp_input",
+    }
+)
 
 
 def seed_default_tracking_blueprints(session: Session) -> int:
-    """Insert missing rows and sync auth click contracts from defaults.
+    """Insert missing rows and sync auth/input inject contracts from defaults.
 
-    Existing (key, platform) rows are left alone except auth-family rows that are
-    still on the legacy form/focus contract, which are upgraded to click inject
-    (Launch clickInteraction / GTM login event / AEP linkClicks).
+    Existing (key, platform) rows are left alone except:
+    - auth-family rows still on legacy form/focus → click inject
+    - input-family rows still on empty/focus form → change inject
     """
     inserted = 0
     updated = 0
@@ -98,7 +108,24 @@ def seed_default_tracking_blueprints(session: Session) -> int:
                 and (trigger != "click" or "linkclicks" not in event_name.lower())
             )
         )
-        if needs_auth_click_upgrade:
+        needs_input_change_upgrade = filter_key in _INPUT_CHANGE_FILTER_KEYS and (
+            (
+                platform == "adobe_launch"
+                and (trigger != "change" or event_name.lower() != "fieldchange")
+            )
+            or (platform == "gtm" and (trigger != "change" or not event_name))
+            or (
+                platform == "aep_websdk"
+                and (
+                    trigger != "change"
+                    or (
+                        "fieldchange" not in event_name.lower()
+                        and "fileupload" not in event_name.lower()
+                    )
+                )
+            )
+        )
+        if needs_auth_click_upgrade or needs_input_change_upgrade:
             db_row.datalayer_event_name = row["datalayer_event_name"]
             db_row.datalayer_root = row["datalayer_root"]
             db_row.event_trigger_type = row["event_trigger_type"]
@@ -108,6 +135,7 @@ def seed_default_tracking_blueprints(session: Session) -> int:
             db_row.field_bindings = dict(row.get("field_bindings") or {})
             db_row.dimension_mappings = list(row.get("dimension_mappings") or [])
             db_row.coarse_interaction = row["coarse_interaction"]
+            db_row.scenario_id = row.get("scenario_id") or db_row.scenario_id
             db_row.issue_types = list(row.get("issue_types") or [])
             db_row.updated_at = now
             updated += 1

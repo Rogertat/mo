@@ -14,6 +14,7 @@ export const DEFAULT_HEAL_INTERACTION_MAPPINGS_API: HealInteractionMappingsApiPa
   issue_type_to_interaction: {
     Form: "Form",
     Authentication: "Form",
+    Input: "Form",
     "Button / CTA": "Click",
     "Scroll depth": "Scroll",
     "Internal search": "Search",
@@ -93,6 +94,12 @@ export const DEFAULT_HEAL_INTERACTION_MAPPINGS_API: HealInteractionMappingsApiPa
     otp_verification_tracking: ["Authentication"],
     forgot_password_tracking: ["Authentication"],
     social_login_tracking: ["Authentication"],
+    text_input_tracking: ["Input"],
+    checkbox_selection_tracking: ["Input"],
+    radio_button_selection_tracking: ["Input"],
+    date_picker_tracking: ["Input"],
+    file_upload_tracking: ["Input"],
+    otp_input_tracking: ["Input"],
   },
   launch_infrastructure_scenario_ids: [
     "adobe_page_view",

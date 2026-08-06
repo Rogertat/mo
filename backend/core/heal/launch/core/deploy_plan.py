@@ -310,6 +310,14 @@ def _allowed_triggers_for_heal_selection(
         "forgot_password",
         "social_login",
     }
+    input_change_keys = {
+        "text_input",
+        "checkbox_selection",
+        "radio_button_selection",
+        "date_picker",
+        "file_upload",
+        "otp_input",
+    }
     allowed_triggers: Set[str] = set()
     for row in heal_rows_from_context(heal_context):
         filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
@@ -330,6 +338,8 @@ def _allowed_triggers_for_heal_selection(
             "location",
         } | auth_click_keys:
             allowed_triggers.add("click")
+        elif filter_key in input_change_keys:
+            allowed_triggers.add("change")
         elif filter_key in {
             "hover",
             "hover_dropdown",
@@ -360,10 +370,12 @@ def _allowed_triggers_for_heal_selection(
             allowed_triggers.update({"mouseover", "hover"})
         elif interaction == "Form":
             # Auth family is click-inject (submit/toggle), not focus/submit form listening.
-            if filter_key not in auth_click_keys:
-                allowed_triggers.update({"focus", "submit", "blur", "change", "form_field"})
-            else:
+            if filter_key in auth_click_keys:
                 allowed_triggers.add("click")
+            elif filter_key in input_change_keys:
+                allowed_triggers.add("change")
+            else:
+                allowed_triggers.update({"focus", "submit", "blur", "change", "form_field"})
         elif interaction == "Scroll":
             allowed_triggers.add("scroll")
 
