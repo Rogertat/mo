@@ -281,6 +281,18 @@ CONSENT_SELECTORS = [
     "#truste-consent-button",
     "button.uc-accept-button",
     "#didomi-notice-agree-button",
+    # CMS / WordPress plugin banners
+    "#cky-btn-accept",
+    ".cky-btn-accept",
+    "#cookie_action_close_header",
+    "#cn-accept-cookie",
+    ".cn-accept-cookie",
+    "a.cli-plugin-main-button",
+    ".cli-plugin-main-button",
+    ".cmplz-accept",
+    "button.cmplz-accept",
+    "#BorlabsCookieBox button[data-cookie-accept]",
+    "button.fc-cta-consent",
 ]
 
 # Probe script: top document + same-origin iframes.
@@ -292,7 +304,10 @@ _DETECT_CMP_JS = r"""
     { name: "Cookiebot", globals: ["Cookiebot"], banners: ["#CybotCookiebotDialog"] },
     { name: "TrustArc", globals: ["truste", "TrustArc"], banners: ["#truste-consent-track", ".truste_box_overlay"] },
     { name: "Didomi", globals: ["Didomi"], banners: ["#didomi-host", "#didomi-notice"] },
-    { name: "Usercentrics", globals: ["UC_UI", "usercentrics"], banners: ["#usercentrics-root", "[data-testid='uc-accept-all-button']"] }
+    { name: "Usercentrics", globals: ["UC_UI", "usercentrics"], banners: ["#usercentrics-root", "[data-testid='uc-accept-all-button']"] },
+    { name: "CookieYes", globals: ["cookieyes", "cli_cookiebar_settings"], banners: ["#cky-consent", ".cky-consent-container", "#cookie-law-info-bar"] },
+    { name: "Complianz", globals: ["complianz", "cmplz_accepted"], banners: ["#cmplz-cookiebanner-container", ".cmplz-cookiebanner"] },
+    { name: "CookieNotice", globals: ["cnArgs"], banners: ["#cookie-notice", ".cookie-notice-container"] }
   ];
 
   function findAccept(doc) {
@@ -332,6 +347,11 @@ _DETECT_CMP_JS = r"""
     const acceptSelector = findAccept(doc);
     const genericBanner = !!(
       doc.querySelector("#cmp-banner") ||
+      doc.querySelector("#cky-consent") ||
+      doc.querySelector(".cky-consent-container") ||
+      doc.querySelector("#cookie-law-info-bar") ||
+      doc.querySelector("#cookie-notice") ||
+      doc.querySelector("#cmplz-cookiebanner-container") ||
       doc.querySelector("[aria-label='Cookie consent']") ||
       doc.querySelector("[aria-label='Iframe cookie consent']")
     );
@@ -439,7 +459,9 @@ _BANNER_GONE_JS = r"""
       const el = doc.querySelector(selector);
       if (el && visible(el)) return true;
     }
-    const banner = doc.querySelector("#cmp-banner, #onetrust-banner-sdk, #CybotCookiebotDialog");
+    const banner = doc.querySelector(
+      "#cmp-banner, #onetrust-banner-sdk, #CybotCookiebotDialog, #cky-consent, .cky-consent-container, #cookie-law-info-bar, #cmplz-cookiebanner-container, #cookie-notice"
+    );
     return !!(banner && visible(banner));
   };
   if (check(document)) return true;

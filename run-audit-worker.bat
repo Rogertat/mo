@@ -5,6 +5,7 @@ REM and run-backend-fastapi-only.bat (durable off, API loop on, Beat off).
 REM Windows: solo pool cannot parallelize inside one process — start N page
 REM workers so one hung page does not freeze the whole audit.
 REM Loads backend/.env (REDIS_URL, AUDIT_DEEP_DURABLE_ORCHESTRATION, AUDIT_PAGE_WORKERS).
+REM Optional file logs: ENABLE_CELERY_LOGS=true -> backend/logs/celery/ (default off).
 cd /d "%~dp0backend"
 if exist "venv1\Scripts\activate.bat" call venv1\Scripts\activate.bat
 

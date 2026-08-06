@@ -276,6 +276,12 @@ That is **by design**, not a parity bug against Tag Scan or static HTML.
 `page_load` and key interactions when consent/wait knobs are set. Do not expect
 numeric parity with Tag Scan results for the same URL.
 
+**CMS / WordPress:** plugin CMP overlays and delayed tags change outcomes vs simple
+static HTML. Misses surface as `consent_blocked` or `delayed_miss` evidence fields.
+Raise wait knobs for CMS canaries (`AUDIT_CDP_BEACON_WAIT_SECONDS=6`,
+`AUDIT_CONSENT_DISMISS_TIMEOUT_S=4`, `AUDIT_PAGE_READINESS_MAX_S=6`). Fixtures:
+`page_simple_static.html` vs `page_cms_like.html`.
+
 Cross-ref: [`AUDIT_QUEUE_AND_INTERACTION_FILTER_FACTS_2026-08-06.md`](./AUDIT_QUEUE_AND_INTERACTION_FILTER_FACTS_2026-08-06.md) (SPA vs WordPress Q&A); `backend/core/audit/cdp_slice/README.md`.
 
 ### Shared vs different (Page vs Deep)

@@ -181,6 +181,42 @@ def test_golden_pages_contracts():
         if marker not in spa:
             failures.append(_diff("spa_marker", marker, "missing"))
 
+    simple = (PAGES_DIR / "page_simple_static.html").read_text(encoding="utf-8")
+    for marker in pages["page_simple_static.html"]["markers"]:
+        if marker not in simple:
+            failures.append(_diff("simple_static.marker", marker, "missing"))
+
+    cms = pages["page_cms_like.html"]
+    cms_html = (PAGES_DIR / "page_cms_like.html").read_text(encoding="utf-8")
+    if cms["cmp_vendor"] == "CookieYes" and "cookieyes" not in cms_html.lower():
+        failures.append(_diff("cms_vendor", "CookieYes", "missing"))
+    if cms["accept_selector"].lstrip("#") not in cms_html:
+        failures.append(_diff("cms_accept", cms["accept_selector"], "missing"))
+    if str(cms.get("delay_ms")) not in cms_html:
+        failures.append(_diff("cms_delay_ms", cms.get("delay_ms"), "missing"))
+    status_cms, _, blocked_cms = _page_load_verdict_with_consent(
+        label="Adobe Launch",
+        page_beacon=None,
+        consent={"cmp_detected": True, "accepted": False, "vendor": "CookieYes"},
+    )
+    if status_cms != cms["accept_without_beacon_status"]:
+        failures.append(_diff("cms_consent_status", cms["accept_without_beacon_status"], status_cms))
+    if blocked_cms != cms["blocked_reason"]:
+        failures.append(_diff("cms_blocked", cms["blocked_reason"], blocked_cms))
+    _, _, delayed_blocked = _page_load_verdict_with_consent(
+        label="Adobe Launch",
+        page_beacon=None,
+        consent={"cmp_detected": True, "accepted": True, "vendor": "CookieYes"},
+    )
+    if delayed_blocked != cms["accepted_without_beacon_blocked_reason"]:
+        failures.append(
+            _diff(
+                "cms_delayed_miss",
+                cms["accepted_without_beacon_blocked_reason"],
+                delayed_blocked,
+            )
+        )
+
     assert not failures, "page golden mismatch:\n" + "\n".join(failures)
 
 

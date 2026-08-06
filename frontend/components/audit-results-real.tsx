@@ -61,7 +61,7 @@ import {
 } from "@/lib/format-audit-duration"
 import { TagScanSummary } from "@/components/tag-scan-summary"
 import { DeepScanSummary } from "@/components/deep-scan-summary"
-import { PageScanSummary } from "@/components/page-scan-summary"
+// import { PageScanSummary } from "@/components/page-scan-summary"
 import {
   buildTagScanTableRows,
   buildTagScanUrlGroups,
@@ -92,7 +92,6 @@ import {
   type AdobeLaunchEmbedEnvironment,
 } from "@/lib/adobe-launch-setup"
 import { canAutoSelectGoalsForHeal, goalsAutoSelectableFromMergedMetrics, resolveGoalMetricsForHealValidation } from "@/lib/audit-heal-goals-resolver"
-import { computeHealScopeCoverage } from "@/lib/audit-heal-scope"
 import {
   collectIssueTypesFromHealContext,
   ensureHealInteractionMappingsLoaded,
@@ -591,6 +590,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const { toast } = useToast()
   const runFinishedNotifiedRef = useRef(false)
   const healVerifyAbortRef = useRef<AbortController | null>(null)
+  /** Stable snapshot for WebSocket callbacks — avoids reconnecting on every poll setAuditData. */
+  const auditDataRef = useRef<AnalyticsPresenceAudit | null>(null)
   const [retryingDeepScanPages, setRetryingDeepScanPages] = useState(false)
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
   const [selectedCategory, setSelectedCategory] = useState<string>("All")
@@ -784,8 +785,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
   // Real API state
   const [auditData, setAuditData] = useState<AnalyticsPresenceAudit | null>(null)
+  auditDataRef.current = auditData
   const [scenarios, setScenarios] = useState<AnalyticsPresenceScenario[]>([])
-  const [scenariosLoading, setScenariosLoading] = useState(false)
   const [sessionWaitHint, setSessionWaitHint] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -882,15 +883,41 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     }
   }, [])
 
+  // Single fetch for deploy-config + heal records. Wait until auditData is loaded so
+  // deployPlatform comes from the real audit_type (not the empty→adobe_launch default).
   useEffect(() => {
     if (!effectiveProjectId) {
       setDeployConfigured(false)
+      setHealRecords({})
       return
     }
+    if (!auditData?.id) {
+      return
+    }
+
     let cancelled = false
     const statusKey = platformStatusKeyForDeployOption(
       deployOptionForAuditType(deployPlatform)
     )
+
+    const applyHealRecords = (res: unknown) => {
+      if (deployPlatform === "gtm") {
+        setHealRecords(mergeHealRecordsFromBackend(effectiveProjectId, res))
+        return
+      }
+      if (deployPlatform === "adobe_launch") {
+        setHealRecords(mergeAdobeHealRecordsFromBackend(effectiveProjectId, res))
+        return
+      }
+      if (deployPlatform === "aep_websdk") {
+        // AEP heals live in completion_details.aep_heal_manifest — merging them
+        // is what lets editor/viewer browsers show heals an admin ran elsewhere.
+        setHealRecords(mergeAepHealRecordsFromBackend(effectiveProjectId, res))
+        return
+      }
+      setHealRecords(readHealRecords(effectiveProjectId))
+    }
+
     Promise.all([
       getAutotagByProject(effectiveProjectId).catch(() => null),
       fetchPlatformIntegrationStatus().catch(() => null),
@@ -901,16 +928,22 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       )
       if (integrationConnected) {
         setDeployConfigured(true)
-        return
+      } else {
+        setDeployConfigured(
+          res ? isDeployConfigurationSaved(res, deployPlatform, false) : false
+        )
       }
-      setDeployConfigured(
-        res ? isDeployConfigurationSaved(res, deployPlatform, false) : false
-      )
+      if (res) {
+        applyHealRecords(res)
+      } else {
+        setHealRecords(readHealRecords(effectiveProjectId))
+      }
     })
+
     return () => {
       cancelled = true
     }
-  }, [effectiveProjectId, deployPlatform])
+  }, [effectiveProjectId, deployPlatform, auditData?.id])
 
   // Restore in-progress Auto Heal onto this page only (no global floating tracker).
   useEffect(() => {
@@ -945,38 +978,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     setRollbackProgressError(null)
     setRollbackProgressWarning(null)
   }, [])
-
-  useEffect(() => {
-    if (!effectiveProjectId) {
-      setHealRecords({})
-      return
-    }
-    if (deployPlatform === "gtm") {
-      getAutotagByProject(effectiveProjectId)
-        .then((res) => setHealRecords(mergeHealRecordsFromBackend(effectiveProjectId, res)))
-        .catch(() => setHealRecords(readHealRecords(effectiveProjectId)))
-      return
-    }
-    if (deployPlatform === "adobe_launch") {
-      getAutotagByProject(effectiveProjectId)
-        .then((res) =>
-          setHealRecords(mergeAdobeHealRecordsFromBackend(effectiveProjectId, res))
-        )
-        .catch(() => setHealRecords(readHealRecords(effectiveProjectId)))
-      return
-    }
-    if (deployPlatform === "aep_websdk") {
-      // AEP heals live in completion_details.aep_heal_manifest — merging them
-      // is what lets editor/viewer browsers show heals an admin ran elsewhere.
-      getAutotagByProject(effectiveProjectId)
-        .then((res) =>
-          setHealRecords(mergeAepHealRecordsFromBackend(effectiveProjectId, res))
-        )
-        .catch(() => setHealRecords(readHealRecords(effectiveProjectId)))
-      return
-    }
-    setHealRecords(readHealRecords(effectiveProjectId))
-  }, [effectiveProjectId, deployPlatform])
 
   const hasVerifyingHealRecords = React.useMemo(
     () =>
@@ -1596,19 +1597,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     return () => clearTimeout(timer)
   }, [error])
 
-  // WebSocket connection for real-time updates
+  // WebSocket connection for real-time updates.
+  // Depend only on session/id/status — NOT the full auditData object — so live polling
+  // (setAuditData every 2s) does not disconnect/reconnect the socket each tick.
   useEffect(() => {
-    if (!auditSessionId) return
+    if (!auditSessionId || !isLive) return
 
-    // Check if audit is already completed - if so, don't connect WebSocket
-    const isAuditCompleted = (status: string | null | undefined): boolean => {
-      if (!status) return false
-      const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "ORPHAN", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "CANCELLED", "UNKNOWN"]
-      return completedStatuses.includes(status.toUpperCase())
-    }
-
-    // If audit data is already loaded and completed, skip WebSocket connection
-    if (auditData && isAuditCompleted(auditData.overall_status)) {
+    const currentAudit = auditDataRef.current
+    if (currentAudit && isAuditRunFinished(currentAudit.overall_status, currentAudit)) {
       console.log('Audit already completed, skipping WebSocket connection')
       return
     }
@@ -1640,11 +1636,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       auditWebSocket.disconnect()
       
       const webSocketAuditId = finalResults?.audit_id
-      const loadedSessionId = String(auditData?.audit_session_id || "")
+      const latest = auditDataRef.current
+      const loadedSessionId = String(latest?.audit_session_id || "")
       const sameSession =
         !auditSessionId || !loadedSessionId || loadedSessionId === auditSessionId
 
-      if (!auditData?.id || !sameSession) {
+      if (!latest?.id || !sameSession) {
         if (webSocketAuditId) {
           fetchAuditData(webSocketAuditId)
         } else if (auditId) {
@@ -1652,8 +1649,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         } else if (auditSessionId) {
           fetchAuditBySessionId(auditSessionId)
         }
-      } else if (auditData.id) {
-        void loadScenariosForAuditId(auditData.id)
+      } else if (latest.id) {
+        void loadScenariosForAuditId(latest.id)
       }
     })
 
@@ -1683,24 +1680,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     // Connect to WebSocket using auditSessionId
     auditWebSocket.connect(auditSessionId)
 
-    // Cleanup on unmount
+    // Cleanup on unmount or when session/status identity changes
     return () => {
       auditWebSocket.disconnect()
       // Remove debug function
       delete (window as any).debugWebSocket;
     }
-  }, [auditSessionId, auditId, auditData])
+  }, [auditSessionId, auditId, isLive, auditData?.overall_status, auditData?.id])
 
   const loadScenariosForAuditId = async (id: number) => {
-    setScenariosLoading(true)
     try {
       const scenariosData = await AuditApiService.getAuditScenarios(id)
       setScenarios(scenariosData)
     } catch (scenarioErr) {
       console.error("Error fetching audit scenarios:", scenarioErr)
       setScenarios([])
-    } finally {
-      setScenariosLoading(false)
     }
   }
 
@@ -2904,15 +2898,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const showRunActionsButton =
     selectedHealCount >= 1 && !allHealableRowsSelected
 
-  const toolbarHealScope = React.useMemo(
-    () =>
-      computeHealScopeCoverage(
-        selectedHealCount,
-        selectableForAutoHealEntries.length
-      ),
-    [selectedHealCount, selectableForAutoHealEntries.length]
-  )
-
   const showRollBackActionsButton =
     selectedRollbackCount > 1 && !allRollbackRowsSelected
 
@@ -3607,6 +3592,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         platform: "gtm",
         beforeSnapshots: payload.batch.beforeSnapshots,
       })
+      // Show Rollback immediately from localStorage; do not wait on by-project merge.
+      setHealRecords(readHealRecords(pid))
       void getAutotagByProject(pid)
         .then((res) => setHealRecords(mergeHealRecordsFromBackend(pid, res)))
         .catch(() => setHealRecords(readHealRecords(pid)))
@@ -3710,6 +3697,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         platform: "aep_websdk",
         beforeSnapshots: payload.batch.beforeSnapshots,
       })
+      // Show Rollback immediately from localStorage; do not wait on by-project merge.
+      setHealRecords(readHealRecords(pid))
       void getAutotagByProject(pid)
         .then((res) => setHealRecords(mergeAepHealRecordsFromBackend(pid, res)))
         .catch(() => setHealRecords(readHealRecords(pid)))
@@ -3817,6 +3806,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         platform: "adobe_launch",
         beforeSnapshots: payload.batch.beforeSnapshots,
       })
+      // Show Rollback immediately from localStorage; do not wait on by-project merge.
+      setHealRecords(readHealRecords(pid))
       void getAutotagByProject(pid)
         .then((res) => setHealRecords(mergeAdobeHealRecordsFromBackend(pid, res)))
         .catch(() => setHealRecords(readHealRecords(pid)))
@@ -4774,12 +4765,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         />
       ) : null}
 
+      {/* Page Scan summary banner (selected pages / completeness / per-page coverage)
       {isPageScanAudit && auditData ? (
         <PageScanSummary
           audit={auditData}
           onDownloadPartial={handleDownloadPageScanPartial}
         />
       ) : null}
+      */}
 
       {/* CMS connect dialog — replaced by GTM deploy configuration */}
       {/* <AuditCmsConnectDialog ... /> */}
@@ -5368,15 +5361,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         </div>
       ) : null}
 
-      {scenariosLoading ? (
-        <div className="mb-4 flex items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-          <div className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-amber-800 border-t-transparent" />
-          <span>
-            Loading detailed scenario results. Large GTM or multi-page audits can return many rows; this may take up to two minutes.
-          </span>
-        </div>
-      ) : null}
-
       <div className="mb-4">
         <div className="rounded-lg border border-gray-200 border-t-[3px] border-t-primary bg-white shadow-md">
           <div className="flex flex-wrap items-center justify-between gap-3 px-5 pb-3 pt-4">
@@ -5665,18 +5649,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         {diagnosisScopeBanner ? (
           <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-sm text-blue-900">
             Diagnosis scope: <span className="font-semibold text-blue-800">{diagnosisScopeBanner}</span>
-          </div>
-        ) : null}
-
-        {toolbarHealScope.isPartialSelection && toolbarHealScope.warningMessage ? (
-          <div
-            className={`rounded-lg border px-4 py-2 text-sm ${
-              toolbarHealScope.shouldWarnScope
-                ? "border-amber-300 bg-amber-50 text-amber-950"
-                : "border-slate-200 bg-slate-50 text-slate-800"
-            }`}
-          >
-            {toolbarHealScope.warningMessage}
           </div>
         ) : null}
 
@@ -6027,16 +5999,27 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                               // heal_supported === false is stamped by the AEP audit engine on
                               // rows with no fix recipe (infrastructure findings like 404 page
                               // tagging) — offering the button there only produced an error.
-                              const showHealNow =
-                                !isTagScanAudit &&
-                                (status === "FAIL" || status === "WARN") &&
-                                row.heal_supported !== false
                               const healStorageKeyForGate = healRecordStorageKey(
                                 ug.url,
                                 rowKey
                               )
+                              const healRecordForGate =
+                                healRecords[healStorageKeyForGate]
+                              // After rollback, Adobe verification may have left the row as
+                              // PASS/Accurate — still offer Auto Heal so the cycle can restart.
+                              const rolledBackNeedsReheal =
+                                Boolean(healRecordForGate?.rolledBack) &&
+                                (healRecordForGate?.history || []).some(
+                                  (event) => event.action === "healed"
+                                )
+                              const showHealNow =
+                                !isTagScanAudit &&
+                                (status === "FAIL" ||
+                                  status === "WARN" ||
+                                  rolledBackNeedsReheal) &&
+                                row.heal_supported !== false
                               const showRollbackAction = isHealRecordReadyForRollback(
-                                healRecords[healStorageKeyForGate],
+                                healRecordForGate,
                                 deployPlatform
                               )
                               // Keep Select + Rollback visible after Adobe verification flips

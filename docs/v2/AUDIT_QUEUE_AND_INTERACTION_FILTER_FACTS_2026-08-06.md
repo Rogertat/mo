@@ -630,3 +630,56 @@ So for **manual / in-process Deep** (`AUDIT_DEEP_DURABLE_ORCHESTRATION` off, or 
 
 **Summary:** In-process Deep already updates audit + scenario tables per page for the UI. Durable Deep currently stages in `audit_page_collections` and only materializes scenario rows at aggregate — to match the “3 pages then more” UX there, add per-page live scenario + counter stamps in `scan_page_task` while leaving final finish replace intact.
 
+**Q: `@run-audit-worker.bat` — why does it open three separate CMD windows?**
+
+**A:** By design. The bat starts **one control-plane worker plus `AUDIT_PAGE_WORKERS` page workers**, each via Windows `start` (a new CMD). Default `AUDIT_PAGE_WORKERS=2` → **1 + 2 = 3** windows.
+
+What the bat launches (repo-root `run-audit-worker.bat`):
+
+1. **`audit-control`** — one Celery worker with `--pool=solo -c 1` on queues:
+   - `audit-orchestrator` (`audit.sweep_due_schedules`, `audit.watchdog`, `audit.orchestrate_*`)
+   - `audit-discovery` (`audit.discover_urls`)
+   - `audit-aggregate` (`audit.aggregate_scan`)
+2. **`audit-page-1` … `audit-page-N`** — `N = AUDIT_PAGE_WORKERS` (default **2** from the bat and from `backend/env_defaults.py::env_audit_page_workers` / `backend/core/jobs/audit_task_config.py::audit_page_workers`) each solo on queue `audit-page` only (`audit.scan_page`).
+
+Why separate processes (not one CMD):
+
+- On Windows the workers use **`--pool=solo`**. Solo cannot run tasks in parallel inside one process; concurrency requires **multiple OS processes**.
+- Comments in the bat and `backend/core/jobs/README.md` state the goal: **one hung page must not freeze the whole audit**. Separate page processes isolate browser/page work from control/discovery/aggregate.
+- Queue routing is defined in `backend/core/jobs/audit_celery_app.py` (`task_routes`); splitting control vs page queues keeps orchestration responsive while page workers scan.
+
+Not required for FastAPI-only / in-process audits (`AUDIT_DEEP_DURABLE_ORCHESTRATION` off) — see `OPERATOR_FASTAPI_ONLY_AUDITS.md` and `run-backend-fastapi-only.bat`. On Linux/prod, the same topology often uses one prefork page worker with `-c $AUDIT_PAGE_WORKERS` instead of N solo CMDs.
+
+**Q: Can I run durable audit workers in 1 CMD?**
+
+**A:** Yes for local/dev, but you lose Windows page parallelism and hang isolation.
+
+From `backend/` (same venv as the bat):
+
+```bat
+py -m celery -A core.jobs.audit_celery_app.audit_celery_app worker -Q audit-orchestrator,audit-discovery,audit-page,audit-aggregate -l info -c 1 --pool=solo --prefetch-multiplier=1
+```
+
+That matches the single-worker example in `docs/v2/AUDIT_SCHEDULER_CELERY_REDIS.md` and the comment in `backend/core/jobs/audit_celery_app.py`.
+
+Tradeoffs vs `run-audit-worker.bat` (3 CMDs):
+
+| | 1 solo CMD (all queues) | Default bat (1 control + 2 page) |
+|---|---|---|
+| Windows concurrency | Serial only (`solo -c 1`) | Up to 2 pages in parallel |
+| Hung `audit.scan_page` | Blocks orchestrator/discovery/aggregate too | Isolated to that page process |
+| Celery hard time limits | Not enforced under solo | Still not enforced under solo; isolation helps instead |
+
+`run-audit-worker.bat` always uses `start`, so it will not stay in one window. To run one CMD you must invoke celery yourself (or set `AUDIT_PAGE_WORKERS=1` and still get **2** windows: control + one page).
+
+Prefer FastAPI-only (`run-backend-fastapi-only.bat`, durable off) if you do not need Celery at all.
+
+**Q: Where are Celery worker logs stored?**
+
+**A:** Console only by default (CMD / `-l info`). File logs under `backend/logs/celery/` are opt-in via `ENABLE_CELERY_LOGS` (default **false**).
+
+- Env: `ENABLE_CELERY_LOGS=true` in `backend/.env` (or the shell).
+- Path: `logs/celery/celery_<timestamp>_<pid>.log` (one file per worker process).
+- Wired in `backend/core/jobs/audit_celery_app.py` via Celery `after_setup_logger` / `after_setup_task_logger` → `monitoring.logging_config.attach_celery_file_handler`.
+- When the flag is off, no `logs/celery/` directory is created.
+

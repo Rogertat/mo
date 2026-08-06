@@ -395,6 +395,7 @@ def env_audit_cdp_beacon_wait_seconds() -> float:
 
     For ~1 minute Page Scan canaries, operators often set ``1`` (with
     ``AUDIT_CDP_MAX_PER_KEY=1`` and ``AUDIT_PAGE_TOTAL_BUDGET_S=55``).
+    For CMS / WordPress delayed tags, raise to ``6`` (see cdp_slice README T07).
     """
     return _env_positive_float("AUDIT_CDP_BEACON_WAIT_SECONDS", 4.0, minimum=0.5)
 

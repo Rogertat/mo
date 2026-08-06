@@ -220,6 +220,12 @@ def _page_load_verdict_with_consent(
             ),
             "consent",
         )
+    if consent.get("accepted"):
+        return (
+            "FAIL",
+            f"No {label} page view within beacon wait (delayed miss).",
+            "delayed_miss",
+        )
     return (
         "FAIL",
         f"No {label} page view beacon observed after load.",
@@ -912,6 +918,9 @@ def _build_scenario(
                     "Accept or configure consent so analytics tags can load, then re-audit."
                     if blocked_reason == "consent"
                     else (
+                    "Raise AUDIT_CDP_BEACON_WAIT_SECONDS for delayed CMS tags, then re-audit."
+                    if blocked_reason == "delayed_miss"
+                    else (
                     "Finding for client: interactions are tracked with a generic event name "
                     "(e.g. adobeEvent / pev2 catch-all / GTM en=click). Map AEP "
                     "webInteraction.name, Launch pev2, or GTM link_text/event name to "
@@ -921,6 +930,7 @@ def _build_scenario(
                         and "generic placeholder" in str(details or "").lower()
                     )
                     else f"Ensure {label} fires the expected signal for this interaction."
+                    )
                     )
                 )
             )
@@ -949,6 +959,11 @@ def _build_scenario(
         row["status_label"] = "WARN"
         row["validation_layer"] = "presence"
         row["finding_type"] = "consent_blocked"
+    elif blocked_reason == "delayed_miss":
+        row["gap_code"] = "delayed_miss"
+        row["status_label"] = "FAIL"
+        row["validation_layer"] = "presence"
+        row["finding_type"] = "delayed_miss"
     elif status == "WARN" and "generic placeholder" in str(details or "").lower():
         row["gap_code"] = "generic_interaction_identity"
         row["status_label"] = "WARN"

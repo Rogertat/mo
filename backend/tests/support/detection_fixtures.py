@@ -42,6 +42,7 @@ REQUIRED_ELEMENT_FILES = (
     "true_hover_dropdown.json",
     "search_box.json",
     "logo_link.json",
+    "cms_wp_menu_cta.json",
 )
 
 REQUIRED_PAGE_FILES = (
@@ -51,6 +52,8 @@ REQUIRED_PAGE_FILES = (
     "page_spa_route.html",
     "page_consent_gated.html",
     "page_consent_gated_iframe.html",
+    "page_simple_static.html",
+    "page_cms_like.html",
 )
 
 

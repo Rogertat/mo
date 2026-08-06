@@ -869,12 +869,10 @@ function pruneOrphanLocalHealRecords(
     const record = next[key]
     const implId = resolveHealRecordImplementationId(record)
     if (!implId || record.rolledBack) continue
-    // Keep in-flight heals only when the backend already knows the impl
-    // (config / completion / history). Pure orphans are still pruned.
-    if (
-      isHealRecordAwaitingProof(record) &&
-      backendImplementationIds.has(implId)
-    ) {
+    // Always keep in-flight heals. by-project often returns before history /
+    // completion carries the new implementation_id; pruning here removed
+    // Rollback immediately after Auto Heal completed.
+    if (isHealRecordAwaitingProof(record)) {
       continue
     }
     if (!backendImplementationIds.has(implId)) {
@@ -1569,10 +1567,13 @@ export function mergeAepHealRecordsFromBackend(
 
   // Prune stale AEP-only local records: an implementation no backend manifest
   // carries cannot be rolled back — offering the button just burns approvals.
+  // Keep verifying/pending locals: the first post-heal by-project often arrives
+  // before aep_heal_manifest is rewritten.
   for (const key of Object.keys(merged)) {
     const record = merged[key]
     const localImplId = String(record?.implementationId || "").trim()
     if (!localImplId || record.rolledBack) continue
+    if (isHealRecordAwaitingProof(record)) continue
     const isAepRecord =
       record.platform === "aep_websdk" || localImplId.startsWith("aep_impl_")
     if (isAepRecord && !backendImplementationIds.has(localImplId)) {

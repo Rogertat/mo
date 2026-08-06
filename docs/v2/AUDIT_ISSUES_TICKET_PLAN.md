@@ -14,7 +14,7 @@ Ticket specs live in [audit-issues-tickets/](./audit-issues-tickets/).
 | T04 | Durable vs in-process mode markers/docs | Pending | [T04](./audit-issues-tickets/T04_durable_mode.md) |
 | T05 | Deep truncation visibility + budget/target alignment | Pending | [T05](./audit-issues-tickets/T05_deep_caps.md) |
 | T06 | SPA runtime consent/wait hardening | Pending | [T06](./audit-issues-tickets/T06_spa.md) |
-| T07 | CMS variance consent/waits + fixtures | Pending | [T07](./audit-issues-tickets/T07_cms.md) |
+| T07 | CMS variance consent/waits + fixtures | **Done** | [T07](./audit-issues-tickets/T07_cms.md) |
 | T08 | Performance cost model | **Cancelled** | — |
 | T09 | `interaction_filter_key` classifier + write-time only | Pending | [T09](./audit-issues-tickets/T09_filter_key.md) |
 | T10 | Collapse scenario writers to live+finish helpers | Pending | [T10](./audit-issues-tickets/T10_scenario_writers.md) |

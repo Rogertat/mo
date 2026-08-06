@@ -64,6 +64,23 @@ raise `AUDIT_PAGE_READINESS_MAX_S` / `AUDIT_CDP_BEACON_WAIT_SECONDS` and keep
 `AUDIT_CONSENT_RECOLLECT=true` so `page_load` and key interactions stay stable.
 See `docs/v2/THREE_SCAN_SYSTEM_COMPREHENSIVE.md` § expected runtime variance.
 
+## CMS / WordPress profile (T07)
+
+CMS plugins add CMP overlays and delayed tags. Differences vs simple static HTML show up as
+`consent_blocked` or `delayed_miss` evidence — not silent empty runs. Use env knobs (no
+hard-coded sprawl):
+
+```env
+# CMS / WordPress canary (plugins + delayed tags):
+AUDIT_CDP_BEACON_WAIT_SECONDS=6
+AUDIT_CONSENT_DISMISS_TIMEOUT_S=4
+AUDIT_PAGE_READINESS_MAX_S=6
+AUDIT_CONSENT_RECOLLECT=true
+```
+
+Fixtures: `page_simple_static.html` (immediate beacon) vs `page_cms_like.html`
+(CookieYes-like overlay + 2.5s delayed post-consent beacon).
+
 ## Modules
 
 | Path | Role |

@@ -585,12 +585,18 @@ export function healableRowsInFilterScope(
   const filteredRows = filterAuditTableRows(allRows, rowFilters, healRecords, url)
   return filteredRows.filter((row) => {
     if (isHealableAuditStatus(row.status)) return true
+    const record = healRecords[healRecordStorageKey(url, row.key)]
     // Adobe post-heal verification flips FAIL → PASS (Accurate). Keep those rows
     // selectable for rollback until the heal is rolled back.
-    return isHealRecordReadyForRollback(
-      healRecords[healRecordStorageKey(url, row.key)],
-      deployPlatform
-    )
+    if (isHealRecordReadyForRollback(record, deployPlatform)) return true
+    // After rollback, PASS/Accurate rows must stay visible so Auto Heal returns.
+    if (
+      record?.rolledBack &&
+      (record.history || []).some((event) => event.action === "healed")
+    ) {
+      return true
+    }
+    return false
   })
 }
 

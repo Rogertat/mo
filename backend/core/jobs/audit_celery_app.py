@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from celery import Celery
 from celery.schedules import schedule as celery_schedule
+from celery.signals import after_setup_logger, after_setup_task_logger
 
 # Load .env before reading broker / feature flags.
 from core.jobs.audit_task_config import (  # noqa: E402
@@ -31,8 +32,20 @@ from core.jobs.audit_task_config import (  # noqa: E402
     schedule_beat_enabled,
     schedule_beat_interval_seconds,
 )
+from monitoring.logging_config import attach_celery_file_handler  # noqa: E402
 
 load_backend_dotenv()
+
+
+@after_setup_logger.connect
+def _audit_celery_setup_logger(logger, **kwargs):
+    """Opt-in file logs under logs/celery/ (ENABLE_CELERY_LOGS, default false)."""
+    attach_celery_file_handler(logger)
+
+
+@after_setup_task_logger.connect
+def _audit_celery_setup_task_logger(logger, **kwargs):
+    attach_celery_file_handler(logger)
 
 _limits = load_audit_task_limits()
 

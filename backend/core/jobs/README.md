@@ -25,6 +25,9 @@ AUDIT_TASK_PER_DOMAIN_CONCURRENCY=2  # size ≈ page workers for single-domain s
 AUDIT_WATCHDOG_INTERVAL_S=60
 AUDIT_ORPHAN_REAPER_STALE_S=900
 
+# Optional Celery worker/beat file logs under logs/celery/ (default off)
+# ENABLE_CELERY_LOGS=true
+
 # Always-on schedules (Celery Beat) — FastAPI not required for firing
 AUDIT_SCHEDULE_BEAT_ENABLED=1
 AUDIT_SCHEDULE_BEAT_SECONDS=30

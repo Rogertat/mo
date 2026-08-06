@@ -76,6 +76,20 @@
     },
     "page_spa_route.html": {
       "route_hook_markers": ["__cdpAuditRouteChanges", "history.pushState"]
+    },
+    "page_simple_static.html": {
+      "platform": "launch",
+      "immediate_page_view": true,
+      "markers": ["pageName=simple%3Ahome", "/b/ss/"]
+    },
+    "page_cms_like.html": {
+      "cmp_vendor": "CookieYes",
+      "accept_selector": "#cky-btn-accept",
+      "accept_without_beacon_status": "WARN",
+      "blocked_reason": "consent",
+      "accepted_without_beacon_blocked_reason": "delayed_miss",
+      "delay_ms": 2500,
+      "cms_cta_id": "cta-cms"
     }
   },
   "mapping": {
