@@ -147,6 +147,28 @@ def test_enrich_search_metadata_backfills_form_submit_path():
     assert search_metadata_is_heal_ready(meta)
 
 
+def test_enrich_search_metadata_replaces_audit_stamp_with_live_input_selector():
+    from core.interaction.probes.internal_search_probe import (
+        enrich_search_metadata_for_heal,
+        search_metadata_is_heal_ready,
+    )
+
+    meta = enrich_search_metadata_for_heal(
+        {
+            "selector": '[data-cdp-audit-btn="search:1"]',
+            "tag": "input",
+            "input_type": "search",
+            "placeholder": "Search here",
+            "control_label": "Search",
+            "engine": "nodriver_cdp",
+        }
+    )
+    assert meta["selector"] == 'input[placeholder="Search here"]'
+    assert meta["input_selector"] == 'input[placeholder="Search here"]'
+    assert meta["selector_source"] == "production_fallback"
+    assert search_metadata_is_heal_ready(meta)
+
+
 def test_search_metadata_rejects_newsletter_scope():
     from core.interaction.probes.internal_search_probe import search_metadata_is_heal_ready
 

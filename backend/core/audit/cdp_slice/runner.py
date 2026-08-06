@@ -397,6 +397,10 @@ def _cdp_control_metadata(
         "tag": str(control.get("tag") or ""),
         "href": str(control.get("href") or ""),
     }
+    for key in ("id", "name", "title", "placeholder", "aria_label", "class_name"):
+        value = str(control.get(key) or "").strip()
+        if value:
+            meta[key] = value
     input_type = str(control.get("input_type") or "").strip()
     if input_type:
         meta["input_type"] = input_type
