@@ -56,6 +56,33 @@ AUDIT_NODRIVER_HEADLESS=true
 
 Restart the API after changing `.env`.
 
+## Tracking Collector (Phase 1)
+
+`install_hooks` also installs:
+- Playwright-parity **data layer / `_satellite.track` push wrap** (`AUDIT_DATA_LAYER_HOOK_SCRIPT`)
+- **`alloy(...)` call-site wrap** (`ALLOY_HOOK_SCRIPT`, gate `AUDIT_ALLOY_HOOK`, default ON)
+
+Multi-map executions attach drain output on `evidence_window.tracking`. Network beacons remain the PASS/FAIL source of truth.
+
+## Event Collector (Phase 2)
+
+Passive DOM timeline (`EVENT_COLLECTOR_HOOK_SCRIPT`, gate `AUDIT_EVENT_COLLECTOR`, default ON):
+- Records `click` / `change` / `scroll` (throttled) / hover / `submit` / gesture / media events into `__xdrAuditDomEvents`
+- Multi-map attaches `evidence_window.events` with category expected-type match / miss_reason
+- Does **not** register production ACDL `addEventListener`
+
+## Collector correlation (Phase 3)
+
+After each exercised control, `evidence_window.correlation` joins E+T+N:
+- Details log sections: `EVENT_TIMELINE`, `TRACKING_CALLS`, `NETWORK_BEACONS`
+- `ui_details` may append `collectors: E=… T=… N=…`
+- Soft `collector_gap_hints` only — Network matched beacon still drives PASS/FAIL
+
+## Matrix soak (Phase 4)
+
+Offline CI: `tests/test_collector_matrix_soak.py` (71 keys × 3 platforms, gesture exclusions, feedback observe-only).  
+Live operator checklist: `docs/v2/COLLECTOR_MATRIX_SOAK.md`.
+
 ## Consent / SPA timing (T06)
 
 Page/Deep CDP evidence is **runtime- and SPA-aware**. Results can differ from Tag Scan

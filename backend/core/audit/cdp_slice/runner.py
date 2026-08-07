@@ -3,6 +3,10 @@
 - Launch: 67 catalog-driven interaction_filter_keys
 - GTM: 67 catalog-driven interaction_filter_keys
 - AEP: 67 catalog-driven interaction_filter_keys
+
+Discrete controls use discover-all / execute-once multi-mapping: every catalog key
+that matches a physical control is recorded, the control is exercised once under the
+highest-priority mapped key, and each mapped key receives its own scored scenario.
 """
 
 from __future__ import annotations
@@ -390,6 +394,11 @@ def _control_fingerprint(control: Dict[str, Any]) -> str:
     uid = _norm_text(control.get("audit_uid"))
     if uid:
         return f"uid:{uid}"
+    return _control_soft_identity(control)
+
+
+def _control_soft_identity(control: Dict[str, Any]) -> str:
+    """Stamp-independent identity so the same DOM node unifies across catalog keys."""
     text = _norm_text(control.get("text") or control.get("aria_label"))
     parts = [
         _norm_text(control.get("tag")),
@@ -399,6 +408,24 @@ def _control_fingerprint(control: Dict[str, Any]) -> str:
         _norm_text(control.get("aria_label")),
     ]
     return "|".join(parts)
+
+
+def _control_multi_map_identity(control: Dict[str, Any]) -> str:
+    """Registry key for discover-all / execute-once multi-mapping.
+
+    Prefer audit_uid when CDP stamped the same node under multiple catalog prefixes.
+    Fall back to soft identity (ignores volatile stamp selectors / state classes).
+    """
+    uid = _norm_text(control.get("audit_uid"))
+    if uid:
+        return f"uid:{uid}"
+    soft = _control_soft_identity(control)
+    if soft.strip("|"):
+        return f"soft:{soft}"
+    selector = _norm_text(control.get("selector"))
+    if selector:
+        return f"sel:{selector}"
+    return f"anon:{id(control)}"
 
 
 def _control_claim_key(filter_key: str, control: Dict[str, Any]) -> str:
@@ -428,12 +455,80 @@ def _mark_claimed(claimed: Dict[str, str], owner_key: str, *keys: str) -> None:
             claimed[key] = owner_key
 
 
+def _primary_key_sort_rank(key: str) -> Tuple[int, int, str]:
+    """Lower rank = preferred executor when one control maps to many keys."""
+    k = str(key or "").strip().lower()
+    if k in _CLAIM_PRIORITY_KEYS:
+        return (0, _CLAIM_PRIORITY_KEYS.index(k), k)
+    if k in _BROAD_CLAIM_LAST_KEYS:
+        return (2, _BROAD_CLAIM_LAST_KEYS.index(k), k)
+    return (1, 0, k)
+
+
+def _pick_primary_filter_key(mapped_keys: Set[str]) -> str:
+    keys = [
+        str(k or "").strip().lower()
+        for k in (mapped_keys or set())
+        if str(k or "").strip()
+    ]
+    if not keys:
+        return ""
+    return sorted(keys, key=_primary_key_sort_rank)[0]
+
+
+def _merge_control_dict(
+    existing: Optional[Dict[str, Any]],
+    incoming: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Merge rediscovered control facts; keep first non-empty field values."""
+    out = dict(existing or {})
+    for key, value in (incoming or {}).items():
+        if value is None or value == "" or value == [] or value == {}:
+            continue
+        cur = out.get(key)
+        if cur is None or cur == "" or cur == [] or cur == {}:
+            out[key] = value
+    return out
+
+
+def _register_mapped_control(
+    registry: Dict[str, Dict[str, Any]],
+    *,
+    control: Dict[str, Any],
+    discovering_key: str,
+    scoped_keys: Set[str],
+) -> None:
+    """Record every catalog key that matched this control (multi-map)."""
+    key = str(discovering_key or "").strip().lower()
+    if not key or not isinstance(control, dict):
+        return
+    identity = _control_multi_map_identity(control)
+    mapped: Set[str] = {key}
+    # Classifier may add a more specific owner without dropping the discovering key.
+    if key in CANONICAL_CONTROL_KEYS:
+        canonical = str(
+            _canonical_filter_key_for_control(key, control) or ""
+        ).strip().lower()
+        if canonical and canonical in scoped_keys:
+            mapped.add(canonical)
+    entry = registry.get(identity)
+    if entry is None:
+        registry[identity] = {
+            "identity": identity,
+            "control": dict(control),
+            "mapped_keys": set(mapped),
+        }
+        return
+    entry["mapped_keys"].update(mapped)
+    entry["control"] = _merge_control_dict(entry.get("control"), control)
+
+
 def _dedupe_controls(controls: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     seen: Set[str] = set()
     out: List[Dict[str, Any]] = []
     for control in controls:
         fingerprint = _control_fingerprint(control)
-        soft = _control_claim_key("", control)
+        soft = _control_multi_map_identity(control)
         token = fingerprint or soft
         if token and token in seen:
             continue
@@ -1032,6 +1127,43 @@ def _build_scenario(
         gap_code = _default_cdp_heal_gap_code(status, filter_key, row)
         if gap_code:
             row["gap_code"] = gap_code
+    # Phase 3: attach E+T+N correlation to evidence_window + soft ui_details suffix.
+    # Does not change status / gap_code used for heal.
+    try:
+        window = row.get("evidence_window")
+        if isinstance(window, dict) and window:
+            from core.audit.collectors.evidence_correlate import (
+                append_collector_ui_suffix,
+                attach_correlation_to_window,
+            )
+
+            attach_correlation_to_window(
+                window,
+                filter_key=str(final_filter_key or filter_key or ""),
+            )
+            corr = window.get("correlation") if isinstance(window.get("correlation"), dict) else {}
+            if corr:
+                row["collector_correlation"] = corr
+                soft_hints = [str(h) for h in (corr.get("hints") or []) if str(h).strip()]
+                if soft_hints:
+                    row["collector_gap_hints"] = soft_hints
+                row["ui_details"] = append_collector_ui_suffix(
+                    str(row.get("ui_details") or row.get("details") or ""),
+                    corr,
+                )
+                # Keep details aligned for log readers that prefer that field.
+                if row.get("details") and "collectors:" not in str(row.get("details") or "").lower():
+                    row["details"] = append_collector_ui_suffix(
+                        str(row.get("details") or ""),
+                        corr,
+                    )
+                logger.debug(
+                    "CDP scenario collectors attached key=%s summary=%s",
+                    final_filter_key or filter_key,
+                    corr.get("summary"),
+                )
+    except Exception:
+        pass
     return row
 
 
@@ -1288,6 +1420,278 @@ async def _run_single_horizontal_scroll_scenario(
     )
 
 
+async def _exercise_mapped_control_once(
+    tab: Any,
+    bucket: List[Dict[str, Any]],
+    url: str,
+    *,
+    platform: str,
+    label: str,
+    entry: Dict[str, Any],
+    specs_by_key: Dict[str, Any],
+    inventory_sink: Optional[List[Dict[str, Any]]],
+    inventory_seen: Optional[Set[str]],
+) -> List[Dict[str, Any]]:
+    """Execute one physical control once; emit a scored scenario for every mapped key."""
+    control = dict(entry.get("control") or {})
+    mapped_keys = {
+        str(k or "").strip().lower()
+        for k in (entry.get("mapped_keys") or set())
+        if str(k or "").strip()
+    }
+    primary = _pick_primary_filter_key(mapped_keys)
+    primary_spec = specs_by_key.get(primary)
+    if not primary or primary_spec is None:
+        return []
+
+    selector = str(control.get("selector") or "")
+    name = str(control.get("text") or primary_spec.label)
+    heading = str(control.get("heading") or "")
+    mapped_sorted = sorted(mapped_keys)
+    base_meta = _cdp_control_metadata(control, name=name, heading=heading)
+    base_meta["mapped_interaction_keys"] = mapped_sorted
+    base_meta["executed_as_filter_key"] = primary
+
+    safety = classify_cdp_interaction_safety(
+        filter_key=primary,
+        action=primary_spec.action,
+        control=control,
+    )
+    before = len(bucket)
+    rows: List[Dict[str, Any]] = []
+    tracking_mark = None
+    tracking_evidence: Dict[str, Any] = {}
+    event_mark = None
+    event_evidence: Dict[str, Any] = {}
+    try:
+        from core.audit.collectors.tracking_collector import TrackingCollector
+
+        tracking_mark = await TrackingCollector.mark_window_start_cdp(tab)
+    except Exception:
+        tracking_mark = None
+    try:
+        from core.audit.collectors.event_collector import EventCollector
+
+        event_mark = await EventCollector.mark_window_start_cdp(tab)
+    except Exception:
+        event_mark = None
+
+    for map_key in mapped_sorted:
+        map_spec = specs_by_key.get(map_key) or primary_spec
+        _append_inventory_item(
+            inventory_sink,
+            inventory_seen,
+            page_url=url,
+            filter_key=map_key,
+            category=str(getattr(map_spec, "category", "") or primary_spec.category),
+            action=str(getattr(map_spec, "action", "") or primary_spec.action),
+            discovery_source=(
+                "cdp_catalog"
+                if map_key == primary
+                else "cdp_catalog_shared_map"
+            ),
+            control=control,
+            metadata={
+                **base_meta,
+                "shared_execution": map_key != primary,
+            },
+            title=str(getattr(map_spec, "label", "") or map_key),
+        )
+
+    if not safety.allowed:
+        for map_key in mapped_sorted:
+            map_spec = specs_by_key.get(map_key) or primary_spec
+            meta = dict(base_meta)
+            meta.update(safety.to_metadata())
+            meta["shared_execution"] = map_key != primary
+            rows.append(
+                _build_scenario(
+                    platform_id=platform,
+                    page_url=url,
+                    filter_key=map_key,
+                    title=f"{map_spec.label} - {name}",
+                    category=map_spec.category,
+                    status="INFO",
+                    details=f"Skipped by CDP safety policy: {safety.reason}.",
+                    evidence=[],
+                    metadata=meta,
+                    evidence_window=build_evidence_window(
+                        bucket,
+                        platform_id=platform,
+                        since=before,
+                        prefer="any",
+                        control_label=name,
+                    ),
+                    index=int(control.get("index") or 0),
+                )
+            )
+        return rows
+
+    ok = await _perform_action(tab, primary_spec.action, selector, url)
+    if ok:
+        await _wait_for_interaction_beacon(
+            bucket,
+            platform,
+            kind=_expected_beacon_kind_for_action(primary_spec.action),
+            since=before,
+        )
+        await cdp_runtime.drain_hooks(tab, bucket)
+        if tracking_mark is not None:
+            try:
+                tracking_evidence = await cdp_runtime.drain_tracking_capture(
+                    tab, tracking_mark
+                )
+            except Exception:
+                tracking_evidence = {}
+        if event_mark is not None:
+            try:
+                uid = str(
+                    control.get("audit_uid")
+                    or (control.get("attrs") or {}).get("data-cdp-audit-uid")
+                    or ""
+                )
+                event_evidence = await cdp_runtime.drain_event_capture(
+                    tab,
+                    event_mark,
+                    filter_key=primary,
+                    category=str(getattr(primary_spec, "category", "") or ""),
+                    target_audit_uid=uid,
+                    action_succeeded=True,
+                )
+            except Exception:
+                event_evidence = {}
+
+    if not ok:
+        for map_key in mapped_sorted:
+            map_spec = specs_by_key.get(map_key) or primary_spec
+            meta = dict(base_meta)
+            meta["shared_execution"] = map_key != primary
+            detail = f"Could not exercise control '{name}'."
+            if map_key != primary:
+                detail = (
+                    f"{detail} (shared execution via {primary}; "
+                    f"mapped keys: {', '.join(mapped_sorted)})."
+                )
+            rows.append(
+                _build_scenario(
+                    platform_id=platform,
+                    page_url=url,
+                    filter_key=map_key,
+                    title=f"{map_spec.label} - {name}",
+                    category=map_spec.category,
+                    status="FAIL",
+                    details=detail,
+                    evidence=[],
+                    metadata=meta,
+                    evidence_window=build_evidence_window(
+                        bucket,
+                        platform_id=platform,
+                        since=before,
+                        prefer="any",
+                        control_label=name,
+                        tracking=tracking_evidence or None,
+                        events=event_evidence or None,
+                    ),
+                    index=int(control.get("index") or 0),
+                )
+            )
+        await cdp_runtime.restore_url_if_needed(tab, url)
+        return rows
+
+    window_slice = bucket[before:]
+    for map_key in mapped_sorted:
+        map_spec = specs_by_key.get(map_key) or primary_spec
+        meta = dict(base_meta)
+        meta["shared_execution"] = map_key != primary
+        if primary_spec.action == "observe":
+            best = pick_evidence_beacon(window_slice, platform)
+            status = "PASS" if best else "INFO"
+            detail = (
+                f"Control present; {label} beacon observed."
+                if best
+                else (
+                    f"Control present on page (observe-only); "
+                    f"no {label} beacon required in window."
+                )
+            )
+            prefer = "any"
+        else:
+            prefer = _prefer_for_action(primary_spec.action)
+            if platform == PLATFORM_AEP_WEBSDK:
+                status, detail, best = aep_verdict_for_window(
+                    map_key, window_slice, control_label=name
+                )
+            else:
+                status, detail, best = _generic_platform_verdict(
+                    platform,
+                    window_slice,
+                    prefer=prefer,
+                    control_label=name,
+                )
+            meta = _metadata_with_runtime_classification(
+                meta,
+                detected_key=map_key,
+                platform_id=platform,
+                prefer=prefer,
+                beacon=best,
+                status=status,
+            )
+        if map_key != primary:
+            detail = (
+                f"{detail} (shared execution via {primary}; "
+                f"mapped keys: {', '.join(mapped_sorted)})."
+            )
+        # Per-key annotation for Event Collector expected types (shared timeline).
+        per_key_events = event_evidence or None
+        if event_evidence and map_key != primary:
+            try:
+                from core.audit.collectors.event_collector import (
+                    EventCapture,
+                    annotate_event_capture,
+                )
+
+                cap = EventCapture(
+                    events=list(event_evidence.get("events") or []),
+                    end_event_sequence=int(
+                        event_evidence.get("end_event_sequence") or 0
+                    ),
+                )
+                annotate_event_capture(
+                    cap,
+                    filter_key=map_key,
+                    category=str(getattr(map_spec, "category", "") or ""),
+                    action_succeeded=True,
+                )
+                per_key_events = cap.to_evidence_dict()
+            except Exception:
+                per_key_events = event_evidence
+        rows.append(
+            _build_scenario(
+                platform_id=platform,
+                page_url=url,
+                filter_key=map_key,
+                title=f"{map_spec.label} - {name}",
+                category=map_spec.category,
+                status=status,
+                details=detail,
+                evidence=_payload_evidence(best),
+                metadata=meta,
+                evidence_window=build_evidence_window(
+                    bucket,
+                    platform_id=platform,
+                    since=before,
+                    prefer=prefer,
+                    control_label=name,
+                    tracking=tracking_evidence or None,
+                    events=per_key_events,
+                ),
+                index=int(control.get("index") or 0),
+            )
+        )
+    await cdp_runtime.restore_url_if_needed(tab, url)
+    return rows
+
+
 async def _run_catalog_slice(
     tab: Any,
     bucket: List[Dict[str, Any]],
@@ -1309,11 +1713,11 @@ async def _run_catalog_slice(
 
     scenarios: List[Dict[str, Any]] = []
     specs = _catalog_specs_for_platform(platform, keys)
+    specs_by_key = {str(s.key): s for s in specs}
     label = PLATFORM_LABELS.get(platform, platform)
-    claimed_controls: Dict[str, str] = {}
-    # Controls found under a broad selector but classified as a different key
-    # (e.g. button.back-to-top under button_click → click_to_top).
-    deferred_controls: Dict[str, List[Dict[str, Any]]] = {}
+    # Discover-all / execute-once: one physical control → many mapped keys.
+    mapped_registry: Dict[str, Dict[str, Any]] = {}
+    covered_keys: Set[str] = set()
     chrome_ok = (
         bool(include_site_chrome)
         if include_site_chrome is not None
@@ -1354,6 +1758,7 @@ async def _run_catalog_slice(
                 route_changes=route_changes,
             )
         )
+        covered_keys.add("page_load")
 
     for spec in specs:
         if spec.key == "page_load":
@@ -1380,10 +1785,6 @@ async def _run_catalog_slice(
                 title=spec.label,
             )
             before = len(bucket)
-            if spec.key == "scroll_reveal_animation":
-                await cdp_runtime.discover_by_selector(
-                    tab, css_selector=spec.selector, prefix=spec.key, max_items=1
-                )
             await cdp_runtime.bounded_scroll(tab)
             await _wait_for_interaction_beacon(
                 bucket, platform, kind="scroll", since=before
@@ -1409,6 +1810,7 @@ async def _run_catalog_slice(
                     evidence=_payload_evidence(best),
                 )
             )
+            covered_keys.add(spec.key)
             continue
 
         if spec.key == "horizontal_scroll":
@@ -1440,9 +1842,11 @@ async def _run_catalog_slice(
                     spec=spec,
                 )
             )
+            covered_keys.add(spec.key)
             await cdp_runtime.restore_url_if_needed(tab, url)
             continue
 
+        # Discrete controls: discover + register mappings only (execute once later).
         await cdp_runtime.prepare_discovery_for_key(tab, spec.key)
         controls = await cdp_runtime.discover_by_selector(
             tab,
@@ -1451,10 +1855,6 @@ async def _run_catalog_slice(
             max_items=_discover_cap(),
             require_visible=True,
         )
-        # Include controls previously found under another selector but classified as this key.
-        if deferred_controls.get(spec.key):
-            controls = list(controls) + list(deferred_controls.pop(spec.key) or [])
-        # Hidden-in-DOM fallback for discrete controls (sticky CTAs, drawers, tabs, etc.).
         if (
             not controls
             and spec.action in _DISCRETE_CONTROL_ACTIONS
@@ -1471,401 +1871,57 @@ async def _run_catalog_slice(
         controls = filter_controls_for_site_chrome(
             controls, include_site_chrome=chrome_ok
         )
-        if not controls:
-            scenarios.append(
-                _build_scenario(
-                    platform_id=platform,
-                    page_url=url,
-                    filter_key=spec.key,
-                    title=f"{spec.label} Tracking",
-                    category=spec.category,
-                    status="INFO",
-                    details=f"No {spec.label.lower()} control found on this page.",
-                    evidence=[],
-                )
-            )
-            continue
-
-        exercised = 0
-        deferred_to: Dict[str, int] = {}
-        claimed_elsewhere = 0
-        dropped_unmapped = 0
         for control in controls:
-            fingerprint = _control_fingerprint(control)
-            claim_key = _control_claim_key(spec.key, control)
-            canonical_key = _canonical_filter_key_for_control(spec.key, control)
-            if canonical_key != spec.key:
-                # Hand off to the owning interaction key when that key is in scope.
-                if canonical_key in keys:
-                    owner_claim = _control_claim_key(canonical_key, control)
-                    if not _already_claimed(
-                        claimed_controls, fingerprint, claim_key, owner_claim
-                    ):
-                        deferred_controls.setdefault(canonical_key, []).append(control)
-                    deferred_to[canonical_key] = deferred_to.get(canonical_key, 0) + 1
-                else:
-                    dropped_unmapped += 1
-                continue
-            if _already_claimed(claimed_controls, fingerprint, claim_key):
-                claimed_elsewhere += 1
-                continue
-            _mark_claimed(claimed_controls, spec.key, fingerprint, claim_key)
-            exercised += 1
-            before = len(bucket)
-            selector = str(control.get("selector") or "")
-            name = str(control.get("text") or spec.label)
-            heading = str(control.get("heading") or "")
-            metadata = _cdp_control_metadata(control, name=name, heading=heading)
-            safety = classify_cdp_interaction_safety(
-                filter_key=spec.key,
-                action=spec.action,
+            _register_mapped_control(
+                mapped_registry,
                 control=control,
+                discovering_key=spec.key,
+                scoped_keys=keys,
             )
-            metadata.update(safety.to_metadata())
-            _append_inventory_item(
-                inventory_sink,
-                inventory_seen,
+
+    # Execute each physical control once; fan-out scored rows to all mapped keys.
+    for entry in list(mapped_registry.values()):
+        rows = await _exercise_mapped_control_once(
+            tab,
+            bucket,
+            url,
+            platform=platform,
+            label=label,
+            entry=entry,
+            specs_by_key=specs_by_key,
+            inventory_sink=inventory_sink,
+            inventory_seen=inventory_seen,
+        )
+        scenarios.extend(rows)
+        for map_key in entry.get("mapped_keys") or set():
+            covered_keys.add(str(map_key or "").strip().lower())
+
+    # Catalog keys with no discovered control → coverage INFO (not present).
+    for spec in specs:
+        if spec.key == "page_load":
+            continue
+        if spec.key not in keys:
+            continue
+        if should_skip_filter_key_for_site_chrome(
+            spec.key, include_site_chrome=chrome_ok
+        ):
+            continue
+        if spec.key in covered_keys:
+            continue
+        if spec.action in ("scroll",) or spec.key == "horizontal_scroll":
+            continue
+        scenarios.append(
+            _build_scenario(
+                platform_id=platform,
                 page_url=url,
                 filter_key=spec.key,
+                title=f"{spec.label} Tracking",
                 category=spec.category,
-                action=spec.action,
-                discovery_source="cdp_catalog",
-                control=control,
-                metadata=metadata,
-                title=spec.label,
+                status="INFO",
+                details=f"No {spec.label.lower()} control found on this page.",
+                evidence=[],
             )
-            if not safety.allowed:
-                scenarios.append(
-                    _build_scenario(
-                        platform_id=platform,
-                        page_url=url,
-                        filter_key=spec.key,
-                        title=f"{spec.label} - {name}",
-                        category=spec.category,
-                        status="INFO",
-                        details=f"Skipped by CDP safety policy: {safety.reason}.",
-                        evidence=[],
-                        metadata=metadata,
-                        evidence_window=build_evidence_window(
-                            bucket,
-                            platform_id=platform,
-                            since=before,
-                            prefer="any",
-                            control_label=name,
-                        ),
-                        index=int(control.get("index") or 0),
-                    )
-                )
-                continue
-            ok = await _perform_action(tab, spec.action, selector, url)
-            if ok:
-                await _wait_for_interaction_beacon(
-                    bucket,
-                    platform,
-                    kind=_expected_beacon_kind_for_action(spec.action),
-                    since=before,
-                )
-                await cdp_runtime.drain_hooks(tab, bucket)
-            if not ok:
-                scenarios.append(
-                    _build_scenario(
-                        platform_id=platform,
-                        page_url=url,
-                        filter_key=spec.key,
-                        title=f"{spec.label} - {name}",
-                        category=spec.category,
-                        status="FAIL",
-                        details=f"Could not exercise control '{name}'.",
-                        evidence=[],
-                        metadata=metadata,
-                        evidence_window=build_evidence_window(
-                            bucket,
-                            platform_id=platform,
-                            since=before,
-                            prefer="any",
-                            control_label=name,
-                        ),
-                        index=int(control.get("index") or 0),
-                    )
-                )
-                continue
-
-            # Observe-only feedback: presence is enough for INFO/PASS soft
-            if spec.action == "observe":
-                best = pick_evidence_beacon(bucket[before:], platform)
-                scenarios.append(
-                    _build_scenario(
-                        platform_id=platform,
-                        page_url=url,
-                        filter_key=spec.key,
-                        title=f"{spec.label} - {name}",
-                        category=spec.category,
-                        status="PASS" if best else "INFO",
-                        details=(
-                            f"Control present; {label} beacon observed."
-                            if best
-                            else f"Control present on page (observe-only); no {label} beacon required in window."
-                        ),
-                        evidence=_payload_evidence(best),
-                        metadata=metadata,
-                        evidence_window=build_evidence_window(
-                            bucket,
-                            platform_id=platform,
-                            since=before,
-                            prefer="any",
-                            control_label=name,
-                        ),
-                        index=int(control.get("index") or 0),
-                    )
-                )
-            else:
-                # Prefer must be set for all platforms — evidence_window always
-                # consumes it. AEP uses aep_verdict_for_window for status, but
-                # still needs prefer for the evidence envelope (was UnboundLocalError).
-                prefer = _prefer_for_action(spec.action)
-                if platform == PLATFORM_AEP_WEBSDK:
-                    status, detail, best = aep_verdict_for_window(
-                        spec.key, bucket[before:], control_label=name
-                    )
-                else:
-                    status, detail, best = _generic_platform_verdict(
-                        platform,
-                        bucket[before:],
-                        prefer=prefer,
-                        control_label=name,
-                    )
-                metadata = _metadata_with_runtime_classification(
-                    metadata,
-                    detected_key=spec.key,
-                    platform_id=platform,
-                    prefer=prefer,
-                    beacon=best,
-                    status=status,
-                )
-                scenarios.append(
-                    _build_scenario(
-                        platform_id=platform,
-                        page_url=url,
-                        filter_key=spec.key,
-                        title=f"{spec.label} - {name}",
-                        category=spec.category,
-                        status=status,
-                        details=detail,
-                        evidence=_payload_evidence(best),
-                        metadata=metadata,
-                        evidence_window=build_evidence_window(
-                            bucket,
-                            platform_id=platform,
-                            since=before,
-                            prefer=prefer,
-                            control_label=name,
-                        ),
-                        index=int(control.get("index") or 0),
-                    )
-                )
-            await cdp_runtime.restore_url_if_needed(tab, url)
-
-        # Controls were found but every match was deferred/claimed/dropped — never
-        # leave the key with zero scenarios (silent presence loss).
-        if exercised == 0:
-            handoff_bits: List[str] = []
-            if deferred_to:
-                handoff_bits.append(
-                    "deferred to "
-                    + ", ".join(
-                        f"{key}×{count}" for key, count in sorted(deferred_to.items())
-                    )
-                )
-            if claimed_elsewhere:
-                handoff_bits.append(
-                    f"{claimed_elsewhere} control(s) already claimed by another interaction"
-                )
-            if dropped_unmapped:
-                handoff_bits.append(
-                    f"{dropped_unmapped} control(s) reclassified outside scoped handoff"
-                )
-            if handoff_bits:
-                sample = controls[0] if controls else {}
-                sample_name = str(
-                    (sample or {}).get("text") or spec.label
-                )
-                scenarios.append(
-                    _build_scenario(
-                        platform_id=platform,
-                        page_url=url,
-                        filter_key=spec.key,
-                        title=f"{spec.label} Tracking",
-                        category=spec.category,
-                        status="INFO",
-                        details=(
-                            f"{spec.label} control(s) present on page but not exercised "
-                            f"under this key ({'; '.join(handoff_bits)})."
-                        ),
-                        evidence=[f"sample={sample_name}"] if sample_name else [],
-                        metadata=_cdp_control_metadata(
-                            sample if isinstance(sample, dict) else {},
-                            name=sample_name,
-                            heading=str((sample or {}).get("heading") or ""),
-                        ),
-                        gap_code="discovered_not_audited",
-                    )
-                )
-
-    # Second pass: exercise controls found under a broad selector but owned by another key
-    # whose own discover pass already finished (or missed them).
-    if deferred_controls:
-        specs_by_key = {s.key: s for s in specs}
-        for filter_key, pending in list(deferred_controls.items()):
-            if should_skip_filter_key_for_site_chrome(
-                filter_key, include_site_chrome=chrome_ok
-            ):
-                continue
-            spec = specs_by_key.get(filter_key)
-            if not spec or not pending:
-                continue
-            pending = filter_controls_for_site_chrome(
-                pending, include_site_chrome=chrome_ok
-            )
-            if not pending:
-                continue
-            # Drop false "Not Present" / handoff rows if we now have a real control for this key.
-            scenarios = [
-                row
-                for row in scenarios
-                if not (
-                    str(row.get("interaction_filter_key") or "") == filter_key
-                    and str(row.get("status") or "").upper() == "INFO"
-                    and str(row.get("gap_code") or "")
-                    in {"interaction_not_on_page", "discovered_not_audited"}
-                )
-            ]
-            for control in _dedupe_controls(pending):
-                fingerprint = _control_fingerprint(control)
-                claim_key = _control_claim_key(filter_key, control)
-                if _already_claimed(claimed_controls, fingerprint, claim_key):
-                    continue
-                _mark_claimed(claimed_controls, filter_key, fingerprint, claim_key)
-                before = len(bucket)
-                selector = str(control.get("selector") or "")
-                name = str(control.get("text") or spec.label)
-                heading = str(control.get("heading") or "")
-                metadata = _cdp_control_metadata(control, name=name, heading=heading)
-                safety = classify_cdp_interaction_safety(
-                    filter_key=filter_key,
-                    action=spec.action,
-                    control=control,
-                )
-                metadata.update(safety.to_metadata())
-                _append_inventory_item(
-                    inventory_sink,
-                    inventory_seen,
-                    page_url=url,
-                    filter_key=filter_key,
-                    category=spec.category,
-                    action=spec.action,
-                    discovery_source="cdp_catalog_deferred",
-                    control=control,
-                    metadata=metadata,
-                    title=spec.label,
-                )
-                if not safety.allowed:
-                    scenarios.append(
-                        _build_scenario(
-                            platform_id=platform,
-                            page_url=url,
-                            filter_key=filter_key,
-                            title=f"{spec.label} - {name}",
-                            category=spec.category,
-                            status="INFO",
-                            details=f"Skipped by CDP safety policy: {safety.reason}.",
-                            evidence=[],
-                            metadata=metadata,
-                            evidence_window=build_evidence_window(
-                                bucket,
-                                platform_id=platform,
-                                since=before,
-                                prefer="any",
-                                control_label=name,
-                            ),
-                            index=int(control.get("index") or 0),
-                        )
-                    )
-                    continue
-                ok = await _perform_action(tab, spec.action, selector, url)
-                if ok:
-                    await _wait_for_interaction_beacon(
-                        bucket,
-                        platform,
-                        kind=_expected_beacon_kind_for_action(spec.action),
-                        since=before,
-                    )
-                    await cdp_runtime.drain_hooks(tab, bucket)
-                if not ok:
-                    scenarios.append(
-                        _build_scenario(
-                            platform_id=platform,
-                            page_url=url,
-                            filter_key=filter_key,
-                            title=f"{spec.label} - {name}",
-                            category=spec.category,
-                            status="FAIL",
-                            details=f"Could not exercise control '{name}'.",
-                            evidence=[],
-                            metadata=metadata,
-                            evidence_window=build_evidence_window(
-                                bucket,
-                                platform_id=platform,
-                                since=before,
-                                prefer="any",
-                                control_label=name,
-                            ),
-                            index=int(control.get("index") or 0),
-                        )
-                    )
-                    continue
-                prefer = _prefer_for_action(spec.action)
-                if platform == PLATFORM_AEP_WEBSDK:
-                    status, detail, best = aep_verdict_for_window(
-                        filter_key, bucket[before:], control_label=name
-                    )
-                else:
-                    status, detail, best = _generic_platform_verdict(
-                        platform,
-                        bucket[before:],
-                        prefer=prefer,
-                        control_label=name,
-                    )
-                metadata = _metadata_with_runtime_classification(
-                    metadata,
-                    detected_key=filter_key,
-                    platform_id=platform,
-                    prefer=prefer,
-                    beacon=best,
-                    status=status,
-                )
-                scenarios.append(
-                    _build_scenario(
-                        platform_id=platform,
-                        page_url=url,
-                        filter_key=filter_key,
-                        title=f"{spec.label} - {name}",
-                        category=spec.category,
-                        status=status,
-                        details=detail,
-                        evidence=_payload_evidence(best),
-                        metadata=metadata,
-                        evidence_window=build_evidence_window(
-                            bucket,
-                            platform_id=platform,
-                            since=before,
-                            prefer=prefer,
-                            control_label=name,
-                        ),
-                        index=int(control.get("index") or 0),
-                    )
-                )
-                await cdp_runtime.restore_url_if_needed(tab, url)
-        deferred_controls.clear()
+        )
 
     return scenarios
 

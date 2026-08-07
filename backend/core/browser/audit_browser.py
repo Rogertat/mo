@@ -162,4 +162,30 @@ async def new_audit_browser_context(browser: Any, audit_logger: Any = None) -> A
             )
     except Exception as exc:
         logger.debug("sendBeacon audit hook init failed: %s", exc)
+    try:
+        from env_defaults import env_audit_alloy_hook_enabled
+
+        if env_audit_alloy_hook_enabled():
+            from core.audit.alloy_hook import ALLOY_HOOK_SCRIPT
+
+            # Call-site capture for AEP window.alloy / __alloyNS (Tracking Collector Phase 1).
+            # Network Collector remains authoritative for Edge delivery.
+            await context.add_init_script(ALLOY_HOOK_SCRIPT)
+            if audit_logger:
+                audit_logger.info("Installed alloy call-site capture hook for audit browser context")
+    except Exception as exc:
+        logger.debug("alloy audit hook init failed: %s", exc)
+    try:
+        from env_defaults import env_audit_event_collector_enabled
+
+        if env_audit_event_collector_enabled():
+            from core.audit.event_hook import EVENT_COLLECTOR_HOOK_SCRIPT
+
+            await context.add_init_script(EVENT_COLLECTOR_HOOK_SCRIPT)
+            if audit_logger:
+                audit_logger.info(
+                    "Installed Event Collector DOM hook for audit browser context"
+                )
+    except Exception as exc:
+        logger.debug("Event Collector audit hook init failed: %s", exc)
     return context

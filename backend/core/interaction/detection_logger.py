@@ -226,6 +226,8 @@ def build_page_interaction_rollup_lines(
         f"[{ts}]   discovered={len(inv)}  ui_scenarios={len(scens)}  "
         f"mapped_ok={mapped}  skipped={skipped}  failed={failed}  warned={warned}  "
         f"beacon_yes={beacon_yes}  beacon_no={beacon_no}",
+        f"[{ts}]   collectors: DOM+Event+Tracking+Network "
+        f"(detail sections EVENT_TIMELINE / TRACKING_CALLS / NETWORK_BEACONS when present)",
     ]
 
     # --- discovered (detail) ---
@@ -302,6 +304,32 @@ def build_page_interaction_rollup_lines(
             + (f" ({_squash(beacon_reason, 120)})" if beacon_reason else "")
         )
         detail.append(f"[{ts}]             reason: {_squash(reason, 300)}")
+        try:
+            from core.audit.collectors.evidence_correlate import (
+                correlate_from_evidence_window,
+                format_correlation_log_lines,
+            )
+
+            window = s.get("evidence_window") if isinstance(s.get("evidence_window"), dict) else {}
+            corr = s.get("collector_correlation")
+            if not isinstance(corr, dict) or not corr:
+                corr = correlate_from_evidence_window(window, filter_key=key)
+            # Only emit sections when at least one collector reported data or hints.
+            layers = (corr or {}).get("layers") if isinstance(corr, dict) else {}
+            has_signal = False
+            if isinstance(layers, dict):
+                for layer in layers.values():
+                    if isinstance(layer, dict) and (
+                        layer.get("present") or layer.get("matched") or layer.get("miss_reason")
+                    ):
+                        has_signal = True
+                        break
+            if has_signal or (isinstance(corr, dict) and corr.get("hints")):
+                detail.extend(
+                    format_correlation_log_lines(corr, stamp=ts, indent="            ")
+                )
+        except Exception:
+            pass
 
     # --- UI list (both files) ---
     ui_block = [f"[{ts}]   --- UI INTERACTIONS (sent to / displayed in UI) ---"]

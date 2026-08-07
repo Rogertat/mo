@@ -454,6 +454,22 @@ def env_audit_deep_frontier_redis_enabled() -> bool:
     return env_audit_deep_durable_orchestration_enabled()
 
 
+def env_audit_alloy_hook_enabled() -> bool:
+    """Tracking Collector Phase 1: wrap ``window.alloy`` / ``__alloyNS`` call sites.
+
+    Default ON. Set ``AUDIT_ALLOY_HOOK=0`` to disable (network-only AEP proof).
+    """
+    return _env_truthy("AUDIT_ALLOY_HOOK", "true")
+
+
+def env_audit_event_collector_enabled() -> bool:
+    """Event Collector Phase 2: passive DOM event timeline in evidence windows.
+
+    Default ON. Set ``AUDIT_EVENT_COLLECTOR=0`` to disable.
+    """
+    return _env_truthy("AUDIT_EVENT_COLLECTOR", "true")
+
+
 def env_cdp_enabled() -> bool:
     return _env_truthy("CDP_ENABLED", "false")
 

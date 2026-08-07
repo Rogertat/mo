@@ -35,6 +35,7 @@ import {
   Sparkles,
   Calendar,
   FileText,
+  FileDown,
 } from "lucide-react"
 import {
   Tooltip,
@@ -104,9 +105,17 @@ import {
   downloadFile,
   generateCSVReport,
   generateFilename,
+  generatePDFReport,
+  generateXLSXReport,
   resolveScenarioSourceUrl,
   transformAuditData,
 } from "@/lib/audit-export-utils"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { useToast } from "@/components/ui/use-toast"
 import { resolveShowInfrastructureIssues } from "@/lib/audit-validation-scope"
 import {
@@ -217,6 +226,7 @@ import {
   platformStatusKeyForDeployOption,
 } from "@/lib/api/configuration-api"
 import {
+  canDownloadAuditReport,
   getStoredUserRole,
   isAdminRole,
   isViewerRole,
@@ -798,6 +808,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const ISSUE_LIST_PAGE_SIZE = 10
   const ISSUE_LIST_SCENARIO_PAGE_SIZE = 10
   const [scenarioPageByUrl, setScenarioPageByUrl] = useState<Record<string, number>>({})
+  const [isDownloadingReport, setIsDownloadingReport] = useState(false)
   const [interactionFiltersReady, setInteractionFiltersReady] = useState(false)
   const [savingTagScanDraft, setSavingTagScanDraft] = useState(false)
   const [tagScanDraftMessage, setTagScanDraftMessage] = useState<string | null>(null)
@@ -1985,6 +1996,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const userRole = getStoredUserRole()
   const isAdminUser = isAdminRole(userRole)
   const isViewerUser = isViewerRole(userRole)
+  const canDownloadReport = canDownloadAuditReport(userRole)
   // Request-queue UX only when APPROVAL_ENABLED and the user is an editor.
   const isEditorUser = shouldQueueDeployRequests(userRole)
 
@@ -4685,6 +4697,63 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     ]
   )
 
+  const handleDownloadReport = async (format: "csv" | "xlsx" | "pdf" = "csv") => {
+    if (!auditData || !canDownloadReport) return
+    setIsDownloadingReport(true)
+    try {
+      const scenarioDisplayIndex = new Map<AnalyticsPresenceScenario, number>()
+      scenariosForDisplay.forEach((scenario, index) => {
+        scenarioDisplayIndex.set(scenario, index)
+      })
+
+      const getExportSourceUrl = (scenario: AnalyticsPresenceScenario, index: number) =>
+        getSourceUrlForScenario(scenario, scenarioDisplayIndex.get(scenario) ?? index)
+
+      const categoryIssues = urlGroups.flatMap((ug) =>
+        (ug.allCategories || []).flatMap((cat: any) =>
+          (cat.iterations || [])
+            .filter((it: any) => {
+              const status = String(it?.status || "").toUpperCase()
+              return status === "FAIL" || status === "WARN" || status === "ORPHAN"
+            })
+            .map((it: any) => ({
+              tag: cat.category,
+              issue: it.scenario_title || it.details || "",
+              status: it.status,
+              page: ug.url || "/",
+              evidence: it.evidence,
+              recommendation: it.recommendation,
+              scenarioId: it.scenario_id,
+            }))
+        )
+      )
+
+      const exportData = transformAuditData(
+        auditData,
+        scenariosForDisplay,
+        categoryIssues,
+        getExportSourceUrl,
+        auditMetrics.totalPagesScanned,
+        auditMetrics.totalIssuesFound
+      )
+
+      let blob: Blob
+      if (format === "csv") {
+        blob = generateCSVReport(exportData)
+      } else if (format === "xlsx") {
+        blob = generateXLSXReport(exportData)
+      } else {
+        blob = await generatePDFReport(exportData)
+      }
+      const filename = generateFilename(auditData.url || "audit", format)
+      downloadFile(blob, filename)
+    } catch (error) {
+      console.error(`Error generating ${format.toUpperCase()} report:`, error)
+    } finally {
+      setIsDownloadingReport(false)
+    }
+  }
+
   if (loading || !healMappingsReady) {
     return (
       <div className="p-8">
@@ -5370,6 +5439,41 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 <Badge variant="secondary" className="text-xs">AEP</Badge>
               )}
             </CardTitle>
+            <div className="flex flex-wrap items-center gap-2">
+              {canDownloadReport &&
+              auditData &&
+              isAuditRunFinished(auditData.overall_status, auditData) ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-9 border-green-600 text-green-600 hover:bg-green-50 hover:text-green-700"
+                      disabled={isDownloadingReport || loading}
+                      title="Download audit report"
+                    >
+                      <FileDown className="mr-2 h-4 w-4" />
+                      Download Report
+                      <ChevronDown className="ml-2 h-4 w-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onClick={() => void handleDownloadReport("csv")}>
+                      <FileDown className="mr-2 h-4 w-4" />
+                      Download as CSV
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => void handleDownloadReport("xlsx")}>
+                      <FileDown className="mr-2 h-4 w-4" />
+                      Download as Excel
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => void handleDownloadReport("pdf")}>
+                      <FileDown className="mr-2 h-4 w-4" />
+                      Download as PDF
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : null}
+            </div>
         </div>
 
           <div className="grid grid-cols-1 gap-4 px-5 pb-5 sm:grid-cols-2 xl:grid-cols-4">

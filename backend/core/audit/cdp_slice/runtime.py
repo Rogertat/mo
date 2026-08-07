@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from typing import Any, Dict, List, Optional
 
 from core.audit.cdp_slice.beacon import classify_platform
+
+logger = logging.getLogger(__name__)
 
 STAMP_ATTR = "data-cdp-audit-btn"
 
@@ -707,16 +710,125 @@ async def wait_for_page_readiness(
         }
 
 
+def _tracking_collector_hooks() -> List[str]:
+    """Data-layer push wrap + optional alloy call-site wrap (Tracking Collector Phase 1)."""
+    scripts: List[str] = []
+    try:
+        from core.audit.data_layer_hook import AUDIT_DATA_LAYER_HOOK_SCRIPT
+
+        scripts.append(AUDIT_DATA_LAYER_HOOK_SCRIPT)
+    except Exception:
+        pass
+    try:
+        from env_defaults import env_audit_alloy_hook_enabled
+
+        if env_audit_alloy_hook_enabled():
+            from core.audit.alloy_hook import ALLOY_HOOK_SCRIPT
+
+            scripts.append(ALLOY_HOOK_SCRIPT)
+    except Exception:
+        pass
+    return scripts
+
+
+def _event_collector_hooks() -> List[str]:
+    """Passive DOM Event Collector (Phase 2)."""
+    scripts: List[str] = []
+    try:
+        from env_defaults import env_audit_event_collector_enabled
+
+        if not env_audit_event_collector_enabled():
+            return scripts
+        from core.audit.event_hook import EVENT_COLLECTOR_HOOK_SCRIPT
+
+        scripts.append(EVENT_COLLECTOR_HOOK_SCRIPT)
+    except Exception:
+        pass
+    return scripts
+
+
 async def install_hooks(tab: Any) -> None:
     from nodriver import cdp
 
-    bundle = SENDBEACON_HOOK + "\n" + FETCH_HOOK + "\n" + HISTORY_HOOK
+    tracking_hooks = _tracking_collector_hooks()
+    event_hooks = _event_collector_hooks()
+    bundle = "\n".join(
+        [SENDBEACON_HOOK, FETCH_HOOK, HISTORY_HOOK, *tracking_hooks, *event_hooks]
+    )
     await tab.send(
         cdp.page.add_script_to_evaluate_on_new_document(source=bundle)
     )
     await tab.evaluate(SENDBEACON_HOOK)
     await tab.evaluate(FETCH_HOOK)
     await tab.evaluate(HISTORY_HOOK)
+    for script in [*tracking_hooks, *event_hooks]:
+        try:
+            await tab.evaluate(script)
+        except Exception:
+            continue
+    logger.info(
+        "CDP collector hooks installed tracking=%s event=%s "
+        "(sendBeacon/fetch/history + Tracking/Event collectors)",
+        len(tracking_hooks),
+        len(event_hooks),
+    )
+
+
+async def drain_tracking_capture(
+    tab: Any,
+    mark: Any = None,
+) -> Dict[str, Any]:
+    """Drain Tracking Collector deltas since ``mark`` into an evidence-safe dict."""
+    from core.audit.collectors.tracking_collector import (
+        TrackingCollector,
+        TrackingWindowMark,
+    )
+
+    cursor = mark if isinstance(mark, TrackingWindowMark) else TrackingWindowMark.from_mapping(mark)
+    capture = await TrackingCollector.drain_cdp(tab, cursor)
+    evidence = capture.to_evidence_dict()
+    logger.debug(
+        "CDP Tracking Collector drain pushes=%s satellite=%s alloy=%s",
+        evidence.get("push_count"),
+        evidence.get("satellite_track_count"),
+        evidence.get("alloy_call_count"),
+    )
+    return evidence
+
+
+async def drain_event_capture(
+    tab: Any,
+    mark: Any = None,
+    *,
+    filter_key: str = "",
+    category: str = "",
+    target_audit_uid: str = "",
+    action_succeeded: Optional[bool] = None,
+) -> Dict[str, Any]:
+    """Drain Event Collector deltas since ``mark`` into an evidence-safe dict."""
+    from core.audit.collectors.event_collector import (
+        EventCollector,
+        EventWindowMark,
+    )
+
+    cursor = mark if isinstance(mark, EventWindowMark) else EventWindowMark.from_mapping(mark)
+    capture = await EventCollector.drain_cdp(
+        tab,
+        cursor,
+        filter_key=filter_key,
+        category=category,
+        target_audit_uid=target_audit_uid,
+        action_succeeded=action_succeeded,
+    )
+    evidence = capture.to_evidence_dict()
+    logger.debug(
+        "CDP Event Collector drain key=%s events=%s matched=%s miss=%s",
+        filter_key or "-",
+        evidence.get("event_count"),
+        evidence.get("matched_expected"),
+        evidence.get("miss_reason") or "-",
+    )
+    return evidence
 
 
 async def attach_network(tab: Any, bucket: List[Dict[str, Any]]) -> None:
