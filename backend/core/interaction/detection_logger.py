@@ -35,8 +35,12 @@ import re
 import threading
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
+from core.interaction.metadata_log import (
+    format_metadata_log_lines,
+    metadata_one_liner,
+)
 from monitoring.logging_config import (
     get_crawl_logs_dir,
     is_detail_file_logging_enabled,
@@ -186,18 +190,65 @@ def _outcome_bucket(scenario: Dict[str, Any]) -> Tuple[str, str]:
     return status or "UNKNOWN", reason
 
 
+def _platform_from_row(row: Dict[str, Any], fallback: str = "") -> str:
+    meta = _meta_dict(row)
+    return str(
+        row.get("platform")
+        or row.get("platform_id")
+        or meta.get("platform")
+        or meta.get("platform_id")
+        or fallback
+        or ""
+    ).strip().lower()
+
+
+def _append_metadata_block(
+    lines: List[str],
+    row: Dict[str, Any],
+    *,
+    stamp: str,
+    platform: str = "",
+) -> None:
+    """Append a consistent METADATA block beside one interaction."""
+    try:
+        plat = _platform_from_row(row, platform)
+        payload = dict(row)
+        meta = payload.get("element_metadata")
+        if isinstance(meta, dict):
+            meta = dict(meta)
+            if plat:
+                meta.setdefault("platform", plat)
+                meta.setdefault("platform_id", plat)
+            payload["element_metadata"] = meta
+        elif plat:
+            payload["element_metadata"] = {"platform": plat, "platform_id": plat}
+        lines.extend(
+            format_metadata_log_lines(
+                payload,
+                stamp=stamp,
+                indent="            ",
+                platform=plat,
+                include_header=True,
+            )
+        )
+    except Exception:
+        lines.append(f"[{stamp}]             --- METADATA --- (unavailable)")
+
+
 def build_page_interaction_rollup_lines(
     url: Optional[str],
     *,
     inventory: Optional[list] = None,
     scenarios: Optional[list] = None,
     stamp: Optional[str] = None,
+    platform: str = "",
 ) -> Tuple[list, list]:
     """Build (summary_lines, detail_lines) for one URL's interaction rollup."""
     ts = stamp or datetime.now().strftime("%H:%M:%S")
     inv = [i for i in (inventory or []) if isinstance(i, dict)]
     scens = [s for s in (scenarios or []) if isinstance(s, dict)]
     page = str(url or "").strip() or "?"
+    plat = str(platform or "").strip().lower()
 
     mapped = skipped = failed = warned = 0
     for s in scens:
@@ -228,7 +279,11 @@ def build_page_interaction_rollup_lines(
         f"beacon_yes={beacon_yes}  beacon_no={beacon_no}",
         f"[{ts}]   collectors: DOM+Event+Tracking+Network "
         f"(detail sections EVENT_TIMELINE / TRACKING_CALLS / NETWORK_BEACONS when present)",
+        f"[{ts}]   metadata: canonical block beside each discovered + scored interaction "
+        f"(key/category/platform/label/tag/selector/href)",
     ]
+    if plat:
+        header.insert(2, f"[{ts}]   platform={plat}")
 
     # --- discovered (detail) ---
     detail: list = list(header)
@@ -251,6 +306,7 @@ def build_page_interaction_rollup_lines(
             if limitations:
                 line += f" limits={','.join(str(x) for x in limitations)}"
             detail.append(line)
+            _append_metadata_block(detail, item, stamp=ts, platform=plat)
 
     # --- mapping ---
     detail.append(f"[{ts}]   --- MAPPING TO SUPPORTED INTERACTIONS ---")
@@ -304,6 +360,7 @@ def build_page_interaction_rollup_lines(
             + (f" ({_squash(beacon_reason, 120)})" if beacon_reason else "")
         )
         detail.append(f"[{ts}]             reason: {_squash(reason, 300)}")
+        _append_metadata_block(detail, s, stamp=ts, platform=plat)
         try:
             from core.audit.collectors.evidence_correlate import (
                 correlate_from_evidence_window,
@@ -349,6 +406,13 @@ def build_page_interaction_rollup_lines(
                 f"| beacon={beacon}"
                 + (f" | id={sid}" if sid else "")
             )
+            try:
+                ui_block.append(
+                    f"[{ts}]        meta: "
+                    f"{metadata_one_liner(s, platform=_platform_from_row(s, plat))}"
+                )
+            except Exception:
+                pass
     detail.extend(ui_block)
 
     summary = list(header)
@@ -741,6 +805,7 @@ class InteractionDetectionRunLogger:
                 inventory=inventory,
                 scenarios=scenarios,
                 stamp=self._stamp(),
+                platform=self.audit_type,
             )
             self._append(summary_lines)
             self._append_detail(detail_lines)

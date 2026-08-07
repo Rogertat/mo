@@ -35,6 +35,7 @@ def test_hook_script_bootstraps_and_watches_standard_globals():
     assert "adobeDataLayer" in script
     assert "dataLayer" in script
     assert "digitalData" in script
+    assert "citiData" in script
     assert "__healProofResyncLayers" in script
 
 

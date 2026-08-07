@@ -115,6 +115,41 @@ def test_build_scenario_handoff_gap_code_is_not_interaction_not_on_page():
     assert "another interaction key" in row["recommendation"].lower() or "subtype" in row["recommendation"].lower()
 
 
+def test_build_scenario_stamps_canonical_metadata_for_info_and_fail():
+    info = _build_scenario(
+        platform_id="aep_websdk",
+        page_url="https://example.com/",
+        filter_key="hamburger_menu",
+        title="Hamburger menu Tracking",
+        category="click",
+        status="INFO",
+        details="No matching control on this page.",
+        evidence=[],
+    )
+    meta = info["element_metadata"]
+    assert meta.get("filter_key") == "hamburger_menu"
+    assert meta.get("platform_id") == "aep_websdk"
+    assert meta.get("control_present") is False
+    assert meta.get("engine") == "nodriver_cdp"
+
+    fail = _build_scenario(
+        platform_id="gtm",
+        page_url="https://example.com/",
+        filter_key="button_click",
+        title="Button Click Tracking",
+        category="click",
+        status="FAIL",
+        details="Expected tracking not observed.",
+        evidence=[],
+        metadata={"control_label": "Go", "selector": "#go", "tag": "BUTTON"},
+    )
+    fmeta = fail["element_metadata"]
+    assert fmeta.get("filter_key") == "button_click"
+    assert fmeta.get("platform_id") == "gtm"
+    assert fmeta.get("control_present") is True
+    assert fmeta.get("selector") == "#go"
+
+
 def test_build_scenario_default_info_still_not_on_page():
     row = _build_scenario(
         platform_id="aep_websdk",

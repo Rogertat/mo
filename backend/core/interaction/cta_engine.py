@@ -20,6 +20,7 @@ from core.browser.web_proxy_settings import get_web_proxy_enabled, get_web_proxy
 from core.interaction.probes.probe_config import WHATSAPP_HOSTS, WHATSAPP_SCHEMES
 from core.interaction.probes.link_utils import resolve_link_kind
 from env_defaults import env_audit_attempt_max_secs, env_audit_cta_adaptive_wait_enabled
+from core.constants.discovery import SITE_CTA_BUTTON_SELECTOR, SITE_CTA_LINK_SELECTOR
 
 logger = logging.getLogger(__name__)
 LAUNCH_CTA_POST_CLICK_MAX_SECS = 3.0
@@ -48,6 +49,7 @@ async def _wait_for_cta_tracking(predicate, *, max_seconds: float, step_seconds:
 CTA_LOCATOR_SELECTOR = (
     "button, input[type='button'], input[type='submit'], [role='button'], "
     "a.button, a.btn, a[class*='btn'], a[class*='button'], a[class*='cta'], "
+    f"{SITE_CTA_BUTTON_SELECTOR}, {SITE_CTA_LINK_SELECTOR}, "
     "a[role='link'], a[href], [onclick], [data-action], [data-click], "
     "[data-track-click], [data-track], [data-adobe-id], [data-analytics-id], "
     "[data-tracking], [data-analytics]"

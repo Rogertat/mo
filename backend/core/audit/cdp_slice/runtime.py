@@ -9,6 +9,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from core.audit.cdp_slice.beacon import classify_platform
+from core.constants.discovery import SITE_CTA_BUTTON_SELECTOR
 
 logger = logging.getLogger(__name__)
 
@@ -1502,6 +1503,7 @@ async def discover_buttons(tab: Any) -> List[Dict[str, Any]]:
             "button:not([disabled]), input[type='button']:not([disabled]), "
             "input[type='submit']:not([disabled]), a[role='button'], [role='button'], "
             "a.btn, a.button, a.btn-primary, .btn:not(div):not(section), "
+            f"{SITE_CTA_BUTTON_SELECTOR}, "
             ".team-card, [data-leader-id]"
         ),
         prefix="btn",

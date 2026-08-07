@@ -19,6 +19,7 @@ from uuid import uuid4
 from sqlalchemy.orm import Session
 from playwright.async_api import async_playwright, Page, Browser, BrowserContext
 from core.audit.logger import AuditLogger
+from core.constants.discovery import SITE_CTA_BUTTON_SELECTOR, SITE_CTA_LINK_SELECTOR
 from core.audit.interaction_scope import (
     GATE_FORM_TRACKING,
     filter_out_of_scope_interaction_scenarios,
@@ -2526,12 +2527,14 @@ class AdvancedAnalyticsAuditEngine:
 
         # Broad selector set: include anchors that act like buttons (many sites do not use role="button")
         # We rely on downstream heuristics to reduce nav/menu noise.
+        # Citi AEM + UOB DTM + Kauvery WP CTAs via shared constants.
         locator = page.locator(
             "button, input[type='button'], input[type='submit'], "
             "a[role='button'], [role='button'], "
             "a[href], "
             "[data-cta], [data-testid*='cta' i], [data-testid*='button' i], "
-            "[class*='btn' i], [class*='button' i], [class*='cta' i]"
+            "[class*='btn' i], [class*='button' i], [class*='cta' i], "
+            f"{SITE_CTA_BUTTON_SELECTOR}, {SITE_CTA_LINK_SELECTOR}"
         )
         if use_inventory_cta:
             audit_log.info(

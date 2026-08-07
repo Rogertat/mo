@@ -3,6 +3,7 @@
 from core.contract.data_layer_globals import (
     KNOWN_DATA_LAYER_GLOBALS,
     NAMESPACE_ADOBE_DATA_LAYER,
+    NAMESPACE_CITI_DATA,
     NAMESPACE_DATA_LAYER,
     NAMESPACE_DIGITAL_DATA,
     acdl_extension_settings,
@@ -41,6 +42,7 @@ def test_acdl_settings_and_known_globals():
     assert settings["injectLibrary"] is True
     assert known_globals() == KNOWN_DATA_LAYER_GLOBALS
     assert NAMESPACE_DIGITAL_DATA in known_globals()
+    assert NAMESPACE_CITI_DATA in known_globals()
 
 
 def test_window_push_statement_uses_platform_default():
@@ -58,3 +60,4 @@ def test_push_evidence_keys_include_known_globals():
     assert NAMESPACE_ADOBE_DATA_LAYER in keys
     assert NAMESPACE_DATA_LAYER in keys
     assert NAMESPACE_DIGITAL_DATA in keys
+    assert NAMESPACE_CITI_DATA in keys

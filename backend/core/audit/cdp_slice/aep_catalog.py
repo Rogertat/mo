@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, List, Tuple
 
+from core.constants.discovery import SITE_CTA_BUTTON_SELECTOR, SITE_CTA_LINK_SELECTOR
+
 
 @dataclass(frozen=True)
 class AepInteractionSpec:
@@ -21,6 +23,7 @@ class AepInteractionSpec:
 # action kinds handled by the AEP CDP runner
 # Specific click/nav keys are listed before button_click so they claim first.
 # Runner also re-orders via _CLAIM_PRIORITY_KEYS / _BROAD_CLAIM_LAST_KEYS.
+# Catalog is shared by AEP / Launch / GTM active slices (see launch_slice_keys).
 AEP_INTERACTION_SPECS: List[AepInteractionSpec] = [
     # --- click / CTA (specific before broad button_click) ---
     AepInteractionSpec(
@@ -92,7 +95,9 @@ AEP_INTERACTION_SPECS: List[AepInteractionSpec] = [
         "main a[href]:not([href^='tel:']):not([href*='wa.me']):not([href^='javascript:']), "
         "article a[href]:not([href^='tel:']):not([href*='wa.me']), "
         "section a[href]:not([href^='tel:']):not([href*='wa.me']):not([href^='#']), "
-        "footer a[href]:not([href^='tel:']):not([href*='wa.me']):not([href^='javascript:'])",
+        "footer a[href]:not([href^='tel:']):not([href*='wa.me']):not([href^='javascript:']), "
+        # UOB DTM + Kauvery WP text/CTA links (sites without reliable landmark-only coverage)
+        f"{SITE_CTA_LINK_SELECTOR}",
     ),
     AepInteractionSpec(
         "button_click",
@@ -100,7 +105,9 @@ AEP_INTERACTION_SPECS: List[AepInteractionSpec] = [
         "Click Interactions",
         "click",
         "button:not([disabled]), input[type='button']:not([disabled]), input[type='submit']:not([disabled]), "
-        "a[role='button'], [role='button'], a.btn, a.button, a.btn-primary, .btn:not(div):not(section)",
+        "a[role='button'], [role='button'], a.btn, a.button, a.btn-primary, .btn:not(div):not(section), "
+        # Citi AEM + UOB DTM + Kauvery WP CTAs — shared AEP/Launch/GTM
+        f"{SITE_CTA_BUTTON_SELECTOR}",
     ),
     AepInteractionSpec(
         "popup",

@@ -117,5 +117,20 @@ These may appear dirty in the same workspace but are **outside** Phases 0–4:
 
 ```bash
 cd backend
-python -m pytest tests/test_alloy_hook.py tests/test_tracking_collector.py tests/test_cdp_tracking_push_hook.py tests/test_event_collector.py tests/test_evidence_correlate.py tests/test_collector_matrix_soak.py -q -o addopts=
+python -m pytest tests/test_alloy_hook.py tests/test_tracking_collector.py tests/test_cdp_tracking_push_hook.py tests/test_event_collector.py tests/test_evidence_correlate.py tests/test_collector_matrix_soak.py tests/test_interaction_metadata_log.py -q -o addopts=
 ```
+
+---
+
+## Metadata log consistency (follow-on)
+
+| Status | Path | What changed |
+|--------|------|----------------|
+| NEW | `backend/core/interaction/metadata_log.py` | Canonical stamp + `--- METADATA ---` formatter (all platforms) |
+| NEW | `backend/tests/test_interaction_metadata_log.py` | Formatter + rollup coverage |
+| UPDATED | `backend/core/interaction/detection_logger.py` | Metadata block beside each interaction; platform in rollup |
+| UPDATED | `backend/core/audit/cdp_slice/runner.py` | Stamp filter_key/category/platform/present on every scenario + inventory |
+| UPDATED | `backend/core/interaction/cdp/inventory.py` | Canonical fields on discovered items |
+| UPDATED | `docs/domain/question-and-answer/event-tracking-collector-gaps-qa.md` | Q11 metadata logging |
+| NEW | `docs/v2/INTERACTION_UI_METADATA_SAMPLES.md` | All registry keys: UI Metadata column + log block samples |
+| NEW | `docs/domain/question-and-answer/interaction-ui-metadata-samples-qa.md` | Short Q&A + common UI samples |

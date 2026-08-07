@@ -20,11 +20,13 @@ from core.platform.aep_websdk.scan_detector import aep_websdk_present
 from core.platform.aep_websdk.xdm_utils import is_aep_tracking_url
 from core.platform.launch.library_registry import is_launch_script_url
 from core.interaction.probes.internal_search_probe import try_internal_search as _try_internal_search
+from core.constants.discovery import SITE_CTA_BUTTON_SELECTOR, SITE_CTA_LINK_SELECTOR
 
 logger = logging.getLogger(__name__)
 CTA_LOCATOR_SELECTOR = (
     "button, input[type='button'], input[type='submit'], [role='button'], "
     "a.button, a.btn, a[class*='btn'], a[class*='button'], a[class*='cta'], "
+    f"{SITE_CTA_BUTTON_SELECTOR}, {SITE_CTA_LINK_SELECTOR}, "
     "a[role='link'], a[href]"
 )
 

@@ -149,9 +149,22 @@ def _append_inventory_item(
     control: Optional[Dict[str, Any]] = None,
     metadata: Optional[Dict[str, Any]] = None,
     title: str = "",
+    platform_id: str = "",
 ) -> None:
     if sink is None:
         return
+    meta = dict(metadata or {})
+    if platform_id:
+        from core.interaction.metadata_log import stamp_canonical_element_metadata
+
+        meta = stamp_canonical_element_metadata(
+            meta,
+            filter_key=filter_key,
+            category=category,
+            platform_id=platform_id,
+            control_present=True,
+            action=action,
+        )
     item = build_cdp_inventory_item(
         page_url=page_url,
         interaction_filter_key=filter_key,
@@ -159,7 +172,7 @@ def _append_inventory_item(
         action=action,
         discovery_source=discovery_source,
         control=control,
-        metadata=metadata,
+        metadata=meta,
         title=title,
     )
     item_id = str(item.get("discovery_id") or "").strip()
@@ -718,8 +731,19 @@ def _cdp_control_metadata(
     return meta
 
 
-def _finalize_cdp_element_metadata(metadata: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """Merge CDP element metadata and stamp heal-ready selector fields."""
+def _finalize_cdp_element_metadata(
+    metadata: Optional[Dict[str, Any]],
+    *,
+    filter_key: str = "",
+    category: str = "",
+    platform_id: str = "",
+    status: str = "",
+    gap_code: str = "",
+    action: str = "",
+) -> Dict[str, Any]:
+    """Merge CDP element metadata and stamp heal-ready + canonical log fields."""
+    from core.interaction.metadata_log import stamp_canonical_element_metadata
+
     meta = dict(metadata or {})
     element = {"engine": "nodriver_cdp", **meta}
     selector = str(element.get("selector") or "").strip()
@@ -727,7 +751,31 @@ def _finalize_cdp_element_metadata(metadata: Optional[Dict[str, Any]]) -> Dict[s
         if element.get("selector_unique") is None:
             element["selector_unique"] = True
         element.setdefault("selector_source", "cdp_stamp")
-    return element
+    has_surface = bool(
+        selector
+        or str(element.get("href") or "").strip()
+        or str(element.get("control_label") or element.get("text") or "").strip()
+        or str(element.get("id") or "").strip()
+        or str(element.get("audit_uid") or "").strip()
+    )
+    status_u = str(status or "").strip().upper()
+    gap = str(gap_code or "").strip().lower()
+    if status_u in {"PASS", "FAIL", "WARN", "ERROR"}:
+        control_present = True
+    elif gap == "discovered_not_audited":
+        control_present = True
+    elif gap in {"interaction_not_on_page", "not_on_page"} or status_u == "INFO":
+        control_present = has_surface
+    else:
+        control_present = has_surface
+    return stamp_canonical_element_metadata(
+        element,
+        filter_key=filter_key,
+        category=category,
+        platform_id=platform_id,
+        control_present=control_present,
+        action=action,
+    )
 
 
 def _runtime_override_filter_key(
@@ -1019,7 +1067,16 @@ def _build_scenario(
     gap_code: Optional[str] = None,
 ) -> Dict[str, Any]:
     label = PLATFORM_LABELS.get(platform_id, platform_id)
-    resolved_meta = _finalize_cdp_element_metadata(metadata)
+    explicit_gap = str(gap_code or "").strip()
+    # Provisional finalize so runtime override keys are visible; re-stamp after gap known.
+    resolved_meta = _finalize_cdp_element_metadata(
+        metadata,
+        filter_key=filter_key,
+        category=category,
+        platform_id=platform_id,
+        status=status,
+        gap_code=explicit_gap,
+    )
     final_filter_key = str(
         resolved_meta.get("final_interaction_filter_key")
         or resolved_meta.get("runtime_interaction_filter_key")
@@ -1033,7 +1090,6 @@ def _build_scenario(
     sid = f"cdp_{platform_id}_{filter_key}"
     if index:
         sid = f"{sid}_{index}"
-    explicit_gap = str(gap_code or "").strip()
     row: Dict[str, Any] = {
         "scenario_id": sid,
         "scenario_title": title if title.startswith(label) else f"{label} {title}",
@@ -1164,6 +1220,16 @@ def _build_scenario(
                 )
     except Exception:
         pass
+    # Re-stamp after gap_code / contracts settle so INFO vs exercised present= is accurate.
+    row["element_metadata"] = _finalize_cdp_element_metadata(
+        row.get("element_metadata") if isinstance(row.get("element_metadata"), dict) else resolved_meta,
+        filter_key=str(final_filter_key or filter_key or ""),
+        category=category,
+        platform_id=platform_id,
+        status=status,
+        gap_code=str(row.get("gap_code") or ""),
+        action=str((row.get("element_metadata") or {}).get("action") or ""),
+    )
     return row
 
 
@@ -1496,6 +1562,7 @@ async def _exercise_mapped_control_once(
                 "shared_execution": map_key != primary,
             },
             title=str(getattr(map_spec, "label", "") or map_key),
+            platform_id=platform,
         )
 
     if not safety.allowed:
@@ -1783,6 +1850,7 @@ async def _run_catalog_slice(
                 control={"tag": "body", "selector": "body", "text": spec.label},
                 metadata={"control_label": spec.label, "selector": "body"},
                 title=spec.label,
+                platform_id=platform,
             )
             before = len(bucket)
             await cdp_runtime.bounded_scroll(tab)
@@ -1832,6 +1900,7 @@ async def _run_catalog_slice(
                     "selector": str(spec.selector or "body"),
                 },
                 title=spec.label,
+                platform_id=platform,
             )
             scenarios.append(
                 await _run_single_horizontal_scroll_scenario(
@@ -1998,6 +2067,7 @@ async def _run_base_slice(
                 control=button,
                 metadata=metadata,
                 title="Button Click",
+                platform_id=platform,
             )
             if not safety.allowed:
                 scenarios.append(
@@ -2082,6 +2152,7 @@ async def _run_base_slice(
             control={"tag": "body", "selector": "body", "text": "Scroll"},
             metadata={"control_label": "Scroll", "selector": "body"},
             title="Scroll Depth Tracking",
+            platform_id=platform,
         )
         before = len(bucket)
         await cdp_runtime.bounded_scroll(tab)
