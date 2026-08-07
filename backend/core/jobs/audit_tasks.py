@@ -404,6 +404,7 @@ def orchestrate_deep_scan_task(
     platforms: Optional[List[str]] = None,
     interaction_scope: Optional[List[str]] = None,
     journeys: Optional[List[Dict[str, Any]]] = None,
+    requested_page_target: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Initialize durable state and dispatch discovery or page work."""
     from core.audit.deep_scan.orchestrator import durable_progress_event, prepare_durable_deep_scan
@@ -437,6 +438,7 @@ def orchestrate_deep_scan_task(
             audit_id=audit_id,
             platforms=platforms,
             interaction_scope=interaction_scope,
+            requested_page_target=requested_page_target,
         )
     publish_progress_event(
         audit_session_id,
@@ -464,6 +466,7 @@ def discover_urls_task(
     audit_id: int = 0,
     platforms: Optional[List[str]] = None,
     interaction_scope: Optional[List[str]] = None,
+    requested_page_target: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Durable discovery task that seeds the page ledger and emits progress."""
     from core.audit.deep_scan.cdp_bfs_crawler import (
@@ -476,6 +479,7 @@ def discover_urls_task(
     )
     from core.audit.deep_scan.orchestrator import durable_progress_event
     from core.audit.deep_scan.page_ledger import get_page_ledger
+    from core.audit.deep_scan.service import DeepScanService
     from core.audit.deep_scan.state_machine import (
         DISCOVERING,
         QUEUING_PAGES,
@@ -510,6 +514,7 @@ def discover_urls_task(
     )
     rendered_urls: List[str] = list(seed_sources.get("entry") or [])
     frontier_empty = True
+    discovery_meta: Dict[str, Any] = {}
     if cdp_deep_discovery_enabled() and nodriver_enabled():
         frontier_seeds: List[str] = []
         for group in ("inventory_seeds", "sitemap", "historical"):
@@ -519,10 +524,12 @@ def discover_urls_task(
                 entry_url,
                 audit_session_id=audit_session_id,
                 seed_urls=frontier_seeds or None,
+                requested_page_target=requested_page_target,
             )
         )
         rendered_urls = list(discovery.urls or rendered_urls)
         frontier_empty = bool(discovery.frontier_empty)
+        discovery_meta = discovery.as_metadata()
 
     reconciled = reconcile_inventory(
         entry_url=entry_url,
@@ -532,6 +539,18 @@ def discover_urls_task(
         historical_urls=seed_sources.get("historical") or None,
         bfs_frontier_empty=frontier_empty,
     )
+    reconciliation_meta = reconciled.as_metadata()
+    reconciliation_meta.update(discovery_meta)
+    if requested_page_target is not None:
+        reconciliation_meta["requested_page_target"] = int(requested_page_target)
+    if audit_id:
+        DeepScanService()._stamp_discovery_source(
+            audit_id=int(audit_id),
+            audit_session_id=audit_session_id,
+            discovery_source="cdp_bfs" if discovery_meta else "seed_inventory",
+            discovered_count=len(reconciled.urls),
+            reconciliation_meta=reconciliation_meta,
+        )
     ledger = get_page_ledger(
         audit_session_id, lease_ttl_seconds=load_audit_task_limits().visibility_timeout
     )
@@ -568,6 +587,10 @@ def discover_urls_task(
                 "orphan_candidates": list(reconciled.orphan_candidates),
                 "added_pages": added,
                 "frontier_empty": bool(reconciled.bfs_frontier_empty),
+                "inventory_truncated": bool(
+                    reconciliation_meta.get("inventory_truncated")
+                ),
+                "discovery_max_pages": reconciliation_meta.get("discovery_max_pages"),
             },
         ),
     )
@@ -580,6 +603,8 @@ def discover_urls_task(
         "source_counts": dict(reconciled.source_counts),
         "orphan_candidates": list(reconciled.orphan_candidates),
         "frontier_empty": bool(reconciled.bfs_frontier_empty),
+        "inventory_truncated": bool(reconciliation_meta.get("inventory_truncated")),
+        "discovery_max_pages": reconciliation_meta.get("discovery_max_pages"),
         "enqueued": added,
     }
 
@@ -979,6 +1004,9 @@ def aggregate_scan_task(
         from models import AnalyticsPresenceAuditDB
 
         project_id = 0
+        frontier_empty = True
+        inventory_truncated = False
+        discovery_max_pages = None
         with get_db_session() as session:
             audit = session.get(AnalyticsPresenceAuditDB, audit_id)
             if audit is None:
@@ -989,6 +1017,22 @@ def aggregate_scan_task(
                 ).first()
             if audit is not None:
                 project_id = int(getattr(audit, "project_id", 0) or 0)
+                evidence = dict(getattr(audit, "evidence_summary", None) or {})
+                technical = dict(getattr(audit, "technical_details", None) or {})
+                recon = dict(technical.get("inventory_reconciliation") or {})
+                inventory_truncated = bool(
+                    evidence.get("inventory_truncated")
+                    or technical.get("inventory_truncated")
+                    or recon.get("inventory_truncated")
+                )
+                frontier_empty = not inventory_truncated and bool(
+                    evidence.get("bfs_frontier_empty", True)
+                )
+                discovery_max_pages = (
+                    evidence.get("discovery_max_pages")
+                    or technical.get("discovery_max_pages")
+                    or recon.get("discovery_max_pages")
+                )
 
         verification = run_finish_runtime_verification(
             audit_id=audit_id,
@@ -997,7 +1041,9 @@ def aggregate_scan_task(
             project_id=project_id,
             run_ev=True,
             emit_websocket=True,
-            frontier_empty=True,
+            frontier_empty=frontier_empty,
+            inventory_truncated=inventory_truncated,
+            discovery_max_pages=discovery_max_pages,
         )
     except Exception as verify_err:
         logger.warning(

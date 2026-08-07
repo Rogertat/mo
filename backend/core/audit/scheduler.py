@@ -121,8 +121,12 @@ def _stamp_schedule_trigger_meta(
             if schedule_id is not None:
                 technical["schedule_id"] = int(schedule_id)
             technical["schedule_trigger_mode"] = mode
+            durable = bool(celery_task_id) or mode.startswith(
+                "celery_beat_or_worker"
+            ) or mode == "celery_cutover"
             if celery_task_id:
                 technical["celery_task_id"] = celery_task_id
+            if durable:
                 technical["durable_orchestration"] = True
                 technical["mode"] = mode
                 evidence = dict(audit.evidence_summary or {})
@@ -212,8 +216,11 @@ def try_enqueue_durable_scheduled_scan(
         return str(task_id) if task_id else ""
 
     from core.jobs.audit_tasks import orchestrate_deep_scan_task
+    from core.audit.depth_limits import normalize_audit_depth, parse_audit_depth_to_limit
 
     urls = list(getattr(request, "urls", None) or []) or None
+    req_depth = normalize_audit_depth(getattr(request, "audit_depth", None) or "all")
+    audit_depth = "all" if req_depth == "single" else req_depth
     async_result = orchestrate_deep_scan_task.delay(
         audit_session_id,
         audit_id,
@@ -222,6 +229,7 @@ def try_enqueue_durable_scheduled_scan(
         platforms=platforms,
         interaction_scope=scope,
         journeys=list(getattr(request, "journeys", None) or []) or None,
+        requested_page_target=parse_audit_depth_to_limit(audit_depth),
     )
     task_id = getattr(async_result, "id", None)
     _stamp_schedule_trigger_meta(

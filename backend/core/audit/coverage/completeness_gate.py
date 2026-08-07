@@ -53,7 +53,22 @@ def evaluate_deep_scan_gate(summary: Mapping[str, Any]) -> Dict[str, Any]:
     exact_validation_run = bool(summary.get("exact_validation_run", False))
     mandatory_non_terminal = bool(summary.get("mandatory_work_non_terminal", False))
     frontier_empty = bool(summary.get("frontier_empty", True))
+    inventory_truncated = bool(summary.get("inventory_truncated", False))
 
+    if inventory_truncated:
+        return {
+            "status": PARTIAL,
+            "reason_code": "inventory_truncated",
+            "user_message": (
+                "Discovery hit the page cap with more URLs remaining; "
+                "results cover the declared inventory only, not the whole site."
+            ),
+            "technical_details": {
+                "inventory_truncated": True,
+                "frontier_empty": frontier_empty,
+                "discovery_max_pages": summary.get("discovery_max_pages"),
+            },
+        }
     if not frontier_empty or mandatory_non_terminal:
         return {
             "status": FAILED,

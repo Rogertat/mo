@@ -178,6 +178,9 @@ class DeepScanService:
                     urls_for_audit = reconciled.urls
                     reconciliation_meta = reconciled.as_metadata()
                     reconciliation_meta.update(discovery.as_metadata())
+                    reconciliation_meta["requested_page_target"] = int(
+                        requested_page_target
+                    )
                     reconciliation_meta["inventory_cache"] = {
                         "hit": cache_lookup.hit,
                         "seeded_urls": len(cache_lookup.seed_urls),
@@ -261,6 +264,7 @@ class DeepScanService:
                     platforms=[str(audit_type_val)],
                     interaction_scope=interaction_scope,
                     journeys=journeys or None,
+                    requested_page_target=requested_page_target,
                 )
                 durable_meta = {
                     "durable_orchestration": True,
@@ -423,6 +427,18 @@ class DeepScanService:
                     technical["cdp_discovered_url_count"] = discovered_count
                 if reconciliation_meta:
                     technical["inventory_reconciliation"] = reconciliation_meta
+                    if "inventory_truncated" in reconciliation_meta:
+                        technical["inventory_truncated"] = bool(
+                            reconciliation_meta.get("inventory_truncated")
+                        )
+                    if reconciliation_meta.get("discovery_max_pages") is not None:
+                        technical["discovery_max_pages"] = int(
+                            reconciliation_meta["discovery_max_pages"]
+                        )
+                    if reconciliation_meta.get("requested_page_target") is not None:
+                        technical["requested_page_target"] = int(
+                            reconciliation_meta["requested_page_target"]
+                        )
                 if durable_meta and durable_meta.get("durable_orchestration"):
                     technical["durable_orchestration"] = True
                     task_id = durable_meta.get("celery_task_id")
@@ -443,6 +459,18 @@ class DeepScanService:
                     evidence["bfs_frontier_empty"] = bool(
                         reconciliation_meta.get("bfs_frontier_empty")
                     )
+                    if "inventory_truncated" in reconciliation_meta:
+                        evidence["inventory_truncated"] = bool(
+                            reconciliation_meta.get("inventory_truncated")
+                        )
+                    if reconciliation_meta.get("discovery_max_pages") is not None:
+                        evidence["discovery_max_pages"] = int(
+                            reconciliation_meta["discovery_max_pages"]
+                        )
+                    if reconciliation_meta.get("requested_page_target") is not None:
+                        evidence["requested_page_target"] = int(
+                            reconciliation_meta["requested_page_target"]
+                        )
                 audit.evidence_summary = evidence
                 flag_modified(audit, "evidence_summary")
                 session.add(audit)

@@ -136,11 +136,12 @@ class AuditTaskLimits:
     orchestrator_hard: int = 3600
     discovery_soft: int = 2400
     discovery_hard: int = 2700
-    page_soft: int = 105
-    page_hard: int = 120
+    # Soft/hard above CDP page budget (~180s) so Celery does not kill first.
+    page_soft: int = 195
+    page_hard: int = 210
     aggregate_soft: int = 300
     aggregate_hard: int = 360
-    visibility_timeout: int = 180
+    visibility_timeout: int = 210
     worker_prefetch: int = 1
     page_max_retries: int = 1
     # Size to page-worker count for single-domain audits (Phase 13.2/13.3).
@@ -156,11 +157,11 @@ def load_audit_task_limits() -> AuditTaskLimits:
         orchestrator_hard=_int_env("AUDIT_TASK_ORCHESTRATOR_HARD", 3600),
         discovery_soft=_int_env("AUDIT_TASK_DISCOVERY_SOFT", 2400),
         discovery_hard=_int_env("AUDIT_TASK_DISCOVERY_HARD", 2700),
-        page_soft=_int_env("AUDIT_TASK_PAGE_SOFT", 105),
-        page_hard=_int_env("AUDIT_TASK_PAGE_HARD", 120),
+        page_soft=_int_env("AUDIT_TASK_PAGE_SOFT", 195),
+        page_hard=_int_env("AUDIT_TASK_PAGE_HARD", 210),
         aggregate_soft=_int_env("AUDIT_TASK_AGGREGATE_SOFT", 300),
         aggregate_hard=_int_env("AUDIT_TASK_AGGREGATE_HARD", 360),
-        visibility_timeout=_int_env("AUDIT_TASK_VISIBILITY_TIMEOUT", 180),
+        visibility_timeout=_int_env("AUDIT_TASK_VISIBILITY_TIMEOUT", 210),
         worker_prefetch=_int_env("AUDIT_TASK_WORKER_PREFETCH", 1),
         page_max_retries=_int_env("AUDIT_TASK_PAGE_MAX_RETRIES", 1),
         per_domain_concurrency=_int_env("AUDIT_TASK_PER_DOMAIN_CONCURRENCY", 2),

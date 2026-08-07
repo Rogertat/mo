@@ -56,6 +56,9 @@ export type DeepScanCoverageSummary = Record<string, unknown> & {
   exact_validation_run?: boolean
   exact_validation_pass?: boolean | null
   frontier_empty?: boolean
+  inventory_truncated?: boolean
+  discovery_max_pages?: number
+  requested_page_target?: number
   skipped_items?: DeepScanSkippedItem[]
 }
 
@@ -318,6 +321,14 @@ export function buildDeepScanCoverageStatLines(
         (skipped != null ? ` · skipped: ${skipped}` : "")
     )
   }
+  if (coverage.inventory_truncated === true) {
+    const cap = readCoverageNumber(coverage, "discovery_max_pages")
+    lines.push(
+      cap != null
+        ? `Inventory truncated at discovery cap (${cap} pages) — not whole-site.`
+        : "Inventory truncated at discovery cap — not whole-site."
+    )
+  }
   const discovered = readCoverageNumber(coverage, "interactions_discovered")
   const terminal = readCoverageNumber(coverage, "interactions_terminal")
   const interactionSkipped = readCoverageNumber(coverage, "interactions_skipped")
@@ -350,6 +361,15 @@ export function readDeepScanDisclaimer(
   if (typeof fromEvidence === "string" && fromEvidence.trim()) {
     return fromEvidence.trim()
   }
+  const truncated =
+    audit?.evidence_summary?.inventory_truncated === true ||
+    readDeepScanCoverageSummary(audit)?.inventory_truncated === true
+  if (truncated) {
+    return (
+      "Inventory capped — audited declared pages only, not the whole site. " +
+      "Raise AUDIT_DEEP_CDP_DISCOVERY_MAX_PAGES or depth to cover more pages."
+    )
+  }
   return (
     "Runtime browser assessment of declared pages, eligible interactions, and journeys. " +
     "Partial coverage means some items were skipped, failed, or excluded for safety."
@@ -380,6 +400,9 @@ export function readDeepScanVerificationSummary(
         ? `URL inventory cache missed (${cache.invalidationReason}).`
         : null
   }
+  const inventoryTruncated =
+    audit?.evidence_summary?.inventory_truncated === true ||
+    coverage?.inventory_truncated === true
 
   return {
     completenessStatus,
@@ -393,7 +416,10 @@ export function readDeepScanVerificationSummary(
     skippedItems: readDeepScanSkippedItems(audit),
     statLines: buildDeepScanCoverageStatLines(audit),
     inventoryCacheLine,
-    isPartial: completenessStatus === "partial" || completenessStatus === "failed",
+    isPartial:
+      completenessStatus === "partial" ||
+      completenessStatus === "failed" ||
+      inventoryTruncated,
   }
 }
 
@@ -405,7 +431,10 @@ export function buildDeepScanExportSummary(
   const coverage = verification.coverage
   const cache = readDeepScanInventoryCache(audit)
   const partialWarning = verification.isPartial
-    ? "PARTIAL RESULTS — this export does not claim full site coverage."
+    ? verification.coverage?.inventory_truncated === true ||
+      audit?.evidence_summary?.inventory_truncated === true
+      ? "PARTIAL RESULTS — inventory was capped; this export does not claim whole-site coverage."
+      : "PARTIAL RESULTS — this export does not claim full site coverage."
     : null
   return {
     completenessStatus: verification.completenessStatus,

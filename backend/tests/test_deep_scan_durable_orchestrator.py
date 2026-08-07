@@ -89,6 +89,8 @@ async def test_deep_scan_service_enqueues_celery_when_durable(monkeypatch):
                         await service.run_deep_scan(request, "dur-svc", 42)
 
     mock_task.delay.assert_called_once()
+    delay_kwargs = mock_task.delay.call_args.kwargs
+    assert delay_kwargs.get("requested_page_target") == 100000
     mock_audit.assert_not_called()
     mock_stamp.assert_called_once()
     durable_meta = mock_stamp.call_args.kwargs["durable_meta"]

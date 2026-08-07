@@ -511,6 +511,8 @@ async def finish_runtime_verification(
     run_ev: bool = True,
     emit_websocket: bool = True,
     frontier_empty: bool = True,
+    inventory_truncated: Optional[bool] = None,
+    discovery_max_pages: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Run aggregator → EV → gate → persist; emit audit_completed once after gate.
 
@@ -532,6 +534,28 @@ async def finish_runtime_verification(
             return {"ok": False, "reason": "audit_not_found"}
         data = _prepare_finish_audit_data(audit, audit_data, session=session)
         resolved_audit_id = int(audit.id)
+        prior_evidence = dict(getattr(audit, "evidence_summary", None) or {})
+        prior_technical = dict(getattr(audit, "technical_details", None) or {})
+        prior_recon = dict(prior_technical.get("inventory_reconciliation") or {})
+
+    if inventory_truncated is None:
+        inventory_truncated = bool(
+            prior_evidence.get("inventory_truncated")
+            or prior_technical.get("inventory_truncated")
+            or prior_recon.get("inventory_truncated")
+        )
+    if discovery_max_pages is None:
+        raw_cap = (
+            prior_evidence.get("discovery_max_pages")
+            or prior_technical.get("discovery_max_pages")
+            or prior_recon.get("discovery_max_pages")
+        )
+        discovery_max_pages = int(raw_cap) if raw_cap is not None else None
+    requested_page_target = (
+        prior_evidence.get("requested_page_target")
+        or prior_technical.get("requested_page_target")
+        or prior_recon.get("requested_page_target")
+    )
 
     ev_mapped = {
         "validation_status": "not_run",
@@ -613,6 +637,11 @@ async def finish_runtime_verification(
     if scan_type == SCAN_TYPE_DEEP:
         coverage["frontier_empty"] = bool(frontier_empty)
         coverage["bfs_frontier_empty"] = bool(frontier_empty)
+        coverage["inventory_truncated"] = bool(inventory_truncated)
+        if discovery_max_pages is not None:
+            coverage["discovery_max_pages"] = int(discovery_max_pages)
+        if requested_page_target is not None:
+            coverage["requested_page_target"] = int(requested_page_target)
 
     # Journeys completed convenience field (G-066).
     journeys = list(data.get("journey_results") or [])
@@ -663,6 +692,20 @@ async def finish_runtime_verification(
     evidence_out["validation_status"] = ev_mapped["validation_status"]
     evidence_out["exact_validation_run"] = bool(ev_mapped["exact_validation_run"])
     evidence_out["exact_validation_pass"] = ev_mapped.get("exact_validation_pass")
+    if scan_type == SCAN_TYPE_DEEP:
+        evidence_out["inventory_truncated"] = bool(inventory_truncated)
+        evidence_out["bfs_frontier_empty"] = bool(frontier_empty)
+        if discovery_max_pages is not None:
+            evidence_out["discovery_max_pages"] = int(discovery_max_pages)
+        if requested_page_target is not None:
+            evidence_out["requested_page_target"] = int(requested_page_target)
+        if bool(inventory_truncated):
+            evidence_out["deep_scan_disclaimer"] = (
+                "Inventory capped — audited declared pages only, not the whole site."
+            )
+            technical_out["inventory_truncated"] = True
+            if discovery_max_pages is not None:
+                technical_out["discovery_max_pages"] = int(discovery_max_pages)
     from core.audit.coverage.stamp import apply_classic_page_count_fields
 
     declared_pages = int(coverage.get("urls_declared") or 0) or len(

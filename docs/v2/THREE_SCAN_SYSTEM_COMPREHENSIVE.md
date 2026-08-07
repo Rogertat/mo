@@ -282,7 +282,7 @@ Raise wait knobs for CMS canaries (`AUDIT_CDP_BEACON_WAIT_SECONDS=6`,
 `AUDIT_CONSENT_DISMISS_TIMEOUT_S=4`, `AUDIT_PAGE_READINESS_MAX_S=6`). Fixtures:
 `page_simple_static.html` vs `page_cms_like.html`.
 
-Cross-ref: [`AUDIT_QUEUE_AND_INTERACTION_FILTER_FACTS_2026-08-06.md`](./AUDIT_QUEUE_AND_INTERACTION_FILTER_FACTS_2026-08-06.md) (SPA vs WordPress Q&A); `backend/core/audit/cdp_slice/README.md`.
+Cross-ref: [`AUDIT_QUEUE_AND_INTERACTION_FILTER_FACTS_2026-08-06.md`](./AUDIT_QUEUE_AND_INTERACTION_FILTER_FACTS_2026-08-06.md) (SPA vs WordPress Q&A); `backend/core/audit/cdp_slice/README.md`; ticket PoD [`audit-issues-tickets/T06_spa.md`](./audit-issues-tickets/T06_spa.md) (live canary audit **1015** + `aep_websdk_8e5f7da7` logs).
 
 ### Shared vs different (Page vs Deep)
 

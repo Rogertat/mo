@@ -8,12 +8,12 @@ Ticket specs live in [audit-issues-tickets/](./audit-issues-tickets/).
 
 | Ticket | Title | Status | Spec |
 |---|---|---|---|
-| T01 | FastAPI-only defaults/docs + proof without Celery | Pending | [T01](./audit-issues-tickets/T01_fastapi_only.md) |
+| T01 | FastAPI-only defaults/docs + proof without Celery | **Done** | [T01](./audit-issues-tickets/T01_fastapi_only.md) |
 | T02 | Queue not draining | **Cancelled** | — |
 | T03 | Watchdog thin guardian | **Cancelled** | — |
-| T04 | Durable vs in-process mode markers/docs | Pending | [T04](./audit-issues-tickets/T04_durable_mode.md) |
-| T05 | Deep truncation visibility + budget/target alignment | Pending | [T05](./audit-issues-tickets/T05_deep_caps.md) |
-| T06 | SPA runtime consent/wait hardening | Pending | [T06](./audit-issues-tickets/T06_spa.md) |
+| T04 | Durable vs in-process mode markers/docs | **Done** | [T04](./audit-issues-tickets/T04_durable_mode.md) |
+| T05 | Deep truncation visibility + budget/target alignment | **Done** | [T05](./audit-issues-tickets/T05_deep_caps.md) |
+| T06 | SPA runtime consent/wait hardening | **Done** | [T06](./audit-issues-tickets/T06_spa.md) |
 | T07 | CMS variance consent/waits + fixtures | **Done** | [T07](./audit-issues-tickets/T07_cms.md) |
 | T08 | Performance cost model | **Cancelled** | — |
 | T09 | `interaction_filter_key` classifier + write-time only | **Done** | [T09](./audit-issues-tickets/T09_filter_key.md) |
@@ -83,7 +83,7 @@ flowchart LR
 | T01 | `analytics_presence_audits`, scenarios | `/run` without workers |
 | T04 | `technical_details` markers | side-by-side JSON |
 | T05 | truncated flags, page counts | depth/cap comparison |
-| T06–T07 | scenarios + evidence | SPA/CMS fixtures |
+| T06–T07 | scenarios + evidence | SPA/CMS fixtures; T06 live PoD: audit **1015** (Citi AEP) + crawl logs `…_8e5f7da7*` — see [T06_spa.md](./audit-issues-tickets/T06_spa.md) Verified evidence |
 | T09–T10 | `interaction_filter_key` column | API == DB |
 | T11 | one audit per schedule fire | Beat vs API loop |
 | T12 | schema parity two modes | manual vs scheduled |

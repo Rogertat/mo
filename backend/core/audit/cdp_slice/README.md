@@ -91,6 +91,11 @@ raise `AUDIT_PAGE_READINESS_MAX_S` / `AUDIT_CDP_BEACON_WAIT_SECONDS` and keep
 `AUDIT_CONSENT_RECOLLECT=true` so `page_load` and key interactions stay stable.
 See `docs/v2/THREE_SCAN_SYSTEM_COMPREHENSIVE.md` § expected runtime variance.
 
+**Live PoD (2026-08-07):** audit `1015` / session `audit_8e5f7da7-…` (Citi AEP Page Scan) —
+`page_load` PASS + NETWORK_BEACONS interact evidence; logs under
+`backend/logs/main/aep_crawl/2026-08-07_15-28-42_aep_websdk_8e5f7da7*.txt`.
+Full checklist: `docs/v2/audit-issues-tickets/T06_spa.md`.
+
 ## CMS / WordPress profile (T07)
 
 CMS plugins add CMP overlays and delayed tags. Differences vs simple static HTML show up as

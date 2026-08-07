@@ -308,6 +308,7 @@ Date: 2026-08-06
 - Interaction classification depends on DOM metadata/class names/selectors; different site frameworks produce different `interaction_filter_key` classifications.
 - The docs already state this behavior:
   - `docs/v2/THREE_SCAN_SYSTEM_COMPREHENSIVE.md` — **Expected runtime variance (SPA / CMS vs Tag Scan)**; Deep/Page are runtime/SPA-aware, Tag Scan is config/artifact-based. Variance is by design.
+  - Ticket proof: `docs/v2/audit-issues-tickets/T06_spa.md` (audit **1015** UI + `…_8e5f7da7` crawl logs + DB `interaction_filter_key` / beacon evidence; SPA multi-route BFS enqueue still fixture/T14).
 
 **Q: Why can the audit results differ between a simple HTML+CSS site and a Wordpress/CMS-driven site?**
 

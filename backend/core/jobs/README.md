@@ -107,6 +107,14 @@ entries = list_dead_letters(audit_session_id)
 (after retries) or returns a soft-fail collection result. Entries are
 inspectable; requeue is an operator/tooling concern (not automatic).
 
+## After-start mode markers
+
+Durable is a Deep/Page **execution mode**, not a `scan_type`. After enqueue,
+`technical_details` should show `durable_orchestration=true`, `celery_task_id`,
+and `mode=celery_cutover` (manual Deep) or `celery_beat_or_worker_page|deep`
+(scheduled). Manual `tag_scan` / `page_scan` never get these markers. Full
+comparison table: [`OPERATOR_FASTAPI_ONLY_AUDITS.md`](../../OPERATOR_FASTAPI_ONLY_AUDITS.md).
+
 ## Notes
 
 - Keep Beat + audit workers as separate processes for always-on schedules.

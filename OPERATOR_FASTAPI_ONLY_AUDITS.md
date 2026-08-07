@@ -12,7 +12,7 @@ Facts source: `docs/v2/AUDIT_QUEUE_AND_INTERACTION_FILTER_FACTS_2026-08-06.md` (
 
 ## 1. Environment
 
-Set in the shell, in `run-backend-fastapi-only.bat`, or override `backend/.env` for this process (shell wins over `.env` because dotenv loads with `override=False`):
+Set in the shell, in `run-backend-fastapi-only.bat`, or copy from `backend/env.example` into `backend/.env` (shell wins over `.env` because dotenv loads with `override=False`):
 
 ```bat
 AUDIT_DEEP_DURABLE_ORCHESTRATION=0
