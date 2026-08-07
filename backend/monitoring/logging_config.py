@@ -68,6 +68,27 @@ def get_main_logs_dir(base_logs_dir: Path | None = None) -> Path:
     return main_dir
 
 
+def ensure_platform_log_folders(base_logs_dir: Path | None = None) -> Path:
+    """Create logs/main crawl + heal/rollback folders for launch, GTM, and AEP.
+
+    Layout::
+
+        logs/main/adobe_crawl/
+        logs/main/gtm_crawl/
+        logs/main/aep_crawl/
+        logs/main/adobe_heal/{deploy,rollback}/
+        logs/main/gtm_heal/{deploy,rollback}/
+        logs/main/aep_heal/{deploy,rollback}/
+    """
+    main_dir = get_main_logs_dir(base_logs_dir)
+    for folder in sorted(set(CRAWL_LOG_FOLDERS.values())):
+        (main_dir / folder).mkdir(parents=True, exist_ok=True)
+    for folder in sorted(set(HEAL_LOG_FOLDERS.values())):
+        for kind in ("deploy", "rollback"):
+            (main_dir / folder / kind).mkdir(parents=True, exist_ok=True)
+    return main_dir
+
+
 def crawl_log_folder_for_audit_type(audit_type: str | None) -> str:
     """Map audit_type to a logs/main/<folder> name (adobe_crawl / gtm_crawl / aep_crawl)."""
     key = str(audit_type or "launch").strip().lower()
@@ -407,7 +428,7 @@ def _configure_root_logging(
 
 def setup_application_logging() -> None:
     """Setup application logging for the primary API service."""
-    main_logs_dir = get_main_logs_dir()
+    main_logs_dir = ensure_platform_log_folders()
     _configure_root_logging(logs_dir=main_logs_dir, log_prefix="application")
 
 

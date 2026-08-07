@@ -16,8 +16,8 @@ Ticket specs live in [audit-issues-tickets/](./audit-issues-tickets/).
 | T06 | SPA runtime consent/wait hardening | Pending | [T06](./audit-issues-tickets/T06_spa.md) |
 | T07 | CMS variance consent/waits + fixtures | **Done** | [T07](./audit-issues-tickets/T07_cms.md) |
 | T08 | Performance cost model | **Cancelled** | — |
-| T09 | `interaction_filter_key` classifier + write-time only | Pending | [T09](./audit-issues-tickets/T09_filter_key.md) |
-| T10 | Collapse scenario writers to live+finish helpers | Pending | [T10](./audit-issues-tickets/T10_scenario_writers.md) |
+| T09 | `interaction_filter_key` classifier + write-time only | **Done** | [T09](./audit-issues-tickets/T09_filter_key.md) |
+| T10 | Collapse scenario writers to live+finish helpers | **Done** | [T10](./audit-issues-tickets/T10_scenario_writers.md) |
 | T11 | Thin Beat; single schedule start path | Pending | [T11](./audit-issues-tickets/T11_thin_beat.md) |
 | T12 | Align manual Page with shared finish/keys (keep in-process) | Pending | [T12](./audit-issues-tickets/T12_align_paths.md) |
 | T13 | Remove unnecessary production layers | Pending | [T13](./audit-issues-tickets/T13_cut_complexity.md) |

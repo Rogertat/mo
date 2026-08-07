@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
+from core.audit.interaction_taxonomy import apply_interaction_filter_key
+
 PRESCRIPTIVE_METADATA_KEYS = (
     "gap_code",
     "expected_contract",
@@ -59,11 +61,17 @@ def prepare_scenario_db_kwargs(
     Shared by final audit save and per-URL live persistence during multi-URL crawls
     so both paths persist identical columns (interaction_filter_key, element_metadata,
     category, ui_details, etc.).
+
+    ``interaction_filter_key`` is resolved at write time via taxonomy/mappings when
+    the engine row did not already set one — callers must not soft-fill on read.
     """
-    details = scenario_data.get("details", "") or ""
-    recommendation = scenario_data.get("recommendation", "") or ""
-    evidence = scenario_data.get("evidence", []) or []
-    row_source_url = str(scenario_data.get("source_url", "") or fallback_source_url or "").strip()
+    row = dict(scenario_data or {})
+    apply_interaction_filter_key(row)
+
+    details = row.get("details", "") or ""
+    recommendation = row.get("recommendation", "") or ""
+    evidence = row.get("evidence", []) or []
+    row_source_url = str(row.get("source_url", "") or fallback_source_url or "").strip()
 
     truncated_evidence: list = []
     if row_source_url:
@@ -81,22 +89,26 @@ def prepare_scenario_db_kwargs(
         recommendation = recommendation[:997] + "..."
 
     try:
-        merged_meta = merge_prescriptive_element_metadata(scenario_data)
+        merged_meta = merge_prescriptive_element_metadata(row)
         element_metadata = merged_meta or None
     except Exception:
-        raw_meta = scenario_data.get("element_metadata")
+        raw_meta = row.get("element_metadata")
         element_metadata = raw_meta if isinstance(raw_meta, dict) else None
 
+    filter_key = row.get("interaction_filter_key")
+    if filter_key is not None:
+        filter_key = str(filter_key).strip()[:32] or None
+
     return {
-        "scenario_id": scenario_data.get("scenario_id", ""),
-        "scenario_title": scenario_data.get("scenario_title", ""),
-        "status": scenario_data.get("status", "UNKNOWN"),
+        "scenario_id": row.get("scenario_id", ""),
+        "scenario_title": row.get("scenario_title", ""),
+        "status": row.get("status", "UNKNOWN"),
         "evidence": truncated_evidence,
         "details": details,
         "recommendation": recommendation,
         "source_url": row_source_url or None,
-        "interaction_filter_key": scenario_data.get("interaction_filter_key"),
-        "category": scenario_data.get("category"),
-        "ui_details": scenario_data.get("ui_details"),
+        "interaction_filter_key": filter_key,
+        "category": row.get("category"),
+        "ui_details": row.get("ui_details"),
         "element_metadata": element_metadata,
     }

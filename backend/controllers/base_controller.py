@@ -5082,6 +5082,7 @@ async def run_audit_background(
             AuditLogger(
                 audit_session_id=audit_session_id,
                 project_id=request.project_id,
+                audit_type=getattr(request, "audit_type", None) or "launch",
             ).error(
                 failure_message,
                 data={
@@ -5870,24 +5871,11 @@ def get_analytics_presence_audit_scenarios(audit_id: int, db: Session = Depends(
     statement = select(AnalyticsPresenceScenarioDB).where(AnalyticsPresenceScenarioDB.audit_id == audit_id).order_by(AnalyticsPresenceScenarioDB.id)
     scenarios = db.exec(statement).all()
 
-    from core.contract.goals import get_goals_manager
-
-    filters = get_goals_manager().get_interaction_scope(db)
+    # Write-time only: do not soft-fill interaction_filter_key on read.
     from core.audit.prescriptive_audit_fields import enrich_scenario_api_dict
 
     enriched: List[AnalyticsPresenceScenario] = []
     for scenario in scenarios:
-        if scenario.interaction_filter_key:
-            pass
-        else:
-            element_metadata = scenario.element_metadata if isinstance(scenario.element_metadata, dict) else {}
-            resolved = filters.resolve_filter_key(
-                scenario_id=str(scenario.scenario_id or ""),
-                element_metadata=element_metadata,
-            )
-            if resolved:
-                scenario.interaction_filter_key = resolved
-
         payload = enrich_scenario_api_dict(scenario.model_dump())
         enriched.append(AnalyticsPresenceScenario.model_validate(payload))
 

@@ -646,15 +646,26 @@ class ComprehensiveAuditService:
         interaction_scope: Optional[List[str]] = None,
         show_infrastructure_issues: bool = False,
         discovery_mode: str = DEFAULT_DISCOVERY_MODE,
+        persist_final_scenarios: bool = True,
     ) -> Dict[str, Any]:
         """
         Create a comprehensive audit using real audit engine with real-time monitoring.
         Supports launch (Adobe Launch/Analytics) or aep_websdk (AEP Web SDK) audit types.
+
+        When ``persist_final_scenarios`` is False (Deep in-process), skip final scenario
+        replace-all so ``runtime_session.finish`` / ``persist_finish_scenario_rows`` owns it.
         """
         # Use provided session ID or generate new one
         if not audit_session_id:
             audit_session_id = str(uuid.uuid4())
-        audit_logger = AuditLogger(audit_session_id, project_id)
+        # Normalize before logger init so session files land in the right
+        # logs/main/<adobe|gtm|aep>_crawl/ folder.
+        audit_type_normalized = normalize_platform_id(audit_type)
+        audit_logger = AuditLogger(
+            audit_session_id,
+            project_id,
+            audit_type=audit_type_normalized,
+        )
         
         # Check for cancellation before starting
         if self.is_audit_cancelled(audit_session_id):
@@ -674,8 +685,6 @@ class ComprehensiveAuditService:
         timing.start_stage(STAGE_AUDIT)
         
         try:
-            # Wrap: alias adobe_launch/aep/… → canonical launch|gtm|aep_websdk (Step 2.0).
-            audit_type_normalized = normalize_platform_id(audit_type)
             # Step 2.8: registry audit adapters are the sole engine source (no if/else fallback).
             platform_plugin = PlatformRegistry.try_get(audit_type_normalized)
             if platform_plugin is not None:
@@ -1839,125 +1848,74 @@ class ComprehensiveAuditService:
                 
                 audit_db.flush()  # Get the audit ID
                 
-                # Delete existing scenarios for this audit to replace data instead of creating new entries
-                # BUT: Skip if audit is CANCELLED
+                # Scenario rows: shared finish helper, or defer when finish spine owns replace.
                 if audit.overall_status != "CANCELLED":
                     scenario_results = audit_data.get("scenario_results", [])
                     existing_scenario_count = audit_db.query(AnalyticsPresenceScenarioDB).filter(
                         AnalyticsPresenceScenarioDB.audit_id == audit.id
                     ).count()
 
-                    if not scenario_results and existing_scenario_count > 0:
+                    count_source = None
+                    if not persist_final_scenarios:
+                        if scenario_results:
+                            count_source = scenario_results
+                        elif existing_scenario_count > 0:
+                            count_source = audit_db.query(AnalyticsPresenceScenarioDB).filter(
+                                AnalyticsPresenceScenarioDB.audit_id == audit.id
+                            ).all()
+                    elif not scenario_results and existing_scenario_count > 0:
                         audit_logger.warning(
                             "Final save received empty scenario_results but %s scenario row(s) "
                             "already exist for audit %s; preserving live-persisted rows",
                             existing_scenario_count,
                             audit.id,
                         )
-                        persisted_rows = audit_db.query(AnalyticsPresenceScenarioDB).filter(
+                        count_source = audit_db.query(AnalyticsPresenceScenarioDB).filter(
                             AnalyticsPresenceScenarioDB.audit_id == audit.id
                         ).all()
-                        audit.total_scenarios = len(persisted_rows)
-                        audit.passed_scenarios = len(
-                            [s for s in persisted_rows if s.status == "PASS"]
-                        )
-                        audit.failed_scenarios = len(
-                            [s for s in persisted_rows if s.status == "FAIL"]
-                        )
-                        audit.warning_scenarios = len(
-                            [s for s in persisted_rows if s.status == "WARN"]
-                        )
-                        if isinstance(evidence_summary, dict):
-                            evidence_summary = dict(evidence_summary)
-                            evidence_summary["total_scenarios"] = audit.total_scenarios
-                            evidence_summary["passed_scenarios"] = audit.passed_scenarios
-                            evidence_summary["failed_scenarios"] = audit.failed_scenarios
-                            evidence_summary["warning_scenarios"] = audit.warning_scenarios
-                            audit.evidence_summary = evidence_summary
                     else:
-                        audit_db.query(AnalyticsPresenceScenarioDB).filter(
-                            AnalyticsPresenceScenarioDB.audit_id == audit.id
-                        ).delete()
+                        from core.audit.aggregation.runtime_finish import (
+                            persist_finish_scenario_rows,
+                        )
 
-                        # Create scenario results (single commit after inserts — avoids empty DB window)
-                        logger.info(f"Audit data keys: {list(audit_data.keys())}")
-                        logger.info(f"Scenario results count: {len(scenario_results)}")
-                        logger.info(f"Scenario results type: {type(scenario_results)}")
-
-                        if not scenario_results:
-                            logger.warning("No scenario results found in audit_data!")
-                            logger.info(f"Available keys: {list(audit_data.keys())}")
-
-                        for idx, scenario_data in enumerate(scenario_results):
-                            # Truncate fields to fit database constraints
-                            details = scenario_data.get("details", "")
-                            recommendation = scenario_data.get("recommendation", "")
-                            evidence = scenario_data.get("evidence", []) or []  # Ensure it's always a list
-                            source_url = scenario_data.get("source_url", "")
+                        normalized_rows = []
+                        for scenario_data in scenario_results:
+                            row = dict(scenario_data)
+                            source_url = row.get("source_url", "")
                             if source_url:
-                                source_url = self._normalize_url(str(source_url))
-                            
-                            # Store source_url in evidence array as metadata (for retrieval without DB changes)
-                            # Format: "__METADATA_SOURCE_URL__:<url>__" so frontend can extract it
-                            truncated_evidence = []
-                            if source_url:
-                                # Add source URL as metadata marker in evidence (escape any special characters in URL)
-                                # URL is safe to include as-is since we control the format
-                                metadata_marker = f"__METADATA_SOURCE_URL__:{source_url}__"
-                                truncated_evidence.append(metadata_marker)
-                            
-                            # Add regular evidence items
-                            if evidence and isinstance(evidence, list):
-                                for item in evidence:
-                                    if isinstance(item, str) and len(item) > 2000:
-                                        truncated_evidence.append(item[:1997] + "...")
-                                    else:
-                                        truncated_evidence.append(item)
-                            
-                            # Truncate details and recommendation to 1000 characters
-                            if len(details) > 1000:
-                                details = details[:997] + "..."
-                            if len(recommendation) > 1000:
-                                recommendation = recommendation[:997] + "..."
-                            
-                            element_metadata = None
-                            try:
-                                from core.audit.prescriptive_audit_fields import (
-                                    merge_prescriptive_element_metadata,
-                                )
+                                row["source_url"] = self._normalize_url(str(source_url))
+                            normalized_rows.append(row)
 
-                                merged_meta = merge_prescriptive_element_metadata(scenario_data)
-                                element_metadata = merged_meta or None
-                            except Exception:
-                                raw_meta = scenario_data.get("element_metadata")
-                                element_metadata = raw_meta if isinstance(raw_meta, dict) else None
+                        persist_finish_scenario_rows(
+                            audit_db,
+                            audit_id=int(audit.id),
+                            scenarios=normalized_rows,
+                        )
+                        count_source = normalized_rows
+                        audit_db.commit()
 
-                            scenario = AnalyticsPresenceScenarioDB(
-                                audit_id=audit.id,
-                                scenario_id=scenario_data["scenario_id"],
-                                scenario_title=scenario_data["scenario_title"],
-                                status=scenario_data["status"],
-                                evidence=truncated_evidence,
-                                details=details,
-                                recommendation=recommendation,
-                                source_url=source_url or None,
-                                interaction_filter_key=scenario_data.get("interaction_filter_key"),
-                                category=scenario_data.get("category"),
-                                ui_details=scenario_data.get("ui_details"),
-                                element_metadata=element_metadata,
+                    if count_source is not None:
+                        audit.total_scenarios = len(count_source)
+                        if count_source and hasattr(count_source[0], "status"):
+                            audit.passed_scenarios = len(
+                                [s for s in count_source if s.status == "PASS"]
                             )
-                            audit_db.add(scenario)
-
-                        audit.total_scenarios = len(scenario_results)
-                        audit.passed_scenarios = len(
-                            [s for s in scenario_results if s.get("status") == "PASS"]
-                        )
-                        audit.failed_scenarios = len(
-                            [s for s in scenario_results if s.get("status") == "FAIL"]
-                        )
-                        audit.warning_scenarios = len(
-                            [s for s in scenario_results if s.get("status") == "WARN"]
-                        )
+                            audit.failed_scenarios = len(
+                                [s for s in count_source if s.status == "FAIL"]
+                            )
+                            audit.warning_scenarios = len(
+                                [s for s in count_source if s.status == "WARN"]
+                            )
+                        else:
+                            audit.passed_scenarios = len(
+                                [s for s in count_source if s.get("status") == "PASS"]
+                            )
+                            audit.failed_scenarios = len(
+                                [s for s in count_source if s.get("status") == "FAIL"]
+                            )
+                            audit.warning_scenarios = len(
+                                [s for s in count_source if s.get("status") == "WARN"]
+                            )
                         if isinstance(evidence_summary, dict):
                             evidence_summary = dict(evidence_summary)
                             evidence_summary["total_scenarios"] = audit.total_scenarios
@@ -1966,9 +1924,6 @@ class ComprehensiveAuditService:
                             evidence_summary["warning_scenarios"] = audit.warning_scenarios
                             audit.evidence_summary = evidence_summary
 
-                        audit_db.commit()
-                    
-                    # Set audit status to COMPLETED only if not already CANCELLED
                     if audit.overall_status != "CANCELLED":
                         audit.overall_status = "COMPLETED"
                     audit_db.commit()
@@ -2262,62 +2217,25 @@ class ComprehensiveAuditService:
             except Exception:
                 pass
             # Idempotency: replace any prior live rows for THIS url before re-inserting.
-            if source_url:
-                delete_urls = self._url_delete_variants(source_url)
-                live_db.query(AnalyticsPresenceScenarioDB).filter(
-                    AnalyticsPresenceScenarioDB.audit_id == audit.id,
-                    AnalyticsPresenceScenarioDB.source_url.in_(delete_urls),
-                ).delete(synchronize_session=False)
+            from core.audit.aggregation.runtime_finish import persist_live_scenario_rows
 
+            delete_urls = self._url_delete_variants(source_url) if source_url else []
+            fallback_url = self._normalize_url(str(source_url)) if source_url else ""
+            normalized_scenarios = []
             for scenario_data in (new_scenarios or []):
-                details = scenario_data.get("details", "") or ""
-                recommendation = scenario_data.get("recommendation", "") or ""
-                evidence = scenario_data.get("evidence", []) or []
-                row_source_url = scenario_data.get("source_url", "") or source_url or ""
+                row = dict(scenario_data)
+                row_source_url = row.get("source_url", "") or source_url or ""
                 if row_source_url:
-                    row_source_url = self._normalize_url(str(row_source_url))
+                    row["source_url"] = self._normalize_url(str(row_source_url))
+                normalized_scenarios.append(row)
 
-                truncated_evidence = []
-                if row_source_url:
-                    truncated_evidence.append(f"__METADATA_SOURCE_URL__:{row_source_url}__")
-                if isinstance(evidence, list):
-                    for item in evidence:
-                        if isinstance(item, str) and len(item) > 2000:
-                            truncated_evidence.append(item[:1997] + "...")
-                        else:
-                            truncated_evidence.append(item)
-
-                if len(details) > 1000:
-                    details = details[:997] + "..."
-                if len(recommendation) > 1000:
-                    recommendation = recommendation[:997] + "..."
-
-                element_metadata = None
-                try:
-                    from core.audit.prescriptive_audit_fields import (
-                        merge_prescriptive_element_metadata,
-                    )
-
-                    merged_meta = merge_prescriptive_element_metadata(scenario_data)
-                    element_metadata = merged_meta or None
-                except Exception:
-                    raw_meta = scenario_data.get("element_metadata")
-                    element_metadata = raw_meta if isinstance(raw_meta, dict) else None
-
-                live_db.add(AnalyticsPresenceScenarioDB(
-                    audit_id=audit.id,
-                    scenario_id=scenario_data.get("scenario_id", ""),
-                    scenario_title=scenario_data.get("scenario_title", ""),
-                    status=scenario_data.get("status", "UNKNOWN"),
-                    evidence=truncated_evidence,
-                    details=details,
-                    recommendation=recommendation,
-                    source_url=row_source_url or None,
-                    interaction_filter_key=scenario_data.get("interaction_filter_key"),
-                    category=scenario_data.get("category"),
-                    ui_details=scenario_data.get("ui_details"),
-                    element_metadata=element_metadata,
-                ))
+            persist_live_scenario_rows(
+                live_db,
+                audit_id=int(audit.id),
+                scenarios=normalized_scenarios,
+                delete_source_urls=delete_urls,
+                fallback_source_url=fallback_url,
+            )
             live_db.flush()
 
             # Always read the latest accumulator snapshot under the lock so out-of-order
@@ -2582,6 +2500,17 @@ class ComprehensiveAuditService:
             audit_logger.info(f"   Scenario results count: {len(audit_data.get('scenario_results', []))}")
             audit_logger.info(f"   Health score: {audit_data.get('health_score', 0)}%")
             audit_logger.info(f"   Overall status: {audit_data.get('overall_status', 'UNKNOWN')}")
+
+            try:
+                detection_run = get_interaction_detection_run(audit_session_id)
+                if detection_run is not None:
+                    detection_run.page_interaction_rollup(
+                        url,
+                        inventory=list(audit_data.get("discovered_interactions") or []),
+                        scenarios=list(audit_data.get("scenario_results") or []),
+                    )
+            except Exception:
+                pass
             
             # Send WebSocket updates during audit
             for scenario in audit_data.get('scenario_results', []):
@@ -2819,6 +2748,13 @@ class ComprehensiveAuditService:
                         data={"completed_url_result": url_summary},
                     )
                     if detection_run is not None:
+                        detection_run.page_interaction_rollup(
+                            normalized_url,
+                            inventory=list(
+                                audit_data.get("discovered_interactions") or []
+                            ),
+                            scenarios=list(scenario_results),
+                        )
                         detection_run.url_result(
                             normalized_url,
                             url_index=url_index,

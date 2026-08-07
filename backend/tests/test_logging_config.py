@@ -179,6 +179,17 @@ def test_crawl_and_auto_heal_dirs_live_under_main(temp_logs_dir):
     assert aep_heal.resolve() == (temp_logs_dir / "logs" / "main" / "aep_heal" / "deploy").resolve()
 
 
+def test_ensure_platform_log_folders_creates_crawl_and_heal_tree(temp_logs_dir, monkeypatch):
+    monkeypatch.setenv("ENABLE_LOGS", "true")
+    logging_config.setup_application_logging()
+    main = temp_logs_dir / "logs" / "main"
+    for crawl in ("adobe_crawl", "gtm_crawl", "aep_crawl"):
+        assert (main / crawl).is_dir()
+    for heal in ("adobe_heal", "gtm_heal", "aep_heal"):
+        assert (main / heal / "deploy").is_dir()
+        assert (main / heal / "rollback").is_dir()
+
+
 def test_celery_logging_disabled_by_default(monkeypatch):
     monkeypatch.delenv("ENABLE_CELERY_LOGS", raising=False)
     assert logging_config.is_celery_logging_enabled() is False

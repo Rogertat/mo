@@ -88,6 +88,34 @@ def test_prepare_scenario_db_kwargs_uses_fallback_source_url():
     )
     assert kwargs["source_url"] == "https://example.com/about"
     assert kwargs["evidence"][0] == "__METADATA_SOURCE_URL__:https://example.com/about__"
+    assert kwargs["interaction_filter_key"] == "scroll"
+
+
+def test_prepare_scenario_db_kwargs_fills_missing_filter_key_at_write_time():
+    """T09: writers resolve taxonomy keys before DB insert (no read soft-fill)."""
+    kwargs = prepare_scenario_db_kwargs(
+        {
+            "scenario_id": "aep_cta_1",
+            "scenario_title": "CTA",
+            "status": "FAIL",
+            "element_metadata": {"link_kind": "cta"},
+        }
+    )
+    assert kwargs["interaction_filter_key"] in {"button_click", "cta"}
+    assert kwargs["interaction_filter_key"] is not None
+
+
+def test_prepare_scenario_db_kwargs_preserves_probe_filter_key():
+    kwargs = prepare_scenario_db_kwargs(
+        {
+            "scenario_id": "aep_cta_1",
+            "scenario_title": "Phone",
+            "status": "FAIL",
+            "interaction_filter_key": "click_phone",
+            "element_metadata": {"link_kind": "cta"},
+        }
+    )
+    assert kwargs["interaction_filter_key"] == "click_phone"
 
 
 def test_analytics_presence_scenario_accepts_structured_gap_details():

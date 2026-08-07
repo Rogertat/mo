@@ -11,6 +11,7 @@ import asyncio
 import logging
 from typing import Any, Dict, List, Optional
 
+from core.audit.coverage.interaction_recorder import record_slice_interactions
 from core.audit.coverage.runtime_session import RuntimeScanSession
 from core.audit.scan_types import (
     SCAN_TYPE_PAGE,
@@ -62,8 +63,18 @@ class PageScanService:
             persist_page_result_to_db,
         )
 
+        from core.audit.logger import AuditLogger
+        from core.interaction.detection_logger import (
+            end_interaction_detection_run,
+            get_interaction_detection_run,
+            start_interaction_detection_run,
+        )
+        from core.platform.ids import normalize_platform_id
+
         target_url = resolve_target_url(request)
         urls_val = resolve_page_scan_urls(request)
+        audit_type_val = getattr(request, "audit_type", None) or "launch"
+        audit_type_normalized = normalize_platform_id(audit_type_val)
 
         logger.info(
             "Page Scan starting (CDP) session=%s url=%s pages=%s",
@@ -76,40 +87,56 @@ class PageScanService:
             logger.info("Page Scan cancelled before start: %s", audit_session_id)
             return
 
-        runtime_session = RuntimeScanSession(
-            audit_id=audit_id,
-            audit_session_id=audit_session_id,
-            scan_type=SCAN_TYPE_PAGE,
+        # Same crawl-folder writers as Deep Scan / orchestrator:
+        # AuditLogger -> logs/main/<adobe|gtm|aep>_crawl/audit_*.txt
+        # InteractionDetectionRunLogger -> timestamped summary/detail .txt
+        # (detail files gated by ENABLE_LOGS + INTERACTION_LOG).
+        audit_logger = AuditLogger(
+            audit_session_id,
+            request.project_id,
+            audit_type=audit_type_normalized,
         )
-        journeys = list(getattr(request, "journeys", None) or [])
-        runtime_session.stamp_request_metadata(
-            journeys=journeys,
-            discovery_source="page_scan_request",
+        start_interaction_detection_run(
+            audit_session_id,
+            audit_type_normalized,
+            project_id=request.project_id,
+            initial_url=target_url,
         )
-        runtime_session.record_declared_urls(urls_val, discovery_source="page_scan_request")
-        self._stamp_page_scan_meta(
-            audit_id=audit_id,
-            audit_session_id=audit_session_id,
-            requested_urls=urls_val,
-            target_url=target_url,
+        run_log = get_interaction_detection_run(audit_session_id)
+        audit_logger.info(
+            f"Page Scan starting (CDP) pages={len(urls_val)} "
+            f"audit_type={audit_type_normalized}"
         )
 
-        audit_type_val = getattr(request, "audit_type", None) or "launch"
-        platforms = [str(audit_type_val)]
         page_outcomes: List[Dict[str, Any]] = []
+        run_error: Optional[str] = None
+        try:
+            runtime_session = RuntimeScanSession(
+                audit_id=audit_id,
+                audit_session_id=audit_session_id,
+                scan_type=SCAN_TYPE_PAGE,
+            )
+            journeys = list(getattr(request, "journeys", None) or [])
+            runtime_session.stamp_request_metadata(
+                journeys=journeys,
+                discovery_source="page_scan_request",
+            )
+            runtime_session.record_declared_urls(
+                urls_val, discovery_source="page_scan_request"
+            )
+            self._stamp_page_scan_meta(
+                audit_id=audit_id,
+                audit_session_id=audit_session_id,
+                requested_urls=urls_val,
+                target_url=target_url,
+            )
 
-        concurrency = min(_PAGE_SCAN_MAX_CONCURRENCY, max(1, len(urls_val)))
-        semaphore = asyncio.Semaphore(concurrency)
+            platforms = [str(audit_type_val)]
 
-        async def _collect_one(index: int, page_url: str) -> Dict[str, Any]:
-            if _is_cancelled(audit_session_id):
-                return {
-                    "index": index,
-                    "url": page_url,
-                    "cancelled": True,
-                    "collection": None,
-                }
-            async with semaphore:
+            concurrency = min(_PAGE_SCAN_MAX_CONCURRENCY, max(1, len(urls_val)))
+            semaphore = asyncio.Semaphore(concurrency)
+
+            async def _collect_one(index: int, page_url: str) -> Dict[str, Any]:
                 if _is_cancelled(audit_session_id):
                     return {
                         "index": index,
@@ -117,189 +144,195 @@ class PageScanService:
                         "cancelled": True,
                         "collection": None,
                     }
-                try:
-                    collection = await collect_page_via_cdp(
-                        page_url,
-                        platforms=platforms,
-                        interaction_scope=interaction_scope,
-                    )
-                except Exception as page_err:
-                    logger.warning(
-                        "Page Scan CDP collection failed url=%s: %s", page_url, page_err
-                    )
-                    collection = {
-                        "ok": False,
-                        "mode": "cdp_error",
+                async with semaphore:
+                    if _is_cancelled(audit_session_id):
+                        return {
+                            "index": index,
+                            "url": page_url,
+                            "cancelled": True,
+                            "collection": None,
+                        }
+                    try:
+                        collection = await collect_page_via_cdp(
+                            page_url,
+                            platforms=platforms,
+                            interaction_scope=interaction_scope,
+                        )
+                    except Exception as page_err:
+                        logger.warning(
+                            "Page Scan CDP collection failed url=%s: %s",
+                            page_url,
+                            page_err,
+                        )
+                        collection = {
+                            "ok": False,
+                            "mode": "cdp_error",
+                            "url": page_url,
+                            "scenario_count": 0,
+                            "scenarios": [],
+                            "inventory": [],
+                            "error": str(page_err),
+                        }
+                    return {
+                        "index": index,
                         "url": page_url,
-                        "scenario_count": 0,
-                        "scenarios": [],
-                        "inventory": [],
-                        "error": str(page_err),
+                        "cancelled": False,
+                        "collection": collection,
                     }
-                return {
-                    "index": index,
-                    "url": page_url,
-                    "cancelled": False,
-                    "collection": collection,
-                }
 
-        results = await asyncio.gather(
-            *[_collect_one(i, page_url) for i, page_url in enumerate(urls_val)]
-        )
-        # Preserve request URL order for aggregation / outcomes.
-        for item in sorted(results, key=lambda row: int(row["index"])):
-            page_url = str(item["url"])
-            if item.get("cancelled") or item.get("collection") is None:
-                logger.info("Page Scan cancelled mid-run: %s", audit_session_id)
-                break
+            results = await asyncio.gather(
+                *[_collect_one(i, page_url) for i, page_url in enumerate(urls_val)]
+            )
+            # Preserve request URL order for aggregation / outcomes.
+            total_urls = len(urls_val)
+            for item in sorted(results, key=lambda row: int(row["index"])):
+                page_url = str(item["url"])
+                if item.get("cancelled") or item.get("collection") is None:
+                    logger.info("Page Scan cancelled mid-run: %s", audit_session_id)
+                    if run_log is not None:
+                        run_log.line(f"Cancelled mid-run at {page_url}")
+                    break
 
-            collection = item["collection"]
-            ok = bool(collection.get("ok"))
-            error_message = str(collection.get("error") or "")
-            if not ok and not error_message:
-                error_message = "page_collection_failed"
+                collection = item["collection"]
+                ok = bool(collection.get("ok"))
+                error_message = str(collection.get("error") or "")
+                if not ok and not error_message:
+                    error_message = "page_collection_failed"
 
-            status = "completed" if ok else "failed"
-            persist_page_result_to_db(
-                audit_id=audit_id,
-                audit_session_id=audit_session_id,
-                url=page_url,
-                status=status,
-                error_message=error_message,
-                discovery_source="page_scan_request",
-            )
-            persist_page_collection_to_audit(
-                audit_id=audit_id,
-                audit_session_id=audit_session_id,
-                url=page_url,
-                scenarios=list(collection.get("scenarios") or []),
-                inventory=list(collection.get("inventory") or []),
-                ok=ok,
-            )
-            runtime_session.ledger.record_page_result(
-                page_url,
-                state="audited" if ok else "failed",
-                reason="" if ok else error_message,
-            )
-            self._record_interactions_from_inventory(
-                runtime_session,
-                page_url=page_url,
-                inventory=list(collection.get("inventory") or []),
-                scenarios=list(collection.get("scenarios") or []),
-            )
-            page_outcomes.append(
-                {
-                    "url": page_url,
-                    "ok": ok,
-                    "mode": collection.get("mode"),
-                    "scenario_count": collection.get("scenario_count") or 0,
-                }
-            )
+                page_index = int(item["index"]) + 1
+                if run_log is not None:
+                    run_log.url_start(
+                        page_url,
+                        url_index=page_index,
+                        total_urls=total_urls,
+                        engine_label="page_scan_cdp",
+                    )
+                    run_log.stage(page_url, "cdp_collect", "started")
+                    run_log.stage(
+                        page_url,
+                        "cdp_collect",
+                        "completed" if ok else "failed",
+                        interaction_count=int(collection.get("scenario_count") or 0),
+                        skip_reason=error_message or None,
+                    )
+                    run_log.page_interaction_rollup(
+                        page_url,
+                        inventory=list(collection.get("inventory") or []),
+                        scenarios=list(collection.get("scenarios") or []),
+                    )
 
-        if journeys and not _is_cancelled(audit_session_id):
-            try:
-                from core.audit.deep_scan.journey_executor import execute_journeys_for_scan
-
-                # Page Scan contract: at most one journey (enforced in scan_types).
-                await execute_journeys_for_scan(
-                    journeys=journeys[:1],
-                    entry_url=target_url,
+                status = "completed" if ok else "failed"
+                persist_page_result_to_db(
                     audit_id=audit_id,
                     audit_session_id=audit_session_id,
-                    ledger=runtime_session.ledger,
-                    allow_risky_override=False,
+                    url=page_url,
+                    status=status,
+                    error_message=error_message,
+                    discovery_source="page_scan_request",
                 )
-            except Exception as journey_err:
-                logger.warning("Page Scan journey execution failed: %s", journey_err)
-
-        self._stamp_page_scan_meta(
-            audit_id=audit_id,
-            audit_session_id=audit_session_id,
-            requested_urls=urls_val,
-            target_url=target_url,
-            page_outcomes=page_outcomes,
-            finished=True,
-        )
-
-        runtime_session.finish(
-            project_id=request.project_id,
-            run_verification=True,
-            emit_websocket=True,
-            frontier_empty=True,
-        )
-
-    @staticmethod
-    def _record_interactions_from_inventory(
-        runtime_session: RuntimeScanSession,
-        *,
-        page_url: str,
-        inventory: List[Dict[str, Any]],
-        scenarios: List[Dict[str, Any]],
-    ) -> None:
-        """Best-effort ledger rows so the page gate sees interaction dispositions."""
-        ledger = runtime_session.ledger
-        for index, item in enumerate(inventory):
-            if not isinstance(item, dict):
-                continue
-            interaction_id = str(
-                item.get("interaction_id")
-                or item.get("id")
-                or f"{page_url}::inv::{index}"
-            )
-            filter_key = str(
-                item.get("interaction_filter_key")
-                or item.get("filter_key")
-                or item.get("type")
-                or "unknown"
-            )
-            try:
-                ledger.record_interaction_discovered(
-                    interaction_id,
-                    interaction_filter_key=filter_key,
-                    safety_classification=str(item.get("safety_classification") or "")
-                    or None,
-                    eligible=bool(item.get("eligible", True)),
+                persist_page_collection_to_audit(
+                    audit_id=audit_id,
+                    audit_session_id=audit_session_id,
+                    url=page_url,
+                    scenarios=list(collection.get("scenarios") or []),
+                    inventory=list(collection.get("inventory") or []),
+                    ok=ok,
+                )
+                runtime_session.ledger.record_page_result(
+                    page_url,
+                    state="audited" if ok else "failed",
+                    reason="" if ok else error_message,
+                )
+                record_slice_interactions(
+                    runtime_session.ledger,
                     page_url=page_url,
+                    inventory=list(collection.get("inventory") or []),
+                    scenarios=list(collection.get("scenarios") or []),
                 )
-            except Exception:
-                continue
+                scenario_count = int(collection.get("scenario_count") or 0)
+                page_outcomes.append(
+                    {
+                        "url": page_url,
+                        "ok": ok,
+                        "mode": collection.get("mode"),
+                        "scenario_count": scenario_count,
+                        "passed_count": int(collection.get("passed_count") or 0),
+                        "failed_count": int(collection.get("failed_count") or 0),
+                        "warn_count": int(collection.get("warn_count") or 0),
+                        "info_count": int(collection.get("info_count") or 0),
+                    }
+                )
+                audit_logger.info(
+                    f"Page Scan page {page_index}/{total_urls}: "
+                    f"{'ok' if ok else 'failed'} scenarios={scenario_count}",
+                    data={"url": page_url, "ok": ok, "error": error_message or None},
+                    url=page_url,
+                )
 
-        for index, scenario in enumerate(scenarios):
-            if not isinstance(scenario, dict):
-                continue
-            interaction_id = str(
-                scenario.get("interaction_id")
-                or scenario.get("scenario_id")
-                or f"{page_url}::sc::{index}"
+            if journeys and not _is_cancelled(audit_session_id):
+                try:
+                    from core.audit.deep_scan.journey_executor import (
+                        execute_journeys_for_scan,
+                    )
+
+                    # Page Scan contract: at most one journey (enforced in scan_types).
+                    await execute_journeys_for_scan(
+                        journeys=journeys[:1],
+                        entry_url=target_url,
+                        audit_id=audit_id,
+                        audit_session_id=audit_session_id,
+                        ledger=runtime_session.ledger,
+                        allow_risky_override=False,
+                    )
+                except Exception as journey_err:
+                    logger.warning("Page Scan journey execution failed: %s", journey_err)
+
+            self._stamp_page_scan_meta(
+                audit_id=audit_id,
+                audit_session_id=audit_session_id,
+                requested_urls=urls_val,
+                target_url=target_url,
+                page_outcomes=page_outcomes,
+                finished=True,
             )
-            status = str(scenario.get("status") or "").upper()
-            if status in {"PASS", "WARN", "ORPHAN"}:
-                state = "observed"
-            elif status == "FAIL":
-                state = "failed"
-            elif status in {"SKIP", "SKIPPED"}:
-                state = "skipped"
+
+            runtime_session.finish(
+                project_id=request.project_id,
+                run_verification=True,
+                emit_websocket=True,
+                frontier_empty=True,
+            )
+        except Exception as exc:
+            run_error = str(exc)
+            audit_logger.error(
+                f"Page Scan failed: {exc}",
+                data={"audit_session_id": audit_session_id},
+                url=target_url,
+            )
+            raise
+        finally:
+            passed = sum(int(o.get("passed_count") or 0) for o in page_outcomes)
+            failed = sum(int(o.get("failed_count") or 0) for o in page_outcomes)
+            warnings = sum(int(o.get("warn_count") or 0) for o in page_outcomes)
+            end_kwargs: Dict[str, Any] = {
+                "total_scenarios": sum(
+                    int(o.get("scenario_count") or 0) for o in page_outcomes
+                ),
+                "passed": passed,
+                "failed": failed,
+                "warnings": warnings,
+            }
+            if run_error:
+                end_kwargs["error"] = run_error
+                end_kwargs["overall_status"] = "ERROR"
             else:
-                state = "observed"
+                end_kwargs["overall_status"] = (
+                    "PASS" if failed == 0 and page_outcomes else "PARTIAL"
+                )
             try:
-                ledger.record_interaction_discovered(
-                    interaction_id,
-                    interaction_filter_key=str(
-                        scenario.get("interaction_filter_key")
-                        or scenario.get("scenario_id")
-                        or "unknown"
-                    ),
-                    page_url=page_url,
-                )
-                ledger.record_interaction_result(
-                    interaction_id,
-                    state=state,
-                    reason="" if state == "observed" else str(scenario.get("details") or status),
-                    attempted=True,
-                    observed=state == "observed",
-                )
+                end_interaction_detection_run(audit_session_id, **end_kwargs)
             except Exception:
-                continue
+                pass
 
     @staticmethod
     def _stamp_page_scan_meta(

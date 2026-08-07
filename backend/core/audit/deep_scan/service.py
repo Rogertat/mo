@@ -320,6 +320,7 @@ class DeepScanService:
             interaction_scope=interaction_scope,
             show_infrastructure_issues=show_infrastructure_issues,
             discovery_mode=discovery_mode,
+            persist_final_scenarios=False,
         )
 
         if journeys:

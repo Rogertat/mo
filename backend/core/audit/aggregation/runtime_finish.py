@@ -119,6 +119,55 @@ def apply_terminal_audit_fields(
     }
 
 
+def _scenario_db_row(
+    audit_id: int,
+    scenario_data: Mapping[str, Any],
+    *,
+    index: int = 0,
+    fallback_source_url: str = "",
+) -> Any:
+    """Build one AnalyticsPresenceScenarioDB from an engine scenario dict."""
+    from core.audit.prescriptive_audit_fields import prepare_scenario_db_kwargs
+    from models import AnalyticsPresenceScenarioDB
+
+    kwargs = prepare_scenario_db_kwargs(
+        dict(scenario_data),
+        fallback_source_url=fallback_source_url,
+    )
+    scenario_id = str(
+        kwargs.get("scenario_id")
+        or scenario_data.get("id")
+        or f"scenario_{index + 1}"
+    )[:100]
+    title = str(
+        kwargs.get("scenario_title")
+        or scenario_data.get("title")
+        or scenario_id
+    )[:255]
+    status = str(kwargs.get("status") or "UNKNOWN")[:20]
+    source_url = str(kwargs.get("source_url") or "").strip()[:500] or None
+    filter_key = kwargs.get("interaction_filter_key")
+    if filter_key is not None:
+        filter_key = str(filter_key)[:32] or None
+    category = kwargs.get("category")
+    if category is not None:
+        category = str(category)[:128] or None
+    return AnalyticsPresenceScenarioDB(
+        audit_id=audit_id,
+        scenario_id=scenario_id,
+        scenario_title=title,
+        status=status,
+        evidence=kwargs.get("evidence"),
+        details=kwargs.get("details"),
+        recommendation=kwargs.get("recommendation"),
+        source_url=source_url,
+        interaction_filter_key=filter_key,
+        category=category,
+        ui_details=kwargs.get("ui_details"),
+        element_metadata=kwargs.get("element_metadata"),
+    )
+
+
 def persist_finish_scenario_rows(
     session: Any,
     *,
@@ -133,7 +182,6 @@ def persist_finish_scenario_rows(
     """
     from sqlmodel import select
 
-    from core.audit.prescriptive_audit_fields import prepare_scenario_db_kwargs
     from models import AnalyticsPresenceScenarioDB
 
     scenario_list = [dict(row) for row in (scenarios or []) if isinstance(row, Mapping)]
@@ -147,40 +195,44 @@ def persist_finish_scenario_rows(
 
     written = 0
     for index, scenario_data in enumerate(scenario_list):
-        kwargs = prepare_scenario_db_kwargs(scenario_data)
-        scenario_id = str(
-            kwargs.get("scenario_id")
-            or scenario_data.get("id")
-            or f"scenario_{index + 1}"
-        )[:100]
-        title = str(
-            kwargs.get("scenario_title")
-            or scenario_data.get("title")
-            or scenario_id
-        )[:255]
-        status = str(kwargs.get("status") or "UNKNOWN")[:20]
-        source_url = str(kwargs.get("source_url") or "").strip()[:500] or None
-        filter_key = kwargs.get("interaction_filter_key")
-        if filter_key is not None:
-            filter_key = str(filter_key)[:32] or None
-        category = kwargs.get("category")
-        if category is not None:
-            category = str(category)[:128] or None
+        session.add(_scenario_db_row(audit_id, scenario_data, index=index))
+        written += 1
+    return written
 
+
+def persist_live_scenario_rows(
+    session: Any,
+    *,
+    audit_id: int,
+    scenarios: Sequence[Mapping[str, Any]],
+    delete_source_urls: Optional[Sequence[str]] = None,
+    fallback_source_url: str = "",
+) -> int:
+    """Upsert one URL's scenario rows mid-run (shared live helper).
+
+    Deletes prior rows for ``delete_source_urls`` then inserts via
+    ``prepare_scenario_db_kwargs``. Used by in-process orchestrator live persist
+    and durable ``scan_page_task`` (T15).
+    """
+    from models import AnalyticsPresenceScenarioDB
+
+    urls = [str(u).strip() for u in (delete_source_urls or []) if str(u).strip()]
+    if urls:
+        session.query(AnalyticsPresenceScenarioDB).filter(
+            AnalyticsPresenceScenarioDB.audit_id == audit_id,
+            AnalyticsPresenceScenarioDB.source_url.in_(urls),
+        ).delete(synchronize_session=False)
+
+    written = 0
+    for index, scenario_data in enumerate(scenarios or []):
+        if not isinstance(scenario_data, Mapping):
+            continue
         session.add(
-            AnalyticsPresenceScenarioDB(
-                audit_id=audit_id,
-                scenario_id=scenario_id,
-                scenario_title=title,
-                status=status,
-                evidence=kwargs.get("evidence"),
-                details=kwargs.get("details"),
-                recommendation=kwargs.get("recommendation"),
-                source_url=source_url,
-                interaction_filter_key=filter_key,
-                category=category,
-                ui_details=kwargs.get("ui_details"),
-                element_metadata=kwargs.get("element_metadata"),
+            _scenario_db_row(
+                audit_id,
+                scenario_data,
+                index=index,
+                fallback_source_url=fallback_source_url,
             )
         )
         written += 1

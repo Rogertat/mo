@@ -13,7 +13,7 @@ import os
 import re
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from core.audit.cdp_slice import runtime as cdp_runtime
 from core.audit.cdp_slice.aep_catalog import (
@@ -65,9 +65,48 @@ CANONICAL_CONTROL_KEYS: Set[str] = {
     "popup",
     "modal_interaction",
     "side_drawer",
+    "fullscreen_overlay",
     "category_selection",
     "search",
+    "hamburger_menu",
+    "menu_navigation",
+    "carousel_slider",
+    "checkbox_selection",
+    "text_input",
+    "toast_notifications",
 }
+
+# Specific keys must claim before broad button_click / hover nets.
+_CLAIM_PRIORITY_KEYS: Tuple[str, ...] = (
+    "page_load",
+    "click_to_top",
+    "logo_home",
+    "click_phone",
+    "click_whatsapp",
+    "hero_banner",
+    "card_click",
+    "image_click",
+    "text_link",
+    "search",
+    "hamburger_menu",
+    "menu_navigation",
+    "side_drawer",
+    "fullscreen_overlay",
+    "popup",
+    "modal_interaction",
+    "carousel_slider",
+    "checkbox_selection",
+    "hover_dropdown",
+    "dropdown",
+)
+
+_BROAD_CLAIM_LAST_KEYS: Tuple[str, ...] = (
+    "button_click",
+    "hover",
+    "hover_animation",
+    "hover_zoom",
+    "hover_tooltip",
+)
 
 # Discrete on-page controls (not page-level body scroll / page_load).
 _DISCRETE_CONTROL_ACTIONS: Set[str] = {
@@ -882,6 +921,7 @@ def _build_scenario(
     blocked_reason: Optional[str] = None,
     consent_state: Optional[Dict[str, Any]] = None,
     route_changes: Optional[List[Dict[str, Any]]] = None,
+    gap_code: Optional[str] = None,
 ) -> Dict[str, Any]:
     label = PLATFORM_LABELS.get(platform_id, platform_id)
     resolved_meta = _finalize_cdp_element_metadata(metadata)
@@ -898,6 +938,7 @@ def _build_scenario(
     sid = f"cdp_{platform_id}_{filter_key}"
     if index:
         sid = f"{sid}_{index}"
+    explicit_gap = str(gap_code or "").strip()
     row: Dict[str, Any] = {
         "scenario_id": sid,
         "scenario_title": title if title.startswith(label) else f"{label} {title}",
@@ -912,7 +953,12 @@ def _build_scenario(
             "Tracking looks correct."
             if status == "PASS"
             else (
-                "No matching control on this page."
+                (
+                    "Control was present but audited under another interaction key; "
+                    "confirm subtype mapping if this key should own the control."
+                    if explicit_gap == "discovered_not_audited"
+                    else "No matching control on this page."
+                )
                 if status == "INFO"
                 else (
                     "Accept or configure consent so analytics tags can load, then re-audit."
@@ -946,7 +992,7 @@ def _build_scenario(
     if route_changes:
         row["route_changes"] = list(route_changes)
     if status == "INFO":
-        row["gap_code"] = "interaction_not_on_page"
+        row["gap_code"] = explicit_gap or "interaction_not_on_page"
         row["status_label"] = "N/A"
         row["validation_layer"] = "coverage"
     elif status == "PASS":
@@ -1017,15 +1063,34 @@ async def _perform_action(
     return bool(result.get("ok"))
 
 
+def _order_catalog_specs(specs: List[Any]) -> List[Any]:
+    """Run specific claim keys before broad button_click / hover selectors."""
+    priority = {key: index for index, key in enumerate(_CLAIM_PRIORITY_KEYS)}
+    last = {key: index for index, key in enumerate(_BROAD_CLAIM_LAST_KEYS)}
+    catalog_index = {str(getattr(spec, "key", "") or ""): index for index, spec in enumerate(specs)}
+
+    def sort_key(spec: Any) -> Tuple[int, int, int]:
+        key = str(getattr(spec, "key", "") or "")
+        if key in last:
+            return (2, last[key], catalog_index.get(key, 0))
+        if key in priority:
+            return (0, priority[key], catalog_index.get(key, 0))
+        return (1, catalog_index.get(key, 0), 0)
+
+    return sorted(list(specs or []), key=sort_key)
+
+
 def _catalog_specs_for_platform(
     platform: str,
     keys: Set[str],
 ):
     if platform == PLATFORM_AEP_WEBSDK:
-        return aep_specs_for_keys(sorted(keys))
-    if platform in {PLATFORM_LAUNCH, PLATFORM_GTM}:
-        return launch_specs_for_keys(sorted(keys))
-    return []
+        specs = aep_specs_for_keys(sorted(keys))
+    elif platform in {PLATFORM_LAUNCH, PLATFORM_GTM}:
+        specs = launch_specs_for_keys(sorted(keys))
+    else:
+        return []
+    return _order_catalog_specs(specs)
 
 
 def _generic_platform_verdict(
@@ -1234,7 +1299,14 @@ async def _run_catalog_slice(
     inventory_seen: Optional[Set[str]] = None,
     consent_state: Optional[Dict[str, Any]] = None,
     route_changes: Optional[List[Dict[str, Any]]] = None,
+    include_site_chrome: Optional[bool] = None,
 ) -> List[Dict[str, Any]]:
+    from core.audit.site_chrome_scope import (
+        filter_controls_for_site_chrome,
+        should_include_site_chrome,
+        should_skip_filter_key_for_site_chrome,
+    )
+
     scenarios: List[Dict[str, Any]] = []
     specs = _catalog_specs_for_platform(platform, keys)
     label = PLATFORM_LABELS.get(platform, platform)
@@ -1242,6 +1314,11 @@ async def _run_catalog_slice(
     # Controls found under a broad selector but classified as a different key
     # (e.g. button.back-to-top under button_click → click_to_top).
     deferred_controls: Dict[str, List[Dict[str, Any]]] = {}
+    chrome_ok = (
+        bool(include_site_chrome)
+        if include_site_chrome is not None
+        else should_include_site_chrome(url)
+    )
 
     # Reveal lazy / sticky / floating widgets once so later discovers don't miss them.
     await cdp_runtime.warm_page_for_catalog(tab)
@@ -1282,6 +1359,10 @@ async def _run_catalog_slice(
         if spec.key == "page_load":
             continue
         if spec.key not in keys:
+            continue
+        if should_skip_filter_key_for_site_chrome(
+            spec.key, include_site_chrome=chrome_ok
+        ):
             continue
 
         # Page-level scroll actions (no per-control needed beyond optional marker)
@@ -1387,6 +1468,9 @@ async def _run_catalog_slice(
                 require_visible=False,
             )
         controls = _dedupe_controls(controls)
+        controls = filter_controls_for_site_chrome(
+            controls, include_site_chrome=chrome_ok
+        )
         if not controls:
             scenarios.append(
                 _build_scenario(
@@ -1403,20 +1487,27 @@ async def _run_catalog_slice(
             continue
 
         exercised = 0
+        deferred_to: Dict[str, int] = {}
+        claimed_elsewhere = 0
+        dropped_unmapped = 0
         for control in controls:
             fingerprint = _control_fingerprint(control)
             claim_key = _control_claim_key(spec.key, control)
             canonical_key = _canonical_filter_key_for_control(spec.key, control)
             if canonical_key != spec.key:
-                # Don't drop — hand off to the owning interaction key.
-                if canonical_key in CANONICAL_CONTROL_KEYS and canonical_key in keys:
+                # Hand off to the owning interaction key when that key is in scope.
+                if canonical_key in keys:
                     owner_claim = _control_claim_key(canonical_key, control)
                     if not _already_claimed(
                         claimed_controls, fingerprint, claim_key, owner_claim
                     ):
                         deferred_controls.setdefault(canonical_key, []).append(control)
+                    deferred_to[canonical_key] = deferred_to.get(canonical_key, 0) + 1
+                else:
+                    dropped_unmapped += 1
                 continue
             if _already_claimed(claimed_controls, fingerprint, claim_key):
+                claimed_elsewhere += 1
                 continue
             _mark_claimed(claimed_controls, spec.key, fingerprint, claim_key)
             exercised += 1
@@ -1574,22 +1665,78 @@ async def _run_catalog_slice(
                 )
             await cdp_runtime.restore_url_if_needed(tab, url)
 
+        # Controls were found but every match was deferred/claimed/dropped — never
+        # leave the key with zero scenarios (silent presence loss).
+        if exercised == 0:
+            handoff_bits: List[str] = []
+            if deferred_to:
+                handoff_bits.append(
+                    "deferred to "
+                    + ", ".join(
+                        f"{key}×{count}" for key, count in sorted(deferred_to.items())
+                    )
+                )
+            if claimed_elsewhere:
+                handoff_bits.append(
+                    f"{claimed_elsewhere} control(s) already claimed by another interaction"
+                )
+            if dropped_unmapped:
+                handoff_bits.append(
+                    f"{dropped_unmapped} control(s) reclassified outside scoped handoff"
+                )
+            if handoff_bits:
+                sample = controls[0] if controls else {}
+                sample_name = str(
+                    (sample or {}).get("text") or spec.label
+                )
+                scenarios.append(
+                    _build_scenario(
+                        platform_id=platform,
+                        page_url=url,
+                        filter_key=spec.key,
+                        title=f"{spec.label} Tracking",
+                        category=spec.category,
+                        status="INFO",
+                        details=(
+                            f"{spec.label} control(s) present on page but not exercised "
+                            f"under this key ({'; '.join(handoff_bits)})."
+                        ),
+                        evidence=[f"sample={sample_name}"] if sample_name else [],
+                        metadata=_cdp_control_metadata(
+                            sample if isinstance(sample, dict) else {},
+                            name=sample_name,
+                            heading=str((sample or {}).get("heading") or ""),
+                        ),
+                        gap_code="discovered_not_audited",
+                    )
+                )
+
     # Second pass: exercise controls found under a broad selector but owned by another key
     # whose own discover pass already finished (or missed them).
     if deferred_controls:
         specs_by_key = {s.key: s for s in specs}
         for filter_key, pending in list(deferred_controls.items()):
+            if should_skip_filter_key_for_site_chrome(
+                filter_key, include_site_chrome=chrome_ok
+            ):
+                continue
             spec = specs_by_key.get(filter_key)
             if not spec or not pending:
                 continue
-            # Drop false "Not Present" row if we now have a real control for this key.
+            pending = filter_controls_for_site_chrome(
+                pending, include_site_chrome=chrome_ok
+            )
+            if not pending:
+                continue
+            # Drop false "Not Present" / handoff rows if we now have a real control for this key.
             scenarios = [
                 row
                 for row in scenarios
                 if not (
                     str(row.get("interaction_filter_key") or "") == filter_key
                     and str(row.get("status") or "").upper() == "INFO"
-                    and str(row.get("gap_code") or "") == "interaction_not_on_page"
+                    and str(row.get("gap_code") or "")
+                    in {"interaction_not_on_page", "discovered_not_audited"}
                 )
             ]
             for control in _dedupe_controls(pending):
@@ -1920,17 +2067,26 @@ async def run_cdp_interaction_slice(
     interaction_scope: Optional[List[str]] = None,
     audit_logger: Any = None,
     inventory_sink: Optional[List[Dict[str, Any]]] = None,
+    entry_url: Optional[str] = None,
+    include_site_chrome: Optional[bool] = None,
 ) -> List[Dict[str, Any]]:
     from core.audit.cdp_slice.waits import (
         PageBudgetExceeded,
         page_budget_exceeded_scenarios,
         run_with_page_budget,
     )
+    from core.audit.site_chrome_scope import should_include_site_chrome
 
     platform = normalize_platform_id(platform_id)
     keys = scoped_cdp_keys(interaction_scope, platform_id=platform)
     if not keys:
         return []
+
+    chrome_ok = (
+        bool(include_site_chrome)
+        if include_site_chrome is not None
+        else should_include_site_chrome(url, entry_url=entry_url)
+    )
 
     supervisor = CdpBrowserSupervisor()
     lease = await supervisor.checkout()
@@ -2039,6 +2195,7 @@ async def run_cdp_interaction_slice(
                     inventory_seen=inventory_seen,
                     consent_state=consent_state,
                     route_changes=route_changes,
+                    include_site_chrome=chrome_ok,
                 )
             else:
                 scenarios = await _run_base_slice(
@@ -2059,7 +2216,8 @@ async def run_cdp_interaction_slice(
                 info = len([s for s in scenarios if s.get("status") == "INFO"])
                 audit_logger.info(
                     f"CDP/nodriver slice ({platform}) on {url}: "
-                    f"{len(scenarios)} scenarios ({passed} pass / {failed} fail / {info} info)"
+                    f"{len(scenarios)} scenarios ({passed} pass / {failed} fail / {info} info); "
+                    f"site_chrome={'include' if chrome_ok else 'exclude'}"
                 )
             if platform == PLATFORM_AEP_WEBSDK:
                 from core.heal.aep.plan import stamp_heal_supported
