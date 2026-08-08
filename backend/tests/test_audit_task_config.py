@@ -57,8 +57,9 @@ def test_default_task_limits(monkeypatch):
     limits = load_audit_task_limits()
     assert limits.orchestrator_soft == 3300
     assert limits.orchestrator_hard == 3600
-    assert limits.page_soft == 105
-    assert limits.page_hard == 120
+    assert limits.page_soft == 195
+    assert limits.page_hard == 210
+    assert limits.visibility_timeout == 210
     assert limits.worker_prefetch == 1
     assert limits.page_max_retries == 1
 

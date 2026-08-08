@@ -282,14 +282,12 @@ export function IdentityNamespaceSelector({
                         activeCode === entry.code && "bg-accent"
                       )}
                     >
-                      <div
-                        className="flex shrink-0 items-center pt-1.5 pl-1"
-                        onClick={(e) => e.stopPropagation()}
-                        onPointerDown={(e) => e.stopPropagation()}
-                      >
+                      <div className="flex shrink-0 items-center pt-1.5 pl-1">
                         <Checkbox
                           checked={checked}
                           aria-label={`Include ${entry.name}`}
+                          onClick={(e) => e.stopPropagation()}
+                          onPointerDown={(e) => e.stopPropagation()}
                           onCheckedChange={() =>
                             toggleRowInDraft(activeGroup, entry)
                           }

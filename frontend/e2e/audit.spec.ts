@@ -1,6 +1,7 @@
 import { test, expect, type Page, type Route } from "@playwright/test"
 import { buildTestJwt, TEST_USER } from "./fixtures/auth"
 import { mockVendorApis } from "./fixtures/vendor-api"
+import { asString, firstString } from "@/lib/as-string"
 
 /**
  * Domain 04 — Audit `/audit` (sections A Dashboard + B Start wizard).
@@ -173,7 +174,7 @@ const PROJECTS: ProjectFixture[] = [
 function rowStatus(project: ProjectFixture): string {
   const latest = project.audits[0]
   if (!latest) return "Yet to start"
-  const s = String(latest.overall_status || "").toUpperCase()
+  const s = asString(latest.overall_status).toUpperCase()
   if (s === "RUNNING" || s === "IN PROGRESS") return "In Progress"
   if (s === "CANCELLED" || s === "CANCELED") return "Cancelled"
   if (["PASS", "POOR", "WARN", "FAIL", "COMPLETED", "GOOD", "EXCELLENT"].includes(s)) {
@@ -275,7 +276,7 @@ async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
   await mockVendorApis(page)
 
   const state = {
-    projects: structuredClone(PROJECTS) as ProjectFixture[],
+    projects: structuredClone(PROJECTS),
     runCalls: 0,
     cancelCalls: [] as string[],
     retryCalls: [] as string[],
@@ -423,8 +424,8 @@ async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
 
   const filterProjects = (url: URL) => {
     let list = dashboardProjects()
-    const q = (url.searchParams.get("q") || "").trim().toLowerCase()
-    const status = (url.searchParams.get("status") || "").trim().toLowerCase()
+    const q = (url.searchParams.get("q") ?? "").trim().toLowerCase()
+    const status = (url.searchParams.get("status") ?? "").trim().toLowerCase()
     const actionNeeded = url.searchParams.get("action_needed") === "true"
 
     if (q) {
@@ -524,13 +525,13 @@ async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
     }
 
     if (path.includes("/analytics-presence-audit/by-group/") && method === "GET") {
-      const groupId = decodeURIComponent(path.split("/").pop() || "")
+      const groupId = decodeURIComponent(path.split("/").pop() ?? "")
       const platforms: Array<Record<string, unknown>> = []
       for (const p of state.projects) {
         for (const a of p.audits) {
-          if (String(a.audit_group_id || "") === groupId || String((a.technical_details as { audit_group_id?: string } | undefined)?.audit_group_id || "") === groupId) {
+          if (asString(a.audit_group_id) === groupId || asString((a.technical_details as { audit_group_id?: string } | undefined)?.audit_group_id) === groupId) {
             platforms.push({
-              audit_type: (a.technical_details as { audit_type?: string })?.audit_type || "launch",
+              audit_type: (a.technical_details as { audit_type?: string })?.audit_type ?? "launch",
               audit_session_id: a.audit_session_id,
               audit_id: a.id,
               status: a.overall_status,
@@ -615,12 +616,12 @@ async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
       if (options.runFail) {
         return fulfill(route, { detail: "Failed to start audit" }, 500)
       }
-      const body = (state.lastRunBody || {}) as Record<string, unknown>
+      const body = (state.lastRunBody ?? {}) as Record<string, unknown>
       const projectId = Number(body.project_id || 102)
       const auditTypes = Array.isArray(body.audit_types)
         ? (body.audit_types as string[])
         : body.audit_type
-          ? [String(body.audit_type)]
+          ? [asString(body.audit_type)]
           : ["launch"]
       const project = state.projects.find((p) => p.id === projectId)
 
@@ -647,7 +648,7 @@ async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
             created_date: new Date().toISOString(),
             technical_details: {
               audit_type: slot.audit_type,
-              scan_type: body.scan_type || "tag_scan",
+              scan_type: body.scan_type ?? "tag_scan",
               audit_group_id: groupId,
             },
           }))
@@ -671,8 +672,8 @@ async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
             health_score: 0,
             created_date: new Date().toISOString(),
             technical_details: {
-              audit_type: auditTypes[0] || "launch",
-              scan_type: body.scan_type || "tag_scan",
+              audit_type: auditTypes[0] ?? "launch",
+              scan_type: body.scan_type ?? "tag_scan",
             },
           },
         ]
@@ -690,14 +691,14 @@ async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
       const project = state.projects.find((p) => p.id === id)
       return fulfill(route, {
         project_id: id,
-        project_name: project?.title || "Unknown",
-        count: project?.audits.length || 0,
-        audits: project?.audits || [],
+        project_name: project?.title ?? "Unknown",
+        count: project?.audits.length ?? 0,
+        audits: project?.audits ?? [],
       })
     }
 
     if (/\/analytics-presence-audit\/[^/?]+$/.test(path) && method === "GET") {
-      const sessionId = path.split("/").pop() || ""
+      const sessionId = path.split("/").pop() ?? ""
       advanceRuntime(sessionId)
       const audit = sessionAudit(sessionId)
       if (!audit) return fulfill(route, { detail: "not found" }, 404)
@@ -720,11 +721,9 @@ async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
       const body = req.postDataJSON() as Record<string, unknown>
       const project = state.projects.find((p) => p.id === id)
       if (project && (body?.project_analytics_tool || body?.analytics_tool)) {
-        project.project_analytics_tool = String(
-          body.project_analytics_tool || body.analytics_tool
-        )
+        project.project_analytics_tool = firstString(body.project_analytics_tool, body.analytics_tool)
       }
-      return fulfill(route, { id, ...(project || {}), ...(body || {}) })
+      return fulfill(route, { id, ...(project ?? {}), ...(body ?? {}) })
     }
 
     if (/\/projects\/\d+$/.test(path) && method === "GET") {
@@ -757,7 +756,7 @@ async function installAuditMocks(page: Page, options: AuditMockOptions = {}) {
           id: 1,
           name: "E2E Admin",
           email: "e2e.admin@example.com",
-          role: options.role || "admin",
+          role: options.role ?? "admin",
         },
       })
     }
@@ -1058,7 +1057,7 @@ test.describe("Audit B — Start-scan wizard", () => {
     await expect(page.getByLabel("Audit page progress")).toBeVisible({ timeout: 30_000 })
     expect(state.runCalls).toBe(1)
     const body = state.lastRunBody as Record<string, unknown>
-    expect(String(body.scan_type)).toBe("page_scan")
+    expect(asString(body.scan_type)).toBe("page_scan")
     expect(body.urls == null || (Array.isArray(body.urls) && body.urls.length === 0)).toBe(true)
   })
 
@@ -1091,8 +1090,8 @@ test.describe("Audit B — Start-scan wizard", () => {
     await expect(page).toHaveURL(/auditSessionId=sess-new-/, { timeout: 30_000 })
     await expect(page.getByLabel("Audit page progress")).toBeVisible({ timeout: 30_000 })
     const body = state.lastRunBody as Record<string, unknown>
-    expect(String(body.scan_type)).toBe("deep_scan")
-    expect(String(body.audit_depth)).toMatch(/all|entire|100/i)
+    expect(asString(body.scan_type)).toBe("deep_scan")
+    expect(asString(body.audit_depth)).toMatch(/all|entire|100/i)
   })
 
   test("empty manual URL list cannot start Page Scan", async ({ page }) => {
@@ -1159,7 +1158,7 @@ test.describe("Audit B — Start-scan wizard", () => {
     await expect(page).toHaveURL(/auditSessionId=sess-new-/, { timeout: 30_000 })
     expect(state.runCalls).toBe(1)
     const body = state.lastRunBody as Record<string, unknown>
-    expect(String(body.scan_type)).toBe("page_scan")
+    expect(asString(body.scan_type)).toBe("page_scan")
     expect(body.urls).toEqual(["https://fresh.example.com/about"])
   })
 
@@ -1183,16 +1182,16 @@ test.describe("Audit B — Start-scan wizard", () => {
     const selectedBadge = dialog.getByText(/\/\d+ selected/)
     await expect(selectedBadge).toBeVisible()
     // If only one is selected, toggle the missing one on.
-    const badgeText = (await selectedBadge.textContent()) || ""
+    const badgeText = (await selectedBadge.textContent()) ?? ""
     if (!badgeText.startsWith("2/")) {
       // Click tools until both selected (toggle if needed).
       await adobe.click()
       await gtm.click()
       // Re-select if we toggled off.
-      if (((await selectedBadge.textContent()) || "").startsWith("0/")) {
+      if (((await selectedBadge.textContent()) ?? "").startsWith("0/")) {
         await adobe.click()
         await gtm.click()
-      } else if (((await selectedBadge.textContent()) || "").startsWith("1/")) {
+      } else if (((await selectedBadge.textContent()) ?? "").startsWith("1/")) {
         const stillNeedGtm = !(await gtm.getAttribute("class"))?.includes("border-[#249E5E]")
         if (stillNeedGtm) await gtm.click()
         else await adobe.click()
@@ -1444,6 +1443,8 @@ async function installAuditResultsMocks(page: Page, options: ResultsMockOptions 
       url: "https://results.example.com/about",
       evidence: {},
       recommendation: "",
+      // Additive Phase 6/7 field — UI must keep rendering WARN rows.
+      blocked_reason: "consent",
     },
   ]
 
@@ -1456,8 +1457,7 @@ async function installAuditResultsMocks(page: Page, options: ResultsMockOptions 
 
     const technical: Record<string, unknown> = {
       audit_type: mode === "tag_draft" ? "launch" : "gtm",
-      scan_type:
-        mode === "tag_draft" ? "tag_scan" : mode === "page_partial" ? "page_scan" : "page_scan",
+      scan_type: mode === "tag_draft" ? "tag_scan" : "page_scan",
     }
 
     if (mode === "tag_draft") {

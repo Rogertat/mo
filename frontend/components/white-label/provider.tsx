@@ -68,7 +68,7 @@ export function WhiteLabelProvider({ children }: { children: React.ReactNode }) 
   }, [apply])
 
   useEffect(() => {
-    void refresh()
+    refresh().catch(() => {})
   }, [refresh])
 
   const value = useMemo<WhiteLabelContextValue>(

@@ -41,7 +41,7 @@ export function getAuditCoverageSummary(audit: Partial<AnalyticsPresenceAudit> |
 }
 
 export function coverageCompletionLabel(status?: string): string {
-  switch (String(status || "").toLowerCase()) {
+  switch (String(status ?? "").toLowerCase()) {
     case "complete":
       return "Scan complete"
     case "failed":
@@ -76,21 +76,21 @@ export function coverageReasonGroups(audit: Partial<AnalyticsPresenceAudit> | nu
   if (Array.isArray(failedUrlDetails) && failedUrlDetails.length > 0) {
     const counts = new Map<string, number>()
     for (const item of failedUrlDetails) {
-      const label = String(item?.error || "Page check failed").trim() || "Page check failed"
-      counts.set(label, (counts.get(label) || 0) + 1)
+      const label = String(item?.error ?? "Page check failed").trim() ?? "Page check failed"
+      counts.set(label, (counts.get(label) ?? 0) + 1)
     }
     groups.push(...Array.from(counts.entries()).map(([label, count]) => ({ label, count })))
   }
   if ((summary.interactions_skipped ?? 0) > 0) {
     groups.push({
       label: "Not checked for safety",
-      count: Number(summary.interactions_skipped || 0),
+      count: Number(summary.interactions_skipped ?? 0),
     })
   }
   if ((summary.urls_skipped ?? 0) > 0) {
     groups.push({
       label: "Not checked by coverage limits",
-      count: Number(summary.urls_skipped || 0),
+      count: Number(summary.urls_skipped ?? 0),
     })
   }
   return groups

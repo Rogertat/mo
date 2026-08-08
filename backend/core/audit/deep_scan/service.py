@@ -59,6 +59,48 @@ class DeepScanService:
         inventory_seeds = list(getattr(request, "inventory_seeds", None) or [])
         journeys = list(getattr(request, "journeys", None) or [])
 
+        # Stamp counters immediately so scheduled/in-process Deep Scans do not sit
+        # at empty evidence_summary while CDP/HTTP discovery runs (UI frozen at 0).
+        from core.audit.coverage.stamp import stamp_live_progress_counters
+
+        runtime_session.stamp_request_metadata(
+            journeys=journeys,
+            inventory_seeds=inventory_seeds,
+            discovery_source="pending_discovery",
+        )
+        stamp_live_progress_counters(
+            audit_id=audit_id,
+            audit_session_id=audit_session_id,
+            total_urls=1,
+            completed_urls=0,
+            current_activity="Discovering URLs…",
+            scan_type=SCAN_TYPE_DEEP,
+            discovery_in_progress=True,
+            discovered_urls=[target_url],
+            discovery_source="pending_discovery",
+        )
+
+        async def _on_discovery_progress(**kwargs: object) -> None:
+            found = int(kwargs.get("found") or 0)  # type: ignore[arg-type]
+            activity = str(kwargs.get("activity") or f"Discovering URLs… {found} found")
+            urls = kwargs.get("urls")
+            url_list = (
+                [str(u) for u in urls if str(u or "").strip()]  # type: ignore[union-attr]
+                if isinstance(urls, (list, tuple))
+                else [target_url]
+            )
+            stamp_live_progress_counters(
+                audit_id=audit_id,
+                audit_session_id=audit_session_id,
+                total_urls=max(1, found),
+                completed_urls=0,
+                current_activity=activity,
+                scan_type=SCAN_TYPE_DEEP,
+                discovery_in_progress=True,
+                discovered_urls=url_list or [target_url],
+                discovery_source="cdp_bfs",
+            )
+
         service = AuditOrchestrator()
         audit_type_val = getattr(request, "audit_type", None) or "launch"
         discovery_mode = (
@@ -69,7 +111,15 @@ class DeepScanService:
         # Feature-flagged default: CDP rendered BFS when enabled + nodriver.
         # Explicit AUDIT_DEEP_CDP_DISCOVERY=false keeps legacy HTTP/sitemap crawler.
         urls_for_audit = None
-        audit_depth = "all"
+        from core.audit.depth_limits import (
+            normalize_audit_depth,
+            parse_audit_depth_to_limit,
+        )
+
+        req_depth = normalize_audit_depth(getattr(request, "audit_depth", None) or "all")
+        # Deep Scan defaults to full-site ("all") when the request still says single.
+        audit_depth = "all" if req_depth == "single" else req_depth
+        requested_page_target = parse_audit_depth_to_limit(audit_depth)
         discovery_source = "legacy_http_crawler"
 
         from core.audit.deep_scan.cdp_bfs_crawler import (
@@ -113,6 +163,8 @@ class DeepScanService:
                     target_url,
                     audit_session_id=audit_session_id,
                     seed_urls=frontier_seeds or None,
+                    requested_page_target=requested_page_target,
+                    progress_callback=_on_discovery_progress,
                 )
                 if discovery.urls:
                     reconciled = reconcile_inventory(
@@ -126,6 +178,9 @@ class DeepScanService:
                     urls_for_audit = reconciled.urls
                     reconciliation_meta = reconciled.as_metadata()
                     reconciliation_meta.update(discovery.as_metadata())
+                    reconciliation_meta["requested_page_target"] = int(
+                        requested_page_target
+                    )
                     reconciliation_meta["inventory_cache"] = {
                         "hit": cache_lookup.hit,
                         "seeded_urls": len(cache_lookup.seed_urls),
@@ -148,6 +203,17 @@ class DeepScanService:
                         excluded_urls=discovery.excluded,
                         discovery_source=discovery_source,
                     )
+                    stamp_live_progress_counters(
+                        audit_id=audit_id,
+                        audit_session_id=audit_session_id,
+                        total_urls=len(urls_for_audit),
+                        completed_urls=0,
+                        current_activity=f"Discovery complete — {len(urls_for_audit)} pages queued",
+                        scan_type=SCAN_TYPE_DEEP,
+                        discovery_in_progress=False,
+                        discovered_urls=list(urls_for_audit),
+                        discovery_source=discovery_source,
+                    )
                     logger.info(
                         "Deep Scan using CDP BFS discovery: %s URL(s) frontier_empty=%s",
                         len(urls_for_audit),
@@ -159,6 +225,17 @@ class DeepScanService:
                 )
                 urls_for_audit = None
                 discovery_source = "legacy_http_crawler_fallback"
+                stamp_live_progress_counters(
+                    audit_id=audit_id,
+                    audit_session_id=audit_session_id,
+                    total_urls=1,
+                    completed_urls=0,
+                    current_activity="Discovering URLs (legacy crawler)…",
+                    scan_type=SCAN_TYPE_DEEP,
+                    discovery_in_progress=True,
+                    discovered_urls=[target_url],
+                    discovery_source=discovery_source,
+                )
 
         # Phase 4: durable Celery cutover when enabled — enqueue and return.
         # Legacy in-process orchestrator remains the fallback.
@@ -187,6 +264,7 @@ class DeepScanService:
                     platforms=[str(audit_type_val)],
                     interaction_scope=interaction_scope,
                     journeys=journeys or None,
+                    requested_page_target=requested_page_target,
                 )
                 durable_meta = {
                     "durable_orchestration": True,
@@ -246,6 +324,7 @@ class DeepScanService:
             interaction_scope=interaction_scope,
             show_infrastructure_issues=show_infrastructure_issues,
             discovery_mode=discovery_mode,
+            persist_final_scenarios=False,
         )
 
         if journeys:
@@ -348,8 +427,26 @@ class DeepScanService:
                     technical["cdp_discovered_url_count"] = discovered_count
                 if reconciliation_meta:
                     technical["inventory_reconciliation"] = reconciliation_meta
-                if durable_meta:
-                    technical["durable_orchestration"] = durable_meta
+                    if "inventory_truncated" in reconciliation_meta:
+                        technical["inventory_truncated"] = bool(
+                            reconciliation_meta.get("inventory_truncated")
+                        )
+                    if reconciliation_meta.get("discovery_max_pages") is not None:
+                        technical["discovery_max_pages"] = int(
+                            reconciliation_meta["discovery_max_pages"]
+                        )
+                    if reconciliation_meta.get("requested_page_target") is not None:
+                        technical["requested_page_target"] = int(
+                            reconciliation_meta["requested_page_target"]
+                        )
+                if durable_meta and durable_meta.get("durable_orchestration"):
+                    technical["durable_orchestration"] = True
+                    task_id = durable_meta.get("celery_task_id")
+                    if task_id:
+                        technical["celery_task_id"] = task_id
+                    mode = durable_meta.get("mode")
+                    if mode:
+                        technical["mode"] = mode
                 if discovery_ledger_meta:
                     technical["discovery_ledger"] = discovery_ledger_meta
                 audit.technical_details = technical
@@ -362,6 +459,18 @@ class DeepScanService:
                     evidence["bfs_frontier_empty"] = bool(
                         reconciliation_meta.get("bfs_frontier_empty")
                     )
+                    if "inventory_truncated" in reconciliation_meta:
+                        evidence["inventory_truncated"] = bool(
+                            reconciliation_meta.get("inventory_truncated")
+                        )
+                    if reconciliation_meta.get("discovery_max_pages") is not None:
+                        evidence["discovery_max_pages"] = int(
+                            reconciliation_meta["discovery_max_pages"]
+                        )
+                    if reconciliation_meta.get("requested_page_target") is not None:
+                        evidence["requested_page_target"] = int(
+                            reconciliation_meta["requested_page_target"]
+                        )
                 audit.evidence_summary = evidence
                 flag_modified(audit, "evidence_summary")
                 session.add(audit)

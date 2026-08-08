@@ -42,6 +42,58 @@ def _headless_enabled() -> bool:
     )
 
 
+def _checkout_timeout_s() -> float:
+    try:
+        from env_defaults import env_audit_browser_checkout_timeout_s
+
+        return float(env_audit_browser_checkout_timeout_s())
+    except Exception:
+        return 120.0
+
+
+def _teardown_timeout_s() -> float:
+    try:
+        from env_defaults import env_audit_browser_teardown_timeout_s
+
+        return float(env_audit_browser_teardown_timeout_s())
+    except Exception:
+        return 10.0
+
+
+def _browser_pid(browser: Any) -> Optional[int]:
+    process = getattr(browser, "_process", None)
+    if process is None:
+        return None
+    try:
+        pid = getattr(process, "pid", None)
+        return int(pid) if pid is not None else None
+    except Exception:
+        return None
+
+
+def _force_kill_browser(browser: Any) -> None:
+    """Best-effort kill of the Chromium child after a wedged aclose()."""
+    process = getattr(browser, "_process", None)
+    if process is None:
+        return
+    for method_name in ("kill", "terminate"):
+        method = getattr(process, method_name, None)
+        if not callable(method):
+            continue
+        try:
+            method()
+            return
+        except Exception:
+            continue
+    pid = _browser_pid(browser)
+    if pid is None:
+        return
+    try:
+        os.kill(pid, 9)
+    except Exception:
+        logger.warning("Failed to force-kill Chromium pid=%s", pid)
+
+
 @dataclass
 class NodriverBrowserLease:
     """Handle returned by checkout(); must be passed to checkin()."""
@@ -49,6 +101,7 @@ class NodriverBrowserLease:
     browser: Any
     loop_id: int
     lease_id: int
+    chromium_pid: Optional[int] = None
 
 
 class NodriverBrowserPool:
@@ -64,6 +117,7 @@ class NodriverBrowserPool:
         self._active: Dict[int, Any] = {}
         # Process-wide slot cap (works across event-loop threads).
         self._slots = threading.BoundedSemaphore(_max_concurrent_browsers())
+        self._max_slots = _max_concurrent_browsers()
 
     @classmethod
     def get(cls) -> "NodriverBrowserPool":
@@ -82,6 +136,15 @@ class NodriverBrowserPool:
     @staticmethod
     def _loop_id() -> int:
         return id(asyncio.get_running_loop())
+
+    def pool_diagnostics(self) -> Dict[str, Any]:
+        with self._thread_lock:
+            active = len(self._active)
+        return {
+            "active_leases": active,
+            "max_slots": int(self._max_slots),
+            "available_estimate": max(0, int(self._max_slots) - active),
+        }
 
     async def _launch_browser(self) -> Any:
         import nodriver as uc
@@ -111,20 +174,43 @@ class NodriverBrowserPool:
     async def _teardown_browser(self, browser: Any) -> None:
         if browser is None:
             return
-        await asyncio.gather(browser.aclose(), return_exceptions=True)
-        process = getattr(browser, "_process", None)
-        if process is not None and getattr(process, "returncode", None) is None:
-            try:
-                process.terminate()
-            except Exception:
-                pass
-        await asyncio.sleep(0.05)
+        timeout_s = max(0.5, _teardown_timeout_s())
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(browser.aclose(), return_exceptions=True),
+                timeout=timeout_s,
+            )
+        except asyncio.TimeoutError:
+            pid = _browser_pid(browser)
+            logger.warning(
+                "browser.aclose timed out after %.1fs; force-killing Chromium pid=%s",
+                timeout_s,
+                pid,
+            )
+            _force_kill_browser(browser)
+        finally:
+            # Ensure process is not left running even if aclose partially succeeded.
+            process = getattr(browser, "_process", None)
+            if process is not None and getattr(process, "returncode", None) is None:
+                try:
+                    process.terminate()
+                except Exception:
+                    _force_kill_browser(browser)
+            await asyncio.sleep(0.05)
 
     async def checkout(self) -> NodriverBrowserLease:
-        """Start a dedicated Chromium for this lease (blocks if at max browsers)."""
+        """Start a dedicated Chromium for this lease (bounded wait if at max browsers)."""
+        from core.audit.cdp_slice.waits import BrowserPoolExhausted
+
         loop_id = self._loop_id()
-        # Acquire a process slot without blocking the event loop.
-        await asyncio.to_thread(self._slots.acquire)
+        timeout_s = max(0.5, _checkout_timeout_s())
+        # Acquire a process slot without blocking the event loop; fail if budget expires.
+        acquired = await asyncio.to_thread(self._slots.acquire, True, timeout_s)
+        if not acquired:
+            raise BrowserPoolExhausted(
+                timeout_s,
+                diagnostics=self.pool_diagnostics(),
+            )
         browser: Any = None
         try:
             browser = await self._launch_browser()
@@ -136,6 +222,7 @@ class NodriverBrowserPool:
                 browser=browser,
                 loop_id=loop_id,
                 lease_id=lease_id,
+                chromium_pid=_browser_pid(browser),
             )
         except Exception:
             if browser is not None:

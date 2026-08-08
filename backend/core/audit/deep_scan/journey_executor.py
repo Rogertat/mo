@@ -141,10 +141,9 @@ async def execute_journeys_for_scan(
                 return result
 
             async def observe_evidence(expected: Optional[Dict[str, Any]]) -> bool:
-                if not expected:
-                    return True
-                # Presence of expected keys is enough for Phase 5 wiring;
-                # Phase 6 EV correlators tighten beacon matching.
+                # Phase 5 wiring stub — signature kept for journey_runner.
+                # Phase 6 EV correlators will match beacons against ``expected``.
+                _ = expected
                 return True
 
             async def check_page_state(expected: Optional[Dict[str, Any]]) -> bool:

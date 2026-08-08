@@ -19,12 +19,16 @@ def reset_logging_state():
         handler.close()
     logging.disable(logging.NOTSET)
     logging_config._current_run_log_path = None
+    logging_config._current_celery_log_path = None
+    logging_config._celery_file_handler = None
     yield
     for handler in root.handlers[:]:
         root.removeHandler(handler)
         handler.close()
     logging.disable(logging.NOTSET)
     logging_config._current_run_log_path = None
+    logging_config._current_celery_log_path = None
+    logging_config._celery_file_handler = None
 
 
 @pytest.fixture
@@ -173,3 +177,51 @@ def test_crawl_and_auto_heal_dirs_live_under_main(temp_logs_dir):
     assert adobe_heal.resolve() == (temp_logs_dir / "logs" / "main" / "adobe_heal" / "deploy").resolve()
     assert gtm_heal.resolve() == (temp_logs_dir / "logs" / "main" / "gtm_heal" / "rollback").resolve()
     assert aep_heal.resolve() == (temp_logs_dir / "logs" / "main" / "aep_heal" / "deploy").resolve()
+
+
+def test_ensure_platform_log_folders_creates_crawl_and_heal_tree(temp_logs_dir, monkeypatch):
+    monkeypatch.setenv("ENABLE_LOGS", "true")
+    logging_config.setup_application_logging()
+    main = temp_logs_dir / "logs" / "main"
+    for crawl in ("adobe_crawl", "gtm_crawl", "aep_crawl"):
+        assert (main / crawl).is_dir()
+    for heal in ("adobe_heal", "gtm_heal", "aep_heal"):
+        assert (main / heal / "deploy").is_dir()
+        assert (main / heal / "rollback").is_dir()
+
+
+def test_celery_logging_disabled_by_default(monkeypatch):
+    monkeypatch.delenv("ENABLE_CELERY_LOGS", raising=False)
+    assert logging_config.is_celery_logging_enabled() is False
+
+
+@pytest.mark.parametrize("value", ["true", "1", "yes"])
+def test_celery_logging_truthy_values(monkeypatch, value):
+    monkeypatch.setenv("ENABLE_CELERY_LOGS", value)
+    assert logging_config.is_celery_logging_enabled() is True
+
+
+def test_celery_logging_disabled_creates_no_file(temp_logs_dir, monkeypatch):
+    monkeypatch.setenv("ENABLE_CELERY_LOGS", "false")
+    path = logging_config.attach_celery_file_handler(logging.getLogger("celery.test"))
+    assert path is None
+    assert logging_config.get_current_celery_log_path() is None
+    assert not (temp_logs_dir / "logs" / "celery").exists()
+
+
+def test_celery_logging_enabled_writes_under_logs_celery(temp_logs_dir, monkeypatch):
+    monkeypatch.setenv("ENABLE_CELERY_LOGS", "true")
+    logger = logging.getLogger("celery.test")
+    path = logging_config.attach_celery_file_handler(logger)
+    assert path is not None
+    assert path.parent.name == "celery"
+    assert path.name.startswith("celery_")
+    assert path.exists()
+
+    logger.info("page worker ready")
+    content = path.read_text(encoding="utf-8")
+    assert "page worker ready" in content
+
+    # Idempotent: second attach reuses the same handler/file
+    again = logging_config.attach_celery_file_handler(logging.getLogger("celery.task"))
+    assert again == path

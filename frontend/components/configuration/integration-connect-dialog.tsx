@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { asString } from "@/lib/as-string"
 import {
   Select,
   SelectContent,
@@ -33,7 +34,7 @@ function validateRequiredFields(
     if (!field.key || !field.required || field.type === "section") continue
     const val = values[field.key]
     if (typeof val === "boolean") continue
-    if (!String(val ?? "").trim()) missing.push(field.label || field.key)
+    if (!asString(val)) missing.push(field.label || field.key)
   }
   return missing
 }
@@ -66,7 +67,7 @@ function IntegrationField({
   const id = `integration-field-${field.key}`
   const spanClass = field.colSpan === 2 ? "col-span-2" : ""
   const passwordPlaceholder = isSecretSaved
-    ? field.savedPlaceholder || "Saved — enter only to change"
+    ? field.savedPlaceholder ?? "Saved — enter only to change"
     : field.placeholder
 
   if (field.type === "switch") {
@@ -93,7 +94,7 @@ function IntegrationField({
 
   if (field.type === "select") {
     const options = field.options ?? []
-    const stringValue = value ? String(value) : ""
+    const stringValue = value ? asString(value) : ""
     return (
       <div className={`flex flex-col gap-1.5 ${spanClass}`}>
         <Label htmlFor={id} className="text-[11px] uppercase text-muted-foreground">
@@ -110,11 +111,11 @@ function IntegrationField({
           />
         ) : (
           <Select
-            value={stringValue || undefined}
+            value={stringValue ?? undefined}
             onValueChange={(next) => onChange(field.key!, next)}
           >
             <SelectTrigger id={id} className="h-9 bg-muted/40 text-xs">
-              <SelectValue placeholder={field.placeholder || "Select…"} />
+              <SelectValue placeholder={field.placeholder ?? "Select…"} />
             </SelectTrigger>
             <SelectContent>
               {options.map((opt) => (
@@ -214,11 +215,11 @@ export function IntegrationConnectDialog({
 
   useEffect(() => {
     if (!open) return
-    const { savedSecrets: _saved, ...rest } = initialValues || {}
+    const { savedSecrets: _saved, ...rest } = initialValues ?? {}
     const next: Record<string, string | boolean> = { ...defaults }
     for (const [k, v] of Object.entries(rest)) {
       if (typeof v === "boolean" || typeof v === "string") next[k] = v
-      else if (v != null) next[k] = String(v)
+      else if (v != null) next[k] = asString(v)
     }
     setValues(next)
   }, [open, defaults, initialValues])
@@ -237,7 +238,7 @@ export function IntegrationConnectDialog({
     for (const [key, val] of Object.entries(values)) {
       if (typeof val === "boolean") payload[key] = val
       else {
-        const trimmed = String(val ?? "").trim()
+        const trimmed = asString(val)
         if (trimmed) payload[key] = trimmed
       }
     }
@@ -292,7 +293,7 @@ export function IntegrationConnectDialog({
               disabled={isSubmitting}
               type="button"
             >
-              {isSubmitting ? "Working…" : formConfig.submitLabel || "Connect & Save"}
+              {isSubmitting ? "Working…" : formConfig.submitLabel ?? "Connect & Save"}
             </Button>
             {isConnected ? (
               <Button

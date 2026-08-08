@@ -108,7 +108,9 @@ export function TagScanSummary({
             variant="outline"
             className="border-amber-300 bg-white text-amber-950 hover:bg-amber-100"
             disabled={savingDraftBlueprint}
-            onClick={() => void onSaveDraftBlueprint()}
+            onClick={() => {
+              Promise.resolve(onSaveDraftBlueprint()).catch(() => {})
+            }}
           >
             {savingDraftBlueprint
               ? "Saving draft…"

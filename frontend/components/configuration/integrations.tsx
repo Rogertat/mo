@@ -187,7 +187,7 @@ export function Integrations({
     for (const k of keys) {
       const d = MARKETING_INTEGRATION_DEFS[k]
       if (!d) continue
-      const status = connectedByIntegration.get(k) || "connected"
+      const status = connectedByIntegration.get(k) ?? "connected"
       const lastUpdated = connectionsMetaByIntegration.get(k)?.lastUpdated ?? null
       rows.push({
         key: k,
@@ -222,7 +222,7 @@ export function Integrations({
 
   useEffect(() => {
     if (view === "connected") {
-      void refreshConnectionState()
+      refreshConnectionState().catch(() => {})
     }
   }, [view, refreshConnectionState])
 

@@ -1233,14 +1233,14 @@ class LaunchDeployClient:
             return {
                 "status": "configured",
                 "platform": "launch",
-                "auth": "bearer",
+                "auth_mode": "bearer",
                 "access_token": creds.get("access_token") or creds.get("bearer_token"),
                 "client": self,
             }
         return {
             "status": "configured",
             "platform": "launch",
-            "auth": "client_credentials",
+            "auth_mode": "client_credentials",
             "credentials": {
                 k: creds.get(k)
                 for k in (

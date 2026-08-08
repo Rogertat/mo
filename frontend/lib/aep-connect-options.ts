@@ -1,3 +1,4 @@
+import { asString } from "@/lib/as-string"
 /** Parse + label helpers for the AEP connect-form auto-fetched dropdowns
  * (property environments, property-bound datastreams from Web SDK extension).
  * Backed by POST /api/adobe/reactor/properties/{id}/aep-setup. */
@@ -23,10 +24,6 @@ export type AepSetupResult = {
   websdkInstalled: boolean
   instanceName: string
   propertyDatastreams: AepPropertyDatastream[]
-}
-
-function asString(value: unknown): string {
-  return value == null ? "" : String(value).trim()
 }
 
 export function parseAepSandboxesResponse(res: unknown): AepSandboxesResult {
@@ -155,8 +152,8 @@ export function parseAepSetupResponse(res: unknown): AepSetupResult {
 /** "development — launch-abc-development.min.js" (the archive is how users recognize
  * the environment their site's snippet loads). */
 export function environmentOptionLabel(env: AepEnvironmentOption): string {
-  const detail = env.archive || env.name
-  return detail ? `${env.stage || "environment"} — ${detail}` : env.stage || env.id
+  const detail = env.archive ?? env.name
+  return detail ? `${env.stage ?? "environment"} — ${detail}` : env.stage ?? env.id
 }
 
 export function datastreamOptionLabel(d: AepDatastreamOption): string {
@@ -276,14 +273,14 @@ export function resolvePropertyDatastreamForEnvironment(
   propertyDatastreams: AepPropertyDatastream[]
 ): string {
   if (!propertyDatastreams.length) return ""
-  const stage = (environment?.stage || "").trim().toLowerCase()
+  const stage = (environment?.stage ?? "").trim().toLowerCase()
   if (stage) {
     const scoped = propertyDatastreams.find((d) => d.scope === stage)
     if (scoped?.id) return scoped.id
   }
   const production = propertyDatastreams.find((d) => d.scope === "production")
   if (production?.id) return production.id
-  return propertyDatastreams[0]?.id || ""
+  return propertyDatastreams[0]?.id ?? ""
 }
 
 export function schemaOptionLabel(schema: AepSchemaOption): string {
@@ -299,5 +296,5 @@ export function schemaVersionForId(
   schemaId: string
 ): string {
   const match = schemas.find((s) => s.id === schemaId)
-  return match?.version || "1.0"
+  return match?.version ?? "1.0"
 }

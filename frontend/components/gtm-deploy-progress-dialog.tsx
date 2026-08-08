@@ -67,7 +67,7 @@ function isValidCompletedStatus(
 function normalizeDeployErrorText(raw: string): string {
   const text = raw.trim()
   const httpPrefix = text.match(/^\d{3}:\s*(.+)$/)
-  return httpPrefix?.[1]?.trim() || text
+  return httpPrefix?.[1]?.trim() ?? text
 }
 
 function formatDeployErrorForDisplay(raw: string): string {
@@ -93,14 +93,14 @@ function extractDeployFailureMessage(
     return formatDeployErrorForDisplay(response.error)
   }
 
-  const stepError = [...(response.steps || [])]
+  const stepError = [...(response.steps ?? [])]
     .reverse()
     .find((step) => step.status === "error" && step.error?.trim())
   if (stepError?.error) {
     return formatDeployErrorForDisplay(stepError.error)
   }
 
-  const logError = [...(response.logs || [])]
+  const logError = [...(response.logs ?? [])]
     .reverse()
     .find((entry) => entry.level === "ERROR" && entry.message?.trim())
   if (logError?.message) {
@@ -153,7 +153,7 @@ function buildNoChangesExplanation(result: LibraryBuildStepResult): string {
 function extractLibraryBuildSkipMessage(
   response: ImplementationStatus
 ): string | null {
-  const libraryStep = (response.steps || []).find(
+  const libraryStep = (response.steps ?? []).find(
     (step) =>
       step.id === "library_build" ||
       step.name?.toLowerCase().includes("library build")
@@ -168,7 +168,7 @@ function isDeployFailed(response: ImplementationStatus): boolean {
     return true
   }
 
-  const steps = response.steps || []
+  const steps = response.steps ?? []
   const hasStepError = steps.some((step) => step.status === "error")
   const hasRunningStep = steps.some((step) => step.status === "running")
   return hasStepError && !hasRunningStep && response.status !== "completed"

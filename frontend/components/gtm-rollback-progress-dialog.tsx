@@ -210,7 +210,7 @@ export function GtmRollbackProgressDialog({
       progress,
       done: phase === "success",
       failed: phase === "error",
-      error: error || null,
+      error: error ?? null,
     })
   }, [phase, progress, error])
 

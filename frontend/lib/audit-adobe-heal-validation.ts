@@ -1,3 +1,4 @@
+import { asString, firstString } from "@/lib/as-string"
 import {
   collectMetricDataLayerPaths,
   listAdobeDeployReadyGoalMetrics,
@@ -122,11 +123,11 @@ const AUTO_HEAL_DEPLOY_PLATFORMS = new Set(["adobe_launch", "gtm", "aep_websdk"]
 
 /** GTM / Launch / AEP heal generates rules from blueprint + heal rows — no Define Goals gate. */
 export function isAutoHealDeployPlatform(platform: HealDeployPlatform | undefined): boolean {
-  return AUTO_HEAL_DEPLOY_PLATFORMS.has(String(platform || "").trim().toLowerCase())
+  return AUTO_HEAL_DEPLOY_PLATFORMS.has(asString(platform).toLowerCase())
 }
 
 function platformHealLabel(platform: HealDeployPlatform | undefined): string {
-  const normalized = String(platform || "adobe_launch").trim().toLowerCase()
+  const normalized = String(platform ?? "adobe_launch").trim().toLowerCase()
   if (normalized === "gtm") return "GTM"
   if (normalized === "aep_websdk") return "AEP Web SDK"
   return "Adobe Launch"
@@ -162,7 +163,7 @@ function platformScriptPresenceConfig(platform: HealDeployPlatform | undefined):
   okMessage: string
   failMessage: string
 } {
-  const normalized = String(platform || "adobe_launch").trim().toLowerCase()
+  const normalized = String(platform ?? "adobe_launch").trim().toLowerCase()
   if (normalized === "gtm") {
     return {
       scenarioIds: GTM_PRESENCE_SCENARIO_IDS,
@@ -245,21 +246,19 @@ export function collectWeakSelectorWarnings(rows: AdobeHealValidationRow[]): str
   const warnings: string[] = []
   const seen = new Set<string>()
   for (const row of rows) {
-    const filterKey = String(
-      (row as Record<string, unknown>).interaction_filter_key || ""
-    )
+    const filterKey = asString((row as Record<string, unknown>).interaction_filter_key)
       .trim()
       .toLowerCase()
     if (FAMILY_SELECTOR_FILTER_KEYS.has(filterKey)) continue
     const meta = readRowElementMeta(row)
     const unique = meta.selector_unique
-    const source = String(meta.selector_source || "")
+    const source = asString(meta.selector_source)
       .trim()
       .toLowerCase()
     const isWeak = unique === false || source === "position"
     if (!isWeak) continue
-    const selector = String(meta.selector || "").trim()
-    const key = `${row.scenario_id || ""}|${selector}`
+    const selector = asString(meta.selector)
+    const key = `${row.scenario_id ?? ""}|${selector}`
     if (seen.has(key)) continue
     seen.add(key)
     const label = selector ? ` (${selector})` : ""
@@ -274,7 +273,7 @@ const FORM_INTERACTION_TYPES = new Set(["Form"])
 const CLICK_INTERACTION_TYPES = new Set(["Click"])
 
 function normalizeStatus(status: string | undefined): string {
-  return String(status || "").trim().toUpperCase()
+  return asString(status).toUpperCase()
 }
 
 function rowHasAdobeDataLayerPushes(row: AdobeHealValidationRow): boolean {
@@ -307,10 +306,7 @@ function rowsHaveGa4OnlyBeacons(rows: AdobeHealValidationRow[]): boolean {
       const beacons = (observed as Record<string, unknown>).beacons
       if (!Array.isArray(beacons)) continue
       for (const beacon of beacons) {
-        const url = String(
-          (beacon as Record<string, unknown>)?.url ||
-            (typeof beacon === "string" ? beacon : "")
-        ).toLowerCase()
+        const url = firstString((beacon as Record<string, unknown>)?.url, (typeof beacon === "string" ? beacon : "")).toLowerCase()
         if (url.includes("google-analytics.com/g/collect")) {
           sawGa4 = true
         }
@@ -345,10 +341,10 @@ function collectUrlsForHeal(
     return [healUrl]
   }
   const fromRows = rows
-    .map((r) => String((r as { source_url?: string }).source_url || "").trim())
+    .map((r) => asString((r as { source_url?: string }).source_url))
     .filter(Boolean)
   if (fromRows.length) return Array.from(new Set(fromRows))
-  return urlGroups.map((g) => String(g.url || "").trim()).filter(Boolean)
+  return urlGroups.map((g) => asString(g.url)).filter(Boolean)
 }
 
 function findScenarioOnUrls(
@@ -360,12 +356,12 @@ function findScenarioOnUrls(
   const matches: Array<{ url: string; scenarioId: string; status: string }> = []
 
   urlGroups.forEach((group) => {
-    const groupUrl = String(group.url || "").trim()
+    const groupUrl = asString(group.url)
     if (!groupUrl || (urlSet.size > 0 && !urlSet.has(groupUrl))) return
 
-    ;(group.allCategories || []).forEach((cat) => {
-      ;(cat.iterations || []).forEach((iter) => {
-        const scenarioId = String(iter.scenario_id || "").toLowerCase()
+    ;(group.allCategories ?? []).forEach((cat) => {
+      ;(cat.iterations ?? []).forEach((iter) => {
+        const scenarioId = asString(iter.scenario_id).toLowerCase()
         if (!scenarioIds.has(scenarioId)) return
         matches.push({
           url: groupUrl,
@@ -483,7 +479,7 @@ function checkDataLayerValuesDefined(
 
   if (!goalsAvailable) {
     const hasErrorPageHeal = rows.some(
-      (row) => String(row.scenario_id || "").trim().toLowerCase() === "page404_error_tagging"
+      (row) => asString(row.scenario_id).toLowerCase() === "page404_error_tagging"
     )
     if (healRowsHaveAdobeDataLayerEvidence(rows)) {
       return {
@@ -777,7 +773,7 @@ function checkInjectEventApproved(
 }
 
 function detailsIndicateZeroInteractionAttempts(row: AdobeHealValidationRow): boolean {
-  const blob = [row.details, row.recommendation, ...(row.evidence || [])]
+  const blob = [row.details, row.recommendation, ...(row.evidence ?? [])]
     .filter(Boolean)
     .join(" ")
     .toLowerCase()
@@ -795,7 +791,7 @@ function detailsIndicateZeroInteractionAttempts(row: AdobeHealValidationRow): bo
 }
 
 function rowIndicatesMissingOnPageElements(row: AdobeHealValidationRow): boolean {
-  const scenarioId = String(row.scenario_id || "").trim()
+  const scenarioId = asString(row.scenario_id)
   if (!MISSING_ON_PAGE_INTERACTION_SCENARIO_IDS.has(scenarioId)) {
     return false
   }
@@ -909,7 +905,7 @@ export function validateAdobeHealPrerequisites(input: {
   deployPlatform?: HealDeployPlatform
 }): AdobeHealValidationResult {
   const urls = collectUrlsForHeal(input.healUrl, input.rows, input.urlGroups)
-  const scenarioIds = input.scenarioIds || []
+  const scenarioIds = input.scenarioIds ?? []
   const goalsConfigured = input.goalsConfigured === true
   const goalsAutoSelectable = input.goalsAutoSelectable === true
   const defineGoalsContractConfirmed = input.defineGoalsContractConfirmed === true
@@ -1012,7 +1008,7 @@ export function resolveAdobeDefineGoalsContractConfirmed(input: {
   pendingHealConfirmed?: boolean
   validation: AdobeHealValidationResult | null | undefined
 }): boolean {
-  const platform = String(input.deployPlatform || "").trim().toLowerCase()
+  const platform = asString(input.deployPlatform).toLowerCase()
   if (!AUTO_HEAL_DEPLOY_PLATFORMS.has(platform)) return false
   if (input.pendingHealConfirmed === true) return true
   if (input.goalsConfigured) return true

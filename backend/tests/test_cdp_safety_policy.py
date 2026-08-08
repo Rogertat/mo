@@ -23,21 +23,30 @@ def test_safety_policy_blocks_logout():
     assert "logout" in decision.reason
 
 
-def test_safety_policy_blocks_mailto_and_tel():
+def test_safety_policy_allows_mailto_and_tel():
+    """Phone/email links are exercised so click_phone / mailto tracking can be audited."""
     mailto = classify_cdp_interaction_safety(
         filter_key="text_link",
         action="click",
-        control={"tag": "a", "href": "mailto:test@example.com"},
+        control={"tag": "a", "href": "mailto:test@example.com", "text": "Email us"},
     )
     tel = classify_cdp_interaction_safety(
         filter_key="click_phone",
         action="click",
-        control={"tag": "a", "href": "tel:+123456789"},
+        control={"tag": "a", "href": "tel:+123456789", "text": "Call us"},
     )
-    assert mailto.allowed is False
-    assert tel.allowed is False
-    assert "blocked href scheme" in mailto.reason
-    assert "blocked href scheme" in tel.reason
+    assert mailto.allowed is True
+    assert tel.allowed is True
+
+
+def test_safety_policy_blocks_javascript_href():
+    decision = classify_cdp_interaction_safety(
+        filter_key="text_link",
+        action="click",
+        control={"tag": "a", "href": "javascript:void(0)", "text": "Go"},
+    )
+    assert decision.allowed is False
+    assert "blocked href scheme" in decision.reason
 
 
 def test_safety_policy_blocks_checkout_and_download():

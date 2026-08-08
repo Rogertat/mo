@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Fixture — CMS-like WordPress markup</title>
+  <meta name="fixture-id" content="page_cms_like" />
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; }
+    .site-header { padding: 1rem 1.5rem; background: #f5f5f5; }
+    .primary-menu { list-style: none; display: flex; gap: 1rem; margin: 0; padding: 0; }
+    .menu-item a { text-decoration: none; color: #111; }
+    .wp-block-button__link {
+      display: inline-block; padding: 0.6rem 1.2rem; background: #0a5; color: #fff;
+    }
+    .elementor-widget-wrap { padding: 2rem 1.5rem; }
+    #cky-consent {
+      position: fixed; inset: auto 0 0 0; padding: 16px; background: #111; color: #fff;
+      display: flex; gap: 12px; align-items: center; justify-content: space-between; z-index: 9999;
+    }
+    #cky-consent[hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <ul class="primary-menu menu dropdown-menu">
+      <li class="menu-item menu-item-type-custom menu-item-has-children">
+        <a class="menu-link" href="/about">About</a>
+      </li>
+      <li class="menu-item menu-item-type-custom">
+        <a id="cta-cms" class="wp-block-button__link elementor-button" href="/page_post_beacon.html">Get Started</a>
+      </li>
+    </ul>
+  </header>
+
+  <main class="elementor-widget-wrap wp-block-group">
+    <h1>CMS-like page</h1>
+    <p>Plugin CMP overlay + delayed post-consent page-view beacon (~2500ms).</p>
+    <pre id="status">waiting-consent</pre>
+  </main>
+
+  <div id="cky-consent" class="cky-consent-container" role="dialog" aria-label="Cookie consent">
+    <span>This WordPress site uses cookies.</span>
+    <button id="cky-btn-accept" class="cky-btn-accept" type="button">Accept</button>
+  </div>
+
+  <script>
+    (function () {
+      // CookieYes-like global for detect_cmp vendor probe.
+      window.cookieyes = { open: function () {} };
+
+      var BASE = "https://example.com/b/ss/examplersid/1/JS-2.22.0";
+      var accepted = false;
+      var DELAY_MS = 2500;
+      window.__fixtureConsent = { cmp_detected: true, vendor: "CookieYes", accepted: false };
+      window.__fixtureDelayMs = DELAY_MS;
+
+      function setStatus(msg) {
+        var el = document.getElementById("status");
+        if (el) el.textContent = msg;
+      }
+
+      function fireAnalytics() {
+        var url =
+          BASE +
+          "?AQB=1&ndh=1&pageName=cms%3Ahome&g=https%3A%2F%2Fexample.com%2F&AQE=1&_ts=" +
+          Date.now();
+        var img = new Image();
+        img.src = url;
+        setStatus("analytics-fired");
+      }
+
+      function acceptConsent(source) {
+        if (accepted) return;
+        accepted = true;
+        window.__fixtureConsent.accepted = true;
+        window.__fixtureConsent.accepted_via = source || "button";
+        var banner = document.getElementById("cky-consent");
+        if (banner) banner.hidden = true;
+        setStatus("accepted-waiting-delay");
+        // Delayed plugin tag; short waits miss it.
+        setTimeout(fireAnalytics, DELAY_MS);
+      }
+
+      document.getElementById("cky-btn-accept").addEventListener("click", function () {
+        acceptConsent("cky-btn-accept");
+      });
+      window.__fixtureAcceptConsent = acceptConsent;
+    })();
+  </script>
+</body>
+</html>

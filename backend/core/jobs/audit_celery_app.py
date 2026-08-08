@@ -17,20 +17,35 @@ from __future__ import annotations
 
 from celery import Celery
 from celery.schedules import schedule as celery_schedule
+from celery.signals import after_setup_logger, after_setup_task_logger
 
 # Load .env before reading broker / feature flags.
 from core.jobs.audit_task_config import (  # noqa: E402
     AUDIT_QUEUES,
     audit_broker_url,
     audit_result_backend,
+    audit_watchdog_interval_seconds,
     celery_eager_mode,
+    durable_orchestration_enabled,
     load_audit_task_limits,
     load_backend_dotenv,
     schedule_beat_enabled,
     schedule_beat_interval_seconds,
 )
+from monitoring.logging_config import attach_celery_file_handler  # noqa: E402
 
 load_backend_dotenv()
+
+
+@after_setup_logger.connect
+def _audit_celery_setup_logger(logger, **kwargs):
+    """Opt-in file logs under logs/celery/ (ENABLE_CELERY_LOGS, default false)."""
+    attach_celery_file_handler(logger)
+
+
+@after_setup_task_logger.connect
+def _audit_celery_setup_task_logger(logger, **kwargs):
+    attach_celery_file_handler(logger)
 
 _limits = load_audit_task_limits()
 
@@ -48,6 +63,12 @@ if schedule_beat_enabled():
         "schedule": celery_schedule(run_every=float(schedule_beat_interval_seconds())),
         "options": {"queue": "audit-orchestrator"},
     }
+if durable_orchestration_enabled():
+    _beat_schedule["audit-durable-watchdog"] = {
+        "task": "audit.watchdog",
+        "schedule": celery_schedule(run_every=float(audit_watchdog_interval_seconds())),
+        "options": {"queue": "audit-orchestrator"},
+    }
 
 audit_celery_app.conf.update(
     task_acks_late=True,
@@ -61,6 +82,7 @@ audit_celery_app.conf.update(
     task_create_missing_queues=True,
     task_routes={
         "audit.sweep_due_schedules": {"queue": "audit-orchestrator"},
+        "audit.watchdog": {"queue": "audit-orchestrator"},
         "audit.orchestrate_page_scan": {"queue": "audit-orchestrator"},
         "audit.orchestrate_deep_scan": {"queue": "audit-orchestrator"},
         "audit.discover_urls": {"queue": "audit-discovery"},
@@ -69,6 +91,10 @@ audit_celery_app.conf.update(
     },
     task_annotations={
         "audit.sweep_due_schedules": {
+            "soft_time_limit": 120,
+            "time_limit": 180,
+        },
+        "audit.watchdog": {
             "soft_time_limit": 120,
             "time_limit": 180,
         },

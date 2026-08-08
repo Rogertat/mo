@@ -10,6 +10,7 @@
 
 import { ApiClient } from "@/lib/api-config"
 import { getViteApprovalEnabledRaw } from "@/lib/approval-mode-vite-env"
+import { asString } from "@/lib/as-string"
 import {
   getStoredUserRole,
   isAdminRole,
@@ -24,7 +25,7 @@ let loadPromise: Promise<boolean> | null = null
 
 function parseBoolFlag(raw: unknown): boolean | null {
   if (raw == null) return null
-  const value = String(raw).trim().toLowerCase()
+  const value = asString(raw).toLowerCase()
   if (!value) return null
   if (value === "1" || value === "true" || value === "yes" || value === "on") return true
   if (value === "0" || value === "false" || value === "no" || value === "off") return false

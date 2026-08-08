@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, List, Tuple
 
+from core.constants.discovery import SITE_CTA_BUTTON_SELECTOR, SITE_CTA_LINK_SELECTOR
+
 
 @dataclass(frozen=True)
 class AepInteractionSpec:
@@ -19,9 +21,11 @@ class AepInteractionSpec:
 
 
 # action kinds handled by the AEP CDP runner
+# Specific click/nav keys are listed before button_click so they claim first.
+# Runner also re-orders via _CLAIM_PRIORITY_KEYS / _BROAD_CLAIM_LAST_KEYS.
+# Catalog is shared by AEP / Launch / GTM active slices (see launch_slice_keys).
 AEP_INTERACTION_SPECS: List[AepInteractionSpec] = [
-    # --- click / CTA ---
-    # click_to_top before button_click so back-to-top is claimed as its own interaction.
+    # --- click / CTA (specific before broad button_click) ---
     AepInteractionSpec(
         "click_to_top",
         "Click to top",
@@ -35,24 +39,6 @@ AEP_INTERACTION_SPECS: List[AepInteractionSpec] = [
         "[id*='scroll-top' i], [id*='scrollTop' i], "
         "[aria-label*='Back to top' i], [aria-label*='Scroll to top' i], "
         "[aria-label*='to top' i], [title*='Back to top' i], [title*='Scroll to top' i]",
-    ),
-    AepInteractionSpec(
-        "button_click",
-        "Button click",
-        "Click Interactions",
-        "click",
-        "button:not([disabled]), input[type='button']:not([disabled]), input[type='submit']:not([disabled]), "
-        "a[role='button'], [role='button'], a.btn, a.button, a.btn-primary, .btn:not(div):not(section)",
-    ),
-    AepInteractionSpec(
-        "text_link",
-        "Text link click",
-        "Click Interactions",
-        "click",
-        "main a[href]:not([href^='tel:']):not([href*='wa.me']):not([href^='javascript:']), "
-        "article a[href]:not([href^='tel:']):not([href*='wa.me']), "
-        "section a[href]:not([href^='tel:']):not([href*='wa.me']):not([href^='#']), "
-        "footer a[href]:not([href^='tel:']):not([href*='wa.me']):not([href^='javascript:'])",
     ),
     AepInteractionSpec(
         "logo_home",
@@ -80,6 +66,14 @@ AEP_INTERACTION_SPECS: List[AepInteractionSpec] = [
         "[class*='whatsapp' i] a, [class*='whatsapp' i] button",
     ),
     AepInteractionSpec(
+        "hero_banner",
+        "Hero banner",
+        "Media Interactions",
+        "click",
+        ".hero a, .hero button, [class*='hero'] a, [class*='banner'] a, .hero-cta, .banner-cta, "
+        "[class*='hero'] [role='button'], section.hero a, .jumbotron a",
+    ),
+    AepInteractionSpec(
         "card_click",
         "Card click",
         "Click Interactions",
@@ -94,6 +88,28 @@ AEP_INTERACTION_SPECS: List[AepInteractionSpec] = [
         "a:has(img), figure a, .image-link, img[onclick], a[href] img",
     ),
     AepInteractionSpec(
+        "text_link",
+        "Text link click",
+        "Click Interactions",
+        "click",
+        "main a[href]:not([href^='tel:']):not([href*='wa.me']):not([href^='javascript:']), "
+        "article a[href]:not([href^='tel:']):not([href*='wa.me']), "
+        "section a[href]:not([href^='tel:']):not([href*='wa.me']):not([href^='#']), "
+        "footer a[href]:not([href^='tel:']):not([href*='wa.me']):not([href^='javascript:']), "
+        # UOB DTM + Kauvery WP text/CTA links (sites without reliable landmark-only coverage)
+        f"{SITE_CTA_LINK_SELECTOR}",
+    ),
+    AepInteractionSpec(
+        "button_click",
+        "Button click",
+        "Click Interactions",
+        "click",
+        "button:not([disabled]), input[type='button']:not([disabled]), input[type='submit']:not([disabled]), "
+        "a[role='button'], [role='button'], a.btn, a.button, a.btn-primary, .btn:not(div):not(section), "
+        # Citi AEM + UOB DTM + Kauvery WP CTAs — shared AEP/Launch/GTM
+        f"{SITE_CTA_BUTTON_SELECTOR}",
+    ),
+    AepInteractionSpec(
         "popup",
         "Popup",
         "Popup & Overlay Interactions",
@@ -101,14 +117,6 @@ AEP_INTERACTION_SPECS: List[AepInteractionSpec] = [
         "[data-modal], [data-popup], [data-bs-toggle='modal'], [data-toggle='modal'], "
         "button[aria-haspopup='dialog'], [data-target*='modal' i], [href*='#modal' i], "
         "button[class*='modal' i], a[class*='popup' i]",
-    ),
-    AepInteractionSpec(
-        "hero_banner",
-        "Hero banner",
-        "Media Interactions",
-        "click",
-        ".hero a, .hero button, [class*='hero'] a, [class*='banner'] a, .hero-cta, .banner-cta, "
-        "[class*='hero'] [role='button'], section.hero a, .jumbotron a",
     ),
     # --- hover ---
     AepInteractionSpec(

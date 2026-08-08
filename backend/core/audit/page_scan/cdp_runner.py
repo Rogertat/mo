@@ -32,14 +32,20 @@ async def collect_page_via_cdp(
         }
 
     from core.audit.cdp_slice.runner import run_cdp_interaction_slice
+    from core.audit.cdp_slice.waits import PageBudgetExceeded, page_budget_exceeded_scenarios
 
     inventory: List[Dict[str, Any]] = []
-    scenarios = await run_cdp_interaction_slice(
-        url,
-        platform,
-        interaction_scope=interaction_scope,
-        inventory_sink=inventory,
-    )
+    try:
+        scenarios = await run_cdp_interaction_slice(
+            url,
+            platform,
+            interaction_scope=interaction_scope,
+            inventory_sink=inventory,
+        )
+    except PageBudgetExceeded as budget_exc:
+        scenarios = page_budget_exceeded_scenarios(
+            url, timeout_s=budget_exc.timeout_s, platform_id=platform
+        )
     # Collection success ≠ interaction accuracy. Scenario FAILs are accuracy gaps and
     # must not mark the URL as a failed page (that collapsed presence with accuracy and
     # tripped completeness "too_many_failed_urls" when any click mismatched).
@@ -55,6 +61,11 @@ async def collect_page_via_cdp(
     warn = [
         s for s in (scenarios or []) if str(s.get("status") or "").upper() == "WARN"
     ]
+    budget_hit = any(
+        str(s.get("blocked_reason") or "") == "page_budget_exceeded"
+        or str(s.get("scenario_id") or "") == "page_budget_exceeded"
+        for s in (scenarios or [])
+    )
     return {
         "ok": True,
         "mode": "cdp_slice",
@@ -66,6 +77,7 @@ async def collect_page_via_cdp(
         "warn_count": len(warn),
         "scenarios": list(scenarios or []),
         "inventory": list(inventory),
+        "blocked_reason": "page_budget_exceeded" if budget_hit else None,
     }
 
 
@@ -118,7 +130,8 @@ def persist_page_result_to_db(
                 error_message=error_message or None,
             )
     except Exception as exc:
-        logger.debug("page result DB persist skipped: %s", exc)
+        logger.error("page result DB persist FAILED audit_id=%s url=%s: %s", audit_id, url, exc)
+        raise
 
 
 def persist_page_collection_to_audit(
@@ -130,13 +143,18 @@ def persist_page_collection_to_audit(
     inventory: List[Dict[str, Any]],
     ok: bool = True,
 ) -> None:
-    """Stash page scenarios/inventory on technical_details for Phase 6 EV."""
+    """Persist one page's scenarios/inventory as an O(1) row upsert (Phase 12).
+
+    Does **not** rewrite the growing ``technical_details.page_collections`` blob.
+    Only lightweight URL-list metadata is updated on the audit row.
+    """
     if not audit_id:
         return
     try:
         from sqlalchemy.orm.attributes import flag_modified
         from sqlmodel import select
 
+        from core.audit.page_collections import upsert_page_collection
         from database import get_db_session
         from models import AnalyticsPresenceAuditDB
 
@@ -149,27 +167,29 @@ def persist_page_collection_to_audit(
                     )
                 ).first()
             if audit is None:
-                return
+                logger.error(
+                    "page collection persist failed: audit not found "
+                    "audit_id=%s session=%s",
+                    audit_id,
+                    audit_session_id,
+                )
+                raise RuntimeError(
+                    f"audit not found for page collection persist (id={audit_id})"
+                )
+
+            upsert_page_collection(
+                session,
+                audit_id=int(audit.id),
+                audit_session_id=str(audit_session_id or audit.audit_session_id or ""),
+                source_url=url,
+                scenarios=scenarios,
+                inventory=inventory,
+                ok=bool(ok),
+            )
+
+            # Lightweight URL bookkeeping only — never rewrite page_collections.
             technical = dict(audit.technical_details or {})
-            collections = dict(technical.get("page_collections") or {})
-            collections[url] = {
-                "url": url,
-                "scenarios": list(scenarios or []),
-                "inventory": list(inventory or []),
-                "ok": bool(ok),
-                "scenario_count": len(scenarios or []),
-                "failed_count": sum(
-                    1
-                    for s in (scenarios or [])
-                    if isinstance(s, dict) and str(s.get("status") or "").upper() == "FAIL"
-                ),
-                "passed_count": sum(
-                    1
-                    for s in (scenarios or [])
-                    if isinstance(s, dict) and str(s.get("status") or "").upper() == "PASS"
-                ),
-            }
-            technical["page_collections"] = collections
+            technical.pop("page_collections", None)
             requested = list(technical.get("requested_urls") or [])
             if url not in requested:
                 requested.append(url)
@@ -184,17 +204,19 @@ def persist_page_collection_to_audit(
                 if url not in failed:
                     failed.append(url)
                 technical["failed_urls"] = failed
-            all_inventory: List[Dict[str, Any]] = []
-            for entry in collections.values():
-                if isinstance(entry, dict):
-                    all_inventory.extend(list(entry.get("inventory") or []))
-            technical["discovered_interactions"] = all_inventory
+            technical["page_collections_storage"] = "audit_page_collections"
             audit.technical_details = technical
             flag_modified(audit, "technical_details")
             session.add(audit)
             session.commit()
     except Exception as exc:
-        logger.debug("page collection audit persist skipped: %s", exc)
+        logger.error(
+            "page collection audit persist FAILED audit_id=%s url=%s: %s",
+            audit_id,
+            url,
+            exc,
+        )
+        raise
 
 
 # Backward-compatible private aliases used by older callers/tests.

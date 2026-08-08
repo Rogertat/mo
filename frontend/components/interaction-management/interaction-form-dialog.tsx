@@ -45,7 +45,7 @@ function slugify(value: string): string {
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "")
+    .replace(/(?:^_+|_+$)/g, "")
 }
 
 type FormState = {
@@ -74,8 +74,8 @@ function fromEntry(entry: InteractionManagementEntry): FormState {
   return {
     interaction_key: entry.interaction_key,
     name: entry.name,
-    category: entry.category || "",
-    description: entry.description || "",
+    category: entry.category ?? "",
+    description: entry.description ?? "",
     scan_types: { ...entry.scan_types },
     platforms: [...entry.platforms],
     is_active: entry.is_active,
@@ -131,7 +131,7 @@ export function InteractionFormDialog({
     const next: Record<string, string> = {}
     if (!form.name.trim()) next.name = "Name is required"
     if (mode === "create") {
-      const key = form.interaction_key.trim() || slugify(form.name)
+      const key = form.interaction_key.trim() ?? slugify(form.name)
       if (!key) next.interaction_key = "Key is required"
       else if (existingKeys.includes(key)) next.interaction_key = "Key already exists"
     }
@@ -147,7 +147,7 @@ export function InteractionFormDialog({
       const key =
         mode === "edit"
           ? form.interaction_key
-          : form.interaction_key.trim() || slugify(form.name)
+          : form.interaction_key.trim() ?? slugify(form.name)
       await onSubmit({
         interaction_key: key,
         name: form.name.trim(),

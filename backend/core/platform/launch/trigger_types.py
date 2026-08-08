@@ -22,11 +22,24 @@ TRIGGER_TYPE_ALIASES: Dict[str, str] = {
     "page_load": "pageload",
     "pageview": "pageload",
     "page view": "pageload",
+    "page-view": "pageload",
+    "page_view": "pageload",
+    "dom ready": "pageload",
+    "dom-ready": "pageload",
+    "domready": "pageload",
+    "library loaded": "pageload",
+    "library-loaded": "pageload",
+    "libraryloaded": "pageload",
+    "page top": "pageload",
+    "page-top": "pageload",
+    "page bottom": "pageload",
+    "page-bottom": "pageload",
     # Legacy non-pageload label (Adobe Send Beacon type=link / s.tl)
     "non-page load": "interaction",
     "non page load": "interaction",
     "non-page-load": "interaction",
     "non_page_load": "interaction",
+    "interaction": "interaction",
     # Interaction triggers (link beacon)
     "click": "click",
     "focus": "focus",
@@ -34,7 +47,68 @@ TRIGGER_TYPE_ALIASES: Dict[str, str] = {
     "blur": "blur",
     "change": "change",
     "scroll": "scroll",
-    "mouseover": "mouseover",
+    # Hover family — mouseover / mouseenter canonicalize to hover
+    "hover": "hover",
+    "mouseover": "hover",
+    "mouse over": "hover",
+    "mouseenter": "hover",
+    "mouse enter": "hover",
+    # Form-field family (Focus/Blur/Change also accepted as distinct Define Goals labels)
+    "form_field": "form_field",
+    "form field": "form_field",
+    "form-field": "form_field",
+    # Media / viewport / time
+    "media": "media",
+    "video": "media",
+    "viewport": "viewport",
+    "enters viewport": "viewport",
+    "enters-viewport": "viewport",
+    "time": "time",
+    "timer": "time",
+    "time on page": "time",
+    "time-on-page": "time",
+    "time_on_page": "time",
+    # Launch-specific module kinds
+    "direct_call": "direct_call",
+    "direct call": "direct_call",
+    "direct-call": "direct_call",
+    "data_element_change": "data_element_change",
+    "data element change": "data_element_change",
+    "data-element-changed": "data_element_change",
+    "data element changed": "data_element_change",
+    "history_change": "history_change",
+    "history change": "history_change",
+    "history-change": "history_change",
+}
+
+# Display labels emitted by Tag Scan draft builders — must round-trip via aliases.
+DRAFT_TRIGGER_LABELS: Dict[str, str] = {
+    "pageload": "Pageload",
+    "interaction": "Non-Page Load",
+    "click": "Click",
+    "focus": "Focus",
+    "blur": "Blur",
+    "change": "Change",
+    "form_field": "Form Field",
+    "submit": "Submit",
+    "scroll": "Scroll",
+    "hover": "Hover",
+    "media": "Media",
+    "viewport": "Viewport",
+    "time": "Time On Page",
+    "direct_call": "Direct Call",
+    "data_element_change": "Data Element Change",
+    "history_change": "History Change",
+}
+
+# Equivalence sets for Tag Scan rule-kind matching (rule may emit any member).
+TRIGGER_KIND_EQUIVALENTS: Dict[str, Set[str]] = {
+    "hover": {"hover", "mouseover"},
+    "form_field": {"form_field", "focus", "blur", "change"},
+    "focus": {"form_field", "focus", "blur", "change"},
+    "blur": {"form_field", "focus", "blur", "change"},
+    "change": {"form_field", "focus", "blur", "change"},
+    "pageload": {"pageload", "library_loaded"},
 }
 
 from core.constants.adobe_aep import (
@@ -57,20 +131,24 @@ PATH_ROOT_DEFAULT_TRIGGER_LABEL: Dict[str, str] = {
 
 __all__ = [
     "CUSTOM_LINK_TYPE",
+    "DRAFT_TRIGGER_LABELS",
     "INTERACTION_CANONICAL",
     "LINK_BEACON_TYPE",
     "PAGELOAD_CANONICAL",
     "PAGE_BEACON_TYPE",
     "PATH_ROOT_DEFAULT_TRIGGER_LABEL",
+    "TRIGGER_KIND_EQUIVALENTS",
     "TRIGGER_TYPE_ALIASES",
     "beacon_type_for_canonical_trigger",
     "beacon_type_for_trigger",
     "canonicalize_trigger_type",
+    "draft_trigger_label_for_canonical",
     "infer_event_trigger_type_label",
     "is_pageload_canonical",
     "is_pageload_trigger",
     "list_supported_trigger_labels",
     "normalize_goals_missing_event_trigger_types",
+    "trigger_kinds_compatible",
     "validate_goals_event_trigger_types",
 ]
 
@@ -88,6 +166,23 @@ def canonicalize_trigger_type(value: Any) -> Optional[str]:
     if not text:
         return None
     return TRIGGER_TYPE_ALIASES.get(text.lower())
+
+
+def draft_trigger_label_for_canonical(canonical: str) -> str:
+    """Human label for a canonical token; always round-trips via canonicalize."""
+    key = str(canonical or "").strip().lower()
+    if key in DRAFT_TRIGGER_LABELS:
+        return DRAFT_TRIGGER_LABELS[key]
+    return DRAFT_TRIGGER_LABELS.get("click", "Click")
+
+
+def trigger_kinds_compatible(expected: str, rule_kinds: Set[str]) -> bool:
+    """True when expected canonical trigger is satisfied by inferred rule kinds."""
+    want = str(expected or "").strip().lower()
+    if not want:
+        return False
+    accepted = TRIGGER_KIND_EQUIVALENTS.get(want, {want})
+    return bool(accepted & set(rule_kinds or set()))
 
 
 def is_pageload_canonical(canonical: str) -> bool:

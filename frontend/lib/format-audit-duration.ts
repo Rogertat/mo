@@ -1,6 +1,6 @@
 /** Format audit elapsed time for Diagnosis On (e.g. 30s, 2 mins 20 seconds, 2 hr 2 minutes 35 seconds). */
 export function formatAuditElapsedLabel(totalSeconds: number): string {
-  const secondsTotal = Math.max(0, Math.round(Number(totalSeconds) || 0))
+  const secondsTotal = Math.max(0, Math.round(Number(totalSeconds) ?? 0))
   if (secondsTotal < 60) {
     return `${secondsTotal}s`
   }
@@ -87,20 +87,20 @@ export function resolveAuditElapsedSeconds(audit: {
     // If total includes auto-heal and diagnosis/audit stages exist, prefer stage sum when larger
     // enough to represent the audit itself; otherwise use total wall clock.
     if (total?.includes_auto_heal === true) {
-      const auditSec = secondsFromStage(audit.performance_metrics?.audit) || 0
-      const diagnosisSec = secondsFromStage(audit.performance_metrics?.diagnosis) || 0
+      const auditSec = secondsFromStage(audit.performance_metrics?.audit) ?? 0
+      const diagnosisSec = secondsFromStage(audit.performance_metrics?.diagnosis) ?? 0
       const stageSum = auditSec + diagnosisSec
       if (stageSum > 0) return stageSum
     }
     return fromTotal
   }
 
-  const auditSec = secondsFromStage(audit.performance_metrics?.audit) || 0
-  const diagnosisSec = secondsFromStage(audit.performance_metrics?.diagnosis) || 0
+  const auditSec = secondsFromStage(audit.performance_metrics?.audit) ?? 0
+  const diagnosisSec = secondsFromStage(audit.performance_metrics?.diagnosis) ?? 0
   const stageSum = auditSec + diagnosisSec
   if (stageSum > 0) return stageSum
 
-  const scanningTime = String(audit.evidence_summary?.scanning_time || "").trim()
+  const scanningTime = String(audit.evidence_summary?.scanning_time ?? "").trim()
   if (scanningTime) {
     const parsed = parseScanningTimeToSeconds(scanningTime)
     // Ignore placeholder-looking tiny values only when we have no other source;
@@ -119,7 +119,7 @@ export function resolveAuditElapsedSeconds(audit: {
 
 /** Parse compact labels like "30s", "2m 15s", "1h 2m 5s". */
 export function parseScanningTimeToSeconds(raw: string): number | null {
-  const value = String(raw || "").trim().toLowerCase()
+  const value = String(raw ?? "").trim().toLowerCase()
   if (!value) return null
   if (/^\d+(\.\d+)?s$/.test(value)) {
     return Number(value.replace(/s$/, ""))

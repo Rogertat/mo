@@ -84,7 +84,7 @@ export function applyWhiteLabelTheme(config: WhiteLabelConfig) {
 function applyFavicon(href: string | null) {
   if (typeof document === "undefined") return
   const selectors = ['link[rel="icon"]', 'link[rel="shortcut icon"]']
-  let link = document.querySelector(selectors.join(",")) as HTMLLinkElement | null
+  let link = document.querySelector<HTMLLinkElement>(selectors.join(","))
   if (!href) {
     // Leave the bundled default favicon alone when no custom asset.
     return

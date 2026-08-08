@@ -25,23 +25,21 @@ def _trim_beacon(beacon: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _scenario_timeline_type(scenario: Dict[str, Any]) -> str:
+    from core.interaction.derivation import (
+        coarse_to_timeline_type,
+        derive_coarse_interaction,
+    )
+
     scenario_id = str(scenario.get("scenario_id") or "").lower()
     category = str(scenario.get("category") or "").lower()
-    if "form" in scenario_id or "form" in category:
-        return "form_interaction"
-    if "scroll" in scenario_id or "scroll" in category:
-        return "scroll"
-    if "search" in scenario_id or "search" in category:
-        return "search"
     if "404" in scenario_id or "page404" in scenario_id:
         return "page404"
-    if "cta" in scenario_id or "button" in category or "click" in category:
-        return "cta_click"
-    if "hover" in scenario_id or "hover" in category:
-        return "hover"
-    if "page_load" in scenario_id or "page load" in category:
-        return "page_load"
-    return "interaction"
+    coarse = derive_coarse_interaction(
+        category=category,
+        scenario_id=scenario_id,
+        filter_key=str(scenario.get("interaction_filter_key") or ""),
+    )
+    return coarse_to_timeline_type(coarse)
 
 
 def build_page_interaction_timeline(

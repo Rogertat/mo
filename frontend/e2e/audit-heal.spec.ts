@@ -2,6 +2,7 @@ import { test, expect, type Page, type Route } from "@playwright/test"
 import { buildTestJwt, TEST_USER } from "./fixtures/auth"
 import { mockVendorApis } from "./fixtures/vendor-api"
 import { DEFAULT_HEAL_INTERACTION_MAPPINGS_API } from "../lib/heal-interaction-defaults"
+import { asString } from "@/lib/as-string"
 
 /**
  * Domain 04 — Audit D2 Heal / Rollback (Results).
@@ -373,7 +374,7 @@ async function installHealMocks(page: Page, options: HealMockOptions = {}) {
         config_id: 9,
         deployment_type: auditType === "gtm" ? "gtm" : "adobe",
         status: "pending",
-        action: String(state.lastDeployRequestBody?.action || "heal"),
+        action: asString(state.lastDeployRequestBody?.action) || "heal",
         payload: state.lastDeployRequestBody?.payload || {},
         payload_summary: null,
         runnable: false,
@@ -669,7 +670,7 @@ test.describe("Audit D2 — Heal / Rollback", () => {
     ).toBeVisible({ timeout: 15_000 })
     expect(state.deployRequestPosts).toBeGreaterThanOrEqual(1)
     expect(state.triggerPosts).toBe(0)
-    expect(String(state.lastDeployRequestBody?.action || "")).toBe("heal")
+    expect(asString(state.lastDeployRequestBody?.action)).toBe("heal")
   })
 
   test("admin Heal Now opens confirm and can start deploy when connected", async ({ page }) => {
@@ -819,7 +820,7 @@ test.describe("Audit D2 — Heal / Rollback", () => {
       timeout: 15_000,
     })
     expect(state.deployRequestPosts).toBeGreaterThanOrEqual(1)
-    expect(String(state.lastDeployRequestBody?.action || "")).toBe("rollback")
+    expect(asString(state.lastDeployRequestBody?.action)).toBe("rollback")
     expect(state.adobeRollbackPosts).toBe(0)
   })
 })

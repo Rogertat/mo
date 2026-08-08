@@ -50,12 +50,38 @@ async def test_run_cdp_interaction_slice_passes_inventory_sink(monkeypatch):
 
     monkeypatch.setattr("core.audit.cdp_slice.runner.cdp_runtime.attach_network", _noop)
     monkeypatch.setattr("core.audit.cdp_slice.runner.cdp_runtime.install_hooks", _noop)
-    monkeypatch.setattr("core.audit.cdp_slice.runner.cdp_runtime.apply_consent", _noop)
+
+    async def _fake_consent(*args, **kwargs):
+        return {
+            "cmp_detected": False,
+            "accepted": False,
+            "vendor": "",
+            "consent_interactable": False,
+            "recollected": False,
+            "reloaded": False,
+        }
+
+    monkeypatch.setattr(
+        "core.audit.cdp_slice.runner.cdp_runtime.apply_consent",
+        _fake_consent,
+    )
     monkeypatch.setattr(
         "core.audit.cdp_slice.runner.cdp_runtime.wait_for_platform_beacon",
         _noop,
     )
+    monkeypatch.setattr(
+        "core.audit.cdp_slice.runner.cdp_runtime.wait_for_page_readiness",
+        _noop,
+    )
     monkeypatch.setattr("core.audit.cdp_slice.runner.cdp_runtime.drain_hooks", _noop)
+
+    async def _fake_routes(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(
+        "core.audit.cdp_slice.runner.cdp_runtime.drain_route_changes",
+        _fake_routes,
+    )
 
     class _FakeCollector:
         def __init__(self, *args, **kwargs):

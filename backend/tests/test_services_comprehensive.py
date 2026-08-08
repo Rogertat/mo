@@ -9,16 +9,14 @@ long-removed API):
   create_comprehensive_audit(...) plus classmethod cancellation flags, URL
   normalization, audit-depth conversion and a retrying DB helper.
 - AnalyticsPresenceService now takes the db session in its constructor and
-  exposes run_audit(project_id, url); scan_analytics_presence never survived
-  the refactor.
+  exposes get/delete helpers (run_audit retired in T16).
 """
 import asyncio
 import uuid
 from datetime import datetime
-from unittest.mock import Mock, patch, MagicMock, AsyncMock
+from unittest.mock import Mock, patch, MagicMock
 
 import pytest
-from fastapi import HTTPException
 from sqlalchemy.exc import OperationalError
 
 from core.audit.orchestrator import ComprehensiveAuditService
@@ -52,33 +50,6 @@ def sample_project():
     project.project_platform = "web"
     project.is_active = True
     return project
-
-
-def _sample_engine_result():
-    """A canned AdvancedAnalyticsAuditEngine result in the shape run_audit consumes."""
-    return {
-        "overall_status": "PASS",
-        "health_score": 92,
-        "total_scenarios": 10,
-        "passed_scenarios": 9,
-        "failed_scenarios": 0,
-        "warning_scenarios": 1,
-        "scenario_results": [
-            {
-                "scenario_id": "adobe_launch_presence",
-                "scenario_title": "Adobe Launch presence",
-                "status": "PASS",
-                "evidence": [],
-                "details": "",
-                "recommendation": "",
-            }
-        ],
-        "recommendations": [],
-        "technical_details": {},
-        "all_issues": [],
-        "category_validation": {},
-        "validation_summary": {},
-    }
 
 
 class TestComprehensiveAuditService:
@@ -160,8 +131,11 @@ class TestComprehensiveAuditService:
         assert service._convert_audit_depth_to_limit("50") == 50
         assert service._convert_audit_depth_to_limit("100") == 100
         assert service._convert_audit_depth_to_limit("all") == 100000
-        # Unknown values fall back to single-page.
-        assert service._convert_audit_depth_to_limit("bogus") == 1
+        assert service._convert_audit_depth_to_limit("1500") == 1500
+        # Unknown values fall back to safety cap (not single-page).
+        from core.audit.depth_limits import env_audit_max_pages_per_run
+
+        assert service._convert_audit_depth_to_limit("bogus") == env_audit_max_pages_per_run()
         assert service._convert_audit_depth_to_limit(None) == 1
 
     @pytest.mark.unit
@@ -211,100 +185,32 @@ class TestComprehensiveAuditService:
 
 
 class TestAnalyticsPresenceService:
-    """Tests for AnalyticsPresenceService (current API: run_audit)."""
+    """Tests for AnalyticsPresenceService get/delete helpers."""
 
     @pytest.mark.unit
-    @pytest.mark.asyncio
-    async def test_run_audit_success(self, mock_db_session, sample_project, monkeypatch):
-        """A successful engine run is transformed, persisted, and summarized."""
-        monkeypatch.setenv("ENABLE_MOCK_AUDIT", "false")
-        mock_db_session.get.return_value = sample_project
-
-        engine = Mock()
-        engine.run_comprehensive_audit = AsyncMock(return_value=_sample_engine_result())
-
-        with patch("core.audit.presence.AuditLogger", return_value=Mock()), patch(
-            "core.audit.engines.launch.AdvancedAnalyticsAuditEngine",
-            return_value=engine,
-        ), patch.object(
-            AnalyticsPresenceService,
-            "_save_audit_results",
-            new=AsyncMock(return_value=42),
-        ) as save_mock:
-            service = AnalyticsPresenceService(mock_db_session)
-            result = await service.run_audit(
-                project_id=sample_project.id,
-                url=sample_project.project_domain_url,
-            )
-
-        assert result is not None
-        assert result["status"] == "completed"
-        assert result["audit_id"] == 42
-        assert result["health_score"] == 92
-        assert result["overall_status"] == "PASS"
-        engine.run_comprehensive_audit.assert_awaited_once()
-        save_mock.assert_awaited_once()
+    def test_get_audit_by_session_id(self, mock_db_session):
+        row = Mock()
+        mock_db_session.exec.return_value.first.return_value = row
+        service = AnalyticsPresenceService(mock_db_session)
+        assert service.get_audit_by_session_id("sess-1") is row
 
     @pytest.mark.unit
-    @pytest.mark.asyncio
-    async def test_run_audit_project_not_found(self, mock_db_session):
+    def test_delete_audit_missing(self, mock_db_session):
         mock_db_session.get.return_value = None
-
-        with patch("core.audit.presence.AuditLogger", return_value=Mock()):
-            service = AnalyticsPresenceService(mock_db_session)
-            with pytest.raises(ValueError, match="not found"):
-                await service.run_audit(project_id=999, url="https://example.com")
+        service = AnalyticsPresenceService(mock_db_session)
+        assert service.delete_audit(99) is False
 
     @pytest.mark.unit
-    @pytest.mark.asyncio
-    async def test_run_audit_engine_network_error_surfaces_http_500(
-        self, mock_db_session, sample_project, monkeypatch
-    ):
-        """Engine failures are surfaced as HTTP 500 (mock fallback disabled)."""
-        monkeypatch.setenv("ENABLE_MOCK_AUDIT", "false")
-        mock_db_session.get.return_value = sample_project
-
-        engine = Mock()
-        engine.run_comprehensive_audit = AsyncMock(side_effect=Exception("Network error"))
-
-        with patch("core.audit.presence.AuditLogger", return_value=Mock()), patch(
-            "core.audit.engines.launch.AdvancedAnalyticsAuditEngine",
-            return_value=engine,
-        ):
-            service = AnalyticsPresenceService(mock_db_session)
-            with pytest.raises(HTTPException) as exc_info:
-                await service.run_audit(
-                    project_id=sample_project.id,
-                    url=sample_project.project_domain_url,
-                )
-
-        assert exc_info.value.status_code == 500
-        assert "Network error" in str(exc_info.value.detail)
-
-    @pytest.mark.unit
-    @pytest.mark.asyncio
-    async def test_run_audit_engine_timeout_surfaces_http_500(
-        self, mock_db_session, sample_project, monkeypatch
-    ):
-        monkeypatch.setenv("ENABLE_MOCK_AUDIT", "false")
-        mock_db_session.get.return_value = sample_project
-
-        engine = Mock()
-        engine.run_comprehensive_audit = AsyncMock(side_effect=TimeoutError("Request timeout"))
-
-        with patch("core.audit.presence.AuditLogger", return_value=Mock()), patch(
-            "core.audit.engines.launch.AdvancedAnalyticsAuditEngine",
-            return_value=engine,
-        ):
-            service = AnalyticsPresenceService(mock_db_session)
-            with pytest.raises(HTTPException) as exc_info:
-                await service.run_audit(
-                    project_id=sample_project.id,
-                    url=sample_project.project_domain_url,
-                )
-
-        assert exc_info.value.status_code == 500
-        assert "Request timeout" in str(exc_info.value.detail)
+    def test_delete_audit_removes_scenarios(self, mock_db_session):
+        audit = Mock()
+        scenario = Mock()
+        mock_db_session.get.return_value = audit
+        mock_db_session.exec.return_value.all.return_value = [scenario]
+        service = AnalyticsPresenceService(mock_db_session)
+        assert service.delete_audit(7) is True
+        mock_db_session.delete.assert_any_call(scenario)
+        mock_db_session.delete.assert_any_call(audit)
+        mock_db_session.commit.assert_called()
 
 
 class TestQuickAnalyticsScanService:

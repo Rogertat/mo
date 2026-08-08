@@ -11,12 +11,14 @@ import logging
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
+from core.audit.aggregation.runtime_finish import persist_one_url_live
 from core.jobs.audit_celery_app import audit_celery_app
 from core.jobs.audit_task_config import (
     durable_orchestration_enabled,
     is_cancel_requested,
     load_audit_task_limits,
 )
+from core.jobs.audit_watchdog import redispatch_queued_pages
 from core.jobs.domain_concurrency import get_domain_concurrency_gate
 from core.realtime.audit_progress_bridge import publish_progress_event
 from core.audit.page_scan.cdp_runner import (
@@ -110,9 +112,12 @@ def recover_stuck_scheduled_audits_sync() -> Dict[str, Any]:
             # Cancel/mark failed the stuck audit, then retry the schedule once.
             try:
                 set_cancel_requested(audit.audit_session_id, ttl_seconds=3600)
-            except Exception:
-                # Cancel key is best-effort; we still mark the audit as failed below.
-                pass
+            except Exception as cancel_exc:
+                logger.warning(
+                    "stuck recovery cancel key failed session=%s: %s",
+                    audit.audit_session_id,
+                    cancel_exc,
+                )
 
             tech["stuck_recovered"] = True
             tech["stuck_age_seconds"] = int(age_s)
@@ -145,6 +150,44 @@ def _is_retryable(exc: BaseException) -> bool:
     text = str(exc).lower()
     retry_tokens = ("timeout", "temporar", "connection", "websocket", "browser", "lease")
     return any(token in text for token in retry_tokens)
+
+
+def _top_up_page_dispatches(
+    audit_session_id: str,
+    audit_id: int,
+    *,
+    platforms: Optional[List[str]] = None,
+    interaction_scope: Optional[List[str]] = None,
+    max_new_tasks: Optional[int] = None,
+    cooldown_s: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Dispatch queued pages via shared redispatch helper."""
+    return redispatch_queued_pages(
+        audit_session_id=audit_session_id,
+        audit_id=audit_id,
+        platforms=platforms,
+        interaction_scope=interaction_scope,
+        cooldown_s=cooldown_s,
+        max_new_tasks=max_new_tasks,
+    )
+
+
+@audit_celery_app.task(name="audit.watchdog", bind=True)
+def watchdog_durable_audits_task(self) -> Dict[str, Any]:
+    """Celery Beat guardian: redispatch queued pages, aggregate, enforce deadline."""
+    if not durable_orchestration_enabled():
+        return {"ok": False, "reason": "durable_orchestration_disabled"}
+    from core.jobs.audit_watchdog import run_watchdog_once
+
+    summary = run_watchdog_once()
+    logger.info(
+        "audit.watchdog audits=%s redispatched=%s aggregates=%s deadlines=%s",
+        summary.get("audits"),
+        summary.get("redispatched"),
+        summary.get("aggregates"),
+        summary.get("deadlines"),
+    )
+    return {"ok": True, "task_id": self.request.id, **summary}
 
 
 @audit_celery_app.task(name="audit.sweep_due_schedules", bind=True)
@@ -211,15 +254,13 @@ def orchestrate_page_scan_task(
         audit_session_id=audit_session_id,
         urls=page_urls,
     )
-    for page in page_urls:
-        scan_page_task.delay(
-            audit_session_id,
-            audit_id,
-            "",
-            page,
-            platforms=platforms,
-            interaction_scope=interaction_scope,
-        )
+    _top_up_page_dispatches(
+        audit_session_id,
+        audit_id,
+        platforms=platforms,
+        interaction_scope=interaction_scope,
+        max_new_tasks=len(page_urls),
+    )
     publish_progress_event(
         audit_session_id,
         durable_progress_event(
@@ -251,6 +292,7 @@ def orchestrate_deep_scan_task(
     platforms: Optional[List[str]] = None,
     interaction_scope: Optional[List[str]] = None,
     journeys: Optional[List[Dict[str, Any]]] = None,
+    requested_page_target: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Initialize durable state and dispatch discovery or page work."""
     from core.audit.deep_scan.orchestrator import durable_progress_event, prepare_durable_deep_scan
@@ -269,15 +311,13 @@ def orchestrate_deep_scan_task(
         urls=urls or ([entry_url] if entry_url else None),
     )
     if urls:
-        for page in urls:
-            scan_page_task.delay(
-                audit_session_id,
-                audit_id,
-                "",
-                page,
-                platforms=platforms,
-                interaction_scope=interaction_scope,
-            )
+        _top_up_page_dispatches(
+            audit_session_id,
+            audit_id,
+            platforms=platforms,
+            interaction_scope=interaction_scope,
+            max_new_tasks=len(urls),
+        )
     else:
         discover_urls_task.delay(
             audit_session_id,
@@ -286,6 +326,7 @@ def orchestrate_deep_scan_task(
             audit_id=audit_id,
             platforms=platforms,
             interaction_scope=interaction_scope,
+            requested_page_target=requested_page_target,
         )
     publish_progress_event(
         audit_session_id,
@@ -313,6 +354,7 @@ def discover_urls_task(
     audit_id: int = 0,
     platforms: Optional[List[str]] = None,
     interaction_scope: Optional[List[str]] = None,
+    requested_page_target: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Durable discovery task that seeds the page ledger and emits progress."""
     from core.audit.deep_scan.cdp_bfs_crawler import (
@@ -325,6 +367,7 @@ def discover_urls_task(
     )
     from core.audit.deep_scan.orchestrator import durable_progress_event
     from core.audit.deep_scan.page_ledger import get_page_ledger
+    from core.audit.deep_scan.service import DeepScanService
     from core.audit.deep_scan.state_machine import (
         DISCOVERING,
         QUEUING_PAGES,
@@ -359,6 +402,7 @@ def discover_urls_task(
     )
     rendered_urls: List[str] = list(seed_sources.get("entry") or [])
     frontier_empty = True
+    discovery_meta: Dict[str, Any] = {}
     if cdp_deep_discovery_enabled() and nodriver_enabled():
         frontier_seeds: List[str] = []
         for group in ("inventory_seeds", "sitemap", "historical"):
@@ -368,10 +412,12 @@ def discover_urls_task(
                 entry_url,
                 audit_session_id=audit_session_id,
                 seed_urls=frontier_seeds or None,
+                requested_page_target=requested_page_target,
             )
         )
         rendered_urls = list(discovery.urls or rendered_urls)
         frontier_empty = bool(discovery.frontier_empty)
+        discovery_meta = discovery.as_metadata()
 
     reconciled = reconcile_inventory(
         entry_url=entry_url,
@@ -381,6 +427,18 @@ def discover_urls_task(
         historical_urls=seed_sources.get("historical") or None,
         bfs_frontier_empty=frontier_empty,
     )
+    reconciliation_meta = reconciled.as_metadata()
+    reconciliation_meta.update(discovery_meta)
+    if requested_page_target is not None:
+        reconciliation_meta["requested_page_target"] = int(requested_page_target)
+    if audit_id:
+        DeepScanService()._stamp_discovery_source(
+            audit_id=int(audit_id),
+            audit_session_id=audit_session_id,
+            discovery_source="cdp_bfs" if discovery_meta else "seed_inventory",
+            discovered_count=len(reconciled.urls),
+            reconciliation_meta=reconciliation_meta,
+        )
     ledger = get_page_ledger(
         audit_session_id, lease_ttl_seconds=load_audit_task_limits().visibility_timeout
     )
@@ -397,20 +455,16 @@ def discover_urls_task(
         machine.transition(
             SCANNING_PAGES,
             fencing_token=machine.fencing_token,
-            reason="page_tasks_enqueued",
+            reason="page_tasks_seeded",
         )
     )
-    for url in reconciled.urls:
-        if is_cancel_requested(audit_session_id):
-            break
-        scan_page_task.delay(
-            audit_session_id,
-            audit_id,
-            "",
-            url,
-            platforms=platforms,
-            interaction_scope=interaction_scope,
-        )
+    _top_up_page_dispatches(
+        audit_session_id,
+        audit_id,
+        platforms=platforms,
+        interaction_scope=interaction_scope,
+        max_new_tasks=len(reconciled.urls),
+    )
     publish_progress_event(
         audit_session_id,
         durable_progress_event(
@@ -421,6 +475,10 @@ def discover_urls_task(
                 "orphan_candidates": list(reconciled.orphan_candidates),
                 "added_pages": added,
                 "frontier_empty": bool(reconciled.bfs_frontier_empty),
+                "inventory_truncated": bool(
+                    reconciliation_meta.get("inventory_truncated")
+                ),
+                "discovery_max_pages": reconciliation_meta.get("discovery_max_pages"),
             },
         ),
     )
@@ -433,6 +491,8 @@ def discover_urls_task(
         "source_counts": dict(reconciled.source_counts),
         "orphan_candidates": list(reconciled.orphan_candidates),
         "frontier_empty": bool(reconciled.bfs_frontier_empty),
+        "inventory_truncated": bool(reconciliation_meta.get("inventory_truncated")),
+        "discovery_max_pages": reconciliation_meta.get("discovery_max_pages"),
         "enqueued": added,
     }
 
@@ -503,20 +563,37 @@ def scan_page_task(
     gate = get_domain_concurrency_gate()
     acquired = gate.acquire(url, timeout_s=min(30.0, float(limits.page_soft)))
     if not acquired:
-        ledger.fail(
-            page_id,
-            lease_token=token,
-            reason="domain_concurrency_busy",
-            requeue=True,
+        # Phase 13.2: keep the lease and return the task to the queue via Celery
+        # retry — do not fail(requeue=True) without a replacement dispatch.
+        from core.jobs.audit_task_config import (
+            audit_run_deadline_seconds,
+            domain_busy_retry_countdown_seconds,
         )
-        return {
-            "ok": False,
-            "reason": "domain_concurrency_busy",
-            "page_id": page_id,
-            "url": url,
-            "domain": urlparse(url).hostname,
-            "attempt": attempt,
-        }
+
+        countdown = domain_busy_retry_countdown_seconds()
+        # Bound retries loosely by run deadline / page soft limit.
+        max_retries = max(
+            20,
+            int(audit_run_deadline_seconds(page_count=1) / max(1.0, countdown)),
+        )
+        logger.info(
+            "domain concurrency busy url=%s; celery retry in %.2ss",
+            url,
+            countdown,
+        )
+        raise self.retry(
+            countdown=countdown,
+            max_retries=max_retries,
+            exc=RuntimeError("domain_concurrency_busy"),
+            args=(audit_session_id, audit_id, page_id, url),
+            kwargs={
+                "platforms": platforms,
+                "interaction_scope": interaction_scope,
+                "safety_policy_version": safety_policy_version,
+                "attempt": attempt,
+                "lease_token": token,
+            },
+        )
 
     collection: Dict[str, Any] = {}
     try:
@@ -575,33 +652,8 @@ def scan_page_task(
                 "dead_lettered": not requeue,
             }
 
-        ok = ledger.complete(page_id, lease_token=token)
-        if not ok:
-            ledger.fail(page_id, lease_token=token, reason="lease_mismatch", requeue=False)
-            try:
-                from core.jobs.audit_dead_letter import record_dead_letter
-
-                record_dead_letter(
-                    audit_session_id=audit_session_id,
-                    audit_id=audit_id,
-                    page_id=str(page_id or ""),
-                    url=url,
-                    attempt=int(attempt or 0),
-                    reason="lease_mismatch",
-                    error="lease_mismatch",
-                    task_id=str(getattr(self.request, "id", "") or ""),
-                )
-            except Exception as dlq_err:
-                logger.warning("Failed to record DLQ entry: %s", dlq_err)
-            return {
-                "ok": False,
-                "reason": "lease_mismatch",
-                "page_id": page_id,
-                "url": url,
-                "attempt": attempt,
-                "dead_lettered": True,
-            }
-
+        # Persist before ledger.complete so a DB failure leaves the page
+        # retryable (Phase 12 — do not mark drained without durable rows).
         collection_ok = bool(collection.get("ok", True))
         _persist_page_result_to_db(
             audit_id=audit_id,
@@ -653,6 +705,43 @@ def scan_page_task(
             inventory=list(collection.get("inventory") or []),
             ok=bool(collection.get("ok", True)),
         )
+        live_snap = ledger.snapshot()
+        persist_one_url_live(
+            audit_id=audit_id,
+            audit_session_id=audit_session_id,
+            source_url=url,
+            scenarios=list(collection.get("scenarios") or []),
+            completed_urls=int(live_snap.completed_count) + 1,
+            total_urls=max(1, int(live_snap.page_count)),
+        )
+
+        ok = ledger.complete(page_id, lease_token=token)
+        if not ok:
+            ledger.fail(page_id, lease_token=token, reason="lease_mismatch", requeue=False)
+            try:
+                from core.jobs.audit_dead_letter import record_dead_letter
+
+                record_dead_letter(
+                    audit_session_id=audit_session_id,
+                    audit_id=audit_id,
+                    page_id=str(page_id or ""),
+                    url=url,
+                    attempt=int(attempt or 0),
+                    reason="lease_mismatch",
+                    error="lease_mismatch",
+                    task_id=str(getattr(self.request, "id", "") or ""),
+                )
+            except Exception as dlq_err:
+                logger.warning("Failed to record DLQ entry: %s", dlq_err)
+            return {
+                "ok": False,
+                "reason": "lease_mismatch",
+                "page_id": page_id,
+                "url": url,
+                "attempt": attempt,
+                "dead_lettered": True,
+            }
+
         publish_progress_event(
             audit_session_id,
             durable_progress_event(
@@ -672,6 +761,8 @@ def scan_page_task(
             ),
         )
         if ledger.is_drain_complete():
+            if hasattr(ledger, "mark_aggregate_dispatched"):
+                ledger.mark_aggregate_dispatched()
             aggregate_scan_task.delay(audit_session_id, audit_id)
         return {
             "ok": True,
@@ -810,6 +901,9 @@ def aggregate_scan_task(
         from models import AnalyticsPresenceAuditDB
 
         project_id = 0
+        frontier_empty = True
+        inventory_truncated = False
+        discovery_max_pages = None
         with get_db_session() as session:
             audit = session.get(AnalyticsPresenceAuditDB, audit_id)
             if audit is None:
@@ -820,6 +914,22 @@ def aggregate_scan_task(
                 ).first()
             if audit is not None:
                 project_id = int(getattr(audit, "project_id", 0) or 0)
+                evidence = dict(getattr(audit, "evidence_summary", None) or {})
+                technical = dict(getattr(audit, "technical_details", None) or {})
+                recon = dict(technical.get("inventory_reconciliation") or {})
+                inventory_truncated = bool(
+                    evidence.get("inventory_truncated")
+                    or technical.get("inventory_truncated")
+                    or recon.get("inventory_truncated")
+                )
+                frontier_empty = not inventory_truncated and bool(
+                    evidence.get("bfs_frontier_empty", True)
+                )
+                discovery_max_pages = (
+                    evidence.get("discovery_max_pages")
+                    or technical.get("discovery_max_pages")
+                    or recon.get("discovery_max_pages")
+                )
 
         verification = run_finish_runtime_verification(
             audit_id=audit_id,
@@ -828,7 +938,9 @@ def aggregate_scan_task(
             project_id=project_id,
             run_ev=True,
             emit_websocket=True,
-            frontier_empty=True,
+            frontier_empty=frontier_empty,
+            inventory_truncated=inventory_truncated,
+            discovery_max_pages=discovery_max_pages,
         )
     except Exception as verify_err:
         logger.warning(

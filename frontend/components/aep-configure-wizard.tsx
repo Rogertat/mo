@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { asString, firstString } from "@/lib/as-string"
 import {
   Select,
   SelectContent,
@@ -72,7 +73,7 @@ function FormSection({
 function parseReactorPropertiesData(rawData: unknown): AdobeReactorPropertyRow[] {
   const items: unknown[] = Array.isArray(rawData)
     ? rawData
-    : rawData && typeof rawData === "object" && rawData !== null && "id" in (rawData as object)
+    : rawData && typeof rawData === "object" && rawData !== null && "id" in rawData
       ? [rawData]
       : [];
   const rows: AdobeReactorPropertyRow[] = [];
@@ -82,11 +83,11 @@ function parseReactorPropertiesData(rawData: unknown): AdobeReactorPropertyRow[]
       id?: unknown;
       attributes?: { name?: unknown; domains?: unknown };
     };
-    const id = String(o.id ?? "").trim();
-    const name = String(o.attributes?.name ?? "").trim();
+    const id = asString(o.id);
+    const name = asString(o.attributes?.name);
     const domRaw = o.attributes?.domains;
     const domains = Array.isArray(domRaw)
-      ? domRaw.map((d) => String(d).trim()).filter(Boolean)
+      ? domRaw.map((d) => asString(d)).filter(Boolean)
       : undefined;
     if (!id || !name) continue;
     rows.push(domains?.length ? { id, name, domains } : { id, name });
@@ -129,7 +130,7 @@ function normalizeInitialSchema(raw: Record<string, unknown> | null | undefined)
   const pick = (...keys: string[]) => {
     for (const key of keys) {
       const value = raw[key];
-      if (value != null && String(value).trim()) return String(value);
+      if (value != null && asString(value)) return asString(value);
     }
     return "";
   };
@@ -172,40 +173,40 @@ export function AepConfigureWizard({
   const [isBusy, setIsBusy] = useState(false);
   const [configSaved, setConfigSaved] = useState(false);
 
-  const [clientId, setClientId] = useState(String(restored.client_id || ""));
-  const [clientSecret, setClientSecret] = useState(String(restored.client_secret || ""));
+  const [clientId, setClientId] = useState(asString(restored.client_id));
+  const [clientSecret, setClientSecret] = useState(asString(restored.client_secret));
   const [scope, setScope] = useState(String(restored.scope || DEFAULT_SCOPE));
   const [token, setToken] = useState<string | null>(
-    restored.access_token ? String(restored.access_token) : null
+    restored.access_token ? asString(restored.access_token) : null
   );
 
-  const [organizationId, setOrganizationId] = useState(String(restored.organization_id || ""));
-  const [companyId, setCompanyId] = useState(String(restored.company_id || ""));
+  const [organizationId, setOrganizationId] = useState(asString(restored.organization_id));
+  const [companyId, setCompanyId] = useState(asString(restored.company_id));
   const [companyOptions, setCompanyOptions] = useState<ReactorCompanyOption[]>([]);
 
   const [propertyMode, setPropertyMode] = useState<"existing" | "new">(
     restored.property_mode === "new" ? "new" : "existing"
   );
   const [selectedPropertyId, setSelectedPropertyId] = useState(
-    String(restored.property_id || restored.selected_existing_property || "")
+    firstString(restored.property_id, restored.selected_existing_property)
   );
-  const [propertyName, setPropertyName] = useState(String(restored.property_name || ""));
-  const [domain, setDomain] = useState(String(restored.domain || project?.domain || ""));
+  const [propertyName, setPropertyName] = useState(asString(restored.property_name));
+  const [domain, setDomain] = useState(firstString(restored.domain, project?.domain));
   const [properties, setProperties] = useState<AdobeReactorPropertyRow[]>([]);
   const [propertiesLoading, setPropertiesLoading] = useState(false);
 
-  const [selectedSandbox, setSelectedSandbox] = useState(String(restored.x_sandbox_name || ""));
+  const [selectedSandbox, setSelectedSandbox] = useState(asString(restored.x_sandbox_name));
 
   const [environments, setEnvironments] = useState<AepEnvironmentOption[]>([]);
   const [propertyDatastreams, setPropertyDatastreams] = useState<AepPropertyDatastream[]>([]);
   const [selectedEnvironmentId, setSelectedEnvironmentId] = useState(
-    String(restored.publish_environment_id || "")
+    asString(restored.publish_environment_id)
   );
   const [environmentsLoading, setEnvironmentsLoading] = useState(false);
 
   const [datastreamOptions, setDatastreamOptions] = useState<AepDatastreamOption[]>([]);
   const [selectedDatastreamId, setSelectedDatastreamId] = useState(
-    String(restored.datastream_id || "")
+    asString(restored.datastream_id)
   );
   const [datastreamsLoading, setDatastreamsLoading] = useState(false);
   const datastreamManualRef = useRef(false);
@@ -228,7 +229,7 @@ export function AepConfigureWizard({
 
   useEffect(() => {
     if (propertyMode !== "new" || !project) return;
-    const projectDomain = project.domain || "";
+    const projectDomain = project.domain ?? "";
     setDomain(projectDomain);
     if (projectDomain && project.platform) {
       setPropertyName(generatePropertyName(projectDomain, project.platform));
@@ -354,7 +355,7 @@ export function AepConfigureWizard({
         (selectedEnvironmentId &&
         parsedSetup.environments.some((env) => env.id === selectedEnvironmentId)
           ? selectedEnvironmentId
-          : autoSelectEnvironmentId(parsedSetup.environments)) || "";
+          : autoSelectEnvironmentId(parsedSetup.environments)) ?? "";
       if (environmentId) setSelectedEnvironmentId(environmentId);
 
       let datastreamId = selectedDatastreamId;
@@ -460,22 +461,22 @@ export function AepConfigureWizard({
   }, []);
 
   useEffect(() => {
-    if (step === 2) void loadCompanies();
+    if (step === 2) loadCompanies().catch(() => {});
   }, [step, loadCompanies]);
 
   useEffect(() => {
-    if (step === 2 && propertyMode === "existing") void loadProperties();
+    if (step === 2 && propertyMode === "existing") loadProperties().catch(() => {});
   }, [step, propertyMode, loadProperties]);
 
   useEffect(() => {
-    if (step === 2 && selectedPropertyId.trim()) void loadEnvironments();
+    if (step === 2 && selectedPropertyId.trim()) loadEnvironments().catch(() => {});
   }, [step, selectedPropertyId, loadEnvironments]);
 
   useEffect(() => {
     if (step !== 2 || !selectedSandbox.trim()) return;
     if (propertyMode === "existing" && !selectedPropertyId.trim()) return;
     if (propertyMode === "new" && !propertyName.trim()) return;
-    void loadDatastreams();
+    loadDatastreams().catch(() => {});
   }, [
     step,
     selectedSandbox,
@@ -527,15 +528,15 @@ export function AepConfigureWizard({
       });
       const companies = companiesResponse.companies ?? [];
       setCompanyOptions(companies);
-      let resolvedOrgId = (companiesResponse.organization_id || "").trim();
-      let resolvedCompanyId = (companiesResponse.company_id || "").trim();
+      let resolvedOrgId = (companiesResponse.organization_id ?? "").trim();
+      let resolvedCompanyId = (companiesResponse.company_id ?? "").trim();
       if (!resolvedCompanyId && companies.length === 1) {
         resolvedCompanyId = companies[0].id;
-        resolvedOrgId = resolvedOrgId || companies[0].org_id || "";
+        resolvedOrgId = resolvedOrgId ?? companies[0].org_id ?? "";
       }
       if (!resolvedOrgId && resolvedCompanyId) {
         const match = companies.find((c) => c.id === resolvedCompanyId);
-        resolvedOrgId = match?.org_id || "";
+        resolvedOrgId = match?.org_id ?? "";
       }
       if (resolvedOrgId) setOrganizationId(resolvedOrgId);
       if (resolvedCompanyId) setCompanyId(resolvedCompanyId);
@@ -696,7 +697,7 @@ export function AepConfigureWizard({
         project_id: projectId,
         auto_tag_schema_details: {
           project_id: projectId,
-          project_name: project?.name || `Project ${projectId}`,
+          project_name: project?.name ?? `Project ${projectId}`,
           created_at: new Date().toISOString(),
           property_mode: propertyMode,
           selected_existing_property: selectedPropertyId.trim(),
@@ -852,7 +853,7 @@ export function AepConfigureWizard({
               </Label>
               {companyOptions.length > 1 ? (
                 <Select
-                  value={companyId || undefined}
+                  value={companyId ?? undefined}
                   onValueChange={(id) => {
                     setCompanyId(id);
                     const match = companyOptions.find((c) => c.id === id);
@@ -906,10 +907,10 @@ export function AepConfigureWizard({
                   Property *
                 </Label>
                 <Select
-                  value={selectedPropertyId || undefined}
+                  value={selectedPropertyId ?? undefined}
                   onValueChange={handlePropertySelect}
                   onOpenChange={(open) => {
-                    if (open) void loadProperties();
+                    if (open) loadProperties().catch(() => {});
                   }}
                   disabled={propertiesLoading}
                 >
@@ -983,10 +984,10 @@ export function AepConfigureWizard({
                 Publish environment *
               </Label>
               <Select
-                value={selectedEnvironmentId || undefined}
+                value={selectedEnvironmentId ?? undefined}
                 onValueChange={handleEnvironmentChange}
                 onOpenChange={(open) => {
-                  if (open) void loadEnvironments();
+                  if (open) loadEnvironments().catch(() => {});
                 }}
                 disabled={environmentsLoading || !selectedPropertyId.trim()}
               >
@@ -1015,10 +1016,10 @@ export function AepConfigureWizard({
                 Datastream *
               </Label>
               <Select
-                value={selectedDatastreamId || undefined}
+                value={selectedDatastreamId ?? undefined}
                 onValueChange={handleDatastreamChange}
                 onOpenChange={(open) => {
-                  if (open) void loadDatastreams();
+                  if (open) loadDatastreams().catch(() => {});
                 }}
                 disabled={
                   datastreamsLoading ||

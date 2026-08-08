@@ -118,51 +118,47 @@ def _expected_event_names(expected_contract: Any) -> List[str]:
         for row in expected_contract:
             if isinstance(row, dict):
                 add(row.get("datalayer_event_name") or row.get("event_name") or row.get("en"))
-        return names
+    elif isinstance(expected_contract, dict):
+        # Prefer explicit expected_events / heal rows over full catalog lists.
+        for item in expected_contract.get("expected_events") or []:
+            add(item)
 
-    if not isinstance(expected_contract, dict):
-        return names
+        heal_ctx = expected_contract.get("heal_context")
+        if isinstance(heal_ctx, dict):
+            for row in heal_ctx.get("heal_rows") or []:
+                if isinstance(row, dict):
+                    contract = row.get("expected_contract")
+                    if isinstance(contract, dict):
+                        add(contract.get("datalayer_event_name") or contract.get("event_name"))
+                    add(row.get("datalayer_event_name") or row.get("event_name"))
+            for item in heal_ctx.get("event_names") or []:
+                add(item)
 
-    # Prefer explicit expected_events / heal rows over full catalog lists.
-    for item in expected_contract.get("expected_events") or []:
-        add(item)
-
-    heal_ctx = expected_contract.get("heal_context")
-    if isinstance(heal_ctx, dict):
-        for row in heal_ctx.get("heal_rows") or []:
+        for row in expected_contract.get("rows") or expected_contract.get("heal_rows") or []:
             if isinstance(row, dict):
                 contract = row.get("expected_contract")
                 if isinstance(contract, dict):
                     add(contract.get("datalayer_event_name") or contract.get("event_name"))
-                add(row.get("datalayer_event_name") or row.get("event_name"))
-        for item in heal_ctx.get("event_names") or []:
-            add(item)
+                add(row.get("datalayer_event_name") or row.get("event_name") or row.get("en"))
 
-    for row in expected_contract.get("rows") or expected_contract.get("heal_rows") or []:
-        if isinstance(row, dict):
-            contract = row.get("expected_contract")
-            if isinstance(contract, dict):
-                add(contract.get("datalayer_event_name") or contract.get("event_name"))
-            add(row.get("datalayer_event_name") or row.get("event_name") or row.get("en"))
-
-    heal_plan = expected_contract.get("heal_plan")
-    if isinstance(heal_plan, dict):
-        for item in heal_plan.get("event_names") or []:
-            add(item)
-        for row in heal_plan.get("rows") or []:
-            if isinstance(row, dict):
-                add(row.get("datalayer_event_name") or row.get("event_name"))
-
-    # Only fall back to top-level / manifest event_names when nothing else was found
-    # AND this is not a heal proof (heal proofs must not require the full catalog).
-    if not names and not _is_heal_proof_contract(expected_contract):
-        for key in ("event_names", "events"):
-            for item in expected_contract.get(key) or []:
+        heal_plan = expected_contract.get("heal_plan")
+        if isinstance(heal_plan, dict):
+            for item in heal_plan.get("event_names") or []:
                 add(item)
-        manifest = expected_contract.get("manifest") or expected_contract.get("deploy_manifest")
-        if isinstance(manifest, dict):
-            for item in manifest.get("event_names") or []:
-                add(item)
+            for row in heal_plan.get("rows") or []:
+                if isinstance(row, dict):
+                    add(row.get("datalayer_event_name") or row.get("event_name"))
+
+        # Only fall back to top-level / manifest event_names when nothing else was found
+        # AND this is not a heal proof (heal proofs must not require the full catalog).
+        if not names and not _is_heal_proof_contract(expected_contract):
+            for key in ("event_names", "events"):
+                for item in expected_contract.get(key) or []:
+                    add(item)
+            manifest = expected_contract.get("manifest") or expected_contract.get("deploy_manifest")
+            if isinstance(manifest, dict):
+                for item in manifest.get("event_names") or []:
+                    add(item)
 
     return names
 

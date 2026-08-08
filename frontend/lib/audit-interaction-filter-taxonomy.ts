@@ -1,3 +1,4 @@
+import { asString } from "@/lib/as-string"
 import {
   ensureAuditInteractionFiltersLoaded,
   getAuditInteractionFilters,
@@ -19,11 +20,11 @@ export function groupFilterKeysByCategory(
 ): InteractionTaxonomyGroup[] {
   const map = new Map<string, InteractionTaxonomyGroup>()
   for (const item of keys) {
-    const catKey = item.taxonomy_category_key?.trim() || "_uncategorized"
+    const catKey = item.taxonomy_category_key?.trim() ?? "_uncategorized"
     if (!map.has(catKey)) {
       map.set(catKey, {
         categoryKey: catKey,
-        categoryLabel: item.taxonomy_category_label?.trim() || catKey,
+        categoryLabel: item.taxonomy_category_label?.trim() ?? catKey,
         sortOrder: item.taxonomy_category_sort_order ?? 0,
         interactions: [],
       })
@@ -51,7 +52,7 @@ export async function getActiveFilterKeys(): Promise<AuditInteractionFilterKeySp
 export function getFilterKeyLabel(key: string): string {
   if (!areAuditInteractionFiltersReady()) return key
   const match = getAuditInteractionFilters().filterKeys.find((item) => item.key === key)
-  return match?.label || key
+  return match?.label ?? key
 }
 
 export function areAuditInteractionFiltersReady(): boolean {
@@ -73,7 +74,7 @@ export function getActiveFilterKeysSync(): AuditInteractionFilterKeySpec[] {
 
 export function getIssueTypesForFilterKey(key: string): readonly string[] {
   if (!areAuditInteractionFiltersReady()) return []
-  return getAuditInteractionFilters().filterKeyToIssueTypes[key] || []
+  return getAuditInteractionFilters().filterKeyToIssueTypes[key] ?? []
 }
 
 /** Mirror backend resolve_filter_key using loaded API mappings (no title regex). */
@@ -83,25 +84,25 @@ export function resolveInteractionFilterKeySync(
 ): string | null {
   if (!areAuditInteractionFiltersReady()) return null
   const filters = getAuditInteractionFilters()
-  const sid = String(scenarioId || "").trim().toLowerCase()
-  const meta = elementMetadata || {}
+  const sid = asString(scenarioId).toLowerCase()
+  const meta = elementMetadata ?? {}
 
-  const linkKind = String(meta.link_kind || "").trim().toLowerCase()
+  const linkKind = asString(meta.link_kind).toLowerCase()
   if (linkKind && filters.linkKindFilterKey[linkKind]) {
     return filters.linkKindFilterKey[linkKind]
   }
 
-  const interactionKind = String(meta.interaction_kind || "").trim().toLowerCase()
+  const interactionKind = asString(meta.interaction_kind).toLowerCase()
   if (interactionKind && filters.interactionKindFilterKey[interactionKind]) {
     return filters.interactionKindFilterKey[interactionKind]
   }
 
-  const placementId = String(meta.placement_id || "").trim().toLowerCase()
-  const navRole = String(meta.nav_role || "").trim().toLowerCase()
-  const reqPlacement = String(filters.logoHomeRule.requires_placement_id || "")
+  const placementId = asString(meta.placement_id).toLowerCase()
+  const navRole = asString(meta.nav_role).toLowerCase()
+  const reqPlacement = asString(filters.logoHomeRule.requires_placement_id)
     .trim()
     .toLowerCase()
-  const reqNav = String(filters.logoHomeRule.requires_nav_role || "").trim().toLowerCase()
+  const reqNav = asString(filters.logoHomeRule.requires_nav_role).toLowerCase()
   if (reqPlacement && reqNav && placementId === reqPlacement && navRole === reqNav) {
     return "logo_home"
   }
@@ -118,12 +119,12 @@ export function resolveInteractionFilterKeySync(
     (a, b) => b[0].length - a[0].length
   )
   for (const [prefix, key] of prefixes) {
-    if (sid.startsWith(String(prefix).toLowerCase())) {
+    if (sid.startsWith(asString(prefix).toLowerCase())) {
       return key
     }
   }
 
-  const defaultClick = String(filters.defaultClickFilterKey || "").trim()
+  const defaultClick = asString(filters.defaultClickFilterKey)
   if (defaultClick && /^(aep_cta_|gtm_cta_)/.test(sid)) {
     return defaultClick
   }

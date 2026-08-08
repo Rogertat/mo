@@ -20,7 +20,7 @@ import {
   ChevronDown
 } from "lucide-react"
 import React, { useState, useEffect, useMemo, useCallback } from "react"
-import { Dialog, DialogContent } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Progress } from "@/components/ui/progress"
 import { 
   AuditApiService, 
@@ -1603,6 +1603,7 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
 
         <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
           <DialogContent>
+            <DialogTitle className="sr-only">Issue details</DialogTitle>
             {selectedIssue ? (
               <div>
                 {selectedIssue?.details && (

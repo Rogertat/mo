@@ -228,7 +228,7 @@ async function installDeeplinkMocks(page: Page, options: DeeplinkMockOptions = {
     }
 
     if (/\/analytics-presence-audit\/[^/?]+$/.test(path) && method === "GET") {
-      const sessionId = path.split("/").pop() || ""
+      const sessionId = path.split("/").pop() ?? ""
       if (auditFetchStatus !== 200 || sessionId !== SESSION_ID) {
         // Non-404 errors fail closed without the 60s retry loop.
         const status =

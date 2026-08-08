@@ -168,7 +168,7 @@ export async function ensureHealAutotagConfig(input: {
 }): Promise<{ ok: boolean; config_id: number; project_id: number; status?: string }> {
   return ApiClient.post(`${BASE}/ensure-heal-config`, {
     project_id: input.projectId,
-    platform: input.platform || "adobe_launch",
+    platform: input.platform ?? "adobe_launch",
   })
 }
 
@@ -176,7 +176,7 @@ export async function ensureHealAutotagConfig(input: {
 export function platformStatusKeyForDeployOption(
   option: string | null | undefined,
 ): keyof PlatformStatusResponse["platforms"] | null {
-  const value = String(option || "").trim().toLowerCase()
+  const value = String(option ?? "").trim().toLowerCase()
   if (value === "gtm") return "gtm"
   if (value === "websdk" || value === "aep" || value === "aep_websdk") {
     return "adobe_experience_platform"

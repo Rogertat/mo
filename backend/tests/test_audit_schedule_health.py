@@ -35,7 +35,22 @@ def test_assess_error_when_no_timer_and_active_schedules(monkeypatch):
 
             report = assess_schedule_runtime_health()
     assert "no_schedule_timer" in report["issues"]
+    assert report["status"] == "error"
 
+
+def test_assess_error_when_both_timers_off_even_with_zero_schedules(monkeypatch):
+    """Both timers off must fail loud regardless of active schedule count."""
+    monkeypatch.setenv("AUDIT_SCHEDULE_API_LOOP_ENABLED", "0")
+    monkeypatch.setenv("AUDIT_SCHEDULE_BEAT_ENABLED", "0")
+    with patch(
+        "core.jobs.audit_schedule_health.count_active_schedules_sync",
+        return_value=0,
+    ):
+        from core.jobs.audit_schedule_health import assess_schedule_runtime_health
+
+        report = assess_schedule_runtime_health()
+    assert report["issues"] == ["no_schedule_timer"]
+    assert report["status"] == "error"
 
 def test_assess_error_when_beat_heartbeat_missing(monkeypatch):
     monkeypatch.setenv("AUDIT_SCHEDULE_API_LOOP_ENABLED", "0")

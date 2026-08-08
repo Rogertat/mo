@@ -258,6 +258,32 @@ flowchart LR
 | SPA-aware | Real browser render finds JS links static crawl would miss |
 | Inventory then audit | Discovery finishes first; audit does not sample after freeze |
 
+### Expected runtime variance (SPA / CMS vs Tag Scan)
+
+Page Scan and Deep Scan collect **live browser evidence**. Outcomes therefore depend on
+render timing, SPA route hydration, CMP consent, bounded beacon waits, and DOM shape.
+That is **by design**, not a parity bug against Tag Scan or static HTML.
+
+| Dimension | Tag Scan (artifact) | Page / Deep (runtime CDP) |
+|-----------|---------------------|---------------------------|
+| Evidence | Published container / public JS | Beacons + data layer after real navigation |
+| SPA routes | May miss scripts injected only after client render (unless minimal CDP discovery fallback) | Rendered BFS + page readiness wait before link extract / collect |
+| Consent | Not exercised | Detect → accept → bounded dismiss → optional recollect (`AUDIT_CONSENT_RECOLLECT`) |
+| Timing | N/A | Bounded waits (`AUDIT_PAGE_READINESS_MAX_S`, `AUDIT_CDP_BEACON_WAIT_SECONDS`, discovery `AUDIT_DISCOVERY_READINESS_MAX_S`) |
+| Site stack | Same artifact can look “complete” on SPA or WordPress | SPA delayed tags / CMS plugins change observed beacons and `interaction_filter_key` |
+
+**Operator note:** same audit config on an SPA fixture/canary should yield stable
+`page_load` and key interactions when consent/wait knobs are set. Do not expect
+numeric parity with Tag Scan results for the same URL.
+
+**CMS / WordPress:** plugin CMP overlays and delayed tags change outcomes vs simple
+static HTML. Misses surface as `consent_blocked` or `delayed_miss` evidence fields.
+Raise wait knobs for CMS canaries (`AUDIT_CDP_BEACON_WAIT_SECONDS=6`,
+`AUDIT_CONSENT_DISMISS_TIMEOUT_S=4`, `AUDIT_PAGE_READINESS_MAX_S=6`). Fixtures:
+`page_simple_static.html` vs `page_cms_like.html`.
+
+Cross-ref: [`AUDIT_QUEUE_AND_INTERACTION_FILTER_FACTS_2026-08-06.md`](./AUDIT_QUEUE_AND_INTERACTION_FILTER_FACTS_2026-08-06.md) (SPA vs WordPress Q&A); `backend/core/audit/cdp_slice/README.md`; ticket PoD [`audit-issues-tickets/T06_spa.md`](./audit-issues-tickets/T06_spa.md) (live canary audit **1015** + `aep_websdk_8e5f7da7` logs).
+
 ### Shared vs different (Page vs Deep)
 
 | Part | Page Scan | Deep Scan |
@@ -837,3 +863,4 @@ Live Google-published containers that have drifted encoding → **expected `pars
 | [`CDP_ARCHITECTURE_BEFORE_AFTER_AND_IMPLEMENTATION_STATUS.md`](./CDP_ARCHITECTURE_BEFORE_AFTER_AND_IMPLEMENTATION_STATUS.md) | Broader CDP architecture context |
 | [`CDP_BEFORE_VS_IMPLEMENTED_ARCHITECTURE.md`](./CDP_BEFORE_VS_IMPLEMENTED_ARCHITECTURE.md) | Before vs implemented architecture |
 | [`CDP_SCAN_IMPLEMENTATION_PLAN.md`](./CDP_SCAN_IMPLEMENTATION_PLAN.md) | Full CDP scan implementation plan |
+| [`AUDIT_QUEUE_AND_INTERACTION_FILTER_FACTS_2026-08-06.md`](./AUDIT_QUEUE_AND_INTERACTION_FILTER_FACTS_2026-08-06.md) | Operator Q&A incl. SPA vs WordPress runtime variance |

@@ -726,6 +726,11 @@ async def startup_scheduler_event():
             )
 
             ensure_deploy_request_governance_columns(engine)
+            from db.migration.add_audit_last_progress_at import (
+                ensure_audit_last_progress_at_column,
+            )
+
+            ensure_audit_last_progress_at_column(engine)
             from db.migration.ensure_interaction_management_columns import (
                 ensure_interaction_management_entry_columns,
             )
@@ -738,6 +743,17 @@ async def startup_scheduler_event():
             # A fresh process has no live background heals: anything still
             # 'implementing'/'running' is dead and must surface as failed (P4).
             run_startup_deploy_reconciliation()
+            try:
+                from core.jobs.audit_reaper import reap_orphaned_running_audits
+
+                reaper_result = reap_orphaned_running_audits()
+                logger.info(
+                    "Audit orphan reaper: failed=%s handed=%s",
+                    len(reaper_result.get("failed") or []),
+                    len(reaper_result.get("handed_to_watchdog") or []),
+                )
+            except Exception as reaper_err:
+                logger.warning("Audit orphan reaper skipped: %s", reaper_err)
             from core.heal.interaction_config import bootstrap_heal_interaction_mappings
             from core.audit.interaction_filter_service import bootstrap_audit_interaction_filters
             from core.contract.blueprint.registry import bootstrap_tracking_blueprint_registry
@@ -770,6 +786,12 @@ async def startup_scheduler_event():
                 app.state.audit_scheduler_stop_event = stop_event
                 app.state.audit_scheduler_task = asyncio.create_task(scheduler_loop(stop_event))
                 logger.info("Audit scheduler API loop started successfully")
+                try:
+                    from core.jobs.audit_schedule_health import log_schedule_runtime_health
+
+                    await asyncio.to_thread(log_schedule_runtime_health, force=True)
+                except Exception as health_exc:
+                    logger.warning("Audit schedule runtime health probe failed: %s", health_exc)
             except Exception as e:
                 logger.exception(f"Failed to start audit scheduler: {e}")
         else:

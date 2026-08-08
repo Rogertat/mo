@@ -6,6 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Eye, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { useState, useMemo, useEffect, useCallback } from "react";
 import { getProjectsPage } from "@/app/actions";
+import { asString } from "@/lib/as-string"
 import {
   getStageBadgeClasses,
   getStatusBadgeClasses,
@@ -30,7 +31,7 @@ interface Project {
 }
 
 const displayAnalyticsToolLabel = (toolRaw: unknown): string => {
-  const tool = String(toolRaw ?? "").trim();
+  const tool = asString(toolRaw);
   const lower = tool.toLowerCase();
   if (lower === "adobe experience platform web sdk" || lower.includes("experience platform web sdk")) {
     return "AEP";
@@ -111,7 +112,7 @@ export function RecentProjectsSummary({
   }, [debouncedSearch, filterIndustry, filterStage, filterStatus, currentPage, pageSize]);
 
   useEffect(() => {
-    void fetchProjectsPage();
+    fetchProjectsPage().catch(() => {});
   }, [fetchProjectsPage]);
 
   useEffect(() => {
@@ -122,7 +123,7 @@ export function RecentProjectsSummary({
         event.data.type === "PROJECT_DELETED" ||
         event.data.type === "PROJECT_STATUS_UPDATED"
       ) {
-        void fetchProjectsPage();
+        fetchProjectsPage().catch(() => {});
       }
     };
     return () => channel.close();
@@ -132,7 +133,7 @@ export function RecentProjectsSummary({
     () =>
       [...projects]
         .sort((a, b) => a.id - b.id)
-        .map((p) => `${p.id}:${String(p.analyticsTool ?? "").trim()}`)
+        .map((p) => `${p.id}:${asString(p.analyticsTool)}`)
         .join("|"),
     [projects]
   );
@@ -154,19 +155,19 @@ export function RecentProjectsSummary({
   }, [projectsStorageSyncKey]);
 
   const formatDetectedToolsLabel = (project: Project): string => {
-    const types = Array.isArray(detectedAuditTypesByProject[String(project.id)])
-      ? detectedAuditTypesByProject[String(project.id)]
+    const types = Array.isArray(detectedAuditTypesByProject[asString(project.id)])
+      ? detectedAuditTypesByProject[asString(project.id)]
       : [];
-    const normalized = Array.from(new Set(types.map((t) => String(t || "").trim().toLowerCase())));
+    const normalized = Array.from(new Set(types.map((t) => asString(t).toLowerCase())));
     const resolveBaseLabel = (): string => {
       const labels: string[] = [];
       if (normalized.includes("gtm")) labels.push("Google Tag Manager");
       if (normalized.includes("adobe_launch")) labels.push("Adobe Analytics");
       if (normalized.includes("aep_websdk")) labels.push("AEP Web SDK");
       if (labels.length > 0) return labels.join(", ");
-      const detectedFallback = String(project.detectedTools ?? "").trim();
+      const detectedFallback = asString(project.detectedTools);
       if (detectedFallback) return detectedFallback;
-      const fallback = String(project.analyticsTool ?? "").trim();
+      const fallback = asString(project.analyticsTool);
       if (fallback) return displayAnalyticsToolLabel(fallback);
       return "Not specified";
     };
@@ -183,7 +184,7 @@ export function RecentProjectsSummary({
       .map((p) => p.industry)
       .filter((industry): industry is string => Boolean(industry));
     if (filterIndustry !== "all") values.push(filterIndustry);
-    return [...new Set(values)].sort();
+    return [...new Set(values)].sort((a, b) => a.localeCompare(b));
   }, [projects, filterIndustry]);
 
   const handleFilterChange = () => {

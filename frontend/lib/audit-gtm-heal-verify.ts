@@ -45,9 +45,9 @@ function mapOverallProofStatus(
   const topStatus = mapCanonicalVerificationStatus(proof.verification_status)
   if (topStatus === "verified") return "verified"
   if (topStatus === "failed" || topStatus === "partial" || topStatus === "inconclusive") {
-    return topStatus === "failed" ? "failed" : "failed"
+    return topStatus
   }
-  const raw = String(proof.status || "")
+  const raw = String(proof.status ?? "")
     .trim()
     .toLowerCase()
   if (raw === "passed" || raw === "pass") return "verified"
@@ -58,8 +58,8 @@ function mapOverallProofStatus(
 function expectedEventForSnapshot(snapshot?: HealBeforeSnapshot): string {
   return String(
     (snapshot as { eventName?: string; datalayerEventName?: string } | undefined)
-      ?.eventName ||
-      (snapshot as { datalayerEventName?: string } | undefined)?.datalayerEventName ||
+      ?.eventName ??
+      (snapshot as { datalayerEventName?: string } | undefined)?.datalayerEventName ??
       ""
   )
     .trim()
@@ -74,28 +74,28 @@ export function buildGtmHealVerificationResults(input: {
 }): Record<string, HealVerificationResult> {
   const results: Record<string, HealVerificationResult> = {}
   const overall = mapOverallProofStatus(input.proof)
-  const evidence = input.proof.evidence || input.proof.proof?.evidence || {}
+  const evidence = input.proof.evidence ?? input.proof.proof?.evidence ?? {}
   const missing = new Set(
     [
-      ...((input.proof.proof?.missing_expected_events as string[] | undefined) || []),
-      ...((evidence as { missing_expected_events?: string[] }).missing_expected_events || []),
+      ...((input.proof.proof?.missing_expected_events) ?? []),
+      ...((evidence as { missing_expected_events?: string[] }).missing_expected_events ?? []),
     ]
-      .map((name) => String(name || "").trim().toLowerCase())
+      .map((name) => String(name ?? "").trim().toLowerCase())
       .filter(Boolean)
   )
-  const proofStatus = String(input.proof.status || "").trim().toLowerCase()
+  const proofStatus = String(input.proof.status ?? "").trim().toLowerCase()
   const skippedOrUnverifiable =
     proofStatus === "skipped" || proofStatus === "unverifiable"
 
   const keys =
     input.rowKeys.length > 0
       ? input.rowKeys
-      : Object.keys(input.beforeSnapshots || {})
+      : Object.keys(input.beforeSnapshots ?? {})
 
   keys.forEach((storageKey) => {
     const snapshot = input.beforeSnapshots[storageKey]
-    const scenarioId = String(snapshot?.scenarioId || "").trim()
-    const url = String(snapshot?.url || storageKey.split("::")[0] || "").trim()
+    const scenarioId = String(snapshot?.scenarioId ?? "").trim()
+    const url = String(snapshot?.url ?? storageKey.split("::")[0] ?? "").trim()
     const rowEvent = expectedEventForSnapshot(snapshot)
 
     let verificationStatus: HealVerificationStatus
@@ -118,7 +118,7 @@ export function buildGtmHealVerificationResults(input: {
       scenarioId: scenarioId || storageKey,
       url,
       category: snapshot?.category,
-      beforeStatus: String(snapshot?.status || "FAIL"),
+      beforeStatus: String(snapshot?.status ?? "FAIL"),
       afterStatus,
       verificationStatus,
       analyticsProof: {
@@ -148,7 +148,7 @@ export async function runGtmHealRuntimeProof(input: {
   })
   if (!response.ok) {
     const text = await response.text().catch(() => "")
-    throw new Error(text || `GTM heal runtime proof failed (${response.status}).`)
+    throw new Error(text ?? `GTM heal runtime proof failed (${response.status}).`)
   }
   return (await response.json()) as GtmHealRuntimeProofResponse
 }
@@ -204,7 +204,7 @@ export async function runGtmPostHealVerification(input: {
     signal: input.signal,
   })
 
-  const beforeSnapshots = input.beforeSnapshots || {}
+  const beforeSnapshots = input.beforeSnapshots ?? {}
   const rowResults = buildGtmHealVerificationResults({
     beforeSnapshots,
     rowKeys: input.rowKeys,
@@ -218,7 +218,7 @@ export async function runGtmPostHealVerification(input: {
   return {
     rowResults,
     verificationStatus: mapCanonicalVerificationStatus(proof.verification_status),
-    error: proof.reason || null,
+    error: proof.reason ?? null,
   }
 }
 
@@ -237,7 +237,7 @@ export function buildGtmVerificationBanner(input: {
   fallbackError?: string | null
 }): GtmVerificationBanner | null {
   const statuses = input.verificationStatuses
-    .map((status) => String(status || "").trim().toLowerCase())
+    .map((status) => String(status ?? "").trim().toLowerCase())
     .filter(Boolean)
 
   let verified = statuses.filter((status) => status === "verified").length
@@ -246,10 +246,10 @@ export function buildGtmVerificationBanner(input: {
   ).length
 
   if (statuses.length === 0) {
-    verified = Number(input.fallbackVerified || 0)
-    failed = Number(input.fallbackFailed || 0)
+    verified = Number(input.fallbackVerified ?? 0)
+    failed = Number(input.fallbackFailed ?? 0)
     if (verified <= 0 && failed <= 0) {
-      const err = String(input.fallbackError || "").trim()
+      const err = String(input.fallbackError ?? "").trim()
       return err ? { kind: "failed", message: err } : null
     }
   }

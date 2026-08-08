@@ -176,7 +176,7 @@ export function AdobeLaunchConfigureSection({
       setSetupSummary(null)
       return
     }
-    void loadSetupSummary()
+    loadSetupSummary().catch(() => {})
   }, [canLoadSetup, loadSetupSummary])
 
   const selectedEmbed = useMemo(() => {
@@ -449,7 +449,7 @@ export function AdobeLaunchConfigureSection({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => void loadSetupSummary()}
+                onClick={() => loadSetupSummary().catch(() => {})}
                 disabled={setupLoading}
               >
                 <RefreshCw className={cn("h-4 w-4 mr-2", setupLoading && "animate-spin")} />

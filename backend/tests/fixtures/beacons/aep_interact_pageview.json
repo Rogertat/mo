@@ -1,0 +1,16 @@
+{
+  "id": "aep_interact_pageview",
+  "description": "AEP Web SDK interact call with web.webpagedetails.pageViews.",
+  "platform": "aep_websdk",
+  "method": "POST",
+  "url": "https://edge.adobedc.net/ee/v1/interact?configId=aaaa1111-bbbb-2222-cccc-dddd3333eeee",
+  "body": "{\"events\":[{\"xdm\":{\"eventType\":\"web.webpagedetails.pageViews\",\"web\":{\"webPageDetails\":{\"name\":\"home:index\",\"URL\":\"https://example.com/\",\"pageViews\":{\"value\":1}}},\"timestamp\":\"2026-08-05T12:00:00.000Z\"}}]}",
+  "headers": {
+    "content-type": "application/json"
+  },
+  "expected": {
+    "is_page_view": true,
+    "is_click": false,
+    "is_scroll": false
+  }
+}

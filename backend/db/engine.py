@@ -64,11 +64,13 @@ try:
         pool_pre_ping = True                                        # Must be True
         pool_reset_on_return = 'rollback'                          # Changed to rollback
     else:
-        # Development settings - still robust; recycle well before MySQL wait_timeout
+        # Development settings — recycle below common MySQL wait_timeout=60 (seen on
+        # shared/dev hosts). Holding idle pooled connections past wait_timeout causes
+        # OperationalError 2013/2006 on the next use even with pool_pre_ping.
         pool_size = int(os.getenv('DB_POOL_SIZE', '20'))           # Increased from 5
         max_overflow = int(os.getenv('DB_MAX_OVERFLOW', '40'))     # Increased from 10
         pool_timeout = int(os.getenv('DB_POOL_TIMEOUT', '30'))
-        pool_recycle = int(os.getenv('DB_POOL_RECYCLE', '1800'))   # 30 min (below wait_timeout)
+        pool_recycle = int(os.getenv('DB_POOL_RECYCLE', '50'))     # below wait_timeout=60
         pool_pre_ping = True
         pool_reset_on_return = 'rollback'
     
@@ -169,7 +171,11 @@ class DatabaseSessionManager:
                 if exc_type is not None:
                     # Exception occurred, rollback transaction
                     self.session.rollback()
-                    logger.warning(f"🔄 Database session rolled back due to exception: {exc_type.__name__}")
+                    logger.warning(
+                        "🔄 Database session rolled back due to exception: %s: %s",
+                        exc_type.__name__,
+                        exc_val,
+                    )
                 else:
                     # No exception, commit transaction
                     self.session.commit()

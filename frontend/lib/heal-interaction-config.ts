@@ -35,8 +35,8 @@ function toSetMap(
   input: Readonly<Record<string, readonly string[]>> | undefined
 ): Record<string, ReadonlySet<string>> {
   const out: Record<string, ReadonlySet<string>> = {}
-  for (const [key, values] of Object.entries(input || {})) {
-    const normalized = (values || []).map((value) => String(value || "").trim()).filter(Boolean)
+  for (const [key, values] of Object.entries(input ?? {})) {
+    const normalized = (values ?? []).map((value) => String(value ?? "").trim()).filter(Boolean)
     if (normalized.length > 0) {
       out[key] = new Set(normalized)
     }
@@ -46,9 +46,9 @@ function toSetMap(
 
 function normalizeApiPayload(payload: ApiHealInteractionMappings): HealInteractionMappingsState {
   const scenarioIssueTypes: Record<string, string[]> = {}
-  for (const [scenarioId, issueTypes] of Object.entries(payload.scenario_issue_types || {})) {
-    const sid = String(scenarioId || "").trim().toLowerCase()
-    const values = (issueTypes || []).map((value) => String(value || "").trim()).filter(Boolean)
+  for (const [scenarioId, issueTypes] of Object.entries(payload.scenario_issue_types ?? {})) {
+    const sid = String(scenarioId ?? "").trim().toLowerCase()
+    const values = (issueTypes ?? []).map((value) => String(value ?? "").trim()).filter(Boolean)
     if (sid && values.length > 0) {
       scenarioIssueTypes[sid] = values
     }
@@ -57,26 +57,26 @@ function normalizeApiPayload(payload: ApiHealInteractionMappings): HealInteracti
   return {
     interactionTriggerTypes: toSetMap(payload.interaction_trigger_types),
     issueTypeToInteraction: Object.fromEntries(
-      Object.entries(payload.issue_type_to_interaction || {}).filter(
-        ([issueType, interaction]) => Boolean(String(issueType || "").trim() && String(interaction || "").trim())
+      Object.entries(payload.issue_type_to_interaction ?? {}).filter(
+        ([issueType, interaction]) => Boolean(String(issueType ?? "").trim() && String(interaction ?? "").trim())
       )
     ),
     formPhaseTriggerTypes: toSetMap(payload.form_phase_trigger_types),
     pathRootsByInteraction: toSetMap(payload.path_roots_by_interaction),
     scenarioIssueTypes,
     launchInfrastructureScenarioIds: new Set(
-      (payload.launch_infrastructure_scenario_ids || [])
-        .map((value) => String(value || "").trim().toLowerCase())
+      (payload.launch_infrastructure_scenario_ids ?? [])
+        .map((value) => String(value ?? "").trim().toLowerCase())
         .filter(Boolean)
     ),
     interactionTypesRequiringRules: new Set(
-      (payload.interaction_types_requiring_rules || [])
-        .map((value) => String(value || "").trim())
+      (payload.interaction_types_requiring_rules ?? [])
+        .map((value) => String(value ?? "").trim())
         .filter(Boolean)
     ),
     interactionTypesRequiringDataLayer: new Set(
-      (payload.interaction_types_requiring_data_layer || [])
-        .map((value) => String(value || "").trim())
+      (payload.interaction_types_requiring_data_layer ?? [])
+        .map((value) => String(value ?? "").trim())
         .filter(Boolean)
     ),
   }
@@ -125,7 +125,7 @@ export async function fetchHealInteractionMappingsPayload(): Promise<HealInterac
   if (!response.ok) {
     const err = await response.json().catch(() => ({}))
     throw new Error(
-      (err as { detail?: string })?.detail ||
+      (err as { detail?: string })?.detail ??
         `Failed to load heal interaction mappings (${response.status})`
     )
   }
@@ -149,7 +149,7 @@ export async function saveHealInteractionMappingsPayload(
   if (!response.ok) {
     const err = await response.json().catch(() => ({}))
     throw new Error(
-      (err as { detail?: string })?.detail ||
+      (err as { detail?: string })?.detail ??
         `Failed to save heal interaction mappings (${response.status})`
     )
   }

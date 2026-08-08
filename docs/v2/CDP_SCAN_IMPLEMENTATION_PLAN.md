@@ -2341,7 +2341,7 @@ Default-deny:
 - upload
 - account changes
 - external navigation
-- `mailto:` and `tel:`
+- `javascript:` hrefs
 - unknown submit/confirmation actions
 
 Tasks:

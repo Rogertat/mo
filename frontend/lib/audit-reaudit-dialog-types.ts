@@ -1,4 +1,5 @@
 import type { AuditType } from "@/lib/audit-api"
+import { asString } from "@/lib/as-string"
 
 const DETECTED_AUDIT_TYPES_STORAGE_KEY = "detected_audit_types_by_project"
 
@@ -9,9 +10,9 @@ export function readDetectedAuditTypesFromScanResults(projectId?: number): Audit
   try {
     const raw = localStorage.getItem(DETECTED_AUDIT_TYPES_STORAGE_KEY)
     const parsed = raw ? JSON.parse(raw) : {}
-    const values = Array.isArray(parsed?.[String(projectId)]) ? parsed[String(projectId)] : []
+    const values = Array.isArray(parsed?.[asString(projectId)]) ? parsed[asString(projectId)] : []
     return values
-      .map((v: unknown) => String(v || "").trim().toLowerCase())
+      .map((v: unknown) => asString(v).toLowerCase())
       .filter((v: string) => ["adobe_launch", "aep_websdk", "gtm"].includes(v)) as AuditType[]
   } catch {
     return []
@@ -19,14 +20,14 @@ export function readDetectedAuditTypesFromScanResults(projectId?: number): Audit
 }
 
 export function inferAuditTypeFromProjectTool(project: { project_analytics_tool?: string }): AuditType {
-  const tool = String(project?.project_analytics_tool || "").trim().toLowerCase()
+  const tool = asString(project?.project_analytics_tool).toLowerCase()
   if (tool.includes("google tag manager") || tool === "gtm") return "gtm"
   if (tool.includes("web sdk") || tool.includes("aep")) return "aep_websdk"
   return "adobe_launch"
 }
 
 export function inferAllowedAuditTypesFromProjectTool(toolRaw: unknown): AuditType[] {
-  const tool = String(toolRaw || "").trim().toLowerCase()
+  const tool = asString(toolRaw).toLowerCase()
   if (!tool) return []
   const types: AuditType[] = []
   if (tool.includes("google tag manager") || tool.includes("gtm")) types.push("gtm")
@@ -39,7 +40,7 @@ export function inferAllowedAuditTypesFromProjectTool(toolRaw: unknown): AuditTy
 
 /** Normalize audit_type / analytics_tool values from API rows into dialog audit types. */
 export function normalizeAuditTypeValue(value: unknown): AuditType | null {
-  const raw = String(value || "").trim().toLowerCase()
+  const raw = asString(value).toLowerCase()
   if (!raw) return null
   if (raw === "launch" || raw === "adobe_launch") return "adobe_launch"
   if (raw === "gtm") return "gtm"
@@ -118,7 +119,7 @@ export function resolveReAuditDialogTypesFromProject(
     ? preferred
     : allowed.includes(inferred)
       ? inferred
-      : allowed[0] || inferred
+      : allowed[0] ?? inferred
 
   return { alignedReAuditType, resolvedAllowedTypes: allowed }
 }

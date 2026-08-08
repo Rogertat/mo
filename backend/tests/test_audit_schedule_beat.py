@@ -44,6 +44,7 @@ def test_sweep_due_schedules_task_calls_sync_processor(monkeypatch):
 
 def test_try_enqueue_durable_page_scan(monkeypatch):
     monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    monkeypatch.setenv("AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR", "0")
     from core.audit import scheduler
     from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
 
@@ -80,6 +81,7 @@ def test_try_enqueue_durable_page_scan(monkeypatch):
 
 def test_try_enqueue_durable_deep_scan(monkeypatch):
     monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    monkeypatch.setenv("AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR", "0")
     from core.audit import scheduler
     from models.analytics_presence_schemas import AnalyticsPresenceAuditRequest
 
@@ -277,3 +279,91 @@ def test_to_aware_utc_for_compare_allows_comparison():
 
     # Must not raise "can't compare offset-naive and offset-aware datetimes".
     assert _to_aware_utc_for_compare(next_run_naive) < now
+
+
+def test_stamp_schedule_durable_markers_with_task_id():
+    from core.audit.scheduler import _stamp_schedule_trigger_meta
+
+    audit = MagicMock()
+    audit.technical_details = {}
+    audit.evidence_summary = {}
+    session = MagicMock()
+    session.get.return_value = audit
+    session_cm = MagicMock()
+    session_cm.__enter__.return_value = session
+    session_cm.__exit__.return_value = False
+
+    with patch("database.get_db_session", return_value=session_cm):
+        with patch("sqlalchemy.orm.attributes.flag_modified"):
+            _stamp_schedule_trigger_meta(
+                audit_id=1,
+                audit_session_id="sched-1",
+                schedule_id=9,
+                celery_task_id="task-page-1",
+                mode="celery_beat_or_worker_page",
+            )
+
+    tech = audit.technical_details
+    assert tech["durable_orchestration"] is True
+    assert tech["celery_task_id"] == "task-page-1"
+    assert tech["mode"] == "celery_beat_or_worker_page"
+    assert tech["schedule_trigger_mode"] == "celery_beat_or_worker_page"
+    assert audit.evidence_summary["durable_orchestration"] is True
+
+
+def test_stamp_schedule_durable_markers_without_task_id():
+    from core.audit.scheduler import _stamp_schedule_trigger_meta
+
+    audit = MagicMock()
+    audit.technical_details = {}
+    audit.evidence_summary = {}
+    session = MagicMock()
+    session.get.return_value = audit
+    session_cm = MagicMock()
+    session_cm.__enter__.return_value = session
+    session_cm.__exit__.return_value = False
+
+    with patch("database.get_db_session", return_value=session_cm):
+        with patch("sqlalchemy.orm.attributes.flag_modified"):
+            _stamp_schedule_trigger_meta(
+                audit_id=2,
+                audit_session_id="sched-2",
+                schedule_id=3,
+                celery_task_id=None,
+                mode="celery_beat_or_worker_deep",
+            )
+
+    tech = audit.technical_details
+    assert tech["durable_orchestration"] is True
+    assert tech["mode"] == "celery_beat_or_worker_deep"
+    assert "celery_task_id" not in tech
+    assert audit.evidence_summary["durable_orchestration"] is True
+
+
+def test_stamp_schedule_in_process_has_no_durable_markers():
+    from core.audit.scheduler import _stamp_schedule_trigger_meta
+
+    audit = MagicMock()
+    audit.technical_details = {}
+    audit.evidence_summary = {}
+    session = MagicMock()
+    session.get.return_value = audit
+    session_cm = MagicMock()
+    session_cm.__enter__.return_value = session
+    session_cm.__exit__.return_value = False
+
+    with patch("database.get_db_session", return_value=session_cm):
+        with patch("sqlalchemy.orm.attributes.flag_modified"):
+            _stamp_schedule_trigger_meta(
+                audit_id=3,
+                audit_session_id="sched-3",
+                schedule_id=1,
+                mode="in_process_thread",
+            )
+
+    tech = audit.technical_details
+    assert tech["schedule_trigger_mode"] == "in_process_thread"
+    assert "durable_orchestration" not in tech
+    assert "celery_task_id" not in tech
+    assert "mode" not in tech
+    assert "durable_orchestration" not in audit.evidence_summary

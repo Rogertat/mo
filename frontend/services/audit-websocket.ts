@@ -58,8 +58,19 @@ export class AuditWebSocketService {
   } = {};
 
   connect(auditSessionId: string) {
+    // Same session already connecting/open — avoid close-during-CONNECTING races
+    // that produce "WebSocket is closed before the connection is established".
+    if (
+      this.auditSessionId === auditSessionId &&
+      this.socket &&
+      (this.socket.readyState === WebSocket.CONNECTING ||
+        this.socket.readyState === WebSocket.OPEN)
+    ) {
+      return;
+    }
+
     if (this.socket) {
-      this.disconnect();
+      this.disconnect({ preserveListeners: true });
     }
 
     this.auditSessionId = auditSessionId;
@@ -245,10 +256,25 @@ export class AuditWebSocketService {
     }
   }
 
-  disconnect() {
+  disconnect(options?: { preserveListeners?: boolean }) {
     if (this.socket) {
-      this.socket.close();
+      const socket = this.socket;
       this.socket = null;
+      // Drop handlers before close so a CONNECTING abort does not log as a failure.
+      socket.onopen = null;
+      socket.onmessage = null;
+      socket.onerror = null;
+      socket.onclose = null;
+      try {
+        if (
+          socket.readyState === WebSocket.CONNECTING ||
+          socket.readyState === WebSocket.OPEN
+        ) {
+          socket.close();
+        }
+      } catch {
+        // Ignore close errors on already-dead sockets.
+      }
     }
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
@@ -258,6 +284,9 @@ export class AuditWebSocketService {
     this.disablePollingFallback();
     this.reconnectAttempts = 0;
     this.isPollingActive = false;
+    if (!options?.preserveListeners) {
+      this.auditSessionId = null;
+    }
     this.listeners.onConnectionStatusChange?.('disconnected');
   }
 
@@ -294,12 +323,15 @@ export class AuditWebSocketService {
     if (this.isPollingActive) {
       return;
     }
-    
+
+    // Clear any prior interval without clearing the active flag we are about to set
+    if ((this as any).pollingInterval) {
+      clearInterval((this as any).pollingInterval);
+      (this as any).pollingInterval = null;
+    }
+
     this.isPollingActive = true;
     this.listeners.onConnectionStatusChange?.('polling');
-    
-    // Clear any existing polling interval
-    this.disablePollingFallback();
     
     // Start polling every 3 seconds as fallback
     const pollInterval = setInterval(async () => {

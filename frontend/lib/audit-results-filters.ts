@@ -1,3 +1,4 @@
+import { asString } from "@/lib/as-string"
 import {
   enrichAuditRow,
   getMistrackedDetailDisplay,
@@ -160,7 +161,7 @@ export function applyHealDateRangeChange(
 }
 
 function iterationMatchesJohariFilter(rawStatus: string, johariFilter: JohariFilter): boolean {
-  const status = String(rawStatus || "").toUpperCase()
+  const status = asString(rawStatus).toUpperCase()
   // Not Present (INFO): selected interaction was checked but no control exists on this page.
   // Keep those out of the audit results table entirely — Overview and Johari quadrants only
   // list interactions that were present (Accurate / Mistracked / Dark Data / Unutilized).
@@ -179,10 +180,10 @@ export function buildIssueRowKey(
   scenarioTitle: string | undefined,
   iterationIndex: number
 ): string {
-  const cat = String(category || "").trim() || "category"
+  const cat = asString(category) || "category"
   const scenarioPart =
-    String(scenarioId || "").trim() ||
-    String(scenarioTitle || "").trim() ||
+    asString(scenarioId) ||
+    asString(scenarioTitle) ||
     "row"
   return `${cat}::${scenarioPart}::${iterationIndex}`
 }
@@ -193,17 +194,17 @@ export function buildUrlGroupTableRows(
   goalMetrics: GoalMetricSpec[],
   auditType: string
 ): AuditTableRow[] {
-  const url = String(ug?.url || "")
+  const url = asString(ug?.url)
   const rows: AuditTableRow[] = []
   const siteSignals = extractSiteTrackingSignals(
     ug as { allCategories?: Array<{ iterations?: Record<string, unknown>[] }> }
   )
 
-  ;((ug.allCategories || []) as Array<{ category?: string; iterations?: unknown[] }>).forEach(
+  ;((ug.allCategories ?? []) as Array<{ category?: string; iterations?: unknown[] }>).forEach(
     (cat) => {
-      const catName = String(cat?.category || "")
-      ;((cat.iterations || []) as Array<Record<string, unknown>>).forEach((it, idx) => {
-        const status = String(it?.status ?? "")
+      const catName = asString(cat?.category)
+      ;((cat.iterations ?? []) as Array<Record<string, unknown>>).forEach((it, idx) => {
+        const status = asString(it?.status)
         if (!iterationMatchesJohariFilter(status, johariFilter)) return
 
         const scenarioId = it.scenario_id as string | undefined
@@ -213,14 +214,14 @@ export function buildUrlGroupTableRows(
         const interactionFilterKey =
           it.interaction_filter_key === null || it.interaction_filter_key === undefined
             ? null
-            : String(it.interaction_filter_key).trim() || null
+            : asString(it.interaction_filter_key) || null
         const elementMetadata =
           it.element_metadata && typeof it.element_metadata === "object"
             ? (it.element_metadata as Record<string, unknown>)
             : undefined
         const gapCode =
-          (it.gap_code as string | undefined) ||
-          (elementMetadata?.gap_code as string | undefined) ||
+          (it.gap_code as string | undefined) ??
+          (elementMetadata?.gap_code as string | undefined) ??
           null
         const expectedContract =
           readExpectedContract({
@@ -228,7 +229,7 @@ export function buildUrlGroupTableRows(
               (it.expected_contract as Record<string, unknown> | undefined) ||
               (elementMetadata?.expected_contract as Record<string, unknown> | undefined),
             interaction_filter_key: it.interaction_filter_key as string | undefined,
-          }) || null
+          }) ?? null
         const prescriptiveMode = Boolean(
           it.prescriptive_mode ?? elementMetadata?.prescriptive_mode ?? false
         )
@@ -271,10 +272,10 @@ export function buildUrlGroupTableRows(
             scenario_title: scenarioTitle,
             category: catName,
             status,
-            details: String(it.details || ""),
+            details: asString(it.details),
             ui_details: it.ui_details as string | undefined,
             evidence: Array.isArray(it.evidence) ? it.evidence : [],
-            recommendation: String(it.recommendation || ""),
+            recommendation: asString(it.recommendation),
             source_url: url,
             interaction_filter_key: resolvedFilterKey ?? undefined,
             element_metadata: elementMetadata,
@@ -310,9 +311,9 @@ export function buildUrlGroupTableRows(
             Array.isArray(it.evidence) ? (it.evidence as string[]) : undefined,
             auditType
           ),
-          raw_details: String(it.details || ""),
+          raw_details: asString(it.details),
           evidence: Array.isArray(it.evidence) ? it.evidence : [],
-          recommendation: String(it.recommendation || ""),
+          recommendation: asString(it.recommendation),
           interactionType: enriched.interactionType,
           interactionFilterKey: resolvedFilterKey,
           issueTypeLabel: enriched.issueType,
@@ -349,7 +350,7 @@ export function getRowHealState(record?: AuditHealRecord): RowHealState {
   if (!record) return "none"
   if (isHealRecordReadyForRollback(record)) return "active"
   if (record.rolledBack) return "rolled_back"
-  const history = record.history || []
+  const history = record.history ?? []
   if (history.length === 0) return "none"
   const sorted = [...history].sort(
     (a, b) => new Date(b.at).getTime() - new Date(a.at).getTime()
@@ -416,7 +417,7 @@ export function rowMatchesAuditResultsFilters(
 
   const record = getRowHealRecord(healRecords, url, row.key)
   const healState = getRowHealState(record)
-  const history = record?.history || []
+  const history = record?.history ?? []
 
   if (filters.healStatus !== "all") {
     if (filters.healStatus === "none" && healState !== "none") return false
@@ -450,7 +451,7 @@ export function rowMatchesAuditResultsFilters(
       row.issueTypeLabel,
       row.healChannelLabel,
     ]
-      .map((value) => String(value || "").toLowerCase())
+      .map((value) => asString(value).toLowerCase())
       .join(" ")
     if (!haystack.includes(search)) return false
   }
@@ -469,11 +470,15 @@ export function filterAuditTableRows(
 }
 
 export function collectInteractionTypes(rows: AuditTableRow[]): string[] {
-  return [...new Set(rows.map((row) => row.interactionType).filter(Boolean))].sort()
+  return [...new Set(rows.map((row) => row.interactionType).filter(Boolean))].sort((a, b) =>
+    a.localeCompare(b)
+  )
 }
 
 export function collectIssueTypes(rows: AuditTableRow[]): string[] {
-  return [...new Set(rows.map((row) => row.issueTypeLabel).filter(Boolean))].sort()
+  return [...new Set(rows.map((row) => row.issueTypeLabel).filter(Boolean))].sort((a, b) =>
+    a.localeCompare(b)
+  )
 }
 
 const HEAL_CHANNEL_LABEL_ORDER = [
@@ -499,16 +504,16 @@ export function collectHealChannels(rows: AuditTableRow[]): string[] {
 export function collectHealUsers(healRecords: Record<string, AuditHealRecord>): string[] {
   const users = new Set<string>()
   Object.values(healRecords).forEach((record) => {
-    ;(record.history || []).forEach((event) => {
+    ;(record.history ?? []).forEach((event) => {
       const label = eventActorKey(event)
       if (label && label !== "Unknown user") users.add(label)
     })
   })
-  return [...users].sort()
+  return [...users].sort((a, b) => a.localeCompare(b))
 }
 
 export function isHealableAuditStatus(rawStatus: string): boolean {
-  const u = String(rawStatus || "").toUpperCase()
+  const u = asString(rawStatus).toUpperCase()
   return u === "FAIL" || u === "WARN"
 }
 
@@ -540,11 +545,11 @@ export function applyInteractionScopeVisibility(
 ): AuditTableRow[] {
   if (!interactionScope?.length) return rows
   const allowed = new Set(
-    interactionScope.map((key) => String(key || "").trim()).filter(Boolean)
+    interactionScope.map((key) => asString(key)).filter(Boolean)
   )
   if (!allowed.size) return rows
   return rows.filter((row) => {
-    const key = String(row.interactionFilterKey || "").trim()
+    const key = asString(row.interactionFilterKey)
     return Boolean(key) && allowed.has(key)
   })
 }
@@ -577,7 +582,7 @@ export function healableRowsInFilterScope(
   interactionScope?: readonly string[],
   deployPlatform?: string
 ): AuditTableRow[] {
-  const url = String(ug?.url || "")
+  const url = asString(ug?.url)
   const allRows = applyAuditRowVisibility(
     buildUrlGroupTableRows(ug, johariFilter, goalMetrics, auditType),
     { showInfrastructureIssues, interactionScope }
@@ -585,12 +590,18 @@ export function healableRowsInFilterScope(
   const filteredRows = filterAuditTableRows(allRows, rowFilters, healRecords, url)
   return filteredRows.filter((row) => {
     if (isHealableAuditStatus(row.status)) return true
+    const record = healRecords[healRecordStorageKey(url, row.key)]
     // Adobe post-heal verification flips FAIL → PASS (Accurate). Keep those rows
     // selectable for rollback until the heal is rolled back.
-    return isHealRecordReadyForRollback(
-      healRecords[healRecordStorageKey(url, row.key)],
-      deployPlatform
-    )
+    if (isHealRecordReadyForRollback(record, deployPlatform)) return true
+    // After rollback, PASS/Accurate rows must stay visible so Auto Heal returns.
+    if (
+      record?.rolledBack &&
+      (record.history ?? []).some((event) => event.action === "healed")
+    ) {
+      return true
+    }
+    return false
   })
 }
 
@@ -609,7 +620,7 @@ export function collectHealableIssueEntries(
   const entries: HealableIssueEntry[] = []
 
   urlGroups.forEach((ug) => {
-    const url = String(ug?.url || "")
+    const url = asString(ug?.url)
     if (!url) return
     healableRowsInFilterScope(
       ug,
@@ -667,7 +678,7 @@ export function summarizeHealStates(
     if (state === "none") none += 1
     if (state === "active") active += 1
     if (state === "rolled_back") rolledBack += 1
-    if ((record?.history || []).some((event) => event.action === "healed")) healed += 1
+    if ((record?.history ?? []).some((event) => event.action === "healed")) healed += 1
   })
 
   return { none, active, rolledBack, healed }
@@ -712,7 +723,7 @@ export function computeJohariCountsFromUrlGroups(
       { showInfrastructureIssues, interactionScope }
     )
     rows.forEach((row) => {
-      const status = String(row.status || "").toUpperCase()
+      const status = asString(row.status).toUpperCase()
       if (status === "PASS") counts.open += 1
       else if (status === "WARN") counts.blind += 1
       else if (status === "FAIL") counts.hiddenUnknown += 1

@@ -1,5 +1,6 @@
 import type { DeployRequest } from "@/lib/api/approvals-api"
 import { normalizeDeployRequestPlatform } from "@/lib/api/approvals-api"
+import { asString } from "@/lib/as-string"
 import {
   rollbackAdobeAutoHealDeploy,
   rollbackAepAutoHealDeploy,
@@ -28,7 +29,7 @@ export interface RunApprovedDeployResult {
 }
 
 function asStringArray(value: unknown): string[] {
-  return Array.isArray(value) ? value.map((item) => String(item)) : []
+  return Array.isArray(value) ? value.map((item) => asString(item)) : []
 }
 
 export async function runApprovedDeployRequest(
@@ -39,7 +40,7 @@ export async function runApprovedDeployRequest(
       "This request predates the approval gate and has no reviewed work to run. Ask the requester to submit a new request."
     )
   }
-  const payload = (request.payload || {}) as Record<string, unknown>
+  const payload = request.payload ?? {}
 
   if (request.action === "heal") {
     const options: AuditAutoHealOptions = {
@@ -48,7 +49,7 @@ export async function runApprovedDeployRequest(
       scenarioIds: asStringArray(payload.scenario_ids),
       rows: (Array.isArray(payload.heal_rows) ? payload.heal_rows : []) as HealScenarioRow[],
       publishEnvironment:
-        (payload.publish_environment as AdobeLaunchEmbedEnvironment | null) || undefined,
+        (payload.publish_environment as AdobeLaunchEmbedEnvironment | null) ?? undefined,
       originalAuditId:
         typeof payload.original_audit_id === "number" ? payload.original_audit_id : undefined,
       auditSessionId:
@@ -69,7 +70,7 @@ export async function runApprovedDeployRequest(
   }
 
   // Rollback: undo the heal deploy named in the reviewed payload.
-  const implementationId = String(payload.implementation_id || "").trim()
+  const implementationId = asString(payload.implementation_id)
   if (!implementationId) {
     throw new Error("This rollback request does not name a deploy to roll back.")
   }
@@ -110,6 +111,6 @@ export async function runApprovedDeployRequest(
     throw new Error(`Rollback failed: ${errors.join("; ")}`)
   }
   const warnings = asStringArray(rollbackResult?.warnings)
-  if (rollbackResult?.warning) warnings.push(String(rollbackResult.warning))
+  if (rollbackResult?.warning) warnings.push(asString(rollbackResult.warning))
   return { implementationId, configId: request.config_id, warnings }
 }

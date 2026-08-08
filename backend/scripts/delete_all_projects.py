@@ -123,23 +123,21 @@ def main() -> int:
 
         if not projects:
             logger.info("No projects to delete.")
-            return 0
+        else:
+            logger.info("Found %s project(s):", len(projects))
+            for p in projects:
+                name = p.project_name or p.title or f"Project {p.id}"
+                logger.info("  id=%s name=%r active=%s", p.id, name, p.is_active)
 
-        logger.info("Found %s project(s):", len(projects))
-        for p in projects:
-            name = p.project_name or p.title or f"Project {p.id}"
-            logger.info("  id=%s name=%r active=%s", p.id, name, p.is_active)
+            if not args.yes:
+                logger.info("Dry-run only. Re-run with --yes to apply.")
+            else:
+                for p in projects:
+                    soft_delete_project(db, p)
+                    logger.info("Soft-deleted project_id=%s", p.id)
 
-        if not args.yes:
-            logger.info("Dry-run only. Re-run with --yes to apply.")
-            return 0
-
-        for p in projects:
-            soft_delete_project(db, p)
-            logger.info("Soft-deleted project_id=%s", p.id)
-
-        db.commit()
-        logger.info("Done. Soft-deleted %s project(s).", len(projects))
+                db.commit()
+                logger.info("Done. Soft-deleted %s project(s).", len(projects))
     return 0
 
 

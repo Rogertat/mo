@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Fixture — Simple static HTML</title>
+  <meta name="fixture-id" content="page_simple_static" />
+  <style>
+    body { font-family: Georgia, serif; margin: 2rem; }
+    .btn { padding: 0.5rem 1rem; background: #222; color: #fff; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <h1>Simple static site</h1>
+  <p>Immediate page-load beacon; no CMP overlay.</p>
+  <a id="cta-simple" class="btn" href="/page_post_beacon.html">Get Started</a>
+  <pre id="status">idle</pre>
+  <script>
+    (function () {
+      var BASE = "https://example.com/b/ss/examplersid/1/JS-2.22.0";
+      function firePageView() {
+        var url =
+          BASE +
+          "?AQB=1&ndh=1&pageName=simple%3Ahome&g=https%3A%2F%2Fexample.com%2F&AQE=1&_ts=" +
+          Date.now();
+        var img = new Image();
+        img.src = url;
+        var el = document.getElementById("status");
+        if (el) el.textContent = "page_view_fired";
+      }
+      firePageView();
+    })();
+  </script>
+</body>
+</html>

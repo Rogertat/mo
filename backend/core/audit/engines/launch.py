@@ -19,6 +19,7 @@ from uuid import uuid4
 from sqlalchemy.orm import Session
 from playwright.async_api import async_playwright, Page, Browser, BrowserContext
 from core.audit.logger import AuditLogger
+from core.constants.discovery import SITE_CTA_BUTTON_SELECTOR, SITE_CTA_LINK_SELECTOR
 from core.audit.interaction_scope import (
     GATE_FORM_TRACKING,
     filter_out_of_scope_interaction_scenarios,
@@ -49,8 +50,17 @@ from core.interaction.cta_placement import (
     cta_placement_display_label,
     read_cta_placement,
 )
+from core.audit.detection_trace import log_element_excluded_from_scope
+from core.interaction.discovery.classifier import (
+    classify_interaction,
+    should_skip_hover_in_cta_prober,
+)
 
 logger = logging.getLogger(__name__)
+
+_CLICK_SPEC_KEYS = frozenset(
+    {"button_click", "card_click", "text_link", "image_click", "cta"}
+)
 
 # GA4 / GTM detection constants
 # GA4 hits can go to regional hosts like region1.google-analytics.com and can use
@@ -2464,8 +2474,12 @@ class AdvancedAnalyticsAuditEngine:
             scenarios.append(scenario)
 
         audit_log = getattr(self, "audit_logger", None) or logger
-        normalize = lambda u: (u or "").replace("https://", "").replace("http://", "").rstrip("/")
-        is_first_page = normalize(url) == normalize(self.base_url or url)
+        from core.audit.site_chrome_scope import should_include_site_chrome
+
+        # Header/footer chrome only on the site homepage (main domain page).
+        include_site_chrome = should_include_site_chrome(
+            url, entry_url=getattr(self, "base_url", None) or url
+        )
 
         from util.inventory_utils import (
             collect_cta_locators_from_inventory,
@@ -2513,12 +2527,14 @@ class AdvancedAnalyticsAuditEngine:
 
         # Broad selector set: include anchors that act like buttons (many sites do not use role="button")
         # We rely on downstream heuristics to reduce nav/menu noise.
+        # Citi AEM + UOB DTM + Kauvery WP CTAs via shared constants.
         locator = page.locator(
             "button, input[type='button'], input[type='submit'], "
             "a[role='button'], [role='button'], "
             "a[href], "
             "[data-cta], [data-testid*='cta' i], [data-testid*='button' i], "
-            "[class*='btn' i], [class*='button' i], [class*='cta' i]"
+            "[class*='btn' i], [class*='button' i], [class*='cta' i], "
+            f"{SITE_CTA_BUTTON_SELECTOR}, {SITE_CTA_LINK_SELECTOR}"
         )
         if use_inventory_cta:
             audit_log.info(
@@ -3085,7 +3101,7 @@ class AdvancedAnalyticsAuditEngine:
             aria_haspopup = str(facts.get("ariaHaspopup") or "").strip().lower()
             nav_allowed = (
                 in_nav
-                and is_first_page
+                and include_site_chrome
                 and text_lower
                 in {
                     "home",
@@ -3196,42 +3212,71 @@ class AdvancedAnalyticsAuditEngine:
             inv_meta = (inv_item or {}).get("element_metadata") or {} if isinstance(inv_item, dict) else {}
             link_kind = str(inv_meta.get("link_kind") or "").strip().lower()
             interaction_kind = str(inv_meta.get("interaction_kind") or "").strip().lower()
-            # Segregation overrides beat stale discovery keys (e.g. team-card stored as button_click).
-            # Do NOT force modal openers to card_click — those are skipped above.
+            # Single classification authority — no inline dropdown-toggle / aria heuristics.
+            classify_meta = {
+                "tag": tag,
+                "class": class_lower or inv_class,
+                "class_name": class_lower or inv_class,
+                "link_kind": link_kind,
+                "interaction_kind": interaction_kind,
+                "href": href or inv_meta.get("href"),
+                "placement_id": inv_meta.get("placement_id") or "",
+                "parent_container": inv_meta.get("parent_container") or "",
+                "aria_haspopup": aria_haspopup or inv_meta.get("aria_haspopup") or "",
+                "aria_label": inv_meta.get("aria_label") or "",
+                "nav_role": inv_meta.get("nav_role") or "",
+                "role": role,
+                "text": action_label or button_text,
+                "selector": inv_meta.get("selector") or "",
+            }
+            classify_signals: Dict[str, Any] = {}
+            classify_conf = 0.0
+            # Taxonomy/classifier only — no inline dropdown-toggle / aria heuristics.
             if "team-card" in inv_class or "team-card" in class_lower:
                 interaction_filter_key = "card_click"
-            elif (
-                interaction_kind in {"hover_dropdown", "dropdown"}
-                or aria_haspopup in {"true", "menu", "listbox"}
-                or "nav-dropdown-toggle" in class_lower
-                or "dropdown-toggle" in class_lower
-                or "menu-toggle" in class_lower
-            ):
-                interaction_filter_key = "hover_dropdown"
-            elif link_kind == "text_link" or interaction_kind == "text_link":
-                interaction_filter_key = "text_link"
-            elif (
-                tag == "a"
-                and (in_nav or in_footer)
-                and interaction_filter_key in {"button_click", "cta", ""}
-            ):
-                interaction_filter_key = "text_link"
+                classify_signals = {"rule": "team_card"}
+                classify_conf = 0.9
+            else:
+                classified_key, classify_conf, classify_signals = classify_interaction(
+                    classify_meta
+                )
+                if classified_key:
+                    prior = str(interaction_filter_key or "").strip().lower()
+                    weak_non_click = (
+                        prior in _CLICK_SPEC_KEYS
+                        and classified_key not in _CLICK_SPEC_KEYS
+                        and float(classify_conf or 0.0) < 0.8
+                    )
+                    if not weak_non_click:
+                        interaction_filter_key = classified_key
             scoped_allow = (
-                in_nav
-                and (not is_first_page)
+                (in_nav or in_footer)
+                and (not include_site_chrome)
                 and allowed_cta_keys
                 and interaction_filter_key in allowed_cta_keys
                 and interaction_filter_key
                 in {"logo_home", "text_link", "cta", "button_click", "card_click"}
             )
-            if in_nav and (not is_first_page) and not scoped_allow:
+            # Off the homepage, skip shared header/footer chrome (body-only scan).
+            if (in_nav or in_footer) and (not include_site_chrome) and not scoped_allow:
                 skipped_nav += 1
                 continue
             if allowed_cta_keys and interaction_filter_key not in allowed_cta_keys:
                 skipped_out_of_scope += 1
                 continue
-            if interaction_filter_key in {"hover_dropdown", "dropdown"}:
+            if should_skip_hover_in_cta_prober(interaction_filter_key, classify_signals):
                 skipped_out_of_scope += 1
+                log_element_excluded_from_scope(
+                    element=str(action_label or button_text or ""),
+                    key=str(interaction_filter_key or ""),
+                    rule=(
+                        classify_signals.get("rule")
+                        if isinstance(classify_signals, dict)
+                        else None
+                    ),
+                    confidence=classify_conf,
+                    audit_logger=audit_log,
+                )
                 continue
             placement = await read_cta_placement(button)
             resolved_href = ""
@@ -4325,7 +4370,7 @@ class AdvancedAnalyticsAuditEngine:
                         }"""
                     )
                 except Exception:
-                    field = field
+                    pass
 
             def _compact(s: str) -> str:
                 try:

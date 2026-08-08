@@ -14,6 +14,16 @@ Usage (from backend/):
 """
 from __future__ import annotations
 
+from pathlib import Path
+import sys
+
+_BACKEND_DIR = Path(__file__).resolve().parents[2]
+if str(_BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(_BACKEND_DIR))
+
+from db.migration.db_targets import source_db, target_db  # noqa: E402
+
+
 import argparse
 import re
 import sys
@@ -22,23 +32,9 @@ from typing import Any
 import pymysql
 from pymysql.cursors import DictCursor
 
-# Dev DB — source
-SOURCE_DB: dict[str, Any] = {
-    "host": "10.100.21.222",
-    "port": 3306,
-    "user": "karthickvel",
-    "password": "Kar#do@2506",
-    "database": "acc_xdr",
-}
+SOURCE_DB = source_db()
 
-# Test DB — target
-TARGET_DB: dict[str, Any] = {
-    "host": "10.100.21.234",
-    "port": 3306,
-    "user": "jothi",
-    "password": "Xera$531",
-    "database": "acc_xdr",
-}
+TARGET_DB = target_db()
 
 
 def _connect(config: dict[str, Any]) -> pymysql.connections.Connection:
@@ -316,21 +312,21 @@ def main() -> int:
     include_routines = not args.skip_routines
 
     try:
-        source_db = SOURCE_DB["database"]
-        target_db = TARGET_DB["database"]
+        source_database = SOURCE_DB["database"]
+        target_database = TARGET_DB["database"]
 
-        all_tables = list_tables_by_type(source, source_db, "BASE TABLE")
+        all_tables = list_tables_by_type(source, source_database, "BASE TABLE")
         tables = _resolve_tables(all_tables, args.tables)
         if tables is None:
             return 1
 
-        source_views = list_tables_by_type(source, source_db, "VIEW") if include_views else []
-        source_triggers = list_triggers(source, source_db) if include_triggers else []
-        source_routines = list_routines(source, source_db) if include_routines else []
+        source_views = list_tables_by_type(source, source_database, "VIEW") if include_views else []
+        source_triggers = list_triggers(source, source_database) if include_triggers else []
+        source_routines = list_routines(source, source_database) if include_routines else []
 
-        target_tables = list_tables_by_type(target, target_db, "BASE TABLE")
-        target_views = list_tables_by_type(target, target_db, "VIEW") if include_views else []
-        target_routines = list_routines(target, target_db) if include_routines else []
+        target_tables = list_tables_by_type(target, target_database, "BASE TABLE")
+        target_views = list_tables_by_type(target, target_database, "VIEW") if include_views else []
+        target_routines = list_routines(target, target_database) if include_routines else []
 
         tables_to_drop = sorted(set(target_tables) & set(tables)) if args.tables else target_tables
         views_to_drop = target_views if include_views and not args.tables else []
@@ -373,7 +369,7 @@ def main() -> int:
         if not args.yes:
             print(
                 f"\nWARNING: This will REPLACE schema objects on "
-                f"{TARGET_DB['host']}/{target_db}. No row data will be copied."
+                f"{TARGET_DB['host']}/{target_database}. No row data will be copied."
             )
             answer = input("Type 'yes' to continue: ").strip().lower()
             if answer != "yes":

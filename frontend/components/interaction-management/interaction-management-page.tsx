@@ -216,7 +216,7 @@ export function InteractionManagementPage() {
   }, [profileType, domainKey, tierKey])
 
   useEffect(() => {
-    void loadCatalog()
+    loadCatalog().catch(() => {})
   }, [loadCatalog])
 
   const categoryOptions = useMemo(() => {
@@ -359,7 +359,7 @@ export function InteractionManagementPage() {
       .trim()
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "_")
-      .replace(/^_+|_+$/g, "")
+      .replace(/(?:^_+|_+$)/g, "")
 
   const handleCreateDomain = async () => {
     const key = (domainKeyManual ? newDomainKey : slugifyDomain(newDomainName)).trim()

@@ -24,10 +24,7 @@ def create_service_shims() -> None:
             continue
         rel = path.relative_to(SERVICES)
         module = "core." + ".".join(rel.with_suffix("").parts)
-        if path.name == "__init__.py":
-            path.write_text(f"from {module} import *  # noqa: F401,F403\n", encoding="utf-8")
-        else:
-            path.write_text(f"from {module} import *  # noqa: F401,F403\n", encoding="utf-8")
+        path.write_text(f"from {module} import *  # noqa: F401,F403\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

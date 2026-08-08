@@ -10,10 +10,13 @@ without requiring the operator to export variables in the shell.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Optional
+
+logger = logging.getLogger(__name__)
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[2]
 _ENV_LOADED = False
@@ -78,24 +81,30 @@ def durable_orchestration_enabled() -> bool:
 def schedule_use_inprocess_executor() -> bool:
     """Run scheduled scans through the same in-process path as manual audits.
 
-    This keeps Celery Beat as the timer/claimer, but the actual scheduled scan
-    is dispatched via ``ScanRouter.schedule_in_executor`` / ``_run_audit_in_thread``
-    instead of durable Celery page/deep tasks.
+    FastAPI-only recipe sets this to ``1`` (see ``OPERATOR_FASTAPI_ONLY_AUDITS.md``).
+    Celery Beat may still be the timer/claimer; the scan itself uses
+    ``ScanRouter.schedule_in_executor`` / ``run_audit_in_thread`` instead of
+    durable Celery page/deep tasks.
     """
 
     return _truthy("AUDIT_SCHEDULE_USE_INPROCESS_EXECUTOR", "0")
 
 
 def schedule_beat_enabled() -> bool:
-    """When true, Celery Beat may run ``audit.sweep_due_schedules`` (default ON)."""
+    """When true, Celery Beat may run ``audit.sweep_due_schedules`` (default ON).
+
+    FastAPI-only recipe sets this to ``0`` and relies on the API loop instead.
+    """
     return _truthy("AUDIT_SCHEDULE_BEAT_ENABLED", "1")
 
 
 def schedule_api_loop_enabled() -> bool:
     """FastAPI in-process schedule poller.
 
-    Default ON for backward compatibility. Set ``AUDIT_SCHEDULE_API_LOOP_ENABLED=0``
-    when Celery Beat is the sole timer (recommended with durable workers).
+    Default ON for backward compatibility / FastAPI-only recipe.
+    Set ``AUDIT_SCHEDULE_API_LOOP_ENABLED=0`` when Celery Beat is the sole timer
+    (recommended with durable workers). Both this and Beat off fails loud
+    (``no_schedule_timer``).
     """
     return _truthy("AUDIT_SCHEDULE_API_LOOP_ENABLED", "1")
 
@@ -127,14 +136,19 @@ class AuditTaskLimits:
     orchestrator_hard: int = 3600
     discovery_soft: int = 2400
     discovery_hard: int = 2700
-    page_soft: int = 105
-    page_hard: int = 120
+    # Soft/hard above CDP page budget (~180s) so Celery does not kill first.
+    page_soft: int = 195
+    page_hard: int = 210
     aggregate_soft: int = 300
     aggregate_hard: int = 360
-    visibility_timeout: int = 180
+    visibility_timeout: int = 210
     worker_prefetch: int = 1
     page_max_retries: int = 1
+    # Size to page-worker count for single-domain audits (Phase 13.2/13.3).
     per_domain_concurrency: int = 2
+    # Cap number of page scan tasks that may be "in flight" per audit session.
+    # This prevents one large audit from flooding the global `audit-page` queue.
+    max_inflight_pages_per_audit: int = 5
 
 
 def load_audit_task_limits() -> AuditTaskLimits:
@@ -143,15 +157,58 @@ def load_audit_task_limits() -> AuditTaskLimits:
         orchestrator_hard=_int_env("AUDIT_TASK_ORCHESTRATOR_HARD", 3600),
         discovery_soft=_int_env("AUDIT_TASK_DISCOVERY_SOFT", 2400),
         discovery_hard=_int_env("AUDIT_TASK_DISCOVERY_HARD", 2700),
-        page_soft=_int_env("AUDIT_TASK_PAGE_SOFT", 105),
-        page_hard=_int_env("AUDIT_TASK_PAGE_HARD", 120),
+        page_soft=_int_env("AUDIT_TASK_PAGE_SOFT", 195),
+        page_hard=_int_env("AUDIT_TASK_PAGE_HARD", 210),
         aggregate_soft=_int_env("AUDIT_TASK_AGGREGATE_SOFT", 300),
         aggregate_hard=_int_env("AUDIT_TASK_AGGREGATE_HARD", 360),
-        visibility_timeout=_int_env("AUDIT_TASK_VISIBILITY_TIMEOUT", 180),
+        visibility_timeout=_int_env("AUDIT_TASK_VISIBILITY_TIMEOUT", 210),
         worker_prefetch=_int_env("AUDIT_TASK_WORKER_PREFETCH", 1),
         page_max_retries=_int_env("AUDIT_TASK_PAGE_MAX_RETRIES", 1),
         per_domain_concurrency=_int_env("AUDIT_TASK_PER_DOMAIN_CONCURRENCY", 2),
+        max_inflight_pages_per_audit=_int_env(
+            "AUDIT_TASK_MAX_INFLIGHT_PAGES_PER_AUDIT", 5
+        ),
     )
+
+
+def audit_page_workers() -> int:
+    """Parallel page-worker processes / prefork concurrency (Phase 13.3)."""
+    return _int_env("AUDIT_PAGE_WORKERS", 2)
+
+
+def audit_watchdog_interval_seconds() -> int:
+    """Celery Beat interval for ``audit.watchdog`` (default 60s)."""
+    return _int_env("AUDIT_WATCHDOG_INTERVAL_S", 60)
+
+
+def audit_run_deadline_seconds(*, page_count: int = 0) -> int:
+    """Whole-run deadline for durable audits (Phase 13.1).
+
+    Explicit ``AUDIT_RUN_DEADLINE_S`` wins. Otherwise scales with page count
+    using page hard limit (min 1h).
+    """
+    explicit = (os.getenv("AUDIT_RUN_DEADLINE_S") or "").strip()
+    if explicit:
+        try:
+            return max(60, int(explicit))
+        except ValueError:
+            pass
+    limits = load_audit_task_limits()
+    pages = max(1, int(page_count or 0))
+    return max(3600, int(pages * limits.page_hard * 1.5))
+
+
+def audit_orphan_reaper_stale_seconds() -> int:
+    """RUNNING audits older than this without heartbeat are reaped (Phase 13.5)."""
+    return _int_env("AUDIT_ORPHAN_REAPER_STALE_S", 900)
+
+
+def domain_busy_retry_countdown_seconds() -> float:
+    """Jittered backoff for domain-concurrency Celery retries."""
+    import random
+
+    base = float(_int_env("AUDIT_DOMAIN_BUSY_RETRY_BASE_S", 3))
+    return round(base + random.uniform(0.0, base), 2)
 
 
 def celery_eager_mode() -> bool:
@@ -200,7 +257,8 @@ def record_schedule_sweep_heartbeat() -> bool:
             ex=86400 * 7,
         )
         return True
-    except Exception:
+    except Exception as exc:
+        logger.warning("Redis schedule sweep heartbeat write failed: %s", exc)
         return False
 
 
@@ -220,7 +278,8 @@ def read_schedule_sweep_heartbeat_age_seconds() -> Optional[float]:
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
         return max(0.0, (datetime.now(timezone.utc) - parsed).total_seconds())
-    except Exception:
+    except Exception as exc:
+        logger.warning("Redis schedule sweep heartbeat read failed: %s", exc)
         return None
 
 
@@ -272,7 +331,8 @@ def set_cancel_requested(session_id: str, *, ttl_seconds: int = 86400) -> bool:
     try:
         client.set(cancel_key(session_id), "1", ex=max(60, int(ttl_seconds)))
         return True
-    except Exception:
+    except Exception as exc:
+        logger.warning("Redis set_cancel_requested failed session=%s: %s", session_id, exc)
         return False
 
 
@@ -283,7 +343,8 @@ def clear_cancel_requested(session_id: str) -> bool:
     try:
         client.delete(cancel_key(session_id))
         return True
-    except Exception:
+    except Exception as exc:
+        logger.warning("Redis clear_cancel_requested failed session=%s: %s", session_id, exc)
         return False
 
 
@@ -293,7 +354,8 @@ def is_cancel_requested(session_id: str) -> bool:
         return False
     try:
         return bool(client.exists(cancel_key(session_id)))
-    except Exception:
+    except Exception as exc:
+        logger.warning("Redis is_cancel_requested failed session=%s: %s", session_id, exc)
         return False
 
 
@@ -313,5 +375,6 @@ def persist_progress_snapshot(
             ex=max(60, int(ttl_seconds)),
         )
         return True
-    except Exception:
+    except Exception as exc:
+        logger.warning("Redis persist_progress_snapshot failed session=%s: %s", session_id, exc)
         return False

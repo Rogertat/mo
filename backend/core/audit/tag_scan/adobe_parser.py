@@ -72,7 +72,7 @@ NAMED_RESOURCE_RE = re.compile(
     r"""|(?<![A-Za-z0-9_])name\s*[:=]\s*["']([^"']{2,160})["']"""
 )
 DATA_ELEMENT_HINT_RE = re.compile(
-    r"""dataElements|data.element|data-element|custom-code|path\s*[:=]|jsObject|dom\b""",
+    r"""dataElements|data\.element|data-element|custom-code|path\s*[:=]|jsObject|\bdom\b""",
     re.IGNORECASE,
 )
 ENV_NAME_IN_BODY_RE = re.compile(
@@ -91,7 +91,7 @@ STRING_FIELD_RE = re.compile(
     r"""\s*[:=]\s*["']([^"']*)["']""",
     re.IGNORECASE,
 )
-CUSTOM_CODE_RE = re.compile(r"custom[-_]?code|customCode", re.IGNORECASE)
+CUSTOM_CODE_RE = re.compile(r"custom[-_]?code", re.IGNORECASE)
 
 PROPERTY_BLOCK_RE = re.compile(
     r"""(?<![A-Za-z0-9_])property\s*[:=]\s*\{""",

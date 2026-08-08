@@ -2,12 +2,17 @@
 """Apply add_dashboard_count_indexes to hardcoded DEST then TEST DBs."""
 from __future__ import annotations
 
-import logging
-import os
+from pathlib import Path
 import sys
-from urllib.parse import quote_plus
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+_BACKEND_DIR = Path(__file__).resolve().parents[2]
+if str(_BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(_BACKEND_DIR))
+
+from db.migration.db_targets import require_db_password, source_db, target_db  # noqa: E402
+
+import logging
+from urllib.parse import quote_plus
 
 from sqlalchemy import Index, create_engine, inspect
 
@@ -29,22 +34,8 @@ DASHBOARD_INDEX_NAMES = frozenset(
 )
 
 TARGETS = [
-    {
-        "label": "DEV",
-        "host": "10.100.21.222",
-        "port": 3306,
-        "user": "karthickvel",
-        "password": "Kar#do@2506",
-        "database": "acc_xdr",
-    },
-    {
-        "label": "TEST",
-        "host": "10.100.21.234",
-        "port": 3306,
-        "user": "jothi",
-        "password": "Xera$531",
-        "database": "acc_xdr",
-    },
+    {**source_db(), "label": "DEV"},
+    {**target_db(), "label": "TEST"},
 ]
 
 
@@ -83,6 +74,8 @@ def migrate_one(cfg: dict) -> None:
 
 
 def main() -> int:
+    require_db_password(TARGETS[0], label="DEV", env_var="DEV_DB_PASSWORD")
+    require_db_password(TARGETS[1], label="TEST", env_var="TEST_DB_PASSWORD")
     for cfg in TARGETS:
         migrate_one(cfg)
     return 0

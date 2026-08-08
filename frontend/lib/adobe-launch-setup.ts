@@ -1,4 +1,5 @@
 import { API_CONFIG, getAuthRequestHeaders } from "@/lib/api-config"
+import { asString } from "@/lib/as-string"
 
 const LAUNCH_PROPERTY_PLACEHOLDER_PREFIX = "mock_property_"
 const HEAL_CONNECTION_LOG = "[heal-connection]"
@@ -20,7 +21,7 @@ export type AdobeLaunchAutotagConfiguration = {
 }
 
 export function normalizeLaunchPropertyId(value: unknown): string {
-  return String(value ?? "").trim()
+  return asString(value)
 }
 
 /** True when value is a Reactor property id (not an app placeholder). */
@@ -246,9 +247,9 @@ export type AdobeLaunchEmbedEnvironment =
 export function launchPublishEnvironmentLabel(
   value: string | undefined | null
 ): string {
-  const normalized = String(value || "staging").trim().toLowerCase()
+  const normalized = asString(value) || "staging"
   const match = ADOBE_LAUNCH_EMBED_ENVIRONMENTS.find(
     (option) => option.value === normalized
   )
-  return match?.label || "Staging"
+  return match?.label ?? "Staging"
 }

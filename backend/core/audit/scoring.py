@@ -6,7 +6,9 @@ use the same business-criticality formula.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+import threading
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Set
 
 
 def audit_interaction_scope(audit: Any) -> Optional[List[str]]:
@@ -234,6 +236,239 @@ def is_audit_run_in_progress(audit: Any) -> bool:
     if isinstance(technical_details, dict) and technical_details.get("live_partial"):
         return True
     return False
+
+
+# ---------------------------------------------------------------------------
+# Incremental weighted scoring (Phase 9) — O(1) per page vs O(N) full reload
+# ---------------------------------------------------------------------------
+
+CATEGORY_WEIGHTS: Dict[str, float] = {
+    "Tag Presence Audit": 1.5,
+    "Library Validation": 1.4,
+    "Interaction Tracking Audit": 1.2,
+    "Form & Engagement Tracking Audit": 1.2,
+    "Error Detection": 1.3,
+    "Tracking Stability Audit": 1.1,
+    "Tag Firing Behavior": 1.3,
+}
+
+STATUS_POINTS: Dict[str, float] = {
+    "PASS": 1.0,
+    "WARN": 0.5,
+    "ORPHAN": 0.0,
+    "INFO": 0.0,
+    "FAIL": 0.0,
+}
+
+
+def map_scenario_to_prd_category(scenario_id: str, scenario_title: str) -> str:
+    """Delegate to Launch engine mapping so incremental and full paths stay aligned."""
+    from core.audit.engines.launch import AdvancedAnalyticsAuditEngine
+
+    return AdvancedAnalyticsAuditEngine(None)._map_scenario_to_prd_category(
+        scenario_id or "", scenario_title or ""
+    )
+
+
+@dataclass
+class CategoryAccum:
+    points: float = 0.0
+    scored_n: int = 0
+    total: int = 0
+    passed: int = 0
+    warned: int = 0
+    failed: int = 0
+    orphaned: int = 0
+    info: int = 0
+
+
+@dataclass
+class WeightedScoreAccumulator:
+    """Running per-category totals for incremental health scoring."""
+
+    categories: Dict[str, CategoryAccum] = field(default_factory=dict)
+
+
+def new_weighted_accumulator() -> WeightedScoreAccumulator:
+    return WeightedScoreAccumulator()
+
+
+def _category_bucket(
+    acc: WeightedScoreAccumulator, category: str
+) -> Optional[CategoryAccum]:
+    if category not in CATEGORY_WEIGHTS:
+        return None
+    bucket = acc.categories.get(category)
+    if bucket is None:
+        bucket = CategoryAccum()
+        acc.categories[category] = bucket
+    return bucket
+
+
+def _apply_scenario_delta(
+    acc: WeightedScoreAccumulator,
+    scenario: Dict[str, Any],
+    sign: int,
+) -> None:
+    if not isinstance(scenario, dict) or sign == 0:
+        return
+    category = map_scenario_to_prd_category(
+        str(scenario.get("scenario_id") or ""),
+        str(scenario.get("scenario_title") or ""),
+    )
+    bucket = _category_bucket(acc, category)
+    if bucket is None:
+        return
+
+    status = str(scenario.get("status") or "FAIL").strip().upper()
+    bucket.total += sign
+    if status == "PASS":
+        bucket.passed += sign
+    elif status == "WARN":
+        bucket.warned += sign
+    elif status == "FAIL":
+        bucket.failed += sign
+    elif status == "ORPHAN":
+        bucket.orphaned += sign
+    elif status == "INFO":
+        bucket.info += sign
+
+    if status != "INFO":
+        bucket.scored_n += sign
+        bucket.points += sign * float(STATUS_POINTS.get(status, 0.0))
+
+
+def update_weighted_accumulator(
+    acc: WeightedScoreAccumulator,
+    new_scenarios: Optional[List[Dict[str, Any]]] = None,
+    *,
+    subtract_scenarios: Optional[List[Dict[str, Any]]] = None,
+) -> WeightedScoreAccumulator:
+    """Fold scenario batches into ``acc`` (add and/or subtract for URL re-entry)."""
+    for scenario in subtract_scenarios or []:
+        _apply_scenario_delta(acc, scenario, -1)
+    for scenario in new_scenarios or []:
+        _apply_scenario_delta(acc, scenario, 1)
+    return acc
+
+
+def finalize_weighted_score(acc: WeightedScoreAccumulator) -> Dict[str, Any]:
+    """Produce the same shape as ``calculate_weighted_health_score`` from an accumulator."""
+    category_scores: Dict[str, Any] = {}
+    total_weight = 0.0
+    weighted_sum = 0.0
+
+    for category, weight in CATEGORY_WEIGHTS.items():
+        bucket = acc.categories.get(category)
+        if bucket is None or bucket.total <= 0:
+            continue
+
+        scored_n = max(0, int(bucket.scored_n))
+        if scored_n:
+            category_score = float(bucket.points) / float(scored_n)
+            total_weight += weight
+            weighted_sum += category_score * weight
+            counts_toward_score = True
+        else:
+            category_score = 1.0
+            counts_toward_score = False
+
+        category_scores[category] = {
+            "score": category_score,
+            "score_percentage": round(category_score * 100, 2),
+            "total": max(0, int(bucket.total)),
+            "passed": max(0, int(bucket.passed)),
+            "warned": max(0, int(bucket.warned)),
+            "failed": max(0, int(bucket.failed)),
+            "orphaned": max(0, int(bucket.orphaned)),
+            "info": max(0, int(bucket.info)),
+            "scored": scored_n,
+            "counts_toward_score": counts_toward_score,
+            "weight": weight,
+        }
+
+    overall_score = (weighted_sum / total_weight * 100) if total_weight > 0 else 0.0
+    return {
+        "health_score": int(round(overall_score)),
+        "category_scores": category_scores,
+        "total_weight": total_weight,
+        "weighted_sum": weighted_sum,
+    }
+
+
+@dataclass
+class LiveAuditRunState:
+    """In-memory live aggregates for one audit session (Phase 9)."""
+
+    weight_acc: WeightedScoreAccumulator = field(default_factory=new_weighted_accumulator)
+    scenarios_by_url: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)
+    total_scenarios: int = 0
+    passed_scenarios: int = 0
+    failed_scenarios: int = 0
+    warning_scenarios: int = 0
+    completed_urls: Set[str] = field(default_factory=set)
+    consecutive_persist_failures: int = 0
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def _status_delta(self, scenarios: List[Dict[str, Any]], sign: int) -> None:
+        for scenario in scenarios:
+            if not isinstance(scenario, dict):
+                continue
+            self.total_scenarios += sign
+            status = str(scenario.get("status") or "").strip().upper()
+            if status == "PASS":
+                self.passed_scenarios += sign
+            elif status == "FAIL":
+                self.failed_scenarios += sign
+            elif status == "WARN":
+                self.warning_scenarios += sign
+
+    def apply_url(
+        self,
+        source_url: str,
+        new_scenarios: Optional[List[Dict[str, Any]]],
+        *,
+        total_urls: int,
+    ) -> Dict[str, Any]:
+        """Update accumulator for one completed URL; return a persistence snapshot."""
+        scenarios = [s for s in (new_scenarios or []) if isinstance(s, dict)]
+        with self.lock:
+            old = self.scenarios_by_url.get(source_url)
+            if old:
+                update_weighted_accumulator(
+                    self.weight_acc, None, subtract_scenarios=old
+                )
+                self._status_delta(old, -1)
+            update_weighted_accumulator(self.weight_acc, scenarios)
+            self._status_delta(scenarios, 1)
+            self.scenarios_by_url[source_url] = list(scenarios)
+            if source_url:
+                self.completed_urls.add(source_url)
+            return self.snapshot(total_urls=total_urls)
+
+    def snapshot(self, *, total_urls: int) -> Dict[str, Any]:
+        weighted = finalize_weighted_score(self.weight_acc)
+        category_breakdown = weighted.get("category_scores") or {}
+        return {
+            "health_score": int(weighted.get("health_score", 0)),
+            "total_scenarios": max(0, int(self.total_scenarios)),
+            "passed_scenarios": max(0, int(self.passed_scenarios)),
+            "failed_scenarios": max(0, int(self.failed_scenarios)),
+            "warning_scenarios": max(0, int(self.warning_scenarios)),
+            "category_breakdown": category_breakdown,
+            "category_scores": category_scores_to_percentage_map(category_breakdown),
+            "completed_pages": len(self.completed_urls),
+            "total_urls": int(total_urls),
+            "weighted_sum": weighted.get("weighted_sum"),
+            "total_weight": weighted.get("total_weight"),
+        }
+
+
+class LivePersistenceFatalError(RuntimeError):
+    """Raised when consecutive live-persistence failures exceed the terminal threshold."""
+
+
+LIVE_PERSIST_FAILURE_LIMIT = 3
 
 
 def _tag_scan_score_from_audit(audit: Any) -> Optional[Dict[str, Any]]:

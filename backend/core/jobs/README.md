@@ -1,4 +1,8 @@
-# Durable Deep Scan workers (Phase 4)
+# Durable Deep Scan workers (Phase 4 + Phase 13)
+
+> **FastAPI-only (no Celery/Beat/Redis queue):** see repo-root
+> [`OPERATOR_FASTAPI_ONLY_AUDITS.md`](../../OPERATOR_FASTAPI_ONLY_AUDITS.md) and
+> `run-backend-fastapi-only.bat`. This README is the **durable Celery** path.
 
 ## Enable
 
@@ -13,6 +17,16 @@ AUDIT_DEEP_CDP_DISCOVERY_MAX_PAGES=12000
 AUDIT_DEEP_SITEMAP_SEED_LIMIT=12000
 AUDIT_DEEP_FRONTIER_REDIS=1
 AUDIT_DEEP_PAGE_LEDGER_REDIS=1
+
+# Phase 13 guardianship
+AUDIT_PAGE_WORKERS=2                 # page worker processes (Windows solo) / prefork -c
+AUDIT_TASK_PER_DOMAIN_CONCURRENCY=2  # size ≈ page workers for single-domain sites
+# AUDIT_RUN_DEADLINE_S=14400         # optional hard whole-run deadline (else auto-scales)
+AUDIT_WATCHDOG_INTERVAL_S=60
+AUDIT_ORPHAN_REAPER_STALE_S=900
+
+# Optional Celery worker/beat file logs under logs/celery/ (default off)
+# ENABLE_CELERY_LOGS=true
 
 # Always-on schedules (Celery Beat) — FastAPI not required for firing
 AUDIT_SCHEDULE_BEAT_ENABLED=1
@@ -30,15 +44,30 @@ run-audit-worker.bat
 run-audit-beat.bat
 ```
 
-Or manually from `backend/`:
+`run-audit-worker.bat` (Phase 13) starts:
 
-```bat
-celery -A core.jobs.audit_celery_app.audit_celery_app worker -Q audit-orchestrator,audit-discovery,audit-page,audit-aggregate -l info -c 1 --prefetch-multiplier=1
+1. One **control** solo worker: `audit-orchestrator`, `audit-discovery`, `audit-aggregate`
+2. **`AUDIT_PAGE_WORKERS`** solo workers on `audit-page` only (default 2)
+
+Solo pools do not enforce Celery hard time limits; Phase 10 page budgets still bound each page. Multiple page processes keep one hung page from freezing the run.
+
+### Linux / prod (prefork)
+
+```bash
+# Control plane
+celery -A core.jobs.audit_celery_app.audit_celery_app worker \
+  -Q audit-orchestrator,audit-discovery,audit-aggregate -l info -c 1
+
+# Page workers — hard time limits enforce here
+celery -A core.jobs.audit_celery_app.audit_celery_app worker \
+  -Q audit-page -l info --pool=prefork -c "${AUDIT_PAGE_WORKERS:-4}"
+
 celery -A core.jobs.audit_celery_app.audit_celery_app beat -l info
 ```
 
-Schedules fire via ``audit.sweep_due_schedules`` even if the API is down.
-See ``docs/v2/AUDIT_SCHEDULER_CELERY_REDIS.md``.
+Schedules fire via ``audit.sweep_due_schedules``; durable completion is guarded by
+``audit.watchdog`` (redispatch queued pages, dispatch aggregate when drained,
+enforce run deadline). See ``docs/v2/AUDIT_SCHEDULER_CELERY_REDIS.md``.
 
 ## Health check
 
@@ -50,7 +79,7 @@ py -m core.jobs.audit_worker_health
 
 | Queue | Task |
 |-------|------|
-| `audit-orchestrator` | `audit.sweep_due_schedules`, `audit.orchestrate_page_scan`, `audit.orchestrate_deep_scan` |
+| `audit-orchestrator` | `audit.sweep_due_schedules`, `audit.watchdog`, `audit.orchestrate_*` |
 | `audit-discovery` | `audit.discover_urls` |
 | `audit-page` | `audit.scan_page` |
 | `audit-aggregate` | `audit.aggregate_scan` |
@@ -78,11 +107,21 @@ entries = list_dead_letters(audit_session_id)
 (after retries) or returns a soft-fail collection result. Entries are
 inspectable; requeue is an operator/tooling concern (not automatic).
 
+## After-start mode markers
+
+Durable is a Deep/Page **execution mode**, not a `scan_type`. After enqueue,
+`technical_details` should show `durable_orchestration=true`, `celery_task_id`,
+and `mode=celery_cutover` (manual Deep) or `celery_beat_or_worker_page|deep`
+(scheduled). Manual `tag_scan` / `page_scan` never get these markers. Full
+comparison table: [`OPERATOR_FASTAPI_ONLY_AUDITS.md`](../../OPERATOR_FASTAPI_ONLY_AUDITS.md).
+
 ## Notes
 
 - Keep Beat + audit workers as separate processes for always-on schedules.
 - API (`run-backend.bat`) is optional for firing; still needed for UI and WebSocket progress.
+  Startup reaps orphaned `RUNNING` audits (`last_progress_at` / `orphaned_by_restart`).
 - Worker/beat load ``backend/.env`` automatically (``REDIS_URL``, durable flags). Confirm
   health print shows your Redis host, not ``localhost:6379/1``.
+- Durable Redis failure **aborts** the run (`redis_unavailable`) — no silent memory downgrade.
 - Cancel sets Redis key `xdr:audit:cancel:{session}` so workers stop new leases.
 - Progress events publish to `xdr:audit:progress:{session}` and are bridged to WebSockets when durable mode is on.

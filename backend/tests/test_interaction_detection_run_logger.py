@@ -456,3 +456,85 @@ def test_direct_constructor_defaults_platform(tmp_path):
     run = InteractionDetectionRunLogger("sid-x", None, base_dir=tmp_path)
     assert run.audit_type == "launch"
     assert run.platform == "Adobe Launch / Analytics"
+
+
+def test_page_interaction_rollup_covers_discovery_mapping_beacon_ui(tmp_path):
+    from core.interaction.detection_logger import build_page_interaction_rollup_lines
+
+    inventory = [
+        {
+            "interaction_filter_key": "button_click",
+            "title": "Sign up",
+            "discovery_source": "cdp_catalog",
+            "element_metadata": {"control_label": "Sign up", "selector": "#signup"},
+        }
+    ]
+    scenarios = [
+        {
+            "scenario_id": "cdp_aep_websdk_button_click",
+            "scenario_title": "AEP Web SDK Button Click Tracking",
+            "status": "PASS",
+            "interaction_filter_key": "button_click",
+            "element_metadata": {"control_label": "Sign up"},
+            "evidence_window": {
+                "matched": True,
+                "observed_reason": "matched_platform_beacon",
+            },
+        },
+        {
+            "scenario_id": "cdp_aep_websdk_hamburger_menu",
+            "scenario_title": "AEP Web SDK Hamburger menu Tracking",
+            "status": "INFO",
+            "interaction_filter_key": "hamburger_menu",
+            "gap_code": "interaction_not_on_page",
+            "details": "No matching control on this page.",
+        },
+        {
+            "scenario_id": "cdp_aep_websdk_card_click",
+            "scenario_title": "AEP Web SDK Card Click Tracking",
+            "status": "FAIL",
+            "interaction_filter_key": "card_click",
+            "element_metadata": {"control_label": "Apply Now"},
+            "gap_code": "missing_datalayer",
+            "evidence_window": {
+                "matched": False,
+                "not_observed_reason": "no_qualifying_beacon",
+            },
+            "details": "Expected tracking not observed.",
+        },
+    ]
+    summary, detail = build_page_interaction_rollup_lines(
+        "https://example.com/",
+        inventory=inventory,
+        scenarios=scenarios,
+        stamp="12:00:00",
+    )
+    summary_text = "\n".join(summary)
+    detail_text = "\n".join(detail)
+    assert "INTERACTION ROLLUP" in summary_text
+    assert "discovered=1" in summary_text
+    assert "ui_scenarios=3" in summary_text
+    assert "mapped_ok=1" in summary_text
+    assert "skipped=1" in summary_text
+    assert "failed=1" in summary_text
+    assert "UI INTERACTIONS" in summary_text
+    assert "DISCOVERED INTERACTIONS" in detail_text
+    assert "MAPPING TO SUPPORTED INTERACTIONS" in detail_text
+    assert "BEACON + OUTCOME" in detail_text
+    assert 'beacon=YES (matched_platform_beacon)' in detail_text
+    assert "[SKIPPED]" in detail_text
+    assert "[FAILED]" in detail_text
+    assert "interaction_not_on_page" in detail_text
+
+    sid = _new_session_id()
+    run = start_interaction_detection_run(sid, "aep_websdk", base_dir=tmp_path)
+    try:
+        run.page_interaction_rollup(
+            "https://example.com/",
+            inventory=inventory,
+            scenarios=scenarios,
+        )
+    finally:
+        end_interaction_detection_run(sid)
+    assert "INTERACTION ROLLUP" in _read_summary(tmp_path)
+    assert "DISCOVERED INTERACTIONS" in _read_detail(tmp_path)

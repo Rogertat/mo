@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Journey Search</title>
+  <script>
+    window.digitalData = { page: { pageInfo: { pageName: "fixture-journey" } } };
+  </script>
+</head>
+<body>
+  <h1>Search Journey</h1>
+  <form id="search-form" action="/journey-results.html" method="get">
+    <input id="search-input" type="search" name="q" placeholder="search" />
+    <button id="search-submit" type="submit">Search</button>
+  </form>
+  <a href="/">Home</a>
+  <script>
+    fetch("/b/ss/fixture/1/SS?pageName=fixture-journey");
+    document.getElementById("search-form").addEventListener("submit", function () {
+      fetch("/b/ss/fixture/1/SS?pageName=fixture-journey&pev2=search&events=event3");
+      fetch("/g/collect?v=2&tid=G-FIXTURE&en=search");
+    });
+  </script>
+</body>
+</html>

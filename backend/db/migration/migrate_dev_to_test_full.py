@@ -21,6 +21,16 @@ Usage (from backend/):
 """
 from __future__ import annotations
 
+from pathlib import Path
+import sys
+
+_BACKEND_DIR = Path(__file__).resolve().parents[2]
+if str(_BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(_BACKEND_DIR))
+
+from db.migration.db_targets import source_db, target_db  # noqa: E402
+
+
 import argparse
 import os
 import sys
@@ -32,23 +42,9 @@ from pymysql.cursors import DictCursor
 
 BATCH_SIZE = 500
 
-# Dev DB — source
-SOURCE_DB: dict[str, Any] = {
-    "host": os.getenv("DEV_DB_HOST", "10.100.21.222"),
-    "port": int(os.getenv("DEV_DB_PORT", "3306")),
-    "user": os.getenv("DEV_DB_USER", "karthickvel"),
-    "password": os.getenv("DEV_DB_PASSWORD", "Kar#do@2506"),
-    "database": os.getenv("DEV_DB_NAME", "acc_xdr"),
-}
+SOURCE_DB = source_db()
 
-# Test DB — target
-TARGET_DB: dict[str, Any] = {
-    "host": os.getenv("TEST_DB_HOST", "10.100.21.234"),
-    "port": int(os.getenv("TEST_DB_PORT", "3306")),
-    "user": os.getenv("TEST_DB_USER", "jothi"),
-    "password": os.getenv("TEST_DB_PASSWORD", "Xera$531"),
-    "database": os.getenv("TEST_DB_NAME", "acc_xdr"),
-}
+TARGET_DB = target_db()
 
 
 @dataclass

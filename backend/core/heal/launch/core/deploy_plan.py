@@ -347,9 +347,9 @@ def _allowed_triggers_for_heal_selection(
             "hover_zoom",
             "hover_animation",
         }:
-            allowed_triggers.add("mouseover")
+            allowed_triggers.update({"mouseover", "hover"})
         elif filter_key in {"form", "form_tracking"} or filter_key.startswith("form"):
-            allowed_triggers.update({"focus", "submit", "blur", "change"})
+            allowed_triggers.update({"focus", "submit", "blur", "change", "form_field"})
         elif filter_key in {
             "scroll",
             "scroll_depth",
@@ -367,7 +367,7 @@ def _allowed_triggers_for_heal_selection(
         elif interaction == "Click":
             allowed_triggers.add("click")
         elif interaction == "Hover":
-            allowed_triggers.add("mouseover")
+            allowed_triggers.update({"mouseover", "hover"})
         elif interaction == "Form":
             # Auth family is click-inject (submit/toggle), not focus/submit form listening.
             if filter_key in auth_click_keys:
@@ -375,7 +375,7 @@ def _allowed_triggers_for_heal_selection(
             elif filter_key in input_change_keys:
                 allowed_triggers.add("change")
             else:
-                allowed_triggers.update({"focus", "submit", "blur", "change"})
+                allowed_triggers.update({"focus", "submit", "blur", "change", "form_field"})
         elif interaction == "Scroll":
             allowed_triggers.add("scroll")
 

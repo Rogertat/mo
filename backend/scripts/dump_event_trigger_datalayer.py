@@ -1,15 +1,31 @@
-"""Dump event_trigger_type and datalayer_event_name from DB."""
+"""Dump event_trigger_type and datalayer_event_name from DB.
+
+Requires DEV_DB_PASSWORD (optional DEV_DB_HOST / DEV_DB_USER / DEV_DB_NAME).
+"""
+from __future__ import annotations
+
 import json
+import sys
 from collections import defaultdict
+from pathlib import Path
 
 import pymysql
 
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
+
+from db.migration.db_targets import require_db_password, source_db  # noqa: E402
+
+_cfg = source_db()
+require_db_password(_cfg, label="SOURCE (dev)", env_var="DEV_DB_PASSWORD")
+
 c = pymysql.connect(
-    host="10.100.21.222",
-    port=3306,
-    user="karthickvel",
-    password="Kar#do@2506",
-    database="acc_xdr",
+    host=_cfg["host"],
+    port=int(_cfg["port"]),
+    user=_cfg["user"],
+    password=_cfg["password"],
+    database=_cfg["database"],
     charset="utf8mb4",
 )
 cur = c.cursor()

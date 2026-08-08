@@ -60,13 +60,9 @@ def _ensure_user_schema(db: Session) -> None:
         cols = {c["name"] for c in insp.get_columns("users")}
 
         statements = []
-        dialect = insp.bind.dialect.name
 
         if "is_active" not in cols:
-            if dialect == "sqlite":
-                statements.append('ALTER TABLE users ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1')
-            else:
-                statements.append('ALTER TABLE users ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1')
+            statements.append('ALTER TABLE users ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1')
 
         for stmt in statements:
             db.exec(text(stmt))

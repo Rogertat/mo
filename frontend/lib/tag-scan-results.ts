@@ -1,3 +1,4 @@
+import { asString, firstString } from "@/lib/as-string"
 import {
   buildIssueRowKey,
   type AuditTableRow,
@@ -66,10 +67,10 @@ const INTERACTION_TYPE_LABELS: Record<string, string> = {
 
 export function isTagScanAuditData(audit: TagScanAuditLike | null | undefined): boolean {
   if (!audit) return false
-  const evidenceScanType = String(audit.evidence_summary?.scan_type || "")
+  const evidenceScanType = asString(audit.evidence_summary?.scan_type)
     .trim()
     .toLowerCase()
-  const technicalScanType = String(audit.technical_details?.scan_type || "")
+  const technicalScanType = asString(audit.technical_details?.scan_type)
     .trim()
     .toLowerCase()
   return evidenceScanType === "tag_scan" || technicalScanType === "tag_scan"
@@ -78,7 +79,7 @@ export function isTagScanAuditData(audit: TagScanAuditLike | null | undefined): 
 export function tagScanClassificationToScenarioStatus(
   classification: string | undefined | null
 ): string {
-  switch (String(classification || "").trim().toLowerCase()) {
+  switch (asString(classification).toLowerCase()) {
     case "mapped":
     case "observed":
       return "PASS"
@@ -103,10 +104,10 @@ export function tagScanClassificationToIssueLabel(
 }
 
 export function formatTagScanInteractionType(raw: string | undefined | null): string {
-  const value = String(raw || "").trim()
+  const value = asString(raw)
   if (!value) return "Unclassified"
   const normalized = value.toLowerCase().replace(/\s+/g, "_")
-  return INTERACTION_TYPE_LABELS[normalized] || value
+  return INTERACTION_TYPE_LABELS[normalized] ?? value
 }
 
 /** Metadata column for Tag Scan — interaction-specific context is not applicable. */
@@ -128,14 +129,14 @@ export function formatTagScanTechnicalFix(
 
 export function formatTagScanDetail(item: TagScanMappingItem): string {
   const trackingEvent =
-    String(item.tracking_event || item.xdr_item || item.item_id || "").trim() || "this interaction"
-  const ruleName = item.matched_rule_name || readObservedRuleName(item)
-  const classification = String(item.classification || "").toLowerCase()
-  const reason = String(item.reason_code || "").trim()
+    firstString(item.tracking_event, item.xdr_item, item.item_id) || "this interaction"
+  const ruleName = item.matched_rule_name ?? readObservedRuleName(item)
+  const classification = asString(item.classification).toLowerCase()
+  const reason = asString(item.reason_code)
 
   if (reason === "no_xdr_expectations" || classification === "observed") {
     if (ruleName || (trackingEvent && !/blueprint not configured|no container rules/i.test(trackingEvent))) {
-      const label = ruleName || trackingEvent
+      const label = ruleName ?? trackingEvent
       return (
         `Current: recovered deployed configuration for \`${label}\`. ` +
         "No XDR blueprint was configured, so this is observed inventory only " +
@@ -198,7 +199,7 @@ export function readTagScanMappingItems(
   const technical = audit?.technical_details
   if (!technical || typeof technical !== "object") return []
 
-  const tagScan = (technical as Record<string, unknown>).tag_scan
+  const tagScan = technical.tag_scan
   if (!tagScan || typeof tagScan !== "object") return []
 
   const mapping = (tagScan as Record<string, unknown>).mapping
@@ -270,7 +271,7 @@ export function normalizeTagScanValidationStatus(
   value: unknown,
   audit?: TagScanAuditLike | null
 ): TagScanValidationStatus {
-  const normalized = String(value || "").trim().toLowerCase()
+  const normalized = asString(value).toLowerCase()
   if (normalized === "valid") return "no_issues"
   if (normalized === "invalid") return "issues_found"
   if (
@@ -294,7 +295,7 @@ export function normalizeTagScanValidationStatus(
 export function readTagScanCompletenessStatus(
   audit: TagScanAuditLike | null | undefined
 ): TagScanCompletenessStatus {
-  const raw = String(audit?.evidence_summary?.completeness_status || "")
+  const raw = asString(audit?.evidence_summary?.completeness_status)
     .trim()
     .toLowerCase()
   if (
@@ -452,7 +453,7 @@ export function buildTagScanCoverageStatLines(
     lines.push(`XDR items — ${xdrParts.join(" · ")}`)
   }
 
-  const parseStatus = String(coverage.parse_status || "").trim()
+  const parseStatus = asString(coverage.parse_status)
   if (parseStatus) {
     lines.push(`Parse status: ${parseStatus}`)
   }
@@ -559,7 +560,7 @@ export function readTagScanDraftBlueprint(
 ): TagScanDraftBlueprint | null {
   const technical = audit?.technical_details
   if (!technical || typeof technical !== "object") return null
-  const tagScan = (technical as Record<string, unknown>).tag_scan
+  const tagScan = technical.tag_scan
   if (!tagScan || typeof tagScan !== "object") return null
   const draft = (tagScan as Record<string, unknown>).draft_blueprint
   if (!draft || typeof draft !== "object") return null
@@ -595,14 +596,14 @@ export function buildTagScanUrlGroups(audit: TagScanAuditLike): Array<{
     iterations: Array<Record<string, unknown>>
   }>
 }> {
-  const url = String(audit.url || "").trim() || "Tag Scan entry URL"
+  const url = asString(audit.url) || "Tag Scan entry URL"
   const items = readTagScanMappingItems(audit)
   const tagScanPlatform = readTagScanPlatform(audit)
 
   const iterations = items.map((item, index) => {
     const status = tagScanClassificationToScenarioStatus(item.classification)
     const trackingEvent =
-      String(item.tracking_event || item.xdr_item || item.item_id || "").trim() ||
+      firstString(item.tracking_event, item.xdr_item, item.item_id) ||
       `item_${index + 1}`
 
     return {
@@ -632,7 +633,7 @@ export function buildTagScanUrlGroups(audit: TagScanAuditLike): Array<{
     INFO: 0,
   }
   const worst = iterations.reduce((acc, row) => {
-    const status = String(row.status || "PASS").toUpperCase()
+    const status = asString(row.status) || "PASS"
     return (statusPriority[status] ?? 0) > (statusPriority[acc] ?? 0) ? status : acc
   }, "PASS")
 
@@ -663,7 +664,7 @@ export function buildTagScanUrlGroups(audit: TagScanAuditLike): Array<{
 }
 
 function iterationMatchesJohariFilter(rawStatus: string, johariFilter: JohariFilter): boolean {
-  const status = String(rawStatus || "").toUpperCase()
+  const status = asString(rawStatus).toUpperCase()
   if (johariFilter === "all") return true
   if (johariFilter === "open") return status === "PASS"
   if (johariFilter === "blind") return status === "WARN"
@@ -676,17 +677,17 @@ export function buildTagScanTableRows(
   ug: { url?: string; allCategories?: unknown[] },
   johariFilter: JohariFilter
 ): AuditTableRow[] {
-  const url = String(ug?.url || "")
+  const url = asString(ug?.url)
   const rows: AuditTableRow[] = []
 
-  ;((ug.allCategories || []) as Array<{ category?: string; iterations?: unknown[] }>).forEach(
+  ;((ug.allCategories ?? []) as Array<{ category?: string; iterations?: unknown[] }>).forEach(
     (cat) => {
       const catName = String(cat?.category || TAG_SCAN_CATEGORY)
-      ;((cat.iterations || []) as Array<Record<string, unknown>>).forEach((it, idx) => {
-        const status = String(it?.status ?? "")
+      ;((cat.iterations ?? []) as Array<Record<string, unknown>>).forEach((it, idx) => {
+        const status = asString(it?.status)
         if (!iterationMatchesJohariFilter(status, johariFilter)) return
 
-        const item = (it.tag_scan_item || {}) as TagScanMappingItem
+        const item = (it.tag_scan_item ?? {}) as TagScanMappingItem
         const scenarioId = it.scenario_id as string | undefined
         const scenarioTitle = it.scenario_title as string | undefined
         const issueTypeLabel = tagScanClassificationToIssueLabel(item.classification || status)
@@ -695,10 +696,10 @@ export function buildTagScanTableRows(
             (item.expected?.event_trigger_type as string | undefined)
         )
         const trackingEvent =
-          String(item.tracking_event || item.xdr_item || scenarioTitle || "").trim() ||
+          firstString(item.tracking_event, item.xdr_item, scenarioTitle) ||
           "—"
         const metadata = formatTagScanMetadata(item)
-        const details = String(it.details || formatTagScanDetail(item))
+        const details = firstString(it.details, formatTagScanDetail(item))
         const technicalFix = formatTagScanTechnicalFix()
 
         rows.push({

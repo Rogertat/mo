@@ -412,7 +412,7 @@ def _wait_cdn_has_rules(recipes: List[str], out_dir: Path) -> None:
     deadline = time.time() + 300
     while time.time() < deadline:
         try:
-            lib = httpx.get(f"{CDN_LIB}?cb={int(time.time())}", timeout=30, verify=False).text
+            lib = httpx.get(f"{CDN_LIB}?cb={int(time.time())}", timeout=30).text
         except Exception:
             lib = None
         if lib:
@@ -543,7 +543,7 @@ def _prove_silence(rollback_result: Dict[str, Any], out_dir: Path) -> None:
     clean = False
     while time.time() < deadline:
         try:
-            lib = httpx.get(f"{CDN_LIB}?cb={int(time.time())}", timeout=30, verify=False).text
+            lib = httpx.get(f"{CDN_LIB}?cb={int(time.time())}", timeout=30).text
         except Exception:
             lib = None
         if lib is not None and not any(rule_id in lib for rule_id in deleted_rules):

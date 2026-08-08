@@ -3,6 +3,7 @@
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { asString } from "@/lib/as-string"
 // Import icons individually for better tree-shaking
 import { Trash2, Globe, Sparkles, Square } from "lucide-react";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -112,7 +113,7 @@ interface Project {
 }
 
 const displayAnalyticsToolLabel = (toolRaw: unknown): string => {
-  const tool = String(toolRaw ?? "").trim();
+  const tool = asString(toolRaw);
   const lower = tool.toLowerCase();
   if (
     lower === "adobe experience platform web sdk" ||
@@ -209,9 +210,9 @@ export default function Dashboard() {
     if (!rawUser) return;
     try {
       const parsed = JSON.parse(rawUser) as { allowed_domain?: string; role?: string };
-      const role = getStoredUserRole() || String(parsed?.role || "").trim().toLowerCase();
+      const role = getStoredUserRole() || asString(parsed?.role).toLowerCase();
       if (!isViewerRole(role)) return;
-      const allowedDomain = String(parsed?.allowed_domain || "").trim();
+      const allowedDomain = asString(parsed?.allowed_domain);
       if (allowedDomain) {
         setDomainUrl(allowedDomain);
       }
@@ -270,7 +271,7 @@ export default function Dashboard() {
     }
     try {
       const parsed = JSON.parse(rawUser) as { role?: string };
-      const role = getStoredUserRole() || String(parsed?.role || "").toLowerCase();
+      const role = getStoredUserRole() || asString(parsed?.role).toLowerCase();
       setUserRole(role);
     } catch {
       // Ignore invalid storage payload.
@@ -320,7 +321,7 @@ export default function Dashboard() {
     const fetchIndustries = async () => {
       try {
         const fetchedIndustries = await getIndustries();
-        setIndustries(fetchedIndustries || []);
+        setIndustries(fetchedIndustries ?? []);
       } catch (error) {
         console.error("Failed to fetch industries:", error);
         toast({
@@ -473,8 +474,8 @@ export default function Dashboard() {
       
       // Use detected industry or safely fall back to "Other" before using the first available option.
       const fallbackIndustry =
-        industries.find((industry) => industry.name.toLowerCase() === "other") || industries[0];
-      const industryName = suggestedIndustry?.name || fallbackIndustry?.name || "";
+        industries.find((industry) => industry.name.toLowerCase() === "other") ?? industries[0];
+      const industryName = suggestedIndustry?.name ?? fallbackIndustry?.name ?? "";
       const industryId = suggestedIndustry?.id || fallbackIndustry?.id;
 
       if (!industryName || !industryId) {
@@ -523,7 +524,7 @@ export default function Dashboard() {
       });
 
       // Refresh list in background — do not block diagnose on slow remote DB
-      void refreshProjectsList().catch(() => {});
+      refreshProjectsList().catch(() => {});
 
       // Start scanning immediately
       setIsScanning(true);
@@ -536,7 +537,7 @@ export default function Dashboard() {
       console.error("[diagnose] Failed to create project:", error);
       toast({
         title: "Error",
-        description: error?.message || "Failed to create project. Please try again.",
+        description: error?.message ?? "Failed to create project. Please try again.",
         variant: "destructive",
       });
       setIsCreatingProject(false);
@@ -580,8 +581,8 @@ export default function Dashboard() {
 
           if (scanPollCancelledRef.current) return;
 
-          setScanProgress(status.progress_percentage || 0);
-          setCurrentActivity(status.current_activity || "Scanning...");
+          setScanProgress(status.progress_percentage ?? 0);
+          setCurrentActivity(status.current_activity ?? "Scanning...");
 
           if (status.status === "CANCELLED") {
             setIsScanning(false);
@@ -717,7 +718,7 @@ export default function Dashboard() {
             if (scanPollCancelledRef.current) return;
 
             // Check if it's a DNS/domain error (user input issue, not system error)
-            const errorMessage = status.error || "Scan failed";
+            const errorMessage = status.error ?? "Scan failed";
             const isDnsError = (
               errorMessage.toLowerCase().includes('name not resolved') ||
               errorMessage.toLowerCase().includes('err_name_not_resolved') ||
@@ -752,7 +753,7 @@ export default function Dashboard() {
         } catch (error: any) {
           if (scanPollCancelledRef.current) return;
 
-          const errorMessage = error?.message || "Failed to complete scan";
+          const errorMessage = error?.message ?? "Failed to complete scan";
 
           // Handle "Scan session not found" error with a short warm-up window
           if (
@@ -872,7 +873,7 @@ export default function Dashboard() {
 
   const applySelectedAnalyticsTool = useCallback(
     async (projectId: number, analyticsTool: string) => {
-      const trimmed = String(analyticsTool || "").trim();
+      const trimmed = asString(analyticsTool);
       if (!projectId || !trimmed) return;
       try {
         await persistProjectSelectedTool(projectId, trimmed);
@@ -931,7 +932,7 @@ export default function Dashboard() {
       }
 
       const cleanDepth =
-        depth === "manual_entry" ? "single" : String(depth).trim();
+        depth === "manual_entry" ? "single" : asString(depth);
       if (!cleanDepth) {
         toast({
           title: "Error",
@@ -1095,7 +1096,7 @@ export default function Dashboard() {
       console.error("Failed to start URL list audit:", error);
       toast({
         title: "Error",
-        description: `Failed to start URL list audit: ${error?.message || "Unknown error"}. Please try again.`,
+        description: `Failed to start URL list audit: ${error?.message ?? "Unknown error"}. Please try again.`,
         variant: "destructive",
       });
     }
@@ -1281,7 +1282,7 @@ export default function Dashboard() {
             </div>
             <div>
               <p className="text-sm text-muted-foreground">Industry</p>
-              <p className="font-medium">{selectedProject.industry || "N/A"}</p>
+              <p className="font-medium">{selectedProject.industry ?? "N/A"}</p>
             </div>
             <div>
               <p className="text-sm text-muted-foreground">Stage</p>

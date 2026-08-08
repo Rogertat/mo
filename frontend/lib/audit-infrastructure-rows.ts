@@ -59,7 +59,7 @@ export function isInfrastructureAuditRow(row: AuditTableRow): boolean {
   if (filterKey === "infrastructure") return true
   if (filterKey && infrastructureInteractionKeys().has(filterKey)) return true
   if (filterKey) return false
-  const scenarioId = String(row.scenario_id || "").trim()
+  const scenarioId = String(row.scenario_id ?? "").trim()
   return scenarioIdLooksInfrastructure(scenarioId)
 }
 

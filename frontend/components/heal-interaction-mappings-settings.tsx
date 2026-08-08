@@ -90,7 +90,7 @@ export function HealInteractionMappingsSettings() {
   }, [])
 
   useEffect(() => {
-    void loadMappings()
+    loadMappings().catch(() => {})
   }, [loadMappings])
 
   const interactionOptions = useMemo(() => {
@@ -100,7 +100,7 @@ export function HealInteractionMappingsSettings() {
       ...Object.keys(payload.path_roots_by_interaction || {}),
       "Page Load",
     ])
-    return [...keys].sort()
+    return [...keys].sort((a, b) => a.localeCompare(b))
   }, [payload])
 
   const handleSave = async () => {
@@ -642,7 +642,7 @@ export function HealInteractionMappingsSettings() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" disabled={isLoading} onClick={() => void loadMappings()}>
+          <Button type="button" variant="outline" disabled={isLoading} onClick={() => loadMappings().catch(() => {})}>
             {isLoading ? (
               <Loader2 className="h-4 w-4 mr-2 animate-spin" />
             ) : (

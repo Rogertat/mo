@@ -1,3 +1,4 @@
+import { asString, firstString } from "@/lib/as-string"
 export type ActiveDeployment = {
   implementationId: string
   platformLabel: string
@@ -20,20 +21,20 @@ function notify(): void {
 export function readActiveDeployment(): ActiveDeployment | null {
   if (typeof window === "undefined") return null
   try {
-    const value = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || "null")
+    const value = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "null")
     if (!value || typeof value !== "object") return null
-    const implementationId = String(value.implementationId || "").trim()
+    const implementationId = asString(value.implementationId)
     if (!implementationId) return null
     const rowKeys = Array.isArray(value.rowKeys)
-      ? value.rowKeys.map((key: unknown) => String(key || "").trim()).filter(Boolean)
+      ? value.rowKeys.map((key: unknown) => asString(key)).filter(Boolean)
       : undefined
     return {
       implementationId,
-      platformLabel: String(value.platformLabel || "Auto Heal"),
+      platformLabel: asString(value.platformLabel) || "Auto Heal",
       projectId:
         typeof value.projectId === "number" ? value.projectId : undefined,
-      originPath: String(value.originPath || "/"),
-      startedAt: String(value.startedAt || new Date().toISOString()),
+      originPath: asString(value.originPath) || "/",
+      startedAt: firstString(value.startedAt, new Date().toISOString()),
       rowKeys: rowKeys && rowKeys.length > 0 ? rowKeys : undefined,
     }
   } catch {
@@ -47,7 +48,7 @@ export function trackActiveDeployment(
   if (typeof window === "undefined") return
   const value: ActiveDeployment = {
     ...deployment,
-    startedAt: deployment.startedAt || new Date().toISOString(),
+    startedAt: deployment.startedAt ?? new Date().toISOString(),
   }
   window.localStorage.setItem(STORAGE_KEY, JSON.stringify(value))
   notify()

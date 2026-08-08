@@ -3,6 +3,7 @@
  * Technical Fix is built from Define Goals metrics/dimensions when a project is linked.
  */
 
+import { asString, firstString } from "@/lib/as-string"
 import {
   findGoalMetricByInteractionType,
   findMatchingGoalMetricForHeal,
@@ -110,11 +111,11 @@ function collectMissingParameterNames(item: StructuredGapDetail): string[] {
   const names: string[] = []
   const missing = item.missing_parameters
   if (Array.isArray(missing)) {
-    for (const p of missing) names.push(String(p))
+    for (const p of missing) names.push(asString(p))
   }
   const params = item.parameters
   if (Array.isArray(params)) {
-    for (const p of params) names.push(String(p))
+    for (const p of params) names.push(asString(p))
   }
   if (typeof item.key === "string") names.push(item.key)
   if (typeof item.name === "string" && item.kind !== "missing_parameters") {
@@ -133,18 +134,18 @@ function collectMissingParamsFromObserved(
   const names: string[] = []
   const direct = observed.missing_parameters ?? observed.missingParameters
   if (Array.isArray(direct)) {
-    for (const p of direct) names.push(String(p))
+    for (const p of direct) names.push(asString(p))
   }
   const events = observed.events
   if (Array.isArray(events)) {
     for (const ev of events) {
       if (!ev || typeof ev !== "object") continue
       const rec = ev as Record<string, unknown>
-      const eventName = String(rec.event_name || rec.eventName || "").trim()
+      const eventName = firstString(rec.event_name, rec.eventName)
       const params = rec.missing_parameters ?? rec.missingParameters ?? rec.parameters
       if (Array.isArray(params) && params.length) {
         for (const p of params) {
-          const label = eventName ? `${eventName}: ${String(p)}` : String(p)
+          const label = eventName ? `${eventName}: ${asString(p)}` : asString(p)
           names.push(label)
         }
       } else if (eventName) {
@@ -291,7 +292,7 @@ export function readGapDetails(
  * Keeps human-readable copy and strips HTML tags / telemetry wrappers.
  */
 export function toPlainDisplayLabel(raw: string): string {
-  const input = String(raw || "").trim()
+  const input = asString(raw)
   if (!input) return ""
 
   // Prefer quoted text when present (CTA / Target Element format).
@@ -324,7 +325,7 @@ export function toPlainDisplayLabel(raw: string): string {
 }
 
 function parseCtaLabelFromScenarioTitle(scenarioTitle?: string): string | undefined {
-  const match = String(scenarioTitle || "").match(
+  const match = asString(scenarioTitle).match(
     /^(?:AEP|GTM)\s+Button\s+Click\s*-\s*(.+)$/i
   )
   if (match?.[1]?.trim()) {
@@ -334,7 +335,7 @@ function parseCtaLabelFromScenarioTitle(scenarioTitle?: string): string | undefi
 }
 
 function parseFormLabelFromScenarioTitle(scenarioTitle?: string): string | undefined {
-  const match = String(scenarioTitle || "").match(
+  const match = asString(scenarioTitle).match(
     /^AEP\s+Form\s+(?:Start|Submit|View|Abandon|Field Error)\s*-\s*"([^"]+)"/i
   )
   if (match?.[1]?.trim()) return match[1].trim().slice(0, 120)
@@ -347,9 +348,9 @@ function formatLabelWithSection(
   kind: "control" | "form" | "tab" = "control",
   placement: string = ""
 ): string {
-  const cleanLabel = String(label || "").trim()
-  const cleanSection = String(section || "").trim()
-  const cleanPlacement = String(placement || "").trim()
+  const cleanLabel = asString(label)
+  const cleanSection = asString(section)
+  const cleanPlacement = asString(placement)
   if (!cleanLabel && !cleanSection && !cleanPlacement) return ""
   const prefix =
     kind === "form" ? "form is" : kind === "tab" ? "tab is" : "cta is"
@@ -360,10 +361,10 @@ function formatLabelWithSection(
       : "")
   if (around && cleanPlacement && cleanSection &&
       cleanPlacement.toLowerCase() !== cleanSection.toLowerCase()) {
-    return `${prefix} ${cleanLabel || "Unknown"} section is ${cleanSection} placement is ${cleanPlacement}`
+    return `${prefix} ${cleanLabel ?? "Unknown"} section is ${cleanSection} placement is ${cleanPlacement}`
   }
   if (around) {
-    return `${prefix} ${cleanLabel || "Unknown"} section is ${around}`
+    return `${prefix} ${cleanLabel ?? "Unknown"} section is ${around}`
   }
   return `${prefix} ${cleanLabel}`
 }
@@ -483,9 +484,9 @@ function resolveScopedMetadataRule(
   row: AuditRowContext,
   interactionType: string
 ): ScopedMetadataRule | null {
-  const typeLabel = String(interactionType || "").trim()
-  const filterKey = String(row.interaction_filter_key || "").trim().toLowerCase()
-  const scenarioId = String(row.scenario_id || "").toLowerCase()
+  const typeLabel = asString(interactionType)
+  const filterKey = asString(row.interaction_filter_key).toLowerCase()
+  const scenarioId = asString(row.scenario_id).toLowerCase()
 
   for (const rule of SCOPED_METADATA_RULES) {
     if (filterKey && rule.keys.includes(filterKey)) return rule
@@ -505,8 +506,8 @@ function resolveScopedMetadataRule(
 }
 
 function parseCtaLabelFromEvidence(evidence?: string[]): string | undefined {
-  for (const line of evidence || []) {
-    const match = String(line).match(/^CTA:\s*"([^"]+)"/i)
+  for (const line of evidence ?? []) {
+    const match = asString(line).match(/^CTA:\s*"([^"]+)"/i)
     if (match?.[1]?.trim()) return match[1].trim().slice(0, 120)
   }
   return undefined
@@ -515,12 +516,12 @@ function parseCtaLabelFromEvidence(evidence?: string[]): string | undefined {
 function resolveControlMetadataLabel(row: AuditRowContext): string {
   const meta =
     row.element_metadata && typeof row.element_metadata === "object"
-      ? (row.element_metadata as Record<string, unknown>)
+      ? row.element_metadata
       : {}
-  const fromAction = String(meta.action_label || "").trim()
+  const fromAction = asString(meta.action_label)
   if (fromAction) return toPlainDisplayLabel(fromAction).slice(0, 120)
 
-  let label = String(meta.control_label || meta.text || "").trim()
+  let label = firstString(meta.control_label, meta.text)
   if (label.includes("|")) {
     const parts = label.split("|").map((part) => part.trim()).filter(Boolean)
     if (parts.length >= 2) {
@@ -530,10 +531,10 @@ function resolveControlMetadataLabel(row: AuditRowContext): string {
   if (label) return toPlainDisplayLabel(label).slice(0, 120)
 
   const fallback =
-    parseCtaLabelFromEvidence(row.evidence) ||
-    parseCtaLabelFromScenarioTitle(row.scenario_title) ||
-    parseCtaLabelFromRow(row) ||
-    parseInteractionLabel(row.details, row.evidence, row.scenario_title, row.element_metadata) ||
+    parseCtaLabelFromEvidence(row.evidence) ??
+    parseCtaLabelFromScenarioTitle(row.scenario_title) ??
+    parseCtaLabelFromRow(row) ??
+    parseInteractionLabel(row.details, row.evidence, row.scenario_title, row.element_metadata) ??
     ""
   return toPlainDisplayLabel(fallback).slice(0, 120)
 }
@@ -544,35 +545,26 @@ function resolveFormMetadataLabel(row: AuditRowContext): string {
       ? row.element_metadata
       : {}
   return (
-    String(meta.form_name || meta.control_label || "").trim() ||
+    firstString(meta.form_name, meta.control_label) ||
     parseFormLabelFromScenarioTitle(row.scenario_title) ||
     ""
   )
 }
 
 function resolveMetadataSection(row: AuditRowContext, meta: Record<string, unknown>): string {
-  const fromMeta = String(
-    meta.section_heading ||
-      meta.nearest_heading ||
-      meta.card_context ||
-      meta.form_heading ||
-      meta.surrounding_text ||
-      meta.nearby_text ||
-      meta.context ||
-      ""
-  ).trim()
+  const fromMeta = firstString(meta.section_heading, meta.nearest_heading, meta.card_context, meta.form_heading, meta.surrounding_text, meta.nearby_text, meta.context)
   if (fromMeta) return toPlainDisplayLabel(fromMeta).slice(0, 160)
   return (
     parseSectionHeading(
-      row.details || "",
-      row.recommendation || "",
-      ...(row.evidence || [])
-    ) || ""
+      row.details ?? "",
+      row.recommendation ?? "",
+      ...(row.evidence ?? [])
+    ) ?? ""
   )
 }
 
 function resolveMetadataPlacement(meta: Record<string, unknown>): string {
-  return formatPlacementId(String(meta.placement_id || meta.placement || "").trim())
+  return formatPlacementId(firstString(meta.placement_id, meta.placement))
 }
 
 /** Resolve page URL for page-view / scroll metadata (non-click interactions). */
@@ -582,18 +574,18 @@ export function resolvePageUrlForMetadata(
 ): string {
   const meta =
     row.element_metadata && typeof row.element_metadata === "object"
-      ? (row.element_metadata as Record<string, unknown>)
+      ? row.element_metadata
       : null
-  const metaHost = String(meta?.page_host || "").trim()
-  const metaPath = String(meta?.page_path || "").trim()
+  const metaHost = asString(meta?.page_host)
+  const metaPath = asString(meta?.page_path)
   if (metaHost) {
-    return `${metaHost}${metaPath || "/"}`
+    return `${metaHost}${metaPath ?? "/"}`
   }
-  const page = String(pageUrl || row.source_url || "").trim()
+  const page = firstString(pageUrl, row.source_url)
   if (!page) return ""
   try {
     const u = new URL(page)
-    return `${u.origin}${u.pathname || "/"}${u.search || ""}`
+    return `${u.origin}${u.pathname ?? "/"}${u.search ?? ""}`
   } catch {
     return page.slice(0, 200)
   }
@@ -614,7 +606,7 @@ export function isUrlMetadataInteraction(
     return true
   }
   if (isScrollInteractionRow(row)) return true
-  const type = String(interactionType || "").trim().toLowerCase()
+  const type = asString(interactionType).toLowerCase()
   if (
     type === "page load" ||
     type === "page view" ||
@@ -622,7 +614,7 @@ export function isUrlMetadataInteraction(
   ) {
     return true
   }
-  const scenarioId = String(row.scenario_id || "").toLowerCase()
+  const scenarioId = asString(row.scenario_id).toLowerCase()
   return (
     scenarioId.includes("page_view") ||
     scenarioId.includes("page_load") ||
@@ -646,7 +638,7 @@ export function buildScopedInteractionMetadataSummary(
 
   const meta =
     row.element_metadata && typeof row.element_metadata === "object"
-      ? (row.element_metadata as Record<string, unknown>)
+      ? row.element_metadata
       : {}
   const section = resolveMetadataSection(row, meta)
   const placement = resolveMetadataPlacement(meta)
@@ -663,7 +655,7 @@ export function buildScopedInteractionMetadataSummary(
     rule.labelKind === "form" ? "form" : rule.labelKind === "tab" ? "tab" : "control",
     placement
   )
-  return formatted || "Not Applicable"
+  return formatted ?? "Not Applicable"
 }
 
 /** @deprecated Use buildScopedInteractionMetadataSummary */
@@ -676,7 +668,7 @@ export function buildAepMetadataSummary(
 }
 
 function usesScopedInteractionMetadata(auditType: string): boolean {
-  const normalized = String(auditType || "")
+  const normalized = asString(auditType)
     .trim()
     .toLowerCase()
   return (
@@ -706,7 +698,7 @@ const AEP_CLICK_FILTER_KEYS = new Set([
 
 function parseExpectedEventFromDetailText(...sources: string[]): string {
   for (const src of sources) {
-    const match = String(src).match(
+    const match = asString(src).match(
       /Expected (?:GA4\/data layer )?event ['"]([^'"]+)['"]/i
     )
     if (match?.[1]?.trim()) return match[1].trim()
@@ -715,7 +707,7 @@ function parseExpectedEventFromDetailText(...sources: string[]): string {
 }
 
 function resolveAepFormEventFromScenarioId(scenarioId?: string): string {
-  const id = String(scenarioId || "").toLowerCase()
+  const id = asString(scenarioId).toLowerCase()
   // Order matters: more specific phase tokens before a generic form fallback.
   if (id.includes("field_error") || id.includes("fielderror") || id.includes("validation")) {
     return "web.webinteraction.formError"
@@ -765,7 +757,7 @@ function resolveAepEventFromFilterKey(
 }
 
 function resolveAdobeLaunchEventLabel(filterKey: string): string | null {
-  const key = String(filterKey || "").trim().toLowerCase()
+  const key = asString(filterKey).toLowerCase()
   if (!key) return null
   const rawLabel = getFilterKeyLabelSync(key)
   const label =
@@ -779,7 +771,7 @@ function resolveAdobeLaunchEventLabel(filterKey: string): string | null {
 }
 
 function looksLikeAepXdmEventName(name: string): boolean {
-  const n = String(name || "").trim().toLowerCase()
+  const n = asString(name).toLowerCase()
   if (!n) return false
   return (
     n.startsWith("web.") ||
@@ -794,7 +786,7 @@ export function resolveExpectedEventNameForRow(
   row: AuditRowContext,
   auditType: string
 ): string {
-  const normalizedType = String(auditType || "").trim().toLowerCase()
+  const normalizedType = asString(auditType).toLowerCase()
   const isGtm = normalizedType === "gtm"
   const isAep = normalizedType === "aep_websdk" || normalizedType === "aep"
   const isAdobe =
@@ -803,23 +795,23 @@ export function resolveExpectedEventNameForRow(
     normalizedType === "adobe"
 
   const filterKey =
-    String(row.interaction_filter_key || "").trim().toLowerCase() ||
+    asString(row.interaction_filter_key).toLowerCase() ||
     resolveInteractionFilterKeySync(row.scenario_id, row.element_metadata) ||
     ""
 
   const contractName = (() => {
     const contract = readExpectedContract(row)
     if (contract?.datalayer_event_name) {
-      return String(contract.datalayer_event_name).trim()
+      return asString(contract.datalayer_event_name)
     }
     const raw = row.expected_contract
     if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-      const rec = raw as Record<string, unknown>
-      const direct = String(rec.datalayer_event_name || "").trim()
+      const rec = raw
+      const direct = asString(rec.datalayer_event_name)
       if (direct) return direct
       const push = rec.expected_datalayer_push
       if (push && typeof push === "object" && !Array.isArray(push)) {
-        const fromPush = String((push as Record<string, unknown>).event || "").trim()
+        const fromPush = asString((push as Record<string, unknown>).event)
         if (fromPush) return fromPush
       }
     }
@@ -845,12 +837,12 @@ export function resolveExpectedEventNameForRow(
 
   if (contractName) return contractName
 
-  const gapDetailLines = (row.gap_details || []).map((item) =>
+  const gapDetailLines = (row.gap_details ?? []).map((item) =>
     typeof item === "string" ? item : JSON.stringify(item)
   )
   const fromDetail = parseExpectedEventFromDetailText(
-    row.ui_details || "",
-    row.details || "",
+    row.ui_details ?? "",
+    row.details ?? "",
     ...gapDetailLines
   )
   if (fromDetail) {
@@ -871,7 +863,7 @@ export function resolveExpectedEventNameForRow(
       row.element_metadata
     )
     const href =
-      parseHrefFromText(row.details || "", ...(row.evidence || [])) ||
+      parseHrefFromText(row.details ?? "", ...(row.evidence ?? [])) ||
       "<Click URL>"
     const fallback = buildFallbackDataLayerFromFilterKey(filterKey, true, {
       label,
@@ -883,7 +875,7 @@ export function resolveExpectedEventNameForRow(
     if (typeof event === "string" && event.trim()) return event.trim()
   }
 
-  const scenarioId = String(row.scenario_id || "").toLowerCase()
+  const scenarioId = asString(row.scenario_id).toLowerCase()
   if (scenarioId.includes("scroll")) {
     if (isAep) return "web.webinteraction.scroll"
     if (isAdobe) return "Adobe Analytics Scroll"
@@ -914,7 +906,7 @@ function resolveCtaTrackingNouns(platformOrScenarioId?: string): {
   event: string
   call: string
 } {
-  const raw = String(platformOrScenarioId || "")
+  const raw = asString(platformOrScenarioId)
     .trim()
     .toLowerCase()
   if (
@@ -953,7 +945,7 @@ function rewriteGa4DetailForPlatform(
   text: string,
   platform?: string
 ): string {
-  const trimmed = String(text || "").trim()
+  const trimmed = asString(text)
   if (!trimmed || !/GA4/i.test(trimmed)) return trimmed
   const nouns = resolveCtaTrackingNouns(platform)
   if (nouns.calls === "GA4 calls") return trimmed
@@ -984,18 +976,18 @@ function simplifyPrescriptiveCtaDetail(
   scenarioTitle?: string,
   auditType?: string
 ): string | undefined {
-  if (String(uiDetails || "").trim()) return undefined
-  const id = String(scenarioId || "").toLowerCase()
+  if (asString(uiDetails)) return undefined
+  const id = asString(scenarioId).toLowerCase()
   if (!/^(aep_cta_|gtm_cta_|cta_interaction_)/.test(id)) return undefined
-  const det = String(details || "").trim()
+  const det = asString(details)
   if (!/prescriptive audit/i.test(det)) return undefined
 
-  const meta = elementMetadata || {}
+  const meta = elementMetadata ?? {}
   const label =
-    String(meta.control_label || "").trim() ||
+    asString(meta.control_label) ||
     parseCtaLabelFromScenarioTitle(scenarioTitle) ||
     "this button"
-  const section = String(meta.section_heading || meta.nearest_heading || "").trim()
+  const section = firstString(meta.section_heading, meta.nearest_heading)
   const target = section ? `"${label}" in "${section}"` : `"${label}"`
   const nouns = resolveCtaTrackingNouns(auditType || id)
 
@@ -1048,8 +1040,8 @@ function resolveScopedInteractionUi(
   scenarioId: string,
   elementMetadata?: Record<string, unknown> | null
 ): ScopedInteractionUi {
-  const id = String(scenarioId || "").trim().toLowerCase()
-  const filterKey = String(elementMetadata?.interaction_filter_key || "")
+  const id = asString(scenarioId).toLowerCase()
+  const filterKey = asString(elementMetadata?.interaction_filter_key)
     .trim()
     .toLowerCase()
   if (filterKey && SCOPED_INTERACTION_UI[filterKey]) {
@@ -1069,14 +1061,14 @@ function isScopedProbeRow(
   details: string,
   elementMetadata?: Record<string, unknown> | null
 ): boolean {
-  const id = String(scenarioId || "").trim().toLowerCase()
-  const filterKey = String(elementMetadata?.interaction_filter_key || "")
+  const id = asString(scenarioId).toLowerCase()
+  const filterKey = asString(elementMetadata?.interaction_filter_key)
     .trim()
     .toLowerCase()
   if (SCOPED_PROBE_SCENARIO_RE.test(id)) return true
   if (filterKey && SCOPED_PROBE_FILTER_KEYS.has(filterKey)) return true
-  const label = String(elementMetadata?.control_label || elementMetadata?.text || "").trim()
-  return Boolean(label && /Tracking calls after interaction:\s*\d+/i.test(String(details || "")))
+  const label = firstString(elementMetadata?.control_label, elementMetadata?.text)
+  return Boolean(label && /Tracking calls after interaction:\s*\d+/i.test(asString(details)))
 }
 
 function resolveScopedInteractionActionPhrase(
@@ -1092,8 +1084,8 @@ function formatScopedInteractionTarget(
   scenarioId: string,
   elementMetadata?: Record<string, unknown> | null
 ): string {
-  const cleanLabel = String(label || "").trim()
-  const cleanSection = String(section || "").trim()
+  const cleanLabel = asString(label)
+  const cleanSection = asString(section)
   const kind = resolveScopedInteractionUi(scenarioId, elementMetadata).kind
 
   if (cleanLabel && cleanSection) return `"${cleanLabel}" in "${cleanSection}"`
@@ -1114,8 +1106,8 @@ function renderSimpleAuditDetail(
   auditType?: string
 ): string | undefined {
   const id = scenarioId.trim().toLowerCase()
-  const st = String(status || "").toUpperCase()
-  const gapText = (gapDetails || [])
+  const st = asString(status).toUpperCase()
+  const gapText = (gapDetails ?? [])
     .map((g) => (typeof g === "string" ? g : JSON.stringify(g)))
     .join(" ")
   const blob = `${details} ${gapText}`.trim()
@@ -1184,9 +1176,7 @@ function renderSimpleAuditDetail(
 
   if (isScopedProbe || isClick) {
     const label = resolveDetailControlLabel(details, elementMetadata, scenarioTitle, evidence)
-    const section = String(
-      elementMetadata?.section_heading || elementMetadata?.nearest_heading || ""
-    ).trim()
+    const section = firstString(elementMetadata?.section_heading, elementMetadata?.nearest_heading)
     const action = isScopedProbe
       ? resolveScopedInteractionActionPhrase(id, elementMetadata)
       : "clicking"
@@ -1265,7 +1255,7 @@ export function getAuditDetailDisplay(
   const gapDetails = Array.isArray(gapDetailsOrMetadata) ? gapDetailsOrMetadata : undefined
   const elementMetadata = Array.isArray(gapDetailsOrMetadata)
     ? null
-    : (gapDetailsOrMetadata as Record<string, unknown> | null | undefined)
+    : gapDetailsOrMetadata
   const scenarioTitle =
     typeof observedOrTitle === "string" ? observedOrTitle : undefined
   const observed =
@@ -1273,13 +1263,13 @@ export function getAuditDetailDisplay(
     (observedOrTitle &&
     typeof observedOrTitle === "object" &&
     !Array.isArray(observedOrTitle)
-      ? (observedOrTitle as Record<string, unknown>)
+      ? observedOrTitle
       : null)
 
-  const id = String(scenarioId || "").trim().toLowerCase()
+  const id = asString(scenarioId).toLowerCase()
   const platformHint = auditType || id
-  const ui = rewriteGa4DetailForPlatform(String(uiDetails || "").trim(), platformHint)
-  const det = String(details || "").trim()
+  const ui = rewriteGa4DetailForPlatform(asString(uiDetails), platformHint)
+  const det = asString(details)
 
   const live = renderLiveDetailForScenario(id, ui, det, gapDetails, observed)
   if (live) return live
@@ -1311,11 +1301,11 @@ export function getAuditDetailDisplay(
   const fallback = AUDIT_DETAIL_FALLBACK_BY_SCENARIO[id]
   if (fallback) return fallback
 
-  const gapJoined = (gapDetails || [])
+  const gapJoined = (gapDetails ?? [])
     .map((g) => {
       if (typeof g === "string") return g.trim()
       if (g && typeof g === "object") return JSON.stringify(g)
-      return String(g).trim()
+      return asString(g)
     })
     .filter(Boolean)
     .join("\n")
@@ -1340,10 +1330,10 @@ function getExpectedDetailForScenario(
   scenarioId?: string,
   recommendation?: string
 ): string {
-  const id = String(scenarioId || "").trim().toLowerCase()
+  const id = asString(scenarioId).toLowerCase()
   const mapped = AUDIT_DETAIL_EXPECTED_BY_SCENARIO[id]
   if (mapped) return mapped
-  return String(recommendation || "").trim()
+  return asString(recommendation)
 }
 
 /**
@@ -1374,7 +1364,7 @@ export function getMistrackedDetailDisplay(
     evidence,
     auditType
   )
-  if (String(status || "").toUpperCase() !== "WARN") {
+  if (asString(status).toUpperCase() !== "WARN") {
     return current
   }
 
@@ -1396,12 +1386,12 @@ export function parseInteractionLabel(
   const resolve = (): string => {
     const meta =
       elementMetadata && typeof elementMetadata === "object" ? elementMetadata : null
-    const fromMeta = String(meta?.control_label || meta?.text || "").trim()
+    const fromMeta = firstString(meta?.control_label, meta?.text)
     if (fromMeta) return fromMeta.slice(0, 120)
 
     const sources = [
-      String(details || ""),
-      ...(evidence || []).map((e) => String(e)),
+      asString(details),
+      ...(evidence ?? []).map((e) => asString(e)),
     ]
     for (const src of sources) {
       // Probe telemetry ("Tracking calls after interaction: 0") must not be parsed as a label.
@@ -1417,11 +1407,11 @@ export function parseInteractionLabel(
       if (form?.[1]?.trim()) return form[1].trim()
     }
 
-    const det = String(details || "")
+    const det = asString(details)
     const bullet = det.match(/^•\s*Interaction:\s*(.+)$/im)
     if (bullet?.[1]?.trim()) return bullet[1].trim().slice(0, 120)
 
-    const title = String(scenarioTitle || "").trim()
+    const title = asString(scenarioTitle)
     // Never render an em dash in the Interaction column; fall back to scenario title.
     // (If we want to hide generic titles, do that in UI copy, not by blanking the label.)
     if (title) return title.slice(0, 120)
@@ -1452,9 +1442,9 @@ export function deriveInteractionType(
   category?: string,
   scenarioTitle?: string
 ): string {
-  const id = String(scenarioId || "").toLowerCase()
-  const cat = String(category || "").toLowerCase()
-  const title = String(scenarioTitle || "").toLowerCase()
+  const id = asString(scenarioId).toLowerCase()
+  const cat = asString(category).toLowerCase()
+  const title = asString(scenarioTitle).toLowerCase()
   const blob = `${id} ${cat} ${title}`
 
   if (FORM_SCENARIO_RE.test(blob)) return "Form"
@@ -1475,9 +1465,9 @@ export function deriveInteractionType(
 
 function parseHrefFromText(...parts: string[]): string | undefined {
   for (const p of parts) {
-    const m = String(p).match(/href[=:]?\s*["']?([^"'\s,)]+)/i)
+    const m = asString(p).match(/href[=:]?\s*["']?([^"'\s,)]+)/i)
     if (m?.[1]) return m[1]
-    const url = String(p).match(/https?:\/\/[^\s"')]+/i)
+    const url = asString(p).match(/https?:\/\/[^\s"')]+/i)
     if (url?.[0]) return url[0]
   }
   return undefined
@@ -1485,7 +1475,7 @@ function parseHrefFromText(...parts: string[]): string | undefined {
 
 function parseElementClass(...parts: string[]): string | undefined {
   for (const p of parts) {
-    const m = String(p).match(/class="([^"]+)"/i)
+    const m = asString(p).match(/class="([^"]+)"/i)
     if (m?.[1]) return m[1]
   }
   return undefined
@@ -1493,7 +1483,7 @@ function parseElementClass(...parts: string[]): string | undefined {
 
 function parseSectionHeading(...parts: string[]): string | undefined {
   for (const p of parts) {
-    const s = String(p)
+    const s = asString(p)
     // From CTA engine button_info: [section="Grow with Confidence"]
     const m = s.match(/\[section="([^"]+)"\]/i)
     if (m?.[1]?.trim()) return m[1].trim().slice(0, 120)
@@ -1506,7 +1496,7 @@ function parseSectionHeading(...parts: string[]): string | undefined {
 }
 
 function formatPlacementId(raw: string): string {
-  const id = String(raw || "").trim()
+  const id = asString(raw)
   if (!id) return ""
   if (id.includes("_")) return id
   return id.charAt(0).toUpperCase() + id.slice(1).toLowerCase()
@@ -1516,20 +1506,20 @@ function readClickMetadataFromElementMeta(
   meta: Record<string, unknown> | null | undefined
 ): { section?: string; cta?: string; placement?: string } {
   if (!meta || typeof meta !== "object") return {}
-  const section = String(meta.section_heading || meta.nearest_heading || "").trim()
-  const cta = String(meta.control_label || "").trim()
-  const placement = formatPlacementId(String(meta.placement_id || ""))
+  const section = firstString(meta.section_heading, meta.nearest_heading)
+  const cta = asString(meta.control_label)
+  const placement = formatPlacementId(asString(meta.placement_id))
   return {
-    section: section || undefined,
-    cta: cta || undefined,
-    placement: placement || undefined,
+    section: section ?? undefined,
+    cta: cta ?? undefined,
+    placement: placement ?? undefined,
   }
 }
 
 /** CTA placement zone from audit evidence (header, hero/banner, card, etc.). */
 function parsePlacement(...parts: string[]): string | undefined {
   for (const p of parts) {
-    const s = String(p)
+    const s = asString(p)
     const m = s.match(/Placement:\s*"([^"]+)"/i)
     if (m?.[1]?.trim()) return m[1].trim().slice(0, 80)
     const m2 = s.match(/\[placement="([^"]+)"\]/i)
@@ -1542,9 +1532,9 @@ function parseCtaLabelFromRow(row: AuditRowContext): string | undefined {
   const fromTitle = parseCtaLabelFromScenarioTitle(row.scenario_title)
   if (fromTitle) return fromTitle
   const sources = [
-    String(row.details || ""),
-    String(row.ui_details || ""),
-    ...(row.evidence || []).map((e) => String(e)),
+    asString(row.details),
+    asString(row.ui_details),
+    ...(row.evidence ?? []).map((e) => asString(e)),
   ]
   for (const src of sources) {
     const cta = src.match(/\bCTA\s+"([^"]+)"/i)
@@ -1575,8 +1565,8 @@ const LAUNCH_METADATA_FILTER_KEYS = new Set([
 ])
 
 function isScrollInteractionRow(row: AuditRowContext): boolean {
-  const filterKey = String(row.interaction_filter_key || "").trim().toLowerCase()
-  const scenarioId = String(row.scenario_id || "").toLowerCase()
+  const filterKey = asString(row.interaction_filter_key).toLowerCase()
+  const scenarioId = asString(row.scenario_id).toLowerCase()
   const type = deriveInteractionType(row.scenario_id, row.category, row.scenario_title)
   return type === "Scroll" || filterKey === "scroll" || scenarioId.includes("scroll")
 }
@@ -1585,10 +1575,10 @@ function isScrollInteractionRow(row: AuditRowContext): boolean {
 function isLaunchTagMetadataAllowed(row: AuditRowContext): boolean {
   if (isScrollInteractionRow(row)) return false
 
-  const filterKey = String(row.interaction_filter_key || "").trim().toLowerCase()
+  const filterKey = asString(row.interaction_filter_key).toLowerCase()
   if (filterKey) return LAUNCH_METADATA_FILTER_KEYS.has(filterKey)
 
-  const scenarioId = String(row.scenario_id || "").toLowerCase()
+  const scenarioId = asString(row.scenario_id).toLowerCase()
   if (
     scenarioId.includes("dropdown") ||
     scenarioId.includes("tabs") ||
@@ -1613,10 +1603,10 @@ export function buildClickMetadataSummary(row: AuditRowContext): string {
       : null
   if (meta) {
     const parts: string[] = []
-    const placement = formatPlacementId(String(meta.placement_id || ""))
-    const section = String(meta.section_heading || "").trim()
+    const placement = formatPlacementId(asString(meta.placement_id))
+    const section = asString(meta.section_heading)
     const label = toPlainDisplayLabel(
-      String(meta.control_label || meta.text || "").trim()
+      firstString(meta.control_label, meta.text)
     )
     if (placement) parts.push(`Placement: ${placement}`)
     if (section) parts.push(`Section: "${section}"`)
@@ -1624,7 +1614,7 @@ export function buildClickMetadataSummary(row: AuditRowContext): string {
     if (parts.length) return parts.join(" | ")
   }
 
-  const sources = [row.details || "", row.recommendation || "", ...(row.evidence || [])]
+  const sources = [row.details ?? "", row.recommendation ?? "", ...(row.evidence ?? [])]
 
   // Single tag context only (do not aggregate every CTA into Metadata).
   const metaFields = readClickMetadataFromElementMeta(row.element_metadata)
@@ -1654,7 +1644,7 @@ export function buildClickMetadataSummary(row: AuditRowContext): string {
 }
 
 function isInfrastructureScenarioId(scenarioId?: string): boolean {
-  const sid = String(scenarioId || "").trim().toLowerCase()
+  const sid = asString(scenarioId).toLowerCase()
   if (!sid) return false
   const infrastructureIds = new Set([
     "adobe_page_view",
@@ -1693,7 +1683,7 @@ function isInfrastructureScenarioId(scenarioId?: string): boolean {
 
 /** True when the stored label is the audit engine's fallback string (e.g. "hover_animation #1"). */
 function isInteractionFallbackLabel(value: string): boolean {
-  const v = String(value || "").trim()
+  const v = asString(value)
   if (!v) return true
   if (/^[a-z][a-z0-9_]*\s*#\d+$/i.test(v)) return true
   if (/^(click|hover|scroll|form|search|video|cta|button|link)_?[a-z_]*$/i.test(v)) {
@@ -1711,11 +1701,11 @@ export function buildStructuredElementMetadata(row: AuditRowContext): string {
   if (!meta) return ""
 
   const parts: string[] = []
-  const placementId = String(meta.placement_id || "").trim()
-  const section = String(meta.section_heading || "").trim()
-  const rawLabel = String(meta.control_label || meta.text || "").trim()
-  const selector = String(meta.selector || "").trim()
-  const interactionKind = String(meta.interaction_kind || "").trim()
+  const placementId = asString(meta.placement_id)
+  const section = asString(meta.section_heading)
+  const rawLabel = firstString(meta.control_label, meta.text)
+  const selector = asString(meta.selector)
+  const interactionKind = asString(meta.interaction_kind)
 
   if (placementId) parts.push(`Placement: ${placementId}`)
   if (section) parts.push(`Section: "${section}"`)
@@ -1760,7 +1750,7 @@ function countBeaconEvidence(evidence: unknown[]): number {
 
 /** Strip legacy `[host/path]` prefix baked into backend details strings. */
 function stripBracketedPageLabel(details: string): string {
-  return String(details || "")
+  return asString(details)
     .replace(/^\[[^\]]+\]\s*/, "")
     .trim()
 }
@@ -1774,28 +1764,28 @@ export function buildInfrastructureMetadata(row: AuditRowContext, pageUrl?: stri
       : null
 
   const details = stripBracketedPageLabel(
-    String(row.details || row.ui_details || "").trim()
+    firstString(row.details, row.ui_details)
   )
   if (details) parts.push(details.slice(0, 160))
 
-  const evidence = row.evidence || []
+  const evidence = row.evidence ?? []
   const beaconCount = countBeaconEvidence(evidence)
   if (beaconCount > 0) {
     parts.push(`Evidence items: ${beaconCount}`)
   }
 
-  const metaHost = String(meta?.page_host || "").trim()
-  const metaPath = String(meta?.page_path || "").trim()
+  const metaHost = asString(meta?.page_host)
+  const metaPath = asString(meta?.page_path)
   if (metaHost) {
     parts.push(`Host: ${metaHost}`)
-    parts.push(`Page: ${metaPath || "/"}`)
+    parts.push(`Page: ${metaPath ?? "/"}`)
   } else {
-    const page = String(pageUrl || row.source_url || "").trim()
+    const page = firstString(pageUrl, row.source_url)
     if (page) {
       try {
         const u = new URL(page)
         if (u.host) parts.push(`Host: ${u.host}`)
-        parts.push(`Page: ${u.pathname || "/"}${u.search ? u.search : ""}`)
+        parts.push(`Page: ${u.pathname ?? "/"}${u.search ? u.search : ""}`)
       } catch {
         parts.push(`Page: ${page.slice(0, 80)}`)
       }
@@ -1820,21 +1810,21 @@ export function buildMetadataSummary(
   }
 
   const type = deriveInteractionType(row.scenario_id, row.category, row.scenario_title)
-  const filterKey = String(row.interaction_filter_key || "").trim().toLowerCase()
-  const scenarioId = String(row.scenario_id || "").toLowerCase()
+  const filterKey = asString(row.interaction_filter_key).toLowerCase()
+  const scenarioId = asString(row.scenario_id).toLowerCase()
 
   if (type === "Form" || filterKey === "form" || scenarioId.includes("form")) {
     const meta =
       row.element_metadata && typeof row.element_metadata === "object"
-        ? (row.element_metadata as Record<string, unknown>)
+        ? row.element_metadata
         : {}
     const label = toPlainDisplayLabel(resolveFormMetadataLabel(row))
     const section = resolveMetadataSection(row, meta)
     if (label) {
-      return formatLabelWithSection(label, section, "form") || "Not Applicable"
+      return formatLabelWithSection(label, section, "form") ?? "Not Applicable"
     }
     const structuredForm = buildStructuredElementMetadata(row)
-    return structuredForm || "Not Applicable"
+    return structuredForm ?? "Not Applicable"
   }
 
   if (type === "Search" || filterKey === "search" || scenarioId.includes("search")) {
@@ -1850,34 +1840,34 @@ export function buildMetadataSummary(
       return `Search: "${label}"`
     }
     const section = parseSectionHeading(
-      row.details || "",
-      row.recommendation || "",
-      ...(row.evidence || [])
+      row.details ?? "",
+      row.recommendation ?? "",
+      ...(row.evidence ?? [])
     )
     if (section) return `Section: "${section}"`
     const structuredSearch = buildStructuredElementMetadata(row)
-    return structuredSearch || "Not Applicable"
+    return structuredSearch ?? "Not Applicable"
   }
 
   if (filterKey === "dropdown" || scenarioId.includes("dropdown")) {
     const clickMeta = buildClickMetadataSummary(row)
     if (clickMeta && clickMeta !== "-") return clickMeta
     const structuredDropdown = buildStructuredElementMetadata(row)
-    return structuredDropdown || "Not Applicable"
+    return structuredDropdown ?? "Not Applicable"
   }
 
   if (filterKey === "tabs" || scenarioId.includes("tabs")) {
     const meta =
       row.element_metadata && typeof row.element_metadata === "object"
-        ? (row.element_metadata as Record<string, unknown>)
+        ? row.element_metadata
         : {}
     const label = toPlainDisplayLabel(resolveControlMetadataLabel(row))
     const section = resolveMetadataSection(row, meta)
     if (label) {
-      return formatLabelWithSection(label, section, "tab") || "Not Applicable"
+      return formatLabelWithSection(label, section, "tab") ?? "Not Applicable"
     }
     const structuredTabs = buildStructuredElementMetadata(row)
-    return structuredTabs || "Not Applicable"
+    return structuredTabs ?? "Not Applicable"
   }
 
   if (
@@ -1905,7 +1895,7 @@ export function buildMetadataSummary(
 }
 
 function toCamelCase(str: string): string {
-  return String(str || "")
+  return asString(str)
     .replace(/[^a-zA-Z0-9\s]/g, "")
     .split(/\s+/)
     .filter(Boolean)
@@ -1942,7 +1932,7 @@ function detectContextWrapper(
   paths.forEach((path) => {
     if (typeof path === "string" && path.includes(".")) {
       const ctx = path.split(".")[0]?.trim()
-      if (ctx) counts[ctx] = (counts[ctx] || 0) + 1
+      if (ctx) counts[ctx] = (counts[ctx] ?? 0) + 1
     }
   })
   if (Object.keys(counts).length > 0) {
@@ -2019,7 +2009,7 @@ function buildPropertiesFromMetric(
       if (!path.includes(".")) return
       const key = path.split(".")[1]
       if (!key || properties[key]) return
-      properties[key] = resolveSub(key) || `<${key}>`
+      properties[key] = resolveSub(key) ?? `<${key}>`
     })
   }
 
@@ -2027,7 +2017,7 @@ function buildPropertiesFromMetric(
     const label = substitutions.link_text || substitutions.linkText || substitutions.ctatext
     if (label) {
       properties.link_text = label
-      properties.link_url = substitutions.link_url || substitutions.linkUrl || "<Click URL>"
+      properties.link_url = substitutions.link_url ?? substitutions.linkUrl ?? "<Click URL>"
     }
   }
 
@@ -2098,10 +2088,10 @@ function buildFilterKeyFallbackTechnicalFix(
   const pushFn = options.isGtm ? "dataLayer.push" : "adobeDataLayer.push"
   const href =
     parseHrefFromText(
-      options.details || "",
-      options.recommendation || "",
-      ...(options.evidence || [])
-    ) || "<Click URL>"
+      options.details ?? "",
+      options.recommendation ?? "",
+      ...(options.evidence ?? [])
+    ) ?? "<Click URL>"
   const label =
     options.interactionLabel !== "—" ? options.interactionLabel : "<Interaction Label>"
   const dataLayerObj = buildFallbackDataLayerFromFilterKey(filterKey, options.isGtm, {
@@ -2132,14 +2122,14 @@ function buildFallbackTechnicalFixSnippet(options: {
   const pushFn = options.isGtm ? "dataLayer.push" : "adobeDataLayer.push"
   const href =
     parseHrefFromText(
-      options.details || "",
-      options.recommendation || "",
-      ...(options.evidence || [])
-    ) || "<Click URL>"
+      options.details ?? "",
+      options.recommendation ?? "",
+      ...(options.evidence ?? [])
+    ) ?? "<Click URL>"
   const label =
     options.interactionLabel !== "—" ? options.interactionLabel : "<Interaction Label>"
   const dataLayerObj = buildDefaultTechnicalFixDataLayerObject(
-    options.interactionType || "Page Load",
+    options.interactionType ?? "Page Load",
     options.isGtm,
     {
       label,
@@ -2170,7 +2160,7 @@ export function formatTechnicalFixWithDeploymentGuidance(
   codeSnippet: string,
   platformOrIsGtm: AuditDeployPlatform | boolean
 ): string {
-  const code = String(codeSnippet || "").trim()
+  const code = asString(codeSnippet)
   if (!code) return code
 
   const platform = normalizeDeployPlatformForGuidance(platformOrIsGtm)
@@ -2233,10 +2223,10 @@ export function buildTechnicalFixSnippet(
 
   const href =
     parseHrefFromText(
-      options.details || "",
-      options.recommendation || "",
-      ...(options.evidence || [])
-    ) || "<Click URL>"
+      options.details ?? "",
+      options.recommendation ?? "",
+      ...(options.evidence ?? [])
+    ) ?? "<Click URL>"
 
   const label =
     options.interactionLabel !== "—" ? options.interactionLabel : "<Interaction Label>"
@@ -2283,27 +2273,21 @@ export function buildTechnicalFixSnippet(
 
 /** Technical Fix is shown only for rows that need remediation (not Accurate/PASS). */
 export function shouldShowTechnicalFix(rawStatus: string | undefined): boolean {
-  const u = String(rawStatus || "").toUpperCase()
+  const u = asString(rawStatus).toUpperCase()
   return u === "FAIL" || u === "WARN" || u === "ORPHAN"
 }
 
 export function resolveRowInteractionFilterKey(row: AuditRowContext): string {
   const meta =
     row.element_metadata && typeof row.element_metadata === "object"
-      ? (row.element_metadata as Record<string, unknown>)
+      ? row.element_metadata
       : null
-  const finalKey = String(
-    row.final_interaction_filter_key ||
-      row.runtime_interaction_filter_key ||
-      meta?.final_interaction_filter_key ||
-      meta?.runtime_interaction_filter_key ||
-      ""
-  ).trim()
+  const finalKey = firstString(row.final_interaction_filter_key, row.runtime_interaction_filter_key, meta?.final_interaction_filter_key, meta?.runtime_interaction_filter_key)
   if (finalKey) return finalKey
-  const storedKey = String(row.interaction_filter_key || "").trim()
+  const storedKey = asString(row.interaction_filter_key)
   if (storedKey) return storedKey
   return (
-    resolveInteractionFilterKeySync(row.scenario_id, row.element_metadata) || ""
+    resolveInteractionFilterKeySync(row.scenario_id, row.element_metadata) ?? ""
   ).trim()
 }
 
@@ -2320,12 +2304,10 @@ function appendRuntimeClassificationNote(
 ): string {
   const meta =
     row.element_metadata && typeof row.element_metadata === "object"
-      ? (row.element_metadata as Record<string, unknown>)
+      ? row.element_metadata
       : null
-  const detectedKey = String(
-    row.detected_interaction_filter_key || meta?.detected_interaction_filter_key || ""
-  ).trim()
-  const source = String(meta?.classification_source || "").trim().toLowerCase()
+  const detectedKey = firstString(row.detected_interaction_filter_key, meta?.detected_interaction_filter_key)
+  const source = asString(meta?.classification_source).toLowerCase()
   if (!finalFilterKey || !detectedKey || finalFilterKey === detectedKey) return metadata
   if (source !== "runtime_beacon_override") return metadata
   const finalLabel = getFilterKeyLabelSync(finalFilterKey) || finalFilterKey
@@ -2356,9 +2338,9 @@ export function enrichAuditRow(
     )
     if (interaction === "—" || !interaction.trim()) {
       interaction =
-        String(row.scenario_title || "").trim() ||
-        String(row.scenario_id || "").trim() ||
-        String(row.category || "").trim() ||
+        asString(row.scenario_title) ||
+        asString(row.scenario_id) ||
+        asString(row.category) ||
         "Issue"
     }
   }

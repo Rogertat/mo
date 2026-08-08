@@ -63,7 +63,8 @@ def test_classify_nav_dropdown_toggle_from_interaction_kind():
     )
     assert key == "hover_dropdown"
     assert confidence > 0.9
-    assert signals["rule"] == "dropdown_class"
+    assert signals["rule"] == "interaction_kind_filter_key"
+    assert signals.get("positive_hover_signal") is True
 
 
 def test_classify_search_toggle_from_interaction_kind():
@@ -76,7 +77,7 @@ def test_classify_search_toggle_from_interaction_kind():
     )
     assert key == "search"
     assert confidence >= 0.9
-    assert signals["rule"] == "search_class"
+    assert signals["rule"] == "interaction_kind_filter_key"
 
 
 def test_classify_form_and_search_kinds():

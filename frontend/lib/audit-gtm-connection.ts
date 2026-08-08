@@ -1,21 +1,22 @@
 import { parseAutotagSchemaRecord, logHealConnection } from "@/lib/audit-deploy-connection"
+import { asString } from "@/lib/as-string"
 
 /** Detect whether a project has a saved GTM deploy configuration (enables Auto Heal). */
 
 export function gtmSchemaIsComplete(schema: Record<string, unknown>): boolean {
   const hasContainer = Boolean(
-    String(schema.gtm_container_id || "").trim() ||
-      String(schema.gtm_container_name || "").trim()
+    asString(schema.gtm_container_id) ||
+      asString(schema.gtm_container_name)
   )
   const hasWorkspace = Boolean(
-    String(schema.gtm_workspace_id || "").trim() ||
-      String(schema.gtm_workspace_name || "").trim()
+    asString(schema.gtm_workspace_id) ||
+      asString(schema.gtm_workspace_name)
   )
 
   return !!(
-    String(schema.gtm_client_id || "").trim() &&
-    String(schema.gtm_refresh_token || "").trim() &&
-    String(schema.gtm_measurement_id || "").trim() &&
+    asString(schema.gtm_client_id) &&
+    asString(schema.gtm_refresh_token) &&
+    asString(schema.gtm_measurement_id) &&
     hasContainer &&
     hasWorkspace
   )
@@ -37,9 +38,9 @@ export function selectGtmHealAutotagConfiguration(
     if (!Number.isFinite(id)) continue
     logHealConnection("gtm", "selected heal config", {
       configId: id,
-      accountId: String(schema.gtm_account_id || "").slice(0, 8) || null,
-      containerId: String(schema.gtm_container_id || "").slice(0, 8) || null,
-      measurementId: String(schema.gtm_measurement_id || "").trim() || null,
+      accountId: asString(schema.gtm_account_id).slice(0, 8) ?? null,
+      containerId: asString(schema.gtm_container_id).slice(0, 8) ?? null,
+      measurementId: asString(schema.gtm_measurement_id) || null,
     })
     return { id, schema }
   }
@@ -85,7 +86,7 @@ export const GTM_CONNECT_RESUME_PARAM = "openGtmConnect"
 
 /** Add flag so audit page reopens the GTM connect dialog after Google OAuth redirect. */
 export function appendGtmConnectResumeParam(url: string): string {
-  const trimmed = String(url || "").trim()
+  const trimmed = asString(url)
   if (!trimmed) return "/audit?openGtmConnect=1"
   try {
     const parsed = new URL(trimmed, window.location.origin)
@@ -119,7 +120,7 @@ export function peekGtmOAuthResumeStep2(projectId: number): GtmOAuthResumeStep2 
     if (!raw) return null
     const parsed = JSON.parse(raw) as GtmOAuthResumeStep2
     if (Number(parsed.project_id) !== projectId) return null
-    if (!String(parsed.refresh_token || "").trim()) return null
+    if (!asString(parsed.refresh_token)) return null
     return parsed
   } catch {
     return null
@@ -178,7 +179,7 @@ export function hasGtmOAuthPendingForProject(projectId: number): boolean {
     const parsed = JSON.parse(raw) as { project_id?: number; refresh_token?: string }
     return (
       Number(parsed.project_id) === projectId &&
-      Boolean(String(parsed.refresh_token || "").trim())
+      Boolean(asString(parsed.refresh_token))
     )
   } catch {
     return false
@@ -188,7 +189,7 @@ export function hasGtmOAuthPendingForProject(projectId: number): boolean {
 /** Remember audit results URL so GTM OAuth can return here after Google consent. */
 export function storeGtmOAuthAuditReturnUrl(url: string): void {
   try {
-    const trimmed = String(url || "").trim()
+    const trimmed = asString(url)
     if (trimmed) {
       sessionStorage.setItem(
         GTM_OAUTH_RETURN_AUDIT_URL_KEY,

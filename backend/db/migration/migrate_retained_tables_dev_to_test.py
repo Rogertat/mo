@@ -23,6 +23,16 @@ Usage (from backend/):
 
 from __future__ import annotations
 
+from pathlib import Path
+import sys
+
+_BACKEND_DIR = Path(__file__).resolve().parents[2]
+if str(_BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(_BACKEND_DIR))
+
+from db.migration.db_targets import source_db, target_db  # noqa: E402
+
+
 import argparse
 import sys
 from typing import Any
@@ -33,22 +43,10 @@ from pymysql.cursors import DictCursor
 BATCH_SIZE = 500
 
 # Dev — source (backend/.env active block)
-SOURCE_DB: dict[str, Any] = {
-    "host": "10.100.21.222",
-    "port": 3306,
-    "user": "karthickvel",
-    "password": "Kar#do@2506",
-    "database": "acc_xdr",
-}
+SOURCE_DB = source_db()
 
 # Test — target (backend/.env commented block)
-TARGET_DB: dict[str, Any] = {
-    "host": "10.100.21.234",
-    "port": 3306,
-    "user": "jothi",
-    "password": "Xera$531",
-    "database": "acc_xdr",
-}
+TARGET_DB = target_db()
 
 # Order respects logical dependencies (FK checks disabled during copy).
 RETAINED_TABLES: tuple[str, ...] = (

@@ -35,8 +35,8 @@ export function buildHealRowsForRuntimeProof(
 }> {
   return Object.entries(beforeSnapshots).map(([storageKey, snapshot]) => ({
     storage_key: storageKey,
-    source_url: String(snapshot.url || "").trim(),
-    scenario_id: String(snapshot.scenarioId || "").trim(),
+    source_url: String(snapshot.url ?? "").trim(),
+    scenario_id: String(snapshot.scenarioId ?? "").trim(),
     category: snapshot.category,
   }))
 }
@@ -90,7 +90,7 @@ export function mergeAnalyticsProofIntoVerificationResults(
     const proof = proofByKey[storageKey]
     if (!proof) return
 
-    const proofStatus = (proof.proof_status || "failed") as HealVerificationStatus
+    const proofStatus = proof.proof_status ?? "failed"
     merged[storageKey] = {
       ...result,
       verificationStatus: combineVerificationWithProofStatus(
@@ -127,7 +127,7 @@ export async function runAdobeHealRuntimeProof(input: {
     detail?: string
   }
   if (!response.ok) {
-    throw new Error(data.detail || `Runtime heal proof failed: ${response.status}`)
+    throw new Error(data.detail ?? `Runtime heal proof failed: ${response.status}`)
   }
   return data
 }
@@ -142,7 +142,7 @@ export function downgradeVerifiedWithoutProof(
     merged[key] = {
       ...result,
       verificationStatus: "partial",
-      proofErrors: [...(result.proofErrors || []), reason],
+      proofErrors: [...(result.proofErrors ?? []), reason],
     }
   })
   return merged

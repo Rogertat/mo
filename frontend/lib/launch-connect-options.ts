@@ -1,3 +1,4 @@
+import { asString } from "@/lib/as-string"
 /** Parse + label helpers for the Adobe Launch connect-form property dropdowns. */
 
 export type LaunchPropertyOption = {
@@ -6,14 +7,10 @@ export type LaunchPropertyOption = {
   domains?: string[];
 };
 
-function asString(value: unknown): string {
-  return value == null ? "" : String(value).trim();
-}
-
 export function parseReactorPropertiesResponse(rawData: unknown): LaunchPropertyOption[] {
   const items: unknown[] = Array.isArray(rawData)
     ? rawData
-    : rawData && typeof rawData === "object" && rawData !== null && "id" in (rawData as object)
+    : rawData && typeof rawData === "object" && rawData !== null && "id" in rawData
       ? [rawData]
       : [];
   const rows: LaunchPropertyOption[] = [];
@@ -57,7 +54,8 @@ export function isLaunchConfigurationComplete(schema: Record<string, unknown>): 
   const pick = (...keys: string[]) => {
     for (const key of keys) {
       const value = schema[key];
-      if (value != null && String(value).trim()) return String(value).trim();
+      const text = asString(value);
+      if (text) return text;
     }
     return "";
   };

@@ -44,6 +44,7 @@ from core.governance.deploy_authz import (
     require_admin,
 )
 from core.audit.orchestrator import AuditOrchestrator, ComprehensiveAuditService
+from core.audit.audit_thread_runner import run_audit_in_thread
 import json
 import traceback
 import logging
@@ -588,10 +589,20 @@ def _ensure_analytics_presence_indexes(db: Session, *, force: bool = False) -> N
     """
     Best-effort index check for dashboard audit listing performance.
     Prevents MySQL sort-buffer errors on large analytics_presence_audits tables.
+    Also ensures Phase 12 ``audit_page_collections`` exists (additive).
     """
     global _analytics_presence_index_checked
     if _analytics_presence_index_checked and not force:
         return
+    try:
+        from core.audit.page_collections import ensure_audit_page_collections_table
+
+        ensure_audit_page_collections_table(engine=db.get_bind())
+    except Exception as ensure_err:
+        logger.warning(
+            "[analytics-presence] audit_page_collections ensure failed: %s",
+            ensure_err,
+        )
     try:
         from sqlalchemy import inspect
 
@@ -3729,6 +3740,16 @@ def create_audit_schedule(
     if payload.schedule_type == "interval_days" and (not payload.interval_days or payload.interval_days < 1):
         raise HTTPException(status_code=400, detail="interval_days must be >= 1 for interval_days schedule")
 
+    from core.audit.depth_limits import (
+        normalize_audit_depth,
+        normalize_target_url_list,
+        validate_audit_depth_value,
+    )
+
+    depth_error = validate_audit_depth_value(payload.audit_depth)
+    if depth_error:
+        raise HTTPException(status_code=422, detail=depth_error)
+
     now_utc = utc_now()
     if payload.run_at is not None:
         run_at_utc = payload.run_at.astimezone(timezone.utc) if payload.run_at.tzinfo else payload.run_at.replace(tzinfo=timezone.utc)
@@ -3740,22 +3761,26 @@ def create_audit_schedule(
         # Start recurring schedule from explicit run_at (if provided) else immediately.
         next_run_at = payload.run_at or utc_now()
 
-    normalized_target_urls = None
-    if payload.target_urls:
-        cleaned = [
-            str(u).strip()
-            for u in payload.target_urls
-            if isinstance(u, str) and str(u).strip()
-        ]
-        if cleaned:
-            normalized_target_urls = list(dict.fromkeys(cleaned))[:25]
+    normalized_target_urls = normalize_target_url_list(payload.target_urls)
+    audit_depth_value = normalize_audit_depth(payload.audit_depth or "single")
+    if normalized_target_urls and audit_depth_value not in {"single", "all"} and not str(
+        audit_depth_value
+    ).isdigit():
+        # Explicit list + tier depth is ambiguous: list is authoritative; depth only
+        # sizes crawl expansion when the list is smaller than the tier.
+        logger.warning(
+            "Schedule create: explicit target_urls (%s) with tier audit_depth=%s; "
+            "explicit list is authoritative (depth sizes expansion only)",
+            len(normalized_target_urls),
+            audit_depth_value,
+        )
 
     schedule = AuditScheduleDB(
         project_id=payload.project_id,
         target_url=payload.target_url.strip(),
         target_urls_json=normalized_target_urls,
         audit_type=payload.audit_type or "launch",
-        audit_depth=payload.audit_depth or "single",
+        audit_depth=audit_depth_value,
         scan_type=(str(payload.scan_type).strip().lower() if payload.scan_type else None),
         interaction_scope=(
             [str(k).strip() for k in (payload.interaction_scope or []) if str(k).strip()]
@@ -4008,16 +4033,32 @@ def update_audit_schedule(
     if payload.target_url is not None:
         schedule.target_url = payload.target_url.strip()
     if payload.target_urls is not None:
-        cleaned = [
-            str(u).strip()
-            for u in payload.target_urls
-            if isinstance(u, str) and str(u).strip()
-        ]
-        schedule.target_urls_json = list(dict.fromkeys(cleaned))[:25] if cleaned else []
+        from core.audit.depth_limits import normalize_target_url_list
+
+        schedule.target_urls_json = normalize_target_url_list(payload.target_urls) or []
     if payload.audit_type is not None:
         schedule.audit_type = payload.audit_type
     if payload.audit_depth is not None:
-        schedule.audit_depth = payload.audit_depth
+        from core.audit.depth_limits import (
+            normalize_audit_depth,
+            validate_audit_depth_value,
+        )
+
+        depth_error = validate_audit_depth_value(payload.audit_depth)
+        if depth_error:
+            raise HTTPException(status_code=422, detail=depth_error)
+        schedule.audit_depth = normalize_audit_depth(payload.audit_depth)
+        effective_urls = schedule.target_urls_json or []
+        if effective_urls and schedule.audit_depth not in {"single", "all"} and not str(
+            schedule.audit_depth
+        ).isdigit():
+            logger.warning(
+                "Schedule update id=%s: explicit target_urls (%s) with tier audit_depth=%s; "
+                "explicit list is authoritative",
+                schedule_id,
+                len(effective_urls),
+                schedule.audit_depth,
+            )
     if payload.scan_type is not None:
         schedule.scan_type = str(payload.scan_type).strip().lower() or None
     if payload.interaction_scope is not None:
@@ -4052,17 +4093,41 @@ def update_audit_schedule(
         schedule.next_run_at = schedule.run_at or schedule.next_run_at or utc_now()
 
     if stopping_schedule:
-        running_audit_statuses = ["RUNNING", "IN_PROGRESS", "IN PROGRESS", "QUEUED", "STARTED", "PENDING"]
-        running_audit = db.exec(
-            select(AnalyticsPresenceAuditDB)
-            .where(
-                AnalyticsPresenceAuditDB.project_id == schedule.project_id,
-                AnalyticsPresenceAuditDB.url == schedule.target_url,
-                AnalyticsPresenceAuditDB.overall_status.in_(running_audit_statuses),
-            )
-            .order_by(desc(AnalyticsPresenceAuditDB.created_date))
-            .limit(1)
-        ).first()
+        running_audit_statuses = [
+            "RUNNING",
+            "IN_PROGRESS",
+            "IN PROGRESS",
+            "QUEUED",
+            "STARTED",
+            "PENDING",
+        ]
+        running_audit = None
+
+        # Prefer the session this schedule actually launched (one-time runs
+        # deactivate is_active on claim, so Stop must still find that run).
+        linked_session_id = str(getattr(schedule, "last_audit_session_id", None) or "").strip()
+        if linked_session_id:
+            linked_audit = db.exec(
+                select(AnalyticsPresenceAuditDB).where(
+                    AnalyticsPresenceAuditDB.audit_session_id == linked_session_id
+                )
+            ).first()
+            if linked_audit is not None:
+                linked_status = str(linked_audit.overall_status or "").strip().upper()
+                if linked_status in {s.upper() for s in running_audit_statuses}:
+                    running_audit = linked_audit
+
+        if running_audit is None:
+            running_audit = db.exec(
+                select(AnalyticsPresenceAuditDB)
+                .where(
+                    AnalyticsPresenceAuditDB.project_id == schedule.project_id,
+                    AnalyticsPresenceAuditDB.url == schedule.target_url,
+                    AnalyticsPresenceAuditDB.overall_status.in_(running_audit_statuses),
+                )
+                .order_by(desc(AnalyticsPresenceAuditDB.created_date))
+                .limit(1)
+            ).first()
 
         # Fallback when URL normalization differs between schedule target and audit url.
         if running_audit is None:
@@ -4454,6 +4519,12 @@ async def run_analytics_presence_audit(
     if not project:
         raise HTTPException(status_code=404, detail=f"Project with ID {request.project_id} not found")
 
+    from core.audit.depth_limits import validate_audit_depth_value
+
+    depth_error = validate_audit_depth_value(getattr(request, "audit_depth", None))
+    if depth_error:
+        raise HTTPException(status_code=422, detail=depth_error)
+
     from core.audit.issue_counting import normalize_audit_url
     from core.audit.scan_types import (
         assert_scan_type_routing_allowed,
@@ -4634,7 +4705,7 @@ async def run_analytics_presence_audit(
 
             loop.run_in_executor(
                 None,
-                _run_audit_in_thread,
+                run_audit_in_thread,
                 req_with_normalized,
                 audit_session_id,
                 audit_record_id,
@@ -4800,10 +4871,12 @@ async def run_analytics_presence_audit(
 def read_discovered_interactions(
     audit_session_id: str,
     url: Optional[str] = None,
+    offset: int = Query(0, ge=0),
+    limit: Optional[int] = Query(None, ge=1, le=5000),
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Return interaction discovery inventory stored on the audit technical_details."""
+    """Return interaction discovery inventory (page-collection rows, legacy fallback)."""
     from sqlmodel import select
 
     from models import AnalyticsPresenceAuditDB
@@ -4818,16 +4891,38 @@ def read_discovered_interactions(
         raise HTTPException(status_code=404, detail=f"Audit session {audit_session_id} not found")
 
     technical_details = audit.technical_details if isinstance(audit.technical_details, dict) else {}
-    items = list(technical_details.get("discovered_interactions") or [])
+    items: List[Any] = []
+    storage = "legacy_technical_details"
+    try:
+        from core.audit.page_collections import load_discovered_interactions_for_audit
 
-    if url:
-        normalized = url.strip().rstrip("/")
-        filtered = []
-        for item in items:
-            item_url = str(item.get("page_url") or "").strip().rstrip("/")
-            if item_url == normalized:
-                filtered.append(item)
-        items = filtered
+        items, _page_count = load_discovered_interactions_for_audit(
+            db,
+            audit_id=audit.id,
+            audit_session_id=audit_session_id,
+            page_url=url,
+            offset=offset,
+            limit=limit,
+        )
+        if items or technical_details.get("page_collections_storage") == "audit_page_collections":
+            storage = "audit_page_collections"
+    except Exception as exc:
+        logger.debug("discovered-interactions page-collection read failed: %s", exc)
+        items = []
+
+    if not items and storage == "legacy_technical_details":
+        items = list(technical_details.get("discovered_interactions") or [])
+        if url:
+            normalized = url.strip().rstrip("/")
+            filtered = []
+            for item in items:
+                item_url = str(item.get("page_url") or "").strip().rstrip("/")
+                if item_url == normalized:
+                    filtered.append(item)
+            items = filtered
+        if offset or limit is not None:
+            end = None if limit is None else offset + int(limit)
+            items = items[offset:end]
 
     from core.interaction.discovery.discovery_engine import (
         DEFAULT_DISCOVERY_MODE,
@@ -4846,213 +4941,10 @@ def read_discovered_interactions(
         ),
         "items": items,
         "summary": summary,
+        "storage": storage,
+        "offset": offset,
+        "limit": limit,
     }
-
-
-def _shutdown_audit_event_loop(loop: asyncio.AbstractEventLoop) -> None:
-    """Close a per-audit event loop after Playwright resources are released."""
-    try:
-        from core.audit.orchestrator import shutdown_audit_playwright_resources
-
-        loop.run_until_complete(shutdown_audit_playwright_resources())
-    except Exception as exc:
-        logger.debug("Post-audit Playwright shutdown: %s", exc)
-    try:
-        loop.run_until_complete(loop.shutdown_asyncgens())
-    except Exception:
-        pass
-    loop.close()
-
-
-def _run_audit_in_thread(
-    request: AnalyticsPresenceAuditRequest,
-    audit_session_id: str,
-    audit_id: int,
-    actor_user_id: Optional[int] = None,
-    actor_email: Optional[str] = None,
-    interaction_scope: Optional[List[str]] = None,
-    show_infrastructure_issues: bool = False,
-):
-    """
-    Run the full audit in a dedicated thread with its own event loop.
-    On Windows, uses ProactorEventLoop so Playwright's create_subprocess_exec works.
-    """
-    if platform.system() == "Windows" and sys.version_info >= (3, 8):
-        policy = asyncio.WindowsProactorEventLoopPolicy()
-        loop = policy.new_event_loop()
-    else:
-        loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    try:
-        loop.run_until_complete(
-            run_audit_background(
-                request,
-                audit_session_id,
-                audit_id,
-                actor_user_id=actor_user_id,
-                actor_email=actor_email,
-                interaction_scope=interaction_scope,
-                show_infrastructure_issues=show_infrastructure_issues,
-            )
-        )
-    finally:
-        _shutdown_audit_event_loop(loop)
-
-
-async def run_audit_background(
-    request: AnalyticsPresenceAuditRequest,
-    audit_session_id: str,
-    audit_id: int,
-    *,
-    actor_user_id: Optional[int] = None,
-    actor_email: Optional[str] = None,
-    interaction_scope: Optional[List[str]] = None,
-    show_infrastructure_issues: bool = False,
-):
-    """Run the actual audit in the background"""
-    try:
-        # Check for cancellation before starting
-        from core.audit.orchestrator import AuditOrchestrator
-        if AuditOrchestrator.is_audit_cancelled(audit_session_id):
-            logger.info(f"Background audit cancelled before starting: {audit_session_id}")
-            return
-        
-        from database import get_db_session
-        from core.interaction.discovery.discovery_engine import DEFAULT_DISCOVERY_MODE
-
-        # Log audit depth for debugging
-        audit_depth_value = request.audit_depth or "single"  # Ensure we have a value
-        logger.info(f"Starting background audit with depth: '{audit_depth_value}' (type: {type(audit_depth_value)})")
-        logger.info(f"Multi-URL audit: {'Yes' if audit_depth_value != 'single' else 'No (single page)'}")
-        logger.info(f"Full request audit_depth field: '{request.audit_depth}'")
-
-        # Do not hold a DB session open for the full audit (Playwright can run many minutes).
-        # create_comprehensive_audit opens short-lived sessions only for writes.
-        if AuditOrchestrator.is_audit_cancelled(audit_session_id):
-            logger.info(f"Background audit cancelled before service creation: {audit_session_id}")
-            return
-
-        service = AuditOrchestrator()
-        passed_depth = audit_depth_value if audit_depth_value else "single"
-        logger.info(f"Passing audit_depth to service: '{passed_depth}'")
-        audit_type_val = getattr(request, "audit_type", None) or "launch"
-        urls_val = getattr(request, "urls", None)
-        result = await service.create_comprehensive_audit(
-            project_id=request.project_id,
-            url=request.url,
-            urls=urls_val,
-            audit_depth=passed_depth,
-            audit_session_id=audit_session_id,
-            audit_id=audit_id,
-            audit_type=audit_type_val,
-            interaction_scope=interaction_scope,
-            show_infrastructure_issues=show_infrastructure_issues,
-            discovery_mode=getattr(request, "discovery_mode", DEFAULT_DISCOVERY_MODE)
-            or DEFAULT_DISCOVERY_MODE,
-        )
-
-        logger.info(f"Background audit completed successfully for session: {audit_session_id}")
-        with get_db_session() as complete_db:
-            log_activity_for_actor(
-                complete_db,
-                actor_user_id=actor_user_id,
-                actor_email=actor_email,
-                category="audit",
-                action="AUDIT_RUN_COMPLETE",
-                description=f"Completed analytics audit for project {request.project_id}",
-                details={
-                    "project_id": request.project_id,
-                    "url": request.url,
-                    "audit_session_id": audit_session_id,
-                    "audit_id": audit_id,
-                    "audit_type": getattr(request, "audit_type", None) or "launch",
-                },
-            )
-        return result
-            
-    except Exception as e:
-        logger.error(f"Background audit failed: {e}")
-        try:
-            import traceback
-
-            from core.audit.logger import AuditLogger
-            from database import get_db_session
-            from sqlmodel import select
-            from models import AnalyticsPresenceAuditDB
-
-            failure_message = f"Background audit failed: {str(e)}"
-            failure_trace = traceback.format_exc()
-            AuditLogger(
-                audit_session_id=audit_session_id,
-                project_id=request.project_id,
-            ).error(
-                failure_message,
-                data={
-                    "audit_id": audit_id,
-                    "audit_session_id": audit_session_id,
-                    "project_id": request.project_id,
-                    "url": request.url,
-                    "audit_type": getattr(request, "audit_type", None) or "launch",
-                    "interaction_scope": interaction_scope,
-                    "show_infrastructure_issues": show_infrastructure_issues,
-                    "exception_type": type(e).__name__,
-                    "exception": str(e),
-                    "traceback": failure_trace,
-                    "failure_stage": "run_audit_background",
-                },
-                url=request.url,
-            )
-
-            with get_db_session() as fail_db:
-                row = fail_db.exec(
-                    select(AnalyticsPresenceAuditDB).where(
-                        AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
-                    )
-                ).first()
-                if row is not None and str(row.overall_status or "").upper() in {
-                    "RUNNING",
-                    "PENDING",
-                    "",
-                }:
-                    row.overall_status = "FAILED"
-                    row.recommendations = [
-                        f"Audit failed: {str(e)[:500]}",
-                    ]
-                    technical = dict(row.technical_details or {})
-                    technical["background_failure"] = {
-                        "stage": "run_audit_background",
-                        "exception_type": type(e).__name__,
-                        "message": str(e)[:1000],
-                        "traceback": failure_trace[-4000:],
-                    }
-                    row.technical_details = technical
-                    fail_db.add(row)
-                    fail_db.commit()
-
-                log_activity_for_actor(
-                    fail_db,
-                    actor_user_id=actor_user_id,
-                    actor_email=actor_email,
-                    category="audit",
-                    action="AUDIT_RUN_FAILED",
-                    description=f"Analytics audit failed for project {request.project_id}",
-                    details={
-                        "project_id": request.project_id,
-                        "url": request.url,
-                        "audit_session_id": audit_session_id,
-                        "audit_id": audit_id,
-                        "error": str(e),
-                    },
-                )
-        except Exception:
-            pass
-    finally:
-        try:
-            from core.audit.orchestrator import shutdown_audit_playwright_resources
-
-            await shutdown_audit_playwright_resources()
-        except Exception as shutdown_exc:
-            logger.debug("Post-audit Playwright shutdown in background task: %s", shutdown_exc)
 
 
 
@@ -5773,24 +5665,11 @@ def get_analytics_presence_audit_scenarios(audit_id: int, db: Session = Depends(
     statement = select(AnalyticsPresenceScenarioDB).where(AnalyticsPresenceScenarioDB.audit_id == audit_id).order_by(AnalyticsPresenceScenarioDB.id)
     scenarios = db.exec(statement).all()
 
-    from core.contract.goals import get_goals_manager
-
-    filters = get_goals_manager().get_interaction_scope(db)
+    # Write-time only: do not soft-fill interaction_filter_key on read.
     from core.audit.prescriptive_audit_fields import enrich_scenario_api_dict
 
     enriched: List[AnalyticsPresenceScenario] = []
     for scenario in scenarios:
-        if scenario.interaction_filter_key:
-            pass
-        else:
-            element_metadata = scenario.element_metadata if isinstance(scenario.element_metadata, dict) else {}
-            resolved = filters.resolve_filter_key(
-                scenario_id=str(scenario.scenario_id or ""),
-                element_metadata=element_metadata,
-            )
-            if resolved:
-                scenario.interaction_filter_key = resolved
-
         payload = enrich_scenario_api_dict(scenario.model_dump())
         enriched.append(AnalyticsPresenceScenario.model_validate(payload))
 
@@ -6051,6 +5930,22 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonl
                     es_total = int(evidence.get("total_urls")) if evidence.get("total_urls") is not None else None
                 except (TypeError, ValueError):
                     es_total = None
+                if es_total is None or es_total <= 0:
+                    for alias in (
+                        "urls_discovered",
+                        "discovered_urls",
+                        "requested_pages",
+                        "total_pages_scanned",
+                    ):
+                        if evidence.get(alias) is None:
+                            continue
+                        try:
+                            alias_v = int(evidence.get(alias))
+                        except (TypeError, ValueError):
+                            continue
+                        if alias_v > 0:
+                            es_total = alias_v
+                            break
                 try:
                     es_completed = (
                         int(evidence.get("completed_urls"))
@@ -6068,6 +5963,38 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonl
                         if prev_completed is not None
                         else es_completed
                     )
+                activity = evidence.get("current_activity")
+                if activity and real_time_status.get("current_activity") in (
+                    None,
+                    "",
+                    "Initializing...",
+                ):
+                    real_time_status["current_activity"] = str(activity)
+
+            # Also map discovery-shaped structured log fields when evidence is still empty.
+            if real_time_status.get("total_urls") is None:
+                for log in logs or []:
+                    data = log.get("data") if isinstance(log, dict) else None
+                    if not isinstance(data, dict):
+                        continue
+                    for key in ("total_urls", "unique_urls", "discovered_urls", "urls_discovered"):
+                        if data.get(key) is None:
+                            continue
+                        try:
+                            v = int(data[key])
+                        except (TypeError, ValueError):
+                            continue
+                        if v > 0:
+                            real_time_status["total_urls"] = v
+                    if real_time_status.get("completed_urls") is None and data.get("completed_urls") is not None:
+                        try:
+                            real_time_status["completed_urls"] = int(data["completed_urls"])
+                        except (TypeError, ValueError):
+                            pass
+
+            if real_time_status.get("completed_urls") is None and real_time_status.get("total_urls"):
+                # Discovery phase: pages found but none diagnosed yet.
+                real_time_status["completed_urls"] = 0
 
         total_for_progress = real_time_status.get("total_urls")
         completed_for_progress = real_time_status.get("completed_urls")
@@ -6129,6 +6056,11 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonl
                 else:
                     # Still running - keep current progress
                     real_time_status["status"] = "RUNNING"
+                    evidence = getattr(audit, "evidence_summary", None) or {}
+                    if isinstance(evidence, dict):
+                        activity = evidence.get("current_activity")
+                        if activity:
+                            real_time_status["current_activity"] = str(activity)
                     logger.info(f"Audit {audit_session_id} still running with status: {audit.overall_status}")
         
         return real_time_status
@@ -6136,6 +6068,58 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonl
     except Exception as e:
         logger.error(f"Error retrieving audit status: {e}")
         raise HTTPException(status_code=500, detail="Failed to retrieve audit status")
+
+
+@router.get(
+    "/api/analytics-presence-audit/{audit_session_id}/pages",
+    tags=["AnalyticsPresenceAudit"],
+)
+def get_audit_pages(
+    audit_session_id: str,
+    db: Session = Depends(get_db_readonly),
+):
+    """Get durable Deep Scan page ledger details for UI inspection."""
+    try:
+        from sqlmodel import select
+
+        from core.audit.deep_scan.page_ledger import get_page_ledger
+        from core.jobs.audit_task_config import durable_orchestration_enabled
+
+        statement = select(AnalyticsPresenceAuditDB).where(
+            AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+        )
+        audit = db.exec(statement).first()
+        if not audit:
+            raise HTTPException(status_code=404, detail="Audit not found")
+
+        if not durable_orchestration_enabled():
+            return {
+                "audit_session_id": audit_session_id,
+                "status": "unavailable",
+                "message": (
+                    "Page ledger is available when durable Deep Scan orchestration is enabled."
+                ),
+                "page_count": 0,
+                "queued": 0,
+                "leased": 0,
+                "completed": 0,
+                "failed": 0,
+                "pages": [],
+            }
+
+        snapshot = get_page_ledger(audit_session_id).snapshot().as_dict()
+        return {
+            "audit_session_id": audit_session_id,
+            "status": "ok",
+            "overall_status": getattr(audit, "overall_status", None),
+            **snapshot,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error retrieving audit pages for {audit_session_id}: {e}")
+        raise HTTPException(status_code=500, detail="Failed to retrieve audit pages")
+
 
 @router.post("/api/analytics-presence-audit/{audit_session_id}/cancel", tags=["AnalyticsPresenceAudit"])
 def cancel_audit(
@@ -6205,8 +6189,8 @@ def retry_failed_pages(
         from sqlmodel import select
 
         from core.audit.deep_scan.page_ledger import get_page_ledger
-        from core.jobs.audit_tasks import scan_page_task
         from core.jobs.audit_task_config import durable_orchestration_enabled
+        from core.jobs.audit_watchdog import redispatch_queued_pages
 
         statement = select(AnalyticsPresenceAuditDB).where(
             AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
@@ -6225,21 +6209,10 @@ def retry_failed_pages(
 
         ledger = get_page_ledger(audit_session_id)
         requeued = ledger.requeue_failed_pages()
-        for url in requeued:
-            try:
-                scan_page_task.delay(
-                    audit_session_id,
-                    int(audit.id or 0),
-                    "",
-                    url,
-                )
-            except Exception as enqueue_err:
-                logger.warning(
-                    "Retry enqueue failed for %s session=%s: %s",
-                    url,
-                    audit_session_id,
-                    enqueue_err,
-                )
+        redispatch_queued_pages(
+            audit_session_id=audit_session_id,
+            audit_id=int(audit.id or 0),
+        )
 
         return {
             "audit_session_id": audit_session_id,

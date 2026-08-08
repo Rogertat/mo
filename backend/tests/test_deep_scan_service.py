@@ -26,6 +26,7 @@ class TestDeepScanService:
     @pytest.mark.asyncio
     async def test_run_deep_scan_uses_full_site_depth(self, monkeypatch):
         monkeypatch.setenv("AUDIT_DEEP_CDP_DISCOVERY", "false")
+        monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "false")
         service = DeepScanService()
         request = _request()
 
@@ -42,8 +43,12 @@ class TestDeepScanService:
                 ) as mock_session_cls:
                     mock_session = MagicMock()
                     mock_session_cls.return_value = mock_session
-                    with patch.object(service, "_stamp_discovery_source"):
-                        await service.run_deep_scan(request, "audit_deep", 99)
+                    with patch(
+                        "core.audit.coverage.stamp.stamp_live_progress_counters",
+                        return_value=True,
+                    ):
+                        with patch.object(service, "_stamp_discovery_source"):
+                            await service.run_deep_scan(request, "audit_deep", 99)
 
         mock_audit.assert_awaited_once()
         kwargs = mock_audit.await_args.kwargs
@@ -51,6 +56,7 @@ class TestDeepScanService:
         assert kwargs["url"].rstrip("/") == "https://example.com"
         assert kwargs["urls"] is None
         mock_session.finish.assert_called_once()
+        mock_session.stamp_request_metadata.assert_called()
 
     @pytest.mark.asyncio
     async def test_deep_scan_ignores_manual_interaction_scope(self, monkeypatch):
@@ -72,13 +78,17 @@ class TestDeepScanService:
                     "core.audit.deep_scan.service.RuntimeScanSession"
                 ) as mock_session_cls:
                     mock_session_cls.return_value = MagicMock()
-                    with patch.object(service, "_stamp_discovery_source"):
-                        await service.run_deep_scan(
-                            request,
-                            "audit_deep",
-                            99,
-                            interaction_scope=["page_load", "button_click"],
-                        )
+                    with patch(
+                        "core.audit.coverage.stamp.stamp_live_progress_counters",
+                        return_value=True,
+                    ):
+                        with patch.object(service, "_stamp_discovery_source"):
+                            await service.run_deep_scan(
+                                request,
+                                "audit_deep",
+                                99,
+                                interaction_scope=["page_load", "button_click"],
+                            )
 
         assert mock_audit.await_args.kwargs.get("interaction_scope") is None
 

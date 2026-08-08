@@ -2,12 +2,25 @@
 
 import { useState, useEffect, useMemo, useRef } from "react"
 import { useSearchParams } from "react-router-dom"
+import { Badge } from "@/components/ui/badge"
 import { Card } from "@/components/ui/card"
 import { ArrowLeft, CheckCircle, Loader2, Square, Gauge } from "lucide-react"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
-import { AuditApiService } from "@/lib/audit-api"
+import {
+  AuditApiService,
+  type AuditPageLedgerEntry,
+  type AuditPageLedgerResponse,
+} from "@/lib/audit-api"
 import { API_CONFIG } from "@/lib/api-config"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -27,6 +40,10 @@ import {
 } from "@/lib/static-audit-logs"
 import { readActiveAuditSession } from "@/lib/active-audit-session"
 import { getFilterKeyLabelSync } from "@/lib/audit-interaction-filter-taxonomy"
+
+const PAGE_LEDGER_PAGE_SIZE = 10
+
+type PageLedgerFilter = "all" | "queued" | "leased" | "completed" | "failed"
 
 /** Latest URL counters from audit log rows (engine writes these in `data`). */
 function extractLatestUrlStatsFromRawLogs(serverLogs: unknown[]): {
@@ -184,6 +201,45 @@ function extractParallelUrlProgressFromFormattedLogs(logs: string[]): {
   }
 }
 
+function pageLedgerStatusLabel(status: string): string {
+  switch (String(status ?? "").toLowerCase()) {
+    case "queued":
+      return "Queued"
+    case "leased":
+      return "Running"
+    case "completed":
+      return "Completed"
+    case "failed":
+      return "Failed"
+    default:
+      return String(status ?? "Unknown")
+  }
+}
+
+function pageLedgerStatusBadgeClass(status: string): string {
+  switch (String(status ?? "").toLowerCase()) {
+    case "queued":
+      return "border-slate-200 bg-slate-50 text-slate-700"
+    case "leased":
+      return "border-blue-200 bg-blue-50 text-blue-700"
+    case "completed":
+      return "border-green-200 bg-green-50 text-green-700"
+    case "failed":
+      return "border-red-200 bg-red-50 text-red-700"
+    default:
+      return "border-gray-200 bg-gray-50 text-gray-700"
+  }
+}
+
+function formatEpochSeconds(value?: number): string {
+  if (!Number.isFinite(value) || !value) return "-"
+  try {
+    return new Date(Number(value) * 1000).toLocaleTimeString()
+  } catch {
+    return "-"
+  }
+}
+
 function AuditPageProgressGrid({
   totalPlannedPages,
   plannedTotalResolved,
@@ -338,6 +394,9 @@ export function AuditLoading({
   const [activity, setActivity] = useState<string>("Auditing")
   const [progressStage, setProgressStage] = useState<string>("")
   const [pagesNeedingRetry, setPagesNeedingRetry] = useState<number>(0)
+  const [pageLedger, setPageLedger] = useState<AuditPageLedgerResponse | null>(null)
+  const [pageLedgerFilter, setPageLedgerFilter] = useState<PageLedgerFilter>("all")
+  const [pageLedgerPage, setPageLedgerPage] = useState<number>(1)
   const [totalUrls, setTotalUrls] = useState<number>(() =>
     hasManualMultiUrlInput ? Math.max(1, manualUrlCount ?? 1) : initialTotalUrlsFromDepth(depthKey)
   )
@@ -365,6 +424,7 @@ export function AuditLoading({
   const analysisCompleteRef = useRef(false)
   const auditStartedAtRef = useRef(Date.now())
   const lastProgressBumpTsRef = useRef(Date.now())
+  const lastPageLedgerFetchRef = useRef(0)
   const creepIntervalRef = useRef<NodeJS.Timeout | null>(null)
   const CREEP_INTERVAL_MS = 2000
   const CREEP_IDLE_MS = 4000
@@ -373,23 +433,23 @@ export function AuditLoading({
     : null
 
   const resolvedAuditType = useMemo(() => {
-    const fromProp = String(auditType || "").trim()
+    const fromProp = String(auditType ?? "").trim()
     if (fromProp) return fromProp
-    const fromUrl = String(searchParams.get("auditType") || "").trim()
+    const fromUrl = String(searchParams.get("auditType") ?? "").trim()
     if (fromUrl) return fromUrl
-    return String(readActiveAuditSession()?.auditType || "adobe_launch").trim()
+    return String(readActiveAuditSession()?.auditType ?? "adobe_launch").trim()
   }, [auditType, searchParams])
 
   const resolvedInteractionScope = useMemo(() => {
     if (interactionScope && interactionScope.length > 0) {
-      return interactionScope.map((v) => String(v || "").trim()).filter(Boolean)
+      return interactionScope.map((v) => String(v ?? "").trim()).filter(Boolean)
     }
-    const fromUrl = String(searchParams.get("interactionScope") || "")
+    const fromUrl = String(searchParams.get("interactionScope") ?? "")
       .split(",")
       .map((v) => v.trim())
       .filter(Boolean)
     if (fromUrl.length > 0) return fromUrl
-    return readActiveAuditSession()?.interactionScope || []
+    return readActiveAuditSession()?.interactionScope ?? []
   }, [interactionScope, searchParams])
 
   const interactionLabels = useMemo(
@@ -529,7 +589,7 @@ export function AuditLoading({
     if (idleMs < CREEP_IDLE_MS) return
 
     const gap = timeCeiling - current
-    const step = analysisCompleteRef.current ? 2 : gap > 15 ? 1 : 1
+    const step = analysisCompleteRef.current ? 2 : 1
     bumpProgress(current + step)
   }
 
@@ -563,7 +623,7 @@ export function AuditLoading({
           ...prev,
           `[${fmtUtc()}] No failed pages were available to retry`,
         ])
-        setActivity(progressStage || "Auditing")
+        setActivity(progressStage ?? "Auditing")
       }
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : "Unknown error occurred"
@@ -571,7 +631,7 @@ export function AuditLoading({
         ...prev,
         `[${fmtUtc()}] Failed to retry pages: ${errorMessage}`,
       ])
-      setActivity(progressStage || "Auditing")
+      setActivity(progressStage ?? "Auditing")
     } finally {
       setIsRetryingPages(false)
     }
@@ -777,7 +837,7 @@ export function AuditLoading({
     const formatLogs = (logs: any[]): string[] => {
       return logs.map((log: any) => {
         const timestamp = log.timestamp ? fmtUtc(log.timestamp) : fmtUtc()
-        const level = (log.level || '').toString().toUpperCase()
+        const level = (log.level ?? '').toString().toUpperCase()
         const lvl = level ? `${level} ` : ''
         const url = log.url ? ` (${log.url})` : ''
         return `[${timestamp}] ${lvl}${log.message}${url}`
@@ -812,13 +872,13 @@ export function AuditLoading({
         if (!logResponse.ok) return
         
         const logData = await logResponse.json()
-        const serverLogs = logData.logs || []
+        const serverLogs = logData.logs ?? []
 
         const allFormattedLogs = formatLogs(serverLogs)
         engineLogsRef.current = allFormattedLogs
 
         analysisCompleteRef.current = serverLogs.some((log: { message?: string }) =>
-          String(log?.message || "").toLowerCase().includes("all analysis complete")
+          String(log?.message ?? "").toLowerCase().includes("all analysis complete")
         )
 
         if (analysisCompleteRef.current && !completionHandledRef.current) {
@@ -1338,12 +1398,28 @@ export function AuditLoading({
     }
   }
 
+  const fetchPageLedger = async (force = false) => {
+    if (!auditSessionId) return
+    const now = Date.now()
+    if (!force && now - lastPageLedgerFetchRef.current < 6000) return
+    lastPageLedgerFetchRef.current = now
+    try {
+      const ledger = await AuditApiService.getAuditPages(auditSessionId)
+      if (ledger?.status === "ok") {
+        setPageLedger(ledger)
+      }
+    } catch (error) {
+      console.error("Error fetching audit page ledger:", error)
+    }
+  }
+
   // Start polling when component mounts
   useEffect(() => {
     const handlePollingTick = () => {
       if (auditSessionId) {
         fetchLogs()
         fetchStatus()
+        fetchPageLedger()
       }
     }
 
@@ -1353,6 +1429,7 @@ export function AuditLoading({
       if (auditSessionId) {
         fetchLogs()
         fetchStatus()
+        fetchPageLedger(true)
       }
     }
 
@@ -1364,6 +1441,10 @@ export function AuditLoading({
       }
     }
   }, [auditSessionId, depth])
+
+  useEffect(() => {
+    setPageLedgerPage(1)
+  }, [auditSessionId, pageLedgerFilter])
 
   // While the audit is still running, gently advance the bar if signals stall (interaction crawl, etc.).
   useEffect(() => {
@@ -1424,6 +1505,30 @@ export function AuditLoading({
     Math.max(0, totalPagesSafe - completedSafe)
   )
   const pagesCrawled = Math.min(totalPagesSafe, completedSafe + inProgressSafe)
+  const pageLedgerCounts = {
+    all: pageLedger?.page_count ?? 0,
+    queued: pageLedger?.queued ?? 0,
+    leased: pageLedger?.leased ?? 0,
+    completed: pageLedger?.completed ?? 0,
+    failed: pageLedger?.failed ?? 0,
+  }
+  const filteredLedgerPages = useMemo(() => {
+    const pages = pageLedger?.pages ?? []
+    if (pageLedgerFilter === "all") return pages
+    return pages.filter(
+      (page) => String(page.status ?? "").toLowerCase() === pageLedgerFilter
+    )
+  }, [pageLedger, pageLedgerFilter])
+  const totalLedgerPages = filteredLedgerPages.length
+  const ledgerTotalPages = Math.max(
+    1,
+    Math.ceil(totalLedgerPages / PAGE_LEDGER_PAGE_SIZE)
+  )
+  const clampedLedgerPage = Math.min(pageLedgerPage, ledgerTotalPages)
+  const pagedLedgerRows = filteredLedgerPages.slice(
+    (clampedLedgerPage - 1) * PAGE_LEDGER_PAGE_SIZE,
+    clampedLedgerPage * PAGE_LEDGER_PAGE_SIZE
+  )
 
   return (
     <div className="flex min-h-screen items-center justify-center p-8">
@@ -1496,6 +1601,145 @@ export function AuditLoading({
             </div>
           )}
         </div>
+
+        {pageLedger && pageLedger.page_count > 0 ? (
+          <div className="mt-6 border-t pt-6">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h3 className="text-sm font-semibold text-gray-700">
+                  Page Queue Details
+                </h3>
+                <p className="text-xs text-gray-500">
+                  Inspect which pages are queued, running, completed, or failed.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="outline" className="bg-gray-50 text-gray-800">
+                  {pageLedger.page_count} total
+                </Badge>
+                <Badge variant="outline" className="border-slate-200 bg-slate-50 text-slate-700">
+                  {pageLedger.queued} queued
+                </Badge>
+                <Badge variant="outline" className="border-blue-200 bg-blue-50 text-blue-700">
+                  {pageLedger.leased} running
+                </Badge>
+                <Badge variant="outline" className="border-green-200 bg-green-50 text-green-700">
+                  {pageLedger.completed} completed
+                </Badge>
+                <Badge variant="outline" className="border-red-200 bg-red-50 text-red-700">
+                  {pageLedger.failed} failed
+                </Badge>
+              </div>
+            </div>
+
+            <div className="mt-4 flex flex-wrap gap-2">
+              {(["all", "queued", "leased", "completed", "failed"] as PageLedgerFilter[]).map(
+                (filterKey) => (
+                  <Button
+                    key={filterKey}
+                    type="button"
+                    size="sm"
+                    variant={pageLedgerFilter === filterKey ? "default" : "outline"}
+                    onClick={() => setPageLedgerFilter(filterKey)}
+                    className="capitalize"
+                  >
+                    {filterKey === "all" ? "All" : pageLedgerStatusLabel(filterKey)}
+                    <span className="ml-2 text-xs opacity-80">
+                      {pageLedgerCounts[filterKey]}
+                    </span>
+                  </Button>
+                )
+              )}
+            </div>
+
+            <div className="mt-4 rounded-lg border">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>URL</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="w-[84px]">Attempt</TableHead>
+                    <TableHead>Reason</TableHead>
+                    <TableHead className="w-[110px]">Last Dispatch</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {pagedLedgerRows.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={5} className="h-20 text-center text-sm text-gray-500">
+                        No pages in this state yet.
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    pagedLedgerRows.map((page: AuditPageLedgerEntry) => (
+                      <TableRow key={page.page_id}>
+                        <TableCell className="max-w-[420px]">
+                          <div className="truncate font-medium text-gray-900" title={page.url}>
+                            {page.url}
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <Badge
+                            variant="outline"
+                            className={pageLedgerStatusBadgeClass(page.status)}
+                          >
+                            {pageLedgerStatusLabel(page.status)}
+                          </Badge>
+                        </TableCell>
+                        <TableCell>{page.attempt ?? 0}</TableCell>
+                        <TableCell className="max-w-[280px]">
+                          <div className="truncate text-sm text-gray-600" title={page.reason ?? ""}>
+                            {page.reason ?? "-"}
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-sm text-gray-600">
+                          {formatEpochSeconds(page.last_dispatch_at)}
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+
+            {totalLedgerPages > PAGE_LEDGER_PAGE_SIZE ? (
+              <div className="mt-3 flex items-center justify-between text-xs text-gray-500">
+                <span>
+                  Showing {(clampedLedgerPage - 1) * PAGE_LEDGER_PAGE_SIZE + 1}-
+                  {Math.min(clampedLedgerPage * PAGE_LEDGER_PAGE_SIZE, totalLedgerPages)} of{" "}
+                  {totalLedgerPages}
+                </span>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={clampedLedgerPage <= 1}
+                    onClick={() => setPageLedgerPage((prev) => Math.max(1, prev - 1))}
+                  >
+                    Previous
+                  </Button>
+                  <span>
+                    Page {clampedLedgerPage} / {ledgerTotalPages}
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={clampedLedgerPage >= ledgerTotalPages}
+                    onClick={() =>
+                      setPageLedgerPage((prev) =>
+                        Math.min(ledgerTotalPages, prev + 1)
+                      )
+                    }
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
 
         <div className="mt-6 border-t pt-6">
           <h3 className="text-sm font-semibold text-gray-700 mb-3">Audit Log</h3>
