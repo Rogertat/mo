@@ -1,5 +1,7 @@
 [run]
 source = .
+# Relative paths so Sonar/CI can resolve files (avoids absolute Windows paths → 0% coverage)
+relative_files = True
 omit = 
     services/*
     tests/*
