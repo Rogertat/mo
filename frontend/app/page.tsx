@@ -376,7 +376,7 @@ async function handleMissingScanSessionWarmup(options: {
   scheduleScanPoll: (fn: () => void, delay: number) => void
   poll: () => void
   isCancelled: () => boolean
-}): Promise<"handled" | "continue"> {
+}): Promise<void> {
   const {
     startTime,
     interval,
@@ -395,7 +395,7 @@ async function handleMissingScanSessionWarmup(options: {
     if (!isCancelled()) {
       scheduleScanPoll(poll, interval)
     }
-    return "handled"
+    return
   }
   console.warn("Scan session not found - treating as expired after warm-up window.")
   toast({
@@ -405,7 +405,6 @@ async function handleMissingScanSessionWarmup(options: {
     variant: "default",
   })
   await abortDiagnoseScan({ clearDomain: true })
-  return "handled"
 }
 
 async function handleQuickScanPollError(options: {
@@ -997,7 +996,9 @@ export default function Dashboard() {
 
           if (Date.now() - startTime < maxDuration) {
             if (!isCancelled()) {
-              scheduleScanPoll(poll, interval);
+              scheduleScanPoll(() => {
+                void poll();
+              }, interval);
             }
             return;
           }
@@ -1012,13 +1013,15 @@ export default function Dashboard() {
             toast,
             abortDiagnoseScan,
             scheduleScanPoll,
-            poll,
+            poll: () => {
+              void poll();
+            },
             isCancelled,
           });
         }
       };
 
-      poll();
+      void poll();
     } catch (error: unknown) {
       console.error("Failed to start scan:", error);
 
