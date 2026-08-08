@@ -1,6 +1,6 @@
 /** Format audit elapsed time for Diagnosis On (e.g. 30s, 2 mins 20 seconds, 2 hr 2 minutes 35 seconds). */
 export function formatAuditElapsedLabel(totalSeconds: number): string {
-  const secondsTotal = Math.max(0, Math.round(Number(totalSeconds) ?? 0))
+  const secondsTotal = Math.max(0, Math.round(Number(totalSeconds)))
   if (secondsTotal < 60) {
     return `${secondsTotal}s`
   }

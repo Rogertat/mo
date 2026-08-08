@@ -384,7 +384,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         latestOnly: true,
       })
       setTableRows(rows as AuditProjectItem[])
-      const serverCount = Number(dashboard?.total_records ?? dashboard?.count ?? rows.length) ?? 0
+      const serverCount = Number(dashboard?.total_records ?? dashboard?.count ?? rows.length)
       setTotalCount(serverCount)
       const serverPages =
         Number(dashboard?.total_pages) ||

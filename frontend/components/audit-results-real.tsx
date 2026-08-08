@@ -4208,6 +4208,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             .filter((scenarioId): scenarioId is string => Boolean(scenarioId))
           const requestPartial =
             !coversAll && scenarioIds.length === group.storageKeys.length
+          let stopLoop = false
+          let skipToNext = false
           try {
             setActiveAdobeRollbackId(implementationId)
             const result = await rollbackAdobeAutoHealDeploy(
@@ -4228,9 +4230,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             ) {
               hadError = true
               setRollbackProgressError("Adobe Launch rollback was cancelled.")
-              break
-            }
-            if (rollbackOk) {
+              stopLoop = true
+            } else if (rollbackOk) {
               if (result.partial) {
                 finalizePartialRollbackUi(pid, group.storageKeys)
               } else {
@@ -4242,19 +4243,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                     "Adobe Launch rollback completed, but saving status to the app failed for one or more issues."
                 )
               }
-              continue
+              skipToNext = true
+            } else {
+              hadError = true
+              setRollbackProgressError(result.message ?? "Failed to roll back Auto Heal.")
+              stopLoop = true
             }
-            hadError = true
-            setRollbackProgressError(result.message ?? "Failed to roll back Auto Heal.")
-            break
           } catch (err) {
             const message =
               err instanceof Error ? err.message : "Failed to roll back Auto Heal."
             if (isAlreadyRolledBackMessage(message)) {
               finalizeRollbackBatchUi(pid, implementationId)
-              continue
-            }
-            if (isImplementationNotFoundMessage(message)) {
+              skipToNext = true
+            } else if (isImplementationNotFoundMessage(message)) {
               try {
                 const res = await getAutotagByProject(pid)
                 setHealRecords(mergeAdobeHealRecordsFromBackend(pid, res))
@@ -4265,14 +4266,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               setRollbackProgressError(
                 "This heal deploy could not be found on the server. The audit view was refreshed from backend heal history. If Roll Back is still shown, run Auto Heal again, then roll back using the new deploy."
               )
-              break
+              stopLoop = true
+            } else {
+              hadError = true
+              setRollbackProgressError(message)
+              stopLoop = true
             }
-            hadError = true
-            setRollbackProgressError(message)
-            break
           } finally {
             setActiveAdobeRollbackId(null)
           }
+          if (stopLoop) break
+          if (skipToNext) continue
         }
 
         if (!hadError) {

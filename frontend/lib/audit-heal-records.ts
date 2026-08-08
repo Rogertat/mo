@@ -1046,7 +1046,7 @@ export function mergeHealRecordsFromBackend(
     const healedAt =
       firstString(historyItem.completed_at, manifest.healed_at) ||
       new Date().toISOString()
-    const configId = Number(historyItem.config_id ?? 0) ?? undefined
+    const configId = Number(historyItem.config_id ?? 0)
     const manifestRolledBack = Boolean(manifest.rolled_back)
     const rolledBackAt = manifest.rolled_back_at
       ? asString(manifest.rolled_back_at)
@@ -1361,7 +1361,7 @@ export function mergeAepHealRecordsFromBackend(
     ? (response.configurations as Array<Record<string, unknown>>)
     : []
   const ordered = [...configurations].sort(
-    (a, b) => (Number(a?.id) ?? 0) - (Number(b?.id) ?? 0)
+    (a, b) => Number(a?.id) - Number(b?.id)
   )
   const backendImplementationIds = new Set<string>()
 
