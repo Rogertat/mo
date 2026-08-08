@@ -43,6 +43,34 @@ from core.platform.gtm.rollback import append_gtm_heal_history, finalize_deploy_
 from database import engine
 from models import AutotagConfigureDB, ProjectCompleteDetailsDB, ProjectDB
 
+
+MIME_APPLICATION_JSON = "application/json"
+LABEL_VALIDATE_AUTHENTICATION = "Validate Authentication"
+LABEL_VALIDATE_OAUTH_REFRESH_TOKEN_FLOW = "Validate OAuth refresh-token flow"
+MSG_VALIDATE_GTM_ACCOUNT_CONTAINER_WORKSPACE_ACCESS = "Validate GTM account/container/workspace access"
+LABEL_VERIFY_WORKSPACE = "Verify Workspace"
+LABEL_CREATE_DATA_LAYER_VARIABLES = "Create Data Layer Variables"
+MSG_CREATE_REQUIRED_DATA_LAYER_VARIABLES_IN_GTM = "Create required data layer variables in GTM"
+LABEL_CREATE_CUSTOM_EVENT_TRIGGERS_IN_GTM = "Create custom event triggers in GTM"
+LABEL_CREATE_TRIGGERS = "Create Triggers"
+LABEL_CREATE_BASE_GOOGLE_TAG = "Create Base Google Tag"
+MSG_CREATE_GOOGLE_TAG_GOOGTAG_FOR_GA4_WITH_ALL_PAGES_TRIGGER = "Create Google Tag (googtag) for GA4 with All Pages trigger"
+LABEL_CREATE_GA4_TAGS = "Create GA4 Tags"
+LABEL_CREATE_GA4_EVENT_TAGS_IN_GTM = "Create GA4 event tags in GTM"
+LABEL_CREATE_GTM_CONTAINER_VERSION = "Create GTM container version"
+LABEL_CREATE_VERSION = "Create Version"
+LABEL_PUBLISH_VERSION = "Publish Version"
+LABEL_PUBLISH_GTM_CONTAINER_VERSION = "Publish GTM container version"
+LABEL_SERVER_CONTAINER = "Server Container"
+MSG_VERIFY_SERVER_GTM_CONTAINER_AND_APPLY_TAGGING_SERVER_URL_TAG = "Verify server GTM container and apply tagging server URL (taggingServerUrls)"
+MSG_FETCH_SERVER_CLIENT_LIST_AND_CREATE_GTM_CLIENT_WHEN_MISSING = "Fetch server client list and create GTM client when missing"
+LABEL_VERIFY_CREATE_SERVER_CLIENT = "Verify/Create Server Client"
+LABEL_CREATE_BUILT_IN_VARIABLES = "Create Built-in Variables"
+MSG_ENABLE_CLIENT_NAME_AND_VISITOR_REGION_BUILT_IN_VARIABLES = "Enable Client Name and Visitor Region built-in variables"
+LABEL_CREATE_CUSTOM_TRIGGER = "Create Custom Trigger"
+LABEL_CREATE_SERVER_GTM_CUSTOM_TRIGGER = "Create Server GTM custom trigger"
+LABEL_CREATE_SERVER_GTM_GA4_TAG_SGTMGAAW = "Create Server GTM GA4 tag (sgtmgaaw)"
+
 logger = logging.getLogger(__name__)
 GTM_WEB_PUBLIC_ID_RE = re.compile(r"^GTM-[A-Za-z0-9]+$")
 _GTM_NON_CLICK_FILTER_KEYS = frozenset(
@@ -182,7 +210,7 @@ def _token_from_refresh(client_id: str, client_secret: str, refresh_token: str) 
             data=token_payload,
             headers={"Content-Type": "application/x-www-form-urlencoded"},
         )
-        data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        data = resp.json() if resp.headers.get("content-type", "").startswith(MIME_APPLICATION_JSON) else {}
         if resp.status_code != 200 or not data.get("access_token"):
             raise RuntimeError(f"Failed to get access token: {data.get('error', resp.text)}")
         return str(data["access_token"])
@@ -1112,7 +1140,7 @@ def _sync_put_container_tagging_server_urls(
     gr = http_client.get(path, headers=headers)
     if gr.status_code != 200:
         raise RuntimeError(f"Failed to load GTM container for taggingServerUrls: {gr.status_code} {gr.text}")
-    data = gr.json() if gr.headers.get("content-type", "").startswith("application/json") else {}
+    data = gr.json() if gr.headers.get("content-type", "").startswith(MIME_APPLICATION_JSON) else {}
     put_body = _build_container_put_tagging_server_urls_body(data, urls)
     pr = http_client.put(path, headers=headers, json=put_body)
     if pr.status_code not in (200, 201):
@@ -1130,11 +1158,11 @@ async def _async_put_container_tagging_server_urls(
     if not urls:
         return
     path = f"https://tagmanager.googleapis.com/tagmanager/v2/accounts/{account_id}/containers/{container_id}"
-    h = {"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"}
+    h = {"Authorization": f"Bearer {access_token}", "Content-Type": MIME_APPLICATION_JSON}
     gr = await http_client.get(path, headers=h)
     if gr.status_code != 200:
         raise RuntimeError(f"Failed to load GTM container for taggingServerUrls: {gr.status_code} {gr.text}")
-    data = gr.json() if gr.headers.get("content-type", "").startswith("application/json") else {}
+    data = gr.json() if gr.headers.get("content-type", "").startswith(MIME_APPLICATION_JSON) else {}
     put_body = _build_container_put_tagging_server_urls_body(data, urls)
     pr = await http_client.put(path, headers=h, json=put_body)
     if pr.status_code not in (200, 201):
@@ -1154,18 +1182,18 @@ def _execute_gtm_implementation_with_db_update(
     logs: List[Dict[str, Any]] = []
     total_steps = 8
     steps = [
-        _gtm_step("validate_auth", "Validate Authentication", "Validate OAuth refresh-token flow"),
-        _gtm_step("verify_workspace", "Verify Workspace", "Validate GTM account/container/workspace access"),
-        _gtm_step("create_variable", "Create Data Layer Variables", "Create required data layer variables in GTM"),
-        _gtm_step("create_trigger", "Create Triggers", "Create custom event triggers in GTM"),
+        _gtm_step("validate_auth", LABEL_VALIDATE_AUTHENTICATION, LABEL_VALIDATE_OAUTH_REFRESH_TOKEN_FLOW),
+        _gtm_step("verify_workspace", LABEL_VERIFY_WORKSPACE, MSG_VALIDATE_GTM_ACCOUNT_CONTAINER_WORKSPACE_ACCESS),
+        _gtm_step("create_variable", LABEL_CREATE_DATA_LAYER_VARIABLES, MSG_CREATE_REQUIRED_DATA_LAYER_VARIABLES_IN_GTM),
+        _gtm_step("create_trigger", LABEL_CREATE_TRIGGERS, LABEL_CREATE_CUSTOM_EVENT_TRIGGERS_IN_GTM),
         _gtm_step(
             "create_base_googtag",
-            "Create Base Google Tag",
-            "Create Google Tag (googtag) for GA4 with All Pages trigger",
+            LABEL_CREATE_BASE_GOOGLE_TAG,
+            MSG_CREATE_GOOGLE_TAG_GOOGTAG_FOR_GA4_WITH_ALL_PAGES_TRIGGER,
         ),
-        _gtm_step("create_tag", "Create GA4 Tags", "Create GA4 event tags in GTM"),
-        _gtm_step("create_version", "Create Version", "Create GTM container version"),
-        _gtm_step("publish_version", "Publish Version", "Publish GTM container version"),
+        _gtm_step("create_tag", LABEL_CREATE_GA4_TAGS, LABEL_CREATE_GA4_EVENT_TAGS_IN_GTM),
+        _gtm_step("create_version", LABEL_CREATE_VERSION, LABEL_CREATE_GTM_CONTAINER_VERSION),
+        _gtm_step("publish_version", LABEL_PUBLISH_VERSION, LABEL_PUBLISH_GTM_CONTAINER_VERSION),
     ]
 
     heal_run_logger = None
@@ -1285,23 +1313,23 @@ def _execute_gtm_implementation_with_db_update(
         if deploy_type == "server":
             total_steps = 9
             steps = [
-                _gtm_step("validate_auth", "Validate Authentication", "Validate OAuth refresh-token flow"),
-                _gtm_step("verify_workspace", "Verify Workspace", "Validate GTM account/container/workspace access"),
+                _gtm_step("validate_auth", LABEL_VALIDATE_AUTHENTICATION, LABEL_VALIDATE_OAUTH_REFRESH_TOKEN_FLOW),
+                _gtm_step("verify_workspace", LABEL_VERIFY_WORKSPACE, MSG_VALIDATE_GTM_ACCOUNT_CONTAINER_WORKSPACE_ACCESS),
                 _gtm_step(
                     "configure_server_container",
-                    "Server Container",
-                    "Verify server GTM container and apply tagging server URL (taggingServerUrls)",
+                    LABEL_SERVER_CONTAINER,
+                    MSG_VERIFY_SERVER_GTM_CONTAINER_AND_APPLY_TAGGING_SERVER_URL_TAG,
                 ),
-                _gtm_step("ensure_server_client", "Verify/Create Server Client", "Fetch server client list and create GTM client when missing"),
+                _gtm_step("ensure_server_client", LABEL_VERIFY_CREATE_SERVER_CLIENT, MSG_FETCH_SERVER_CLIENT_LIST_AND_CREATE_GTM_CLIENT_WHEN_MISSING),
                 _gtm_step(
                     "create_builtin_variable",
-                    "Create Built-in Variables",
-                    "Enable Client Name and Visitor Region built-in variables",
+                    LABEL_CREATE_BUILT_IN_VARIABLES,
+                    MSG_ENABLE_CLIENT_NAME_AND_VISITOR_REGION_BUILT_IN_VARIABLES,
                 ),
-                _gtm_step("create_custom_trigger", "Create Custom Trigger", "Create Server GTM custom trigger"),
-                _gtm_step("create_server_ga4_tag", "Create GA4 Tags", "Create Server GTM GA4 tag (sgtmgaaw)"),
-                _gtm_step("create_version", "Create Version", "Create GTM container version"),
-                _gtm_step("publish_version", "Publish Version", "Publish GTM container version"),
+                _gtm_step("create_custom_trigger", LABEL_CREATE_CUSTOM_TRIGGER, LABEL_CREATE_SERVER_GTM_CUSTOM_TRIGGER),
+                _gtm_step("create_server_ga4_tag", LABEL_CREATE_GA4_TAGS, LABEL_CREATE_SERVER_GTM_GA4_TAG_SGTMGAAW),
+                _gtm_step("create_version", LABEL_CREATE_VERSION, LABEL_CREATE_GTM_CONTAINER_VERSION),
+                _gtm_step("publish_version", LABEL_PUBLISH_VERSION, LABEL_PUBLISH_GTM_CONTAINER_VERSION),
             ]
         project_key = _build_project_key(schema, config_id, project)
 
@@ -1312,16 +1340,16 @@ def _execute_gtm_implementation_with_db_update(
         _save_gtm_progress(db, config, status="running", current_step=0, total_steps=total_steps, steps=steps, logs=logs)
 
         # Step 1: auth
-        steps[0] = _gtm_step("validate_auth", "Validate Authentication", "Validate OAuth refresh-token flow", "running")
+        steps[0] = _gtm_step("validate_auth", LABEL_VALIDATE_AUTHENTICATION, LABEL_VALIDATE_OAUTH_REFRESH_TOKEN_FLOW, "running")
         _save_gtm_progress(db, config, status="running", current_step=1, total_steps=total_steps, steps=steps, logs=logs)
         access_token = _token_from_refresh(client_id, client_secret, refresh_token)
         logs.append(_gtm_log("SUCCESS", "OAuth token generated successfully"))
-        steps[0] = _gtm_step("validate_auth", "Validate Authentication", "Validate OAuth refresh-token flow", "completed")
+        steps[0] = _gtm_step("validate_auth", LABEL_VALIDATE_AUTHENTICATION, LABEL_VALIDATE_OAUTH_REFRESH_TOKEN_FLOW, "completed")
         _save_gtm_progress(db, config, status="running", current_step=1, total_steps=total_steps, steps=steps, logs=logs)
 
         headers = {
             "Authorization": f"Bearer {access_token}",
-            "Content-Type": "application/json",
+            "Content-Type": MIME_APPLICATION_JSON,
         }
         base = f"https://tagmanager.googleapis.com/tagmanager/v2/accounts/{account_id}/containers/{container_id}/workspaces/{workspace_id}"
 
@@ -1384,7 +1412,7 @@ def _execute_gtm_implementation_with_db_update(
             )
 
             # Step 2: workspace verification (auto-resolve or create when prior workspace was published/deleted)
-            steps[1] = _gtm_step("verify_workspace", "Verify Workspace", "Validate GTM account/container/workspace access", "running")
+            steps[1] = _gtm_step("verify_workspace", LABEL_VERIFY_WORKSPACE, MSG_VALIDATE_GTM_ACCOUNT_CONTAINER_WORKSPACE_ACCESS, "running")
             _save_gtm_progress(db, config, status="running", current_step=2, total_steps=total_steps, steps=steps, logs=logs)
             original_workspace_id = workspace_id
             workspace_name = str(schema.get("gtm_workspace_name") or "").strip()
@@ -1444,7 +1472,7 @@ def _execute_gtm_implementation_with_db_update(
                         )
                     )
             logs.append(_gtm_log("SUCCESS", "Workspace verified successfully"))
-            steps[1] = _gtm_step("verify_workspace", "Verify Workspace", "Validate GTM account/container/workspace access", "completed")
+            steps[1] = _gtm_step("verify_workspace", LABEL_VERIFY_WORKSPACE, MSG_VALIDATE_GTM_ACCOUNT_CONTAINER_WORKSPACE_ACCESS, "completed")
             _save_gtm_progress(db, config, status="running", current_step=2, total_steps=total_steps, steps=steps, logs=logs)
 
             # Phase 3.1 — capture live container version before workspace mutations.
@@ -1471,8 +1499,8 @@ def _execute_gtm_implementation_with_db_update(
                 # Step 3: server container (verify + taggingServerUrls)
                 steps[2] = _gtm_step(
                     "configure_server_container",
-                    "Server Container",
-                    "Verify server GTM container and apply tagging server URL (taggingServerUrls)",
+                    LABEL_SERVER_CONTAINER,
+                    MSG_VERIFY_SERVER_GTM_CONTAINER_AND_APPLY_TAGGING_SERVER_URL_TAG,
                     "running",
                 )
                 _save_gtm_progress(db, config, status="running", current_step=3, total_steps=total_steps, steps=steps, logs=logs)
@@ -1507,8 +1535,8 @@ def _execute_gtm_implementation_with_db_update(
                     logs.append(_gtm_log("INFO", "No server tagging URL in config; taggingServerUrls unchanged"))
                 steps[2] = _gtm_step(
                     "configure_server_container",
-                    "Server Container",
-                    "Verify server GTM container and apply tagging server URL (taggingServerUrls)",
+                    LABEL_SERVER_CONTAINER,
+                    MSG_VERIFY_SERVER_GTM_CONTAINER_AND_APPLY_TAGGING_SERVER_URL_TAG,
                     "completed",
                     result={
                         "container_id": container_id,
@@ -1537,8 +1565,8 @@ def _execute_gtm_implementation_with_db_update(
                 # Step 4: list/create server GTM client
                 steps[3] = _gtm_step(
                     "ensure_server_client",
-                    "Verify/Create Server Client",
-                    "Fetch server client list and create GTM client when missing",
+                    LABEL_VERIFY_CREATE_SERVER_CLIENT,
+                    MSG_FETCH_SERVER_CLIENT_LIST_AND_CREATE_GTM_CLIENT_WHEN_MISSING,
                     "running",
                 )
                 _save_gtm_progress(db, config, status="running", current_step=4, total_steps=total_steps, steps=steps, logs=logs)
@@ -1607,8 +1635,8 @@ def _execute_gtm_implementation_with_db_update(
                 )
                 steps[3] = _gtm_step(
                     "ensure_server_client",
-                    "Verify/Create Server Client",
-                    "Fetch server client list and create GTM client when missing",
+                    LABEL_VERIFY_CREATE_SERVER_CLIENT,
+                    MSG_FETCH_SERVER_CLIENT_LIST_AND_CREATE_GTM_CLIENT_WHEN_MISSING,
                     "completed",
                     result={
                         "client_name": server_client_name,
@@ -1644,8 +1672,8 @@ def _execute_gtm_implementation_with_db_update(
                 # Step 5: enable built-ins used by server client (Client Name trigger + Visitor Region in client region field).
                 steps[4] = _gtm_step(
                     "create_builtin_variable",
-                    "Create Built-in Variables",
-                    "Enable Client Name and Visitor Region built-in variables",
+                    LABEL_CREATE_BUILT_IN_VARIABLES,
+                    MSG_ENABLE_CLIENT_NAME_AND_VISITOR_REGION_BUILT_IN_VARIABLES,
                     "running",
                 )
                 _save_gtm_progress(db, config, status="running", current_step=5, total_steps=total_steps, steps=steps, logs=logs)
@@ -1684,15 +1712,15 @@ def _execute_gtm_implementation_with_db_update(
                 logs.append(_gtm_log("SUCCESS", "Built-in variable 'Visitor Region' is ready"))
                 steps[4] = _gtm_step(
                     "create_builtin_variable",
-                    "Create Built-in Variables",
-                    "Enable Client Name and Visitor Region built-in variables",
+                    LABEL_CREATE_BUILT_IN_VARIABLES,
+                    MSG_ENABLE_CLIENT_NAME_AND_VISITOR_REGION_BUILT_IN_VARIABLES,
                     "completed",
                     result={"created": built_in_created, "visitor_region": built_in_region_ok},
                 )
                 _save_gtm_progress(db, config, status="running", current_step=5, total_steps=total_steps, steps=steps, logs=logs)
 
                 # Step 6: create custom trigger (single)
-                steps[5] = _gtm_step("create_custom_trigger", "Create Custom Trigger", "Create Server GTM custom trigger", "running")
+                steps[5] = _gtm_step("create_custom_trigger", LABEL_CREATE_CUSTOM_TRIGGER, LABEL_CREATE_SERVER_GTM_CUSTOM_TRIGGER, "running")
                 _save_gtm_progress(db, config, status="running", current_step=6, total_steps=total_steps, steps=steps, logs=logs)
                 custom_trigger_name = f"AA|TRG|{project_key}|server_custom"
                 custom_trigger_payload = {
@@ -1752,15 +1780,15 @@ def _execute_gtm_implementation_with_db_update(
                 logs.append(_gtm_log("SUCCESS", "Server custom trigger is ready"))
                 steps[5] = _gtm_step(
                     "create_custom_trigger",
-                    "Create Custom Trigger",
-                    "Create Server GTM custom trigger",
+                    LABEL_CREATE_CUSTOM_TRIGGER,
+                    LABEL_CREATE_SERVER_GTM_CUSTOM_TRIGGER,
                     "completed",
                     result={"trigger_id": custom_trigger_id, "created": custom_trigger_created},
                 )
                 _save_gtm_progress(db, config, status="running", current_step=6, total_steps=total_steps, steps=steps, logs=logs)
 
                 # Step 7: single GA4 tag (sgtmgaaw) on custom trigger only
-                steps[6] = _gtm_step("create_server_ga4_tag", "Create GA4 Tags", "Create Server GTM GA4 tag (sgtmgaaw)", "running")
+                steps[6] = _gtm_step("create_server_ga4_tag", LABEL_CREATE_GA4_TAGS, LABEL_CREATE_SERVER_GTM_GA4_TAG_SGTMGAAW, "running")
                 _save_gtm_progress(db, config, status="running", current_step=7, total_steps=total_steps, steps=steps, logs=logs)
                 created_tags = 0
                 updated_tags = 0
@@ -1819,15 +1847,15 @@ def _execute_gtm_implementation_with_db_update(
                 logs.append(_gtm_log("SUCCESS", f"Server GA4 tag synced: created {created_tags}, updated {updated_tags}"))
                 steps[6] = _gtm_step(
                     "create_server_ga4_tag",
-                    "Create GA4 Tags",
-                    "Create Server GTM GA4 tag (sgtmgaaw)",
+                    LABEL_CREATE_GA4_TAGS,
+                    LABEL_CREATE_SERVER_GTM_GA4_TAG_SGTMGAAW,
                     "completed",
                     result={"tags_created": created_tags, "tags_updated": updated_tags, "tag_name": single_ga4_tag_name},
                 )
                 _save_gtm_progress(db, config, status="running", current_step=7, total_steps=total_steps, steps=steps, logs=logs)
 
                 # Step 8: create container version
-                steps[7] = _gtm_step("create_version", "Create Version", "Create GTM container version", "running")
+                steps[7] = _gtm_step("create_version", LABEL_CREATE_VERSION, LABEL_CREATE_GTM_CONTAINER_VERSION, "running")
                 _save_gtm_progress(db, config, status="running", current_step=8, total_steps=total_steps, steps=steps, logs=logs)
                 version_resp = _gtm_request_with_retry(
                     client,
@@ -1838,7 +1866,7 @@ def _execute_gtm_implementation_with_db_update(
                 )
                 if version_resp.status_code not in [200, 201]:
                     raise RuntimeError(f"Version creation failed: {version_resp.status_code} {version_resp.text}")
-                version_data = version_resp.json() if version_resp.headers.get("content-type", "").startswith("application/json") else {}
+                version_data = version_resp.json() if version_resp.headers.get("content-type", "").startswith(MIME_APPLICATION_JSON) else {}
                 if isinstance(version_data, dict) and version_data.get("compilerError") is True:
                     logs.append(
                         _gtm_log(
@@ -1880,15 +1908,15 @@ def _execute_gtm_implementation_with_db_update(
                 logs.append(_gtm_log("SUCCESS", f"Container version created: {version_id}"))
                 steps[7] = _gtm_step(
                     "create_version",
-                    "Create Version",
-                    "Create GTM container version",
+                    LABEL_CREATE_VERSION,
+                    LABEL_CREATE_GTM_CONTAINER_VERSION,
                     "completed",
                     result={"version_id": version_id, "publish_paths": publish_paths},
                 )
                 _save_gtm_progress(db, config, status="running", current_step=8, total_steps=total_steps, steps=steps, logs=logs)
 
                 # Step 9: publish version (fallback paths + try without fingerprint before with)
-                steps[8] = _gtm_step("publish_version", "Publish Version", "Publish GTM container version", "running")
+                steps[8] = _gtm_step("publish_version", LABEL_PUBLISH_VERSION, LABEL_PUBLISH_GTM_CONTAINER_VERSION, "running")
                 _save_gtm_progress(db, config, status="running", current_step=9, total_steps=total_steps, steps=steps, logs=logs)
                 publish_resp = _gtm_request_publish_container_version(
                     client,
@@ -1904,8 +1932,8 @@ def _execute_gtm_implementation_with_db_update(
                 logs.append(_gtm_log("SUCCESS", f"Published container version: {version_id}"))
                 steps[8] = _gtm_step(
                     "publish_version",
-                    "Publish Version",
-                    "Publish GTM container version",
+                    LABEL_PUBLISH_VERSION,
+                    LABEL_PUBLISH_GTM_CONTAINER_VERSION,
                     "completed",
                     result={"published_version_id": version_id},
                 )
@@ -1977,7 +2005,7 @@ def _execute_gtm_implementation_with_db_update(
                 return
 
             # Step 3: create all required variables
-            steps[2] = _gtm_step("create_variable", "Create Data Layer Variables", "Create required data layer variables in GTM", "running")
+            steps[2] = _gtm_step("create_variable", LABEL_CREATE_DATA_LAYER_VARIABLES, MSG_CREATE_REQUIRED_DATA_LAYER_VARIABLES_IN_GTM, "running")
             _save_gtm_progress(db, config, status="running", current_step=3, total_steps=total_steps, steps=steps, logs=logs)
 
             # path -> variable name
@@ -2078,15 +2106,15 @@ def _execute_gtm_implementation_with_db_update(
             logs.append(_gtm_log("SUCCESS", f"Variables synced: created {created_variables}, updated {updated_variables}"))
             steps[2] = _gtm_step(
                 "create_variable",
-                "Create Data Layer Variables",
-                "Create required data layer variables in GTM",
+                LABEL_CREATE_DATA_LAYER_VARIABLES,
+                MSG_CREATE_REQUIRED_DATA_LAYER_VARIABLES_IN_GTM,
                 "completed",
                 result={"variables_created": created_variables, "variables_updated": updated_variables},
             )
             _save_gtm_progress(db, config, status="running", current_step=3, total_steps=total_steps, steps=steps, logs=logs)
 
             # Step 4: create triggers for all events
-            steps[3] = _gtm_step("create_trigger", "Create Triggers", "Create custom event triggers in GTM", "running")
+            steps[3] = _gtm_step("create_trigger", LABEL_CREATE_TRIGGERS, LABEL_CREATE_CUSTOM_EVENT_TRIGGERS_IN_GTM, "running")
             _save_gtm_progress(db, config, status="running", current_step=4, total_steps=total_steps, steps=steps, logs=logs)
             trigger_map: Dict[str, str] = {}
 
@@ -2228,8 +2256,8 @@ def _execute_gtm_implementation_with_db_update(
             logs.append(_gtm_log("SUCCESS", f"Triggers synced: created {created_triggers}, updated {updated_triggers}"))
             steps[3] = _gtm_step(
                 "create_trigger",
-                "Create Triggers",
-                "Create custom event triggers in GTM",
+                LABEL_CREATE_TRIGGERS,
+                LABEL_CREATE_CUSTOM_EVENT_TRIGGERS_IN_GTM,
                 "completed",
                 result={"triggers_created": created_triggers, "triggers_updated": updated_triggers},
             )
@@ -2238,8 +2266,8 @@ def _execute_gtm_implementation_with_db_update(
             # Step 5: Google Tag (googtag) base on All Pages — same shape as Postman "Create Base Tag (Google Tag) for GA4 in Client GTM".
             steps[4] = _gtm_step(
                 "create_base_googtag",
-                "Create Base Google Tag",
-                "Create Google Tag (googtag) for GA4 with All Pages trigger",
+                LABEL_CREATE_BASE_GOOGLE_TAG,
+                MSG_CREATE_GOOGLE_TAG_GOOGTAG_FOR_GA4_WITH_ALL_PAGES_TRIGGER,
                 "running",
             )
             _save_gtm_progress(db, config, status="running", current_step=5, total_steps=total_steps, steps=steps, logs=logs)
@@ -2322,8 +2350,8 @@ def _execute_gtm_implementation_with_db_update(
             logs.append(_gtm_log("SUCCESS", "Google Tag (googtag) base synced for GA4"))
             steps[4] = _gtm_step(
                 "create_base_googtag",
-                "Create Base Google Tag",
-                "Create Google Tag (googtag) for GA4 with All Pages trigger",
+                LABEL_CREATE_BASE_GOOGLE_TAG,
+                MSG_CREATE_GOOGLE_TAG_GOOGTAG_FOR_GA4_WITH_ALL_PAGES_TRIGGER,
                 "completed",
                 result={"base_googtag_name": base_tag_name, "all_pages_trigger_id": pageview_trigger_id},
             )
@@ -2687,7 +2715,7 @@ def _execute_gtm_implementation_with_db_update(
                         )
 
             # Step 6: create GA4 event tags (gaawe) for all events
-            steps[5] = _gtm_step("create_tag", "Create GA4 Tags", "Create GA4 event tags in GTM", "running")
+            steps[5] = _gtm_step("create_tag", LABEL_CREATE_GA4_TAGS, LABEL_CREATE_GA4_EVENT_TAGS_IN_GTM, "running")
             _save_gtm_progress(db, config, status="running", current_step=6, total_steps=total_steps, steps=steps, logs=logs)
             for event_def in event_definitions:
                 event_name = str(event_def["event_name"])
@@ -2782,15 +2810,15 @@ def _execute_gtm_implementation_with_db_update(
             logs.append(_gtm_log("SUCCESS", f"Tags synced: created {created_tags}, updated {updated_tags}"))
             steps[5] = _gtm_step(
                 "create_tag",
-                "Create GA4 Tags",
-                "Create GA4 event tags in GTM",
+                LABEL_CREATE_GA4_TAGS,
+                LABEL_CREATE_GA4_EVENT_TAGS_IN_GTM,
                 "completed",
                 result={"tags_created": created_tags, "tags_updated": updated_tags},
             )
             _save_gtm_progress(db, config, status="running", current_step=6, total_steps=total_steps, steps=steps, logs=logs)
 
             # Step 7: create container version
-            steps[6] = _gtm_step("create_version", "Create Version", "Create GTM container version", "running")
+            steps[6] = _gtm_step("create_version", LABEL_CREATE_VERSION, LABEL_CREATE_GTM_CONTAINER_VERSION, "running")
             _save_gtm_progress(db, config, status="running", current_step=7, total_steps=total_steps, steps=steps, logs=logs)
             version_resp = _gtm_request_with_retry(
                 client,
@@ -2801,7 +2829,7 @@ def _execute_gtm_implementation_with_db_update(
             )
             if version_resp.status_code not in [200, 201]:
                 raise RuntimeError(f"Version creation failed: {version_resp.status_code} {version_resp.text}")
-            version_data = version_resp.json() if version_resp.headers.get("content-type", "").startswith("application/json") else {}
+            version_data = version_resp.json() if version_resp.headers.get("content-type", "").startswith(MIME_APPLICATION_JSON) else {}
             if isinstance(version_data, dict) and version_data.get("compilerError") is True:
                 logs.append(
                     _gtm_log(
@@ -2843,15 +2871,15 @@ def _execute_gtm_implementation_with_db_update(
             logs.append(_gtm_log("SUCCESS", f"Container version created: {version_id}"))
             steps[6] = _gtm_step(
                 "create_version",
-                "Create Version",
-                "Create GTM container version",
+                LABEL_CREATE_VERSION,
+                LABEL_CREATE_GTM_CONTAINER_VERSION,
                 "completed",
                 result={"version_id": version_id, "publish_paths": publish_paths},
             )
             _save_gtm_progress(db, config, status="running", current_step=7, total_steps=total_steps, steps=steps, logs=logs)
 
             # Step 8: publish version (fallback paths + try without fingerprint before with)
-            steps[7] = _gtm_step("publish_version", "Publish Version", "Publish GTM container version", "running")
+            steps[7] = _gtm_step("publish_version", LABEL_PUBLISH_VERSION, LABEL_PUBLISH_GTM_CONTAINER_VERSION, "running")
             _save_gtm_progress(db, config, status="running", current_step=8, total_steps=total_steps, steps=steps, logs=logs)
             publish_resp = _gtm_request_publish_container_version(
                 client,
@@ -2867,8 +2895,8 @@ def _execute_gtm_implementation_with_db_update(
             logs.append(_gtm_log("SUCCESS", f"Published container version: {version_id}"))
             steps[7] = _gtm_step(
                 "publish_version",
-                "Publish Version",
-                "Publish GTM container version",
+                LABEL_PUBLISH_VERSION,
+                LABEL_PUBLISH_GTM_CONTAINER_VERSION,
                 "completed",
                 result={"published_version_id": version_id},
             )

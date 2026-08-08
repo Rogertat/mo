@@ -20,6 +20,9 @@ from core.platform.launch.manifest import (
 )
 from core.heal.manifest import as_nested_buckets, finalize_manifest_for_storage
 
+
+MSG_HAS_ALREADY_BEEN_TAKEN = "has already been taken"
+
 logger = logging.getLogger(__name__)
 
 OnStep = Callable[[str, str, Optional[Dict[str, Any]]], Awaitable[None]]
@@ -302,7 +305,7 @@ async def run_aep_heal_fix(
     await report("extension", "completed", {"extension_id": extension_id, "mock": is_mock})
 
     def _is_name_taken(exc: Exception) -> bool:
-        return "has already been taken" in str(exc)
+        return MSG_HAS_ALREADY_BEEN_TAKEN in str(exc)
 
     applied: List[Dict[str, Any]] = []
     already_healed: List[Dict[str, Any]] = []
@@ -351,7 +354,7 @@ async def run_aep_heal_fix(
             click_name_de_id = str((resolver or {}).get("data_element_id") or "")
             created_resolver = True
         except Exception as exc:
-            if "has already been taken" not in str(exc):
+            if MSG_HAS_ALREADY_BEEN_TAKEN not in str(exc):
                 raise
         if not click_name_de_id:
             click_name_de_id = await _resolve_data_element_id_for_publish(
@@ -397,7 +400,7 @@ async def run_aep_heal_fix(
             scroll_percent_de_id = str((scroll_pct or {}).get("data_element_id") or "")
             created_scroll_pct = True
         except Exception as exc:
-            if "has already been taken" not in str(exc):
+            if MSG_HAS_ALREADY_BEEN_TAKEN not in str(exc):
                 raise
         if not scroll_percent_de_id:
             scroll_percent_de_id = await _resolve_data_element_id_for_publish(
@@ -423,7 +426,7 @@ async def run_aep_heal_fix(
             search_term_de_id = str((search_term or {}).get("data_element_id") or "")
             created_search_term = True
         except Exception as exc:
-            if "has already been taken" not in str(exc):
+            if MSG_HAS_ALREADY_BEEN_TAKEN not in str(exc):
                 raise
         if not search_term_de_id:
             search_term_de_id = await _resolve_data_element_id_for_publish(

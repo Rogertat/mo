@@ -63,6 +63,35 @@ export function parseFormTrackingScenario(scenarioId: string): {
   }
 }
 
+const CLICK_FILTER_TOKENS = ["click", "button", "cta", "card", "dropdown", "location"] as const
+
+function interactionFromFilterKey(filterKey: string): string | null {
+  if (!filterKey) return null
+  if (filterKey.includes("scroll")) return "Scroll"
+  if (filterKey.includes("hover")) return "Hover"
+  if (filterKey.includes("search")) return "Search"
+  if (filterKey.includes("video")) return "Video"
+  if (CLICK_FILTER_TOKENS.some((token) => filterKey.includes(token))) return "Click"
+  return null
+}
+
+function interactionFromCategory(category: string): string | null {
+  if (!category) return null
+  if (category.includes("form")) return "Form"
+  if (category.includes("scroll")) return "Scroll"
+  if (category.includes("search")) return "Search"
+  if (category.includes("video")) return "Video"
+  if (category.includes("hover")) return "Hover"
+  if (
+    category.includes("interaction") ||
+    category.includes("cta") ||
+    category.includes("button")
+  ) {
+    return "Click"
+  }
+  return null
+}
+
 /** Classify heal row interaction from scenario registry and category (no metric-name patterns). */
 export function deriveHealInteractionType(row: HealScenarioRow): string {
   const scenarioId = String(row.scenario_id ?? "").trim().toLowerCase()
@@ -76,33 +105,15 @@ export function deriveHealInteractionType(row: HealScenarioRow): string {
   }
 
   // CDP rows (e.g. cdp_launch_scroll) carry filter_key even when scenario_id is unmapped.
-  if (filterKey.includes("scroll")) return "Scroll"
-  if (filterKey.includes("hover")) return "Hover"
-  if (filterKey.includes("search")) return "Search"
-  if (filterKey.includes("video")) return "Video"
-  if (
-    filterKey.includes("click") ||
-    filterKey.includes("button") ||
-    filterKey.includes("cta") ||
-    filterKey.includes("card") ||
-    filterKey.includes("dropdown") ||
-    filterKey.includes("location")
-  ) {
-    return "Click"
-  }
+  const fromFilter = interactionFromFilterKey(filterKey)
+  if (fromFilter) return fromFilter
 
   if (isFormTrackingScenarioId(scenarioId)) return "Form"
-  if (category.includes("form")) return "Form"
-  if (category.includes("scroll")) return "Scroll"
-  if (category.includes("search")) return "Search"
-  if (category.includes("video")) return "Video"
-  if (category.includes("hover")) return "Hover"
-  if (category.includes("interaction") || category.includes("cta") || category.includes("button")) {
-    return "Click"
-  }
+
+  const fromCategory = interactionFromCategory(category)
+  if (fromCategory) return fromCategory
 
   if (getLaunchInfrastructureScenarioIds().has(scenarioId)) return "Page Load"
-
   return "Page Load"
 }
 
@@ -132,24 +143,34 @@ function pathRootsMatchInteraction(roots: Set<string>, interaction: string): boo
   return false
 }
 
-/** Classify a Define Goals metric by data layer path roots, then event triggers. */
-export function deriveMetricInteractionType(metric: GoalMetricSpec): string {
-  const roots = collectMetricDataLayerPathRoots(metric)
+function interactionFromPathRoots(roots: Set<string>): string | null {
   const pathRootsByInteraction = getPathRootsByInteractionMap()
-
   for (const [interaction, allowedRoots] of Object.entries(pathRootsByInteraction)) {
     for (const root of roots) {
       if (allowedRoots.has(root)) return interaction
     }
   }
+  return null
+}
 
-  const triggers = metricTriggerTypes(metric)
+function interactionFromMetricTriggers(
+  triggers: Set<string>,
+  hasPageloadTrigger: boolean | undefined
+): string {
   if (triggers.has("scroll")) return "Scroll"
   if (triggers.has("focus") || triggers.has("submit")) return "Form"
   if (triggers.has("mouseover") || triggers.has("mouseenter")) return "Hover"
   if (triggers.has("click") && !triggers.has(PAGELOAD_CANONICAL)) return "Click"
-  if (triggers.has(PAGELOAD_CANONICAL) || metric.hasPageloadTrigger) return "Page Load"
+  if (triggers.has(PAGELOAD_CANONICAL) || hasPageloadTrigger) return "Page Load"
   return "Page Load"
+}
+
+/** Classify a Define Goals metric by data layer path roots, then event triggers. */
+export function deriveMetricInteractionType(metric: GoalMetricSpec): string {
+  const roots = collectMetricDataLayerPathRoots(metric)
+  const fromRoots = interactionFromPathRoots(roots)
+  if (fromRoots) return fromRoots
+  return interactionFromMetricTriggers(metricTriggerTypes(metric), metric.hasPageloadTrigger)
 }
 
 export const CLICK_PROBE_SCENARIO_IDS = new Set([
@@ -228,36 +249,76 @@ function isInputHealRow(row: HealScenarioRow): boolean {
   return category.includes("input interaction") || category === "input"
 }
 
+const PAGE404_SCENARIO_IDS = new Set(["page404_error_tagging", "gtm_error_detection"])
+const CTA_CAMPAIGN_PATH_ROOTS = ["internalcampaign", "clickinteraction", "form"] as const
+const INPUT_FORM_TRIGGERS = ["change", "focus", "blur", "submit"] as const
+
+function metricHasPageloadTrigger(metric: GoalMetricSpec): boolean {
+  return metric.hasPageloadTrigger === true || metricTriggerTypes(metric).has(PAGELOAD_CANONICAL)
+}
+
+function rootsBlockPage404Metric(metric: GoalMetricSpec): boolean {
+  const roots = collectMetricDataLayerPathRoots(metric)
+  return CTA_CAMPAIGN_PATH_ROOTS.some((root) => roots.has(root))
+}
+
+function matchesPageloadInfrastructureMetric(
+  metric: GoalMetricSpec,
+  scenarioId: string
+): boolean {
+  // 404 infrastructure must not bind to CTA/campaign pageload metrics.
+  if (PAGE404_SCENARIO_IDS.has(scenarioId) && rootsBlockPage404Metric(metric)) {
+    return false
+  }
+  return metricHasPageloadTrigger(metric)
+}
+
+function matchesAuthHealMetric(
+  metricInteraction: string,
+  roots: Set<string>,
+  triggers: Set<string>
+): boolean {
+  if (!triggers.has("click")) return false
+  return (
+    metricInteraction === "Form" ||
+    metricInteraction === "Click" ||
+    pathRootsMatchInteraction(roots, "Form") ||
+    pathRootsMatchInteraction(roots, "Click")
+  )
+}
+
+function matchesInputHealMetric(
+  metricInteraction: string,
+  roots: Set<string>,
+  triggers: Set<string>
+): boolean {
+  if (!INPUT_FORM_TRIGGERS.some((trigger) => triggers.has(trigger))) return false
+  return metricInteraction === "Form" || pathRootsMatchInteraction(roots, "Form")
+}
+
+function matchesInteractionTriggers(
+  rowInteraction: string,
+  triggers: Set<string>
+): boolean {
+  const allowedTriggers = getInteractionTriggerTypesMap()[rowInteraction]
+  if (!allowedTriggers || allowedTriggers.size === 0) return false
+  for (const trigger of allowedTriggers) {
+    if (triggers.has(trigger)) return true
+  }
+  return false
+}
+
 /** Match audit heal rows to Define Goals metrics using scenario + trigger metadata. */
 export function healRowMatchesMetricSpec(metric: GoalMetricSpec, row: HealScenarioRow): boolean {
   const scenarioId = String(row.scenario_id ?? "").trim().toLowerCase()
   if (!scenarioId) return false
 
   if (getLaunchInfrastructureScenarioIds().has(scenarioId)) {
-    // 404 infrastructure must not bind to CTA/campaign pageload metrics.
-    if (scenarioId === "page404_error_tagging" || scenarioId === "gtm_error_detection") {
-      const roots = collectMetricDataLayerPathRoots(metric)
-      if (
-        roots.has("internalcampaign") ||
-        roots.has("clickinteraction") ||
-        roots.has("form")
-      ) {
-        return false
-      }
-    }
-    return metric.hasPageloadTrigger === true || metricTriggerTypes(metric).has(PAGELOAD_CANONICAL)
+    return matchesPageloadInfrastructureMetric(metric, scenarioId)
   }
 
-  if (scenarioId === "page404_error_tagging" || scenarioId === "gtm_error_detection") {
-    const roots = collectMetricDataLayerPathRoots(metric)
-    if (
-      roots.has("internalcampaign") ||
-      roots.has("clickinteraction") ||
-      roots.has("form")
-    ) {
-      return false
-    }
-    return metric.hasPageloadTrigger === true || metricTriggerTypes(metric).has(PAGELOAD_CANONICAL)
+  if (PAGE404_SCENARIO_IDS.has(scenarioId)) {
+    return matchesPageloadInfrastructureMetric(metric, scenarioId)
   }
 
   if (isFormTrackingScenarioId(scenarioId)) {
@@ -273,44 +334,18 @@ export function healRowMatchesMetricSpec(metric: GoalMetricSpec, row: HealScenar
 
   // Auth family: Authentication→Form rows must also match Launch clickInteraction (Click)
   // and GTM form_id click metrics.
-  if (isAuthHealRow(row)) {
-    if (
-      triggers.has("click") &&
-      (metricInteraction === "Form" ||
-        metricInteraction === "Click" ||
-        pathRootsMatchInteraction(roots, "Form") ||
-        pathRootsMatchInteraction(roots, "Click"))
-    ) {
-      return true
-    }
-  }
-
-  // Input family: Input→Form rows match Form metrics with change/focus.
-  if (isInputHealRow(row)) {
-    if (
-      (triggers.has("change") ||
-        triggers.has("focus") ||
-        triggers.has("blur") ||
-        triggers.has("submit")) &&
-      (metricInteraction === "Form" || pathRootsMatchInteraction(roots, "Form"))
-    ) {
-      return true
-    }
-  }
-
-  if (rowInteraction !== metricInteraction) return false
-
-  if (roots.size > 0 && pathRootsMatchInteraction(roots, rowInteraction)) {
+  if (isAuthHealRow(row) && matchesAuthHealMetric(metricInteraction, roots, triggers)) {
     return true
   }
 
-  const allowedTriggers = getInteractionTriggerTypesMap()[rowInteraction]
-  if (!allowedTriggers || allowedTriggers.size === 0) return false
-
-  for (const trigger of allowedTriggers) {
-    if (triggers.has(trigger)) return true
+  // Input family: Input→Form rows match Form metrics with change/focus.
+  if (isInputHealRow(row) && matchesInputHealMetric(metricInteraction, roots, triggers)) {
+    return true
   }
-  return false
+
+  if (rowInteraction !== metricInteraction) return false
+  if (roots.size > 0 && pathRootsMatchInteraction(roots, rowInteraction)) return true
+  return matchesInteractionTriggers(rowInteraction, triggers)
 }
 
 function healMetricMatchScore(metric: GoalMetricSpec, row: HealScenarioRow): number | null {

@@ -9,6 +9,9 @@ from __future__ import annotations
 
 from typing import Iterable, List, Optional, Set
 
+
+LABEL_ADOBE_LAUNCH = "Adobe Launch"
+
 # Canonical display keys returned by platforms_for_user_display.
 DISPLAY_AEP = "aep"
 DISPLAY_LAUNCH = "launch"
@@ -27,17 +30,17 @@ _GTM_INTERNAL = frozenset({"gtm", "google_tag_manager"})
 
 PLATFORM_DISPLAY_LABELS = {
     DISPLAY_AEP: "AEP",
-    DISPLAY_LAUNCH: "Adobe Launch",
+    DISPLAY_LAUNCH: LABEL_ADOBE_LAUNCH,
     DISPLAY_GTM: "GTM",
     "aep_websdk": "AEP",
-    "adobe_launch": "Adobe Launch",
+    "adobe_launch": LABEL_ADOBE_LAUNCH,
     "adobe_dtm": "Adobe DTM",
 }
 
 _PARSER_PLATFORM_LABELS = {
     "aep": "AEP",
     "gtm": "GTM",
-    "launch": "Adobe Launch",
+    "launch": LABEL_ADOBE_LAUNCH,
 }
 
 

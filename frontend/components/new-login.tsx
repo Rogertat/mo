@@ -156,6 +156,507 @@ const LEFT_PANEL_FOOTER_LOGOS = [
 
 const SHOW_COMPLIANCE_FOOTER = import.meta.env.VITE_SHOW_COMPLIANCE_FOOTER === 'true';
 
+async function completeSsoLogin(options: {
+  token: string
+  navigate: (path: string, opts?: { replace?: boolean }) => void
+  setSubmitError: (msg: string) => void
+  setIsProcessingSSO: (v: boolean) => void
+}): Promise<void> {
+  const { token, navigate, setSubmitError, setIsProcessingSSO } = options
+  try {
+    setIsProcessingSSO(true)
+    sessionStorage.setItem("session_token", token)
+
+    const response = await fetch(joinApiPath(getApiUrl(), "/sso/verify"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
+    })
+
+    if (!response.ok) {
+      failSsoLogin(navigate, setSubmitError, setIsProcessingSSO, "SSO authentication failed. Please try again.")
+      return
+    }
+
+    const userData = await response.json()
+    const accessToken = userData?.access_token
+    if (!accessToken || typeof accessToken !== "string") {
+      failSsoLogin(
+        navigate,
+        setSubmitError,
+        setIsProcessingSSO,
+        "SSO login did not return an access token. The server must issue a JWT for API calls."
+      )
+      return
+    }
+    persistAuthSession({
+      access_token: accessToken,
+      user: {
+        id: userData.id,
+        name: userData.name,
+        email: userData.email,
+        role: userData.role,
+        allowed_domain: userData.allowed_domain,
+      },
+    })
+
+    setTimeout(() => {
+      navigate("/", { replace: true })
+    }, 100)
+  } catch {
+    failSsoLogin(navigate, setSubmitError, setIsProcessingSSO, "SSO authentication error. Please try again.")
+  }
+}
+
+function failSsoLogin(
+  navigate: (path: string, opts?: { replace?: boolean }) => void,
+  setSubmitError: (msg: string) => void,
+  setIsProcessingSSO: (v: boolean) => void,
+  message: string
+): void {
+  sessionStorage.removeItem("session_token")
+  setSubmitError(message)
+  setIsProcessingSSO(false)
+  navigate("/login", { replace: true })
+}
+
+type SsoProvider = {
+  id: string
+  name: string
+  display_name: string
+  protocol: string
+  is_active: boolean
+  is_default: boolean
+  is_connected: boolean
+  login_url: string | null
+}
+
+function ssoProviderDisabled(provider: SsoProvider, loadingSSOCheck: boolean): boolean {
+  if (loadingSSOCheck) return true
+  if (!provider.is_active || !provider.is_connected) return true
+  if (provider.protocol !== "SAML" && !provider.login_url) return true
+  return false
+}
+
+function ssoProviderTitle(provider: SsoProvider): string {
+  if (!provider.is_active) return "SSO provider is disabled"
+  if (!provider.is_connected) return "SSO provider is not connected"
+  return ""
+}
+
+function SsoProviderButtons(props: {
+  loadingSSOCheck: boolean
+  ssoProviders: SsoProvider[]
+  onProviderClick: (provider: SsoProvider) => void
+  onOtpClick: () => void
+}) {
+  const { loadingSSOCheck, ssoProviders, onProviderClick, onOtpClick } = props
+  const buttonStyle: React.CSSProperties = {
+    fontFamily: "Inter, sans-serif",
+    backgroundColor: "#FFFFFF",
+    color: "#0D0D0D",
+    fontSize: "14.4px",
+    fontWeight: 500,
+    width: "400px",
+    height: "46.93px",
+    padding: "12px 24px",
+  }
+  const buttonClass =
+    "inline-flex items-center justify-center whitespace-nowrap rounded-xl border border-[#E5E7EB] ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827] focus-visible:ring-offset-0 disabled:pointer-events-none disabled:opacity-70"
+
+  return (
+    <div className="mt-3 space-y-2">
+      {loadingSSOCheck ? (
+        <button type="button" disabled className={buttonClass} style={buttonStyle}>
+          <div className="flex items-center space-x-2" role="status">
+            <div className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true" />
+            <span>Checking SSO...</span>
+          </div>
+        </button>
+      ) : null}
+      {!loadingSSOCheck &&
+        ssoProviders.length > 0 &&
+        ssoProviders.map((p) => (
+          <button
+            key={p.id || p.name}
+            type="button"
+            onClick={() => onProviderClick(p)}
+            disabled={ssoProviderDisabled(p, false)}
+            className={buttonClass}
+            style={buttonStyle}
+            title={ssoProviderTitle(p)}
+          >
+            <Building2 className="mr-2 h-5 w-5 text-[#16A34A]" />
+            Sign in with SSO
+          </button>
+        ))}
+      {!loadingSSOCheck && ssoProviders.length === 0 ? (
+        <button
+          type="button"
+          onClick={() => {
+            window.location.href = getSSOUrlInline()
+          }}
+          className={buttonClass}
+          style={buttonStyle}
+          title="Sign in with your organization's SSO"
+        >
+          <Building2 className="mr-2 h-5 w-5 text-[#16A34A]" />
+          Sign in with SSO
+        </button>
+      ) : null}
+      <button
+        type="button"
+        onClick={onOtpClick}
+        className="inline-flex items-center justify-center whitespace-nowrap rounded-xl border border-[#E5E7EB] ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827] focus-visible:ring-offset-0"
+        style={buttonStyle}
+        title="Login for non-admin users with OTP"
+      >
+        Demo User Login OTP
+      </button>
+    </div>
+  )
+}
+
+async function fetchSsoProvidersList(): Promise<SsoProvider[]> {
+  const providersUrl = joinApiPath(getApiUrl(), "/public/sso/providers")
+  const providersResp = await fetch(providersUrl, {
+    priority: "low" as any,
+  })
+  if (!providersResp.ok) return []
+  const providersData = await providersResp.json()
+  if (providersData && providersData.success && Array.isArray(providersData.providers)) {
+    return providersData.providers
+  }
+  return []
+}
+
+function scheduleIdle(fn: () => void, timeoutMs: number): () => void {
+  if ("requestIdleCallback" in window) {
+    const idleId = requestIdleCallback(fn, { timeout: timeoutMs })
+    return () => cancelIdleCallback(idleId)
+  }
+  const timeoutId = setTimeout(fn, timeoutMs)
+  return () => clearTimeout(timeoutId)
+}
+
+function OtpLoginModal(props: {
+  open: boolean
+  otpStep: "email" | "verify"
+  otpEmail: string
+  otpCode: string
+  otpError: string
+  otpLoading: boolean
+  onClose: () => void
+  onEmailChange: (value: string) => void
+  onCodeChange: (value: string) => void
+  onSendOtp: () => void
+  onVerifyOtp: () => void
+}) {
+  const {
+    open,
+    otpStep,
+    otpEmail,
+    otpCode,
+    otpError,
+    otpLoading,
+    onClose,
+    onEmailChange,
+    onCodeChange,
+    onSendOtp,
+    onVerifyOtp,
+  } = props
+  if (!open) return null
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+      <div className="w-full max-w-md bg-white rounded-xl p-5 shadow-xl">
+        <h3 className="text-lg font-semibold mb-2">Demo User Login OTP</h3>
+
+        {otpStep === "email" ? (
+          <>
+            <p className="text-sm text-gray-600 mb-3">Enter your registered email address.</p>
+            <input
+              type="email"
+              name="demo_otp_email"
+              autoComplete="off"
+              className="w-full border rounded-lg p-3"
+              placeholder="you@company.com"
+              value={otpEmail}
+              onChange={(e) => onEmailChange(e.target.value)}
+              disabled={otpLoading}
+            />
+          </>
+        ) : null}
+
+        {otpStep === "verify" ? (
+          <>
+            <p className="text-sm text-gray-600 mb-3">
+              Enter the 6-digit OTP sent to <span className="font-medium">{otpEmail}</span>.
+            </p>
+            <div className="rounded-md border border-green-200 bg-green-50 text-green-700 text-sm px-3 py-2 mb-3">
+              OTP sent successfully.
+            </div>
+            <input
+              type="text"
+              className="w-full border rounded-lg p-3"
+              placeholder="Enter OTP"
+              value={otpCode}
+              onChange={(e) => onCodeChange(e.target.value.replace(/\D/g, "").slice(0, 6))}
+              disabled={otpLoading}
+              autoFocus
+              inputMode="numeric"
+              autoComplete="one-time-code"
+            />
+          </>
+        ) : null}
+
+        {otpError ? (
+          <div className="mt-3 rounded-md border border-red-200 bg-red-50 text-red-700 text-sm px-3 py-2">
+            {otpError}
+          </div>
+        ) : null}
+
+        <div className="mt-4 flex justify-end gap-2">
+          <button
+            type="button"
+            className="px-3 py-2 border rounded"
+            onClick={onClose}
+            disabled={otpLoading}
+          >
+            Cancel
+          </button>
+
+          {otpStep === "email" ? (
+            <button
+              type="button"
+              className="px-4 py-2 rounded bg-emerald-600 text-white disabled:opacity-70"
+              onClick={onSendOtp}
+              disabled={otpLoading}
+            >
+              {otpLoading ? "Sending..." : "Continue"}
+            </button>
+          ) : null}
+
+          {otpStep === "verify" ? (
+            <button
+              type="button"
+              className="px-4 py-2 rounded bg-emerald-600 text-white disabled:opacity-70"
+              onClick={onVerifyOtp}
+              disabled={otpLoading}
+            >
+              {otpLoading ? "Verifying..." : "Verify & Login"}
+            </button>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+async function submitPasswordLogin(options: {
+  email: string
+  password: string
+  persistAuthSessionForLogin: (authResponse: unknown) => void
+  navigate: (path: string) => void
+  setSubmitError: (msg: string) => void
+  setIsSubmitting: (v: boolean) => void
+}): Promise<void> {
+  const {
+    email,
+    password,
+    persistAuthSessionForLogin,
+    navigate,
+    setSubmitError,
+    setIsSubmitting,
+  } = options
+  setIsSubmitting(true)
+  setSubmitError("")
+  try {
+    const response = await fetch(joinApiPath(getApiUrl(), "/login"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    })
+    if (response.ok) {
+      const authResponse = await response.json()
+      persistAuthSessionForLogin(authResponse)
+      navigate("/")
+      return
+    }
+    const errorData = await response.json().catch(() => ({}))
+    setSubmitError((errorData as { detail?: string }).detail ?? "Invalid email or password")
+  } catch {
+    setSubmitError("Login failed. Please try again.")
+  } finally {
+    setIsSubmitting(false)
+  }
+}
+
+async function sendDemoOtp(options: {
+  otpEmail: string
+  setOtpError: (msg: string) => void
+  setOtpLoading: (v: boolean) => void
+  setOtpStep: (step: "email" | "verify") => void
+  setOtpCode: (code: string) => void
+}): Promise<void> {
+  const { otpEmail, setOtpError, setOtpLoading, setOtpStep, setOtpCode } = options
+  const email = otpEmail.trim().toLowerCase()
+  const validation = validateEmailInline(email)
+  if (!validation.isValid) {
+    setOtpError(validation.message ?? "Please enter a valid email address")
+    return
+  }
+  setOtpError("")
+  setOtpLoading(true)
+  try {
+    const response = await fetch(joinApiPath(getApiUrl(), "/login/send-otp"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    })
+    const result = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error((result as { detail?: string })?.detail ?? "Failed to send OTP")
+    setOtpStep("verify")
+    setOtpCode("")
+    setOtpError("")
+  } catch (error: unknown) {
+    setOtpError(error instanceof Error ? error.message : "Failed to send OTP")
+  } finally {
+    setOtpLoading(false)
+  }
+}
+
+async function verifyDemoOtp(options: {
+  otpEmail: string
+  otpCode: string
+  persistAuthSessionForLogin: (authResponse: unknown) => void
+  navigate: (path: string) => void
+  setOtpError: (msg: string) => void
+  setOtpLoading: (v: boolean) => void
+  setOtpModalOpen: (open: boolean) => void
+}): Promise<void> {
+  const {
+    otpEmail,
+    otpCode,
+    persistAuthSessionForLogin,
+    navigate,
+    setOtpError,
+    setOtpLoading,
+    setOtpModalOpen,
+  } = options
+  const email = otpEmail.trim().toLowerCase()
+  if (!/^\d{6}$/.test(otpCode.trim())) {
+    setOtpError("Please enter a valid 6-digit OTP")
+    return
+  }
+  setOtpError("")
+  setOtpLoading(true)
+  try {
+    const response = await fetch(joinApiPath(getApiUrl(), "/login/verify-otp"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, otp: otpCode.trim() }),
+    })
+    const result = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      throw new Error((result as { detail?: string })?.detail ?? "OTP verification failed")
+    }
+    persistAuthSessionForLogin(result)
+    setOtpModalOpen(false)
+    navigate("/")
+  } catch (error: unknown) {
+    setOtpError(error instanceof Error ? error.message : "OTP verification failed")
+  } finally {
+    setOtpLoading(false)
+  }
+}
+
+function LoginLeftBrandPanel(props: {
+  loginBackground: string | null | undefined
+  loginLogo: string
+  displayBrand: string
+}) {
+  const { loginBackground, loginLogo, displayBrand } = props
+  return (
+    <div
+      className="hidden lg:flex lg:w-2/5 items-center justify-center relative overflow-hidden pb-14"
+      style={{
+        backgroundImage: `url('${loginBackground || imgUrl(leftPanelBg)}')`,
+        backgroundSize: "cover",
+        backgroundPosition: "center",
+        backgroundRepeat: "no-repeat",
+      }}
+    >
+      <div
+        className="absolute top-0 right-0 w-80 h-80 pointer-events-none"
+        style={{
+          background:
+            "radial-gradient(circle at top right, rgba(34, 197, 94, 0.3) 0%, transparent 65%)",
+          filter: "blur(50px)",
+          zIndex: 1,
+        }}
+      />
+      <div
+        className="absolute bottom-0 left-0 w-80 h-80 pointer-events-none"
+        style={{
+          background:
+            "radial-gradient(circle at bottom left, rgba(34, 197, 94, 0.3) 0%, transparent 65%)",
+          filter: "blur(50px)",
+          zIndex: 1,
+        }}
+      />
+      <div className="text-center relative z-10">
+        <div className="relative z-20">
+          <div className="mb-4 mx-auto flex max-w-full justify-center px-2">
+            <img
+              src={loginLogo}
+              alt={`${displayBrand} — Digital measurement assurance`}
+              className="h-auto w-full max-w-[min(100%,22rem)] object-contain"
+              loading="eager"
+              decoding="async"
+            />
+          </div>
+        </div>
+      </div>
+      {SHOW_COMPLIANCE_FOOTER ? (
+        <div className="absolute bottom-0 left-0 right-0 z-20">
+          <div className="bg-transparent py-2">
+            <div
+              className="px-4"
+              style={{
+                fontFamily: "Inter, sans-serif",
+                fontSize: "0.7rem",
+                fontWeight: 600,
+                letterSpacing: "0.08em",
+                textTransform: "uppercase",
+                color: "rgba(26, 107, 67, 0.65)",
+                marginBottom: "10px",
+                textAlign: "center",
+              }}
+            >
+              Built on Trust, Backed by Compliance
+            </div>
+            <div className="login-left-footer-marquee px-4" aria-label="Compliance and security badges">
+              <div className="login-left-footer-marquee__track">
+                {[...LEFT_PANEL_FOOTER_LOGOS, ...LEFT_PANEL_FOOTER_LOGOS].map((logo, idx) => (
+                  <img
+                    key={`${logo.src}-${idx}`}
+                    src={logo.src}
+                    alt={logo.alt}
+                    className="h-7 w-auto shrink-0 object-contain"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 const NewLogin = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -177,16 +678,7 @@ const NewLogin = () => {
   const [otpCode, setOtpCode] = useState('');
   const [otpError, setOtpError] = useState('');
   const [otpLoading, setOtpLoading] = useState(false);
-  const [ssoProviders, setSsoProviders] = useState<Array<{
-    id: string;
-    name: string;
-    display_name: string;
-    protocol: string;
-    is_active: boolean;
-    is_default: boolean;
-    is_connected: boolean;
-    login_url: string | null;
-  }>>([]);
+  const [ssoProviders, setSsoProviders] = useState<SsoProvider[]>([]);
   const ssoSectionRef = useRef<HTMLDivElement>(null);
   const hasLoadedSSO = useRef(false);
   /** Prevents Strict Mode / stale searchParams from re-running SSO verify for the same token. */
@@ -204,54 +696,17 @@ const NewLogin = () => {
   }, [navigate]);
 
   // SSO login handler
-  const handleSSOLogin = useCallback(async (token: string) => {
-    try {
-      setIsProcessingSSO(true);
-      sessionStorage.setItem('session_token', token);
-      
-      const response = await fetch(joinApiPath(getApiUrl(), "/sso/verify"), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token })
-      });
-
-      if (response.ok) {
-        const userData = await response.json();
-        const accessToken = userData?.access_token;
-        if (!accessToken || typeof accessToken !== 'string') {
-          sessionStorage.removeItem('session_token');
-          setSubmitError('SSO login did not return an access token. The server must issue a JWT for API calls.');
-          setIsProcessingSSO(false);
-          navigate('/login', { replace: true });
-          return;
-        }
-        persistAuthSession({
-          access_token: accessToken,
-          user: {
-            id: userData.id,
-            name: userData.name,
-            email: userData.email,
-            role: userData.role,
-            allowed_domain: userData.allowed_domain,
-          },
-        });
-        
-        setTimeout(() => {
-          navigate('/', { replace: true });
-        }, 100);
-      } else {
-        sessionStorage.removeItem('session_token');
-        setSubmitError('SSO authentication failed. Please try again.');
-        setIsProcessingSSO(false);
-        navigate('/login', { replace: true });
-      }
-    } catch (error) {
-      sessionStorage.removeItem('session_token');
-      setSubmitError('SSO authentication error. Please try again.');
-      setIsProcessingSSO(false);
-      navigate('/login', { replace: true });
-    }
-  }, [navigate]);
+  const handleSSOLogin = useCallback(
+    async (token: string) => {
+      await completeSsoLogin({
+        token,
+        navigate,
+        setSubmitError,
+        setIsProcessingSSO,
+      })
+    },
+    [navigate]
+  )
 
   // Fetch SSO providers
   useEffect(() => {
@@ -266,23 +721,11 @@ const NewLogin = () => {
       
       try {
         setLoadingSSOCheck(true);
-        const providersUrl = joinApiPath(getApiUrl(), "/public/sso/providers");
-        
-        const providersResp = await fetch(providersUrl, {
-          priority: 'low' as any,
-        });
-        if (providersResp.ok && !cancelled) {
-          const providersData = await providersResp.json();
-          const providers = (providersData && providersData.success && Array.isArray(providersData.providers))
-            ? providersData.providers
-            : [];
-          if (!cancelled) {
-            setSsoProviders(providers);
-          }
-        } else if (!cancelled) {
-          setSsoProviders([]);
+        const providers = await fetchSsoProvidersList();
+        if (!cancelled) {
+          setSsoProviders(providers);
         }
-      } catch (error) {
+      } catch {
         if (!cancelled) {
           setSsoProviders([]);
         }
@@ -299,11 +742,7 @@ const NewLogin = () => {
           (entries) => {
             entries.forEach((entry) => {
               if (entry.isIntersecting && !cancelled && !hasLoadedSSO.current) {
-                if ('requestIdleCallback' in window) {
-                  requestIdleCallback(loadSSOProviders, { timeout: 2000 });
-                } else {
-                  setTimeout(loadSSOProviders, 1500);
-                }
+                scheduleIdle(loadSSOProviders, 2000);
                 observer?.disconnect();
               }
             });
@@ -311,30 +750,17 @@ const NewLogin = () => {
           { rootMargin: '50px' }
         );
         observer.observe(ssoSectionRef.current);
-      } else {
-        if ('requestIdleCallback' in window) {
-          requestIdleCallback(loadSSOProviders, { timeout: 2000 });
-        } else {
-          setTimeout(loadSSOProviders, 2000);
-        }
+        return;
       }
+      scheduleIdle(loadSSOProviders, 2000);
     };
 
-    if ('requestIdleCallback' in window) {
-      const idleId = requestIdleCallback(checkAndObserve, { timeout: 1000 });
-      return () => {
-        cancelled = true;
-        cancelIdleCallback(idleId);
-        observer?.disconnect();
-      };
-    } else {
-      const timeoutId = setTimeout(checkAndObserve, 300);
-      return () => {
-        cancelled = true;
-        clearTimeout(timeoutId);
-        observer?.disconnect();
-      };
-    }
+    const cancelSchedule = scheduleIdle(checkAndObserve, 1000);
+    return () => {
+      cancelled = true;
+      cancelSchedule();
+      observer?.disconnect();
+    };
   }, []);
 
   // Handle SSO redirect
@@ -359,10 +785,9 @@ const NewLogin = () => {
     }
   }, [searchParams, isProcessingSSO, handleSSOLogin, navigate]);
 
-  const handleSSOButtonClick = useCallback((provider: typeof ssoProviders[0]) => {
+  const handleSSOButtonClick = useCallback((provider: SsoProvider) => {
     const url = (provider.protocol === 'SAML') ? getSSOUrlInline() : (provider.login_url || getSSOUrlInline());
-    const disabled = loadingSSOCheck || !provider.is_active || !provider.is_connected || (provider.protocol !== 'SAML' && !provider.login_url);
-    if (disabled) return;
+    if (ssoProviderDisabled(provider, loadingSSOCheck)) return;
     window.location.href = url;
   }, [loadingSSOCheck]);
 
@@ -379,205 +804,60 @@ const NewLogin = () => {
   } = useLoginForm();
 
   const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!validateForm()) return;
-    
+    e.preventDefault()
+    if (!validateForm()) return
     if (!privacyPolicyAccepted) {
-      setPrivacyPolicyError('You must acknowledge the Privacy Policy to continue.');
-      return;
+      setPrivacyPolicyError("You must acknowledge the Privacy Policy to continue.")
+      return
     }
-    
-    setPrivacyPolicyError('');
-    setIsSubmitting(true);
-    setSubmitError('');
-    
-    try {
-      const response = await fetch(joinApiPath(getApiUrl(), "/login"), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          email: values.email,
-          password: values.password
-        })
-      });
-
-      if (response.ok) {
-        const authResponse = await response.json();
-        persistAuthSessionForLogin(authResponse);
-        navigate('/');
-      } else {
-        const errorData = await response.json().catch(() => ({}));
-        setSubmitError(errorData.detail ?? 'Invalid email or password');
-      }
-    } catch (error) {
-      setSubmitError('Login failed. Please try again.');
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
+    setPrivacyPolicyError("")
+    await submitPasswordLogin({
+      email: values.email,
+      password: values.password,
+      persistAuthSessionForLogin,
+      navigate,
+      setSubmitError,
+      setIsSubmitting,
+    })
+  }
 
   const openOtpLoginModal = () => {
-    setOtpModalOpen(true);
-    setOtpStep('email');
-    setOtpEmail('');
-    setOtpCode('');
-    setOtpError('');
-  };
+    setOtpModalOpen(true)
+    setOtpStep("email")
+    setOtpEmail("")
+    setOtpCode("")
+    setOtpError("")
+  }
 
   const sendOtpForDemoUser = async () => {
-    const email = otpEmail.trim().toLowerCase();
-    const validation = validateEmailInline(email);
-    if (!validation.isValid) {
-      setOtpError(validation.message ?? 'Please enter a valid email address');
-      return;
-    }
-    setOtpError('');
-    setOtpLoading(true);
-    try {
-      const response = await fetch(joinApiPath(getApiUrl(), "/login/send-otp"), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email }),
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result?.detail ?? 'Failed to send OTP');
-      setOtpStep('verify');
-      setOtpCode('');
-      setOtpError('');
-    } catch (error: any) {
-      setOtpError(error?.message ?? 'Failed to send OTP');
-    } finally {
-      setOtpLoading(false);
-    }
-  };
+    await sendDemoOtp({
+      otpEmail,
+      setOtpError,
+      setOtpLoading,
+      setOtpStep,
+      setOtpCode,
+    })
+  }
 
   const verifyOtpAndLogin = async () => {
-    const email = otpEmail.trim().toLowerCase();
-    if (!/^\d{6}$/.test(otpCode.trim())) {
-      setOtpError('Please enter a valid 6-digit OTP');
-      return;
-    }
-    setOtpError('');
-    setOtpLoading(true);
-    try {
-      const response = await fetch(joinApiPath(getApiUrl(), "/login/verify-otp"), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, otp: otpCode.trim() }),
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result?.detail ?? 'OTP verification failed');
-      persistAuthSessionForLogin(result);
-      setOtpModalOpen(false);
-      navigate('/');
-    } catch (error: any) {
-      setOtpError(error?.message ?? 'OTP verification failed');
-    } finally {
-      setOtpLoading(false);
-    }
-  };
+    await verifyDemoOtp({
+      otpEmail,
+      otpCode,
+      persistAuthSessionForLogin,
+      navigate,
+      setOtpError,
+      setOtpLoading,
+      setOtpModalOpen,
+    })
+  }
 
   return (
     <div className="min-h-screen flex" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>
-      {/* Left Side - Logo & Branding */}
-      <div 
-        className="hidden lg:flex lg:w-2/5 items-center justify-center relative overflow-hidden pb-14"
-        style={{
-          backgroundImage: `url('${loginBackground || imgUrl(leftPanelBg)}')`,
-          backgroundSize: 'cover',
-          backgroundPosition: 'center',
-          backgroundRepeat: 'no-repeat'
-        }}
-      >
-        {/* Gradient overlays */}
-        <div 
-          className="absolute top-0 right-0 w-80 h-80 pointer-events-none"
-          style={{
-            background: 'radial-gradient(circle at top right, rgba(34, 197, 94, 0.3) 0%, transparent 65%)',
-            filter: 'blur(50px)',
-            zIndex: 1
-          }}
-        />
-        
-        <div 
-          className="absolute bottom-0 left-0 w-80 h-80 pointer-events-none"
-          style={{
-            background: 'radial-gradient(circle at bottom left, rgba(34, 197, 94, 0.3) 0%, transparent 65%)',
-            filter: 'blur(50px)',
-            zIndex: 1
-          }}
-        />
-
-        <div className="text-center relative z-10">
-          <div className="relative z-20">
-            {/* true measure logo */}
-            <div className="mb-4 mx-auto flex max-w-full justify-center px-2">
-              <img
-                src={loginLogo}
-                alt={`${displayBrand} — Digital measurement assurance`}
-                className="h-auto w-full max-w-[min(100%,22rem)] object-contain"
-                loading="eager"
-                decoding="async"
-              />
-            </div>
-            {/* Welcome message */}
-            <div className="mt-2 flex justify-center">
-              <p
-                style={{
-                  fontFamily: 'Inter, sans-serif',
-                  fontSize: '0.78rem',
-                  fontWeight: 500,
-                  color: 'rgb(26, 107, 67)',
-                  letterSpacing: '0.05em',
-                  textTransform: 'uppercase',
-                  maxWidth: '220px',
-                  lineHeight: 1.6,
-                  textAlign: 'center'
-                }}
-              >
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {SHOW_COMPLIANCE_FOOTER && (
-          <div className="absolute bottom-0 left-0 right-0 z-20">
-            <div className="bg-transparent py-2">
-              <div
-                className="px-4"
-                style={{
-                  fontFamily: 'Inter, sans-serif',
-                  fontSize: '0.7rem',
-                  fontWeight: 600,
-                  letterSpacing: '0.08em',
-                  textTransform: 'uppercase',
-                  color: 'rgba(26, 107, 67, 0.65)',
-                  marginBottom: '10px',
-                  textAlign: 'center'
-                }}
-              >
-                Built on Trust, Backed by Compliance
-              </div>
-              <div className="login-left-footer-marquee px-4" aria-label="Compliance and security badges">
-                <div className="login-left-footer-marquee__track">
-                  {[...LEFT_PANEL_FOOTER_LOGOS, ...LEFT_PANEL_FOOTER_LOGOS].map((logo, idx) => (
-                    <img
-                      key={`${logo.src}-${idx}`}
-                      src={logo.src}
-                      alt={logo.alt}
-                      className="h-7 w-auto shrink-0 object-contain"
-                      loading="lazy"
-                      decoding="async"
-                    />
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
+      <LoginLeftBrandPanel
+        loginBackground={loginBackground}
+        loginLogo={loginLogo}
+        displayBrand={displayBrand}
+      />
 
       {/* Right Side - Login Form */}
       <div className="w-full lg:w-3/5 flex items-center justify-center px-4 sm:px-6 lg:px-8" style={{ backgroundColor: '#ffffff' }}>
@@ -920,97 +1200,12 @@ const NewLogin = () => {
                 </div>
 
                 <div className="mt-3 space-y-2">
-                  {loadingSSOCheck ? (
-                    <button
-                      type="button"
-                      disabled
-                      className="inline-flex items-center justify-center whitespace-nowrap rounded-xl border border-[#E5E7EB] ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827] focus-visible:ring-offset-0 disabled:pointer-events-none disabled:opacity-70"
-                      style={{
-                        fontFamily: 'Inter, sans-serif',
-                        backgroundColor: '#FFFFFF',
-                        color: '#0D0D0D',
-                        fontSize: '14.4px',
-                        fontWeight: 500,
-                        width: '400px',
-                        height: '46.93px',
-                        padding: '12px 24px'
-                      }}
-                    >
-                      <div className="flex items-center space-x-2" role="status">
-                        <div className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true" />
-                        <span>Checking SSO...</span>
-                      </div>
-                    </button>
-                  ) : ssoProviders.length > 0 ? (
-                    ssoProviders.map((p) => {
-                      const disabled = !p.is_active || !p.is_connected || (p.protocol !== 'SAML' && !p.login_url);
-                      return (
-                        <button
-                          key={p.id || p.name}
-                          type="button"
-                          onClick={() => handleSSOButtonClick(p)}
-                          disabled={disabled}
-                          className="inline-flex items-center justify-center whitespace-nowrap rounded-xl border border-[#E5E7EB] ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827] focus-visible:ring-offset-0 disabled:pointer-events-none disabled:opacity-70"
-                          style={{
-                            fontFamily: 'Inter, sans-serif',
-                            backgroundColor: '#FFFFFF',
-                            color: '#0D0D0D',
-                            fontSize: '14.4px',
-                            fontWeight: 500,
-                            width: '400px',
-                            height: '46.93px',
-                            padding: '12px 24px'
-                          }}
-                          title={!p.is_active ? 'SSO provider is disabled' : (!p.is_connected ? 'SSO provider is not connected' : '')}
-                        >
-                          <Building2 className="mr-2 h-5 w-5 text-[#16A34A]" />
-                          Sign in with SSO
-                        </button>
-                      );
-                    })
-                  ) : (
-                    // Fallback behavior (legacy): show a single SSO button even when the backend returns no providers.
-                    // This keeps SSO visible in the UI as before, using the configured/default SSO URL.
-                    <button
-                      type="button"
-                      onClick={() => {
-                        window.location.href = getSSOUrlInline();
-                      }}
-                      className="inline-flex items-center justify-center whitespace-nowrap rounded-xl border border-[#E5E7EB] ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827] focus-visible:ring-offset-0 disabled:pointer-events-none disabled:opacity-70"
-                      style={{
-                        fontFamily: 'Inter, sans-serif',
-                        backgroundColor: '#FFFFFF',
-                        color: '#0D0D0D',
-                        fontSize: '14.4px',
-                        fontWeight: 500,
-                        width: '400px',
-                        height: '46.93px',
-                        padding: '12px 24px'
-                      }}
-                      title="Sign in with your organization's SSO"
-                    >
-                      <Building2 className="mr-2 h-5 w-5 text-[#16A34A]" />
-                      Sign in with SSO
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={openOtpLoginModal}
-                    className="inline-flex items-center justify-center whitespace-nowrap rounded-xl border border-[#E5E7EB] ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827] focus-visible:ring-offset-0"
-                    style={{
-                      fontFamily: 'Inter, sans-serif',
-                      backgroundColor: '#FFFFFF',
-                      color: '#0D0D0D',
-                      fontSize: '14.4px',
-                      fontWeight: 500,
-                      width: '400px',
-                      height: '46.93px',
-                      padding: '12px 24px'
-                    }}
-                    title="Login for non-admin users with OTP"
-                  >
-                    Demo User Login OTP
-                  </button>
+                  <SsoProviderButtons
+                    loadingSSOCheck={loadingSSOCheck}
+                    ssoProviders={ssoProviders}
+                    onProviderClick={handleSSOButtonClick}
+                    onOtpClick={openOtpLoginModal}
+                  />
                 </div>
               </div>
             </div>
@@ -1019,90 +1214,23 @@ const NewLogin = () => {
         </div>
       </div>
 
-      {otpModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white rounded-xl p-5 shadow-xl">
-            <h3 className="text-lg font-semibold mb-2">Demo User Login OTP</h3>
-
-            {otpStep === 'email' && (
-              <>
-                <p className="text-sm text-gray-600 mb-3">Enter your registered email address.</p>
-                <input
-                  type="email"
-                  name="demo_otp_email"
-                  autoComplete="off"
-                  className="w-full border rounded-lg p-3"
-                  placeholder="you@company.com"
-                  value={otpEmail}
-                  onChange={(e) => setOtpEmail(e.target.value)}
-                  disabled={otpLoading}
-                />
-              </>
-            )}
-
-            {otpStep === 'verify' && (
-              <>
-                <p className="text-sm text-gray-600 mb-3">
-                  Enter the 6-digit OTP sent to <span className="font-medium">{otpEmail}</span>.
-                </p>
-                <div className="rounded-md border border-green-200 bg-green-50 text-green-700 text-sm px-3 py-2 mb-3">
-                  OTP sent successfully.
-                </div>
-                <input
-                  type="text"
-                  className="w-full border rounded-lg p-3"
-                  placeholder="Enter OTP"
-                  value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  disabled={otpLoading}
-                  autoFocus
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                />
-              </>
-            )}
-
-            {otpError && (
-              <div className="mt-3 rounded-md border border-red-200 bg-red-50 text-red-700 text-sm px-3 py-2">
-                {otpError}
-              </div>
-            )}
-
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                className="px-3 py-2 border rounded"
-                onClick={() => setOtpModalOpen(false)}
-                disabled={otpLoading}
-              >
-                Cancel
-              </button>
-
-              {otpStep === 'email' && (
-                <button
-                  type="button"
-                  className="px-4 py-2 rounded bg-emerald-600 text-white disabled:opacity-70"
-                  onClick={sendOtpForDemoUser}
-                  disabled={otpLoading}
-                >
-                  {otpLoading ? 'Sending...' : 'Continue'}
-                </button>
-              )}
-
-              {otpStep === 'verify' && (
-                <button
-                  type="button"
-                  className="px-4 py-2 rounded bg-emerald-600 text-white disabled:opacity-70"
-                  onClick={verifyOtpAndLogin}
-                  disabled={otpLoading}
-                >
-                  {otpLoading ? 'Verifying...' : 'Verify & Login'}
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      <OtpLoginModal
+        open={otpModalOpen}
+        otpStep={otpStep}
+        otpEmail={otpEmail}
+        otpCode={otpCode}
+        otpError={otpError}
+        otpLoading={otpLoading}
+        onClose={() => setOtpModalOpen(false)}
+        onEmailChange={setOtpEmail}
+        onCodeChange={setOtpCode}
+        onSendOtp={() => {
+          void sendOtpForDemoUser()
+        }}
+        onVerifyOtp={() => {
+          void verifyOtpAndLogin()
+        }}
+      />
     </div>
   );
 };

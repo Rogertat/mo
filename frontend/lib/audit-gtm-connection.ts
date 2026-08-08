@@ -205,7 +205,7 @@ export function consumeGtmOAuthAuditReturnUrl(): string | null {
   try {
     const raw = sessionStorage.getItem(GTM_OAUTH_RETURN_AUDIT_URL_KEY)
     sessionStorage.removeItem(GTM_OAUTH_RETURN_AUDIT_URL_KEY)
-    return raw?.trim() || null
+    return raw?.trim() ? raw.trim() : null
   } catch {
     return null
   }
@@ -214,7 +214,7 @@ export function consumeGtmOAuthAuditReturnUrl(): string | null {
 export function peekGtmOAuthAuditReturnUrl(): string | null {
   try {
     const raw = sessionStorage.getItem(GTM_OAUTH_RETURN_AUDIT_URL_KEY)
-    return raw?.trim() || null
+    return raw?.trim() ? raw.trim() : null
   } catch {
     return null
   }

@@ -322,16 +322,18 @@ export function AnalyticsPresenceAudit({ projectId, projectName }: AnalyticsPres
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {loading ? (
+          {loading && (
             <div className="flex items-center justify-center py-8">
               <RefreshCw className="h-6 w-6 animate-spin mr-2" />
               Loading audits...
             </div>
-          ) : audits.length === 0 ? (
+          )}
+          {!loading && audits.length === 0 && (
             <div className="text-center py-8 text-gray-500">
               No audits found. Run your first audit above.
             </div>
-          ) : (
+          )}
+          {!loading && audits.length > 0 && (
             <Table>
               <TableHeader>
                 <TableRow>

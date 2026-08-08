@@ -12,6 +12,9 @@ from typing import Generator
 from datetime import datetime
 from dotenv import load_dotenv
 
+
+MSG_FULL_STACK_TRACE = "📋 Full stack trace:"
+
 # Set up logging
 logger = logging.getLogger(__name__)
 
@@ -125,7 +128,7 @@ try:
     
 except Exception as e:
     logger.error(f"❌ Error creating database engine: {str(e)}")
-    logger.error("📋 Full stack trace:")
+    logger.error(MSG_FULL_STACK_TRACE)
     logger.error(traceback.format_exc())
     raise
 
@@ -160,7 +163,7 @@ class DatabaseSessionManager:
                     raise
             except Exception as e:
                 logger.error(f"❌ Unexpected database error: {str(e)}")
-                logger.error("📋 Full stack trace:")
+                logger.error(MSG_FULL_STACK_TRACE)
                 logger.error(traceback.format_exc())
                 raise
     
@@ -221,7 +224,7 @@ def get_db_with_retry(max_retries=3, retry_delay=1):
                 raise
         except Exception as e:
             logger.error(f"❌ Unexpected database error: {str(e)}")
-            logger.error("📋 Full stack trace:")
+            logger.error(MSG_FULL_STACK_TRACE)
             logger.error(traceback.format_exc())
             raise
 
@@ -579,7 +582,7 @@ def test_connection():
         
     except Exception as e:
         logger.error(f"❌ Connection test failed: {str(e)}")
-        logger.error("📋 Full stack trace:")
+        logger.error(MSG_FULL_STACK_TRACE)
         logger.error(traceback.format_exc())
         return False
 

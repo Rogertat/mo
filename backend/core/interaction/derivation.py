@@ -9,7 +9,10 @@ from __future__ import annotations
 import re
 from typing import Optional, Tuple
 
-COARSE_PRECEDENCE = ("Form", "Search", "Video", "Scroll", "Click", "Hover", "Page Load")
+
+LABEL_PAGE_LOAD = "Page Load"
+
+COARSE_PRECEDENCE = ("Form", "Search", "Video", "Scroll", "Click", "Hover", LABEL_PAGE_LOAD)
 
 # Scenario id prefixes → interaction_filter_key (prefix match only).
 SCENARIO_FILTER_HINTS: Tuple[Tuple[str, str], ...] = (
@@ -47,7 +50,7 @@ _FILTER_KEY_TO_COARSE = {
     "click_phone": "Click",
     "click_whatsapp": "Click",
     "click_to_top": "Click",
-    "page_load": "Page Load",
+    "page_load": LABEL_PAGE_LOAD,
 }
 
 COARSE_TO_FILTER_KEY = {
@@ -57,7 +60,7 @@ COARSE_TO_FILTER_KEY = {
     "Scroll": "scroll",
     "Click": "cta",
     "Hover": "hover",
-    "Page Load": "page_load",
+    LABEL_PAGE_LOAD: "page_load",
 }
 
 COARSE_TO_TIMELINE_TYPE = {
@@ -67,7 +70,7 @@ COARSE_TO_TIMELINE_TYPE = {
     "Scroll": "scroll",
     "Click": "cta_click",
     "Hover": "hover",
-    "Page Load": "page_load",
+    LABEL_PAGE_LOAD: "page_load",
 }
 
 _TOKEN_SPLIT_RE = re.compile(r"[\s\"'./\\|:_+\-–,;()\[\]{}]+")
@@ -138,11 +141,11 @@ def derive_coarse_interaction(
         return "Hover"
 
     if _has_any_token(category_l, frozenset({"pageload"})) or "page load" in category_l:
-        return "Page Load"
+        return LABEL_PAGE_LOAD
     if "page_load" in scenario_l or "page_view" in scenario_l:
-        return "Page Load"
+        return LABEL_PAGE_LOAD
 
-    return "Page Load"
+    return LABEL_PAGE_LOAD
 
 
 def coarse_to_timeline_type(coarse: str) -> str:

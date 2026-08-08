@@ -9,6 +9,9 @@ from core.platform.gtm.ga4_collect_utils import (
 )
 
 
+
+SEARCH_KEYWORD = "search.keyword"
+
 def to_ga4_param_name(value: str) -> str:
     """
     Convert a label into a GA4-ish param key (camelCase).
@@ -64,7 +67,7 @@ def _normalize_datalayer_path(raw_path: Optional[str], *, dimension_name: str = 
         if "validation error" in dim_lower:
             return "form.validationError"
         if dim_lower in ("keyword", "search keyword"):
-            return "search.keyword"
+            return SEARCH_KEYWORD
         if dim_lower in ("page name", "pagename"):
             return "pageInfo.name"
         return None
@@ -72,9 +75,9 @@ def _normalize_datalayer_path(raw_path: Optional[str], *, dimension_name: str = 
     # Normalize old "searches.*" payloads to canonical search.keyword
     pl = p.lower()
     if pl.startswith("searches."):
-        return "search.keyword"
+        return SEARCH_KEYWORD
     if pl in ("searches.withresult", "searches.withoutresult", "searches.resultclick"):
-        return "search.keyword"
+        return SEARCH_KEYWORD
 
     if dim_lower in ("page name", "pagename") and pl in {
         "page.pagename",

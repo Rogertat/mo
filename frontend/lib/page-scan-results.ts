@@ -304,8 +304,9 @@ export function readPageScanVerificationSummary(
     audit?.evidence_summary?.exact_validation_run === true
   const passRaw =
     coverage?.exact_validation_pass ?? audit?.evidence_summary?.exact_validation_pass
-  const exactValidationPass =
-    passRaw === true ? true : passRaw === false ? false : null
+  let exactValidationPass: boolean | null = null
+  if (passRaw === true) exactValidationPass = true
+  else if (passRaw === false) exactValidationPass = false
   const pageRows = readPageScanPageRows(audit)
   const declared =
     readCoverageNumber(coverage, "urls_declared") ??

@@ -73,21 +73,34 @@ export function collectHealHistoryEntries(
   const seenImplementationIds = new Set<string>()
 
   for (const config of autotagConfigurations(res)) {
-    const schema = parseAutotagSchemaRecord(config.auto_tag_schema_details)
-    if (!schema) continue
-    const history = schema[historyKey]
-    if (!Array.isArray(history)) continue
-
-    for (const item of history) {
-      if (!item || typeof item !== "object") continue
-      const implementationId = asString((item as { implementation_id?: string }).implementation_id)
-      if (implementationId && seenImplementationIds.has(implementationId)) continue
-      if (implementationId) seenImplementationIds.add(implementationId)
-      merged.push(item)
-    }
+    appendUniqueHealHistoryItems(
+      merged,
+      seenImplementationIds,
+      parseAutotagSchemaRecord(config.auto_tag_schema_details),
+      historyKey
+    )
   }
 
   return merged
+}
+
+function appendUniqueHealHistoryItems(
+  merged: unknown[],
+  seenImplementationIds: Set<string>,
+  schema: Record<string, unknown> | null,
+  historyKey: HealHistorySchemaKey
+): void {
+  if (!schema) return
+  const history = schema[historyKey]
+  if (!Array.isArray(history)) return
+
+  for (const item of history) {
+    if (!item || typeof item !== "object") continue
+    const implementationId = asString((item as { implementation_id?: string }).implementation_id)
+    if (implementationId && seenImplementationIds.has(implementationId)) continue
+    if (implementationId) seenImplementationIds.add(implementationId)
+    merged.push(item)
+  }
 }
 
 export function isAdobeLaunchConfigurationSaved(res: unknown): boolean {

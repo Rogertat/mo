@@ -70,28 +70,32 @@ function FormSection({
   );
 }
 
+function parseReactorPropertyItem(item: unknown): AdobeReactorPropertyRow | null {
+  if (!item || typeof item !== "object") return null;
+  const o = item as {
+    id?: unknown;
+    attributes?: { name?: unknown; domains?: unknown };
+  };
+  const id = asString(o.id);
+  const name = asString(o.attributes?.name);
+  if (!id || !name) return null;
+  const domRaw = o.attributes?.domains;
+  const domains = Array.isArray(domRaw)
+    ? domRaw.map((d) => asString(d)).filter(Boolean)
+    : undefined;
+  return domains?.length ? { id, name, domains } : { id, name };
+}
+
 function parseReactorPropertiesData(rawData: unknown): AdobeReactorPropertyRow[] {
-  const items: unknown[] = Array.isArray(rawData)
-    ? rawData
-    : rawData && typeof rawData === "object" && rawData !== null && "id" in rawData
-      ? [rawData]
-      : [];
-  const rows: AdobeReactorPropertyRow[] = [];
-  for (const item of items) {
-    if (!item || typeof item !== "object") continue;
-    const o = item as {
-      id?: unknown;
-      attributes?: { name?: unknown; domains?: unknown };
-    };
-    const id = asString(o.id);
-    const name = asString(o.attributes?.name);
-    const domRaw = o.attributes?.domains;
-    const domains = Array.isArray(domRaw)
-      ? domRaw.map((d) => asString(d)).filter(Boolean)
-      : undefined;
-    if (!id || !name) continue;
-    rows.push(domains?.length ? { id, name, domains } : { id, name });
+  let items: unknown[] = [];
+  if (Array.isArray(rawData)) {
+    items = rawData;
+  } else if (rawData && typeof rawData === "object" && rawData !== null && "id" in rawData) {
+    items = [rawData];
   }
+  const rows = items
+    .map(parseReactorPropertyItem)
+    .filter((row): row is AdobeReactorPropertyRow => row != null);
   rows.sort((a, b) => a.name.localeCompare(b.name));
   return rows;
 }
@@ -110,6 +114,145 @@ function isFullyConfigured(restored: ReturnType<typeof normalizeInitialSchema>) 
       restored.publish_environment_id &&
       restored.datastream_id
   );
+}
+
+function aepWizardStepCopy(
+  step: AepWizardStep,
+  saveMode: "project" | "integration"
+): { title: string; description: string } {
+  if (step === 1) {
+    return {
+      title: "IMS credentials",
+      description: "Enter your Adobe I/O credentials to authenticate with IMS.",
+    }
+  }
+  if (step === 2) {
+    return {
+      title: "Launch property & AEP",
+      description:
+        saveMode === "integration"
+          ? "Choose organization, Launch property, sandbox, publish environment, and datastream."
+          : "Choose organization, Launch property, sandbox, publish environment, and datastream for this project.",
+    }
+  }
+  if (saveMode === "integration") {
+    return {
+      title: "Review & save",
+      description:
+        "Confirm your selections. Saving stores credentials and runs AEP cloud setup (schema, dataset, datastream) for all projects.",
+    }
+  }
+  return {
+    title: "Review & save",
+    description: "Confirm your selections. Saving will provision schema and dataset in AEP.",
+  }
+}
+
+function toastAepRequired(title: string, description: string): void {
+  toast({ title, description, variant: "destructive" });
+}
+
+function validateAepStep2Selections(input: {
+  sandbox: string;
+  environmentId: string;
+  datastreamId: string;
+}): boolean {
+  if (!input.sandbox.trim()) {
+    toastAepRequired("Sandbox required", "Enter your AEP sandbox name to continue.");
+    return false;
+  }
+  if (!input.environmentId.trim()) {
+    toastAepRequired("Environment required", "Select a publish environment to continue.");
+    return false;
+  }
+  if (!input.datastreamId.trim()) {
+    toastAepRequired("Datastream required", "Select a datastream to continue.");
+    return false;
+  }
+  return true;
+}
+
+async function saveAepIntegrationConfig(input: {
+  onIntegrationConnect?: (credentials: Record<string, string>) => Promise<void>;
+  clientId: string;
+  clientSecret: string;
+  organizationId: string;
+  companyId: string;
+  selectedPropertyId: string;
+  propertyName: string;
+  propertyMode: "existing" | "new";
+  domain: string;
+  selectedSandbox: string;
+  selectedEnvironmentId: string;
+  selectedDatastreamId: string;
+  scope: string;
+  setConfigSaved: (saved: boolean) => void;
+}): Promise<void> {
+  if (!input.onIntegrationConnect) {
+    throw new Error("Integration connect handler is not configured.");
+  }
+  await input.onIntegrationConnect({
+    clientId: input.clientId.trim(),
+    clientSecret: input.clientSecret.trim(),
+    organizationId: input.organizationId.trim(),
+    companyId: input.companyId.trim(),
+    propertyId: input.selectedPropertyId.trim(),
+    propertyName: input.propertyName.trim(),
+    propertyMode: input.propertyMode,
+    domain: input.domain.trim(),
+    xSandboxName: input.selectedSandbox.trim(),
+    publishEnvironmentId: input.selectedEnvironmentId.trim(),
+    datastreamId: input.selectedDatastreamId.trim(),
+    scope: input.scope.trim(),
+  });
+  input.setConfigSaved(true);
+  toast({
+    title: "AEP connected",
+    description:
+      "Credentials saved and AEP cloud setup completed (schema, dataset, datastream).",
+  });
+}
+
+async function saveAepProjectConfig(input: {
+  projectId: number;
+  projectName: string;
+  schemaDetails: Record<string, unknown>;
+  setConfigSaved: (saved: boolean) => void;
+  onConfigurationSaved?: () => void;
+}): Promise<void> {
+  const projectDetailsStr = sessionStorage.getItem("project_complete_details");
+  const projectDetails = projectDetailsStr ? JSON.parse(projectDetailsStr) : {};
+  const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/configure`, {
+    method: "POST",
+    headers: getAuthRequestHeaders(),
+    body: JSON.stringify({
+      project_id: input.projectId,
+      auto_tag_schema_details: {
+        project_id: input.projectId,
+        project_name: input.projectName,
+        created_at: new Date().toISOString(),
+        ...input.schemaDetails,
+      },
+      auto_tag_project_details: projectDetails,
+    }),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = (result as { detail?: unknown })?.detail;
+    throw new Error(typeof detail === "string" ? detail : "Failed to save configuration");
+  }
+  input.setConfigSaved(true);
+  input.onConfigurationSaved?.();
+  toast({
+    title: "Configuration saved",
+    description: "AEP Web SDK configuration is ready for Auto Heal.",
+  });
+  if ((result as { aep_provisioning?: { schema_id?: string } })?.aep_provisioning?.schema_id) {
+    toast({
+      title: "AEP resources provisioned",
+      description: "Schema and dataset are ready in your sandbox.",
+    });
+  }
 }
 
 export type AepConfigureWizardProps = {
@@ -175,7 +318,7 @@ export function AepConfigureWizard({
 
   const [clientId, setClientId] = useState(asString(restored.client_id));
   const [clientSecret, setClientSecret] = useState(asString(restored.client_secret));
-  const [scope, setScope] = useState(String(restored.scope || DEFAULT_SCOPE));
+  const [scope, setScope] = useState(String(restored.scope ?? DEFAULT_SCOPE));
   const [token, setToken] = useState<string | null>(
     restored.access_token ? asString(restored.access_token) : null
   );
@@ -553,15 +696,51 @@ export function AepConfigureWizard({
     }
   };
 
+  const createNewAepProperty = async (): Promise<{
+    environmentId: string;
+    datastreamId: string;
+  } | null> => {
+    if (!propertyName.trim() || !domain.trim()) {
+      toastAepRequired("Property details required", "Enter property name and domain.");
+      return null;
+    }
+    setIsBusy(true);
+    try {
+      const created = await createReactorProperty({
+        company_id: companyId.trim(),
+        access_token: token ?? "",
+        api_key: clientId.trim(),
+        ims_org: organizationId.trim(),
+        name: propertyName.trim(),
+        domains: [domain.trim()],
+        platform: "web",
+      });
+      if (!created.property_id) throw new Error("Adobe did not return a property id.");
+      setSelectedPropertyId(created.property_id);
+      datastreamManualRef.current = false;
+      lastAutoSelectKeyRef.current = "";
+      const refreshed = await refreshPropertyAepSelections(created.property_id, {
+        forceDatastream: true,
+      });
+      toast({ title: "Property created", description: "Launch property is ready." });
+      return refreshed;
+    } catch (error) {
+      toast({
+        title: "Property creation failed",
+        description: error instanceof Error ? error.message : "Request failed",
+        variant: "destructive",
+      });
+      return null;
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
   const handleNext = async () => {
     if (step !== 2) return;
 
     if (!organizationId.trim() || !companyId.trim()) {
-      toast({
-        title: "Organization required",
-        description: "Select a company to continue.",
-        variant: "destructive",
-      });
+      toastAepRequired("Organization required", "Select a company to continue.");
       return;
     }
 
@@ -570,11 +749,7 @@ export function AepConfigureWizard({
 
     if (propertyMode === "existing") {
       if (!selectedPropertyId.trim()) {
-        toast({
-          title: "Property required",
-          description: "Select a Launch property to continue.",
-          variant: "destructive",
-        });
+        toastAepRequired("Property required", "Select a Launch property to continue.");
         return;
       }
       const row = properties.find((p) => p.id === selectedPropertyId);
@@ -583,71 +758,19 @@ export function AepConfigureWizard({
         setDomain(row.domains?.[0] || domain);
       }
     } else {
-      if (!propertyName.trim() || !domain.trim()) {
-        toast({
-          title: "Property details required",
-          description: "Enter property name and domain.",
-          variant: "destructive",
-        });
-        return;
-      }
-      setIsBusy(true);
-      try {
-        const created = await createReactorProperty({
-          company_id: companyId.trim(),
-          access_token: token ?? "",
-          api_key: clientId.trim(),
-          ims_org: organizationId.trim(),
-          name: propertyName.trim(),
-          domains: [domain.trim()],
-          platform: "web",
-        });
-        if (!created.property_id) throw new Error("Adobe did not return a property id.");
-        setSelectedPropertyId(created.property_id);
-        datastreamManualRef.current = false;
-        lastAutoSelectKeyRef.current = "";
-        const refreshed = await refreshPropertyAepSelections(created.property_id, {
-          forceDatastream: true,
-        });
-        environmentId = refreshed.environmentId;
-        datastreamId = refreshed.datastreamId;
-        toast({ title: "Property created", description: "Launch property is ready." });
-      } catch (error) {
-        toast({
-          title: "Property creation failed",
-          description: error instanceof Error ? error.message : "Request failed",
-          variant: "destructive",
-        });
-        return;
-      } finally {
-        setIsBusy(false);
-      }
+      const created = await createNewAepProperty();
+      if (!created) return;
+      environmentId = created.environmentId;
+      datastreamId = created.datastreamId;
     }
 
-    if (!selectedSandbox.trim()) {
-      toast({
-        title: "Sandbox required",
-        description: "Enter your AEP sandbox name to continue.",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    if (!environmentId.trim()) {
-      toast({
-        title: "Environment required",
-        description: "Select a publish environment to continue.",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    if (!datastreamId.trim()) {
-      toast({
-        title: "Datastream required",
-        description: "Select a datastream to continue.",
-        variant: "destructive",
-      });
+    if (
+      !validateAepStep2Selections({
+        sandbox: selectedSandbox,
+        environmentId,
+        datastreamId,
+      })
+    ) {
       return;
     }
 
@@ -662,28 +785,21 @@ export function AepConfigureWizard({
     setIsBusy(true);
     try {
       if (saveMode === "integration") {
-        if (!onIntegrationConnect) {
-          throw new Error("Integration connect handler is not configured.");
-        }
-        await onIntegrationConnect({
-          clientId: clientId.trim(),
-          clientSecret: clientSecret.trim(),
-          organizationId: organizationId.trim(),
-          companyId: companyId.trim(),
-          propertyId: selectedPropertyId.trim(),
-          propertyName: propertyName.trim(),
+        await saveAepIntegrationConfig({
+          onIntegrationConnect,
+          clientId,
+          clientSecret,
+          organizationId,
+          companyId,
+          selectedPropertyId,
+          propertyName,
           propertyMode,
-          domain: domain.trim(),
-          xSandboxName: selectedSandbox.trim(),
-          publishEnvironmentId: selectedEnvironmentId.trim(),
-          datastreamId: selectedDatastreamId.trim(),
-          scope: scope.trim(),
-        });
-        setConfigSaved(true);
-        toast({
-          title: "AEP connected",
-          description:
-            "Credentials saved and AEP cloud setup completed (schema, dataset, datastream).",
+          domain,
+          selectedSandbox,
+          selectedEnvironmentId,
+          selectedDatastreamId,
+          scope,
+          setConfigSaved,
         });
         return;
       }
@@ -691,14 +807,10 @@ export function AepConfigureWizard({
       if (!projectId) {
         throw new Error("Project ID is required to save configuration.");
       }
-      const projectDetailsStr = sessionStorage.getItem("project_complete_details");
-      const projectDetails = projectDetailsStr ? JSON.parse(projectDetailsStr) : {};
-      const payload = {
-        project_id: projectId,
-        auto_tag_schema_details: {
-          project_id: projectId,
-          project_name: project?.name ?? `Project ${projectId}`,
-          created_at: new Date().toISOString(),
+      await saveAepProjectConfig({
+        projectId,
+        projectName: project?.name ?? `Project ${projectId}`,
+        schemaDetails: {
           property_mode: propertyMode,
           selected_existing_property: selectedPropertyId.trim(),
           property_id: selectedPropertyId.trim(),
@@ -716,33 +828,9 @@ export function AepConfigureWizard({
           publish_environment_id: selectedEnvironmentId.trim(),
           datastream_id: selectedDatastreamId.trim(),
         },
-        auto_tag_project_details: projectDetails,
-      };
-
-      const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/configure`, {
-        method: "POST",
-        headers: getAuthRequestHeaders(),
-        body: JSON.stringify(payload),
+        setConfigSaved,
+        onConfigurationSaved,
       });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(
-          typeof result?.detail === "string" ? result.detail : "Failed to save configuration"
-        );
-      }
-
-      setConfigSaved(true);
-      onConfigurationSaved?.();
-      toast({
-        title: "Configuration saved",
-        description: "AEP Web SDK configuration is ready for Auto Heal.",
-      });
-      if (result?.aep_provisioning?.schema_id) {
-        toast({
-          title: "AEP resources provisioned",
-          description: "Schema and dataset are ready in your sandbox.",
-        });
-      }
     } catch (error) {
       // Parent integrations/onboarding handler already toasts on connect failure.
       if (saveMode !== "integration") {
@@ -759,24 +847,7 @@ export function AepConfigureWizard({
 
   const selectedEnvironment = environments.find((e) => e.id === selectedEnvironmentId);
   const selectedDatastream = datastreamOptions.find((d) => d.id === selectedDatastreamId);
-
-  const stepTitle =
-    step === 1
-      ? "IMS credentials"
-      : step === 2
-        ? "Launch property & AEP"
-        : "Review & save";
-
-  const stepDescription =
-    step === 1
-      ? "Enter your Adobe I/O credentials to authenticate with IMS."
-      : step === 2
-        ? saveMode === "integration"
-          ? "Choose organization, Launch property, sandbox, publish environment, and datastream."
-          : "Choose organization, Launch property, sandbox, publish environment, and datastream for this project."
-        : saveMode === "integration"
-          ? "Confirm your selections. Saving stores credentials and runs AEP cloud setup (schema, dataset, datastream) for all projects."
-          : "Confirm your selections. Saving will provision schema and dataset in AEP.";
+  const { title: stepTitle, description: stepDescription } = aepWizardStepCopy(step, saveMode);
 
   return (
     <div className="space-y-5">
@@ -993,13 +1064,11 @@ export function AepConfigureWizard({
               >
                 <SelectTrigger id="aepEnvironment" className={FIELD_SELECT_CLASS}>
                   <SelectValue
-                    placeholder={
-                      !selectedPropertyId.trim()
-                        ? "Select a property first"
-                        : environmentsLoading
-                          ? "Loading environments…"
-                          : "Select environment"
-                    }
+                    placeholder={(() => {
+                      if (!selectedPropertyId.trim()) return "Select a property first"
+                      if (environmentsLoading) return "Loading environments…"
+                      return "Select environment"
+                    })()}
                   />
                 </SelectTrigger>
                 <SelectContent>
@@ -1030,19 +1099,18 @@ export function AepConfigureWizard({
               >
                 <SelectTrigger id="aepDatastream" className={FIELD_SELECT_CLASS}>
                   <SelectValue
-                    placeholder={
-                      propertyMode === "existing" && !selectedPropertyId.trim()
-                        ? "Select a property first"
-                        : propertyMode === "new" && !propertyName.trim()
-                          ? "Enter property name first"
-                          : !selectedSandbox.trim()
-                            ? "Enter sandbox name first"
-                            : datastreamsLoading
-                              ? "Loading datastreams…"
-                              : selectedDatastreamId
-                                ? "Datastream selected"
-                                : "Select datastream"
-                    }
+                    placeholder={(() => {
+                      if (propertyMode === "existing" && !selectedPropertyId.trim()) {
+                        return "Select a property first"
+                      }
+                      if (propertyMode === "new" && !propertyName.trim()) {
+                        return "Enter property name first"
+                      }
+                      if (!selectedSandbox.trim()) return "Enter sandbox name first"
+                      if (datastreamsLoading) return "Loading datastreams…"
+                      if (selectedDatastreamId) return "Datastream selected"
+                      return "Select datastream"
+                    })()}
                   />
                 </SelectTrigger>
                 <SelectContent>
@@ -1111,7 +1179,7 @@ export function AepConfigureWizard({
               Disconnect
             </Button>
           ) : null}
-          {step === 1 ? (
+          {step === 1 && (
             <Button
               type="button"
               className="text-sm font-semibold"
@@ -1126,7 +1194,8 @@ export function AepConfigureWizard({
               {isBusy ? "Working…" : "Next"}
               <ArrowRight className="ml-2 h-4 w-4" />
             </Button>
-          ) : step === 2 ? (
+          )}
+          {step === 2 && (
             <Button
               type="button"
               className="text-sm font-semibold"
@@ -1136,22 +1205,21 @@ export function AepConfigureWizard({
               {isBusy ? "Working…" : "Next"}
               <ArrowRight className="ml-2 h-4 w-4" />
             </Button>
-          ) : (
+          )}
+          {step !== 1 && step !== 2 && (
             <Button
               type="button"
               className="text-sm font-semibold"
               onClick={() => void handleSave()}
               disabled={isBusy || (configSaved && !connectOnly)}
             >
-              {isBusy
-                ? "Saving…"
-                : saveMode === "integration"
-                  ? configSaved
-                    ? "Connected"
-                    : "Connect & Save"
-                  : configSaved
-                    ? "Saved"
-                    : "Save Configuration"}
+              {(() => {
+                if (isBusy) return "Saving…"
+                if (saveMode === "integration") {
+                  return configSaved ? "Connected" : "Connect & Save"
+                }
+                return configSaved ? "Saved" : "Save Configuration"
+              })()}
               <Database className="ml-2 h-4 w-4" />
             </Button>
           )}

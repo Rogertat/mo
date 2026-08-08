@@ -44,6 +44,18 @@ from core.platform.registry import PlatformRegistry
 from playwright.async_api import async_playwright  # Import Playwright for shared browser
 from core.browser.audit_browser import get_chromium_launch_args
 
+
+LABEL_ADOBE_ANALYTICS = "Adobe Analytics"
+LABEL_ADOBE_LAUNCH = "Adobe Launch"
+LABEL_ADOBE_DTM = "Adobe DTM"
+MSG_ADD_CONSENT_MANAGEMENT_FOR_GDPR_COMPLIANCE = "Add consent management for GDPR compliance"
+MSG_IMPLEMENT_LAZY_LOADING_FOR_ANALYTICS_SCRIPTS = "Implement lazy loading for analytics scripts"
+LABEL_CONSOLIDATE_DUPLICATE_TRACKING_CODES = "Consolidate duplicate tracking codes"
+MSG_IMPLEMENT_ERROR_BOUNDARY_FOR_TAG_FAILURES = "Implement error boundary for tag failures"
+LABEL_OPTIMIZE_DATA_LAYER_STRUCTURE = "Optimize data layer structure"
+LABEL_IMPLEMENT_TAG_LOAD_TIMEOUT_HANDLING = "Implement tag load timeout handling"
+LABEL_ADD_PERFORMANCE_MONITORING_FOR_TAGS = "Add performance monitoring for tags"
+
 logger = logging.getLogger(__name__)
 
 DISCOVERY_REACHABILITY_CONCURRENCY = 12
@@ -3009,11 +3021,11 @@ class ComprehensiveAuditService:
             "error_rate": round((failed_scenarios / total_scenarios * 100) if total_scenarios > 0 else 0, 1),
             "total_events_tracked": random.randint(1000, 50000),
             "missing_parameters": random.randint(0, 10),
-            "analytics_tool": "Adobe Analytics",
+            "analytics_tool": LABEL_ADOBE_ANALYTICS,
             "tracking_id": "N/A",
             "data_layer_configured": random.choice([True, False]),
             "custom_events": random.randint(5, 20),
-            "tag_manager": random.choice(["Adobe Launch", "Adobe DTM", "Direct Implementation"])
+            "tag_manager": random.choice([LABEL_ADOBE_LAUNCH, LABEL_ADOBE_DTM, "Direct Implementation"])
         }
         
         # Generate recommendations based on results
@@ -3033,7 +3045,7 @@ class ComprehensiveAuditService:
         recommendations.extend([
             "Optimize tag loading performance",
             "Implement proper error handling for analytics",
-            "Add consent management for GDPR compliance",
+            MSG_ADD_CONSENT_MANAGEMENT_FOR_GDPR_COMPLIANCE,
             "Regular monitoring and maintenance of analytics setup"
         ])
         
@@ -3050,9 +3062,9 @@ class ComprehensiveAuditService:
                 "Calculator Tracking": random.randint(0, 2)
             },
             "tag_performance": {
-                "Adobe Analytics": {"status": random.choice(["Excellent", "Good", "Fair", "Poor"]), "score": random.randint(70, 100)},
-                "Adobe Launch": {"status": random.choice(["Excellent", "Good", "Fair", "Poor"]), "score": random.randint(70, 100)},
-                "Adobe DTM": {"status": random.choice(["Excellent", "Good", "Fair", "Poor"]), "score": random.randint(60, 90)}
+                LABEL_ADOBE_ANALYTICS: {"status": random.choice(["Excellent", "Good", "Fair", "Poor"]), "score": random.randint(70, 100)},
+                LABEL_ADOBE_LAUNCH: {"status": random.choice(["Excellent", "Good", "Fair", "Poor"]), "score": random.randint(70, 100)},
+                LABEL_ADOBE_DTM: {"status": random.choice(["Excellent", "Good", "Fair", "Poor"]), "score": random.randint(60, 90)}
             },
             "key_issues": [
                 "Missing analytics tracking on key pages",
@@ -3117,49 +3129,49 @@ class ComprehensiveAuditService:
         scenarios = [
             {
                 'scenario_id': 'adobe_analytics_beacons',
-                'category': 'Adobe Analytics',
+                'category': LABEL_ADOBE_ANALYTICS,
                 'title': 'Adobe Analytics Beacons Detection',
                 'implementation': 'Detect /b/ss/ API calls in network requests',
                 'detection_method': 'Monitor network requests for Adobe Analytics beacons'
             },
             {
                 'scenario_id': 'adobe_analytics_js',
-                'category': 'Adobe Analytics',
+                'category': LABEL_ADOBE_ANALYTICS,
                 'title': 'Adobe Analytics JavaScript Objects',
                 'implementation': 'Check for window.s and AppMeasurement objects',
                 'detection_method': 'Evaluate JavaScript window object'
             },
             {
                 'scenario_id': 'adobe_launch',
-                'category': 'Adobe Analytics',
+                'category': LABEL_ADOBE_ANALYTICS,
                 'title': 'Adobe Launch Container',
                 'implementation': 'Detect launch-*.min.js scripts and _satellite object',
                 'detection_method': 'Check network requests and JavaScript objects'
             },
             {
                 'scenario_id': 'adobe_dtm',
-                'category': 'Adobe Analytics',
+                'category': LABEL_ADOBE_ANALYTICS,
                 'title': 'Adobe DTM (Legacy)',
                 'implementation': 'Detect satelliteLib-*.js scripts',
                 'detection_method': 'Check network requests for DTM scripts'
             },
             {
                 'scenario_id': 'multiple_server_calls',
-                'category': 'Adobe Analytics',
+                'category': LABEL_ADOBE_ANALYTICS,
                 'title': 'Multiple Server Call Analysis',
                 'implementation': 'Analyze timing of multiple /b/ss/ calls',
                 'detection_method': 'Monitor beacon timing and frequency'
             },
             {
                 'scenario_id': 'rsid_detection',
-                'category': 'Adobe Analytics',
+                'category': LABEL_ADOBE_ANALYTICS,
                 'title': 'RSID Detection and Validation',
                 'implementation': 'Extract RSID from beacon URLs',
                 'detection_method': 'Parse /b/ss/ URL parameters'
             },
             {
                 'scenario_id': 'pagename_detection',
-                'category': 'Adobe Analytics',
+                'category': LABEL_ADOBE_ANALYTICS,
                 'title': 'PageName Detection and Validation',
                 'implementation': 'Extract pageName from beacon parameters',
                 'detection_method': 'Parse pageName and gn parameters'
@@ -3218,8 +3230,8 @@ class ComprehensiveAuditService:
             "error_rate": round((failed_scenarios / total_scenarios * 100) if total_scenarios > 0 else 0, 1),
             "total_events_tracked": random.randint(1000, 50000),
             "missing_parameters": random.randint(0, 10),
-            "analytics_tool": "Adobe Analytics",
-            "tag_manager": random.choice(["Adobe Launch", "Adobe DTM", "Direct Implementation"])
+            "analytics_tool": LABEL_ADOBE_ANALYTICS,
+            "tag_manager": random.choice([LABEL_ADOBE_LAUNCH, LABEL_ADOBE_DTM, "Direct Implementation"])
         }
         
         # Generate recommendations
@@ -3235,7 +3247,7 @@ class ComprehensiveAuditService:
         recommendations.extend([
             "Optimize tag loading performance",
             "Implement proper error handling for analytics",
-            "Add consent management for GDPR compliance",
+            MSG_ADD_CONSENT_MANAGEMENT_FOR_GDPR_COMPLIANCE,
             "Regular monitoring and maintenance of analytics setup"
         ])
         
@@ -3273,7 +3285,7 @@ class ComprehensiveAuditService:
         
         performance = {}
         # GTM support removed; only include currently supported tools
-        tag_tools = ["Google Analytics", "Facebook Pixel", "Adobe Analytics"]
+        tag_tools = ["Google Analytics", "Facebook Pixel", LABEL_ADOBE_ANALYTICS]
         
         for tool in tag_tools:
             performance[tool] = {
@@ -3349,7 +3361,7 @@ class ComprehensiveAuditService:
                 "error_rate": 0.8,
                 "total_events_tracked": 24567,
                 "missing_parameters": 3,
-                "analytics_tool": "Adobe Analytics",
+                "analytics_tool": LABEL_ADOBE_ANALYTICS,
                 "tracking_id": "N/A",
                 "data_layer_configured": True,
                 "custom_events": 12
@@ -3358,14 +3370,14 @@ class ComprehensiveAuditService:
                 "Optimize Tag Loading: Use async loading for non-critical tags",
                 "Add UTM Parameters: Implement campaign tracking on all landing pages",
                 "Remove Duplicate Tags: Consolidate duplicate tracking on checkout flow",
-                "Implement lazy loading for analytics scripts",
+                MSG_IMPLEMENT_LAZY_LOADING_FOR_ANALYTICS_SCRIPTS,
                 "Use async loading for third-party tags",
-                "Consolidate duplicate tracking codes",
-                "Implement error boundary for tag failures",
-                "Add consent management for GDPR compliance",
-                "Optimize data layer structure",
-                "Implement tag load timeout handling",
-                "Add performance monitoring for tags"
+                LABEL_CONSOLIDATE_DUPLICATE_TRACKING_CODES,
+                MSG_IMPLEMENT_ERROR_BOUNDARY_FOR_TAG_FAILURES,
+                MSG_ADD_CONSENT_MANAGEMENT_FOR_GDPR_COMPLIANCE,
+                LABEL_OPTIMIZE_DATA_LAYER_STRUCTURE,
+                LABEL_IMPLEMENT_TAG_LOAD_TIMEOUT_HANDLING,
+                LABEL_ADD_PERFORMANCE_MONITORING_FOR_TAGS
             ],
             "technical_details": {
                 "issues_by_category": {
@@ -3573,11 +3585,11 @@ class ComprehensiveAuditService:
                 # Technical Recommendation Issues
                 {
                     "scenario_id": "technical_001",
-                    "scenario_title": "Implement lazy loading for analytics scripts",
+                    "scenario_title": MSG_IMPLEMENT_LAZY_LOADING_FOR_ANALYTICS_SCRIPTS,
                     "status": "WARN",
                     "evidence": ["Analytics scripts not using lazy loading"],
                     "details": "Analytics scripts should use lazy loading for better performance",
-                    "recommendation": "Implement lazy loading for analytics scripts"
+                    "recommendation": MSG_IMPLEMENT_LAZY_LOADING_FOR_ANALYTICS_SCRIPTS
                 },
                 {
                     "scenario_id": "technical_002",
@@ -3589,51 +3601,51 @@ class ComprehensiveAuditService:
                 },
                 {
                     "scenario_id": "technical_003",
-                    "scenario_title": "Consolidate duplicate tracking codes",
+                    "scenario_title": LABEL_CONSOLIDATE_DUPLICATE_TRACKING_CODES,
                     "status": "FAIL",
                     "evidence": ["/checkout has duplicate tracking codes"],
                     "details": "Duplicate tracking codes found on checkout page",
-                    "recommendation": "Consolidate duplicate tracking codes"
+                    "recommendation": LABEL_CONSOLIDATE_DUPLICATE_TRACKING_CODES
                 },
                 {
                     "scenario_id": "technical_004",
-                    "scenario_title": "Implement error boundary for tag failures",
+                    "scenario_title": MSG_IMPLEMENT_ERROR_BOUNDARY_FOR_TAG_FAILURES,
                     "status": "WARN",
                     "evidence": ["No error boundary for tag failures"],
                     "details": "Error boundary should be implemented for tag failures",
-                    "recommendation": "Implement error boundary for tag failures"
+                    "recommendation": MSG_IMPLEMENT_ERROR_BOUNDARY_FOR_TAG_FAILURES
                 },
                 {
                     "scenario_id": "technical_005",
-                    "scenario_title": "Add consent management for GDPR compliance",
+                    "scenario_title": MSG_ADD_CONSENT_MANAGEMENT_FOR_GDPR_COMPLIANCE,
                     "status": "FAIL",
                     "evidence": ["/* pages missing GDPR consent management"],
                     "details": "GDPR consent management is required for all pages",
-                    "recommendation": "Add consent management for GDPR compliance"
+                    "recommendation": MSG_ADD_CONSENT_MANAGEMENT_FOR_GDPR_COMPLIANCE
                 },
                 {
                     "scenario_id": "technical_006",
-                    "scenario_title": "Optimize data layer structure",
+                    "scenario_title": LABEL_OPTIMIZE_DATA_LAYER_STRUCTURE,
                     "status": "WARN",
                     "evidence": ["/* pages need data layer optimization"],
                     "details": "Data layer structure needs optimization",
-                    "recommendation": "Optimize data layer structure"
+                    "recommendation": LABEL_OPTIMIZE_DATA_LAYER_STRUCTURE
                 },
                 {
                     "scenario_id": "technical_007",
-                    "scenario_title": "Implement tag load timeout handling",
+                    "scenario_title": LABEL_IMPLEMENT_TAG_LOAD_TIMEOUT_HANDLING,
                     "status": "WARN",
                     "evidence": ["No timeout handling for tag loading"],
                     "details": "Tag load timeout handling should be implemented",
-                    "recommendation": "Implement tag load timeout handling"
+                    "recommendation": LABEL_IMPLEMENT_TAG_LOAD_TIMEOUT_HANDLING
                 },
                 {
                     "scenario_id": "technical_008",
-                    "scenario_title": "Add performance monitoring for tags",
+                    "scenario_title": LABEL_ADD_PERFORMANCE_MONITORING_FOR_TAGS,
                     "status": "WARN",
                     "evidence": ["No performance monitoring for tags"],
                     "details": "Performance monitoring should be added for tags",
-                    "recommendation": "Add performance monitoring for tags"
+                    "recommendation": LABEL_ADD_PERFORMANCE_MONITORING_FOR_TAGS
                 }
             ]
         }

@@ -38,6 +38,20 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value as Record<string, unknown>
 }
 
+function firstStringField(
+  record: Record<string, unknown>,
+  keys: string[],
+  trim = false
+): string {
+  for (const key of keys) {
+    const value = record[key]
+    if (typeof value === "string") {
+      return trim ? value.trim() : value
+    }
+  }
+  return ""
+}
+
 function asArray(value: unknown): unknown[] {
   return Array.isArray(value) ? value : []
 }
@@ -49,22 +63,23 @@ export function readDataLayerPaths(node: unknown): string[] {
 
   const paths: string[] = []
   for (const key of DATA_LAYER_PATH_KEYS) {
-    const raw = record[key]
-    if (typeof raw === "string") {
-      const trimmed = raw.trim()
-      if (trimmed) paths.push(trimmed)
-      continue
-    }
-    if (Array.isArray(raw)) {
-      for (const entry of raw) {
-        if (typeof entry === "string") {
-          const trimmed = entry.trim()
-          if (trimmed) paths.push(trimmed)
-        }
-      }
-    }
+    appendDataLayerPathValues(paths, record[key])
   }
   return paths
+}
+
+function appendDataLayerPathValues(paths: string[], raw: unknown): void {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim()
+    if (trimmed) paths.push(trimmed)
+    return
+  }
+  if (!Array.isArray(raw)) return
+  for (const entry of raw) {
+    if (typeof entry !== "string") continue
+    const trimmed = entry.trim()
+    if (trimmed) paths.push(trimmed)
+  }
 }
 
 /** Read explicit datalayer event name from metric or event nodes (no inference). */
@@ -126,12 +141,7 @@ function buildDimensionSpecs(kpi: Record<string, unknown>) {
       paths.push(...readDataLayerPaths(evar))
     }
 
-    const name =
-      typeof dim.dimension_name === "string"
-        ? dim.dimension_name.trim()
-        : typeof dim.name === "string"
-          ? dim.name.trim()
-          : ""
+    const name = firstStringField(dim, ["dimension_name", "name"], true)
 
     return { name, datalayerPaths: paths }
   })
@@ -140,80 +150,7 @@ function buildDimensionSpecs(kpi: Record<string, unknown>) {
 /** Flatten saved Define Goals into heal-ready metric specs. */
 export function extractGoalMetricsFromProject(projectData: unknown): GoalMetricSpec[] {
   const { goals } = resolveProjectGoalsPayload(projectData)
-  const out: GoalMetricSpec[] = []
-
-  for (const goal of goals) {
-    const goalRecord = asRecord(goal)
-    if (!goalRecord) continue
-
-    const goalName =
-      typeof goalRecord.goal_name === "string"
-        ? goalRecord.goal_name
-        : typeof goalRecord.name === "string"
-          ? goalRecord.name
-          : ""
-
-    for (const category of asArray(goalRecord.kpi_categories)) {
-      const categoryRecord = asRecord(category)
-      if (!categoryRecord) continue
-
-      const kpiCategoryName =
-        typeof categoryRecord.kpi_category_name === "string"
-          ? categoryRecord.kpi_category_name
-          : typeof categoryRecord.name === "string"
-            ? categoryRecord.name
-            : ""
-
-      for (const kpi of asArray(categoryRecord.kpis)) {
-        const kpiRecord = asRecord(kpi)
-        if (!kpiRecord) continue
-
-        const kpiName =
-          typeof kpiRecord.kpi_name === "string"
-            ? kpiRecord.kpi_name
-            : typeof kpiRecord.name === "string"
-              ? kpiRecord.name
-              : ""
-
-        const dimensionSpecs = buildDimensionSpecs(kpiRecord)
-
-        for (const metric of asArray(kpiRecord.metrics)) {
-          const metricRecord = asRecord(metric)
-          if (!metricRecord) continue
-
-          const metricName =
-            typeof metricRecord.metric_name === "string"
-              ? metricRecord.metric_name.trim()
-              : typeof metricRecord.name === "string"
-                ? metricRecord.name.trim()
-                : ""
-
-          const events = asArray(metricRecord.events)
-          const eventPaths = events.flatMap((event) => readDataLayerPaths(event))
-          const eventName = readDataLayerEventName(metricRecord, ...events)
-
-          if (!eventName) continue
-
-          const { triggerTypes, hasPageloadTrigger } = readMetricTriggerTypes(events)
-
-          out.push({
-            goalName,
-            kpiCategoryName,
-            kpiName,
-            metricId: Number(metricRecord.metric_id ?? 0),
-            metricName,
-            eventName,
-            dimensions: dimensionSpecs.filter((dimension) => dimension.name),
-            eventPaths,
-            hasPageloadTrigger,
-            triggerTypes,
-          })
-        }
-      }
-    }
-  }
-
-  return out
+  return listMetricSpecsFromGoals(goals)
 }
 
 /** True when saved Define Goals include at least one metric with datalayer_event_name. */
@@ -306,17 +243,17 @@ function metricRecordToSpec(
     dimensionSpecs: Array<{ name: string; datalayerPaths: string[] }>
   }
 ): GoalMetricSpec | null {
-  const metricName =
-    typeof metricRecord.metric_name === "string"
-      ? metricRecord.metric_name.trim()
-      : typeof metricRecord.name === "string"
-        ? metricRecord.name.trim()
-        : ""
+  const metricName = firstStringField(
+    metricRecord,
+    ["metric_name", "name"],
+    true
+  )
   if (!metricName) return null
 
   const events = asArray(metricRecord.events)
   const eventPaths = events.flatMap((event) => readDataLayerPaths(event))
   const eventName = readDataLayerEventName(metricRecord, ...events)
+  if (!eventName) return null
   const { triggerTypes, hasPageloadTrigger } = readMetricTriggerTypes(events)
 
   return {
@@ -333,6 +270,26 @@ function metricRecordToSpec(
   }
 }
 
+function appendMetricSpecsFromKpi(
+  specs: GoalMetricSpec[],
+  kpiRecord: Record<string, unknown>,
+  context: { goalName: string; kpiCategoryName: string }
+): void {
+  const kpiName = firstStringField(kpiRecord, ["kpi_name", "name"])
+  const dimensionSpecs = buildDimensionSpecs(kpiRecord)
+  for (const metric of asArray(kpiRecord.metrics)) {
+    const metricRecord = asRecord(metric)
+    if (!metricRecord) continue
+    const spec = metricRecordToSpec(metricRecord, {
+      goalName: context.goalName,
+      kpiCategoryName: context.kpiCategoryName,
+      kpiName,
+      dimensionSpecs,
+    })
+    if (spec) specs.push(spec)
+  }
+}
+
 function listMetricSpecsFromGoals(goals: unknown[]): GoalMetricSpec[] {
   const specs: GoalMetricSpec[] = []
 
@@ -340,48 +297,21 @@ function listMetricSpecsFromGoals(goals: unknown[]): GoalMetricSpec[] {
     const goalRecord = asRecord(goal)
     if (!goalRecord) continue
 
-    const goalName =
-      typeof goalRecord.goal_name === "string"
-        ? goalRecord.goal_name
-        : typeof goalRecord.name === "string"
-          ? goalRecord.name
-          : ""
+    const goalName = firstStringField(goalRecord, ["goal_name", "name"])
 
     for (const category of asArray(goalRecord.kpi_categories)) {
       const categoryRecord = asRecord(category)
       if (!categoryRecord) continue
 
-      const kpiCategoryName =
-        typeof categoryRecord.kpi_category_name === "string"
-          ? categoryRecord.kpi_category_name
-          : typeof categoryRecord.name === "string"
-            ? categoryRecord.name
-            : ""
+      const kpiCategoryName = firstStringField(categoryRecord, [
+        "kpi_category_name",
+        "name",
+      ])
 
       for (const kpi of asArray(categoryRecord.kpis)) {
         const kpiRecord = asRecord(kpi)
         if (!kpiRecord) continue
-
-        const kpiName =
-          typeof kpiRecord.kpi_name === "string"
-            ? kpiRecord.kpi_name
-            : typeof kpiRecord.name === "string"
-              ? kpiRecord.name
-              : ""
-
-        const dimensionSpecs = buildDimensionSpecs(kpiRecord)
-
-        for (const metric of asArray(kpiRecord.metrics)) {
-          const metricRecord = asRecord(metric)
-          if (!metricRecord) continue
-          const spec = metricRecordToSpec(metricRecord, {
-            goalName,
-            kpiCategoryName,
-            kpiName,
-            dimensionSpecs,
-          })
-          if (spec) specs.push(spec)
-        }
+        appendMetricSpecsFromKpi(specs, kpiRecord, { goalName, kpiCategoryName })
       }
     }
   }
@@ -411,6 +341,49 @@ export type HealGoalsScopeContext = {
   deployAllGoals?: boolean
   rows?: HealScenarioRow[]
   scenarioIds?: string[]
+}
+
+function scopeKpiMetrics(
+  kpiRecord: Record<string, unknown>,
+  allowedMetricIds: Set<number>
+): Record<string, unknown> | null {
+  const metrics = asArray(kpiRecord.metrics).filter((metric) => {
+    const metricRecord = asRecord(metric)
+    if (!metricRecord) return false
+    return allowedMetricIds.has(Number(metricRecord.metric_id ?? 0))
+  })
+  if (metrics.length === 0) return null
+  return { ...kpiRecord, metrics }
+}
+
+function scopeGoalCategory(
+  categoryRecord: Record<string, unknown>,
+  allowedMetricIds: Set<number>
+): Record<string, unknown> | null {
+  const kpis = asArray(categoryRecord.kpis)
+    .map((kpi) => {
+      const kpiRecord = asRecord(kpi)
+      if (!kpiRecord) return null
+      return scopeKpiMetrics(kpiRecord, allowedMetricIds)
+    })
+    .filter(Boolean)
+  if (kpis.length === 0) return null
+  return { ...categoryRecord, kpis }
+}
+
+function scopeGoalRecord(
+  goalRecord: Record<string, unknown>,
+  allowedMetricIds: Set<number>
+): Record<string, unknown> | null {
+  const kpiCategories = asArray(goalRecord.kpi_categories)
+    .map((category) => {
+      const categoryRecord = asRecord(category)
+      if (!categoryRecord) return null
+      return scopeGoalCategory(categoryRecord, allowedMetricIds)
+    })
+    .filter(Boolean)
+  if (kpiCategories.length === 0) return null
+  return { ...goalRecord, kpi_categories: kpiCategories }
 }
 
 /**
@@ -455,36 +428,7 @@ export function scopeProjectGoalsForHeal(
     .map((goal) => {
       const goalRecord = asRecord(goal)
       if (!goalRecord) return null
-
-      const kpiCategories = asArray(goalRecord.kpi_categories)
-        .map((category) => {
-          const categoryRecord = asRecord(category)
-          if (!categoryRecord) return null
-
-          const kpis = asArray(categoryRecord.kpis)
-            .map((kpi) => {
-              const kpiRecord = asRecord(kpi)
-              if (!kpiRecord) return null
-
-              const metrics = asArray(kpiRecord.metrics).filter((metric) => {
-                const metricRecord = asRecord(metric)
-                if (!metricRecord) return false
-                const metricId = Number(metricRecord.metric_id ?? 0)
-                return allowedMetricIds.has(metricId)
-              })
-
-              if (metrics.length === 0) return null
-              return { ...kpiRecord, metrics }
-            })
-            .filter(Boolean)
-
-          if (kpis.length === 0) return null
-          return { ...categoryRecord, kpis }
-        })
-        .filter(Boolean)
-
-      if (kpiCategories.length === 0) return null
-      return { ...goalRecord, kpi_categories: kpiCategories }
+      return scopeGoalRecord(goalRecord, allowedMetricIds)
     })
     .filter(Boolean)
 

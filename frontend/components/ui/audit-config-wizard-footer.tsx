@@ -95,7 +95,7 @@ export function AuditConfigWizardFooter({
       )}
     >
       <div>
-        {showSkip ? (
+        {showSkip && (
           <button
             type="button"
             onClick={onSkip}
@@ -103,7 +103,8 @@ export function AuditConfigWizardFooter({
           >
             Skip it
           </button>
-        ) : showBack ? (
+        )}
+        {!showSkip && showBack && (
           <Button
             type="button"
             variant="outline"
@@ -114,9 +115,8 @@ export function AuditConfigWizardFooter({
             <ArrowLeft className="h-4 w-4" />
             Back
           </Button>
-        ) : (
-          <span />
         )}
+        {!showSkip && !showBack && <span />}
       </div>
 
       {isLastStep ? (

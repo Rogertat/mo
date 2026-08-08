@@ -7,6 +7,9 @@ from typing import Any, Dict, List, Optional
 
 from core.platform.gtm.ga4_collect_utils import normalize_ga4_event_name
 
+
+LABEL_FORM_START = "form start"
+
 # Internal phase keys used by the audit engine and prescriptive enrichment.
 GTM_FORM_PHASE_LOAD = "form_load"
 GTM_FORM_PHASE_START = "form_start"
@@ -48,7 +51,7 @@ _GTM_FORM_PHASE_ALIASES: Dict[str, frozenset[str]] = {
         {
             "formstart",
             "form_start",
-            "form start",
+            LABEL_FORM_START,
             "formbegin",
             "form_begin",
             "form begin",
@@ -144,8 +147,8 @@ def event_matches_gtm_form_phase_with_params(
         ).strip().lower()
         fn = str(params.get("ep.formName") or params.get("ep.form_name") or "").strip()
         if (
-            "form start" in ev_action
-            or "form start" in ev_name
+            LABEL_FORM_START in ev_action
+            or LABEL_FORM_START in ev_name
             or ("lead form" in ev_cat and "start" in ev_action)
             or (fc_l in ("start", "started", "begin") and bool(fn))
         ):

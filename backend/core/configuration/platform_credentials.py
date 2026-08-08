@@ -16,6 +16,9 @@ from sqlmodel import Session
 from core.configuration.catalog import STATUS_CONNECTED
 from db.query import app_integration_queries as q
 
+
+HOST_IMS_NA1 = "ims-na1.adobelogin.com"
+
 logger = logging.getLogger(__name__)
 
 # Platform aliases used across autotag / heal / audit → App Integration keys.
@@ -384,7 +387,7 @@ def resolve_launch_property_id_by_name_sync(
     company_id: str,
     property_name: str,
     scope: str = "",
-    ims: str = "ims-na1.adobelogin.com",
+    ims: str = HOST_IMS_NA1,
 ) -> str:
     """Look up a Launch property id (PR…) by exact name via Reactor (sync)."""
     import httpx
@@ -401,7 +404,7 @@ def resolve_launch_property_id_by_name_sync(
     if not api_key or not secret or not org:
         raise ValueError("Adobe IMS credentials are required to look up a Launch property.")
 
-    ims_host = str(ims or "ims-na1.adobelogin.com").strip()
+    ims_host = str(ims or HOST_IMS_NA1).strip()
     if ims_host.startswith("https://"):
         ims_host = ims_host[len("https://") :]
     elif ims_host.startswith("http://"):
@@ -535,7 +538,7 @@ def enrich_adobe_launch_credentials_with_property_id(
             company_id=str(out.get("companyId") or out.get("company_id") or ""),
             property_name=property_name,
             scope=str(out.get("oauthScope") or out.get("scope") or out.get("scopes") or ""),
-            ims=str(out.get("ims") or "ims-na1.adobelogin.com"),
+            ims=str(out.get("ims") or HOST_IMS_NA1),
         )
         out["propertyId"] = prop_id
         out["property_id"] = prop_id

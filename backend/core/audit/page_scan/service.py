@@ -395,7 +395,7 @@ class PageScanService:
                         and outcome.get("collection") is not None
                     )
                 evidence["total_urls"] = declared
-                evidence["completed_urls"] = completed if finished else completed
+                evidence["completed_urls"] = completed
                 evidence["live_partial"] = not finished
                 evidence["urls_discovered"] = declared
                 apply_classic_page_count_fields(

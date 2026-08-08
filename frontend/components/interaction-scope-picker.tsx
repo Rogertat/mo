@@ -189,13 +189,11 @@ export function InteractionScopePicker({
                       variant={selected ? "default" : "outline"}
                       disabled={!supported}
                       title={disabledTitle}
-                      className={
-                        selected
-                          ? "h-8 bg-primary text-white"
-                          : supported
-                            ? "h-8 border-gray-300 bg-white text-gray-800"
-                            : "h-8 border-gray-200 bg-gray-50 text-gray-400 cursor-not-allowed"
-                      }
+                      className={(() => {
+                        if (selected) return "h-8 bg-primary text-white"
+                        if (supported) return "h-8 border-gray-300 bg-white text-gray-800"
+                        return "h-8 border-gray-200 bg-gray-50 text-gray-400 cursor-not-allowed"
+                      })()}
                       onClick={() => supported && toggleInteraction(option.key)}
                     >
                       {option.label}

@@ -18,6 +18,9 @@ from core.platform.gtm.form_events import (
 )
 from core.interaction.probes.tracking_wait import wait_until_tracking
 
+
+LABEL_EL_EL_TAGNAME = "el => el.tagName"
+
 FORM_GA4_WAIT_MS = 10000
 FORM_GA4_WAIT_STEP_MS = 200
 
@@ -58,7 +61,7 @@ async def gtm_fill_form_for_complete(form) -> None:
         try:
             if not await field.is_visible(timeout=500) or await field.is_disabled():
                 continue
-            tag = ((await field.evaluate("el => el.tagName")) or "").lower()
+            tag = ((await field.evaluate(LABEL_EL_EL_TAGNAME)) or "").lower()
             ftype = ((await field.get_attribute("type")) or "").lower()
             if tag == "select":
                 try:
@@ -215,7 +218,7 @@ async def simulate_form_start_on_field(
         await first_field.focus()
 
     try:
-        tag = ((await first_field.evaluate("el => el.tagName")) or "").lower()
+        tag = ((await first_field.evaluate(LABEL_EL_EL_TAGNAME)) or "").lower()
     except Exception:
         tag = ""
     ftype = ""
@@ -254,7 +257,7 @@ async def simulate_form_start_on_field(
             if await fld2.is_visible(timeout=800) and not await fld2.is_disabled():
                 await fld2.click(timeout=2000)
                 t2 = ((await fld2.get_attribute("type")) or "").lower()
-                tag2 = ((await fld2.evaluate("el => el.tagName")) or "").lower()
+                tag2 = ((await fld2.evaluate(LABEL_EL_EL_TAGNAME)) or "").lower()
                 if tag2 == "select":
                     try:
                         await fld2.select_option(index=1)

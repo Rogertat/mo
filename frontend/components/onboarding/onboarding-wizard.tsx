@@ -118,32 +118,30 @@ export function OnboardingWizard() {
               onBindActions={bindAccountActions}
             />
           ) : null}
-          {currentStep === 3 ? (
-            hasAuth ? (
+          {currentStep === 3 && hasAuth ? (
               <OnboardingPlatformStep
                 subview={platformSubview}
                 onSubviewChange={setPlatformSubview}
               />
-            ) : (
+          ) : null}
+          {currentStep === 3 && !hasAuth ? (
               <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-6 text-sm text-destructive">
                 Create your account in step 2 before configuring platforms.{" "}
                 <Button variant="link" className="h-auto p-0 text-sm" onClick={() => goToStep(2)}>
                   Go to account setup →
                 </Button>
               </div>
-            )
           ) : null}
-          {currentStep === 4 ? (
-            hasAuth ? (
+          {currentStep === 4 && hasAuth ? (
               <OnboardingReviewStep />
-            ) : (
+          ) : null}
+          {currentStep === 4 && !hasAuth ? (
               <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-6 text-sm text-destructive">
                 Sign in or complete account setup to review your configuration.{" "}
                 <Button variant="link" className="h-auto p-0 text-sm" onClick={() => goToStep(2)}>
                   Go to account setup →
                 </Button>
               </div>
-            )
           ) : null}
         </div>
       </div>

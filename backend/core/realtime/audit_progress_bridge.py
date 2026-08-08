@@ -23,6 +23,9 @@ from core.jobs.audit_task_config import (
     resolve_optional_redis_url,
 )
 
+
+STATUS_PREPARING_REPORT = "Preparing report"
+
 logger = logging.getLogger(__name__)
 
 _PUBLISH_CLIENT = None
@@ -119,9 +122,9 @@ def translate_progress_to_ws_message(event: Dict[str, Any]) -> Dict[str, Any]:
         "SCANNING_PAGES": "Checking pages",
         "AGGREGATING": "Checking important journeys",
         "VERIFYING": "Verifying results",
-        "COMPLETED": "Preparing report",
-        "FAILED": "Preparing report",
-        "PARTIAL": "Preparing report",
+        "COMPLETED": STATUS_PREPARING_REPORT,
+        "FAILED": STATUS_PREPARING_REPORT,
+        "PARTIAL": STATUS_PREPARING_REPORT,
     }.get(state, "Preparing scan")
     pages_found = int(page_ledger.get("page_count") or 0)
     pages_checked = int(page_ledger.get("completed") or 0)

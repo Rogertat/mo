@@ -69,12 +69,12 @@ export function collectAuditTypesFromAuditHistory(audits: unknown[]): AuditType[
       tool?: string
     }
     const fromType = normalizeAuditTypeValue(
-      audit?.technical_details?.audit_type || audit?.audit_type
+      audit?.technical_details?.audit_type ?? audit?.audit_type
     )
     if (fromType) types.push(fromType)
     types.push(
       ...inferAllowedAuditTypesFromProjectTool(
-        audit?.analytics_tool || audit?.selected_tool || audit?.tool
+        audit?.analytics_tool ?? audit?.selected_tool ?? audit?.tool
       )
     )
   }
@@ -115,11 +115,14 @@ export function resolveReAuditDialogTypesFromProject(
     resolvedAllowedTypes.length > 0 ? resolvedAllowedTypes : [inferred]
 
   const preferred = project?.preferredAuditType
-  const alignedReAuditType = preferred && allowed.includes(preferred)
-    ? preferred
-    : allowed.includes(inferred)
-      ? inferred
-      : allowed[0] ?? inferred
+  let alignedReAuditType: AuditType
+  if (preferred && allowed.includes(preferred)) {
+    alignedReAuditType = preferred
+  } else if (allowed.includes(inferred)) {
+    alignedReAuditType = inferred
+  } else {
+    alignedReAuditType = allowed[0] ?? inferred
+  }
 
   return { alignedReAuditType, resolvedAllowedTypes: allowed }
 }

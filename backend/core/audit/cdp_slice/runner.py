@@ -44,6 +44,11 @@ from core.platform.ids import (
     normalize_platform_id,
 )
 
+
+LABEL_GENERIC_PLACEHOLDER = "generic placeholder"
+LABEL_CLICK_INTERACTIONS = "Click Interactions"
+LABEL_PAGE_LIFECYCLE = "Page Lifecycle"
+
 logger = logging.getLogger(__name__)
 
 BASE_SLICE_KEYS: Set[str] = {"page_load", "button_click", "scroll"}
@@ -982,12 +987,12 @@ def _default_cdp_heal_gap_code(
     ):
         # Prefer a more specific identity finding when the row already says so.
         details = str(row.get("details") or "").lower()
-        if "generic placeholder" in details or "cta-level" in details:
+        if LABEL_GENERIC_PLACEHOLDER in details or "cta-level" in details:
             return "generic_interaction_identity"
         return "missing_datalayer"
     if key in _CLICK_LIKE_FILTER_KEYS or trigger in {"click", "mouseover", "focus"}:
         details = str(row.get("details") or "").lower()
-        if "generic placeholder" in details or "cta-level" in details:
+        if LABEL_GENERIC_PLACEHOLDER in details or "cta-level" in details:
             return "generic_interaction_identity"
         return "missing_tracking"
     if scroll_like:
@@ -1124,7 +1129,7 @@ def _build_scenario(
                     "each interaction so reports can tell them apart."
                     if (
                         status == "WARN"
-                        and "generic placeholder" in str(details or "").lower()
+                        and LABEL_GENERIC_PLACEHOLDER in str(details or "").lower()
                     )
                     else f"Ensure {label} fires the expected signal for this interaction."
                     )
@@ -1161,7 +1166,7 @@ def _build_scenario(
         row["status_label"] = "FAIL"
         row["validation_layer"] = "presence"
         row["finding_type"] = "delayed_miss"
-    elif status == "WARN" and "generic placeholder" in str(details or "").lower():
+    elif status == "WARN" and LABEL_GENERIC_PLACEHOLDER in str(details or "").lower():
         row["gap_code"] = "generic_interaction_identity"
         row["status_label"] = "WARN"
         row["validation_layer"] = "accuracy"
@@ -1810,7 +1815,7 @@ async def _run_catalog_slice(
                 page_url=url,
                 filter_key="page_load",
                 title="Page View",
-                category="Page Lifecycle",
+                category=LABEL_PAGE_LIFECYCLE,
                 status=status,
                 details=details,
                 evidence=_payload_evidence(page_beacon),
@@ -2025,7 +2030,7 @@ async def _run_base_slice(
                 page_url=url,
                 filter_key="page_load",
                 title="Page View",
-                category="Page Lifecycle",
+                category=LABEL_PAGE_LIFECYCLE,
                 status=status,
                 details=details,
                 evidence=_payload_evidence(page_beacon),
@@ -2061,7 +2066,7 @@ async def _run_base_slice(
                 inventory_seen,
                 page_url=url,
                 filter_key="button_click",
-                category="Click Interactions",
+                category=LABEL_CLICK_INTERACTIONS,
                 action="click",
                 discovery_source="cdp_base_slice",
                 control=button,
@@ -2076,7 +2081,7 @@ async def _run_base_slice(
                         page_url=url,
                         filter_key="button_click",
                         title=f"Button Click - {name}",
-                        category="Click Interactions",
+                        category=LABEL_CLICK_INTERACTIONS,
                         status="INFO",
                         details=f"Skipped by CDP safety policy: {safety.reason}.",
                         evidence=[],
@@ -2112,7 +2117,7 @@ async def _run_base_slice(
                     page_url=url,
                     filter_key="button_click",
                     title=f"Button Click - {name}",
-                    category="Click Interactions",
+                    category=LABEL_CLICK_INTERACTIONS,
                     status=status,
                     details=(
                         f"{label} beacon observed after clicking '{name}'."
@@ -2379,7 +2384,7 @@ async def run_cdp_interaction_slice(
                 page_url=url,
                 filter_key="page_load",
                 title="Interaction scan error",
-                category="Page Lifecycle",
+                category=LABEL_PAGE_LIFECYCLE,
                 status="FAIL",
                 details=f"Interaction scan failed: {exc}",
                 evidence=[str(exc)],

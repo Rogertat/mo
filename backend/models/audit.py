@@ -6,12 +6,15 @@ import pytz
 
 from models.base import utc_now
 
+
+PROJECTS_ID = "projects.id"
+
 class AuditDB(SQLModel, table=True):
     """Audit table for tracking project audits"""
     __tablename__ = "audits"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    project_id: int = Field(foreign_key="projects.id", index=True)
+    project_id: int = Field(foreign_key=PROJECTS_ID, index=True)
     project_name: Optional[str] = Field(default=None, max_length=255)
     analytics_tool: Optional[str] = Field(default=None, max_length=100)
     platform: Optional[str] = Field(default=None, max_length=100)
@@ -38,7 +41,7 @@ class AuditScheduleDB(SQLModel, table=True):
     __tablename__ = "audit_schedules"
 
     id: Optional[int] = Field(default=None, primary_key=True)
-    project_id: int = Field(foreign_key="projects.id", index=True)
+    project_id: int = Field(foreign_key=PROJECTS_ID, index=True)
     target_url: str = Field(max_length=500)
     target_urls_json: Optional[List[str]] = Field(default=None, sa_column=Column(JSON))
     audit_type: str = Field(default="launch", max_length=50)
@@ -70,7 +73,7 @@ class AuditLogDB(SQLModel, table=True):
     __tablename__ = "audit_logs"
     
     id: Optional[int] = Field(default=None, primary_key=True)
-    project_id: int = Field(foreign_key="projects.id", index=True)
+    project_id: int = Field(foreign_key=PROJECTS_ID, index=True)
     project_name: Optional[str] = Field(default=None, max_length=255)
     tag_detected: Optional[str] = Field(default=None, max_length=1000)  # Comma-separated tags or JSON
     issues_found: Optional[str] = Field(default=None, max_length=1000)  # Comma-separated issues or JSON
@@ -88,7 +91,7 @@ class AuditSessionLogDB(SQLModel, table=True):
     
     id: Optional[int] = Field(default=None, primary_key=True)
     audit_session_id: str = Field(max_length=255, index=True)
-    project_id: Optional[int] = Field(foreign_key="projects.id", index=True)
+    project_id: Optional[int] = Field(foreign_key=PROJECTS_ID, index=True)
     level: str = Field(max_length=20)  # INFO, WARN, ERROR, SUCCESS
     message: str = Field(max_length=1000)
     url: Optional[str] = Field(max_length=500, default=None)

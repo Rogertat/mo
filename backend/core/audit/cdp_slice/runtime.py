@@ -12,6 +12,9 @@ from core.audit.cdp_slice.beacon import classify_platform
 from core.audit.sendbeacon_hook import FETCH_HOOK, SENDBEACON_HOOK
 from core.constants.discovery import SITE_CTA_BUTTON_SELECTOR
 
+
+PLACEHOLDER_SELECTOR = "%SELECTOR%"
+
 logger = logging.getLogger(__name__)
 
 STAMP_ATTR = "data-cdp-audit-btn"
@@ -572,7 +575,7 @@ async def apply_consent(
         return result
 
     selector = result["accept_selector"]
-    click_js = _CLICK_ACCEPT_JS.replace("%SELECTOR%", json.dumps(selector))
+    click_js = _CLICK_ACCEPT_JS.replace(PLACEHOLDER_SELECTOR, json.dumps(selector))
     try:
         clicked = await tab.evaluate(click_js)
     except Exception:
@@ -580,7 +583,7 @@ async def apply_consent(
     if not clicked:
         # Fallback: try each known selector from top/iframes.
         for sel in CONSENT_SELECTORS:
-            click_js = _CLICK_ACCEPT_JS.replace("%SELECTOR%", json.dumps(sel))
+            click_js = _CLICK_ACCEPT_JS.replace(PLACEHOLDER_SELECTOR, json.dumps(sel))
             try:
                 clicked = await tab.evaluate(click_js)
             except Exception:
@@ -599,7 +602,7 @@ async def apply_consent(
     result["accepted_frame"] = str(clicked)
     # Bounded wait for banner dismissal (≤ dismiss_timeout_s).
     deadline = time.time() + max(0.2, float(dismiss_timeout_s))
-    gone_js = _BANNER_GONE_JS.replace("%SELECTOR%", json.dumps(selector))
+    gone_js = _BANNER_GONE_JS.replace(PLACEHOLDER_SELECTOR, json.dumps(selector))
     while time.time() < deadline:
         try:
             still_visible = await tab.evaluate(gone_js)

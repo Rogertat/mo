@@ -86,12 +86,14 @@ export default function AuditPage() {
     initialAuditId || initialAuditSessionId || initialAuditGroupId
   )
 
+  let initialView: "dashboard" | "checking" | "loading" | "results" = "dashboard"
+  if (isOpenedInNewTab && initialAuditSessionId) {
+    initialView = skipLoading ? "results" : "checking"
+  } else if (shouldResumeGtmConnect && hasAuditContextInUrl) {
+    initialView = "results"
+  }
   const [view, setView] = useState<"dashboard" | "checking" | "loading" | "results">(
-    isOpenedInNewTab && initialAuditSessionId
-      ? (skipLoading ? "results" : "checking")
-      : shouldResumeGtmConnect && hasAuditContextInUrl
-        ? "results"
-        : "dashboard"
+    initialView
   )
   const [isCheckingAuditStatus, setIsCheckingAuditStatus] = useState(false)
   // True when the user opened the Results page via "Live Result" while the audit is still running.
@@ -121,7 +123,7 @@ export default function AuditPage() {
   })
   const [activePlatform, setActivePlatform] = useState<AuditType>(() => {
     return (
-      normalizeAuditTypeValue(initialActivePlatform || searchParams.get("auditType")) ||
+      normalizeAuditTypeValue(initialActivePlatform ?? searchParams.get("auditType")) ??
       "adobe_launch"
     )
   })
@@ -582,7 +584,7 @@ export default function AuditPage() {
           const audits = Array.isArray(projectAudits?.audits) ? projectAudits.audits : []
           const priorAuditTypes = collectAuditTypesFromAuditHistory(audits)
           const latestWithSession = audits.find((a: any) => !!a.audit_session_id)
-          const latestSessionId = latestWithSession?.audit_session_id || project.latest_audit_session_id
+          const latestSessionId = latestWithSession?.audit_session_id ?? project.latest_audit_session_id
           if (latestSessionId) {
             const latestAudit = await AuditApiService.getAuditBySessionId(latestSessionId)
             const requestedUrls = Array.isArray((latestAudit as any)?.technical_details?.requested_urls)
@@ -597,7 +599,7 @@ export default function AuditPage() {
               project_analytics_tool:
                 (latestAudit as any)?.analytics_tool || project?.project_analytics_tool,
               project_detected_tools: project?.project_detected_tools,
-              preferredAuditType: options?.preferredAuditType || sessionPreferredType,
+              preferredAuditType: options?.preferredAuditType ?? sessionPreferredType,
               priorAuditTypes,
             })
             setReAuditType(alignedReAuditType)

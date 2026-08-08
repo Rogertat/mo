@@ -6,6 +6,9 @@ from typing import Any, Dict, Optional
 
 import httpx
 
+
+MIME_APPLICATION_JSON = "application/json"
+
 GTM_API_BASE = "https://tagmanager.googleapis.com/tagmanager/v2"
 MAX_GTM_WORKSPACES = 3
 
@@ -13,7 +16,7 @@ MAX_GTM_WORKSPACES = 3
 def _auth_headers(access_token: str) -> Dict[str, str]:
     return {
         "Authorization": f"Bearer {access_token}",
-        "Content-Type": "application/json",
+        "Content-Type": MIME_APPLICATION_JSON,
     }
 
 
@@ -97,7 +100,7 @@ async def resolve_or_create_container(
             raise RuntimeError(
                 f"Container creation failed: {create_resp.status_code} {create_resp.text}"
             )
-        created = create_resp.json() if create_resp.headers.get("content-type", "").startswith("application/json") else {}
+        created = create_resp.json() if create_resp.headers.get("content-type", "").startswith(MIME_APPLICATION_JSON) else {}
         cid = str(created.get("containerId") or "").strip()
         if not cid:
             raise RuntimeError("Container created but containerId missing in response")
@@ -196,7 +199,7 @@ async def resolve_or_create_workspace(
             )
         created = (
             create_resp.json()
-            if create_resp.headers.get("content-type", "").startswith("application/json")
+            if create_resp.headers.get("content-type", "").startswith(MIME_APPLICATION_JSON)
             else {}
         )
         wid = str(created.get("workspaceId") or "").strip()

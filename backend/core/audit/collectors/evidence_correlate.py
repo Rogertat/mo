@@ -10,6 +10,9 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
+
+NONE_PLACEHOLDER = "(none)"
+
 logger = logging.getLogger(__name__)
 
 
@@ -149,7 +152,7 @@ def _event_log_lines(events: Dict[str, Any], *, limit: int = 8) -> List[str]:
         miss = str(events.get("miss_reason") or "").strip()
         if miss:
             return [f"(none - {miss})"]
-        return ["(none)"]
+        return [NONE_PLACEHOLDER]
     lines: List[str] = []
     for row in rows:
         if not isinstance(row, dict):
@@ -166,7 +169,7 @@ def _event_log_lines(events: Dict[str, Any], *, limit: int = 8) -> List[str]:
         if uid:
             piece += f" uid={uid}"
         lines.append(_truncate(piece, 200))
-    return lines or ["(none)"]
+    return lines or [NONE_PLACEHOLDER]
 
 
 def _tracking_log_lines(tracking: Dict[str, Any], *, limit: int = 8) -> List[str]:
@@ -192,7 +195,7 @@ def _tracking_log_lines(tracking: Dict[str, Any], *, limit: int = 8) -> List[str
         cmd = str(entry.get("command") or "alloy")
         et = str(entry.get("eventType") or "")
         lines.append(_truncate(f"alloy({cmd}) eventType={et or '?'}", 200))
-    return lines or ["(none)"]
+    return lines or [NONE_PLACEHOLDER]
 
 
 def _network_log_lines(
@@ -217,7 +220,7 @@ def _network_log_lines(
     count = int(network.get("beacon_count") or 0)
     if count:
         return [f"unmatched platform beacons in window: {count}"]
-    return ["(none)"]
+    return [NONE_PLACEHOLDER]
 
 
 def correlate_collectors(

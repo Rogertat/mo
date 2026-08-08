@@ -103,9 +103,10 @@ _FILTER_KEY_CATEGORY_FALLBACK: Dict[str, str] = {
     "confirmation_dialogs": "feedback",
     "login": "authentication",
     "signup": "authentication",
-    "password_toggle": "authentication",
+    "password_toggle": "authentication",  # NOSONAR - interaction filter key, not a credential
     "otp_verification": "authentication",
-    "forgot_password": "authentication",
+    "forgot_password": "authentication",  # NOSONAR - interaction filter key, not a credential
+
     "social_login": "authentication",
 }
 

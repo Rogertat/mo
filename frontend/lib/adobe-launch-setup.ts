@@ -92,13 +92,7 @@ export function selectAdobeHealAutotagConfiguration(
     if (!Number.isFinite(id)) continue
 
     const schema = parseAutotagSchemaRecord(config.auto_tag_schema_details) ?? {}
-    let propertyId = resolveConfiguredLaunchPropertyId(schema)
-    if (
-      !isUsableLaunchPropertyId(propertyId) &&
-      isUsableLaunchPropertyId(integrationPropertyId)
-    ) {
-      propertyId = integrationPropertyId
-    }
+    const propertyId = resolveHealConfigPropertyId(schema, integrationPropertyId)
 
     if (isUsableLaunchPropertyId(propertyId)) {
       logAdobeHealConnection("selected heal config", {
@@ -116,21 +110,43 @@ export function selectAdobeHealAutotagConfiguration(
     }
   }
 
+  logHealConfigSelectionOutcome(configurations.length, connectedFallback, options, integrationPropertyId)
+  return connectedFallback
+}
+
+function resolveHealConfigPropertyId(
+  schema: Record<string, unknown>,
+  integrationPropertyId: string
+): string {
+  let propertyId = resolveConfiguredLaunchPropertyId(schema)
+  if (
+    !isUsableLaunchPropertyId(propertyId) &&
+    isUsableLaunchPropertyId(integrationPropertyId)
+  ) {
+    propertyId = integrationPropertyId
+  }
+  return propertyId
+}
+
+function logHealConfigSelectionOutcome(
+  configCount: number,
+  connectedFallback: { id: number } | null,
+  options: SelectAdobeHealAutotagOptions | undefined,
+  integrationPropertyId: string
+): void {
   if (connectedFallback) {
     logAdobeHealConnection("selected heal config via App Integrations fallback", {
       configId: connectedFallback.id,
       propertyId: null,
       appIntegrationConnected: true,
     })
-  } else {
-    logAdobeHealConnection("no healable autotag configuration", {
-      configCount: configurations.length,
-      appIntegrationConnected: Boolean(options?.appIntegrationConnected),
-      hasIntegrationPropertyId: isUsableLaunchPropertyId(integrationPropertyId),
-    })
+    return
   }
-
-  return connectedFallback
+  logAdobeHealConnection("no healable autotag configuration", {
+    configCount,
+    appIntegrationConnected: Boolean(options?.appIntegrationConnected),
+    hasIntegrationPropertyId: isUsableLaunchPropertyId(integrationPropertyId),
+  })
 }
 
 export function adobeLaunchCredentialsComplete(

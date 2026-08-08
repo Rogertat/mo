@@ -20,6 +20,18 @@ from core.contract.blueprint.defaults import (
     site_click_category_literal,
 )
 
+
+KEY_ELEMENT_NAME = "element.name"
+LABEL_FORM_ID = "Form ID"
+LABEL_FORM_NAME = "Form Name"
+LITERAL_OTHER = "literal:other"
+KEY_WEB_WEB_INTERACTION_NAME = "web.webInteraction.name"
+LABEL_SCROLL_DEPTH = "Scroll depth"
+LABEL_BUTTON_CTA = "Button / CTA"
+LITERAL_SCROLL_PERCENT = "literal:<Scroll Percent>"
+LITERAL_FORM_NAME = "literal:<Form Name>"
+KEY_WEB_WEB_INTERACTION = "web.webInteraction"
+
 # (interaction_filter_key, scenario_id, issue_types)
 _HOVER_SUBTYPES: Tuple[Tuple[str, str, List[str]], ...] = (
     ("hover_animation", "hover_animation_tracking", ["Hover"]),
@@ -29,17 +41,17 @@ _HOVER_SUBTYPES: Tuple[Tuple[str, str, List[str]], ...] = (
 )
 
 _SCROLL_SUBTYPES: Tuple[Tuple[str, str, List[str]], ...] = (
-    ("horizontal_scroll", "horizontal_scroll_tracking", ["Scroll depth"]),
-    ("infinite_scroll", "infinite_scroll_tracking", ["Scroll depth"]),
-    ("sticky_scroll", "sticky_scroll_tracking", ["Scroll depth"]),
-    ("scroll_reveal_animation", "scroll_reveal_animation_tracking", ["Scroll depth"]),
-    ("parallax_scroll", "parallax_scroll_tracking", ["Scroll depth"]),
+    ("horizontal_scroll", "horizontal_scroll_tracking", [LABEL_SCROLL_DEPTH]),
+    ("infinite_scroll", "infinite_scroll_tracking", [LABEL_SCROLL_DEPTH]),
+    ("sticky_scroll", "sticky_scroll_tracking", [LABEL_SCROLL_DEPTH]),
+    ("scroll_reveal_animation", "scroll_reveal_animation_tracking", [LABEL_SCROLL_DEPTH]),
+    ("parallax_scroll", "parallax_scroll_tracking", [LABEL_SCROLL_DEPTH]),
 )
 
 _CLICK_SUBTYPES: Tuple[Tuple[str, str, List[str]], ...] = (
-    ("button_click", "button_click_tracking", ["Button / CTA"]),
-    ("card_click", "button_click_tracking", ["Button / CTA"]),
-    ("image_click", "image_click_tracking", ["Button / CTA"]),
+    ("button_click", "button_click_tracking", [LABEL_BUTTON_CTA]),
+    ("card_click", "button_click_tracking", [LABEL_BUTTON_CTA]),
+    ("image_click", "image_click_tracking", [LABEL_BUTTON_CTA]),
     ("menu_navigation", "menu_navigation_tracking", ["Navigation"]),
     ("hamburger_menu", "hamburger_menu_tracking", ["Navigation"]),
     ("breadcrumb_navigation", "breadcrumb_navigation_tracking", ["Navigation"]),
@@ -141,7 +153,7 @@ def _launch_scroll_row(key: str, label: str, scenario_id: str, issue_types: List
         "beacon_type": "link",
         "required_fields": ["percent"],
         "optional_fields": [],
-        "field_bindings": {"percent": "literal:<Scroll Percent>"},
+        "field_bindings": {"percent": LITERAL_SCROLL_PERCENT},
         "dimension_mappings": [{"name": "Scroll Percent", "data_layer_path": "scroll.percent"}],
         "scenario_id": scenario_id,
         "issue_types": list(issue_types),
@@ -164,11 +176,11 @@ def _launch_form_row(key: str, label: str, scenario_id: str, issue_types: List[s
         "required_fields": ["name"],
         "optional_fields": ["category"],
         "field_bindings": {
-            "name": "literal:<Form Name>",
+            "name": LITERAL_FORM_NAME,
             "category": "literal:<Form Category>",
         },
         "dimension_mappings": [
-            {"name": "Form Name", "data_layer_path": "form.name"},
+            {"name": LABEL_FORM_NAME, "data_layer_path": "form.name"},
             {"name": "Form Category", "data_layer_path": "form.category"},
         ],
         "scenario_id": scenario_id,
@@ -198,11 +210,11 @@ def _launch_input_change_row(
         "required_fields": ["name"],
         "optional_fields": ["category"],
         "field_bindings": {
-            "name": "element.name",
+            "name": KEY_ELEMENT_NAME,
             "category": "literal:Input",
         },
         "dimension_mappings": [
-            {"name": "Form Name", "data_layer_path": "form.name"},
+            {"name": LABEL_FORM_NAME, "data_layer_path": "form.name"},
             {"name": "Form Category", "data_layer_path": "form.category"},
         ],
         "scenario_id": scenario_id,
@@ -253,7 +265,7 @@ def _gtm_scroll_row(key: str, label: str, scenario_id: str, issue_types: List[st
         "beacon_type": None,
         "required_fields": ["percent_scrolled"],
         "optional_fields": [],
-        "field_bindings": {"percent_scrolled": "literal:<Scroll Percent>"},
+        "field_bindings": {"percent_scrolled": LITERAL_SCROLL_PERCENT},
         "dimension_mappings": [{"name": "Scroll Percent", "data_layer_path": "percent_scrolled"}],
         "scenario_id": scenario_id,
         "issue_types": list(issue_types),
@@ -276,12 +288,12 @@ def _gtm_form_row(key: str, label: str, scenario_id: str, issue_types: List[str]
         "required_fields": ["form_id"],
         "optional_fields": ["form_name"],
         "field_bindings": {
-            "form_id": "literal:<Form Name>",
-            "form_name": "literal:<Form Name>",
+            "form_id": LITERAL_FORM_NAME,
+            "form_name": LITERAL_FORM_NAME,
         },
         "dimension_mappings": [
-            {"name": "Form ID", "data_layer_path": "form_id"},
-            {"name": "Form Name", "data_layer_path": "form_name"},
+            {"name": LABEL_FORM_ID, "data_layer_path": "form_id"},
+            {"name": LABEL_FORM_NAME, "data_layer_path": "form_name"},
         ],
         "scenario_id": scenario_id,
         "issue_types": list(issue_types),
@@ -310,13 +322,13 @@ def _gtm_input_change_row(
         "required_fields": ["form_id"],
         "optional_fields": ["form_name", "field_name"],
         "field_bindings": {
-            "form_id": "element.name",
-            "form_name": "element.name",
-            "field_name": "element.name",
+            "form_id": KEY_ELEMENT_NAME,
+            "form_name": KEY_ELEMENT_NAME,
+            "field_name": KEY_ELEMENT_NAME,
         },
         "dimension_mappings": [
-            {"name": "Form ID", "data_layer_path": "form_id"},
-            {"name": "Form Name", "data_layer_path": "form_name"},
+            {"name": LABEL_FORM_ID, "data_layer_path": "form_id"},
+            {"name": LABEL_FORM_NAME, "data_layer_path": "form_name"},
             {"name": "Field Name", "data_layer_path": "field_name"},
         ],
         "scenario_id": scenario_id,
@@ -346,13 +358,13 @@ def _gtm_auth_click_row(
         "required_fields": ["form_id"],
         "optional_fields": ["form_name", "link_text"],
         "field_bindings": {
-            "form_id": "literal:<Form Name>",
-            "form_name": "literal:<Form Name>",
+            "form_id": LITERAL_FORM_NAME,
+            "form_name": LITERAL_FORM_NAME,
             "link_text": "element.text",
         },
         "dimension_mappings": [
-            {"name": "Form ID", "data_layer_path": "form_id"},
-            {"name": "Form Name", "data_layer_path": "form_name"},
+            {"name": LABEL_FORM_ID, "data_layer_path": "form_id"},
+            {"name": LABEL_FORM_NAME, "data_layer_path": "form_name"},
             {"name": "Link Text", "data_layer_path": "link_text"},
         ],
         "scenario_id": scenario_id,
@@ -408,11 +420,11 @@ def _rows_for_subtype(
                 scenario_id=scenario_id,
                 sort_order=sort_order,
                 event_type="web.webinteraction.hover",
-                root="web.webInteraction",
+                root=KEY_WEB_WEB_INTERACTION,
                 required_fields=["name"],
-                field_bindings={"name": "literal:<Hover Element>", "type": "literal:other"},
+                field_bindings={"name": "literal:<Hover Element>", "type": LITERAL_OTHER},
                 dimension_mappings=[
-                    {"name": "Hover Element", "data_layer_path": "web.webInteraction.name"},
+                    {"name": "Hover Element", "data_layer_path": KEY_WEB_WEB_INTERACTION_NAME},
                 ],
                 coarse_interaction="Hover",
                 event_trigger_type="mouseover",
@@ -429,11 +441,11 @@ def _rows_for_subtype(
                 scenario_id=scenario_id,
                 sort_order=sort_order,
                 event_type="web.webinteraction.scroll",
-                root="web.webInteraction",
+                root=KEY_WEB_WEB_INTERACTION,
                 required_fields=["name"],
-                field_bindings={"name": "literal:<Scroll Percent>", "type": "literal:other"},
+                field_bindings={"name": LITERAL_SCROLL_PERCENT, "type": LITERAL_OTHER},
                 dimension_mappings=[
-                    {"name": "Scroll Milestone", "data_layer_path": "web.webInteraction.name"},
+                    {"name": "Scroll Milestone", "data_layer_path": KEY_WEB_WEB_INTERACTION_NAME},
                 ],
                 coarse_interaction="Scroll",
                 event_trigger_type="scroll",
@@ -448,7 +460,7 @@ def _rows_for_subtype(
                 scenario_id=scenario_id,
                 sort_order=sort_order,
                 event_type="web.webinteraction.linkClicks",
-                root="web.webInteraction",
+                root=KEY_WEB_WEB_INTERACTION,
                 required_fields=["name"],
                 field_bindings=_aep_click_bindings(),
                 dimension_mappings=_aep_click_dimensions(),
@@ -472,11 +484,11 @@ def _rows_for_subtype(
                 scenario_id=scenario_id,
                 sort_order=sort_order,
                 event_type=event_type,
-                root="web.webInteraction",
+                root=KEY_WEB_WEB_INTERACTION,
                 required_fields=["name"],
-                field_bindings={"name": "literal:<Field Name>", "type": "literal:other"},
+                field_bindings={"name": "literal:<Field Name>", "type": LITERAL_OTHER},
                 dimension_mappings=[
-                    {"name": "Field Name", "data_layer_path": "web.webInteraction.name"},
+                    {"name": "Field Name", "data_layer_path": KEY_WEB_WEB_INTERACTION_NAME},
                 ],
                 coarse_interaction="Form",
                 event_trigger_type="change",
@@ -523,11 +535,11 @@ def _rows_for_subtype(
                 scenario_id=scenario_id,
                 sort_order=sort_order,
                 event_type="web.overlay.impression",
-                root="web.webInteraction",
+                root=KEY_WEB_WEB_INTERACTION,
                 required_fields=["name"],
-                field_bindings={"name": "literal:<Overlay>", "type": "literal:other"},
+                field_bindings={"name": "literal:<Overlay>", "type": LITERAL_OTHER},
                 dimension_mappings=[
-                    {"name": "Overlay", "data_layer_path": "web.webInteraction.name"},
+                    {"name": "Overlay", "data_layer_path": KEY_WEB_WEB_INTERACTION_NAME},
                 ],
                 coarse_interaction="Popup",
                 event_trigger_type="viewport",
@@ -542,7 +554,7 @@ def _rows_for_subtype(
                 scenario_id=scenario_id,
                 sort_order=sort_order,
                 event_type="web.webinteraction.linkClicks",
-                root="web.webInteraction",
+                root=KEY_WEB_WEB_INTERACTION,
                 required_fields=["name"],
                 field_bindings=_aep_click_bindings(),
                 dimension_mappings=_aep_click_dimensions(),

@@ -84,6 +84,19 @@ from core.governance.project import (
     update_project_fields,
 )
 
+
+STATUS_YET_TO_START = "Yet to start"
+STATUS_IN_PROGRESS = "In Progress"
+STATUS_IN_PROGRESS_UPPER = "IN PROGRESS"
+MSG_VALID_EMAIL_IS_REQUIRED = "Valid email is required"
+MSG_USER_NOT_FOUND = "User not found"
+MSG_USER_IS_INACTIVE = "User is inactive"
+MSG_SIGNUP_REQUEST_ADMIN_FLOW_HAS_BEEN_DECOMMISSIONED = "Signup request admin flow has been decommissioned"
+MSG_EMAIL_ALREADY_REGISTERED = "Email already registered"
+MSG_AUDIT_NOT_FOUND = "Audit not found"
+MSG_PROJECT_NOT_FOUND = "Project not found"
+MSG_AUDIT_LOG_NOT_FOUND = "Audit log not found"
+
 def _purge_deploy_requests_for_project(db: Session, project_id: int) -> None:
     """Remove deploy approval rows before deleting autotag_configure (FK deploy_requests.config_id)."""
     # FK is on config_id -> autotag_configure.id; join covers mismatched deploy_requests.project_id.
@@ -107,7 +120,7 @@ def _purge_deploy_requests_for_project(db: Session, project_id: int) -> None:
 _RUNNING_PRESENCE_AUDIT_STATUSES = (
     "RUNNING",
     "IN_PROGRESS",
-    "IN PROGRESS",
+    STATUS_IN_PROGRESS_UPPER,
     "QUEUED",
     "STARTED",
     "PENDING",
@@ -384,7 +397,7 @@ def _normalize_schedule_audit_status(
     status_value = str(overall_status or "").strip().upper()
     if not status_value:
         return None
-    if status_value in {"RUNNING", "IN_PROGRESS", "IN PROGRESS", "QUEUED", "STARTED", "PENDING"}:
+    if status_value in {"RUNNING", "IN_PROGRESS", STATUS_IN_PROGRESS_UPPER, "QUEUED", "STARTED", "PENDING"}:
         return "running"
     if status_value in {"FAILED", "FAIL", "ERROR"}:
         # Audit ran and produced a result (including findings) → completed.
@@ -2037,7 +2050,7 @@ def send_signup_otp(payload: Dict[str, Any] = Body(...)):
     email = str((payload or {}).get("email") or "").strip().lower()
     name = str((payload or {}).get("name") or "").strip()
     if not email or not re.match(EMAIL_REGEX, email):
-        raise HTTPException(status_code=400, detail="Valid email is required")
+        raise HTTPException(status_code=400, detail=MSG_VALID_EMAIL_IS_REQUIRED)
     if not _is_allowed_organization_email(email):
         raise HTTPException(
             status_code=400,
@@ -2065,7 +2078,7 @@ def submit_signup_form(payload: Dict[str, Any] = Body(...), db: Session = Depend
     if not domain_name or not re.match(DOMAIN_REGEX, domain_name):
         raise HTTPException(status_code=400, detail="Valid domain name is required")
     if not email or not re.match(EMAIL_REGEX, email):
-        raise HTTPException(status_code=400, detail="Valid email is required")
+        raise HTTPException(status_code=400, detail=MSG_VALID_EMAIL_IS_REQUIRED)
     if not _is_allowed_organization_email(email):
         raise HTTPException(
             status_code=400,
@@ -2144,13 +2157,13 @@ def submit_signup_form(payload: Dict[str, Any] = Body(...), db: Session = Depend
 def send_login_otp(payload: Dict[str, Any] = Body(...), db: Session = Depends(get_db)):
     email = str((payload or {}).get("email") or "").strip().lower()
     if not email or not re.match(EMAIL_REGEX, email):
-        raise HTTPException(status_code=400, detail="Valid email is required")
+        raise HTTPException(status_code=400, detail=MSG_VALID_EMAIL_IS_REQUIRED)
 
     user = db.exec(select(UserDB).where(func.lower(UserDB.email) == email)).first()
     if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+        raise HTTPException(status_code=404, detail=MSG_USER_NOT_FOUND)
     if getattr(user, "is_active", True) is not True:
-        raise HTTPException(status_code=401, detail="User is inactive")
+        raise HTTPException(status_code=401, detail=MSG_USER_IS_INACTIVE)
     if str(getattr(user, "role", "")).strip().lower() == "admin":
         raise HTTPException(status_code=403, detail="Admin users must login with password")
 
@@ -2166,7 +2179,7 @@ def verify_login_otp(payload: Dict[str, Any] = Body(...), db: Session = Depends(
     email = str((payload or {}).get("email") or "").strip().lower()
     otp = str((payload or {}).get("otp") or "").strip()
     if not email or not re.match(EMAIL_REGEX, email):
-        raise HTTPException(status_code=400, detail="Valid email is required")
+        raise HTTPException(status_code=400, detail=MSG_VALID_EMAIL_IS_REQUIRED)
     if not otp or not re.match(r"^\d{6}$", otp):
         raise HTTPException(status_code=400, detail="Valid 6-digit OTP is required")
 
@@ -2182,10 +2195,10 @@ def verify_login_otp(payload: Dict[str, Any] = Body(...), db: Session = Depends(
     user = db.exec(select(UserDB).where(func.lower(UserDB.email) == email)).first()
     if not user:
         _login_otp_store.pop(email, None)
-        raise HTTPException(status_code=404, detail="User not found")
+        raise HTTPException(status_code=404, detail=MSG_USER_NOT_FOUND)
     if getattr(user, "is_active", True) is not True:
         _login_otp_store.pop(email, None)
-        raise HTTPException(status_code=401, detail="User is inactive")
+        raise HTTPException(status_code=401, detail=MSG_USER_IS_INACTIVE)
     if str(getattr(user, "role", "")).strip().lower() == "admin":
         _login_otp_store.pop(email, None)
         raise HTTPException(status_code=403, detail="Admin users must login with password")
@@ -2209,7 +2222,7 @@ def list_signup_requests(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
-    raise HTTPException(status_code=410, detail="Signup request admin flow has been decommissioned")
+    raise HTTPException(status_code=410, detail=MSG_SIGNUP_REQUEST_ADMIN_FLOW_HAS_BEEN_DECOMMISSIONED)
 
 
 @router.post("/api/signup/requests/{request_id}/approve", tags=["Signup"])
@@ -2219,7 +2232,7 @@ def approve_signup_request(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
-    raise HTTPException(status_code=410, detail="Signup request admin flow has been decommissioned")
+    raise HTTPException(status_code=410, detail=MSG_SIGNUP_REQUEST_ADMIN_FLOW_HAS_BEEN_DECOMMISSIONED)
 
 
 @router.post("/api/signup/requests/{request_id}/reject", tags=["Signup"])
@@ -2228,7 +2241,7 @@ def reject_signup_request(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
-    raise HTTPException(status_code=410, detail="Signup request admin flow has been decommissioned")
+    raise HTTPException(status_code=410, detail=MSG_SIGNUP_REQUEST_ADMIN_FLOW_HAS_BEEN_DECOMMISSIONED)
 
 
 _ASSIGNABLE_USER_ROLES = {"admin", "editor", "viewer"}
@@ -2271,7 +2284,7 @@ def register_user(
             db.commit()
             db.refresh(db_user)
             return db_user
-        raise HTTPException(status_code=400, detail="Email already registered")
+        raise HTTPException(status_code=400, detail=MSG_EMAIL_ALREADY_REGISTERED)
     
     # Create new user
     created = create_user(db, user)
@@ -2296,7 +2309,7 @@ def login(user_login: UserLogin, db: Session = Depends(get_db)):
 
     # Enforce active users only (admin-only system)
     if getattr(user, "is_active", True) is not True:
-        raise HTTPException(status_code=401, detail="User is inactive")
+        raise HTTPException(status_code=401, detail=MSG_USER_IS_INACTIVE)
     
     token = create_access_token(sub=str(user.id))
     # Log successful login
@@ -2728,7 +2741,7 @@ def create_user_admin_only(
                 details={"target_user_id": existing.id, "target_email": existing.email, "role": existing.role, "is_active": existing.is_active},
             )
             return existing
-        raise HTTPException(status_code=400, detail="Email already registered")
+        raise HTTPException(status_code=400, detail=MSG_EMAIL_ALREADY_REGISTERED)
 
     new_user = create_user(db, payload)
     new_user.is_active = True
@@ -2757,7 +2770,7 @@ def update_user_admin_only(
     require_admin(current_user)
     user = db.get(UserDB, user_id)
     if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+        raise HTTPException(status_code=404, detail=MSG_USER_NOT_FOUND)
 
     if payload.email is not None:
         normalized_email = str(payload.email).strip().lower()
@@ -2765,7 +2778,7 @@ def update_user_admin_only(
             select(UserDB).where(func.lower(UserDB.email) == normalized_email, UserDB.id != user_id)
         ).first()
         if collision:
-            raise HTTPException(status_code=400, detail="Email already registered")
+            raise HTTPException(status_code=400, detail=MSG_EMAIL_ALREADY_REGISTERED)
         user.email = normalized_email
 
     if payload.name is not None:
@@ -2817,7 +2830,7 @@ def set_user_status_admin_only(
 
     user = db.get(UserDB, user_id)
     if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+        raise HTTPException(status_code=404, detail=MSG_USER_NOT_FOUND)
 
     if payload.is_active is False:
         all_users = db.exec(select(UserDB)).all()
@@ -2853,7 +2866,7 @@ def delete_user_admin_only(
 
     user = db.get(UserDB, user_id)
     if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+        raise HTTPException(status_code=404, detail=MSG_USER_NOT_FOUND)
 
     all_users = db.exec(select(UserDB)).all()
     remaining_active = [u for u in all_users if getattr(u, "is_active", True) and u.id != user_id]
@@ -3550,7 +3563,7 @@ def get_audit(audit_id: int, db: Session = Depends(get_db)):
     """Get a specific audit by ID"""
     audit = db.get(AuditDB, audit_id)
     if audit is None:
-        raise HTTPException(status_code=404, detail="Audit not found")
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
     
     return {
         "id": audit.id,
@@ -3576,7 +3589,7 @@ def create_audit(
     # Verify project exists
     project = db.get(ProjectDB, audit.project_id)
     if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
     
     # Set project_name from project if not provided
     project_name = audit.project_name or project.title
@@ -3619,14 +3632,14 @@ def update_audit(
     deny_viewer_write(current_user)
     db_audit = db.get(AuditDB, audit_id)
     if db_audit is None:
-        raise HTTPException(status_code=404, detail="Audit not found")
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
     
     # Update fields if provided
     if audit_update.project_id is not None:
         # Verify new project exists
         project = db.get(ProjectDB, audit_update.project_id)
         if project is None:
-            raise HTTPException(status_code=404, detail="Project not found")
+            raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
         db_audit.project_id = audit_update.project_id
     
     if audit_update.project_name is not None:
@@ -3672,7 +3685,7 @@ def delete_audit(
     deny_viewer_write(current_user)
     db_audit = db.get(AuditDB, audit_id)
     if db_audit is None:
-        raise HTTPException(status_code=404, detail="Audit not found")
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
     
     db.delete(db_audit)
     db.commit()
@@ -3689,7 +3702,7 @@ def get_project_audits(
     # Verify project exists
     project = db.get(ProjectDB, project_id)
     if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
 
     assert_project_read_access(project, current_user)
 
@@ -3941,7 +3954,7 @@ def list_project_audit_schedules(
 
     project = db.get(ProjectDB, project_id)
     if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
     assert_project_read_access(project, current_user)
 
     if page < 1:
@@ -4096,7 +4109,7 @@ def update_audit_schedule(
         running_audit_statuses = [
             "RUNNING",
             "IN_PROGRESS",
-            "IN PROGRESS",
+            STATUS_IN_PROGRESS_UPPER,
             "QUEUED",
             "STARTED",
             "PENDING",
@@ -4296,7 +4309,7 @@ def get_audit_log(audit_log_id: int, db: Session = Depends(get_db)):
     """Get a specific audit log by ID"""
     audit_log = db.get(AuditLogDB, audit_log_id)
     if audit_log is None:
-        raise HTTPException(status_code=404, detail="Audit log not found")
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_LOG_NOT_FOUND)
     
     return {
         "id": audit_log.id,
@@ -4321,7 +4334,7 @@ def create_audit_log(
     # Verify project exists
     project = db.get(ProjectDB, audit_log.project_id)
     if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
     
     # Set project_name from project if not provided
     project_name = audit_log.project_name or project.title
@@ -4356,14 +4369,14 @@ def update_audit_log(audit_log_id: int, audit_log_update: AuditLogUpdate, db: Se
     """Update an existing audit log"""
     db_audit_log = db.get(AuditLogDB, audit_log_id)
     if db_audit_log is None:
-        raise HTTPException(status_code=404, detail="Audit log not found")
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_LOG_NOT_FOUND)
     
     # Update fields if provided
     if audit_log_update.project_id is not None:
         # Verify new project exists
         project = db.get(ProjectDB, audit_log_update.project_id)
         if project is None:
-            raise HTTPException(status_code=404, detail="Project not found")
+            raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
         db_audit_log.project_id = audit_log_update.project_id
     
     if audit_log_update.project_name is not None:
@@ -4406,7 +4419,7 @@ def delete_audit_log(
     deny_viewer_write(current_user)
     db_audit_log = db.get(AuditLogDB, audit_log_id)
     if db_audit_log is None:
-        raise HTTPException(status_code=404, detail="Audit log not found")
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_LOG_NOT_FOUND)
     
     db.delete(db_audit_log)
     db.commit()
@@ -4423,7 +4436,7 @@ def get_project_audit_logs(
     # Verify project exists
     project = db.get(ProjectDB, project_id)
     if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
 
     assert_project_read_access(project, current_user)
 
@@ -5062,7 +5075,7 @@ def _expand_dashboard_audit_runs(
                 "project": project,
                 "audits": [],
                 "run_timestamp": getattr(project, "created_date", None) or datetime.min,
-                "latest_status": "Yet to start",
+                "latest_status": STATUS_YET_TO_START,
                 "latest_health_score": None,
             }
         ]
@@ -5080,9 +5093,9 @@ def _expand_dashboard_audit_runs(
 
     for audit in ungrouped:
         status = _clean_audit_dashboard_status(audit.overall_status)
-        if status == "Yet to start" and audit.audit_session_id:
+        if status == STATUS_YET_TO_START and audit.audit_session_id:
             raw = str(audit.overall_status or "").strip()
-            if raw and _clean_audit_dashboard_status(raw) == "Yet to start":
+            if raw and _clean_audit_dashboard_status(raw) == STATUS_YET_TO_START:
                 status = "Completed"
         runs.append(
             {
@@ -5097,8 +5110,8 @@ def _expand_dashboard_audit_runs(
     for _group_id, group_audits in groups.items():
         sorted_group = sorted(group_audits, key=_audit_run_timestamp, reverse=True)
         statuses = [_clean_audit_dashboard_status(a.overall_status) for a in sorted_group]
-        if any(s == "In Progress" for s in statuses):
-            status = "In Progress"
+        if any(s == STATUS_IN_PROGRESS for s in statuses):
+            status = STATUS_IN_PROGRESS
         elif any(s == "Cancelled" for s in statuses):
             status = "Cancelled"
         elif statuses and all(s == "Failed" for s in statuses):
@@ -5106,7 +5119,7 @@ def _expand_dashboard_audit_runs(
         elif statuses and all(s == "Completed" for s in statuses):
             status = "Completed"
         else:
-            status = "In Progress"
+            status = STATUS_IN_PROGRESS
         scores = [a.health_score for a in sorted_group if isinstance(a.health_score, (int, float))]
         health = min(scores) if scores else None
         runs.append(
@@ -5202,11 +5215,11 @@ def get_analytics_presence_audit_dashboard(
         clean_status = (
             _clean_audit_dashboard_status(latest.overall_status if latest else None)
             if latest
-            else "Yet to start"
+            else STATUS_YET_TO_START
         )
-        if latest and clean_status == "Yet to start" and latest.audit_session_id:
+        if latest and clean_status == STATUS_YET_TO_START and latest.audit_session_id:
             raw = str(latest.overall_status or "").strip()
-            if raw and _clean_audit_dashboard_status(raw) == "Yet to start":
+            if raw and _clean_audit_dashboard_status(raw) == STATUS_YET_TO_START:
                 clean_status = "Completed"
         health_score = latest.health_score if latest else None
         run_ts = (
@@ -5235,15 +5248,15 @@ def get_analytics_presence_audit_dashboard(
             return True
         wanted = {
             "completed": "Completed",
-            "yet-to-start": "Yet to start",
-            "in-progress": "In Progress",
+            "yet-to-start": STATUS_YET_TO_START,
+            "in-progress": STATUS_IN_PROGRESS,
             "cancelled": "Cancelled",
             "failed": "Failed",
         }.get(status_norm)
         return not wanted or clean_status == wanted
 
     def _health_key(item: Dict[str, Any]):
-        has_audit = item["latest_status"] and item["latest_status"] != "Yet to start"
+        has_audit = item["latest_status"] and item["latest_status"] != STATUS_YET_TO_START
         if not has_audit:
             return (1, -1)
         score = item["latest_health_score"]
@@ -5269,7 +5282,7 @@ def get_analytics_presence_audit_dashboard(
         quarter_month = ((now.month - 1) // 3) * 3 + 1
         quarter_start = datetime(now.year, quarter_month, 1)
         completed_rows = [r for r in rows if r["latest_status"] == "Completed"]
-        yet_to_start_rows = [r for r in rows if r["latest_status"] == "Yet to start"]
+        yet_to_start_rows = [r for r in rows if r["latest_status"] == STATUS_YET_TO_START]
         cancelled_rows = [r for r in rows if r["latest_status"] == "Cancelled"]
         action_needed_rows = [
             r
@@ -5472,7 +5485,7 @@ def get_analytics_presence_audit(audit_session_id: str, db: Session = Depends(ge
     audit = service.get_audit_by_session_id(audit_session_id)
     
     if audit is None:
-        raise HTTPException(status_code=404, detail="Audit not found")
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
     
     return _analytics_presence_audit_response(db, audit)
 
@@ -5592,7 +5605,7 @@ def get_analytics_presence_audit_by_id(audit_id: int, db: Session = Depends(get_
     audit = db.exec(statement).first()
     
     if audit is None:
-        raise HTTPException(status_code=404, detail="Audit not found")
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
     
     return _analytics_presence_audit_response(db, audit)
 
@@ -5627,7 +5640,7 @@ def get_project_analytics_presence_audits(
     # Verify project exists
     project = db.get(ProjectDB, project_id)
     if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
     
     audits = db.exec(
         _analytics_presence_audit_list_statement(
@@ -5658,7 +5671,7 @@ def get_analytics_presence_audit_scenarios(audit_id: int, db: Session = Depends(
     # Verify audit exists
     audit = db.get(AnalyticsPresenceAuditDB, audit_id)
     if audit is None:
-        raise HTTPException(status_code=404, detail="Audit not found")
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
     
     # Order by id to preserve the same order as at save time. Ordering by scenario_id
     # groups duplicate IDs (one row per URL in multi-URL AEP) and breaks URL mapping.
@@ -5694,7 +5707,7 @@ def export_audit_excel_by_session(audit_session_id: str, db: Session = Depends(g
     )
     audit = db.exec(statement).first()
     if audit is None:
-        raise HTTPException(status_code=404, detail="Audit not found")
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
     try:
         buffer, filename = generate_audit_excel(audit.id, db)
         content = buffer.getvalue()
@@ -5728,7 +5741,7 @@ def delete_analytics_presence_audit(
     success = service.delete_audit(audit_id)
     
     if not success:
-        raise HTTPException(status_code=404, detail="Audit not found")
+        raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
     
     return {"message": "Analytics presence audit deleted successfully"}
 
@@ -6090,7 +6103,7 @@ def get_audit_pages(
         )
         audit = db.exec(statement).first()
         if not audit:
-            raise HTTPException(status_code=404, detail="Audit not found")
+            raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
 
         if not durable_orchestration_enabled():
             return {
@@ -6139,7 +6152,7 @@ def cancel_audit(
         audit = db.exec(statement).first()
         
         if not audit:
-            raise HTTPException(status_code=404, detail="Audit not found")
+            raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
         
         # Check if audit is already completed or cancelled
         if audit.overall_status in ["COMPLETED", "CANCELLED", "FAILED"]:
@@ -6197,7 +6210,7 @@ def retry_failed_pages(
         )
         audit = db.exec(statement).first()
         if not audit:
-            raise HTTPException(status_code=404, detail="Audit not found")
+            raise HTTPException(status_code=404, detail=MSG_AUDIT_NOT_FOUND)
 
         if not durable_orchestration_enabled():
             return {

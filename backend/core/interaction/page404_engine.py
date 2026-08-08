@@ -11,6 +11,9 @@ from datetime import datetime
 from playwright.async_api import async_playwright, BrowserContext, Page
 
 
+
+MSG_N_404_LANDING_PAGE_FOUND_ADOBE_ANALYTICS_NOT_IMPLEMENTED = "404 Landing Page Found, Adobe Analytics not implemented."
+
 # Normalized audit_mode values from audit engines
 _PAGE404_AUDIT_MODES = frozenset({"adobe", "gtm", "aep"})
 
@@ -295,7 +298,7 @@ class FourOhFourFinder:
             result['analytics_detected']['web_sdk'] = True
             result['validation'] = {
                 'status': 'web_sdk_detected',
-                'message': '404 Landing Page Found, Adobe Analytics not implemented.'
+                'message': MSG_N_404_LANDING_PAGE_FOUND_ADOBE_ANALYTICS_NOT_IMPLEMENTED
             }
             return result
 
@@ -304,7 +307,7 @@ class FourOhFourFinder:
             result['analytics_detected']['google_analytics'] = True
             result['validation'] = {
                 'status': 'google_analytics_detected',
-                'message': '404 Landing Page Found, Adobe Analytics not implemented.'
+                'message': MSG_N_404_LANDING_PAGE_FOUND_ADOBE_ANALYTICS_NOT_IMPLEMENTED
             }
             return result
 
@@ -312,7 +315,7 @@ class FourOhFourFinder:
             result['has_landing_page'] = True
             result['validation'] = {
                 'status': 'landing_page_no_analytics',
-                'message': '404 Landing Page Found, Adobe Analytics not implemented.'
+                'message': MSG_N_404_LANDING_PAGE_FOUND_ADOBE_ANALYTICS_NOT_IMPLEMENTED
             }
             return result
 

@@ -16,6 +16,12 @@ from core.governance.activity_log import log_activity
 from db.query import white_label_queries as q
 from models import UserDB
 
+
+MIME_IMAGE_PNG = "image/png"
+MIME_IMAGE_SVG = "image/svg+xml"
+MIME_IMAGE_JPEG = "image/jpeg"
+MIME_OCTET_STREAM = "application/octet-stream"
+
 logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
@@ -36,19 +42,19 @@ _HEX_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 _FAVICON_TYPES = frozenset(
     {
-        "image/png",
+        MIME_IMAGE_PNG,
         "image/x-icon",
         "image/vnd.microsoft.icon",
-        "image/svg+xml",
+        MIME_IMAGE_SVG,
         "image/ico",
     }
 )
 _IMAGE_TYPES = frozenset(
     {
-        "image/png",
-        "image/jpeg",
+        MIME_IMAGE_PNG,
+        MIME_IMAGE_JPEG,
         "image/jpg",
-        "image/svg+xml",
+        MIME_IMAGE_SVG,
         "image/webp",
     }
 )
@@ -208,7 +214,7 @@ def validate_config(config: Dict[str, Any]) -> Dict[str, Any]:
         if isinstance(meta, dict) and meta.get("filename"):
             cleaned_assets[key] = {
                 "filename": str(meta["filename"]),
-                "contentType": str(meta.get("contentType") or "application/octet-stream"),
+                "contentType": str(meta.get("contentType") or MIME_OCTET_STREAM),
                 "originalName": str(meta.get("originalName") or meta["filename"])[:255],
             }
     merged["assets"] = cleaned_assets
@@ -353,7 +359,7 @@ def resolve_asset_path(db: Session, asset_key: str) -> Tuple[Path, str]:
     if not path.is_file():
         raise WhiteLabelError("Asset file missing")
     content_type = str(
-        meta.get("contentType") or mimetypes.guess_type(str(path))[0] or "application/octet-stream"
+        meta.get("contentType") or mimetypes.guess_type(str(path))[0] or MIME_OCTET_STREAM
     )
     return path, content_type
 
@@ -377,14 +383,14 @@ def save_asset(
         # Allow by extension fallback for browsers that omit type
         ext = Path(filename or "").suffix.lower()
         ext_ok = {
-            ".png": "image/png",
-            ".jpg": "image/jpeg",
-            ".jpeg": "image/jpeg",
-            ".svg": "image/svg+xml",
+            ".png": MIME_IMAGE_PNG,
+            ".jpg": MIME_IMAGE_JPEG,
+            ".jpeg": MIME_IMAGE_JPEG,
+            ".svg": MIME_IMAGE_SVG,
             ".webp": "image/webp",
             ".ico": "image/x-icon",
         }
-        if ext in ext_ok and (not ct or ct == "application/octet-stream"):
+        if ext in ext_ok and (not ct or ct == MIME_OCTET_STREAM):
             ct = ext_ok[ext]
         else:
             raise WhiteLabelError(f"Unsupported file type for {key}: {ct or 'unknown'}")

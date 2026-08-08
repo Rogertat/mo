@@ -58,6 +58,12 @@ from middleware.jwt_auth import get_current_user
 from models import UserDB
 
 
+
+MSG_KPI_NOT_FOUND = "KPI not found"
+MSG_METRIC_NOT_FOUND = "Metric not found"
+MSG_PROJECT_NOT_FOUND = "Project not found"
+HTTPS_DEMO_XERAGO_COM_WEBSITE_DIGITALANALYTICS_BANKING_WEBSI = "https://demo.xerago.com/website/DigitalAnalytics/Banking_website/AnalyticsBank/contact.html"
+
 router = APIRouter(
     prefix="/api",
     tags=["Mapping APIs"],
@@ -624,7 +630,7 @@ def get_metrics_and_dimensions_by_kpi(kpi_id: int, is_active: Optional[bool] = T
     # Verify that the KPI exists
     kpi = db.query(KpiDB).filter(KpiDB.id == kpi_id).first()
     if kpi is None:
-        raise HTTPException(status_code=404, detail="KPI not found")
+        raise HTTPException(status_code=404, detail=MSG_KPI_NOT_FOUND)
     
     # Query for metric mappings with this KPI
     metric_query = db.query(MapKpiMetricDB).filter(MapKpiMetricDB.kpi_id_bigint == kpi_id)
@@ -827,12 +833,12 @@ def assign_metric_and_dimension_to_kpi(
     # Verify that the KPI exists
     kpi = db.query(KpiDB).filter(KpiDB.id == kpi_id).first()
     if kpi is None:
-        raise HTTPException(status_code=404, detail="KPI not found")
+        raise HTTPException(status_code=404, detail=MSG_KPI_NOT_FOUND)
     
     # Verify that the metric exists
     metric = db.query(MetricDB).filter(MetricDB.id == metric_id).first()
     if metric is None:
-        raise HTTPException(status_code=404, detail="Metric not found")
+        raise HTTPException(status_code=404, detail=MSG_METRIC_NOT_FOUND)
     
     # Verify that the dimension exists
     dimension = db.query(DimensionDB).filter(DimensionDB.id == dimension_id).first()
@@ -933,12 +939,12 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
     # Verify that the KPI exists
     kpi = db.query(KpiDB).filter(KpiDB.id == kpi_id).first()
     if kpi is None:
-        raise HTTPException(status_code=404, detail="KPI not found")
+        raise HTTPException(status_code=404, detail=MSG_KPI_NOT_FOUND)
     
     # Verify that the project exists
     project = db.query(ProjectDB).filter(ProjectDB.id == project_id).first()
     if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
     
     # Find the KPI categories that this KPI belongs to
     kpi_category_mappings = db.query(MapKpiCategoryKpiDB).filter(
@@ -1636,7 +1642,7 @@ def get_events_by_metric(
     # Verify that the metric exists
     metric = db.query(MetricDB).filter(MetricDB.id == metric_id).first()
     if metric is None:
-        raise HTTPException(status_code=404, detail="Metric not found")
+        raise HTTPException(status_code=404, detail=MSG_METRIC_NOT_FOUND)
     
     # Query for mappings with this metric
     query = db.query(MapMetricEventDB).filter(MapMetricEventDB.metric_id_bigint == metric_id)
@@ -1688,7 +1694,7 @@ def get_events_by_metric(
     # Verify that the metric exists
     metric = db.query(MetricDB).filter(MetricDB.id == metric_id).first()
     if metric is None:
-        raise HTTPException(status_code=404, detail="Metric not found")
+        raise HTTPException(status_code=404, detail=MSG_METRIC_NOT_FOUND)
     
     # Query for mappings with this metric
     query = db.query(MapMetricEventDB).filter(MapMetricEventDB.metric_id_bigint == metric_id)
@@ -1743,7 +1749,7 @@ def add_events_to_metric(
     # Verify that the metric exists
     metric = db.query(MetricDB).filter(MetricDB.id == metric_id).first()
     if metric is None:
-        raise HTTPException(status_code=404, detail="Metric not found")
+        raise HTTPException(status_code=404, detail=MSG_METRIC_NOT_FOUND)
     
     # Verify that all events exist
     existing_events = db.query(EventDB).filter(EventDB.id.in_(event_ids)).all()
@@ -1813,7 +1819,7 @@ def remove_events_from_metric(
     # Verify that the metric exists
     metric = db.query(MetricDB).filter(MetricDB.id == metric_id).first()
     if metric is None:
-        raise HTTPException(status_code=404, detail="Metric not found")
+        raise HTTPException(status_code=404, detail=MSG_METRIC_NOT_FOUND)
     
     # Find existing mappings
     existing_mappings = db.query(MapMetricEventDB).filter(
@@ -1861,7 +1867,7 @@ def add_event_to_metric(
     # Verify that the metric exists
     metric = db.query(MetricDB).filter(MetricDB.id == metric_id).first()
     if metric is None:
-        raise HTTPException(status_code=404, detail="Metric not found")
+        raise HTTPException(status_code=404, detail=MSG_METRIC_NOT_FOUND)
     
     # Verify that the event exists
     event = db.query(EventDB).filter(EventDB.id == event_id).first()
@@ -1929,7 +1935,7 @@ def remove_event_from_metric(
     # Verify that the metric exists
     metric = db.query(MetricDB).filter(MetricDB.id == metric_id).first()
     if metric is None:
-        raise HTTPException(status_code=404, detail="Metric not found")
+        raise HTTPException(status_code=404, detail=MSG_METRIC_NOT_FOUND)
     
     # Find the mapping
     mapping = db.query(MapMetricEventDB).filter(
@@ -2026,7 +2032,7 @@ def create_or_update_project_complete_details(
     # Verify project exists
     project = db.get(ProjectDB, project_id)
     if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
     
     try:
         # Prepare project data
@@ -2103,7 +2109,7 @@ def apply_tag_scan_draft_blueprint(
     """
     project = db.get(ProjectDB, project_id)
     if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
 
     payload = body if isinstance(body, dict) else {}
     draft = payload.get("draft_blueprint")
@@ -2219,7 +2225,7 @@ def get_project_complete_details(
     # Verify project exists
     project = db.get(ProjectDB, project_id)
     if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
     
     complete_details = get_xdr_manager().get_complete_details(db, project_id)
 
@@ -2264,7 +2270,7 @@ def delete_project_complete_details(
     # Verify project exists
     project = db.get(ProjectDB, project_id)
     if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
     
     # Retrieve complete details
     statement = select(ProjectCompleteDetailsDB).where(
@@ -2345,7 +2351,7 @@ def get_project_hierarchy_summary(
     # Verify project exists
     project = db.get(ProjectDB, project_id)
     if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
     
     # Retrieve complete details
     statement = select(ProjectCompleteDetailsDB).where(
@@ -2441,7 +2447,7 @@ def update_project_complete_details_status(
     # Verify project exists
     project = db.get(ProjectDB, project_id)
     if project is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
     
     try:
         # Check for existing complete details
@@ -3029,7 +3035,7 @@ def update_xrapper_data(
             project = db.exec(select(ProjectDB).where(ProjectDB.name == request_data.project_title)).first()
         
         if project is None:
-            raise HTTPException(status_code=404, detail="Project not found")
+            raise HTTPException(status_code=404, detail=MSG_PROJECT_NOT_FOUND)
         
         # Process events array if provided
         if request_data.events:
@@ -3168,7 +3174,7 @@ def get_analytics_results(
         results = {
             "job_id": job_id,
             "raw_data": {
-                "https://demo.xerago.com/website/DigitalAnalytics/Banking_website/AnalyticsBank/contact.html": {
+                HTTPS_DEMO_XERAGO_COM_WEBSITE_DIGITALANALYTICS_BANKING_WEBSI: {
                     "event_name_tracking": [
                         ""
                     ],
@@ -3191,7 +3197,7 @@ def get_analytics_results(
                             "event": "Page Load",
                             "pageInfo": {
                                 "name": "Contact Us - Xera Bank",
-                                "url": "https://demo.xerago.com/website/DigitalAnalytics/Banking_website/AnalyticsBank/contact.html",
+                                "url": HTTPS_DEMO_XERAGO_COM_WEBSITE_DIGITALANALYTICS_BANKING_WEBSI,
                                 "applicationStatus": "Test"
                             }
                         },
@@ -3207,7 +3213,7 @@ def get_analytics_results(
                 }
             },
             "validation_errors": {
-                "https://demo.xerago.com/website/DigitalAnalytics/Banking_website/AnalyticsBank/contact.html": [
+                HTTPS_DEMO_XERAGO_COM_WEBSITE_DIGITALANALYTICS_BANKING_WEBSI: [
                     {
                         "issue": "Event name is missing for Form Load"
                     },
@@ -3224,7 +3230,7 @@ def get_analytics_results(
                 "pages_with_errors": 1,
                 "total_errors": 3,
                 "pages_tested": [
-                    "https://demo.xerago.com/website/DigitalAnalytics/Banking_website/AnalyticsBank/contact.html"
+                    HTTPS_DEMO_XERAGO_COM_WEBSITE_DIGITALANALYTICS_BANKING_WEBSI
                 ],
                 "gui_mode_used": False,
                 "platform": "Linux",

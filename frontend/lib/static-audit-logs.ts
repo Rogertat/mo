@@ -109,11 +109,11 @@ export function visibleCustomerLogCount(options: {
   if (totalLines === 0) return 0
   if (options.isComplete || options.isCancelled) return totalLines
 
-  const progress = Math.max(0, Math.min(100, Number(options.progress) ?? 0))
+  const progress = Math.max(0, Math.min(100, Number(options.progress)))
   const totalPages = Math.max(1, Number(options.totalPages) || 1)
   const completedPages = Math.max(
     0,
-    Math.min(totalPages, Number(options.completedPages) ?? 0)
+    Math.min(totalPages, Number(options.completedPages))
   )
 
   // Always show the intro block (platform / scope / interactions).

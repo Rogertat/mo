@@ -514,28 +514,10 @@ const buildDynamicPropertiesFromDimensions = (
     const metricName = String(metric?.metric_name ?? "").trim().toLowerCase();
     const isInternalCampaign = metricName.includes("internal campaign");
 
-    const gtmKeyForDimension = (dimensionName: string): string => {
-      const n = (dimensionName ?? "").trim().toLowerCase();
-      // Internal campaign: match the documented nested object keys
-      if (isInternalCampaign) {
-        if (n.includes("category")) return "category";
-        if (n.includes("title")) return "title";
-        if (n.includes("cta") && n.includes("text")) return "ctatext";
-        if (n.includes("slot")) return "slot";
-      }
-      if (n === "form name") return "name";
-      if (n === "form category") return "category";
-      if (n === "application status") return "applicationStatus";
-      if (n === "field abandonment") return "fieldAbandonment";
-      if (n.includes("validation error")) return "validationError";
-      if (n === "search keyword") return "keyword";
-      return toCamelCase(dimensionName);
-    };
-
     dimensions.forEach((d: any) => {
       const dimName = d?.dimension_name;
       if (!dimName) return;
-      const key = gtmKeyForDimension(dimName);
+      const key = gtmKeyForDimensionName(dimName, isInternalCampaign);
       if (!properties[key]) properties[key] = `<${dimName}>`;
     });
   }
@@ -1285,42 +1267,69 @@ const processMetricWithoutDimensions = (
 
 // Helper function to get event name with multiple fallback options
 const getEventName = (metric: any, events: any[] = []): string => {
-  // Method 1: Check if metric has datalayer_event_name field directly
-  if (metric.datalayer_event_name?.trim()) {
-    return metric.datalayer_event_name.trim();
-  }
+  const direct = String(metric?.datalayer_event_name ?? "").trim()
+  if (direct) return direct
 
-  // Method 2: Check if metric has events with datalayer_event_name
-  if (metric.events?.length > 0) {
-    const firstEvent = metric.events[0];
-    if (firstEvent.datalayer_event_name?.trim()) {
-      return firstEvent.datalayer_event_name.trim();
-    }
-  }
+  const fromMetricEvents = String(metric?.events?.[0]?.datalayer_event_name ?? "").trim()
+  if (fromMetricEvents) return fromMetricEvents
 
-  // Method 3: Look for the metric in the database events data by metric_name
-  if (events?.length > 0 && metric.metric_name) {
-    const dbEvent = events.find(
-      (e) =>
-        e.tech_spec_trigger?.toLowerCase().includes(metric.metric_name.toLowerCase())
-    );
+  const fromDb = eventNameFromDbEvents(metric, events)
+  if (fromDb) return fromDb
 
-    if (dbEvent?.datalayer_event_name) {
-      return dbEvent.datalayer_event_name.trim();
-    }
-  }
-
-  // Fallback: Transform metric name to lowercase with no spaces
-  if (metric.metric_name?.trim()) {
-    const fallbackName = metric.metric_name
+  const metricName = String(metric?.metric_name ?? "").trim()
+  if (metricName) {
+    return metricName
       .toLowerCase()
       .replace(/[^a-zA-Z0-9\s]/g, "")
-      .replace(/\s+/g, "");
-    return fallbackName;
+      .replace(/\s+/g, "")
   }
 
-  return "customEvent";
-};
+  return "customEvent"
+}
+
+function eventNameFromDbEvents(metric: any, events: any[]): string {
+  if (!events?.length || !metric?.metric_name) return ""
+  const dbEvent = events.find((e) =>
+    e.tech_spec_trigger?.toLowerCase().includes(metric.metric_name.toLowerCase())
+  )
+  return String(dbEvent?.datalayer_event_name ?? "").trim()
+}
+
+function gtmKeyForDimensionName(
+  dimensionName: string,
+  isInternalCampaign: boolean
+): string {
+  const n = (dimensionName ?? "").trim().toLowerCase()
+  if (isInternalCampaign) {
+    if (n.includes("category")) return "category"
+    if (n.includes("title")) return "title"
+    if (n.includes("cta") && n.includes("text")) return "ctatext"
+    if (n.includes("slot")) return "slot"
+  }
+  if (n === "form name") return "name"
+  if (n === "form category") return "category"
+  if (n === "application status") return "applicationStatus"
+  if (n === "field abandonment") return "fieldAbandonment"
+  if (n.includes("validation error")) return "validationError"
+  if (n === "search keyword") return "keyword"
+  return toCamelCase(dimensionName)
+}
+
+function getAdobeFallbackEventName(name: string): string {
+  const n = name.trim().toLowerCase()
+  if (n === "form load" || n === "form loaded" || n.includes("form load")) return "formLoad"
+  if (n === "form start" || n.includes("form start")) return "formStart"
+  if (n === "form complete" || n.includes("form complete")) return "formComplete"
+  if (n.includes("form steps")) return "formStepsComplete"
+  if (n.includes("abandonment")) return "formAbandonment"
+  if (n.includes("completion time")) return "formCompletionTime"
+  if (n.includes("validation")) return "formValidationError"
+  if (n.includes("internal campaign")) return "internalcampaignClick"
+  if (n.includes("searches with result") || n.includes("search with result")) return "searchWithResult"
+  if (n.includes("searches without result") || n.includes("search without result")) return "searchWithoutResult"
+  if (n.includes("search result click")) return "searchResultClick"
+  return toCamelCase(name)
+}
 
 export default function GoalDefinition() {
   const params = useParams();
@@ -2222,13 +2231,13 @@ export default function GoalDefinition() {
         effectiveAnalyticsTool.toLowerCase().includes("google tag manager");
       const isAepExport = isAepAnalyticsTool(effectiveAnalyticsTool || project.analyticsTool);
       zip.file(
-        `${baseFileName}_${
-          isGtmExport
-            ? "Google_Analytics"
-            : isAepExport
-            ? "Adobe_Experience_Platform"
-            : "Adobe_Analytics"
-        }_Tech_Spec.docx`,
+        `${baseFileName}_${pickGtmAepAdobe(
+          isGtmExport,
+          isAepExport,
+          "Google_Analytics",
+          "Adobe_Experience_Platform",
+          "Adobe_Analytics"
+        )}_Tech_Spec.docx`,
         techSpecBlob
       );
 
@@ -4229,10 +4238,11 @@ const generateSdrExcel = (
 
   // Enhanced createEventsSheet function
   const createEventsSheet = () => {
-    const headers = isGtm
-      ? ["Goal", "KPI Category", "KPI", "Event Name"]
-      : isAep
-      ? [
+    const headers = pickGtmAepAdobe(
+      isGtm,
+      isAep,
+      ["Goal", "KPI Category", "KPI", "Event Name"],
+      [
           "Goal",
           "KPI Category",
           "KPI",
@@ -4242,8 +4252,8 @@ const generateSdrExcel = (
           "Visibility",
           "Unique Event Recording",
           "Description",
-        ]
-      : [
+        ],
+      [
           "Goal",
           "KPI Category",
           "KPI",
@@ -4254,7 +4264,8 @@ const generateSdrExcel = (
           "Visibility",
           "Unique Event Recording",
           "Description",
-        ];
+        ]
+    );
 
     const eventWorksheetData: any[][] = [headers];
     const processedEvents = new Set<string>();
@@ -4271,10 +4282,11 @@ const generateSdrExcel = (
       // Handle case where no metrics exist
       if (!kpiData.metrics || kpiData.metrics.length === 0) {
         eventWorksheetData.push(
-          isGtm
-            ? [goalName, categoryName, kpiName, "No metrics available"]
-            : isAep
-            ? [
+          pickGtmAepAdobe(
+            isGtm,
+            isAep,
+            [goalName, categoryName, kpiName, "No metrics available"],
+            [
                 goalName,
                 categoryName,
                 kpiName,
@@ -4284,8 +4296,8 @@ const generateSdrExcel = (
                 "",
                 "",
                 "",
-              ]
-            : [
+              ],
+            [
                 goalName,
                 categoryName,
                 kpiName,
@@ -4297,6 +4309,7 @@ const generateSdrExcel = (
                 "",
                 "",
               ]
+          )
         );
         return;
       }
@@ -4405,15 +4418,16 @@ const generateSdrExcel = (
     const ws = XLSX.utils.aoa_to_sheet(sortedWorksheetData);
 
     // Set column widths for better readability
-    ws["!cols"] = isGtm
-      ? [
+    ws["!cols"] = pickGtmAepAdobe(
+      isGtm,
+      isAep,
+      [
           { wch: 25 }, // Goal
           { wch: 20 }, // KPI Category
           { wch: 25 }, // KPI
           { wch: 25 }, // Event Name
-        ]
-      : isAep
-      ? [
+        ],
+      [
           { wch: 25 }, // Goal
           { wch: 20 }, // KPI Category
           { wch: 25 }, // KPI
@@ -4423,8 +4437,8 @@ const generateSdrExcel = (
           { wch: 15 }, // Visibility
           { wch: 20 }, // Unique Event Recording
           { wch: 45 }, // Description
-        ]
-      : [
+        ],
+      [
           { wch: 25 }, // Goal
           { wch: 20 }, // KPI Category
           { wch: 25 }, // KPI
@@ -4435,7 +4449,8 @@ const generateSdrExcel = (
           { wch: 15 }, // Visibility
           { wch: 20 }, // Unique Event Recording
           { wch: 35 }, // Description
-        ];
+        ]
+    );
 
     // Apply basic styling
     applyBasicStyles(ws, sortedWorksheetData.length);
@@ -4445,10 +4460,11 @@ const generateSdrExcel = (
 
   // Enhanced createEvarsSheet function
   const createEvarsSheet = () => {
-    const headers = isGtm
-      ? ["Goal", "KPI Category", "KPI", "Dimension"]
-      : isAep
-      ? [
+    const headers = pickGtmAepAdobe(
+      isGtm,
+      isAep,
+      ["Goal", "KPI Category", "KPI", "Dimension"],
+      [
           "Goal",
           "KPI Category",
           "KPI",
@@ -4457,8 +4473,8 @@ const generateSdrExcel = (
           "Type",
           "Status",
           "Description",
-        ]
-      : [
+        ],
+      [
           "Goal",
           "KPI Category",
           "KPI",
@@ -4470,7 +4486,8 @@ const generateSdrExcel = (
           "Type",
           "Status",
           "Description",
-        ];
+        ]
+    );
 
     const evarWorksheetData: any[][] = [headers];
     const processedEVars = new Set<string>();
@@ -4484,10 +4501,11 @@ const generateSdrExcel = (
       // Handle case where no dimensions exist
       if (!kpiData.dimensions || kpiData.dimensions.length === 0) {
         evarWorksheetData.push(
-          isGtm
-            ? [goalName, categoryName, kpiName, "No dimensions available"]
-            : isAep
-            ? [
+          pickGtmAepAdobe(
+            isGtm,
+            isAep,
+            [goalName, categoryName, kpiName, "No dimensions available"],
+            [
                 goalName,
                 categoryName,
                 kpiName,
@@ -4496,8 +4514,8 @@ const generateSdrExcel = (
                 "",
                 "",
                 "",
-              ]
-            : [
+              ],
+            [
                 goalName,
                 categoryName,
                 kpiName,
@@ -4510,6 +4528,7 @@ const generateSdrExcel = (
                 "",
                 "",
               ]
+          )
         );
         return;
       }
@@ -4521,10 +4540,11 @@ const generateSdrExcel = (
         // Handle case where no eVars exist
         if (!dimension.evars || dimension.evars.length === 0) {
           evarWorksheetData.push(
-            isGtm
-              ? [goalName, categoryName, kpiName, dimensionName]
-              : isAep
-              ? [
+            pickGtmAepAdobe(
+              isGtm,
+              isAep,
+              [goalName, categoryName, kpiName, dimensionName],
+              [
                   goalName,
                   categoryName,
                   kpiName,
@@ -4536,8 +4556,8 @@ const generateSdrExcel = (
                     getAepDimensionPath(dimensionName),
                     dimensionName
                   ),
-                ]
-              : [
+                ],
+              [
                   goalName,
                   categoryName,
                   kpiName,
@@ -4550,6 +4570,7 @@ const generateSdrExcel = (
                   "",
                   "",
                 ]
+            )
           );
           return;
         }
@@ -4610,15 +4631,16 @@ const generateSdrExcel = (
     const ws = XLSX.utils.aoa_to_sheet(sortedWorksheetData);
 
     // Set column widths for better readability
-    ws["!cols"] = isGtm
-      ? [
+    ws["!cols"] = pickGtmAepAdobe(
+      isGtm,
+      isAep,
+      [
           { wch: 25 }, // Goal
           { wch: 20 }, // KPI Category
           { wch: 25 }, // KPI
           { wch: 25 }, // Dimension
-        ]
-      : isAep
-      ? [
+        ],
+      [
           { wch: 25 }, // Goal
           { wch: 20 }, // KPI Category
           { wch: 25 }, // KPI
@@ -4627,8 +4649,8 @@ const generateSdrExcel = (
           { wch: 15 }, // Type
           { wch: 15 }, // Status
           { wch: 45 }, // Description
-        ]
-      : [
+        ],
+      [
           { wch: 25 }, // Goal
           { wch: 20 }, // KPI Category
           { wch: 25 }, // KPI
@@ -4640,7 +4662,8 @@ const generateSdrExcel = (
           { wch: 15 }, // Type
           { wch: 15 }, // Status
           { wch: 35 }, // Description
-        ];
+        ]
+    );
 
     // Apply basic styling
     applyBasicStyles(ws, sortedWorksheetData.length);
@@ -4654,16 +4677,20 @@ const generateSdrExcel = (
     const evarsSheet = createEvarsSheet();
 
     // Add sheets to workbook
-    const eventsSheetName = isAep
-      ? "XDR-AEP-Event"
-      : isGtm
-      ? "XDR-GTM-Event"
-      : "XDR-Event";
-    const dimensionsSheetName = isAep
-      ? "XDR-AEP-Dimension"
-      : isGtm
-      ? "XDR-GTM-Dimension"
-      : "XDR-Evar";
+    const eventsSheetName = pickAepGtmAdobe(
+      isAep,
+      isGtm,
+      "XDR-AEP-Event",
+      "XDR-GTM-Event",
+      "XDR-Event"
+    );
+    const dimensionsSheetName = pickAepGtmAdobe(
+      isAep,
+      isGtm,
+      "XDR-AEP-Dimension",
+      "XDR-GTM-Dimension",
+      "XDR-Evar"
+    );
     XLSX.utils.book_append_sheet(wb, eventsSheet, eventsSheetName);
     XLSX.utils.book_append_sheet(wb, evarsSheet, dimensionsSheetName);
 
@@ -4838,22 +4865,6 @@ const generateDatalayerDoc = async (
       // FIXED: Use the new getEventName function
       const metricName = String(metric.metric_name ?? "");
       const eventNameFromDb = getEventName(metric);
-      const getAdobeFallbackEventName = (name: string): string => {
-        const n = name.trim().toLowerCase();
-        if (n === "form load" || n === "form loaded" || n.includes("form load")) return "formLoad";
-        if (n === "form start" || n.includes("form start")) return "formStart";
-        if (n === "form complete" || n.includes("form complete")) return "formComplete";
-        if (n.includes("form steps")) return "formStepsComplete";
-        if (n.includes("abandonment")) return "formAbandonment";
-        if (n.includes("completion time")) return "formCompletionTime";
-        if (n.includes("validation")) return "formValidationError";
-        if (n.includes("internal campaign")) return "internalcampaignClick";
-        // Normalize Search event naming: always "search..." (not "searches...")
-        if (n.includes("searches with result") || n.includes("search with result")) return "searchWithResult";
-        if (n.includes("searches without result") || n.includes("search without result")) return "searchWithoutResult";
-        if (n.includes("search result click")) return "searchResultClick";
-        return toCamelCase(name);
-      };
 
       const eventName =
         !isGtm && (!eventNameFromDb || eventNameFromDb === toCamelCase(metricName))
@@ -5123,11 +5134,13 @@ const generateTechSpec = async (
     analyticsTool.toLowerCase().includes("google tag manager");
   const isAep = isAepAnalyticsTool(analyticsTool);
 
-  const techSpecTitle = isGtm
-    ? "Google Analytics Tech Spec"
-    : isAep
-    ? "Adobe Experience Platform Tech Spec"
-    : "Adobe Analytics Tech Spec";
+  const techSpecTitle = pickGtmAepAdobe(
+    isGtm,
+    isAep,
+    "Google Analytics Tech Spec",
+    "Adobe Experience Platform Tech Spec",
+    "Adobe Analytics Tech Spec"
+  );
   const children: Paragraph[] = [
     new Paragraph({
       text: techSpecTitle,
@@ -5225,7 +5238,7 @@ const generateTechSpec = async (
           if (metric.events?.length > 0) {
             metric.events.forEach((event) => {
               const eventPath =
-                event.aep_xdm_path ||
+                event.aep_xdm_path ??
                 getDefineGoalsTechnicalPathForMetric(metric.metric_name ?? "");
               const eventTypePath = eventPath ? toEventTypePath(eventPath) : "";
               if (eventTypePath) {
@@ -5481,4 +5494,16 @@ function getExportFileName(projectName: string) {
   )}_${pad(now.getHours())}_${pad(now.getMinutes())}`;
   const safeProjectName = projectName.replace(/[^a-zA-Z0-9]/g, "_");
   return `${safeProjectName}_${dateStr}`;
+}
+
+function pickGtmAepAdobe<T>(isGtm: boolean, isAep: boolean, gtm: T, aep: T, adobe: T): T {
+  if (isGtm) return gtm;
+  if (isAep) return aep;
+  return adobe;
+}
+
+function pickAepGtmAdobe<T>(isAep: boolean, isGtm: boolean, aep: T, gtm: T, adobe: T): T {
+  if (isAep) return aep;
+  if (isGtm) return gtm;
+  return adobe;
 }

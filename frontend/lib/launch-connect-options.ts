@@ -8,11 +8,12 @@ export type LaunchPropertyOption = {
 };
 
 export function parseReactorPropertiesResponse(rawData: unknown): LaunchPropertyOption[] {
-  const items: unknown[] = Array.isArray(rawData)
-    ? rawData
-    : rawData && typeof rawData === "object" && rawData !== null && "id" in rawData
-      ? [rawData]
-      : [];
+  let items: unknown[] = [];
+  if (Array.isArray(rawData)) {
+    items = rawData;
+  } else if (rawData && typeof rawData === "object" && rawData !== null && "id" in rawData) {
+    items = [rawData];
+  }
   const rows: LaunchPropertyOption[] = [];
   for (const item of items) {
     if (!item || typeof item !== "object") continue;

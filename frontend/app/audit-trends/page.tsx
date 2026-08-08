@@ -234,7 +234,11 @@ export default function AuditTrendsPage() {
           const proj = await ProjectsApi.getProjectById(selectedProjectId)
           if (!cancelled) {
             const raw = String((proj as any)?.project_domain_url ?? "").trim()
-            setProjectWebsite(raw ? (raw.startsWith("http") ? raw : `https://${raw}`) : "")
+            let website = ""
+            if (raw) {
+              website = raw.startsWith("http") ? raw : `https://${raw}`
+            }
+            setProjectWebsite(website)
           }
         } catch {
           if (!cancelled) setProjectWebsite("")
@@ -378,7 +382,10 @@ export default function AuditTrendsPage() {
 
     // Dynamic axis so close counts remain visually separable.
     // Keep a nice, predictable step based on scale.
-    const step = maxV <= 10 ? 1 : maxV <= 25 ? 5 : maxV <= 60 ? 10 : 25
+    let step = 25
+    if (maxV <= 10) step = 1
+    else if (maxV <= 25) step = 5
+    else if (maxV <= 60) step = 10
     const top = Math.max(step * 4, Math.ceil(maxV / step) * step)
     const ticks: number[] = []
     for (let t = 0; t <= top; t += step) ticks.push(t)
@@ -418,12 +425,13 @@ export default function AuditTrendsPage() {
               </h2>
             </div>
             <p className="text-sm text-gray-600">
-              {!hasProject
-                ? "Select a project to view trends, or open Periodic Analysis from Audit Results."
-                : loading
-                  ? "Loading periodic analysis…"
-                  : projectWebsite
-                    ? (
+              {(() => {
+                if (!hasProject) {
+                  return "Select a project to view trends, or open Periodic Analysis from Audit Results."
+                }
+                if (loading) return "Loading periodic analysis…"
+                if (projectWebsite) {
+                  return (
                         <a
                           href={projectWebsite}
                           target="_blank"
@@ -433,8 +441,10 @@ export default function AuditTrendsPage() {
                         >
                           {projectWebsite}
                         </a>
-                      )
-                    : projectName ?? "—"}
+                  )
+                }
+                return projectName ?? "—"
+              })()}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -571,12 +581,14 @@ export default function AuditTrendsPage() {
             <div
               className={cn(
                 "line-clamp-2 min-h-[2.25rem] text-[15px] font-bold leading-tight tabular-nums",
-                !johariVariance.hasEnoughInRange
-                  ? "text-gray-500"
-                  : (johariVariance.healthyPct ?? 0) >= 0 ||
-                      (johariVariance.first.healthy === 0 && (johariVariance.last.healthy ?? 0) > 0)
-                    ? "text-[#16a34a]"
-                    : "text-[#dc2626]"
+                (() => {
+                  if (!johariVariance.hasEnoughInRange) return "text-gray-500"
+                  const healthyUp =
+                    (johariVariance.healthyPct ?? 0) >= 0 ||
+                    (johariVariance.first.healthy === 0 &&
+                      (johariVariance.last.healthy ?? 0) > 0)
+                  return healthyUp ? "text-[#16a34a]" : "text-[#dc2626]"
+                })()
               )}
               title={
                 johariVariance.hasEnoughInRange
@@ -623,11 +635,12 @@ export default function AuditTrendsPage() {
             <div
               className={cn(
                 "line-clamp-2 min-h-[2.25rem] text-[15px] font-bold leading-tight tabular-nums",
-                !johariVariance.hasEnoughInRange
-                  ? "text-gray-500"
-                  : (johariVariance.inconsistentPct ?? 0) <= 0
+                (() => {
+                  if (!johariVariance.hasEnoughInRange) return "text-gray-500"
+                  return (johariVariance.inconsistentPct ?? 0) <= 0
                     ? "text-[#16a34a]"
                     : "text-[#dc2626]"
+                })()
               )}
               title={
                 johariVariance.hasEnoughInRange
@@ -677,11 +690,12 @@ export default function AuditTrendsPage() {
             <div
               className={cn(
                 "line-clamp-2 min-h-[2.25rem] text-[15px] font-bold leading-tight tabular-nums",
-                !johariVariance.hasEnoughInRange
-                  ? "text-gray-500"
-                  : (johariVariance.blindSpotPct ?? 0) <= 0
+                (() => {
+                  if (!johariVariance.hasEnoughInRange) return "text-gray-500"
+                  return (johariVariance.blindSpotPct ?? 0) <= 0
                     ? "text-[#16a34a]"
                     : "text-amber-600"
+                })()
               )}
               title={
                 johariVariance.hasEnoughInRange

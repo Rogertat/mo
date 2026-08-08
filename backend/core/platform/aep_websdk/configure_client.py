@@ -33,6 +33,9 @@ from core.platform.aep_websdk.datastream import (
     parse_platform_datastreams,
 )
 
+
+MSG_API_KEY_AND_IMS_ORG_ARE_REQUIRED = "api_key and ims_org are required"
+
 logger = logging.getLogger(__name__)
 
 
@@ -98,7 +101,7 @@ async def list_sandboxes(
     api_key = (api_key or "").strip()
     ims_org = (ims_org or "").strip()
     if not api_key or not ims_org:
-        raise HTTPException(status_code=400, detail="api_key and ims_org are required")
+        raise HTTPException(status_code=400, detail=MSG_API_KEY_AND_IMS_ORG_ARE_REQUIRED)
 
     headers = {
         "Authorization": f"Bearer {token_val}",
@@ -158,7 +161,7 @@ async def list_tenant_schemas(
     api_key = (api_key or "").strip()
     ims_org = (ims_org or "").strip()
     if not api_key or not ims_org:
-        raise HTTPException(status_code=400, detail="api_key and ims_org are required")
+        raise HTTPException(status_code=400, detail=MSG_API_KEY_AND_IMS_ORG_ARE_REQUIRED)
     sandbox = resolve_sandbox_name({"x_sandbox_name": sandbox_name})
 
     base_headers = {
@@ -223,7 +226,7 @@ async def list_datastreams(
     api_key = (api_key or "").strip()
     ims_org = (ims_org or "").strip()
     if not api_key or not ims_org:
-        raise HTTPException(status_code=400, detail="api_key and ims_org are required")
+        raise HTTPException(status_code=400, detail=MSG_API_KEY_AND_IMS_ORG_ARE_REQUIRED)
     sandbox = resolve_sandbox_name({"x_sandbox_name": sandbox_name})
 
     base_headers = build_edge_metadata_list_headers(token_val, ims_org, sandbox)
@@ -277,7 +280,7 @@ async def get_property_aep_setup(
     api_key = (api_key or "").strip()
     ims_org = (ims_org or "").strip()
     if not api_key or not ims_org:
-        raise HTTPException(status_code=400, detail="api_key and ims_org are required")
+        raise HTTPException(status_code=400, detail=MSG_API_KEY_AND_IMS_ORG_ARE_REQUIRED)
 
     headers = {
         "Accept": ACCEPT_HEADER,

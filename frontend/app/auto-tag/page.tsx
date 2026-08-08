@@ -249,7 +249,7 @@ export default function AutoTagPage() {
   }, [isNonAdminUser]);
 
   useEffect(() => {
-    const userData = sessionStorage.getItem("user") || localStorage.getItem("user");
+    const userData = sessionStorage.getItem("user") ?? localStorage.getItem("user");
     if (userData) {
       try {
         const parsed = JSON.parse(userData);
@@ -625,19 +625,21 @@ export default function AutoTagPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {isProjectsLoading ? (
+              {isProjectsLoading && (
                 <TableRow>
                   <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
                     Loading projects...
                   </TableCell>
                 </TableRow>
-              ) : projects.length === 0 ? (
+              )}
+              {!isProjectsLoading && projects.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
                     No projects found
                   </TableCell>
                 </TableRow>
-              ) : (
+              )}
+              {!isProjectsLoading && projects.length > 0 &&
                 projects.map((project) => (
                   <TableRow key={project.id}>
                     <TableCell className="font-medium pl-7">{project.name}</TableCell>
@@ -683,8 +685,7 @@ export default function AutoTagPage() {
                       </div>
                     </TableCell>
                   </TableRow>
-                ))
-              )}
+                ))}
             </TableBody>
           </Table>
         </div>

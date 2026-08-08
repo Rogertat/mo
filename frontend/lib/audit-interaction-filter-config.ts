@@ -38,6 +38,12 @@ export type AuditInteractionFiltersApiPayload = {
   filter_key_to_issue_types?: Readonly<Record<string, readonly string[]>>
 }
 
+function filterKeyDisplayLabel(key: string, fallback: string): string {
+  if (key === "filters") return "Filters / Category"
+  if (key === "popup") return "Pop up interaction"
+  return fallback
+}
+
 let activeFilters: AuditInteractionFiltersState | null = null
 let loadPromise: Promise<AuditInteractionFiltersState> | null = null
 
@@ -47,15 +53,19 @@ const SESSION_CACHE_TTL_MS = 10 * 60 * 1000
 function restoreFromSessionCache(): AuditInteractionFiltersState | null {
   if (typeof window === "undefined") return null
   try {
-    const raw = sessionStorage.getItem(SESSION_CACHE_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as { savedAt?: number; data?: AuditInteractionFiltersState }
-    if (!parsed?.data || !parsed.savedAt) return null
-    if (Date.now() - parsed.savedAt > SESSION_CACHE_TTL_MS) return null
-    return parsed.data
+    return readSessionCachePayload()
   } catch {
     return null
   }
+}
+
+function readSessionCachePayload(): AuditInteractionFiltersState | null {
+  const raw = sessionStorage.getItem(SESSION_CACHE_KEY)
+  if (!raw) return null
+  const parsed = JSON.parse(raw) as { savedAt?: number; data?: AuditInteractionFiltersState }
+  if (!parsed?.data || !parsed.savedAt) return null
+  if (Date.now() - parsed.savedAt > SESSION_CACHE_TTL_MS) return null
+  return parsed.data
 }
 
 function writeSessionCache(filters: AuditInteractionFiltersState): void {
@@ -92,73 +102,85 @@ function startBackgroundRevalidate(): void {
   void loadPromise.catch(() => {})
 }
 
-function normalizeApiPayload(payload: AuditInteractionFiltersApiPayload): AuditInteractionFiltersState {
-  const normalizeKeyAlias = (key: string): string => {
-    if (key === "category_selection") return "filters"
-    if (key === "modal_interaction" || key === "alert_popup") return "popup"
-    return key
+function normalizeFilterKeyAlias(key: string): string {
+  if (key === "category_selection") return "filters"
+  if (key === "modal_interaction" || key === "alert_popup") return "popup"
+  return key
+}
+
+function mergeNormalizedFilterKey(
+  mergedFilterKeys: Map<string, AuditInteractionFilterKeySpec>,
+  item: NonNullable<AuditInteractionFiltersApiPayload["filter_keys"]>[number],
+  normalizeKeyAlias: (key: string) => string
+): void {
+  const rawKey = String(item.key ?? "").trim()
+  const key = normalizeKeyAlias(rawKey)
+  if (!key) return
+
+  const normalized = toNormalizedFilterKeySpec(key, item)
+  const existing = mergedFilterKeys.get(key)
+  if (!existing) {
+    mergedFilterKeys.set(key, normalized)
+    return
   }
+  mergedFilterKeys.set(key, mergeFilterKeySpecs(key, existing, normalized))
+}
+
+function toNormalizedFilterKeySpec(
+  key: string,
+  item: NonNullable<AuditInteractionFiltersApiPayload["filter_keys"]>[number]
+): AuditInteractionFilterKeySpec {
+  return {
+    key,
+    label: filterKeyDisplayLabel(
+      key,
+      String(item.label ?? item.key ?? "").trim()
+    ),
+    description: item.description ?? null,
+    engine_gate: item.engine_gate ?? null,
+    taxonomy_category_key: item.taxonomy_category_key ?? null,
+    taxonomy_category_label: item.taxonomy_category_label ?? null,
+    taxonomy_category_sort_order: Number(item.taxonomy_category_sort_order ?? 0),
+    execution_profile: item.execution_profile ?? null,
+    is_active: item.is_active !== false,
+    sort_order: Number(item.sort_order ?? 0),
+    heal_issue_types: item.heal_issue_types ?? [],
+  }
+}
+
+function mergeFilterKeySpecs(
+  key: string,
+  existing: AuditInteractionFilterKeySpec,
+  normalized: AuditInteractionFilterKeySpec
+): AuditInteractionFilterKeySpec {
+  return {
+    ...existing,
+    label: filterKeyDisplayLabel(key, existing.label),
+    is_active: existing.is_active || normalized.is_active,
+    sort_order: Math.min(existing.sort_order, normalized.sort_order),
+    heal_issue_types: [
+      ...new Set([...(existing.heal_issue_types ?? []), ...(normalized.heal_issue_types ?? [])]),
+    ],
+  }
+}
+
+function aliasRecordMap(
+  raw: Record<string, string> | null | undefined,
+  normalizeKeyAlias: (key: string) => string
+): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [src, target] of Object.entries(raw ?? {})) {
+    out[src] = normalizeKeyAlias(String(target ?? ""))
+  }
+  return out
+}
+
+function normalizeApiPayload(payload: AuditInteractionFiltersApiPayload): AuditInteractionFiltersState {
+  const normalizeKeyAlias = normalizeFilterKeyAlias
 
   const mergedFilterKeys = new Map<string, AuditInteractionFilterKeySpec>()
   for (const item of payload.filter_keys ?? []) {
-    const rawKey = String(item.key ?? "").trim()
-    const key = normalizeKeyAlias(rawKey)
-    if (!key) continue
-    const normalized: AuditInteractionFilterKeySpec = {
-      key,
-      label:
-        key === "filters"
-          ? "Filters / Category"
-          : key === "popup"
-            ? "Pop up interaction"
-            : String(item.label ?? item.key ?? "").trim(),
-      description: item.description ?? null,
-      engine_gate: item.engine_gate ?? null,
-      taxonomy_category_key: item.taxonomy_category_key ?? null,
-      taxonomy_category_label: item.taxonomy_category_label ?? null,
-      taxonomy_category_sort_order: Number(item.taxonomy_category_sort_order ?? 0),
-      execution_profile: item.execution_profile ?? null,
-      is_active: item.is_active !== false,
-      sort_order: Number(item.sort_order ?? 0),
-      heal_issue_types: item.heal_issue_types ?? [],
-    }
-    const existing = mergedFilterKeys.get(key)
-    if (!existing) {
-      mergedFilterKeys.set(key, normalized)
-      continue
-    }
-    mergedFilterKeys.set(key, {
-      ...existing,
-      label: key === "filters" ? "Filters / Category" : key === "popup" ? "Pop up interaction" : existing.label,
-      is_active: existing.is_active || normalized.is_active,
-      sort_order: Math.min(existing.sort_order, normalized.sort_order),
-      heal_issue_types: [...new Set([...(existing.heal_issue_types ?? []), ...(normalized.heal_issue_types ?? [])])],
-    })
-  }
-
-  const scenarioFilterKey: Record<string, string> = {}
-  for (const [scenarioId, target] of Object.entries(payload.scenario_filter_key ?? {})) {
-    scenarioFilterKey[scenarioId] = normalizeKeyAlias(String(target ?? ""))
-  }
-
-  const scenarioFilterKeyPrefix: Record<string, string> = {}
-  for (const [prefix, target] of Object.entries(payload.scenario_filter_key_prefix ?? {})) {
-    scenarioFilterKeyPrefix[prefix] = normalizeKeyAlias(String(target ?? ""))
-  }
-
-  const linkKindFilterKey: Record<string, string> = {}
-  for (const [kind, target] of Object.entries(payload.link_kind_filter_key ?? {})) {
-    linkKindFilterKey[kind] = normalizeKeyAlias(String(target ?? ""))
-  }
-
-  const placementFilterKey: Record<string, string> = {}
-  for (const [placement, target] of Object.entries(payload.placement_filter_key ?? {})) {
-    placementFilterKey[placement] = normalizeKeyAlias(String(target ?? ""))
-  }
-
-  const interactionKindFilterKey: Record<string, string> = {}
-  for (const [kind, target] of Object.entries(payload.interaction_kind_filter_key ?? {})) {
-    interactionKindFilterKey[kind] = normalizeKeyAlias(String(target ?? ""))
+    mergeNormalizedFilterKey(mergedFilterKeys, item, normalizeKeyAlias)
   }
 
   const filterKeyToIssueTypes: Record<string, readonly string[]> = {}
@@ -171,11 +193,17 @@ function normalizeApiPayload(payload: AuditInteractionFiltersApiPayload): AuditI
 
   return {
     filterKeys: [...mergedFilterKeys.values()].filter((item) => Boolean(item.key)),
-    scenarioFilterKey,
-    scenarioFilterKeyPrefix,
-    linkKindFilterKey,
-    placementFilterKey,
-    interactionKindFilterKey,
+    scenarioFilterKey: aliasRecordMap(payload.scenario_filter_key, normalizeKeyAlias),
+    scenarioFilterKeyPrefix: aliasRecordMap(
+      payload.scenario_filter_key_prefix,
+      normalizeKeyAlias
+    ),
+    linkKindFilterKey: aliasRecordMap(payload.link_kind_filter_key, normalizeKeyAlias),
+    placementFilterKey: aliasRecordMap(payload.placement_filter_key, normalizeKeyAlias),
+    interactionKindFilterKey: aliasRecordMap(
+      payload.interaction_kind_filter_key,
+      normalizeKeyAlias
+    ),
     logoHomeRule: { ...(payload.logo_home_rule ?? {}) },
     defaultClickFilterKey: payload.default_click_filter_key ?? null,
     filterKeyToIssueTypes,

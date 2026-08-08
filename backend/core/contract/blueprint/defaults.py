@@ -4,6 +4,30 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
+
+LABEL_CLICK_TO_WHATSAPP = "Click to WhatsApp"
+LABEL_CTA_CLICK = "CTA click"
+KEY_ELEMENT_TEXT = "element.text"
+LABEL_TEXT_LINK_CLICK = "Text Link Click"
+LABEL_LOGO_HOME_CLICK = "Logo / Home Click"
+LABEL_CLICK_TO_PHONE = "Click to Phone"
+LABEL_CLICK_TO_TOP = "Click to Top"
+LABEL_DROPDOWN_MENU = "Dropdown Menu"
+LABEL_LOCATION_CLICK = "Location Click"
+LABEL_FORM_INTERACTION = "Form Interaction"
+LITERAL_FORM_NAME = "literal:<Form Name>"
+LABEL_FORM_NAME = "Form Name"
+LABEL_SITE_SEARCH = "Site Search"
+LABEL_INTERNAL_SEARCH = "Internal search"
+LABEL_SCROLL_DEPTH = "Scroll Depth"
+LITERAL_SCROLL_PERCENT = "literal:<Scroll Percent>"
+LABEL_SCROLL_DEPTH_2 = "Scroll depth"
+LABEL_PAGE_LOAD = "Page Load"
+LABEL_TAG_PRESENCE = "Tag presence"
+LITERAL_OTHER = "literal:other"
+KEY_WEB_WEB_INTERACTION_NAME = "web.webInteraction.name"
+KEY_WEB_WEB_INTERACTION = "web.webInteraction"
+
 PLATFORM_ADOBE_LAUNCH = "adobe_launch"
 PLATFORM_GTM = "gtm"
 PLATFORM_AEP_WEBSDK = "aep_websdk"
@@ -28,13 +52,13 @@ SITE_CLICK_CATEGORY_BY_FILTER_KEY = {
     "text_link": "Text link click",
     "logo_home": "Logo/Home click",
     "click_phone": "Click to phone",
-    "click_whatsapp": "Click to WhatsApp",
-    "cta": "CTA click",
+    "click_whatsapp": LABEL_CLICK_TO_WHATSAPP,
+    "cta": LABEL_CTA_CLICK,
     "click_to_top": "Click to top",
     "card_click": "Card click",
     "image_click": "Image click",
-    "hero_banner": "CTA click",
-    "popup": "CTA click",
+    "hero_banner": LABEL_CTA_CLICK,
+    "popup": LABEL_CTA_CLICK,
     "dropdown": "Dropdown",
     "location": "Location",
     "login": "Authentication",
@@ -61,7 +85,7 @@ def site_click_category_literal(
 
 def _click_interaction_bindings(category_literal: str) -> Dict[str, str]:
     return {
-        "label": "element.text",
+        "label": KEY_ELEMENT_TEXT,
         "category": f"literal:{category_literal}",
         "placement": "element.placement_id",
     }
@@ -136,35 +160,35 @@ def default_tracking_blueprint_rows() -> List[Dict[str, Any]]:
         ),
         _internal_campaign_row(
             interaction_filter_key="text_link",
-            label="Text Link Click",
+            label=LABEL_TEXT_LINK_CLICK,
             category_literal="Text Link",
             scenario_id="button_click_tracking",
             sort_order=1,
         ),
         _internal_campaign_row(
             interaction_filter_key="logo_home",
-            label="Logo / Home Click",
+            label=LABEL_LOGO_HOME_CLICK,
             category_literal="Logo / Home",
             scenario_id="button_click_tracking",
             sort_order=2,
         ),
         _internal_campaign_row(
             interaction_filter_key="click_phone",
-            label="Click to Phone",
+            label=LABEL_CLICK_TO_PHONE,
             category_literal="Phone Click",
             scenario_id="click_to_phone_tracking",
             sort_order=3,
         ),
         _internal_campaign_row(
             interaction_filter_key="click_whatsapp",
-            label="Click to WhatsApp",
+            label=LABEL_CLICK_TO_WHATSAPP,
             category_literal="WhatsApp Click",
             scenario_id="click_to_whatsapp_tracking",
             sort_order=4,
         ),
         _internal_campaign_row(
             interaction_filter_key="click_to_top",
-            label="Click to Top",
+            label=LABEL_CLICK_TO_TOP,
             category_literal="Back to Top",
             scenario_id="click_to_top_tracking",
             sort_order=5,
@@ -185,14 +209,14 @@ def default_tracking_blueprint_rows() -> List[Dict[str, Any]]:
         ),
         _internal_campaign_row(
             interaction_filter_key="dropdown",
-            label="Dropdown Menu",
+            label=LABEL_DROPDOWN_MENU,
             category_literal="Dropdown",
             scenario_id="dropdown_menu_tracking",
             sort_order=8,
         ),
         _internal_campaign_row(
             interaction_filter_key="location",
-            label="Location Click",
+            label=LABEL_LOCATION_CLICK,
             category_literal="Location",
             scenario_id="location_interaction_tracking",
             sort_order=9,
@@ -200,7 +224,7 @@ def default_tracking_blueprint_rows() -> List[Dict[str, Any]]:
         {
             "interaction_filter_key": "form",
             "platform": PLATFORM_ADOBE_LAUNCH,
-            "label": "Form Interaction",
+            "label": LABEL_FORM_INTERACTION,
             "coarse_interaction": "Form",
             # "datalayer_event_name": "formStart",  # site must supply
             "datalayer_event_name": "",
@@ -210,11 +234,11 @@ def default_tracking_blueprint_rows() -> List[Dict[str, Any]]:
             "required_fields": ["name"],
             "optional_fields": ["category"],
             "field_bindings": {
-                "name": "literal:<Form Name>",
+                "name": LITERAL_FORM_NAME,
                 "category": "literal:<Form Category>",
             },
             "dimension_mappings": [
-                {"name": "Form Name", "data_layer_path": "form.name"},
+                {"name": LABEL_FORM_NAME, "data_layer_path": "form.name"},
                 {"name": "Form Category", "data_layer_path": "form.category"},
             ],
             "scenario_id": "form_tracking",
@@ -225,7 +249,7 @@ def default_tracking_blueprint_rows() -> List[Dict[str, Any]]:
         {
             "interaction_filter_key": "search",
             "platform": PLATFORM_ADOBE_LAUNCH,
-            "label": "Site Search",
+            "label": LABEL_SITE_SEARCH,
             "coarse_interaction": "Search",
             # "datalayer_event_name": "search",  # site must supply
             "datalayer_event_name": "",
@@ -241,14 +265,14 @@ def default_tracking_blueprint_rows() -> List[Dict[str, Any]]:
                 {"name": "Search Keyword", "data_layer_path": "search.keyword"},
             ],
             "scenario_id": "internal_search_tracking",
-            "issue_types": ["Internal search"],
+            "issue_types": [LABEL_INTERNAL_SEARCH],
             "is_active": True,
             "sort_order": 11,
         },
         {
             "interaction_filter_key": "scroll",
             "platform": PLATFORM_ADOBE_LAUNCH,
-            "label": "Scroll Depth",
+            "label": LABEL_SCROLL_DEPTH,
             "coarse_interaction": "Scroll",
             # Default event for Launch inject Auto Heal (listen still prefers site pushes).
             "datalayer_event_name": "scrollDepth",
@@ -258,13 +282,13 @@ def default_tracking_blueprint_rows() -> List[Dict[str, Any]]:
             "required_fields": ["percent"],
             "optional_fields": [],
             "field_bindings": {
-                "percent": "literal:<Scroll Percent>",
+                "percent": LITERAL_SCROLL_PERCENT,
             },
             "dimension_mappings": [
                 {"name": "Scroll Percent", "data_layer_path": "scroll.percent"},
             ],
             "scenario_id": "scroll_depth_tracking",
-            "issue_types": ["Scroll depth"],
+            "issue_types": [LABEL_SCROLL_DEPTH_2],
             "is_active": True,
             "sort_order": 12,
         },
@@ -281,7 +305,7 @@ def default_tracking_blueprint_rows() -> List[Dict[str, Any]]:
             "required_fields": ["element"],
             "optional_fields": [],
             "field_bindings": {
-                "element": "element.text",
+                "element": KEY_ELEMENT_TEXT,
             },
             "dimension_mappings": [
                 {"name": "Hover Element", "data_layer_path": "hover.element"},
@@ -294,8 +318,8 @@ def default_tracking_blueprint_rows() -> List[Dict[str, Any]]:
         {
             "interaction_filter_key": "page_load",
             "platform": PLATFORM_ADOBE_LAUNCH,
-            "label": "Page Load",
-            "coarse_interaction": "Page Load",
+            "label": LABEL_PAGE_LOAD,
+            "coarse_interaction": LABEL_PAGE_LOAD,
             # "datalayer_event_name": "pageLoad",  # site must supply
             "datalayer_event_name": "",
             "datalayer_root": "page",
@@ -311,7 +335,7 @@ def default_tracking_blueprint_rows() -> List[Dict[str, Any]]:
                 {"name": "Page Name", "data_layer_path": "pageInfo.name"},
             ],
             "scenario_id": "pagename_detection",
-            "issue_types": ["Tag presence"],
+            "issue_types": [LABEL_TAG_PRESENCE],
             "is_active": True,
             "sort_order": 14,
         },
@@ -345,7 +369,7 @@ def _gtm_flat_click_row(
         "required_fields": ["link_text"],
         "optional_fields": ["link_url"],
         "field_bindings": {
-            "link_text": "element.text",
+            "link_text": KEY_ELEMENT_TEXT,
             "link_url": "element.href",
         },
         "dimension_mappings": [
@@ -369,31 +393,31 @@ def _gtm_tracking_blueprint_rows() -> List[Dict[str, Any]]:
         ),
         _gtm_flat_click_row(
             interaction_filter_key="text_link",
-            label="Text Link Click",
+            label=LABEL_TEXT_LINK_CLICK,
             scenario_id="gtm_cta_tracking",
             sort_order=1,
         ),
         _gtm_flat_click_row(
             interaction_filter_key="logo_home",
-            label="Logo / Home Click",
+            label=LABEL_LOGO_HOME_CLICK,
             scenario_id="gtm_cta_tracking",
             sort_order=2,
         ),
         _gtm_flat_click_row(
             interaction_filter_key="click_phone",
-            label="Click to Phone",
+            label=LABEL_CLICK_TO_PHONE,
             scenario_id="click_to_phone_tracking",
             sort_order=3,
         ),
         _gtm_flat_click_row(
             interaction_filter_key="click_whatsapp",
-            label="Click to WhatsApp",
+            label=LABEL_CLICK_TO_WHATSAPP,
             scenario_id="click_to_whatsapp_tracking",
             sort_order=4,
         ),
         _gtm_flat_click_row(
             interaction_filter_key="click_to_top",
-            label="Click to Top",
+            label=LABEL_CLICK_TO_TOP,
             scenario_id="click_to_top_tracking",
             sort_order=5,
         ),
@@ -411,20 +435,20 @@ def _gtm_tracking_blueprint_rows() -> List[Dict[str, Any]]:
         ),
         _gtm_flat_click_row(
             interaction_filter_key="dropdown",
-            label="Dropdown Menu",
+            label=LABEL_DROPDOWN_MENU,
             scenario_id="dropdown_menu_tracking",
             sort_order=8,
         ),
         _gtm_flat_click_row(
             interaction_filter_key="location",
-            label="Location Click",
+            label=LABEL_LOCATION_CLICK,
             scenario_id="location_interaction_tracking",
             sort_order=9,
         ),
         {
             "interaction_filter_key": "form",
             "platform": PLATFORM_GTM,
-            "label": "Form Interaction",
+            "label": LABEL_FORM_INTERACTION,
             "coarse_interaction": "Form",
             "datalayer_event_name": "",  # was form_start
             # "datalayer_event_name": "form_start",
@@ -434,12 +458,12 @@ def _gtm_tracking_blueprint_rows() -> List[Dict[str, Any]]:
             "required_fields": ["form_id"],
             "optional_fields": ["form_name"],
             "field_bindings": {
-                "form_id": "literal:<Form Name>",
-                "form_name": "literal:<Form Name>",
+                "form_id": LITERAL_FORM_NAME,
+                "form_name": LITERAL_FORM_NAME,
             },
             "dimension_mappings": [
                 {"name": "Form ID", "data_layer_path": "form_id"},
-                {"name": "Form Name", "data_layer_path": "form_name"},
+                {"name": LABEL_FORM_NAME, "data_layer_path": "form_name"},
             ],
             "scenario_id": "gtm_form_start",
             "issue_types": ["Form"],
@@ -449,7 +473,7 @@ def _gtm_tracking_blueprint_rows() -> List[Dict[str, Any]]:
         {
             "interaction_filter_key": "search",
             "platform": PLATFORM_GTM,
-            "label": "Site Search",
+            "label": LABEL_SITE_SEARCH,
             "coarse_interaction": "Search",
             "datalayer_event_name": "",  # was search
             # "datalayer_event_name": "search",
@@ -463,14 +487,14 @@ def _gtm_tracking_blueprint_rows() -> List[Dict[str, Any]]:
                 {"name": "Search Term", "data_layer_path": "search_term"},
             ],
             "scenario_id": "internal_search_tracking",
-            "issue_types": ["Internal search"],
+            "issue_types": [LABEL_INTERNAL_SEARCH],
             "is_active": True,
             "sort_order": 11,
         },
         {
             "interaction_filter_key": "scroll",
             "platform": PLATFORM_GTM,
-            "label": "Scroll Depth",
+            "label": LABEL_SCROLL_DEPTH,
             "coarse_interaction": "Scroll",
             "datalayer_event_name": "scroll",
             "datalayer_root": "",
@@ -478,12 +502,12 @@ def _gtm_tracking_blueprint_rows() -> List[Dict[str, Any]]:
             "beacon_type": None,
             "required_fields": ["percent_scrolled"],
             "optional_fields": [],
-            "field_bindings": {"percent_scrolled": "literal:<Scroll Percent>"},
+            "field_bindings": {"percent_scrolled": LITERAL_SCROLL_PERCENT},
             "dimension_mappings": [
                 {"name": "Scroll Percent", "data_layer_path": "percent_scrolled"},
             ],
             "scenario_id": "scroll_depth_tracking",
-            "issue_types": ["Scroll depth"],
+            "issue_types": [LABEL_SCROLL_DEPTH_2],
             "is_active": True,
             "sort_order": 12,
         },
@@ -498,8 +522,8 @@ def _gtm_tracking_blueprint_rows() -> List[Dict[str, Any]]:
         {
             "interaction_filter_key": "page_load",
             "platform": PLATFORM_GTM,
-            "label": "Page Load",
-            "coarse_interaction": "Page Load",
+            "label": LABEL_PAGE_LOAD,
+            "coarse_interaction": LABEL_PAGE_LOAD,
             "datalayer_event_name": "",  # was page_view
             # "datalayer_event_name": "page_view",
             "datalayer_root": "",
@@ -516,7 +540,7 @@ def _gtm_tracking_blueprint_rows() -> List[Dict[str, Any]]:
                 {"name": "Page Title", "data_layer_path": "page_title"},
             ],
             "scenario_id": "gtm_tag_presence",
-            "issue_types": ["Tag presence"],
+            "issue_types": [LABEL_TAG_PRESENCE],
             "is_active": True,
             "sort_order": 14,
         },
@@ -560,35 +584,35 @@ def _aep_interaction_row(
 
 def _aep_click_bindings() -> Dict[str, str]:
     return {
-        "name": "element.text",
+        "name": KEY_ELEMENT_TEXT,
         "URL": "element.href",
-        "type": "literal:other",
+        "type": LITERAL_OTHER,
     }
 
 
 def _aep_click_dimensions() -> List[Dict[str, Any]]:
     return [
-        {"name": "Link Name", "data_layer_path": "web.webInteraction.name"},
+        {"name": "Link Name", "data_layer_path": KEY_WEB_WEB_INTERACTION_NAME},
         {"name": "Link URL", "data_layer_path": "web.webInteraction.URL"},
     ]
 
 
 def _aep_tracking_blueprint_rows() -> List[Dict[str, Any]]:
     click_event = "web.webinteraction.linkClicks"
-    click_root = "web.webInteraction"
+    click_root = KEY_WEB_WEB_INTERACTION
     click_bindings = _aep_click_bindings()
     click_dims = _aep_click_dimensions()
     click_keys = [
         ("cta", "CTA Click", "button_click_tracking", 0),
-        ("text_link", "Text Link Click", "button_click_tracking", 1),
-        ("logo_home", "Logo / Home Click", "button_click_tracking", 2),
-        ("click_phone", "Click to Phone", "click_to_phone_tracking", 3),
-        ("click_whatsapp", "Click to WhatsApp", "click_to_whatsapp_tracking", 4),
-        ("click_to_top", "Click to Top", "click_to_top_tracking", 5),
+        ("text_link", LABEL_TEXT_LINK_CLICK, "button_click_tracking", 1),
+        ("logo_home", LABEL_LOGO_HOME_CLICK, "button_click_tracking", 2),
+        ("click_phone", LABEL_CLICK_TO_PHONE, "click_to_phone_tracking", 3),
+        ("click_whatsapp", LABEL_CLICK_TO_WHATSAPP, "click_to_whatsapp_tracking", 4),
+        ("click_to_top", LABEL_CLICK_TO_TOP, "click_to_top_tracking", 5),
         ("hero_banner", "Hero Banner Click", "button_click_tracking", 6),
         ("popup", "Pop-up Open", "button_click_tracking", 7),
-        ("dropdown", "Dropdown Menu", "dropdown_menu_tracking", 8),
-        ("location", "Location Click", "location_interaction_tracking", 9),
+        ("dropdown", LABEL_DROPDOWN_MENU, "dropdown_menu_tracking", 8),
+        ("location", LABEL_LOCATION_CLICK, "location_interaction_tracking", 9),
     ]
     rows = [
         _aep_interaction_row(
@@ -617,9 +641,9 @@ def _aep_tracking_blueprint_rows() -> List[Dict[str, Any]]:
             event_type="web.webinteraction.hover",
             root=click_root,
             required_fields=["name"],
-            field_bindings={"name": "literal:<Hover Element>", "type": "literal:other"},
+            field_bindings={"name": "literal:<Hover Element>", "type": LITERAL_OTHER},
             dimension_mappings=[
-                {"name": "Hover Element", "data_layer_path": "web.webInteraction.name"},
+                {"name": "Hover Element", "data_layer_path": KEY_WEB_WEB_INTERACTION_NAME},
             ],
             issue_types=["Hover"],
             event_trigger_type="mouseover",
@@ -632,15 +656,15 @@ def _aep_tracking_blueprint_rows() -> List[Dict[str, Any]]:
             # contract asserts the SUBMIT event the heal recipe actually deploys.
             _aep_interaction_row(
                 interaction_filter_key="form",
-                label="Form Interaction",
+                label=LABEL_FORM_INTERACTION,
                 scenario_id="form_tracking",
                 sort_order=10,
                 event_type="web.webinteraction.formSubmit",
-                root="web.webInteraction",
+                root=KEY_WEB_WEB_INTERACTION,
                 required_fields=["name"],
-                field_bindings={"name": "literal:<Form Name>", "type": "literal:other"},
+                field_bindings={"name": LITERAL_FORM_NAME, "type": LITERAL_OTHER},
                 dimension_mappings=[
-                    {"name": "Form Name", "data_layer_path": "web.webInteraction.name"},
+                    {"name": LABEL_FORM_NAME, "data_layer_path": KEY_WEB_WEB_INTERACTION_NAME},
                 ],
                 coarse_interaction="Form",
                 event_trigger_type="submit",
@@ -652,39 +676,39 @@ def _aep_tracking_blueprint_rows() -> List[Dict[str, Any]]:
             # recipe defers them). Assert what the recipe sends: internalSearch + named control.
             _aep_interaction_row(
                 interaction_filter_key="search",
-                label="Site Search",
+                label=LABEL_SITE_SEARCH,
                 scenario_id="internal_search_tracking",
                 sort_order=11,
                 event_type="web.webinteraction.internalSearch",
-                root="web.webInteraction",
+                root=KEY_WEB_WEB_INTERACTION,
                 required_fields=["name"],
-                field_bindings={"name": "literal:<Search Term>", "type": "literal:other"},
+                field_bindings={"name": "literal:<Search Term>", "type": LITERAL_OTHER},
                 dimension_mappings=[
-                    {"name": "Search Interaction", "data_layer_path": "web.webInteraction.name"},
+                    {"name": "Search Interaction", "data_layer_path": KEY_WEB_WEB_INTERACTION_NAME},
                 ],
                 coarse_interaction="Search",
                 event_trigger_type="submit",
-                issue_types=["Internal search"],
+                issue_types=[LABEL_INTERNAL_SEARCH],
             ),
             _aep_interaction_row(
                 interaction_filter_key="scroll",
-                label="Scroll Depth",
+                label=LABEL_SCROLL_DEPTH,
                 scenario_id="scroll_depth_tracking",
                 sort_order=12,
                 event_type="web.webinteraction.scroll",
-                root="web.webInteraction",
+                root=KEY_WEB_WEB_INTERACTION,
                 required_fields=["name"],
-                field_bindings={"name": "literal:<Scroll Percent>", "type": "literal:other"},
+                field_bindings={"name": LITERAL_SCROLL_PERCENT, "type": LITERAL_OTHER},
                 dimension_mappings=[
-                    {"name": "Scroll Milestone", "data_layer_path": "web.webInteraction.name"},
+                    {"name": "Scroll Milestone", "data_layer_path": KEY_WEB_WEB_INTERACTION_NAME},
                 ],
                 coarse_interaction="Scroll",
                 event_trigger_type="scroll",
-                issue_types=["Scroll depth"],
+                issue_types=[LABEL_SCROLL_DEPTH_2],
             ),
             _aep_interaction_row(
                 interaction_filter_key="page_load",
-                label="Page Load",
+                label=LABEL_PAGE_LOAD,
                 scenario_id="aep_page_view",
                 sort_order=14,
                 event_type="web.webpagedetails.pageViews",
@@ -694,9 +718,9 @@ def _aep_tracking_blueprint_rows() -> List[Dict[str, Any]]:
                 dimension_mappings=[
                     {"name": "Page Views", "data_layer_path": "web.webPageDetails.pageViews.value"},
                 ],
-                coarse_interaction="Page Load",
+                coarse_interaction=LABEL_PAGE_LOAD,
                 event_trigger_type="pageload",
-                issue_types=["Tag presence"],
+                issue_types=[LABEL_TAG_PRESENCE],
             ),
         ]
     )
