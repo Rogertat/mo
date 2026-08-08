@@ -41,13 +41,15 @@ def test_durable_kill_resume_via_watchdog(monkeypatch):
     assert snap.leased_count == 1
     assert snap.queued_count == 11
 
-    # Time passes: stale lease returns to queued.
+    # Time passes: stale first-pass lease is deferred (retry at end).
     import time
 
     time.sleep(1.1)
     recovered = ledger.reconcile_stale_leases()
     assert recovered == 1
-    assert ledger.snapshot().queued_count == 12
+    snap_after = ledger.snapshot()
+    assert snap_after.deferred_count == 1
+    assert snap_after.queued_count == 11
 
     dispatched = []
 
@@ -70,7 +72,8 @@ def test_durable_kill_resume_via_watchdog(monkeypatch):
         return f"task-{page.page_id}"
 
     # Watchdog redispatches until drained (loop like Beat ticks).
-    for _ in range(25):
+    # Promote+dispatch happens when primary queue empties and deferred remain.
+    for _ in range(30):
         if ledger.is_drain_complete():
             break
         redispatch_queued_pages(

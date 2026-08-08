@@ -32,16 +32,25 @@ def test_ledger_counts_from_snapshot_object_and_dict():
         leased_count=1,
         completed_count=2,
         failed_count=0,
+        deferred_count=0,
     )
     assert ledger_counts_from_snapshot(snap)["completed"] == 2
     assert ledger_counts_from_snapshot(
-        {"page_count": 3, "queued": 1, "leased": 0, "completed": 1, "failed": 1}
+        {
+            "page_count": 3,
+            "queued": 1,
+            "leased": 0,
+            "completed": 1,
+            "failed": 1,
+            "deferred": 0,
+        }
     ) == {
         "page_count": 3,
         "queued": 1,
         "leased": 0,
         "completed": 1,
         "failed": 1,
+        "deferred": 0,
     }
 
 

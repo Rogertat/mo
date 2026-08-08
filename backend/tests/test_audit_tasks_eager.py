@@ -307,8 +307,9 @@ def test_scan_page_leases_target_url_not_fifo(monkeypatch):
     clear_page_ledger("eager-lease-order")
 
 
-def test_scan_page_terminal_failure_records_dlq(monkeypatch):
+def test_scan_page_first_failure_defers_second_records_dlq(monkeypatch):
     monkeypatch.setenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", "1")
+    monkeypatch.setenv("AUDIT_DEEP_PAGE_LEDGER_REDIS", "false")
     from core.jobs import audit_tasks
     from core.jobs.audit_dead_letter import clear_dead_letters, list_dead_letters
     from core.audit.deep_scan.page_ledger import clear_page_ledger, get_page_ledger
@@ -320,17 +321,33 @@ def test_scan_page_terminal_failure_records_dlq(monkeypatch):
 
     monkeypatch.setattr(audit_tasks, "durable_orchestration_enabled", lambda: True)
     monkeypatch.setattr(audit_tasks, "is_cancel_requested", lambda session_id: False)
-    monkeypatch.setattr(audit_tasks, "_is_retryable", lambda exc: False)
 
     def _boom(url, platforms=None, interaction_scope=None):
         raise RuntimeError("permanent failure")
 
     monkeypatch.setattr(audit_tasks, "execute_page_collection", _boom)
-    out = audit_tasks.scan_page_task.apply(
+    monkeypatch.setattr(audit_tasks, "_persist_page_result_to_db", lambda **kwargs: None)
+    monkeypatch.setattr(audit_tasks, "_top_up_page_dispatches", lambda *a, **k: {})
+
+    first = audit_tasks.scan_page_task.apply(
         args=["eager-dlq", 42, "", "https://example.com/fail"],
     ).get()
-    assert out["ok"] is False
-    assert out.get("dead_lettered") is True
+    assert first["ok"] is False
+    assert first.get("deferred") is True
+    assert first.get("dead_lettered") is False
+    assert list_dead_letters("eager-dlq") == []
+    snap = ledger.snapshot()
+    # Single-page audits promote the deferred page immediately when primary drains.
+    assert snap.failed_count == 0
+    if snap.deferred_count:
+        ledger.promote_deferred_pages()
+    assert ledger.snapshot().queued_count == 1
+
+    second = audit_tasks.scan_page_task.apply(
+        args=["eager-dlq", 42, "", "https://example.com/fail"],
+    ).get()
+    assert second["ok"] is False
+    assert second.get("dead_lettered") is True
     entries = list_dead_letters("eager-dlq")
     assert any(e.url == "https://example.com/fail" for e in entries)
     clear_dead_letters("eager-dlq")

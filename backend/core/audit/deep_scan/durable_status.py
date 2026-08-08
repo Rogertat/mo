@@ -32,6 +32,7 @@ def ledger_counts_from_snapshot(snap: Any) -> Dict[str, int]:
             "leased": 0,
             "completed": 0,
             "failed": 0,
+            "deferred": 0,
         }
     if isinstance(snap, Mapping):
         return {
@@ -40,6 +41,7 @@ def ledger_counts_from_snapshot(snap: Any) -> Dict[str, int]:
             "leased": int(snap.get("leased") or 0),
             "completed": int(snap.get("completed") or 0),
             "failed": int(snap.get("failed") or 0),
+            "deferred": int(snap.get("deferred") or 0),
         }
     return {
         "page_count": int(getattr(snap, "page_count", 0) or 0),
@@ -47,6 +49,7 @@ def ledger_counts_from_snapshot(snap: Any) -> Dict[str, int]:
         "leased": int(getattr(snap, "leased_count", 0) or 0),
         "completed": int(getattr(snap, "completed_count", 0) or 0),
         "failed": int(getattr(snap, "failed_count", 0) or 0),
+        "deferred": int(getattr(snap, "deferred_count", 0) or 0),
     }
 
 
@@ -63,11 +66,13 @@ def apply_ledger_to_realtime_status(
     queued = counts["queued"]
     leased = counts["leased"]
     failed = counts["failed"]
+    deferred = counts["deferred"]
 
     real_time_status["pages_queued"] = queued
     real_time_status["pages_leased"] = leased
     real_time_status["pages_completed"] = completed
     real_time_status["pages_failed"] = failed
+    real_time_status["pages_deferred"] = deferred
     real_time_status["page_count"] = page_count
     real_time_status["max_inflight_pages"] = int(max_inflight)
 
@@ -122,5 +127,6 @@ def apply_progress_event_to_evidence(
     out["pages_queued"] = counts["queued"]
     out["pages_leased"] = counts["leased"]
     out["pages_failed"] = counts["failed"]
+    out["pages_deferred"] = counts["deferred"]
     out["max_inflight_pages"] = int(max_inflight)
     return out

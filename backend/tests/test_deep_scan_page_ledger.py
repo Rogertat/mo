@@ -44,22 +44,119 @@ def test_enqueue_dedupes_and_leases(monkeypatch):
     assert snap.queued_count == 0
 
 
-def test_stale_lease_requeues(monkeypatch):
+def test_stale_lease_defers_to_end(monkeypatch):
     monkeypatch.setenv("AUDIT_DEEP_PAGE_LEDGER_REDIS", "false")
     monkeypatch.delenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", raising=False)
     clear_page_ledger("pl2")
     ledger = get_page_ledger("pl2", lease_ttl_seconds=1)
-    ledger.enqueue_urls(["https://example.com/"])
+    ledger.enqueue_urls(["https://example.com/a", "https://example.com/b"])
     leased = ledger.lease_next(worker_id="w")
     assert leased is not None
-    # Force expiry
+    # Force expiry of first-pass lease → deferred (not immediately requeued).
     entry = ledger._by_id[leased.page_id]
     entry.leased_at = entry.leased_at - 10
     recovered = ledger.reconcile_stale_leases()
     assert recovered == 1
-    again = ledger.lease_next(worker_id="w2")
+    snap = ledger.snapshot()
+    assert snap.deferred_count == 1
+    assert snap.queued_count == 1
+    assert ledger.lease_next(worker_id="w2").url == "https://example.com/b"
+    # Primary drain → promote deferred → retry wave (attempt 2).
+    other = next(p for p in ledger.snapshot().pages if p.url == "https://example.com/b")
+    assert ledger.complete(other.page_id, lease_token=other.lease_token)
+    assert ledger.is_drain_complete() is False
+    promoted = ledger.promote_deferred_pages()
+    assert promoted == ["https://example.com/a"]
+    again = ledger.lease_next(worker_id="w3")
     assert again is not None
-    assert again.url == "https://example.com/"
+    assert again.url == "https://example.com/a"
+    assert again.attempt == 2
+
+
+def test_defer_to_end_moves_page_behind_queued(monkeypatch):
+    monkeypatch.setenv("AUDIT_DEEP_PAGE_LEDGER_REDIS", "false")
+    monkeypatch.delenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", raising=False)
+    clear_page_ledger("pl-defer")
+    ledger = get_page_ledger("pl-defer", lease_ttl_seconds=60)
+    ledger.enqueue_urls(
+        ["https://example.com/1", "https://example.com/2", "https://example.com/3"]
+    )
+    first = ledger.lease_next(worker_id="w")
+    assert first.url == "https://example.com/1"
+    assert ledger.defer_to_end(
+        first.page_id, lease_token=first.lease_token, reason="chrome_boom"
+    )
+    snap = ledger.snapshot()
+    assert snap.deferred_count == 1
+    assert snap.queued_count == 2
+    assert snap.pages[-1].url == "https://example.com/1"
+    assert "deferred_retry:" in snap.pages[-1].reason
+    # Healthy pages still lease first.
+    second = ledger.lease_next(worker_id="w2")
+    assert second.url == "https://example.com/2"
+    third = ledger.lease_next(worker_id="w3")
+    assert third.url == "https://example.com/3"
+    assert ledger.lease_next(worker_id="w4") is None
+    assert ledger.is_drain_complete() is False
+    clear_page_ledger("pl-defer")
+
+
+def test_aggregate_waits_for_deferred_then_promotes(monkeypatch):
+    monkeypatch.setenv("AUDIT_DEEP_PAGE_LEDGER_REDIS", "false")
+    monkeypatch.delenv("AUDIT_DEEP_DURABLE_ORCHESTRATION", raising=False)
+    from core.jobs.audit_watchdog import maybe_dispatch_aggregate
+
+    clear_page_ledger("pl-agg-defer")
+    ledger = get_page_ledger("pl-agg-defer", lease_ttl_seconds=60)
+    ledger.enqueue_urls(["https://example.com/ok", "https://example.com/bad"])
+    ok = ledger.lease_page(url="https://example.com/ok", worker_id="w")
+    bad = ledger.lease_page(url="https://example.com/bad", worker_id="w")
+    assert ledger.complete(ok.page_id, lease_token=ok.lease_token)
+    assert ledger.defer_to_end(bad.page_id, lease_token=bad.lease_token, reason="stuck")
+    calls = []
+    out = maybe_dispatch_aggregate(
+        audit_session_id="pl-agg-defer",
+        audit_id=1,
+        dispatch_fn=lambda: calls.append("agg"),
+    )
+    assert out["dispatched"] is False
+    assert out["reason"] == "promoted_deferred"
+    assert calls == []
+    assert ledger.snapshot().queued_count == 1
+    assert ledger.snapshot().deferred_count == 0
+    # Finish retry wave → aggregate.
+    retry = ledger.lease_next(worker_id="w2")
+    assert ledger.complete(retry.page_id, lease_token=retry.lease_token)
+    out2 = maybe_dispatch_aggregate(
+        audit_session_id="pl-agg-defer",
+        audit_id=1,
+        dispatch_fn=lambda: calls.append("agg"),
+    )
+    assert out2["dispatched"] is True
+    assert calls == ["agg"]
+    clear_page_ledger("pl-agg-defer")
+
+
+def test_redis_defer_promote_and_order():
+    store = FakeRedisClient()
+    ledger = RedisPageLedger("pl-redis-defer", client=store, lease_ttl_seconds=60)
+    assert ledger.enqueue_urls(
+        ["https://example.com/a", "https://example.com/b"]
+    ) == 2
+    leased = ledger.lease_page(url="https://example.com/a", worker_id="w1")
+    assert ledger.defer_to_end(
+        leased.page_id, lease_token=leased.lease_token, reason="timeout"
+    )
+    snap = ledger.snapshot()
+    assert snap.deferred_count == 1
+    assert snap.pages[-1].url == "https://example.com/a"
+    assert ledger.is_drain_complete() is False
+    b = ledger.lease_next(worker_id="w2")
+    assert b.url == "https://example.com/b"
+    assert ledger.complete(b.page_id, lease_token=b.lease_token)
+    promoted = ledger.promote_deferred_pages()
+    assert promoted == ["https://example.com/a"]
+    again = ledger.lease_next(worker_id="w3")
     assert again.attempt == 2
 
 

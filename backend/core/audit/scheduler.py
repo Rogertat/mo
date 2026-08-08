@@ -151,6 +151,11 @@ def try_enqueue_durable_scheduled_scan(
     """Enqueue Page/Deep work on Celery without FastAPI.
 
     Returns task id or None.
+
+    Scheduled **deep_scan** always defers URL discovery to Celery (``urls=None``),
+    matching Manual Diagnose. Explicit URL lists stay on **page_scan** only.
+    When durable orchestration is on, deep schedules use Celery even if the
+    in-process schedule executor flag is set.
     """
     from core.audit.scan_types import (
         SCAN_TYPE_DEEP,
@@ -162,14 +167,16 @@ def try_enqueue_durable_scheduled_scan(
     from core.jobs.audit_task_config import durable_orchestration_enabled
     from core.jobs.audit_task_config import schedule_use_inprocess_executor
 
-    if schedule_use_inprocess_executor():
-        return None
-
     if not durable_orchestration_enabled():
         return None
 
     scan_type = resolve_scan_type(request)
     if scan_type not in {SCAN_TYPE_DEEP, SCAN_TYPE_PAGE}:
+        return None
+
+    # Page Scan may stay in-process when the operator opts in; Deep Scan must
+    # use the durable Celery graph so discovery is not skipped.
+    if schedule_use_inprocess_executor() and scan_type != SCAN_TYPE_DEEP:
         return None
 
     platforms = [str(getattr(request, "audit_type", None) or "launch")]
@@ -218,14 +225,17 @@ def try_enqueue_durable_scheduled_scan(
     from core.jobs.audit_tasks import orchestrate_deep_scan_task
     from core.audit.depth_limits import normalize_audit_depth, parse_audit_depth_to_limit
 
-    urls = list(getattr(request, "urls", None) or []) or None
+    # Never pass schedule target_urls as exclusive ``urls`` — that skips
+    # discover_urls and collapses Deep Scan into a one-page Page Scan.
+    inventory_seeds = _scheduled_deep_inventory_seeds(request)
     req_depth = normalize_audit_depth(getattr(request, "audit_depth", None) or "all")
     audit_depth = "all" if req_depth == "single" else req_depth
     async_result = orchestrate_deep_scan_task.delay(
         audit_session_id,
         audit_id,
         entry_url,
-        urls=urls,
+        urls=None,
+        inventory_seeds=inventory_seeds,
         platforms=platforms,
         interaction_scope=scope,
         journeys=list(getattr(request, "journeys", None) or []) or None,
@@ -240,11 +250,25 @@ def try_enqueue_durable_scheduled_scan(
         mode="celery_beat_or_worker_deep",
     )
     logger.info(
-        "Scheduled deep_scan durable enqueue session=%s task_id=%s",
+        "Scheduled deep_scan durable enqueue session=%s task_id=%s "
+        "deferred_discovery=True inventory_seeds=%s",
         audit_session_id,
         task_id,
+        len(inventory_seeds or []),
     )
     return str(task_id) if task_id else ""
+
+
+def _scheduled_deep_inventory_seeds(
+    request: AnalyticsPresenceAuditRequest,
+) -> Optional[List[str]]:
+    """Optional discovery hints from schedule URL list (never exclusive seeds)."""
+    configured = [
+        str(u).strip()
+        for u in (getattr(request, "urls", None) or [])
+        if str(u).strip()
+    ]
+    return configured or None
 
 
 def _dispatch_in_background(

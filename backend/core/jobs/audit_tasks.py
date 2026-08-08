@@ -182,7 +182,11 @@ def _is_retryable(exc: BaseException) -> bool:
 
 
 def _dispatch_aggregate_if_drained(audit_session_id: str, audit_id: int) -> bool:
-    """Dispatch aggregate when the page ledger is drained (any scan_page exit)."""
+    """Dispatch aggregate when the page ledger is drained (any scan_page exit).
+
+    When the primary pass is empty but deferred pages remain, promote them and
+    top-up ``scan_page`` tasks instead of aggregating early.
+    """
     try:
         from core.jobs.audit_watchdog import maybe_dispatch_aggregate
 
@@ -190,6 +194,9 @@ def _dispatch_aggregate_if_drained(audit_session_id: str, audit_id: int) -> bool
             audit_session_id=audit_session_id,
             audit_id=int(audit_id),
         )
+        if result.get("reason") == "promoted_deferred":
+            _top_up_page_dispatches(audit_session_id, int(audit_id))
+            return False
         return bool(result.get("dispatched"))
     except Exception as exc:
         logger.warning(
@@ -198,6 +205,96 @@ def _dispatch_aggregate_if_drained(audit_session_id: str, audit_id: int) -> bool
             exc,
         )
         return False
+
+
+def _handle_collection_failure(
+    *,
+    self,
+    ledger: Any,
+    audit_session_id: str,
+    audit_id: int,
+    page_id: str,
+    url: str,
+    attempt: int,
+    token: str,
+    exc: BaseException,
+    platforms: Optional[List[str]],
+    interaction_scope: Optional[List[str]],
+) -> Dict[str, Any]:
+    """Defer first-pass failures to end-of-queue; terminal-fail on retry wave."""
+    error_message = format_page_collection_error(exc)
+    logger.warning(
+        "scan_page collection failed url=%s attempt=%s: %s",
+        url,
+        attempt,
+        error_message,
+        exc_info=True,
+    )
+    _persist_page_result_to_db(
+        audit_id=audit_id,
+        audit_session_id=audit_session_id,
+        url=url,
+        status="failed",
+        error_message=error_message,
+    )
+    if int(attempt) <= 1 and hasattr(ledger, "defer_to_end"):
+        deferred = ledger.defer_to_end(
+            page_id,
+            lease_token=token,
+            reason=error_message or "collection_failed",
+        )
+        if deferred:
+            _top_up_page_dispatches(
+                audit_session_id,
+                audit_id,
+                platforms=platforms,
+                interaction_scope=interaction_scope,
+            )
+            _dispatch_aggregate_if_drained(audit_session_id, audit_id)
+            return {
+                "ok": False,
+                "reason": "collection_deferred",
+                "error": error_message,
+                "page_id": page_id,
+                "url": url,
+                "attempt": attempt,
+                "deferred": True,
+                "dead_lettered": False,
+            }
+
+    ledger.fail(
+        page_id,
+        lease_token=token,
+        reason=error_message or "collection_failed",
+        requeue=False,
+    )
+    try:
+        from core.jobs.audit_dead_letter import record_dead_letter
+
+        record_dead_letter(
+            audit_session_id=audit_session_id,
+            audit_id=audit_id,
+            page_id=str(page_id or ""),
+            url=url,
+            attempt=int(attempt or 0),
+            reason="collection_failed_terminal",
+            error=error_message,
+            task_id=str(getattr(self.request, "id", "") or ""),
+        )
+    except Exception as dlq_err:
+        logger.warning(MSG_FAILED_TO_RECORD_DLQ_ENTRY_S, dlq_err)
+    _dispatch_aggregate_if_drained(audit_session_id, audit_id)
+    return {
+        "ok": False,
+        "reason": "collection_failed",
+        "error": error_message,
+        "page_id": page_id,
+        "url": url,
+        "attempt": attempt,
+        "deferred": False,
+        "requeued": False,
+        "dead_lettered": True,
+    }
 
 
 def _top_up_page_dispatches(
@@ -688,60 +785,19 @@ def scan_page_task(
                 interaction_scope=interaction_scope,
             )
         except Exception as exc:
-            error_message = format_page_collection_error(exc)
-            logger.warning(
-                "scan_page collection failed url=%s: %s",
-                url,
-                error_message,
-                exc_info=True,
-            )
-            requeue = _is_retryable(exc) and int(attempt) <= int(limits.page_max_retries)
-            ledger.fail(
-                page_id,
-                lease_token=token,
-                reason=error_message or "collection_failed",
-                requeue=requeue,
-            )
-            _persist_page_result_to_db(
-                audit_id=audit_id,
+            return _handle_collection_failure(
+                self=self,
+                ledger=ledger,
                 audit_session_id=audit_session_id,
+                audit_id=audit_id,
+                page_id=page_id,
                 url=url,
-                status="failed",
-                error_message=error_message,
+                attempt=attempt,
+                token=token,
+                exc=exc,
+                platforms=platforms,
+                interaction_scope=interaction_scope,
             )
-            if requeue:
-                try:
-                    raise self.retry(exc=exc, countdown=2)
-                except Exception:
-                    pass
-            else:
-                # Terminal soft-fail after retries exhausted / non-retryable.
-                try:
-                    from core.jobs.audit_dead_letter import record_dead_letter
-
-                    record_dead_letter(
-                        audit_session_id=audit_session_id,
-                        audit_id=audit_id,
-                        page_id=str(page_id or ""),
-                        url=url,
-                        attempt=int(attempt or 0),
-                        reason="collection_failed_terminal",
-                        error=error_message,
-                        task_id=str(getattr(self.request, "id", "") or ""),
-                    )
-                except Exception as dlq_err:
-                    logger.warning(MSG_FAILED_TO_RECORD_DLQ_ENTRY_S, dlq_err)
-            _dispatch_aggregate_if_drained(audit_session_id, audit_id)
-            return {
-                "ok": False,
-                "reason": "collection_failed",
-                "error": error_message,
-                "page_id": page_id,
-                "url": url,
-                "attempt": attempt,
-                "requeued": requeue,
-                "dead_lettered": not requeue,
-            }
 
         # Persist before ledger.complete so a DB failure leaves the page
         # retryable (Phase 12 — do not mark drained without durable rows).
