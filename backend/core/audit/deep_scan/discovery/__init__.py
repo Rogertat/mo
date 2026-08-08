@@ -1,6 +1,6 @@
 """Deep Scan discovery package (Phase 3)."""
 
-from core.audit.deep_scan.discovery.bfs_frontier import (
+from core.audit.deep_scan.frontier import (
     DiscoveryFrontier,
     FakeRedisClient,
     FrontierSnapshot,

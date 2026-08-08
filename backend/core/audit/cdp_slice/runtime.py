@@ -9,51 +9,12 @@ import time
 from typing import Any, Dict, List, Optional
 
 from core.audit.cdp_slice.beacon import classify_platform
+from core.audit.sendbeacon_hook import FETCH_HOOK, SENDBEACON_HOOK
 from core.constants.discovery import SITE_CTA_BUTTON_SELECTOR
 
 logger = logging.getLogger(__name__)
 
 STAMP_ATTR = "data-cdp-audit-btn"
-
-SENDBEACON_HOOK = r"""
-(() => {
-  if (window.__cdpAuditBeaconPatched) return true;
-  window.__cdpAuditBeaconPatched = true;
-  window.__cdpAuditBeaconCapture = window.__cdpAuditBeaconCapture || [];
-  if (!navigator.sendBeacon) return true;
-  var orig = navigator.sendBeacon.bind(navigator);
-  navigator.sendBeacon = function(url, data) {
-    var entry = { url: String(url || ""), body: "", t: Date.now() };
-    window.__cdpAuditBeaconCapture.push(entry);
-    if (typeof data === "string") {
-      entry.body = data;
-    } else if (data && typeof data.text === "function") {
-      Promise.resolve(data.text()).then(function(t) { entry.body = t || ""; });
-    }
-    return orig(url, data);
-  };
-  return true;
-})();
-"""
-
-FETCH_HOOK = r"""
-(() => {
-  if (window.__cdpAuditFetchPatched) return true;
-  window.__cdpAuditFetchPatched = true;
-  window.__cdpAuditBeaconCapture = window.__cdpAuditBeaconCapture || [];
-  if (!window.fetch) return true;
-  var origFetch = window.fetch.bind(window);
-  window.fetch = function(input, init) {
-    var url = (typeof input === "string") ? input : ((input && input.url) || "");
-    var body = init && init.body;
-    if (typeof body === "string") {
-      window.__cdpAuditBeaconCapture.push({ url: String(url), body: body, t: Date.now() });
-    }
-    return origFetch(input, init);
-  };
-  return true;
-})();
-"""
 
 DISCOVER_GENERIC_JS = r"""
 (() => {

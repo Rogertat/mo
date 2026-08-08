@@ -1609,8 +1609,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   }, [error])
 
   // WebSocket connection for real-time updates.
-  // Depend only on session/id/status — NOT the full auditData object — so live polling
-  // (setAuditData every 2s) does not disconnect/reconnect the socket each tick.
+  // Depend only on session + live flag — status/id updates must not reconnect
+  // (that closes a CONNECTING socket and triggers browser WS errors).
   useEffect(() => {
     if (!auditSessionId || !isLive) return
 
@@ -1691,13 +1691,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     // Connect to WebSocket using auditSessionId
     auditWebSocket.connect(auditSessionId)
 
-    // Cleanup on unmount or when session/status identity changes
+    // Cleanup on unmount or when session / live mode changes
     return () => {
       auditWebSocket.disconnect()
       // Remove debug function
       delete (window as any).debugWebSocket;
     }
-  }, [auditSessionId, auditId, isLive, auditData?.overall_status, auditData?.id])
+  }, [auditSessionId, isLive])
 
   const loadScenariosForAuditId = async (id: number) => {
     try {

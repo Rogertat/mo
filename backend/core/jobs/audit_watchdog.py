@@ -3,8 +3,17 @@
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime, timezone
+from functools import partial
 from typing import Any, Dict, List, Optional, Sequence
+
+from core.audit.deep_scan.page_ledger import (
+    PAGE_QUEUED,
+    REDISPATCH_COOLDOWN_S,
+    get_page_ledger,
+)
+from core.jobs.audit_task_config import is_cancel_requested, load_audit_task_limits
 
 logger = logging.getLogger(__name__)
 
@@ -178,6 +187,29 @@ def abort_durable_run(
     return {"ok": True, "reason": reason, "state": finished}
 
 
+def _default_scan_page_dispatch(
+    page: Any,
+    *,
+    audit_session_id: str,
+    audit_id: int,
+    platforms: Optional[Sequence[str]],
+    interaction_scope: Optional[Sequence[str]],
+) -> str:
+    from core.jobs.audit_tasks import scan_page_task
+
+    async_result = scan_page_task.delay(
+        audit_session_id,
+        audit_id,
+        page.page_id,
+        page.url,
+        platforms=list(platforms or []),
+        interaction_scope=list(interaction_scope or [])
+        if interaction_scope is not None
+        else None,
+    )
+    return getattr(async_result, "id", "") or ""
+
+
 def redispatch_queued_pages(
     *,
     audit_session_id: str,
@@ -185,45 +217,37 @@ def redispatch_queued_pages(
     platforms: Optional[Sequence[str]] = None,
     interaction_scope: Optional[Sequence[str]] = None,
     cooldown_s: Optional[float] = None,
+    max_new_tasks: Optional[int] = None,
     dispatch_fn=None,
 ) -> Dict[str, Any]:
-    """Dispatch ``scan_page`` for queued pages missing an in-flight task."""
-    from core.audit.deep_scan.page_ledger import get_page_ledger
-
-    ledger = get_page_ledger(audit_session_id)
-    from core.audit.deep_scan.page_ledger import (
-        PAGE_QUEUED,
-        REDISPATCH_COOLDOWN_S,
-    )
-    from core.jobs.audit_task_config import is_cancel_requested, load_audit_task_limits
-
+    """Shared queued-page dispatch (top-up, watchdog, retry)."""
+    empty = {
+        "recovered_leases": 0,
+        "dispatched": 0,
+        "queued_considered": 0,
+        "inflight": 0,
+        "max_inflight": 0,
+    }
     if is_cancel_requested(audit_session_id):
-        return {"recovered_leases": 0, "dispatched": 0, "queued_considered": 0}
+        return {**empty, "reason": "audit_cancelled"}
 
     cooldown = float(REDISPATCH_COOLDOWN_S if cooldown_s is None else cooldown_s)
     limits = load_audit_task_limits()
     max_inflight = int(limits.max_inflight_pages_per_audit)
+    if max_inflight <= 0:
+        return {**empty, "reason": "max_inflight<=0", "max_inflight": max_inflight}
+
+    ledger = get_page_ledger(audit_session_id)
     recovered = ledger.reconcile_stale_leases()
     pending = ledger.queued_for_redispatch(cooldown_s=cooldown)
     if dispatch_fn is None:
-        from core.jobs.audit_tasks import scan_page_task
-
-        def dispatch_fn(page):
-            async_result = scan_page_task.delay(
-                audit_session_id,
-                audit_id,
-                page.page_id,
-                page.url,
-                platforms=list(platforms or []),
-                interaction_scope=list(interaction_scope or [])
-                if interaction_scope is not None
-                else None,
-            )
-            return getattr(async_result, "id", "") or ""
-
-    # Bound dispatch per audit session so a single audit cannot monopolize
-    # the global `audit-page` FIFO queue.
-    import time
+        dispatch_fn = partial(
+            _default_scan_page_dispatch,
+            audit_session_id=audit_session_id,
+            audit_id=audit_id,
+            platforms=platforms,
+            interaction_scope=interaction_scope,
+        )
 
     now = time.time()
     snap = ledger.snapshot()
@@ -238,17 +262,24 @@ def redispatch_queued_pages(
     )
     inflight = leased_count + dispatched_recent
     available = max(0, max_inflight - inflight)
+    if max_new_tasks is not None:
+        available = min(available, max(0, int(max_new_tasks)))
     pending_considered = len(pending)
 
-    if available <= 0 or max_inflight <= 0:
+    if available <= 0:
         return {
             "recovered_leases": recovered,
             "dispatched": 0,
             "queued_considered": pending_considered,
+            "inflight": inflight,
+            "max_inflight": max_inflight,
+            "reason": "cap_reached",
         }
 
     dispatched = 0
     for page in pending[:available]:
+        if is_cancel_requested(audit_session_id):
+            break
         try:
             task_id = dispatch_fn(page)
             ledger.record_dispatched_task(
@@ -266,6 +297,9 @@ def redispatch_queued_pages(
         "recovered_leases": recovered,
         "dispatched": dispatched,
         "queued_considered": pending_considered,
+        "requested": min(available, pending_considered),
+        "inflight": inflight,
+        "max_inflight": max_inflight,
     }
 
 

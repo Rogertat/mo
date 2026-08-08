@@ -104,8 +104,6 @@ def test_analytics_presence_scenario_constructors_limited_to_allowed_modules():
     backend = Path(__file__).resolve().parents[1]
     allowed = {
         backend / "core" / "audit" / "aggregation" / "runtime_finish.py",
-        backend / "core" / "audit" / "presence.py",
-        backend / "core" / "audit" / "category_validator.py",
         backend / "models" / "analytics_presence.py",
     }
     hits: list[Path] = []

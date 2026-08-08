@@ -83,7 +83,7 @@ def schedule_use_inprocess_executor() -> bool:
 
     FastAPI-only recipe sets this to ``1`` (see ``OPERATOR_FASTAPI_ONLY_AUDITS.md``).
     Celery Beat may still be the timer/claimer; the scan itself uses
-    ``ScanRouter.schedule_in_executor`` / ``_run_audit_in_thread`` instead of
+    ``ScanRouter.schedule_in_executor`` / ``run_audit_in_thread`` instead of
     durable Celery page/deep tasks.
     """
 

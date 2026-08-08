@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import logging
 from typing import Any, Dict, List, Mapping, Optional, Sequence
+from urllib.parse import urlsplit, urlunsplit
+
+from sqlalchemy.orm.attributes import flag_modified
+from sqlmodel import select
 
 from core.audit.aggregation.audit_aggregator import aggregate_runtime_audit_result
 from core.audit.coverage.completeness_gate import (
     evaluate_deep_scan_gate,
     evaluate_page_scan_gate,
 )
+from core.audit.coverage.stamp import apply_classic_page_count_fields
+from core.audit.issue_counting import normalize_audit_url
 from core.audit.scan_types import SCAN_TYPE_DEEP, SCAN_TYPE_PAGE
 from core.audit.scoring import (
     calculate_layered_validation_scores,
@@ -17,6 +23,8 @@ from core.audit.scoring import (
     count_scenario_statuses,
     overall_status_from_weighted_score,
 )
+from database import get_db_session
+from models import AnalyticsPresenceAuditDB
 
 logger = logging.getLogger(__name__)
 
@@ -237,6 +245,116 @@ def persist_live_scenario_rows(
         )
         written += 1
     return written
+
+
+def _live_source_url_variants(raw: str) -> List[str]:
+    """Normalized URL variants for live delete scope."""
+    variants: set[str] = set()
+    text = str(raw or "").strip()
+    if text:
+        variants.add(text)
+    normalized = normalize_audit_url(text) if text else ""
+    if normalized and normalized != "/":
+        variants.add(normalized)
+        parts = urlsplit(normalized)
+        host = parts.netloc
+        if host.startswith("www."):
+            variants.add(urlunsplit((parts.scheme, host[4:], parts.path, "", "")))
+        elif host:
+            variants.add(urlunsplit((parts.scheme, f"www.{host}", parts.path, "", "")))
+    return [v for v in variants if v]
+
+
+def persist_one_url_live(
+    *,
+    audit_id: int,
+    audit_session_id: str,
+    source_url: str,
+    scenarios: Sequence[Mapping[str, Any]],
+    completed_urls: int,
+    total_urls: int,
+) -> int:
+    """Persist one URL live + stamp RUNNING live_partial counters."""
+    if not audit_id and not audit_session_id:
+        return 0
+    total_n = max(0, int(total_urls or 0))
+    completed_n = max(0, int(completed_urls or 0))
+    fallback = normalize_audit_url(source_url) if source_url else ""
+    if fallback == "/":
+        fallback = str(source_url or "").strip()
+    normalized_rows: List[Dict[str, Any]] = []
+    for scenario_data in scenarios or []:
+        if not isinstance(scenario_data, Mapping):
+            continue
+        row = dict(scenario_data)
+        row_url = str(row.get("source_url") or source_url or "").strip()
+        if row_url:
+            norm = normalize_audit_url(row_url)
+            row["source_url"] = norm if norm != "/" else row_url
+        normalized_rows.append(row)
+
+    with get_db_session() as live_db:
+        audit = None
+        if audit_id:
+            audit = live_db.get(AnalyticsPresenceAuditDB, int(audit_id))
+        if audit is None and audit_session_id:
+            audit = live_db.exec(
+                select(AnalyticsPresenceAuditDB).where(
+                    AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                )
+            ).first()
+        if audit is None:
+            return 0
+        status = str(audit.overall_status or "").upper()
+        if status in {"CANCELLED", "FAILED"}:
+            return 0
+
+        written = persist_live_scenario_rows(
+            live_db,
+            audit_id=int(audit.id),
+            scenarios=normalized_rows,
+            delete_source_urls=_live_source_url_variants(source_url),
+            fallback_source_url=fallback,
+        )
+        live_db.flush()
+
+        audit.overall_status = "RUNNING"
+        live_es = dict(audit.evidence_summary or {})
+        prev_total = int(live_es.get("total_urls") or 0)
+        if prev_total > total_n:
+            total_n = prev_total
+        prev_completed = int(live_es.get("completed_urls") or 0)
+        completed_n = max(prev_completed, completed_n)
+        live_es["live_partial"] = True
+        live_es["completed_urls"] = completed_n
+        live_es["total_urls"] = max(total_n, 1) if total_n <= 0 else total_n
+        apply_classic_page_count_fields(
+            live_es,
+            declared=int(live_es["total_urls"]),
+            checked=completed_n,
+        )
+        audit.evidence_summary = live_es
+        flag_modified(audit, "evidence_summary")
+
+        live_td = dict(audit.technical_details or {})
+        live_td["live_partial"] = True
+        live_td["multi_url_analysis"] = int(live_es["total_urls"]) > 1
+        if source_url:
+            requested = list(live_td.get("requested_urls") or [])
+            existing_norm = {
+                normalize_audit_url(u)
+                for u in requested
+                if isinstance(u, str) and u
+            }
+            src_norm = normalize_audit_url(source_url)
+            if src_norm not in existing_norm and source_url not in requested:
+                requested.append(source_url)
+                live_td["requested_urls"] = requested
+        audit.technical_details = live_td
+        flag_modified(audit, "technical_details")
+        live_db.add(audit)
+        live_db.commit()
+        return written
 
 
 def map_engine_validation_to_contract(ev_result: Mapping[str, Any]) -> Dict[str, Any]:

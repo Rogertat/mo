@@ -255,7 +255,7 @@ def _dispatch_in_background(
     interaction_scope: Optional[List[str]] = None,
 ) -> None:
     """Start scan work without requiring a FastAPI event loop."""
-    from controllers.base_controller import _run_audit_in_thread
+    from core.audit.audit_thread_runner import run_audit_in_thread
     from core.audit.scan_router import ScanRouter
 
     scope = list(interaction_scope) if interaction_scope else None
@@ -277,7 +277,7 @@ def _dispatch_in_background(
         else:
             loop.run_in_executor(
                 None,
-                _run_audit_in_thread,
+                run_audit_in_thread,
                 request,
                 audit_session_id,
                 audit_id,
@@ -304,7 +304,7 @@ def _dispatch_in_background(
         ).start()
     else:
         threading.Thread(
-            target=_run_audit_in_thread,
+            target=run_audit_in_thread,
             args=(request, audit_session_id, audit_id, None, None, scope),
             daemon=True,
             name=f"scheduled-legacy-{audit_session_id}",

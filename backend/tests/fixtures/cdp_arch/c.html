@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Page C</title>
+  <script>
+    window.digitalData = { page: { pageInfo: { pageName: "fixture-c" } } };
+  </script>
+</head>
+<body>
+  <h1>Page C</h1>
+  <a href="/">Home</a>
+  <script>
+    fetch("/b/ss/fixture/1/SS?pageName=fixture-c");
+    fetch("/g/collect?v=2&tid=G-FIXTURE&en=page_view");
+  </script>
+</body>
+</html>

@@ -13,6 +13,7 @@ from urllib.parse import urljoin, urlparse
 from xml.etree import ElementTree as ET
 import aiohttp
 from bs4 import BeautifulSoup
+from core.audit.deep_scan.link_extractor import extract_links_from_html
 try:
     from crawl4ai import AsyncWebCrawler, BrowserConfig, CacheMode, CrawlerRunConfig
     from crawl4ai.extraction_strategy import NoExtractionStrategy
@@ -256,17 +257,11 @@ async def _playwright_fetch_html(context, target_url: str, timeout_ms: int = 600
 
 
 def _extract_links_from_html(html: str, base_url: str):
-    """Extract absolute links from navigation anchors only."""
+    """Extract absolute links via shared HTML helper."""
     links = []
-    for match in re.finditer(r'<a\b[^>]*\bhref=["\']([^"\']+)["\']', html or "", re.I):
-        raw = (match.group(1) or "").strip()
-        if not raw:
-            continue
-        lowered = raw.lower()
-        if lowered.startswith(("javascript:", "mailto:", "tel:")):
-            continue
+    for absolute in extract_links_from_html(html or "", base_url=base_url):
         try:
-            links.append(normalize_url(urljoin(base_url, raw)))
+            links.append(normalize_url(absolute))
         except Exception:
             continue
     return links

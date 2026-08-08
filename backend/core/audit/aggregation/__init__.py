@@ -12,6 +12,7 @@ from core.audit.aggregation.runtime_finish import (
     merge_page_collection_into_audit_data,
     persist_finish_scenario_rows,
     persist_live_scenario_rows,
+    persist_one_url_live,
     run_finish_runtime_verification,
 )
 from core.audit.aggregation.audit_aggregator import (
@@ -32,6 +33,7 @@ __all__ = [
     "merge_page_collection_into_audit_data",
     "persist_finish_scenario_rows",
     "persist_live_scenario_rows",
+    "persist_one_url_live",
     "run_exact_validation_from_runtime",
     "run_finish_runtime_verification",
 ]

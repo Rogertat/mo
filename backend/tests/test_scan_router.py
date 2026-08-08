@@ -123,11 +123,11 @@ class TestScanRouter:
             mock_thread.assert_not_called()
 
     def test_controller_legacy_path_unchanged(self):
-        from controllers import base_controller
+        from core.audit.audit_thread_runner import run_audit_in_thread
 
         request = _request(audit_depth="25")
         assert ScanRouter.should_route(request) is False
-        assert base_controller._run_audit_in_thread is not None
+        assert run_audit_in_thread is not None
 
     def test_scheduler_legacy_path_unchanged(self):
         request = _request(audit_depth="single")
@@ -162,7 +162,7 @@ class TestScanRouter:
                 with patch.object(ScanRouter, "should_route", return_value=True):
                     with patch.object(ScanRouter, "schedule_in_executor") as mock_schedule:
                         with patch(
-                            "controllers.base_controller._run_audit_in_thread"
+                            "core.audit.audit_thread_runner.run_audit_in_thread"
                         ) as mock_legacy:
                             with patch(
                                 "core.audit.scheduler.asyncio.get_running_loop",

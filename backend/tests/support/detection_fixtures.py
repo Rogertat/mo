@@ -18,8 +18,22 @@ FIXTURES_ROOT = Path(__file__).resolve().parent.parent / "fixtures"
 BEACONS_DIR = FIXTURES_ROOT / "beacons"
 ELEMENTS_DIR = FIXTURES_ROOT / "elements"
 PAGES_DIR = FIXTURES_ROOT / "pages"
+CDP_ARCH_DIR = FIXTURES_ROOT / "cdp_arch"
 
 EXPECTED_DIR = FIXTURES_ROOT / "expected"
+
+REQUIRED_CDP_ARCH_FILES = (
+    "index.html",
+    "a.html",
+    "b.html",
+    "c.html",
+    "spa.html",
+    "journey.html",
+    "journey-results.html",
+    "js-link.html",
+    "no-beacon.html",
+    "popup.html",
+)
 
 REQUIRED_BEACON_FILES = (
     "launch_get_pageview.json",

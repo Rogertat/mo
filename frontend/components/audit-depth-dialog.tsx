@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect, useMemo, useRef } from "react"
-import { Dialog, DialogContent } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { AuditConfigWizardHeader } from "@/components/ui/audit-config-wizard-header"
 import { AuditConfigWizardFooter } from "@/components/ui/audit-config-wizard-footer"
 import type { AuditConfigWizardPhase } from "@/components/ui/audit-config-wizard-stepper"
@@ -485,6 +485,7 @@ export function AuditDepthDialog({
           isInteractionStep ? "sm:max-w-[860px]" : "sm:max-w-[720px]"
         )}
       >
+        <DialogTitle className="sr-only">Configure audit</DialogTitle>
         <div className="flex flex-1 flex-col overflow-hidden px-6 pb-6 pt-6">
           <AuditConfigWizardHeader
             diagnosingDomain={diagnosingDomain}

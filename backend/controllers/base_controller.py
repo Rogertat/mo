@@ -44,6 +44,7 @@ from core.governance.deploy_authz import (
     require_admin,
 )
 from core.audit.orchestrator import AuditOrchestrator, ComprehensiveAuditService
+from core.audit.audit_thread_runner import run_audit_in_thread
 import json
 import traceback
 import logging
@@ -4704,7 +4705,7 @@ async def run_analytics_presence_audit(
 
             loop.run_in_executor(
                 None,
-                _run_audit_in_thread,
+                run_audit_in_thread,
                 req_with_normalized,
                 audit_session_id,
                 audit_record_id,
@@ -4944,213 +4945,6 @@ def read_discovered_interactions(
         "offset": offset,
         "limit": limit,
     }
-
-
-def _shutdown_audit_event_loop(loop: asyncio.AbstractEventLoop) -> None:
-    """Close a per-audit event loop after Playwright resources are released."""
-    try:
-        from core.audit.orchestrator import shutdown_audit_playwright_resources
-
-        loop.run_until_complete(shutdown_audit_playwright_resources())
-    except Exception as exc:
-        logger.debug("Post-audit Playwright shutdown: %s", exc)
-    try:
-        loop.run_until_complete(loop.shutdown_asyncgens())
-    except Exception:
-        pass
-    loop.close()
-
-
-def _run_audit_in_thread(
-    request: AnalyticsPresenceAuditRequest,
-    audit_session_id: str,
-    audit_id: int,
-    actor_user_id: Optional[int] = None,
-    actor_email: Optional[str] = None,
-    interaction_scope: Optional[List[str]] = None,
-    show_infrastructure_issues: bool = False,
-):
-    """
-    Run the full audit in a dedicated thread with its own event loop.
-    On Windows, uses ProactorEventLoop so Playwright's create_subprocess_exec works.
-    """
-    if platform.system() == "Windows" and sys.version_info >= (3, 8):
-        policy = asyncio.WindowsProactorEventLoopPolicy()
-        loop = policy.new_event_loop()
-    else:
-        loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    try:
-        loop.run_until_complete(
-            run_audit_background(
-                request,
-                audit_session_id,
-                audit_id,
-                actor_user_id=actor_user_id,
-                actor_email=actor_email,
-                interaction_scope=interaction_scope,
-                show_infrastructure_issues=show_infrastructure_issues,
-            )
-        )
-    finally:
-        _shutdown_audit_event_loop(loop)
-
-
-async def run_audit_background(
-    request: AnalyticsPresenceAuditRequest,
-    audit_session_id: str,
-    audit_id: int,
-    *,
-    actor_user_id: Optional[int] = None,
-    actor_email: Optional[str] = None,
-    interaction_scope: Optional[List[str]] = None,
-    show_infrastructure_issues: bool = False,
-):
-    """Run the actual audit in the background"""
-    try:
-        # Check for cancellation before starting
-        from core.audit.orchestrator import AuditOrchestrator
-        if AuditOrchestrator.is_audit_cancelled(audit_session_id):
-            logger.info(f"Background audit cancelled before starting: {audit_session_id}")
-            return
-        
-        from database import get_db_session
-        from core.interaction.discovery.discovery_engine import DEFAULT_DISCOVERY_MODE
-
-        # Log audit depth for debugging
-        audit_depth_value = request.audit_depth or "single"  # Ensure we have a value
-        logger.info(f"Starting background audit with depth: '{audit_depth_value}' (type: {type(audit_depth_value)})")
-        logger.info(f"Multi-URL audit: {'Yes' if audit_depth_value != 'single' else 'No (single page)'}")
-        logger.info(f"Full request audit_depth field: '{request.audit_depth}'")
-
-        # Do not hold a DB session open for the full audit (Playwright can run many minutes).
-        # create_comprehensive_audit opens short-lived sessions only for writes.
-        if AuditOrchestrator.is_audit_cancelled(audit_session_id):
-            logger.info(f"Background audit cancelled before service creation: {audit_session_id}")
-            return
-
-        service = AuditOrchestrator()
-        passed_depth = audit_depth_value if audit_depth_value else "single"
-        logger.info(f"Passing audit_depth to service: '{passed_depth}'")
-        audit_type_val = getattr(request, "audit_type", None) or "launch"
-        urls_val = getattr(request, "urls", None)
-        result = await service.create_comprehensive_audit(
-            project_id=request.project_id,
-            url=request.url,
-            urls=urls_val,
-            audit_depth=passed_depth,
-            audit_session_id=audit_session_id,
-            audit_id=audit_id,
-            audit_type=audit_type_val,
-            interaction_scope=interaction_scope,
-            show_infrastructure_issues=show_infrastructure_issues,
-            discovery_mode=getattr(request, "discovery_mode", DEFAULT_DISCOVERY_MODE)
-            or DEFAULT_DISCOVERY_MODE,
-        )
-
-        logger.info(f"Background audit completed successfully for session: {audit_session_id}")
-        with get_db_session() as complete_db:
-            log_activity_for_actor(
-                complete_db,
-                actor_user_id=actor_user_id,
-                actor_email=actor_email,
-                category="audit",
-                action="AUDIT_RUN_COMPLETE",
-                description=f"Completed analytics audit for project {request.project_id}",
-                details={
-                    "project_id": request.project_id,
-                    "url": request.url,
-                    "audit_session_id": audit_session_id,
-                    "audit_id": audit_id,
-                    "audit_type": getattr(request, "audit_type", None) or "launch",
-                },
-            )
-        return result
-            
-    except Exception as e:
-        logger.error(f"Background audit failed: {e}")
-        try:
-            import traceback
-
-            from core.audit.logger import AuditLogger
-            from database import get_db_session
-            from sqlmodel import select
-            from models import AnalyticsPresenceAuditDB
-
-            failure_message = f"Background audit failed: {str(e)}"
-            failure_trace = traceback.format_exc()
-            AuditLogger(
-                audit_session_id=audit_session_id,
-                project_id=request.project_id,
-                audit_type=getattr(request, "audit_type", None) or "launch",
-            ).error(
-                failure_message,
-                data={
-                    "audit_id": audit_id,
-                    "audit_session_id": audit_session_id,
-                    "project_id": request.project_id,
-                    "url": request.url,
-                    "audit_type": getattr(request, "audit_type", None) or "launch",
-                    "interaction_scope": interaction_scope,
-                    "show_infrastructure_issues": show_infrastructure_issues,
-                    "exception_type": type(e).__name__,
-                    "exception": str(e),
-                    "traceback": failure_trace,
-                    "failure_stage": "run_audit_background",
-                },
-                url=request.url,
-            )
-
-            with get_db_session() as fail_db:
-                row = fail_db.exec(
-                    select(AnalyticsPresenceAuditDB).where(
-                        AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
-                    )
-                ).first()
-                if row is not None and str(row.overall_status or "").upper() in {
-                    "RUNNING",
-                    "PENDING",
-                    "",
-                }:
-                    row.overall_status = "FAILED"
-                    row.recommendations = [
-                        f"Audit failed: {str(e)[:500]}",
-                    ]
-                    technical = dict(row.technical_details or {})
-                    technical["background_failure"] = {
-                        "stage": "run_audit_background",
-                        "exception_type": type(e).__name__,
-                        "message": str(e)[:1000],
-                        "traceback": failure_trace[-4000:],
-                    }
-                    row.technical_details = technical
-                    fail_db.add(row)
-                    fail_db.commit()
-
-                log_activity_for_actor(
-                    fail_db,
-                    actor_user_id=actor_user_id,
-                    actor_email=actor_email,
-                    category="audit",
-                    action="AUDIT_RUN_FAILED",
-                    description=f"Analytics audit failed for project {request.project_id}",
-                    details={
-                        "project_id": request.project_id,
-                        "url": request.url,
-                        "audit_session_id": audit_session_id,
-                        "audit_id": audit_id,
-                        "error": str(e),
-                    },
-                )
-        except Exception:
-            pass
-    finally:
-        try:
-            from core.audit.orchestrator import shutdown_audit_playwright_resources
-
-            await shutdown_audit_playwright_resources()
-        except Exception as shutdown_exc:
-            logger.debug("Post-audit Playwright shutdown in background task: %s", shutdown_exc)
 
 
 
@@ -6395,8 +6189,8 @@ def retry_failed_pages(
         from sqlmodel import select
 
         from core.audit.deep_scan.page_ledger import get_page_ledger
-        from core.jobs.audit_tasks import scan_page_task
         from core.jobs.audit_task_config import durable_orchestration_enabled
+        from core.jobs.audit_watchdog import redispatch_queued_pages
 
         statement = select(AnalyticsPresenceAuditDB).where(
             AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
@@ -6415,21 +6209,10 @@ def retry_failed_pages(
 
         ledger = get_page_ledger(audit_session_id)
         requeued = ledger.requeue_failed_pages()
-        for url in requeued:
-            try:
-                scan_page_task.delay(
-                    audit_session_id,
-                    int(audit.id or 0),
-                    "",
-                    url,
-                )
-            except Exception as enqueue_err:
-                logger.warning(
-                    "Retry enqueue failed for %s session=%s: %s",
-                    url,
-                    audit_session_id,
-                    enqueue_err,
-                )
+        redispatch_queued_pages(
+            audit_session_id=audit_session_id,
+            audit_id=int(audit.id or 0),
+        )
 
         return {
             "audit_session_id": audit_session_id,

@@ -86,3 +86,107 @@ SENDBEACON_CAPTURE_HOOK_SCRIPT = """
   } catch (e) {}
 })();
 """
+
+# CDP slice drain uses __cdpAuditBeaconCapture.
+SENDBEACON_HOOK = r"""
+(() => {
+  if (window.__cdpAuditBeaconPatched) return true;
+  window.__cdpAuditBeaconPatched = true;
+  window.__cdpAuditBeaconCapture = window.__cdpAuditBeaconCapture || [];
+  if (!navigator.sendBeacon) return true;
+  var orig = navigator.sendBeacon.bind(navigator);
+  navigator.sendBeacon = function(url, data) {
+    var entry = { url: String(url || ""), body: "", t: Date.now() };
+    window.__cdpAuditBeaconCapture.push(entry);
+    if (typeof data === "string") {
+      entry.body = data;
+    } else if (data && typeof data.text === "function") {
+      Promise.resolve(data.text()).then(function(t) { entry.body = t || ""; });
+    }
+    return orig(url, data);
+  };
+  return true;
+})();
+"""
+
+FETCH_HOOK = r"""
+(() => {
+  if (window.__cdpAuditFetchPatched) return true;
+  window.__cdpAuditFetchPatched = true;
+  window.__cdpAuditBeaconCapture = window.__cdpAuditBeaconCapture || [];
+  if (!window.fetch) return true;
+  var origFetch = window.fetch.bind(window);
+  window.fetch = function(input, init) {
+    var url = (typeof input === "string") ? input : ((input && input.url) || "");
+    var body = init && init.body;
+    if (typeof body === "string") {
+      window.__cdpAuditBeaconCapture.push({ url: String(url), body: body, t: Date.now() });
+    }
+    return origFetch(input, init);
+  };
+  return true;
+})();
+"""
+
+# CDP network collector drain uses __cdpCollectorBeaconCapture.
+SENDBEACON_AND_FETCH_HOOK = r"""
+(() => {
+  if (window.__cdpCollectorBeaconPatched) return true;
+  window.__cdpCollectorBeaconPatched = true;
+  window.__cdpCollectorBeaconCapture = window.__cdpCollectorBeaconCapture || [];
+
+  function pushEntry(url, body, source) {
+    try {
+      window.__cdpCollectorBeaconCapture.push({
+        url: String(url || ""),
+        body: typeof body === "string" ? body : "",
+        t: Date.now(),
+        source: source || "hook"
+      });
+    } catch (e) {}
+  }
+
+  try {
+    if (navigator.sendBeacon) {
+      var origBeacon = navigator.sendBeacon.bind(navigator);
+      navigator.sendBeacon = function(url, data) {
+        var entry = { url: String(url || ""), body: "", t: Date.now(), source: "sendBeacon" };
+        window.__cdpCollectorBeaconCapture.push(entry);
+        try {
+          if (typeof data === "string") {
+            entry.body = data;
+          } else if (data && typeof data.text === "function") {
+            Promise.resolve(data.text()).then(function(t) { entry.body = t || ""; }).catch(function() {});
+          } else if (data instanceof ArrayBuffer) {
+            entry.body = new TextDecoder("utf-8").decode(new Uint8Array(data));
+          } else if (data && data.buffer instanceof ArrayBuffer) {
+            entry.body = new TextDecoder("utf-8").decode(data);
+          } else if (typeof URLSearchParams !== "undefined" && data instanceof URLSearchParams) {
+            entry.body = data.toString();
+          }
+        } catch (e) {}
+        return origBeacon(url, data);
+      };
+    }
+  } catch (e) {}
+
+  try {
+    if (window.fetch) {
+      var origFetch = window.fetch.bind(window);
+      window.fetch = function(input, init) {
+        try {
+          var url = (typeof input === "string") ? input : ((input && input.url) || "");
+          var body = init && init.body;
+          var keepalive = !!(init && init.keepalive);
+          if (typeof body === "string" && (keepalive || String(url).indexOf("/ee/") !== -1 || String(url).indexOf("/b/ss/") !== -1 || String(url).indexOf("collect") !== -1)) {
+            pushEntry(url, body, keepalive ? "fetch_keepalive" : "fetch");
+          }
+        } catch (e) {}
+        return origFetch(input, init);
+      };
+    }
+  } catch (e) {}
+
+  return true;
+})();
+"""

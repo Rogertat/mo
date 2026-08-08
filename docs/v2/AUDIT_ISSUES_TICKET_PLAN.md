@@ -21,9 +21,9 @@ Ticket specs live in [audit-issues-tickets/](./audit-issues-tickets/).
 | T11 | Thin Beat; single schedule start path | Pending | [T11](./audit-issues-tickets/T11_thin_beat.md) |
 | T12 | Align manual Page with shared finish/keys (keep in-process) | Pending | [T12](./audit-issues-tickets/T12_align_paths.md) |
 | T13 | Remove unnecessary production layers | Pending | [T13](./audit-issues-tickets/T13_cut_complexity.md) |
-| T14 | Promote fixtures/oracle gaps only | Pending | [T14](./audit-issues-tickets/T14_promote_experiments.md) |
-| T15 | Durable per-page live scenario persist for UI | Pending | [T15](./audit-issues-tickets/T15_live_partial.md) |
-| T16 | Merge redundant/duplicate files | Pending | [T16](./audit-issues-tickets/T16_merge_dupes.md) |
+| T14 | Promote fixtures/oracle gaps only | **Done** | [T14](./audit-issues-tickets/T14_promote_experiments.md) |
+| T15 | Durable per-page live scenario persist for UI | **Done** | [T15](./audit-issues-tickets/T15_live_partial.md) |
+| T16 | Merge redundant/duplicate files | **Done** | [T16](./audit-issues-tickets/T16_merge_dupes.md) |
 
 ## Cancelled tickets
 

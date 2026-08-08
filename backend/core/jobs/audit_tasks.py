@@ -11,12 +11,14 @@ import logging
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
+from core.audit.aggregation.runtime_finish import persist_one_url_live
 from core.jobs.audit_celery_app import audit_celery_app
 from core.jobs.audit_task_config import (
     durable_orchestration_enabled,
     is_cancel_requested,
     load_audit_task_limits,
 )
+from core.jobs.audit_watchdog import redispatch_queued_pages
 from core.jobs.domain_concurrency import get_domain_concurrency_gate
 from core.realtime.audit_progress_bridge import publish_progress_event
 from core.audit.page_scan.cdp_runner import (
@@ -150,41 +152,6 @@ def _is_retryable(exc: BaseException) -> bool:
     return any(token in text for token in retry_tokens)
 
 
-def _dispatch_scan_page(
-    audit_session_id: str,
-    audit_id: int,
-    url: str,
-    *,
-    page_id: str = "",
-    platforms: Optional[List[str]] = None,
-    interaction_scope: Optional[List[str]] = None,
-) -> str:
-    """Enqueue scan_page and record the Celery task id on the ledger."""
-    async_result = scan_page_task.delay(
-        audit_session_id,
-        audit_id,
-        page_id,
-        url,
-        platforms=platforms,
-        interaction_scope=interaction_scope,
-    )
-    task_id = str(getattr(async_result, "id", "") or "")
-    try:
-        from core.audit.deep_scan.page_ledger import get_page_ledger
-
-        get_page_ledger(audit_session_id).record_dispatched_task(
-            page_id, task_id, url=url
-        )
-    except Exception as exc:
-        logger.warning(
-            "ledger record_dispatched_task failed session=%s page=%s: %s",
-            audit_session_id,
-            page_id,
-            exc,
-        )
-    return task_id
-
-
 def _top_up_page_dispatches(
     audit_session_id: str,
     audit_id: int,
@@ -194,94 +161,15 @@ def _top_up_page_dispatches(
     max_new_tasks: Optional[int] = None,
     cooldown_s: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """Dispatch queued page tasks up to a per-audit in-flight cap.
-
-    This prevents one large Deep Scan from flooding the shared `audit-page`
-    queue with hundreds of tasks at once.
-    """
-    import time
-
-    from core.audit.deep_scan.page_ledger import (
-        PAGE_QUEUED,
-        REDISPATCH_COOLDOWN_S,
-        get_page_ledger,
+    """Dispatch queued pages via shared redispatch helper."""
+    return redispatch_queued_pages(
+        audit_session_id=audit_session_id,
+        audit_id=audit_id,
+        platforms=platforms,
+        interaction_scope=interaction_scope,
+        cooldown_s=cooldown_s,
+        max_new_tasks=max_new_tasks,
     )
-
-    limits = load_audit_task_limits()
-    max_inflight = int(limits.max_inflight_pages_per_audit)
-    cooldown = float(REDISPATCH_COOLDOWN_S if cooldown_s is None else cooldown_s)
-
-    if max_inflight <= 0:
-        return {"dispatched": 0, "reason": "max_inflight<=0"}
-
-    if is_cancel_requested(audit_session_id):
-        return {"dispatched": 0, "reason": "audit_cancelled"}
-
-    ledger = get_page_ledger(audit_session_id)
-    snap = ledger.snapshot()
-    now = time.time()
-
-    # Count currently-leased pages + queued-but-already-dispatched pages
-    # within the redispatch cooldown window.
-    leased_count = int(snap.leased_count)
-    dispatched_recent = sum(
-        1
-        for p in snap.pages
-        if p.status == PAGE_QUEUED
-        and bool(getattr(p, "celery_task_id", "") or "")
-        and getattr(p, "last_dispatch_at", 0.0)
-        and (now - float(getattr(p, "last_dispatch_at", 0.0))) < cooldown
-    )
-    inflight = leased_count + dispatched_recent
-    available = max(0, max_inflight - inflight)
-
-    if max_new_tasks is not None:
-        available = min(available, max(0, int(max_new_tasks)))
-
-    if available <= 0:
-        return {
-            "dispatched": 0,
-            "reason": "cap_reached",
-            "inflight": inflight,
-            "max_inflight": max_inflight,
-        }
-
-    # Candidate pages are queued entries that either:
-    # - were never dispatched (no celery_task_id), or
-    # - their last dispatch is older than the cooldown (eligible for redispatch).
-    candidates = []
-    for p in snap.pages:
-        if p.status != PAGE_QUEUED:
-            continue
-        if (
-            bool(getattr(p, "celery_task_id", "") or "")
-            and getattr(p, "last_dispatch_at", 0.0)
-            and (now - float(getattr(p, "last_dispatch_at", 0.0))) < cooldown
-        ):
-            continue
-        candidates.append(p)
-
-    to_dispatch = candidates[:available]
-    dispatched = 0
-    for entry in to_dispatch:
-        if is_cancel_requested(audit_session_id):
-            break
-        _dispatch_scan_page(
-            audit_session_id,
-            audit_id,
-            entry.url,
-            page_id=entry.page_id,
-            platforms=platforms,
-            interaction_scope=interaction_scope,
-        )
-        dispatched += 1
-
-    return {
-        "dispatched": dispatched,
-        "requested": len(to_dispatch),
-        "inflight": inflight,
-        "max_inflight": max_inflight,
-    }
 
 
 @audit_celery_app.task(name="audit.watchdog", bind=True)
@@ -816,6 +704,15 @@ def scan_page_task(
             scenarios=list(collection.get("scenarios") or []),
             inventory=list(collection.get("inventory") or []),
             ok=bool(collection.get("ok", True)),
+        )
+        live_snap = ledger.snapshot()
+        persist_one_url_live(
+            audit_id=audit_id,
+            audit_session_id=audit_session_id,
+            source_url=url,
+            scenarios=list(collection.get("scenarios") or []),
+            completed_urls=int(live_snap.completed_count) + 1,
+            total_urls=max(1, int(live_snap.page_count)),
         )
 
         ok = ledger.complete(page_id, lease_token=token)
