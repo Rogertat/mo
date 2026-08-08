@@ -201,11 +201,11 @@ interface IssueCategory {
   issues: Issue[];
 }
 
-interface AuditResultsProps {
-  readonly onBack: () => void
-  readonly auditId?: number
-  readonly projectId?: number
-}
+type AuditResultsProps = Readonly<{
+  onBack: () => void
+  auditId?: number
+  projectId?: number
+}>
 
 // Comprehensive Audit Data Transformation Utility
 const transformAuditData = (

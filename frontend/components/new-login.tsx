@@ -79,12 +79,12 @@ const useLoginForm = () => {
 };
 
 // Error message components
-const FieldErrorMessage = ({ error, touched, id }: { error?: string; touched?: boolean; id?: string }) => {
+const FieldErrorMessage = ({ error, touched, id }: Readonly<{ error?: string; touched?: boolean; id?: string }>) => {
   if (!error || !touched) return null;
   return <div id={id} className="mt-1 text-sm text-destructive" role="alert">{error}</div>;
 };
 
-const FormErrorMessage = ({ error }: { error?: string }) => {
+const FormErrorMessage = ({ error }: Readonly<{ error?: string }>) => {
   if (!error) return null;
   return (
     <div className="mb-4 flex items-center gap-2 px-3 py-2 rounded-md border text-sm text-destructive bg-destructive/10 border-destructive/20" role="alert">

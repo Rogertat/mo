@@ -61,10 +61,10 @@ function errMessage(e: unknown, fallback: string) {
 export function Integrations({
   embedded = false,
   hideHeader = false,
-}: {
+}: Readonly<{
   embedded?: boolean
   hideHeader?: boolean
-} = {}) {
+}> = {}) {
   const { toast } = useToast()
   const queryClient = useQueryClient()
   const [view, setView] = useState<"all" | "connected">("all")

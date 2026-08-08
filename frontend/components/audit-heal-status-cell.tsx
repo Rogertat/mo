@@ -71,10 +71,10 @@ function HealHistoryEntry({ event }: Readonly<{ event: HealStatusEvent }>) {
 function AuditHealHistoryFloatingPanel({
   events,
   onClose,
-}: {
+}: Readonly<{
   events: HealStatusEvent[]
   onClose: () => void
-}) {
+}>) {
   const sorted = [...events].sort(
     (a, b) => new Date(b.at).getTime() - new Date(a.at).getTime()
   )

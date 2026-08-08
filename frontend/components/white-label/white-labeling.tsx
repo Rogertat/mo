@@ -323,7 +323,7 @@ function cloneConfig(c: WhiteLabelConfig): WhiteLabelConfig {
   return JSON.parse(JSON.stringify(c)) as WhiteLabelConfig
 }
 
-export function WhiteLabelingSettings({ embedded: _embedded = false }: { embedded?: boolean } = {}) {
+export function WhiteLabelingSettings({ embedded: _embedded = false }: Readonly<{ embedded?: boolean }> = {}) {
   const queryClient = useQueryClient()
   const { setConfig: applyGlobal, refresh: refreshGlobal } = useWhiteLabel()
   const [tab, setTab] = useState("theme")

@@ -376,19 +376,19 @@ function AuditPageProgressGrid({
   )
 }
 
-interface AuditLoadingProps {
-  readonly depth?: string
-  readonly auditSessionId?: string
-  readonly auditId?: number
+type AuditLoadingProps = Readonly<{
+  depth?: string
+  auditSessionId?: string
+  auditId?: number
   /** Platform being diagnosed (Adobe Launch / GTM / AEP). */
-  readonly auditType?: string
+  auditType?: string
   /** Interaction filter keys selected for this diagnosis. */
-  readonly interactionScope?: readonly string[]
+  interactionScope?: readonly string[]
   /** Navigate to the Diagnostic Score / Results page to watch results stream in live. */
-  readonly onViewLiveResults?: () => void
+  onViewLiveResults?: () => void
   /** Return to the audit module dashboard (/audit). */
-  readonly onBack?: () => void
-}
+  onBack?: () => void
+}>
 
 function initialTotalUrlsFromDepth(d: string): number {
   if (d === "single") return 1
